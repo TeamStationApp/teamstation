@@ -106,7 +106,13 @@ describe('PillTabs', function () {
       )
       const { list } = strip(container)
       const read = getComputedStyle(list)
-      return [read.marginLeft, read.marginRight, read.flexGrow]
+      const drawn = [read.marginLeft, read.marginRight, read.flexGrow]
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+      host?.remove()
+      return drawn
     }
     const plain = await margins()
     expect(plain.slice(0, 2)).deep.equals(['-16px', '-20px'])

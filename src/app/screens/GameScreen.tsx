@@ -11,12 +11,21 @@ import {
   ActivityIndicator,
   Platform,
   Pressable,
+  type StyleProp,
   StyleSheet,
   Text,
   useWindowDimensions,
-  View
+  View,
+  type ViewStyle
 } from 'react-native'
-import Animated from 'react-native-reanimated'
+import Animated, {
+  ReduceMotion,
+  type SharedValue,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import {
   asGameDetail,
@@ -62,8 +71,11 @@ import {
   NO_INSET,
   useContentInset
 } from '../components/contentInset'
+import { widthNow } from '../components/easedSize'
 import { EventTagText } from '../components/EventTagText'
+import { fromFirstFrame } from '../components/fromFirstFrame'
 import type { HeroReplayButtonProps } from '../components/HeroReplayButton'
+import { MovedView } from '../components/MovedView'
 import { PagedList } from '../components/PagedList'
 import {
   CardBand,
@@ -72,10 +84,12 @@ import {
   PinnedSpacer
 } from '../components/PinnedBands'
 import type { PinnedHead } from '../components/pinnedHead'
-import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import { EASE_OUT, FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useScreenBottom } from '../components/Screen'
 import { TabPages } from '../components/TabPages'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { usePinnedTabs } from '../components/usePinnedTabs'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
@@ -422,6 +436,93 @@ function highlightOpensFullScreen(): boolean {
   return Platform.OS !== 'web'
 }
 
+const SECTION_OUT = {
+  duration: 120,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+const SECTION_IN = { ...SECTION_OUT, duration: 160 }
+
+/** Fades the section out and in again around a change of it. */
+function useSectionFade(): {
+  fade: SharedValue<number>
+  /** Changes the section once it has faded out; one waiting already will do. */
+  turn: (change: () => void) => void
+  /** Drops a change still waiting: the viewer chose, or it is another game. */
+  settle: () => void
+} {
+  const fade = useSharedValue(1)
+  const waiting = useRef<(() => void) | undefined>(undefined)
+  const fadeIn = useCallback((): void => {
+    fade.value = fromFirstFrame(withTiming(1, SECTION_IN))
+  }, [fade])
+  const turned = useCallback((): void => {
+    const change = waiting.current
+    if (change == null) return
+    waiting.current = undefined
+    change()
+    fadeIn()
+  }, [fadeIn])
+  const turn = useCallback(
+    (change: () => void): void => {
+      if (waiting.current != null) return
+      waiting.current = change
+      fade.value = fromFirstFrame(
+        withTiming(0, SECTION_OUT, done => {
+          if (done === true) scheduleOnRN(turned)
+        })
+      )
+    },
+    [fade, turned]
+  )
+  const settle = useCallback((): void => {
+    if (waiting.current == null) return
+    waiting.current = undefined
+    fadeIn()
+  }, [fadeIn])
+  return { fade, turn, settle }
+}
+
+/** What a section shows, moved by the hero's rows and faded by the page. */
+function SectionBody({
+  arrangement,
+  held,
+  fade,
+  style,
+  children
+}: {
+  arrangement: string
+  held?: () => boolean
+  fade: SharedValue<number>
+  style?: StyleProp<ViewStyle>
+  children: React.ReactNode
+}): React.ReactElement {
+  const faded = useAnimatedStyle(() => ({ opacity: fade.value }))
+  return (
+    <MovedView arrangement={arrangement} carried held={held}>
+      <Animated.View style={[style, faded]}>{children}</Animated.View>
+    </MovedView>
+  )
+}
+
+/** The live pill over a video, which comes and goes with the game. */
+function PictureLivePill({ shown }: { shown: boolean }): React.ReactElement {
+  return (
+    <Reveal still shown={shown} style={overPicture}>
+      <LivePill />
+    </Reveal>
+  )
+}
+const overPicture = {
+  position: 'absolute',
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
+  zIndex: 2,
+  pointerEvents: 'none'
+} as const
+
 /**
  * One game: its videos, the highlights under them, and the box score.
  *
@@ -512,6 +613,15 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [game, setGame] = useState<GameDetail | undefined>(undefined)
   const [clockNow, setClockNow] = useState(Date.now)
   const [heroRowWidth, setHeroRowWidth] = useState<number>()
+  // Measured in the commit that draws the row, so that it comes with its
+  // buttons at their size.
+  const measureHeroRow = useCallback(
+    (row: React.ComponentRef<typeof View> | null): void => {
+      const width = widthNow(row)
+      if (width != null) setHeroRowWidth(width)
+    },
+    []
+  )
   const [localTimezone, setLocalTimezone] = useState(viewerTimezone)
   const live = useRef(true)
   const currentGameId = useRef(gameId)
@@ -667,11 +777,49 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const readLatest = useRef(readGame)
   readLatest.current = readGame
   useNoticedRead(readGame)
+  const reduceMotion = useMotionPreference(true)
+  const {
+    fade: sectionFade,
+    turn: turnSection,
+    settle: settleSection
+  } = useSectionFade()
+  // What the page goes by to change the section itself, read as it changes.
+  const latestDefault = useRef({ game, clockNow, tab, reduceMotion })
+  latestDefault.current = { game, clockNow, tab, reduceMotion }
+  /** The game whose first section has been set. */
+  const sectionSet = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (game == null) return
-    if (game.eventKind === 'event') setTab('info')
-    else if (!explicitSelection.current) setTab(defaultEventTab(game, clockNow))
-  }, [game, clockNow, requestedTab])
+    if (game.eventKind === 'event') {
+      setTab('info')
+      return
+    }
+    const first = sectionSet.current !== game.id
+    sectionSet.current = game.id
+    if (explicitSelection.current) return
+    // The clock is a render behind when a mark passes during the first read.
+    const next = defaultEventTab(
+      game,
+      first ? Math.max(clockNow, Date.now()) : clockNow
+    )
+    if (
+      first ||
+      !latestDefault.current.reduceMotion ||
+      next === latestDefault.current.tab
+    ) {
+      setTab(next)
+      return
+    }
+    // Nothing slides: the old section fades out before the new one fades in,
+    // which is the first of the order as it then stands.
+    turnSection(() => {
+      const { game: now, clockNow: at } = latestDefault.current
+      if (now != null && !explicitSelection.current)
+        setTab(defaultEventTab(now, at))
+    })
+  }, [game, clockNow, requestedTab, turnSection])
+  // Another game's page starts at full strength.
+  useEffect(() => settleSection, [gameId, settleSection])
   useEffect(() => {
     if (game == null) return
     const start = game.startAt == null ? NaN : Date.parse(game.startAt)
@@ -702,6 +850,11 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   // taking it again would leave a gap no frame covers, and a post in it would be
   // skipped once the subscription is held again.
   const isEvent = game?.eventKind === 'event'
+  const [box, setBox] = useState<BoxScoreData | undefined>(undefined)
+  /** How many frames have said the box may have changed. */
+  const boxNews = useRef(0)
+  /** Changes when the box may have to be read again. */
+  const [boxTurn, setBoxTurn] = useState(0)
   useEffect(() => {
     if (props.socket == null || isEvent) return
     gameHeld.current = 'asked'
@@ -738,7 +891,10 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               await refreshGame(event.type === 'resync')
             })
             .catch(() => undefined)
-          setBox(undefined)
+          // The box on show stays until the next answer (below).
+          boxNews.current++
+          if (latestDefault.current.tab === 'boxScore')
+            setBoxTurn(turn => turn + 1)
         }
       })
     } catch {
@@ -803,7 +959,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [highlights, setHighlights] = useState<Highlight[]>([])
   const [withheld, setWithheld] = useState<string | null>(null)
   const [dropped, setDropped] = useState(0)
-  const [box, setBox] = useState<BoxScoreData | undefined>(undefined)
   // A coach of both teams, choosing which to coach.
   const [choosingCoach, setChoosingCoach] = useState(false)
   /**
@@ -971,17 +1126,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     pinned: pinnedRef,
     enabled: followPlays
   })
-  const { pinned, selectTab } = usePinnedTabs({
-    head: { headerHeight, handoff: pinnedHandoff },
-    ready: game != null,
-    tab,
-    anchorOnRow: false,
-    // Asked only while it is followed: every other tab scrolls untold.
-    onPosition: followPlays ? playsTail.onPosition : undefined,
-    followEnd: playsTail.followEnd,
-    followsEnd: playsTail.followsEnd
-  })
-  pinnedRef.current = pinned
   // Opening Plays on a live game starts at its end, following, once its
   // stream has first laid out; after that the head keeps a followed page at
   // its end as the stream grows (`followEnd`). Which game's plays opened so:
@@ -994,6 +1138,36 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     pause: handlePlaysDrag,
     stop: stopPlays
   } = playsTail
+  // A game reopened while its Plays are on show becomes one to follow, and
+  // the viewer stays where they are reading: the button to the newest play,
+  // or reaching the end, starts the following. Stopped before the head's own
+  // effects run: the hero can change height in the same commit, and a page
+  // still followed would be sent to its end.
+  const wasFinal = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    const was = wasFinal.current
+    wasFinal.current =
+      tab === 'plays' && game?.status === 'final' ? gameId : undefined
+    if (!followPlays || was !== gameId) return
+    playsOpened.current = gameId
+    stopPlays()
+  }, [followPlays, game?.status, gameId, stopPlays, tab])
+  /** Plays has no play to show, so none to go to. */
+  const [playsEmpty, setPlaysEmpty] = useState(false)
+  /** The last of them has faded out, and Plays holds only a word. */
+  const [playsGone, setPlaysGone] = useState(false)
+  const { pinned, selectTab } = usePinnedTabs({
+    head: { headerHeight, handoff: pinnedHandoff },
+    ready: game != null,
+    tab,
+    anchorOnRow: false,
+    // Asked only while it is followed: every other tab scrolls untold.
+    onPosition: followPlays ? playsTail.onPosition : undefined,
+    followEnd: playsTail.followEnd,
+    followsEnd: playsTail.followsEnd,
+    letsGo: () => tab === 'plays' && playsGone
+  })
+  pinnedRef.current = pinned
   const onPlaysLayout = useCallback((): void => {
     if (!followPlays || playsOpened.current === gameId) return
     playsOpened.current = gameId
@@ -1334,32 +1508,55 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   // tables are kept for members.
   const gameLoaded = game != null
   const reveals = useSceneReveals()
-  const boxRead = useRef(reveals)
+  /** What the last read was asked for: the return and the frame before it. */
+  const boxRead = useRef<string | undefined>(undefined)
+  /** The read that is out, if one is. */
+  const boxOut = useRef<object | undefined>(undefined)
+  // One asked for another game, or by somebody else, answers nothing here.
+  useEffect(
+    () => () => {
+      if (boxOut.current != null) boxRead.current = undefined
+      boxOut.current = undefined
+    },
+    [client, gameId, nonMemberView, props.signedIn]
+  )
   useEffect(() => {
     if (
       tab !== 'boxScore' ||
       !gameLoaded ||
       nonMemberView ||
-      props.signedIn !== true
+      props.signedIn !== true ||
+      // One at a time: what is heard meanwhile is read once it has answered.
+      boxOut.current != null
     )
       return
-    // Kept, but for a name corrected on a screen pushed over this one.
-    if (box != null && boxRead.current === reveals) return
-    boxRead.current = reveals
-    let live = true
+    // Kept, but for a name corrected on a screen pushed over this one, or a
+    // play heard since. It stays on show while it is read again, so that what
+    // changed in it eases.
+    const wanted = `${reveals} ${boxNews.current}`
+    if (box != null && boxRead.current === wanted) return
+    boxRead.current = wanted
+    const read = {}
+    boxOut.current = read
     client
       .boxScore(gameId)
       .then(rows => {
-        if (live) setBox(rows)
+        if (boxOut.current === read) setBox(rows)
       })
       .catch(() => {
-        if (live) setBox({ batting: [], pitching: [], stats: undefined })
+        if (boxOut.current === read)
+          setBox(
+            held => held ?? { batting: [], pitching: [], stats: undefined }
+          )
       })
-    return () => {
-      live = false
-    }
+      .finally(() => {
+        if (boxOut.current !== read) return
+        boxOut.current = undefined
+        setBoxTurn(turn => turn + 1)
+      })
   }, [
     box,
+    boxTurn,
     client,
     nonMemberView,
     gameId,
@@ -2190,6 +2387,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     }
     explicitSelection.current = true
     fallbackTab.current = null
+    settleSection()
     selectTab(next)
     setTab(next)
     onTab?.(next)
@@ -2219,6 +2417,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const actionButtons =
     heroActions.length === 0 ? undefined : (
       <View
+        ref={measureHeroRow}
         testID="game-hero-actions"
         style={[
           styles.heroActions,
@@ -2335,6 +2534,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           still: Platform.OS === 'web' && tab === 'watch'
         }
 
+  const teamStats = nonMemberView ? null : teamStatsOf(game.linescore)
   const heroCard =
     game.eventKind === 'event' ? (
       <Card testID="event-hero" style={styles.eventHero}>
@@ -2405,7 +2605,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               )
         }
         dateNumberOfLines={0}
-        teamStats={nonMemberView ? null : teamStatsOf(game.linescore)}
+        teamStats={teamStats}
         onOpenAwayTeam={openSide(game.awayTeamId)}
         onOpenHomeTeam={openSide(game.homeTeamId)}
         actions={actionButtons}
@@ -2436,28 +2636,38 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       </View>
     )
 
+  /** The hero's rows that come and go, which move everything below it. */
+  const heroRows = [
+    teamStats?.away != null || teamStats?.home != null,
+    heroActions.length > 0,
+    replayButton != null
+  ].join()
+
   const pills = gameTabs({ game, now: clockNow })
   // Which way a section change slides: by the pills' order.
   const tabIndex = pills.findIndex(item => item.id === tab)
   const tabs = (
-    <PillTabs
-      tabs={pills}
-      selected={tab}
-      onSelect={next => {
-        if (
-          next !== 'info' &&
-          next !== 'boxScore' &&
-          next !== 'watch' &&
-          next !== 'plays'
-        )
-          return
-        selectSection(next)
-      }}
-      size="compact"
-      accessibilityLabel="Game sections"
-      // The sections and the Videos layout each draw this strip.
-      handover={sectionsHandover}
-    />
+    <MovedView arrangement={heroRows} carried held={pinned.holds}>
+      <PillTabs
+        tabs={pills}
+        selected={tab}
+        onSelect={next => {
+          if (
+            next !== 'info' &&
+            next !== 'boxScore' &&
+            next !== 'watch' &&
+            next !== 'plays'
+          )
+            return
+          selectSection(next)
+        }}
+        size="compact"
+        accessibilityLabel="Game sections"
+        // The sections and the Videos layout each draw this strip.
+        handover={sectionsHandover}
+        easesTabs
+      />
+    </MovedView>
   )
 
   // Detailed play accounts remain available only to members.
@@ -2532,210 +2742,219 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           onTimeline: takeTimeline
         }
   const player = (
-    <View style={styles.playerBlock}>
-      {noVideoHere ? null : nonMemberView || props.signedIn !== true ? (
-        <Pressable
-          testID="gameVideoPreview"
-          accessibilityRole="button"
-          accessibilityLabel="Play game video"
-          disabled={props.signedIn === null}
-          accessibilityState={{
-            disabled: props.signedIn === null,
-            busy: props.signedIn === null
-          }}
-          onPress={() => {
-            if (props.signedIn !== null) setMembershipWarning('videos')
-          }}
-          style={{
-            width: layout.videoWidth,
-            height: layout.videoHeight,
-            overflow: 'hidden',
-            opacity: props.signedIn === null ? 0.5 : 1
-          }}
-        >
-          <View pointerEvents="none">
-            <VideoPoster
-              uri={playing?.posterUrl}
-              size="hero"
-              showPlay
-              time={
-                playing?.durationSec == null
-                  ? undefined
-                  : timecode(playing.durationSec)
-              }
-            />
-          </View>
-          {isLive && <LivePill />}
-        </Pressable>
-      ) : (
-        <PlayerSurface
-          videoRef={playerRef}
-          player={playerNode}
-          live={freshStatus === 'live'}
-          muted={!cardSound}
-          onMutedChange={next => {
-            setCardSound(!next)
-          }}
-          width={layout.videoWidth}
-          height={layout.videoHeight}
-          active={!showAngles}
-          scoreboard={pictureBoard}
-          sponsors={sponsors}
-          gameId={gameId}
-          playable={playback?.url != null && playable}
-          onOpen={
-            playback?.url == null || !playable
-              ? undefined
-              : () => {
-                  openPlayer(playerRef.current?.currentTime ?? lastTime.current)
+    <SectionBody arrangement={heroRows} held={pinned.holds} fade={sectionFade}>
+      <View style={styles.playerBlock}>
+        {noVideoHere ? null : nonMemberView || props.signedIn !== true ? (
+          <Pressable
+            testID="gameVideoPreview"
+            accessibilityRole="button"
+            accessibilityLabel="Play game video"
+            disabled={props.signedIn === null}
+            accessibilityState={{
+              disabled: props.signedIn === null,
+              busy: props.signedIn === null
+            }}
+            onPress={() => {
+              if (props.signedIn !== null) setMembershipWarning('videos')
+            }}
+            style={{
+              width: layout.videoWidth,
+              height: layout.videoHeight,
+              overflow: 'hidden',
+              opacity: props.signedIn === null ? 0.5 : 1
+            }}
+          >
+            <View pointerEvents="none">
+              <VideoPoster
+                uri={playing?.posterUrl}
+                size="hero"
+                showPlay
+                time={
+                  playing?.durationSec == null
+                    ? undefined
+                    : timecode(playing.durationSec)
                 }
-          }
-        >
-          {isLive && <LivePill />}
-          {playback == null ? (
-            // Offline, or the address could not be read: the poster the
-            // phone keeps, not a spinner that never ends.
-            offline || playbackFailedFor === videoId ? (
-              <View
-                testID="gameVideoPosterOffline"
-                pointerEvents="none"
-                style={styles.inPlace}
-              >
-                <VideoPoster
-                  uri={playing?.posterUrl}
-                  size="hero"
-                  time={
-                    playing?.durationSec == null
-                      ? undefined
-                      : timecode(playing.durationSec)
+              />
+            </View>
+            <PictureLivePill shown={isLive} />
+          </Pressable>
+        ) : (
+          <PlayerSurface
+            videoRef={playerRef}
+            player={playerNode}
+            live={freshStatus === 'live'}
+            muted={!cardSound}
+            onMutedChange={next => {
+              setCardSound(!next)
+            }}
+            width={layout.videoWidth}
+            height={layout.videoHeight}
+            active={!showAngles}
+            scoreboard={pictureBoard}
+            sponsors={sponsors}
+            gameId={gameId}
+            playable={playback?.url != null && playable}
+            onOpen={
+              playback?.url == null || !playable
+                ? undefined
+                : () => {
+                    openPlayer(
+                      playerRef.current?.currentTime ?? lastTime.current
+                    )
                   }
-                />
+            }
+          >
+            <PictureLivePill shown={isLive} />
+            {playback == null ? (
+              // Offline, or the address could not be read: the poster the
+              // phone keeps, not a spinner that never ends.
+              offline || playbackFailedFor === videoId ? (
+                <View
+                  testID="gameVideoPosterOffline"
+                  pointerEvents="none"
+                  style={styles.inPlace}
+                >
+                  <VideoPoster
+                    uri={playing?.posterUrl}
+                    size="hero"
+                    time={
+                      playing?.durationSec == null
+                        ? undefined
+                        : timecode(playing.durationSec)
+                    }
+                  />
+                </View>
+              ) : (
+                <View style={styles.inPlace}>
+                  <ActivityIndicator color={theme.primaryTextColor} />
+                </View>
+              )
+            ) : playback.url == null ? (
+              // The row says there is a video and its files are not there. Saying
+              // so beats a player that shows black and never explains itself.
+              <View style={styles.inPlace}>
+                <Text style={styles.message}>
+                  {lstrings.game_video_unavailable}
+                </Text>
+              </View>
+            ) : !playable ? (
+              // Nothing here can decode it: said, rather than a dead picture,
+              // and nothing is fetched for it.
+              <View style={styles.inPlace}>
+                <Text style={styles.message}>
+                  {lstrings.video_not_supported}
+                </Text>
               </View>
             ) : (
-              <View style={styles.inPlace}>
-                <ActivityIndicator color={theme.primaryTextColor} />
-              </View>
-            )
-          ) : playback.url == null ? (
-            // The row says there is a video and its files are not there. Saying
-            // so beats a player that shows black and never explains itself.
-            <View style={styles.inPlace}>
-              <Text style={styles.message}>
-                {lstrings.game_video_unavailable}
-              </Text>
-            </View>
-          ) : !playable ? (
-            // Nothing here can decode it: said, rather than a dead picture,
-            // and nothing is fetched for it.
-            <View style={styles.inPlace}>
-              <Text style={styles.message}>{lstrings.video_not_supported}</Text>
-            </View>
-          ) : (
-            // No controls of its own: the card's press grid is its controls.
-            // Silent until its sound square says otherwise, so it leaves the
-            // phone's audio session to whatever was playing.
-            <>
-              <VideoView
-                // A phone's detach leaves its player holding the stream, so
-                // the angles take the address away; the resume brings the
-                // moment back when they close.
-                source={heldSource(playback.url, {
-                  anglesUp: showAngles,
-                  platform: Platform.OS
-                })}
-                onHandle={takePlayer}
-                controls={false}
-                muted={!cardSound}
-                live={freshStatus === 'live'}
-                // A phone opens the new address at the moment it is going
-                // to, not at the recording's first frame. Read with the
-                // game's own status, as `live` is.
-                openAtSec={cardOpenSec(
-                  resumeAt,
-                  video == null
-                    ? undefined
-                    : { ...video, status: freshStatus ?? video.status }
-                )}
-              />
-              {debug ? (
-                <SinglePlayerReadout element={playerNode} state={debugState} />
-              ) : null}
-              {/* Black while the full-screen player is up, its source
+              // No controls of its own: the card's press grid is its controls.
+              // Silent until its sound square says otherwise, so it leaves the
+              // phone's audio session to whatever was playing.
+              <>
+                <VideoView
+                  // A phone's detach leaves its player holding the stream, so
+                  // the angles take the address away; the resume brings the
+                  // moment back when they close.
+                  source={heldSource(playback.url, {
+                    anglesUp: showAngles,
+                    platform: Platform.OS
+                  })}
+                  onHandle={takePlayer}
+                  controls={false}
+                  muted={!cardSound}
+                  live={freshStatus === 'live'}
+                  // A phone opens the new address at the moment it is going
+                  // to, not at the recording's first frame. Read with the
+                  // game's own status, as `live` is.
+                  openAtSec={cardOpenSec(
+                    resumeAt,
+                    video == null
+                      ? undefined
+                      : { ...video, status: freshStatus ?? video.status }
+                  )}
+                />
+                {debug ? (
+                  <SinglePlayerReadout
+                    element={playerNode}
+                    state={debugState}
+                  />
+                ) : null}
+                {/* Black while the full-screen player is up, its source
                   detached, and on its way back to where that player left it:
                   the frame it had before, or the recording's first, is not
                   that moment — and a sheet pulled down shows this card. */}
-              {backFromGrid || showAngles ? (
-                // Fades in as the grid's sheet slides up over the card, and
-                // off the restored picture once it lands.
-                <Animated.View
-                  testID="gameVideoLanding"
-                  entering={FADE_IN}
-                  exiting={FADE_OUT}
-                  style={styles.landing}
-                  pointerEvents="none"
-                />
-              ) : null}
-            </>
-          )}
-        </PlayerSurface>
-      )}
+                {backFromGrid || showAngles ? (
+                  // Fades in as the grid's sheet slides up over the card, and
+                  // off the restored picture once it lands.
+                  <Animated.View
+                    testID="gameVideoLanding"
+                    entering={FADE_IN}
+                    exiting={FADE_OUT}
+                    style={styles.landing}
+                    pointerEvents="none"
+                  />
+                ) : null}
+              </>
+            )}
+          </PlayerSurface>
+        )}
 
-      {/*
+        {/*
         The same strip as everywhere else, rather than a fourth hand-drawn
         version of it. This one had square corners, its own colours and a
         target the size of the pill; as `PillTabs` it takes the one pill size
         Paul chose, fully rounded, and gets a 48px target and a `tab` role
         with it.
       */}
-      {game.videos.length > 1 ? (
-        // Its own card, the width of the picture, sitting just under it: glass,
-        // so the highlights passing beneath the pegged block are blurred rather
-        // than hidden or sharp.
-        <GlassView
-          radius={theme.rem(theme.radiusRem)}
-          style={[styles.videoPicker, { width: layout.videoWidth }]}
-          onLayout={event => {
-            setPickerHeight(event.nativeEvent.layout.height)
-          }}
-        >
-          <PillTabs
-            bleed={false}
-            tabs={[
-              ...game.videos.map(item => {
-                const name = pickerNames.get(item.id) ?? item.title
-                return {
-                  id: item.id,
-                  label:
-                    item.status === 'ready' || item.status === 'live'
-                      ? name
-                      : `${name} ${lstrings.game_video_gone_suffix}`
-                }
-              }),
-              // Last, after the angles themselves: it is not another camera,
-              // it is all of them at once. Not for a non-member, who is shown
-              // no video.
-              ...(nonMemberView
-                ? []
-                : [{ id: ALL_ANGLES, label: lstrings.angles_open }])
-            ]}
-            selected={video?.id ?? ''}
-            onSelect={id => {
-              if (id === ALL_ANGLES) {
-                if (anglesOffered) setPicking(true)
-                else setAnglesUnavailable(true)
-                return
-              }
-              playVideo(id)
+        {game.videos.length > 1 ? (
+          // Its own card, the width of the picture, sitting just under it: glass,
+          // so the highlights passing beneath the pegged block are blurred rather
+          // than hidden or sharp.
+          <GlassView
+            radius={theme.rem(theme.radiusRem)}
+            style={[styles.videoPicker, { width: layout.videoWidth }]}
+            onLayout={event => {
+              setPickerHeight(event.nativeEvent.layout.height)
             }}
-            accessibilityLabel="Camera angles"
-          />
-        </GlassView>
-      ) : null}
-    </View>
+          >
+            <PillTabs
+              bleed={false}
+              tabs={[
+                ...game.videos.map(item => {
+                  const name = pickerNames.get(item.id) ?? item.title
+                  return {
+                    id: item.id,
+                    label:
+                      item.status === 'ready' || item.status === 'live'
+                        ? name
+                        : `${name} ${lstrings.game_video_gone_suffix}`
+                  }
+                }),
+                // Last, after the angles themselves: it is not another camera,
+                // it is all of them at once. Not for a non-member, who is shown
+                // no video.
+                ...(nonMemberView
+                  ? []
+                  : [{ id: ALL_ANGLES, label: lstrings.angles_open }])
+              ]}
+              selected={video?.id ?? ''}
+              onSelect={id => {
+                if (id === ALL_ANGLES) {
+                  if (anglesOffered) setPicking(true)
+                  else setAnglesUnavailable(true)
+                  return
+                }
+                playVideo(id)
+              }}
+              accessibilityLabel="Camera angles"
+            />
+          </GlassView>
+        ) : null}
+      </View>
+    </SectionBody>
   )
 
   const highlightList = (
-    <View>
+    <SectionBody arrangement={heroRows} held={pinned.holds} fade={sectionFade}>
       <Text style={styles.heading}>{lstrings.game_highlights}</Text>
       {withheld === 'scoreMismatch' ? (
         <Text style={styles.warning}>{lstrings.game_score_mismatch}</Text>
@@ -2763,7 +2982,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           estimatedItemSize={HIGHLIGHT_ROW_HEIGHT}
         />
       )}
-    </View>
+    </SectionBody>
   )
 
   const sections = (
@@ -2930,7 +3149,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     />
   )
   const below = (
-    <View style={styles.tabBody}>
+    <SectionBody
+      arrangement={heroRows}
+      held={pinned.holds}
+      fade={sectionFade}
+      style={styles.tabBody}
+    >
       {tab === 'info' ? (
         props.signedIn === null ? (
           sessionLoading
@@ -2978,6 +3202,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             socket={props.socket}
             onLayout={onPlaysLayout}
             onToggleLine={onPlaysLineToggle}
+            onEmpty={setPlaysEmpty}
+            onGone={setPlaysGone}
           />
         )
       ) : (
@@ -3005,7 +3231,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           onOpenPlayer={onOpenPlayer}
         />
       )}
-    </View>
+    </SectionBody>
   )
 
   return (
@@ -3090,7 +3316,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               )}
             </TabPages>
             <LatestPlaysButton
-              shown={followPlays && !playsTail.following}
+              shown={followPlays && !playsTail.following && !playsEmpty}
               bottom={screenBottom + theme.rem(1)}
               right={theme.rem(1)}
               onPress={resumePlays}
