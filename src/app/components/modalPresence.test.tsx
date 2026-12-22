@@ -174,8 +174,62 @@ describe('the count of modals on show', function () {
     expect(document.activeElement).not.equals(opener)
     expect(given).deep.equals([])
     await show(false)
-    expect(document.querySelector('[data-testid="inside"]')).not.equals(null)
+    const inside = document.querySelector('[data-testid="inside"]')!
     expect(given).deep.equals([{ preventScroll: true }])
+    expect(document.activeElement).equals(opener)
+    // Leaving, it can't take the focus back.
+    const leaving = inside.closest<HTMLElement>('[aria-modal]')!.parentElement!
+    expect(leaving.inert).equals(true)
+    // What is pressed meanwhile keeps the focus once the modal has gone.
+    const pressed = document.createElement('button')
+    document.body.append(pressed)
+    pressed.focus()
+    await act(async () => {
+      // React listens for the second where the page has no AnimationEvent.
+      for (const type of ['animationend', 'webkitAnimationEnd'])
+        leaving.parentElement!.dispatchEvent(
+          new document.defaultView!.Event(type, { bubbles: true })
+        )
+    })
+    expect(document.querySelector('[data-testid="inside"]')).equals(null)
+    expect(given).deep.equals([{ preventScroll: true }])
+    expect(document.activeElement).equals(pressed)
+    // Only that once: the opener takes the focus again after it.
+    opener.focus()
+    expect(document.activeElement).equals(opener)
+  })
+
+  it('takes a modal shown again before it has gone, and gives the focus back at an unmount', async function () {
+    const host = document.createElement('div')
+    const opener = document.createElement('button')
+    document.body.append(opener, host)
+    opener.focus()
+    root = createRoot(host)
+    const show = async (visible: boolean): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <Modal transparent animationType="fade" visible={visible}>
+            <View tabIndex={0} testID="inside" />
+          </Modal>
+        )
+      })
+    }
+    await show(true)
+    await show(false)
+    await show(true)
+    const inside = document.querySelector<HTMLElement>(
+      '[data-testid="inside"]'
+    )!
+    expect(
+      inside.closest<HTMLElement>('[aria-modal]')!.parentElement!.inert
+    ).equals(false)
+    inside.focus()
+    await act(async () => {
+      root!.render(null)
+    })
+    expect(document.activeElement).equals(opener)
+    opener.blur()
+    opener.focus()
     expect(document.activeElement).equals(opener)
   })
 
