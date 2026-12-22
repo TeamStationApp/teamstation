@@ -18025,14 +18025,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -18106,14 +18098,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -18187,14 +18171,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -18268,14 +18244,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -18349,14 +18317,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -18430,14 +18390,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -18511,14 +18463,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -18592,14 +18536,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -18673,14 +18609,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -18754,14 +18682,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -18835,14 +18755,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -18916,14 +18828,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -18997,14 +18901,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -19078,14 +18974,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -19159,14 +19047,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -19240,14 +19120,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -19321,14 +19193,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -19402,14 +19266,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -19483,14 +19339,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -19564,14 +19412,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -19645,14 +19485,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -19726,14 +19558,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -19807,14 +19631,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -19888,14 +19704,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -19969,14 +19777,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -20050,14 +19850,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -20131,14 +19923,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -20212,14 +19996,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -20293,14 +20069,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -20374,14 +20142,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -20455,14 +20215,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -20536,14 +20288,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -20617,14 +20361,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -20698,14 +20434,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -20779,14 +20507,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -20860,14 +20580,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -20941,14 +20653,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -21022,14 +20726,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -21103,14 +20799,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -21184,14 +20872,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -21265,14 +20945,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -21346,14 +21018,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -21427,14 +21091,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -21508,14 +21164,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -21589,14 +21237,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -21670,14 +21310,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -21751,14 +21383,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -21832,14 +21456,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -21913,14 +21529,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -21994,14 +21602,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -22075,14 +21675,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -22156,14 +21748,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -22237,14 +21821,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -22318,14 +21894,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -22399,14 +21967,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -22480,14 +22040,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -22561,14 +22113,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -22642,14 +22186,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -22723,14 +22259,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -22804,14 +22332,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -22885,14 +22405,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "copy-pin-and-own-delete-narrow",
-          "keyboard-open-controls-reachable-narrow"
-        ]
-      },
       "spec": "messaging/conversation/phone-width-web",
       "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
     },
@@ -26111,13 +25623,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The chat list loses its place after a conversation and its info: TeamStationApp/teamstation#450",
-        "since": "2026-11-30",
-        "scenarios": [
-          "list-offset-survives-return"
-        ]
-      },
       "spec": "messaging/native-chat/conversation-list",
       "file": "e2e/tests/messaging/native-chat/conversation-list.e2e.ts"
     },
@@ -26176,13 +25681,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The chat list loses its place after a conversation and its info: TeamStationApp/teamstation#450",
-        "since": "2026-11-30",
-        "scenarios": [
-          "list-offset-survives-return"
-        ]
-      },
       "spec": "messaging/native-chat/conversation-list",
       "file": "e2e/tests/messaging/native-chat/conversation-list.e2e.ts"
     },
@@ -26241,13 +25739,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The chat list loses its place after a conversation and its info: TeamStationApp/teamstation#450",
-        "since": "2026-11-30",
-        "scenarios": [
-          "list-offset-survives-return"
-        ]
-      },
       "spec": "messaging/native-chat/conversation-list",
       "file": "e2e/tests/messaging/native-chat/conversation-list.e2e.ts"
     },
@@ -26306,13 +25797,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The chat list loses its place after a conversation and its info: TeamStationApp/teamstation#450",
-        "since": "2026-11-30",
-        "scenarios": [
-          "list-offset-survives-return"
-        ]
-      },
       "spec": "messaging/native-chat/conversation-list",
       "file": "e2e/tests/messaging/native-chat/conversation-list.e2e.ts"
     },
@@ -26371,13 +25855,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The chat list loses its place after a conversation and its info: TeamStationApp/teamstation#450",
-        "since": "2026-11-30",
-        "scenarios": [
-          "list-offset-survives-return"
-        ]
-      },
       "spec": "messaging/native-chat/conversation-list",
       "file": "e2e/tests/messaging/native-chat/conversation-list.e2e.ts"
     },
@@ -26436,13 +25913,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The chat list loses its place after a conversation and its info: TeamStationApp/teamstation#450",
-        "since": "2026-11-30",
-        "scenarios": [
-          "list-offset-survives-return"
-        ]
-      },
       "spec": "messaging/native-chat/conversation-list",
       "file": "e2e/tests/messaging/native-chat/conversation-list.e2e.ts"
     },
@@ -26501,13 +25971,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The chat list loses its place after a conversation and its info: TeamStationApp/teamstation#450",
-        "since": "2026-11-30",
-        "scenarios": [
-          "list-offset-survives-return"
-        ]
-      },
       "spec": "messaging/native-chat/conversation-list",
       "file": "e2e/tests/messaging/native-chat/conversation-list.e2e.ts"
     },
@@ -26566,13 +26029,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The chat list loses its place after a conversation and its info: TeamStationApp/teamstation#450",
-        "since": "2026-11-30",
-        "scenarios": [
-          "list-offset-survives-return"
-        ]
-      },
       "spec": "messaging/native-chat/conversation-list",
       "file": "e2e/tests/messaging/native-chat/conversation-list.e2e.ts"
     },
@@ -26631,13 +26087,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The chat list loses its place after a conversation and its info: TeamStationApp/teamstation#450",
-        "since": "2026-11-30",
-        "scenarios": [
-          "list-offset-survives-return"
-        ]
-      },
       "spec": "messaging/native-chat/conversation-list",
       "file": "e2e/tests/messaging/native-chat/conversation-list.e2e.ts"
     },
@@ -26696,13 +26145,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The chat list loses its place after a conversation and its info: TeamStationApp/teamstation#450",
-        "since": "2026-11-30",
-        "scenarios": [
-          "list-offset-survives-return"
-        ]
-      },
       "spec": "messaging/native-chat/conversation-list",
       "file": "e2e/tests/messaging/native-chat/conversation-list.e2e.ts"
     },
@@ -26761,13 +26203,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The chat list loses its place after a conversation and its info: TeamStationApp/teamstation#450",
-        "since": "2026-11-30",
-        "scenarios": [
-          "list-offset-survives-return"
-        ]
-      },
       "spec": "messaging/native-chat/conversation-list",
       "file": "e2e/tests/messaging/native-chat/conversation-list.e2e.ts"
     },
@@ -26826,13 +26261,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The chat list loses its place after a conversation and its info: TeamStationApp/teamstation#450",
-        "since": "2026-11-30",
-        "scenarios": [
-          "list-offset-survives-return"
-        ]
-      },
       "spec": "messaging/native-chat/conversation-list",
       "file": "e2e/tests/messaging/native-chat/conversation-list.e2e.ts"
     },
@@ -27454,15 +26882,6 @@
         "native-chat"
       ],
       "exclusive": true,
-      "quarantine": {
-        "reason": "position-and-draft-retained: a reader near the end of a chat is restored before the bottom clearance lands, TeamStationApp/teamstation#451; attachment-hold-opens-actions, attachment-pin-and-open: on Android an older page loading moves the list and cancels a hold, TeamStationApp/teamstation#471",
-        "since": "2026-11-30",
-        "scenarios": [
-          "position-and-draft-retained",
-          "attachment-hold-opens-actions",
-          "attachment-pin-and-open"
-        ]
-      },
       "surfaces": {
         "ios-app": {
           "devices": [
@@ -27520,15 +26939,6 @@
         "native-chat"
       ],
       "exclusive": true,
-      "quarantine": {
-        "reason": "position-and-draft-retained: a reader near the end of a chat is restored before the bottom clearance lands, TeamStationApp/teamstation#451; attachment-hold-opens-actions, attachment-pin-and-open: on Android an older page loading moves the list and cancels a hold, TeamStationApp/teamstation#471",
-        "since": "2026-11-30",
-        "scenarios": [
-          "position-and-draft-retained",
-          "attachment-hold-opens-actions",
-          "attachment-pin-and-open"
-        ]
-      },
       "surfaces": {
         "ios-app": {
           "devices": [
@@ -27586,15 +26996,6 @@
         "native-chat"
       ],
       "exclusive": true,
-      "quarantine": {
-        "reason": "position-and-draft-retained: a reader near the end of a chat is restored before the bottom clearance lands, TeamStationApp/teamstation#451; attachment-hold-opens-actions, attachment-pin-and-open: on Android an older page loading moves the list and cancels a hold, TeamStationApp/teamstation#471",
-        "since": "2026-11-30",
-        "scenarios": [
-          "position-and-draft-retained",
-          "attachment-hold-opens-actions",
-          "attachment-pin-and-open"
-        ]
-      },
       "surfaces": {
         "ios-app": {
           "devices": [
@@ -27652,15 +27053,6 @@
         "native-chat"
       ],
       "exclusive": true,
-      "quarantine": {
-        "reason": "position-and-draft-retained: a reader near the end of a chat is restored before the bottom clearance lands, TeamStationApp/teamstation#451; attachment-hold-opens-actions, attachment-pin-and-open: on Android an older page loading moves the list and cancels a hold, TeamStationApp/teamstation#471",
-        "since": "2026-11-30",
-        "scenarios": [
-          "position-and-draft-retained",
-          "attachment-hold-opens-actions",
-          "attachment-pin-and-open"
-        ]
-      },
       "surfaces": {
         "ios-app": {
           "devices": [
@@ -27718,15 +27110,6 @@
         "native-chat"
       ],
       "exclusive": true,
-      "quarantine": {
-        "reason": "position-and-draft-retained: a reader near the end of a chat is restored before the bottom clearance lands, TeamStationApp/teamstation#451; attachment-hold-opens-actions, attachment-pin-and-open: on Android an older page loading moves the list and cancels a hold, TeamStationApp/teamstation#471",
-        "since": "2026-11-30",
-        "scenarios": [
-          "position-and-draft-retained",
-          "attachment-hold-opens-actions",
-          "attachment-pin-and-open"
-        ]
-      },
       "surfaces": {
         "ios-app": {
           "devices": [
@@ -27784,15 +27167,6 @@
         "native-chat"
       ],
       "exclusive": true,
-      "quarantine": {
-        "reason": "position-and-draft-retained: a reader near the end of a chat is restored before the bottom clearance lands, TeamStationApp/teamstation#451; attachment-hold-opens-actions, attachment-pin-and-open: on Android an older page loading moves the list and cancels a hold, TeamStationApp/teamstation#471",
-        "since": "2026-11-30",
-        "scenarios": [
-          "position-and-draft-retained",
-          "attachment-hold-opens-actions",
-          "attachment-pin-and-open"
-        ]
-      },
       "surfaces": {
         "ios-app": {
           "devices": [
@@ -27850,15 +27224,6 @@
         "native-chat"
       ],
       "exclusive": true,
-      "quarantine": {
-        "reason": "position-and-draft-retained: a reader near the end of a chat is restored before the bottom clearance lands, TeamStationApp/teamstation#451; attachment-hold-opens-actions, attachment-pin-and-open: on Android an older page loading moves the list and cancels a hold, TeamStationApp/teamstation#471",
-        "since": "2026-11-30",
-        "scenarios": [
-          "position-and-draft-retained",
-          "attachment-hold-opens-actions",
-          "attachment-pin-and-open"
-        ]
-      },
       "surfaces": {
         "ios-app": {
           "devices": [
@@ -27916,15 +27281,6 @@
         "native-chat"
       ],
       "exclusive": true,
-      "quarantine": {
-        "reason": "position-and-draft-retained: a reader near the end of a chat is restored before the bottom clearance lands, TeamStationApp/teamstation#451; attachment-hold-opens-actions, attachment-pin-and-open: on Android an older page loading moves the list and cancels a hold, TeamStationApp/teamstation#471",
-        "since": "2026-11-30",
-        "scenarios": [
-          "position-and-draft-retained",
-          "attachment-hold-opens-actions",
-          "attachment-pin-and-open"
-        ]
-      },
       "surfaces": {
         "ios-app": {
           "devices": [
@@ -27982,15 +27338,6 @@
         "native-chat"
       ],
       "exclusive": true,
-      "quarantine": {
-        "reason": "position-and-draft-retained: a reader near the end of a chat is restored before the bottom clearance lands, TeamStationApp/teamstation#451; attachment-hold-opens-actions, attachment-pin-and-open: on Android an older page loading moves the list and cancels a hold, TeamStationApp/teamstation#471",
-        "since": "2026-11-30",
-        "scenarios": [
-          "position-and-draft-retained",
-          "attachment-hold-opens-actions",
-          "attachment-pin-and-open"
-        ]
-      },
       "surfaces": {
         "ios-app": {
           "devices": [
@@ -29568,13 +28915,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "held-movement-cancels-reaction-and-pin-usable-narrow"
-        ]
-      },
       "spec": "messaging/reactions/phone-width-web",
       "file": "e2e/tests/messaging/reactions/phone-width-web.e2e.ts"
     },
@@ -29611,13 +28951,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449",
-        "since": "2026-11-30",
-        "scenarios": [
-          "held-movement-cancels-reaction-and-pin-usable-narrow"
-        ]
-      },
       "spec": "messaging/reactions/phone-width-web",
       "file": "e2e/tests/messaging/reactions/phone-width-web.e2e.ts"
     },
@@ -34123,11 +33456,11 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/565",
         "reason": "Android passes (Pixel 8). iOS waits on an app accessibility issue: the dictation status Text's accessibilityLabel ('Dictation status', src/app/scoring/dictationControls.tsx) replaces its content on iOS, so neither VoiceOver nor the test can read 'Push to talk' before the held press",
-        "since": "2026-12-04",
-        "scenarios": [
-          "dictation"
+        "surfaces": [
+          "ios-app"
         ]
       },
       "spec": "people/name-privacy/app-dictation",
