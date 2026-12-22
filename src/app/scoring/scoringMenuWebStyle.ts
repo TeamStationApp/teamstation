@@ -2,10 +2,13 @@ import type { CSSProperties } from 'react'
 
 import { SCORING_MENU } from './ScoringMenuAppearance'
 
+/**
+ * A menu panel. Its fill is all but opaque and it scales and fades in and
+ * out, so it draws no backdrop blur: one would be redrawn on every frame of
+ * that motion and barely show.
+ */
 export const scoringMenuPanel: CSSProperties = {
   background: SCORING_MENU.background,
-  backdropFilter: 'blur(12px)',
-  WebkitBackdropFilter: 'blur(12px)',
   border: `1px solid ${SCORING_MENU.border}`,
   borderRadius: 12,
   boxShadow: '0 12px 24px rgba(0, 0, 0, 0.4)',

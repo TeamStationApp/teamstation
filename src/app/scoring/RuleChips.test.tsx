@@ -14,7 +14,7 @@ import { useMotionPreference } from '../components/useMotionPreference'
 import { BaseballScreen } from '../field/BaseballScreen'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
-import { ruleChipItems, RuleChips, ruleChips } from './RuleChips'
+import { hasRuleChips, ruleChipItems, RuleChips, ruleChips } from './RuleChips'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
 const subscribe = AccessibilityInfo.addEventListener
@@ -124,6 +124,10 @@ describe('the rule chips', () => {
       'Runs 0/5'
     ])
     expect(ruleChips(limited(null, 3), TEAMS)).deep.equals(['HOSTS HR 0/3'])
+    expect(hasRuleChips(state)).equals(true)
+    expect(hasRuleChips(limited(null, 3))).equals(true)
+    expect(hasRuleChips(limited(null, null, 5))).equals(true)
+    expect(hasRuleChips(limited(null, null))).equals(false)
   })
 
   it('keys each chip by what it counts, so a count that changes keeps its chip', () => {
@@ -148,7 +152,8 @@ describe('the rule chips', () => {
     const [away, home] = pills()
     expect(fadingIn(away.firstElementChild)).equals(false)
     state.liveData.plays.allPlays.push(homeRun('top'))
-    await render(<RuleChips state={state} teams={TEAMS} />)
+    // A new game state, as each step of the screen makes one.
+    await render(<RuleChips state={{ ...state }} teams={TEAMS} />)
     await frame()
     // The same pills: only the words that changed are drawn anew, fading in
     // over the old, which fade out where they stood in the same pill.
@@ -178,6 +183,7 @@ describe('the rule chips', () => {
   it('has none for Baseball', async () => {
     const state = scoringSession(gameFixture)
     expect(ruleChips(state, TEAMS)).deep.equals([])
+    expect(hasRuleChips(state)).equals(false)
     await render(<RuleChips state={state} teams={TEAMS} />)
     expect(document.querySelector('[data-testid="ruleChips"]')).equals(null)
   })

@@ -104,6 +104,30 @@ describe('PositionFieldPicker', function () {
     expect(toggle('C').getAttribute('aria-selected')).equals('false')
   })
 
+  it('reports a tap to the newest handler it was drawn with', async () => {
+    const first: string[] = []
+    const second: string[] = []
+    await show(200, ['SS'], position => first.push(position))
+    // A form redrawn on a keystroke hands the picker a new handler.
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <View style={{ width: 200 }}>
+            <PositionFieldPicker
+              positions={['SS']}
+              onToggle={position => second.push(position)}
+            />
+          </View>
+        </ThemeProvider>
+      )
+    })
+    await act(async () => {
+      toggle('C').click()
+    })
+    expect(first).deep.equals([])
+    expect(second).deep.equals(['C'])
+  })
+
   const TEN: PlayerPosition[] = [
     'P',
     'C',

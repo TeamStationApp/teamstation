@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useCallback, useRef } from 'react'
 import { Pressable, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
@@ -79,11 +79,104 @@ export function drawnSpots(
   return spots.filter(spot => drawn.has(spot.position))
 }
 
+/** One position's toggle, where it stands on the field. */
+const PositionToggle = React.memo(function PositionToggle({
+  position,
+  x,
+  top,
+  on,
+  off,
+  onToggle
+}: {
+  position: PlayerPosition
+  x: number
+  top: number
+  on: boolean
+  off: boolean
+  onToggle: (position: PlayerPosition) => void
+}): React.ReactElement {
+  const theme = useTheme()
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Player position ${position}`}
+      accessibilityState={{ selected: on, disabled: off }}
+      // react-native-web does not render `aria-selected` from
+      // `accessibilityState` on a button, so the web says it directly.
+      aria-selected={on}
+      disabled={off}
+      onPress={() => {
+        onToggle(position)
+      }}
+      style={{
+        position: 'absolute',
+        // `x` of the width the toggles can move across, the field's
+        // less one toggle, as a share of the field: placed in its first
+        // drawing, never moved once the field is measured.
+        left: `${x * 100}%`,
+        marginLeft: -x * TOGGLE,
+        top,
+        width: TOGGLE,
+        height: TOGGLE,
+        alignItems: 'center',
+        justifyContent: 'center'
+      }}
+    >
+      {/* The toggle's disc and its words blend to their new look as
+          it is tapped on or off, or turned off: never in one frame. */}
+      <Animated.View
+        testID="positionToggleFace"
+        style={[
+          {
+            position: 'absolute',
+            inset: 0,
+            alignItems: 'center',
+            justifyContent: 'center',
+            opacity: off ? 0.5 : 1
+          },
+          DIMMING
+        ]}
+      >
+        <Animated.View
+          style={[
+            {
+              position: 'absolute',
+              inset: 0,
+              borderRadius: TOGGLE / 2,
+              borderWidth: 1,
+              borderColor: theme.defaultBorderColor,
+              backgroundColor: on
+                ? theme.pillActiveBackground
+                : theme.pillBackground
+            },
+            DISC_CHANGE
+          ]}
+        />
+        <Animated.Text
+          style={[
+            {
+              fontFamily: theme.semiBoldTextFont,
+              fontSize: theme.rem(0.875),
+              color: on ? theme.pillActiveTextColor : theme.pillTextColor
+            },
+            WORDS_CHANGE
+          ]}
+        >
+          {position}
+        </Animated.Text>
+      </Animated.View>
+    </Pressable>
+  )
+})
+
 /**
  * The positions a player plays, chosen where they stand on a field. Only the
  * `offered` positions can be tapped; one the player holds that is not
  * offered (SF on a Baseball team) is drawn marked and cannot be tapped off,
  * since its save keeps it as stored.
+ *
+ * Each toggle is memoized and handed one tap handler that stays the same, so
+ * a form redrawn on every keystroke redraws only the toggles that changed.
  */
 export function PositionFieldPicker({
   positions,
@@ -96,7 +189,11 @@ export function PositionFieldPicker({
   disabled?: boolean
   offered?: readonly PlayerPosition[]
 }): React.ReactElement {
-  const theme = useTheme()
+  const latest = useRef(onToggle)
+  latest.current = onToggle
+  const toggle = useCallback((position: PlayerPosition) => {
+    latest.current(position)
+  }, [])
   return (
     <View
       testID="Position field"
@@ -106,82 +203,17 @@ export function PositionFieldPicker({
         alignSelf: 'stretch'
       }}
     >
-      {drawnSpots(offered, positions).map(({ position, x, top }) => {
-        const on = positions.includes(position)
-        const off = disabled || !offered.includes(position)
-        return (
-          <Pressable
-            key={position}
-            accessibilityRole="button"
-            accessibilityLabel={`Player position ${position}`}
-            accessibilityState={{ selected: on, disabled: off }}
-            // react-native-web does not render `aria-selected` from
-            // `accessibilityState` on a button, so the web says it directly.
-            aria-selected={on}
-            disabled={off}
-            onPress={() => {
-              onToggle(position)
-            }}
-            style={{
-              position: 'absolute',
-              // `x` of the width the toggles can move across, the field's
-              // less one toggle, as a share of the field: placed in its first
-              // drawing, never moved once the field is measured.
-              left: `${x * 100}%`,
-              marginLeft: -x * TOGGLE,
-              top,
-              width: TOGGLE,
-              height: TOGGLE,
-              alignItems: 'center',
-              justifyContent: 'center'
-            }}
-          >
-            {/* The toggle's disc and its words blend to their new look as
-                it is tapped on or off, or turned off: never in one frame. */}
-            <Animated.View
-              testID="positionToggleFace"
-              style={[
-                {
-                  position: 'absolute',
-                  inset: 0,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  opacity: off ? 0.5 : 1
-                },
-                DIMMING
-              ]}
-            >
-              <Animated.View
-                style={[
-                  {
-                    position: 'absolute',
-                    inset: 0,
-                    borderRadius: TOGGLE / 2,
-                    borderWidth: 1,
-                    borderColor: theme.defaultBorderColor,
-                    backgroundColor: on
-                      ? theme.pillActiveBackground
-                      : theme.pillBackground
-                  },
-                  DISC_CHANGE
-                ]}
-              />
-              <Animated.Text
-                style={[
-                  {
-                    fontFamily: theme.semiBoldTextFont,
-                    fontSize: theme.rem(0.875),
-                    color: on ? theme.pillActiveTextColor : theme.pillTextColor
-                  },
-                  WORDS_CHANGE
-                ]}
-              >
-                {position}
-              </Animated.Text>
-            </Animated.View>
-          </Pressable>
-        )
-      })}
+      {drawnSpots(offered, positions).map(({ position, x, top }) => (
+        <PositionToggle
+          key={position}
+          position={position}
+          x={x}
+          top={top}
+          on={positions.includes(position)}
+          off={disabled || !offered.includes(position)}
+          onToggle={toggle}
+        />
+      ))}
     </View>
   )
 }

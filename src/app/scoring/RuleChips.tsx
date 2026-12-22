@@ -1,4 +1,4 @@
-import React, { useRef } from 'react'
+import React, { useMemo, useRef } from 'react'
 import { View } from 'react-native'
 import Animated, {
   Easing,
@@ -61,6 +61,18 @@ export function ruleChipItems(
 }
 
 /**
+ * Whether the game draws any chip now (`ruleChipItems` is not empty), read
+ * from its limits alone, without counting a play.
+ */
+export function hasRuleChips(state: GameState): boolean {
+  return (
+    homeRunLimitOf(state, 'away') != null ||
+    homeRunLimitOf(state, 'home') != null ||
+    runLimitOf(state) != null
+  )
+}
+
+/**
  * A chip's neighbours slide to their new places as a chip comes or goes, on
  * `EASE_OUT`'s curve (a bezier the web can play too). Reduce Motion is read
  * by the row, which cross-fades them instead.
@@ -110,7 +122,11 @@ export function RuleChips({
 }): React.ReactElement | null {
   const reduced = useMotionPreference(true)
   // The same list while the chips say the same, for `useLeaving`.
-  const now = ruleChipItems(state, teams)
+  // Counted once per game state, not on every render (a drag's frames).
+  const now = useMemo(
+    () => ruleChipItems(state, { away: teams.away, home: teams.home }),
+    [state, teams.away, teams.home]
+  )
   const chips = useRef(now)
   if (!sameChips(chips.current, now)) chips.current = now
   const { entries, gone } = useLeaving(chips.current, chipKey)
