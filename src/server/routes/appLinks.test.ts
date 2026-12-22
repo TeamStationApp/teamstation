@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 
 import { expect } from 'chai'
 import express from 'express'
-import { after, before, describe, it } from 'mocha'
+import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 
 import { asAppLinksConfig } from '../appLinks/config'
 import { errorHandler, notFoundHandler } from '../middleware/withErrors'
@@ -55,9 +55,9 @@ describe('app link hosts', function () {
   let port = 0
 
   /** Serves the routes for a server at `publicUrl`, which a test then asks. */
-  async function serve(publicUrl: string): Promise<void> {
+  async function serve(publicUrl: string, config = appLinks): Promise<void> {
     const app = express()
-    app.use(appLinkRoutes({ appLinks, publicUrl }))
+    app.use(appLinkRoutes({ appLinks: config, publicUrl }))
     app.use(notFoundHandler)
     app.use(errorHandler)
     server = app.listen(0, '127.0.0.1')
@@ -244,9 +244,9 @@ describe('app link hosts', function () {
         expect(apple.applinks.details[0].appIDs).deep.equals([
           'TEAM000000.test.example.app1'
         ])
-        expect(apple.webcredentials.apps).includes(
+        expect(apple.webcredentials.apps).deep.equals([
           'TEAM000000.test.example.app1'
-        )
+        ])
         expect(android).deep.equals([
           {
             ...granted,
@@ -256,6 +256,79 @@ describe('app link hosts', function () {
           claimed('https://app1.example.test')
         ])
       })
+    })
+
+    describe('for each deployment’s registered apps', function () {
+      /** A TeamStation app's entry, as `appLinksBlock` writes it. */
+      const entry = (origin: string, id: string): object => ({
+        origin,
+        tvLogin: true,
+        apple: { appIds: [`TEAM000000.${id}`] },
+        android: { packageName: id, sha256CertFingerprints: [FINGERPRINT] }
+      })
+      const stable = entry('https://app.teamstation.app', 'app.teamstation.app')
+      const develop = (origin: string): object =>
+        entry(origin, 'app.teamstation.develop')
+      const director = {
+        origin: 'https://director.teamstation.app',
+        apple: { appIds: ['TEAM000000.app.teamstation.director'] }
+      }
+      const DEVELOP = 'https://develop.teamstation.app'
+      const SEAT_3 = 'https://develop3.teamstation.app'
+
+      let site: typeof server
+      let sitePort = 0
+      beforeEach(function () {
+        ;[site, sitePort] = [server, port]
+      })
+      afterEach(function () {
+        if (server !== site) server?.close()
+        ;[server, port] = [site, sitePort]
+      })
+
+      for (const { name, publicUrl, apps, granted } of [
+        {
+          name: 'production, whose site is no app’s link host, grants the stable app',
+          publicUrl: 'https://web.teamstation.app',
+          apps: [stable, director],
+          granted: ['app.teamstation.app']
+        },
+        {
+          name: 'the develop server grants the develop app and not the stable one',
+          publicUrl: DEVELOP,
+          apps: [stable, develop(DEVELOP), director],
+          granted: ['app.teamstation.develop']
+        },
+        {
+          name: 'a seat registered as a link host grants the develop app, once',
+          publicUrl: SEAT_3,
+          apps: [stable, develop(DEVELOP), director, develop(SEAT_3)],
+          granted: ['app.teamstation.develop']
+        },
+        {
+          name: 'a seat with no entry of its own grants every TeamStation app',
+          publicUrl: SEAT_3,
+          apps: [stable, develop(DEVELOP), director],
+          granted: ['app.teamstation.app', 'app.teamstation.develop']
+        }
+      ])
+        it(name, async function () {
+          await serve(publicUrl, asAppLinksConfig({ apps }))
+          const [apple, android] = await files(new URL(publicUrl).host)
+          expect(apple.webcredentials.apps).deep.equals(
+            granted.map(id => `TEAM000000.${id}`)
+          )
+          const credentials = android.filter((statement: any) =>
+            statement.relation.includes(
+              'delegate_permission/common.get_login_creds'
+            )
+          )
+          expect(
+            credentials.map(
+              ({ target }: any) => target.package_name ?? target.site
+            )
+          ).deep.equals([...granted, publicUrl])
+        })
     })
   })
 
