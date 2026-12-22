@@ -285,10 +285,11 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
    * The page sent to its end with only the room the anchor needs after the
    * content: none kept for where the page was. The end is recorded as the
    * head's, so the browser pulling the page back as that room goes is not
-   * taken for a shrink to undo.
+   * taken for a shrink to undo. `within` leaves a page that is not past the
+   * end where it is.
    */
   const release = useCallback(
-    (animated: boolean, light = false): void => {
+    (animated: boolean, light = false, within = false): void => {
       const page = scroller()
       if (page == null || lastOffset.current == null) return
       const { pinAt: pin, contentBottom, viewport } = measure(light)
@@ -309,8 +310,9 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         state.current = scrolled(state.current, Math.min(page.scrollTop, end))
         page.scroll({ top: end, behavior: 'smooth' })
       } else {
-        page.scrollTop = end
-        state.current = scrolled(state.current, end)
+        const to = within ? Math.min(page.scrollTop, end) : end
+        page.scrollTop = to
+        state.current = scrolled(state.current, to)
       }
       paint()
       latest.current.onScroll()
@@ -371,8 +373,20 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         releaseRef.current(false, light)
         return
       }
+      if (latest.current.letsGo?.() === true) {
+        releaseRef.current(false, light, true)
+        return
+      }
       const { pinAt: pin, contentBottom, viewport } = measure(light)
+      const lost = pinAt.current - pin
       pinAt.current = pin
+      // A card that shrank above what is being read: the browser moved the
+      // page up as far to keep the line where it is, so that is where it is.
+      if (page != null && lost > 0) {
+        const up = state.current.y - page.scrollTop
+        if (up > 0 && up <= lost + 1)
+          state.current = scrolled(state.current, page.scrollTop)
+      }
       const at = state.current.y
       const bottom = contentBottom + latest.current.tail
       contentEnd.current = Math.max(lastOffset.current + pin, bottom - viewport)
@@ -464,6 +478,10 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       // Following its end: left at the new end, with no room under it.
       if (followingEnd()) {
         releaseRef.current(false)
+        return
+      }
+      if (latest.current.letsGo?.() === true) {
+        releaseRef.current(false, false, true)
         return
       }
       if (spacer.current != null) {

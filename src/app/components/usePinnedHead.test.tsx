@@ -43,6 +43,8 @@ interface HarnessProps {
   followEnd?: boolean
   /** Whether the page follows its end this moment, read live. */
   followsEnd?: () => boolean
+  /** All there was to read has gone. */
+  letsGo?: () => boolean
 }
 
 interface SceneProps extends HarnessProps {
@@ -80,6 +82,7 @@ function Harness(props: HarnessProps): React.ReactElement {
   head = usePinnedHead({
     followEnd: props.followEnd,
     followsEnd: props.followsEnd,
+    letsGo: props.letsGo,
     onPosition: track
       ? at => {
           positions.push(at)
@@ -519,6 +522,51 @@ describe('the pinned head in a browser', function () {
     }
   })
 
+  it('leaves the page where the browser moved it to keep the line being read as the card shrinks above it, and still undoes a longer pull', async function () {
+    const watchers: Array<() => void> = []
+    const globals = globalThis as { ResizeObserver?: unknown }
+    const before = globals.ResizeObserver
+    globals.ResizeObserver = class {
+      constructor(callback: () => void) {
+        watchers.push(callback)
+      }
+
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    const shrink = async (by: number, pulled: number): Promise<void> => {
+      LAYOUT.pills.top -= by
+      LAYOUT.content.top -= by
+      LAYOUT.row.top -= by
+      scrollTop -= pulled
+      await act(async () => {
+        for (const watcher of watchers) watcher()
+      })
+    }
+    try {
+      await mount()
+      const at = PIN_AT + 200
+      await setScroll(at)
+      const pinned = named('pills').style.top
+      await shrink(40, 40)
+      expect(scrollTop).equals(at - 40)
+      expect(named('pills').style.top).equals(pinned)
+      // The browser's own scroll event then finds nothing to undo.
+      await setScroll(at - 40)
+      expect(scrollTop).equals(at - 40)
+      await shrink(-40, 0)
+      // More than the card lost is the page pulled back: put back.
+      await shrink(40, 90)
+      expect(scrollTop).equals(at - 40)
+    } finally {
+      LAYOUT.pills.top += 40
+      LAYOUT.content.top += 40
+      LAYOUT.row.top += 40
+      globals.ResizeObserver = before
+    }
+  })
+
   it('holds a row anchor as the rows above it settle, with no room after the last row, until somebody scrolls', async function () {
     const watchers: Array<() => void> = []
     const globals = globalThis as { ResizeObserver?: unknown }
@@ -943,6 +991,35 @@ describe('the pinned head in a browser', function () {
       unlay()
     }
   })
+  it('lets a page go to its new end as all there was to read goes, and leaves one that is not past it', async function () {
+    const unlay = layOutPage()
+    const resizes = watchResizes()
+    const height = LAYOUT.content.height
+    try {
+      await mount({ track: true, letsGo: () => true })
+      const at = contentEnd() - 50
+      await setScroll(at)
+      LAYOUT.content.height -= 20
+      await resizes.fire()
+      expect(named('scroller').scrollTop).equals(at)
+      LAYOUT.content.height -= 100
+      await resizes.fire()
+      expect(named('scroller').scrollTop).equals(contentEnd())
+      expect(positions.at(-1)).deep.equals({
+        y: contentEnd(),
+        end: contentEnd()
+      })
+      // The browser pulls it back before it is measured: not put back.
+      LAYOUT.content.height -= 40
+      await setScroll(contentEnd())
+      expect(named('scroller').scrollTop).equals(contentEnd())
+    } finally {
+      LAYOUT.content.height = height
+      resizes.restore()
+      unlay()
+    }
+  })
+
   it('keeps the room when a page that followed its end was scrolled up since the last render', async function () {
     const unlay = layOutPage()
     const resizes = watchResizes()
