@@ -471,6 +471,11 @@ export const enUs = {
   setting_stepper_decrease: 'Decrease %s',
   setting_stepper_increase: 'Increase %s',
   setting_stepper_value: '%s: %s',
+  // The exit velocity a division counts as hard hit, on its settings
+  hard_hit_speed: 'Hard hit speed (mph)',
+  hard_hit_hint:
+    'With a radar, a ball hit this fast or faster counts as hard hit. Line drives and ground balls to the outfield always do.',
+  hard_hit_not_saved: 'The hard hit speed was not saved.',
   // Playing Time Rules: a division's or a team's, from a row on its settings
   playing_time_title: 'Playing Time Rules',
   playing_time_subtitle_division:

@@ -1,9 +1,19 @@
-import React from 'react'
+import React, { useEffect } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
 import { lstrings, sprintf } from '../../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../../theme/ThemeContext'
+import { EASE_OUT } from '../presenceMotion'
 import { settingRowStyles } from './settingRowStyles'
+
+/** How faint − or + is at its end of the run. */
+const END_OPACITY = 0.35
 
 /**
  * A setting that is one of a run of values, stepped through with − and +:
@@ -48,15 +58,9 @@ export function SettingStepperRow<Value extends string | number>({
         onPress={() => {
           if (next != null) onChange(next)
         }}
-        style={({ pressed }) => [
-          styles.button,
-          next == null && styles.end,
-          pressed && styles.pressed
-        ]}
+        style={({ pressed }) => [styles.button, pressed && styles.pressed]}
       >
-        <Text selectable={false} style={styles.sign}>
-          {by < 0 ? '−' : '+'}
-        </Text>
+        <Sign end={next == null}>{by < 0 ? '−' : '+'}</Sign>
       </Pressable>
     )
   }
@@ -87,6 +91,29 @@ export function SettingStepperRow<Value extends string | number>({
   )
 }
 
+/** A − or +, which fades as its end of the run is reached and left. */
+function Sign(props: { end: boolean; children: string }): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const to = props.end ? END_OPACITY : 1
+  const opacity = useSharedValue(to)
+  const fading = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  useEffect(() => {
+    // The same with Reduce Motion on: nothing moves.
+    opacity.value = withTiming(to, {
+      duration: 160,
+      easing: EASE_OUT,
+      reduceMotion: ReduceMotion.Never
+    })
+  }, [to, opacity])
+  return (
+    <Animated.View style={fading}>
+      <Text selectable={false} style={styles.sign}>
+        {props.children}
+      </Text>
+    </Animated.View>
+  )
+}
+
 const getStyles = cacheStyles((theme: Theme) => ({
   stepper: {
     flexDirection: 'row' as const,
@@ -99,7 +126,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center' as const,
     justifyContent: 'center' as const
   },
-  end: { opacity: 0.35 },
   pressed: { opacity: 0.6 },
   sign: {
     fontFamily: theme.semiBoldTextFont,

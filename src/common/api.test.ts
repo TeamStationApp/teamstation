@@ -6382,3 +6382,30 @@ describe('a game’s rules', function () {
     expect(failure).to.be.instanceOf(Error)
   })
 })
+
+describe('a division’s hard-hit speed', function () {
+  it('is saved by its own name, null for the default', async function () {
+    const { fetch, calls } = stubFetch(200, {
+      kind: 'division',
+      id: 'div_1',
+      name: 'Demo Division',
+      imageUrl: null,
+      locality: null
+    })
+    const client = new TeamStationClient({ baseUrl: 'http://x/api/v1', fetch })
+    for (const hardHitMph of [65, null])
+      await client.updateGroup(
+        { kind: 'division', id: 'div 1' },
+        { hardHitMph }
+      )
+    expect(
+      calls.map(call => [call.method, call.url, JSON.parse(call.body!)])
+    ).deep.equals(
+      [65, null].map(hardHitMph => [
+        'PUT',
+        'http://x/api/v1/groups/division/div%201',
+        { hardHitMph }
+      ])
+    )
+  })
+})
