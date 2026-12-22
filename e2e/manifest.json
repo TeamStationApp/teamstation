@@ -60411,6 +60411,51 @@
       "file": "e2e/tests/scoring/dictation/pipeline.e2e.ts"
     },
     {
+      "id": "scoring/dictation/pipeline#e24-a-ball-in-play-with-no-result",
+      "title": "Dictated pitches and plays reach the server through the real recogniser and model",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/DictationButton.tsx",
+        "src/app/scoring/dictationHook.ts",
+        "src/app/scoring/dictationSocket.ts",
+        "src/app/scoring/dictatedCompletion.ts",
+        "src/server/dictation/route.ts",
+        "src/server/dictation/interpreter.ts",
+        "src/server/dictation/stt.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [
+        "real-dictation"
+      ],
+      "apps": [],
+      "secrets": [
+        "speech"
+      ],
+      "costUsd": 1,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/dictation/pipeline",
+      "file": "e2e/tests/scoring/dictation/pipeline.e2e.ts"
+    },
+    {
       "id": "scoring/dictation/pipeline#e2b-number-six-is-the-fielder-wearing-6",
       "title": "Dictated pitches and plays reach the server through the real recogniser and model",
       "kind": "e2e",
@@ -68548,13 +68593,180 @@
       "file": "e2e/tests/scoring/live-pill/schedule-live.e2e.ts"
     },
     {
-      "id": "scoring/modals/end-game#from-each-decision",
+      "id": "scoring/modals/decision-options#long-list-scrolls-at-80",
+      "title": "A play’s questions show spaced gray options in a sheet that slides both ways",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ScoringDecisionSheet.tsx",
+        "src/app/scoring/useHeldSheet.tsx",
+        "src/app/scoring/ScoringSheet.tsx",
+        "src/app/scoring/RunnerControls.tsx",
+        "src/app/scoring/ErrorCreditSheet.tsx",
+        "src/app/scoring/TiebreakerSheets.tsx",
+        "src/app/scoring/EndGameConfirmation.tsx",
+        "src/app/components/Swapped.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/modals/decision-options",
+      "file": "e2e/tests/scoring/modals/decision-options.e2e.ts"
+    },
+    {
+      "id": "scoring/modals/decision-options#no-end-game",
+      "title": "A play’s questions show spaced gray options in a sheet that slides both ways",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ScoringDecisionSheet.tsx",
+        "src/app/scoring/useHeldSheet.tsx",
+        "src/app/scoring/ScoringSheet.tsx",
+        "src/app/scoring/RunnerControls.tsx",
+        "src/app/scoring/ErrorCreditSheet.tsx",
+        "src/app/scoring/TiebreakerSheets.tsx",
+        "src/app/scoring/EndGameConfirmation.tsx",
+        "src/app/components/Swapped.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/modals/decision-options",
+      "file": "e2e/tests/scoring/modals/decision-options.e2e.ts"
+    },
+    {
+      "id": "scoring/modals/decision-options#pills-spaced-and-gray",
+      "title": "A play’s questions show spaced gray options in a sheet that slides both ways",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ScoringDecisionSheet.tsx",
+        "src/app/scoring/useHeldSheet.tsx",
+        "src/app/scoring/ScoringSheet.tsx",
+        "src/app/scoring/RunnerControls.tsx",
+        "src/app/scoring/ErrorCreditSheet.tsx",
+        "src/app/scoring/TiebreakerSheets.tsx",
+        "src/app/scoring/EndGameConfirmation.tsx",
+        "src/app/components/Swapped.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/modals/decision-options",
+      "file": "e2e/tests/scoring/modals/decision-options.e2e.ts"
+    },
+    {
+      "id": "scoring/modals/decision-options#slides-both-ways",
+      "title": "A play’s questions show spaced gray options in a sheet that slides both ways",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ScoringDecisionSheet.tsx",
+        "src/app/scoring/useHeldSheet.tsx",
+        "src/app/scoring/ScoringSheet.tsx",
+        "src/app/scoring/RunnerControls.tsx",
+        "src/app/scoring/ErrorCreditSheet.tsx",
+        "src/app/scoring/TiebreakerSheets.tsx",
+        "src/app/scoring/EndGameConfirmation.tsx",
+        "src/app/components/Swapped.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/modals/decision-options",
+      "file": "e2e/tests/scoring/modals/decision-options.e2e.ts"
+    },
+    {
+      "id": "scoring/modals/end-game#from-the-menu",
       "title": "End Game files what is decided and Undo brings back what it left",
       "kind": "e2e",
       "covers": [
         "src/app/scoring/ScoringScreen.tsx",
-        "src/app/scoring/ErrorCreditSheet.tsx",
-        "src/app/scoring/TiebreakerSheets.tsx",
+        "src/app/scoring/EndGameConfirmation.tsx",
         "src/common/scoring/session.ts",
         "src/app/field/**"
       ],

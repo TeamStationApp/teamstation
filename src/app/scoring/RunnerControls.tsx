@@ -1,14 +1,18 @@
 import React from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { Text, View } from 'react-native'
 
 import { hasEligiblePitch, homeBackProposal } from '../../common/scoring/rules'
 import { CancelAction } from '../components/CancelAction'
 import type { BaseProjection } from '../field/fieldTypes'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
-import { ScoringDecisionSheet } from './EndGameConfirmation'
 import { chainBackError, chainDropError, chainOutError } from './runnerChain'
 import { choiceDecisionFrame, homeDecisionFrame } from './runnerControlLayout'
+import {
+  type DecisionContent,
+  DecisionOption,
+  ScoringDecisionSheet
+} from './ScoringDecisionSheet'
 import {
   hasCurrentRunnerPitch,
   runnerDecisionError,
@@ -16,87 +20,189 @@ import {
 } from './scoringFlow'
 import { fielderName } from './scoringSelectors'
 import { ScoringButton, ScoringError } from './ScoringSheet'
-import { useScoringSheetTheme } from './scoringSheetTheme'
 import type { ScoringEvent, ScoringState } from './scoringTypes'
-export function RunnerControls({
-  state,
-  anchor,
-  projection,
-  dispatch
-}: {
+interface RunnerProps {
   state: ScoringState
   anchor: { x: number; y: number } | null
   projection?: BaseProjection
   dispatch: (event: ScoringEvent) => void
-}): React.ReactElement | null {
-  const theme = useTheme()
-  const pickerTheme = useScoringSheetTheme()
+}
+
+/**
+ * What the scorer decides about a runner: on the field, Safe, Out and Back
+ * beside him; and, in a sheet over it, why he moved and who put him out.
+ * While `active` is off nothing on the field is drawn, and a sheet that was
+ * up leaves.
+ */
+export function RunnerControls({
+  active,
+  ...props
+}: RunnerProps & { active: boolean }): React.ReactElement {
+  return (
+    <>
+      {active && <FieldDecisions {...props} />}
+      <ScoringDecisionSheet
+        content={active ? runnerDecision(props.state, props.dispatch) : null}
+      />
+    </>
+  )
+}
+
+/** The decision about a runner this phase asks in a sheet, if any. */
+function runnerDecision(
+  state: ScoringState,
+  dispatch: (event: ScoringEvent) => void
+): DecisionContent | null {
   const action = state.runnerAction
+  const cancel = (): void => {
+    dispatch({ type: 'RUNNER_CANCEL' })
+  }
   const choice = state.pendingPlay?.fieldersChoice
   if (state.phase === 'fieldersChoice' && choice?.choosingPutout != null) {
     const runner = state.session.gameData.players[choice.choosingPutout]
     const first = Math.max(0, ...choice.runners.map(move => move.putout ?? 0))
-    return (
-      <ScoringDecisionSheet
-        fullScreen
-        title={`Who put out ${runner.fullName}?`}
-        onClose={() => {
-          dispatch({ type: 'CHOICE_CANCEL', generation: state.generation })
-        }}
-      >
-        {choice.route.slice(first).map((hop, offset) => {
-          const index = first + offset
-          const name = fielderName(state.session, hop.id)
-          return (
-            <Pressable
-              key={index}
-              accessibilityRole="button"
-              accessibilityLabel={`Putout by ${name}, ${index === 0 ? 'fielded ball' : `catch ${index}`}`}
-              style={{
-                minHeight: 48,
-                padding: 12,
-                gap: 4,
-                borderBottomWidth: 1,
-                borderBottomColor: pickerTheme.defaultBorderColor
-              }}
-              onPress={() => {
-                dispatch({
-                  type: 'CHOICE_DECIDE',
-                  id: runner.id,
-                  decision: 'out',
-                  putout: index,
-                  generation: state.generation
-                })
-              }}
-            >
-              <Text
-                style={{
-                  color: pickerTheme.primaryTextColor,
-                  fontFamily: pickerTheme.semiBoldTextFont
-                }}
-              >
-                {name}
-              </Text>
-              <Text
-                style={{
-                  color: pickerTheme.secondaryTextColor,
-                  fontFamily: pickerTheme.regularTextFont
-                }}
-              >
-                {index === 0 ? 'Fielded the ball' : `Catch ${index}`}
-              </Text>
-            </Pressable>
-          )
-        })}
-      </ScoringDecisionSheet>
-    )
+    return {
+      key: `putout:${runner.id}`,
+      title: `Who put out ${runner.fullName}?`,
+      onClose: () => {
+        dispatch({ type: 'CHOICE_CANCEL', generation: state.generation })
+      },
+      children: choice.route.slice(first).map((hop, offset) => {
+        const index = first + offset
+        const name = fielderName(state.session, hop.id)
+        return (
+          <DecisionOption
+            key={index}
+            label={`Putout by ${name}, ${index === 0 ? 'fielded ball' : `catch ${index}`}`}
+            text={name}
+            detail={index === 0 ? 'Fielded the ball' : `Catch ${index}`}
+            onPress={() => {
+              dispatch({
+                type: 'CHOICE_DECIDE',
+                id: runner.id,
+                decision: 'out',
+                putout: index,
+                generation: state.generation
+              })
+            }}
+          />
+        )
+      })
+    }
   }
+  if (state.phase === 'runnerErrorReuse')
+    return {
+      key: 'errorReuse',
+      title: 'Was this the same error?',
+      onClose: cancel,
+      children: (
+        <>
+          <DecisionOption
+            label="Use previous error"
+            onPress={() => {
+              dispatch({ type: 'RUNNER_ERROR_REUSE', reuse: true })
+            }}
+          />
+          <DecisionOption
+            label="Record another error"
+            onPress={() => {
+              dispatch({ type: 'RUNNER_ERROR_REUSE', reuse: false })
+            }}
+          />
+        </>
+      )
+    }
+  if (state.phase === 'runnerPitch' && action?.reason === 'Passed Ball')
+    return {
+      key: 'passedBall',
+      title: 'Was the passed ball the previous pitch?',
+      onClose: cancel,
+      children: (
+        <>
+          <DecisionOption
+            label="YES"
+            disabled={!hasCurrentRunnerPitch(state)}
+            onPress={() => {
+              dispatch({ type: 'RUNNER_PITCH', addBall: false })
+            }}
+          />
+          <DecisionOption
+            label="NO"
+            disabled={state.session.pending != null}
+            onPress={() => {
+              dispatch({ type: 'RUNNER_PITCH_NEW' })
+            }}
+          />
+          {state.session.pending != null && (
+            <ScoringError message="Finish the current play before adding another pitch." />
+          )}
+        </>
+      )
+    }
+  if (state.phase === 'runnerPitch')
+    return {
+      key: 'pitch',
+      title: action!.reason!,
+      onClose: cancel,
+      children: (
+        <>
+          <DecisionOption
+            label="Add a pitched ball to the count"
+            disabled={state.session.pending != null}
+            onPress={() => {
+              dispatch({ type: 'RUNNER_PITCH', addBall: true })
+            }}
+          />
+          <DecisionOption
+            label={`Use previous pitch as ${action!.reason!.toLowerCase()}`}
+            disabled={!hasEligiblePitch(state.session)}
+            onPress={() => {
+              dispatch({ type: 'RUNNER_PITCH', addBall: false })
+            }}
+          />
+          {!hasEligiblePitch(state.session) && (
+            <ScoringError message="No previous ball or strike is available." />
+          )}
+          {state.session.pending != null && (
+            <ScoringError message="Finish the current play before adding another pitch." />
+          )}
+        </>
+      )
+    }
+  if (state.phase === 'runnerReason')
+    return {
+      key: `reason:${action?.decision ?? ''}`,
+      title: action?.decision === 'safe' ? 'Runner advance' : 'Runner out',
+      onClose: cancel,
+      children: runnerReasons(state).map(reason => (
+        <DecisionOption
+          key={reason}
+          label={reason}
+          onPress={() => {
+            dispatch({ type: 'RUNNER_REASON', reason })
+          }}
+        />
+      ))
+    }
+  return null
+}
+
+/** The runner's Safe, Out and Back, and a Cancel, drawn on the field. */
+function FieldDecisions({
+  state,
+  anchor,
+  projection,
+  dispatch
+}: RunnerProps): React.ReactElement | null {
+  const theme = useTheme()
+  const action = state.runnerAction
   const choiceRunners =
     state.pendingPlay?.fieldersChoice?.runners.filter(
       move => move.decision == null
     ) ?? []
   if (state.phase === 'fieldersChoice')
-    return projection == null ? null : (
+    return projection == null ||
+      state.pendingPlay?.fieldersChoice?.choosingPutout != null ? null : (
       <View pointerEvents="box-none" style={{ position: 'absolute', inset: 0 }}>
         {choiceRunners.map((move, index) => {
           const name = state.session.gameData.players[move.playerId].fullName
@@ -230,30 +336,6 @@ export function RunnerControls({
       </View>
     )
   }
-  if (state.phase === 'runnerErrorReuse')
-    return (
-      <ScoringDecisionSheet
-        title="Was this the same error?"
-        onClose={() => {
-          dispatch({ type: 'RUNNER_CANCEL' })
-        }}
-      >
-        <ScoringButton
-          row
-          label="Use previous error"
-          onPress={() => {
-            dispatch({ type: 'RUNNER_ERROR_REUSE', reuse: true })
-          }}
-        />
-        <ScoringButton
-          row
-          label="Record another error"
-          onPress={() => {
-            dispatch({ type: 'RUNNER_ERROR_REUSE', reuse: false })
-          }}
-        />
-      </ScoringDecisionSheet>
-    )
   if (state.phase === 'runnerError' || state.phase === 'runnerPitchType')
     return (
       <View style={{ position: 'absolute', bottom: 130, alignSelf: 'center' }}>
@@ -264,87 +346,6 @@ export function RunnerControls({
           }}
         />
       </View>
-    )
-  if (state.phase === 'runnerPitch' && action?.reason === 'Passed Ball')
-    return (
-      <ScoringDecisionSheet
-        title="Was the passed ball the previous pitch?"
-        onClose={() => {
-          dispatch({ type: 'RUNNER_CANCEL' })
-        }}
-      >
-        <ScoringButton
-          row
-          label="YES"
-          disabled={!hasCurrentRunnerPitch(state)}
-          onPress={() => {
-            dispatch({ type: 'RUNNER_PITCH', addBall: false })
-          }}
-        />
-        <ScoringButton
-          row
-          label="NO"
-          disabled={state.session.pending != null}
-          onPress={() => {
-            dispatch({ type: 'RUNNER_PITCH_NEW' })
-          }}
-        />
-        {state.session.pending != null && (
-          <ScoringError message="Finish the current play before adding another pitch." />
-        )}
-      </ScoringDecisionSheet>
-    )
-  if (state.phase === 'runnerPitch')
-    return (
-      <ScoringDecisionSheet
-        title={action!.reason!}
-        onClose={() => {
-          dispatch({ type: 'RUNNER_CANCEL' })
-        }}
-      >
-        <ScoringButton
-          row
-          label="Add a pitched ball to the count"
-          disabled={state.session.pending != null}
-          onPress={() => {
-            dispatch({ type: 'RUNNER_PITCH', addBall: true })
-          }}
-        />
-        <ScoringButton
-          row
-          label={`Use previous pitch as ${action!.reason!.toLowerCase()}`}
-          disabled={!hasEligiblePitch(state.session)}
-          onPress={() => {
-            dispatch({ type: 'RUNNER_PITCH', addBall: false })
-          }}
-        />
-        {!hasEligiblePitch(state.session) && (
-          <ScoringError message="No previous ball or strike is available." />
-        )}
-        {state.session.pending != null && (
-          <ScoringError message="Finish the current play before adding another pitch." />
-        )}
-      </ScoringDecisionSheet>
-    )
-  if (state.phase === 'runnerReason')
-    return (
-      <ScoringDecisionSheet
-        title={action?.decision === 'safe' ? 'Runner advance' : 'Runner out'}
-        onClose={() => {
-          dispatch({ type: 'RUNNER_CANCEL' })
-        }}
-      >
-        {runnerReasons(state).map(reason => (
-          <ScoringButton
-            row
-            key={reason}
-            label={reason}
-            onPress={() => {
-              dispatch({ type: 'RUNNER_REASON', reason })
-            }}
-          />
-        ))}
-      </ScoringDecisionSheet>
     )
   const home = state.phase === 'homeDecision'
   if (!home && (state.phase !== 'runnerDecision' || action == null)) return null

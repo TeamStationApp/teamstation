@@ -125,7 +125,12 @@ function Preview(): React.ReactElement {
               Fixture event saved
             </Text>
           )}
-          <RunnerControls state={state} anchor={null} dispatch={dispatch} />
+          <RunnerControls
+            active
+            state={state}
+            anchor={null}
+            dispatch={dispatch}
+          />
           <ErrorCreditSheet state={state} dispatch={dispatch} />
         </>
       )}

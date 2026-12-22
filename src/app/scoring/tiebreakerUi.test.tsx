@@ -8,11 +8,7 @@ import { ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
 import { initialScoringState, scoringReducer } from './scoringMachine'
 import type { ScoringState } from './scoringTypes'
-import {
-  RunnerRosterSheet,
-  TiebreakerBases,
-  TiebreakerSetupSheet
-} from './TiebreakerSheets'
+import { TiebreakerBases, TiebreakerSheet } from './TiebreakerSheets'
 import { useTiebreakerSetup } from './useTiebreakerSetup'
 
 let root: Root | undefined
@@ -255,35 +251,110 @@ describe('tiebreaker selection lifecycle', () => {
       'rgba(0, 0, 0, 0)'
     )
   })
+  /** The tiebreaker's sheet with what it is asked, and what was chosen in it. */
+  function sheet(
+    props: Partial<React.ComponentProps<typeof TiebreakerSheet>>
+  ): React.ReactElement {
+    return (
+      <TiebreakerSheet
+        mode={undefined}
+        session={scoringSession(gameFixture)}
+        outs={1}
+        onPlace={() => undefined}
+        onOuts={() => undefined}
+        onClose={() => undefined}
+        onChoose={() => undefined}
+        onBack={() => undefined}
+        {...props}
+      />
+    )
+  }
+  const redraw = async (view: React.ReactElement): Promise<void> => {
+    await step(() => {
+      root!.render(<ThemeProvider>{view}</ThemeProvider>)
+    })
+  }
+  const settle = async (ms = 20): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+  const node = (label: string): HTMLElement | null =>
+    document.querySelector(`[aria-label="${label}"]`)
+
   it('shows an empty runner roster and actionable setup errors without fabricating a player', async () => {
     const session = scoringSession(gameFixture)
     session.liveData.boxscore.teams.away.battingOrder = []
-    await mount(
-      <RunnerRosterSheet
-        session={session}
-        base={3}
-        onChoose={() => undefined}
-        onClose={() => undefined}
-        problem="Try another base"
-      />
-    )
+    await mount(sheet({ mode: 3, session, problem: 'Try another base' }))
     expect(document.body.textContent).includes(
       'No eligible players in the batting order.'
     )
     expect(document.body.textContent).includes('Try another base')
-    await step(() => {
-      root!.render(
-        <ThemeProvider>
-          <TiebreakerSetupSheet
-            outs={1}
-            problem="Please try again"
-            onClose={() => undefined}
-            onPlace={() => undefined}
-            onOuts={() => undefined}
-          />
-        </ThemeProvider>
-      )
-    })
+    await redraw(sheet({ mode: 'settings', problem: 'Please try again' }))
     expect(document.body.textContent).includes('Please try again')
+  })
+  it('asks for a runner two to a row, and takes the choice back to the setup in the same sheet', async () => {
+    const calls: string[] = []
+    const session = scoringSession(gameFixture)
+    session.gameData.players[9].jersey = ''
+    const drawn = (
+      mode: 'settings' | 'bases' | number | undefined
+    ): React.ReactElement =>
+      sheet({
+        mode,
+        session,
+        onPlace: () => calls.push('place'),
+        onOuts: outs => calls.push(`outs ${outs}`),
+        onClose: () => calls.push('close'),
+        onChoose: id => calls.push(`runner ${id}`),
+        onBack: () => calls.push('back')
+      })
+    await mount(drawn(2))
+    const options = [
+      ...document.querySelectorAll<HTMLElement>('[aria-label^="Select runner"]')
+    ]
+    expect(options.length).greaterThan(2)
+    for (const [index, option] of options.entries()) {
+      expect(window.getComputedStyle(option).backgroundColor).equals(
+        'rgb(102, 102, 102)'
+      )
+      const row = option.parentElement!.parentElement!
+      expect(row.childElementCount, 'a row keeps two columns').equals(2)
+      expect(window.getComputedStyle(row).gap).equals('16px')
+      expect(row.contains(options[index - (index % 2)])).equals(true)
+    }
+    await step(() => {
+      options[0].click()
+    })
+    expect(calls.at(-1)).match(/^runner \d+$/)
+    await step(() => {
+      node('Cancel')!.click()
+    })
+    expect(calls.at(-1)).equals('back')
+    expect(node('End Game')).equals(null)
+
+    const open = document.querySelector('[data-testid="Scoring sheet"]')
+    await redraw(drawn('settings'))
+    await settle(300)
+    expect(document.querySelector('[data-testid="Scoring sheet"]')).equals(open)
+    expect(document.querySelector('[aria-label^="Select runner"]')).equals(null)
+    await step(() => {
+      node('Place runner on base')!.click()
+    })
+    expect(calls.at(-1)).equals('place')
+    await step(() => {
+      node('Set Outs 2')!.click()
+    })
+    expect(calls.at(-1)).equals('outs 2')
+    await step(() => {
+      node('Cancel')!.click()
+    })
+    expect(calls.at(-1)).equals('close')
+    expect(node('End Game')).equals(null)
+
+    // The bases are chosen on the field, with the sheet gone.
+    await redraw(drawn('bases'))
+    await settle()
+    expect(document.querySelector('[data-testid="Scoring sheet"]')).equals(null)
   })
 })

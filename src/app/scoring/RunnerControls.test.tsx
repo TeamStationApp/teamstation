@@ -17,12 +17,15 @@ import { RunnerControls } from './RunnerControls'
 import { initialScoringState, scoringReducer } from './scoringMachine'
 import { playerRef } from './scoringSelectors'
 import type { ScoringEvent, ScoringState } from './scoringTypes'
+/** The gray of a decision's option. */
+const OPTION = 'rgb(102, 102, 102)'
 let root: Root | undefined
 let received: ScoringEvent[] = []
 async function render(
   state: ScoringState,
   anchor: { x: number; y: number } | null = null,
-  projection?: BaseProjection
+  projection?: BaseProjection,
+  active = true
 ): Promise<void> {
   if (root == null) {
     const host = document.createElement('div')
@@ -32,6 +35,7 @@ async function render(
   await act(async () => {
     root!.render(
       <RunnerControls
+        active={active}
         state={state}
         anchor={anchor}
         projection={projection}
@@ -42,8 +46,14 @@ async function render(
     )
   })
 }
+/** The control labelled `label`, not a last question's copy fading out. */
+function standing(label: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(
+    `[aria-label="${label}"]:not([aria-hidden="true"] *)`
+  )
+}
 async function click(label: string): Promise<void> {
-  const node = document.querySelector<HTMLElement>(`[aria-label="${label}"]`)
+  const node = standing(label)
   expect(node, label).not.equals(null)
   await act(async () => {
     node!.click()
@@ -250,17 +260,16 @@ describe('runner decisions', function () {
     const receiver = state.session.gameData.players[13].fullName
     await render(state)
     expect(document.body.textContent).contains('Who put out Player 6?')
-    const title = Array.from(document.querySelectorAll<HTMLElement>('*')).find(
-      node =>
-        node.childNodes.length === 1 &&
-        node.textContent === 'Who put out Player 6?'
-    )!
-    const optionText = document.querySelector<HTMLElement>(
+    const option = document.querySelector<HTMLElement>(
       `[aria-label="Putout by ${fielder}, fielded ball"]`
-    )!.firstElementChild!
-    expect(getComputedStyle(optionText).color).equals(
-      getComputedStyle(title).color
-    )
+    )!
+    expect(option.textContent).equals(`${fielder}Fielded the ball`)
+    expect(getComputedStyle(option).backgroundColor).equals(OPTION)
+    // In a sheet over the field, no longer the whole screen.
+    expect(
+      getComputedStyle(document.querySelector('[data-testid="Scoring sheet"]')!)
+        .maxHeight
+    ).equals('80%')
     await click(`Putout by ${fielder}, fielded ball`)
     expect(received.at(-1)).deep.equals({
       type: 'CHOICE_DECIDE',
@@ -290,6 +299,9 @@ describe('runner decisions', function () {
       putout: 1
     }
     await render(state)
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 200))
+    })
     expect(
       document.querySelector(
         `[aria-label="Putout by ${fielder}, fielded ball"]`
@@ -402,6 +414,76 @@ describe('runner decisions', function () {
       )
     ).length(0)
   })
+  it('draws every sheet’s choices as pills, with no End Game among them', async () => {
+    const pills = (): string[] => {
+      const content = document.querySelector(
+        '[data-testid="Scoring sheet content"]'
+      )!
+      const buttons = [
+        ...content.querySelectorAll<HTMLElement>('[role="button"]')
+      ]
+      for (const button of buttons)
+        expect(
+          getComputedStyle(button).backgroundColor,
+          String(button.textContent)
+        ).equals(OPTION)
+      expect(document.querySelector('[aria-label="End Game"]')).equals(null)
+      return buttons.map(button => String(button.getAttribute('aria-label')))
+    }
+    // After a pitch, which a passed ball may have been.
+    const base = scoringReducer(initial(), { type: 'PITCH', kind: 'ball' })
+    base.session.liveData.linescore.offense.first = playerRef(base.session, 2)
+    const drop = (decision: 'safe' | 'out'): ScoringState =>
+      scoringReducer(base, {
+        type: 'RUNNER_DROP',
+        id: 2,
+        to: 2,
+        decision,
+        generation: base.generation
+      })
+    await render(drop('safe'))
+    expect(pills()).includes('Passed Ball')
+    expect(document.body.textContent).includes('Runner advance')
+    await render(drop('out'))
+    // A sheet that asks anew swaps the last question's options out.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 200))
+    })
+    expect(pills()).includes('Caught Stealing')
+    expect(document.body.textContent).includes('Runner out')
+    await render(
+      scoringReducer(drop('safe'), {
+        type: 'RUNNER_REASON',
+        reason: 'Passed Ball'
+      })
+    )
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 200))
+    })
+    expect(pills()).deep.equals(['YES', 'NO'])
+  })
+  it('draws nothing while it is not active, and takes a sheet that was up away', async () => {
+    const state = initial()
+    state.phase = 'runnerErrorReuse'
+    await render(state, null, undefined, false)
+    expect(document.querySelector('[role="button"]')).equals(null)
+    await render(state)
+    await click('Use previous error')
+    expect(received).length(1)
+    await render(state, null, undefined, false)
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    expect(document.querySelector('[role="button"]')).equals(null)
+    // Nor are the calls on the field.
+    const home = initial()
+    home.phase = 'homeDecision'
+    home.session.homeQueue = [2]
+    await render(home)
+    expect(document.querySelector('[aria-label="Safe"]')).not.equals(null)
+    await render(home, null, undefined, false)
+    expect(document.querySelector('[aria-label="Safe"]')).equals(null)
+  })
   it('offers previous or separate error attribution and cancellation', async () => {
     const state = initial()
     state.phase = 'runnerErrorReuse'
@@ -476,18 +558,14 @@ describe('runner decisions', function () {
     state.runnerAction!.reason = 'Wild Pitch'
     await render(state)
     expect(
-      document
-        .querySelector('[aria-label="Add a pitched ball to the count"]')
-        ?.getAttribute('aria-disabled')
+      standing('Add a pitched ball to the count')?.getAttribute('aria-disabled')
     ).equals('true')
     expect(document.body.textContent).includes(
       'Finish the current play before adding another pitch.'
     )
     state.runnerAction!.reason = 'Passed Ball'
     await render(state)
-    expect(
-      document.querySelector('[aria-label="NO"]')?.getAttribute('aria-disabled')
-    ).equals('true')
+    expect(standing('NO')?.getAttribute('aria-disabled')).equals('true')
     expect(document.body.textContent).includes(
       'Finish the current play before adding another pitch.'
     )

@@ -1335,18 +1335,15 @@ describe('ending the game from the menu', function () {
     ).equals('true')
   })
 
-  it('requires exiting the roster and resumes the same tiebreaker choice on Cancel', async function () {
+  it('requires exiting the roster and the tiebreaker’s sheet, and resumes the same tiebreaker choice on Cancel', async function () {
     await mount()
     await menu('Set Team Rosters')
     expect(document.querySelector('[aria-label="End Game"]')).equals(null)
     await click('Cancel')
     await click('More')
     await click('Place a Runner (Tiebreaker)')
-    await click('End Game')
-    expect(
-      document.querySelector('[aria-label="Place runner on base"]')
-    ).equals(null)
-    await click('Cancel')
+    // The question itself offers no End Game.
+    expect(document.querySelector('[aria-label="End Game"]')).equals(null)
     await click('Place runner on base')
     await menu('End Game')
     await click('Cancel')

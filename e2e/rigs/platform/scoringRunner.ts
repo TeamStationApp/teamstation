@@ -2,14 +2,10 @@ import type { TeamStationClient } from '../../../src/common/api'
 import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
 import type { GoldenOptions } from '../../core/visual'
-import {
-  dropRunner,
-  installSceneProbe,
-  maestroDriver,
-  playerAt
-} from '../fieldPointer'
+import { dropRunner, playerAt } from '../fieldPointer'
 import { THREE_STATE } from '../fieldScene.cjs'
 import { labelCss } from '../schedule/seasonStages'
+import { fieldDriver } from '../scoring/scoringPage'
 
 /**
  * A scorer on the web scoring screen of a fresh `scoring-game` world, in this
@@ -110,11 +106,11 @@ const BOARD_MARK = 'data-e2e-scoreboard'
 /**
  * A page script that lays a transparent stand-in over the 3D scoreboard,
  * where it draws now, for a golden to mask: the board spells out the teams'
- * names, which carry the world's nonce. Needs the scene probe.
+ * names, which carry the world's nonce. Reads the field's scene.
  */
 const BOARD_STAND_IN = `{
   ${THREE_STATE}
-  if (three == null) throw new Error('No field scene: install the scene probe')
+  if (three == null) throw new Error('No field scene')
   const board = three.scene.getObjectByName('vintage-scoreboard')
   if (board == null) throw new Error('No scoreboard in the scene')
   const xs = [], ys = []
@@ -172,11 +168,7 @@ export async function openSignedIn(
   let m: any
   if (phone) m = await ctx.mobileBrowser('phone', `${origin}/sign-in`)
   else {
-    const session = await ctx.browser(SCORING_WINDOW)
-    // The field's scene, which shows where a runner stands and where the
-    // field lays out his Safe target.
-    await installSceneProbe(session.page)
-    m = session.m
+    m = (await ctx.browser(SCORING_WINDOW)).m
   }
   if (!phone) await m.openLink({ link: `${origin}/sign-in` })
   await ctx.signIn('scorer', m)
@@ -235,12 +227,14 @@ export async function openScoringRunner(
     }
     // Once the field is at rest: a press while players still run to their
     // places is lost to the motion.
-    const [x, y] = await playerAt(maestroDriver(m), position)
+    const [x, y] = await playerAt(fieldDriver(m), position)
     return { point: `${Math.round(x)},${Math.round(y)}` }
   }
   const golden = async (): Promise<GoldenOptions> => {
     if (ctx.surface !== 'web-chromium') return {}
-    await m.evalBrowserScript({ script: BOARD_STAND_IN })
+    await fieldDriver(m).evaluate(
+      `(() => { ${BOARD_STAND_IN}; return true })()`
+    )
     return { mask: [{ css: `[${BOARD_MARK}]` }] }
   }
   const drag = async (
@@ -251,7 +245,7 @@ export async function openScoringRunner(
     if (ctx.surface === 'web-chromium') {
       // A drag onto a fixed point never lands on the target the field lays
       // out; the field rig's drag starts at the runner and ends on it.
-      await dropRunner(maestroDriver(m), base, 'Safe', towards)
+      await dropRunner(fieldDriver(m), base, 'Safe', towards)
       return
     }
     await m.dragAndDrop({
@@ -283,6 +277,12 @@ export async function openScoringRunner(
     choose: async reason => {
       await drag(1, 'next', '39%,44.5%')
       await tap(`^${reason}$`)
+      // Its sheet slides down before the screen under it takes a tap; a
+      // reason that asks more swaps the sheet's title for its question.
+      await m.assertNotVisible({
+        text: '^Runner (advance|out)$',
+        timeout: 15000
+      })
     },
     sendPitch: async label => {
       const before = await actions()

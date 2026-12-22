@@ -61,6 +61,11 @@ it('lists involved error defenders once with jersey then full name and preserves
       document.querySelector<HTMLElement>('[aria-label="Cancel"]')!.click()
     })
     expect(events.at(-1)).deep.equals({ type: 'ERROR_CANCEL' })
+    const pill = window.getComputedStyle(
+      document.querySelector('[aria-label="Error by Player 2"]')!
+    )
+    expect(pill.backgroundColor).equals('rgb(102, 102, 102)')
+    expect(document.querySelector('[aria-label="End Game"]')).equals(null)
     await act(async () => {
       root.render(
         <ErrorCreditSheet
@@ -68,6 +73,10 @@ it('lists involved error defenders once with jersey then full name and preserves
           dispatch={() => undefined}
         />
       )
+    })
+    // It leaves, and is then gone.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
     })
     expect(
       document.querySelector('[aria-label="Error by 00 Jane Doe"]')

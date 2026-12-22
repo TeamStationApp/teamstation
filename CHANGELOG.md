@@ -88,6 +88,9 @@
 - changed: The header's glass grows down over a screen's pinned tabs and sticky sections as they scroll up to it, so what scrolls under them blurs as it does under the header
 - fixed: Safari on iPhone: a live game's angle grid starts playing soon after going full screen or a scrub, instead of seconds late or not at all
 - changed: TeamStation and TS Cameraman for Android build their releases with R8 in full mode, so their code is optimized and obfuscated
+- changed: The scoring sheets that ask about a play (why a runner moved, who made the error, who put a runner out, the tiebreaker) and dictation's questions show their options as gray pills with space between them, in a sheet no taller than 80% of the screen
+- changed: Those sheets slide away as they came and ease from one question to the next, and with Reduce Motion on every scoring sheet fades instead of sliding
+- changed: End Game is only in the scoring menu, no longer on each question about a play
 
 ## 1.6.2 (2026-12-18)
 

@@ -243,7 +243,7 @@ describe('scoring screen field wiring', function () {
     expect(props().summary).includes('Pitches 1')
   })
 
-  it('keeps the uncommitted runner decision through End Game Cancel and Undo', async function () {
+  it('offers no End Game on a runner decision, and Cancel returns to the play as it stood', async function () {
     const live = ScoringSession.start(
       memoryStore(),
       'g1',
@@ -270,28 +270,20 @@ describe('scoring screen field wiring', function () {
       })
     }
     await press('Passed Ball')
-    await press('End Game')
     expect(document.body.textContent).includes(
-      'The open at-bat is saved with its pitches.'
+      'Was the passed ball the previous pitch?'
     )
+    expect(document.querySelector('[aria-label="End Game"]')).equals(null)
     await press('Cancel')
-    expect(document.body.textContent).includes(
-      'Was the passed ball the previous pitch?'
-    )
-    await press('End Game')
-    await press('Confirm End Game')
-    expect(live.state.final).equals(true)
-    expect(live.state.liveData.plays.allPlays.at(-1)?.result.eventType).equals(
-      'ts_at_bat_ended'
-    )
-    await step(() => {
-      props().onUndo()
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
     })
-    expect(live.state.final).equals(false)
-    expect(document.body.textContent).includes(
+    expect(document.body.textContent).not.includes(
       'Was the passed ball the previous pitch?'
     )
+    expect(live.state.final).equals(false)
     expect(baseIds(live.state)).deep.equals([2, null, null])
+    expect(props().summary).includes('1 balls')
   })
 
   it('centres the second-base tag label above the projected diamond', async function () {

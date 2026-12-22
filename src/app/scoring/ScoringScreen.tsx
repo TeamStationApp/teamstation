@@ -124,7 +124,7 @@ import {
 } from './dictatedRoster'
 import { useDictationControls } from './DictationButton'
 import { doublePlayRows } from './doublePlay'
-import { EndGameConfirmation, EndGameContext } from './EndGameConfirmation'
+import { EndGameConfirmation } from './EndGameConfirmation'
 import { ErrorCreditSheet } from './ErrorCreditSheet'
 import { EventTagEditor } from './EventTagEditor'
 import { guestRenames, sendGuestRenames } from './guestRenames'
@@ -219,12 +219,9 @@ import {
   useGameReplaced
 } from './sidesSwapped'
 import { TagBaseLabels } from './TagBaseLabels'
-import {
-  RunnerRosterSheet,
-  TiebreakerBases,
-  TiebreakerSetupSheet
-} from './TiebreakerSheets'
+import { TiebreakerBases, TiebreakerSheet } from './TiebreakerSheets'
 import { dictationUrl } from './useDictation'
+import { HeldSheets } from './useHeldSheet'
 import { useHomeRunCelebration } from './useHomeRunCelebration'
 import { useMenuEscape } from './useMenuEscape'
 import { useScoringClock } from './useScoringClock'
@@ -3436,24 +3433,6 @@ function ScoringPanel(props: {
     dispatch({ type: 'END_GAME' })
     closeSheet()
   }
-  // The sheets read the element from context: it changes only with what it
-  // shows, and confirms with this render's handler.
-  const confirmEndGameRef = useRef(confirmEndGame)
-  confirmEndGameRef.current = confirmEndGame
-  const endGameSession = endingStoredPlay ? props.game.state : session
-  const endGameDisabled = status.readOnly || session.final
-  const endGameConfirmation = useMemo(
-    () => (
-      <EndGameConfirmation
-        session={endGameSession}
-        disabled={endGameDisabled}
-        onConfirm={() => {
-          confirmEndGameRef.current()
-        }}
-      />
-    ),
-    [endGameSession, endGameDisabled]
-  )
   const notice = scoringNotice({
     held,
     status,
@@ -4043,15 +4022,17 @@ function ScoringPanel(props: {
       dictationLog={dictation.log}
       accessibilitySummary={`${state.celebration == null ? '' : state.celebration.kind === 'in-park' ? 'IN THE PARK HOME RUN · ' : 'HOME RUN · '}${summary} · Batter ${line.offense.batter == null ? 'waiting' : (shownNames.get(line.offense.batter.id) ?? 'waiting')} ${session.liveData.plays.currentPlay?.matchup.batSide.code === 'L' ? 'left handed' : 'right handed'} · Pitcher ${line.defense.P == null ? 'unassigned' : (shownNames.get(line.defense.P.id) ?? 'unassigned')}${(['first', 'second', 'third'] as const).map(base => ` · ${base} base ${line.offense[base] == null ? 'empty' : (shownNames.get(line.offense[base].id) ?? 'runner')}`).join('')}`}
     >
-      {tiebreaker.mode === 'settings' && (
-        <TiebreakerSetupSheet
-          outs={line.outs}
-          onPlace={tiebreaker.handlePlace}
-          onOuts={tiebreaker.handleSetOuts}
-          onClose={tiebreaker.handleClose}
-          problem={tiebreaker.problem}
-        />
-      )}
+      <TiebreakerSheet
+        mode={tiebreaker.mode}
+        session={displaySession}
+        outs={line.outs}
+        onPlace={tiebreaker.handlePlace}
+        onOuts={tiebreaker.handleSetOuts}
+        onClose={tiebreaker.handleClose}
+        onChoose={tiebreaker.handleChooseRunner}
+        onBack={tiebreaker.handleBack}
+        problem={tiebreaker.problem}
+      />
       {state.phase === 'tagBase' && (
         <TagBaseLabels projection={baseProjection} bases={tagBases(state)} />
       )}
@@ -4061,15 +4042,6 @@ function ScoringPanel(props: {
           occupied={baseIds(session)}
           onChoose={tiebreaker.handleChooseBase}
           onCancel={tiebreaker.handleClose}
-        />
-      )}
-      {typeof tiebreaker.mode === 'number' && (
-        <RunnerRosterSheet
-          session={displaySession}
-          base={tiebreaker.mode}
-          onChoose={tiebreaker.handleChooseRunner}
-          onClose={tiebreaker.handleBack}
-          problem={tiebreaker.problem}
         />
       )}
       {defensiveSlot != null && (
@@ -4114,17 +4086,18 @@ function ScoringPanel(props: {
           />
         </View>
       )}
-      {!menu &&
-        sheet == null &&
-        !tiebreaker.active &&
-        state.presentation == null && (
-          <RunnerControls
-            state={readableState}
-            anchor={null}
-            projection={baseProjection}
-            dispatch={dispatchRunner}
-          />
-        )}
+      <RunnerControls
+        active={
+          !menu &&
+          sheet == null &&
+          !tiebreaker.active &&
+          state.presentation == null
+        }
+        state={readableState}
+        anchor={null}
+        projection={baseProjection}
+        dispatch={dispatchRunner}
+      />
       {menu && (
         <>
           <Pressable
@@ -4446,7 +4419,13 @@ function ScoringPanel(props: {
               />
             </View>
           )}
-          {sheet === 'game' && endGameConfirmation}
+          {sheet === 'game' && (
+            <EndGameConfirmation
+              session={endingStoredPlay ? props.game.state : session}
+              disabled={status.readOnly || session.final}
+              onConfirm={confirmEndGame}
+            />
+          )}
           {sheet === 'half' && (
             <View testID="Scoring confirmation" style={{ gap: 12 }}>
               <Text
@@ -4607,13 +4586,7 @@ function ScoringPanel(props: {
       )}
     </BaseballScreen>
   )
-  return (
-    <EndGameContext.Provider
-      value={status.readOnly || session.final ? null : endGameConfirmation}
-    >
-      {field}
-    </EndGameContext.Provider>
-  )
+  return <HeldSheets>{field}</HeldSheets>
 }
 
 /**
