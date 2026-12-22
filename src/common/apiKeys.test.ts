@@ -61,10 +61,74 @@ describe('API key permissions', function () {
     expect(secretPreview('tsk_abcdefghijk')).equals('tsk_abcd…')
   })
 
-  it('labels every area, three of them with subtext', function () {
+  it('lists a key without a permission this build does not know', function () {
+    const key = {
+      id: 'uak_1',
+      name: 'Agent',
+      secret: null,
+      createdAt: '2026-10-28T00:00:00.000Z'
+    }
+    expect(
+      asApiKey({
+        ...key,
+        permissions: ['parking:write', 'venue:read', 'team:read', 7]
+      }).permissions
+    ).deep.equals(['team:read', 'venue:read'])
+    expect(
+      asApiKey({ ...key, permissions: ['parking:read'] }).permissions
+    ).deep.equals([])
+    expect(() => asApiKey({ ...key, permissions: 'team:read' })).to.throw()
+    // A new key still refuses one: only the list is read this way.
+    expect(() =>
+      asApiKeyCreate({ name: 'Agent', permissions: ['parking:read'] })
+    ).to.throw()
+  })
+
+  it('names every area, in the order Create API key lists them', function () {
     expect(Object.keys(API_KEY_AREA_LABELS)).deep.equals([...API_KEY_AREAS])
     expect(
-      API_KEY_AREAS.filter(area => API_KEY_AREA_LABELS[area].subtext != null)
-    ).deep.equals(['account', 'gameEvents', 'schedule'])
+      API_KEY_AREAS.map(area => {
+        const { title, subtext } = API_KEY_AREA_LABELS[area]
+        return [area, title, subtext]
+      })
+    ).deep.equals([
+      [
+        'account',
+        'Account settings',
+        'Name, email, photo, home, onboarding, and memberships'
+      ],
+      [
+        'gameEvents',
+        'Game events',
+        'Scoring, lineups, roster, stats, RSVPs, game plans, guests, walk-up songs, and narration'
+      ],
+      ['schedule', 'Schedule', 'View and create games and events'],
+      ['league', 'League details', undefined],
+      ['season', 'Season details', undefined],
+      ['team', 'Team details', undefined],
+      ['umpire', 'Umpire management', undefined],
+      [
+        'people',
+        'People and roles',
+        'Add or remove people, roles, and invites'
+      ],
+      ['venue', 'Venues and fields', 'Venues, field claims, and places'],
+      ['live', 'Live streaming', 'Stream keys and cameras for a game'],
+      [
+        'video',
+        'Recorded video',
+        'Watch, upload, download, and delete recordings'
+      ],
+      ['sponsor', 'Sponsors', 'League logos, reels, and sponsor rows'],
+      ['social', 'Follows and notifications', undefined]
+    ])
+  })
+
+  it('gives each area a read and a write', function () {
+    for (const area of API_KEY_AREAS)
+      expect(
+        asApiKeyCreate({ name: 'Agent', permissions: [`${area}:write`] })
+          .permissions
+      ).deep.equals([`${area}:read`, `${area}:write`])
   })
 })

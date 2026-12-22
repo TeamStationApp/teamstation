@@ -4,16 +4,11 @@ import type { ApiKeyArea, ApiKeyPermission } from '../../common/apiKeys'
  * What a user API key may call: every route of the API, by family, and
  * nothing else. A key holding `<area>:read` may send `GET` and `HEAD` to its
  * area's routes; `<area>:write` may send `POST`, `PUT`, `PATCH` and `DELETE`.
- * Each entry is `METHOD path` in the OpenAPI spelling, below `/api/v1`, and
- * `apiKeyFamilies.test.ts` holds every entry to a route the server mounts.
+ * Each entry is `METHOD path` in the OpenAPI spelling, below `/api/v1`.
  *
- * Left out on purpose, so a key is refused them: the password, deleting the
- * account, catalog pictures, onboarding, follows, notifications, invites,
- * join codes, people-role management, venues, locations, parent links,
- * relationship requests, live streams, video and media, the Director and its
- * uploads, device event control, node administration, walk-up songs,
- * narrations, chat, push registrations, Tess, OAuth approvals, and the
- * account's own API keys.
+ * `apiKeyFamilies.test.ts` holds every entry to a route the server mounts,
+ * and every mounted route to exactly one place: a family here, `ANY_READ`,
+ * `KEYLESS` or `KEPT_REFUSED`. A new route in none of them fails it.
  */
 export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
   account: [
@@ -27,27 +22,43 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /me/groups',
     'GET /me/roles',
     'DELETE /me/groups/{kind}/{id}',
-    'DELETE /me/groups/{kind}/{id}/roles/{role}'
+    'DELETE /me/groups/{kind}/{id}/roles/{role}',
+    'GET /me/home',
+    'GET /me/affiliations',
+    'GET /pictures',
+    'PUT /me/account/catalog-picture',
+    'GET /me/onboarding',
+    'PUT /me/onboarding/name',
+    'PUT /me/onboarding/photo'
   ],
   league: [
     'GET /leagues',
     'POST /leagues',
     'GET /leagues/{id}',
-    'PUT /groups/league/{id}'
+    'PUT /groups/league/{id}',
+    'PUT /parent-links',
+    'POST /parent-previews',
+    'PUT /manage/{scopeType}/{scopeId}/field'
   ],
   season: [
     'GET /seasons',
     'POST /seasons',
     'GET /seasons/{id}',
     'GET /seasons/{seasonId}/teams',
-    'PUT /groups/season/{id}'
+    'PUT /groups/season/{id}',
+    // Includes the exhibition flag.
+    'PUT /seasons/{seasonId}/memberships/{teamId}',
+    'DELETE /seasons/{seasonId}/memberships/{teamId}'
   ],
   team: [
     'GET /teams',
     'POST /teams',
     'GET /teams/{id}',
     'PUT /groups/team/{id}',
-    'PUT /teams/{teamId}/logo'
+    'PUT /teams/{teamId}/logo',
+    'POST /teams/{teamId}/adults',
+    'GET /teams/{teamId}/staff',
+    'PUT /teams/{teamId}/players/{userId}/avatar'
   ],
   gameEvents: [
     // The scoring log. `/events` alone is the calendar, under schedule.
@@ -84,7 +95,17 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'PUT /players/{userId}/settings',
     'GET /tags',
     'PUT /games/{gameId}/tags/{targetId}',
-    'DELETE /games/{gameId}/tags/{targetId}'
+    'DELETE /games/{gameId}/tags/{targetId}',
+    'GET /games/{gameId}/plans',
+    'PUT /games/{gameId}/plans/{teamId}',
+    'GET /games/{gameId}/plans/{teamId}/innings/{inning}',
+    'PUT /games/{gameId}/guest-players/{userId}',
+    'POST /games/{gameId}/guests/external',
+    'GET /me/offline-scoring',
+    'GET /games/{gameId}/dj',
+    'GET /games/{gameId}/narrations/{stepKey}',
+    'PUT /teams/{teamId}/players/{userId}/walk-up-song',
+    'DELETE /teams/{teamId}/players/{userId}/walk-up-song'
   ],
   schedule: [
     'GET /teams/{teamId}/games',
@@ -127,7 +148,14 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'PUT /seasons/{seasonId}/practice-settings',
     'PUT /leagues/{leagueId}/fields/{fieldId}/league-hours',
     'PUT /leagues/{leagueId}/schedule-setup',
-    'PUT /leagues/{leagueId}/venues/{venueId}/use'
+    'PUT /leagues/{leagueId}/venues/{venueId}/use',
+    'GET /leagues/{leagueId}/schedule-previews/latest',
+    'DELETE /schedule-previews/{previewId}/preparation',
+    'POST /game-requests/{id}/accept',
+    'POST /game-requests/{id}/decline',
+    'POST /leagues/{leagueId}/fields/{fieldId}/league-hours',
+    'GET /venues/{venueId}/fields/{fieldId}/league-times',
+    'GET /teams/{teamId}/schedule'
   ],
   umpire: [
     'GET /leagues/{leagueId}/umpire-settings',
@@ -161,14 +189,142 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'POST /games/{gameId}/umpire-slots',
     'DELETE /games/{gameId}/umpire-slots',
     'GET /me/umpire-leagues'
+  ],
+  people: [
+    'GET /teams/{id}/people/{userId}',
+    'GET /seasons/{id}/people',
+    'GET /seasons/{id}/people/{userId}',
+    'GET /leagues/{id}/people',
+    'GET /leagues/{id}/people/{userId}',
+    'GET /manage/{scopeType}/{scopeId}',
+    'POST /manage/{scopeType}/{scopeId}/people',
+    'DELETE /manage/{scopeType}/{scopeId}/people/{userId}',
+    'PUT /manage/{scopeType}/{scopeId}/people/{userId}/role',
+    'PUT /manage/{scopeType}/{scopeId}/people/{userId}/roles',
+    'PUT /manage/{scopeType}/{scopeId}/people/{userId}/roles/{role}',
+    'DELETE /manage/{scopeType}/{scopeId}/people/{userId}/roles/{role}',
+    'GET /invites',
+    'POST /invites',
+    'DELETE /invites/{id}',
+    // Read only: linking and unlinking a guardian is `KEPT_REFUSED`.
+    'GET /teams/{teamId}/players/{userId}/guardians'
+  ],
+  venue: [
+    'GET /venues',
+    'POST /venues',
+    'GET /venues/{venueId}',
+    'PUT /venues/{venueId}',
+    'POST /venues/{venueId}/claims',
+    'DELETE /venues/{venueId}/claims/{claimId}',
+    'POST /venues/{venueId}/claims/{claimId}/decisions',
+    'POST /venues/{venueId}/fields',
+    'PUT /venues/{venueId}/fields/{fieldId}',
+    'DELETE /venues/{venueId}/fields/{fieldId}',
+    'GET /locations',
+    'GET /locations/{id}',
+    'POST /location-suggestions'
+  ],
+  live: [
+    'GET /games/{gameId}/live-streams',
+    'POST /games/{gameId}/live-streams',
+    'PATCH /games/{gameId}/live-streams/{streamId}',
+    'DELETE /games/{gameId}/live-streams/{streamId}',
+    'POST /games/{gameId}/live-streams/{streamId}/reveal',
+    'POST /games/{gameId}/live-streams/{streamId}/rotate',
+    'POST /games/{gameId}/live-streams/{streamId}/revoke',
+    'POST /games/{gameId}/live-streams/{streamId}/end',
+    'POST /games/{gameId}/live-streams/{streamId}/discard',
+    'GET /games/{gameId}/stream-access'
+  ],
+  video: [
+    'GET /live',
+    'GET /videos/{videoId}/playback',
+    'GET /videos/{videoId}/hls/{file}',
+    'GET /videos/{videoId}/still',
+    'GET /videos/{videoId}/stills/{file}',
+    'GET /videos/{videoId}/wall-timeline',
+    'GET /videos/{videoId}/highlights',
+    'DELETE /videos/{videoId}',
+    'GET /players/{userId}/highlights'
+  ],
+  sponsor: [
+    'GET /leagues/{leagueId}/sponsors',
+    'GET /leagues/{leagueId}/sponsors/sample',
+    'POST /leagues/{leagueId}/sponsors/media',
+    'POST /leagues/{leagueId}/sponsors/logos',
+    'POST /leagues/{leagueId}/sponsors/reels',
+    'POST /leagues/{leagueId}/sponsors/rows',
+    'PATCH /sponsors/logos/{logoId}',
+    'POST /sponsors/logos/{logoId}/deactivate',
+    'PATCH /sponsors/reels/{reelId}',
+    'POST /sponsors/reels/{reelId}/deactivate',
+    'PATCH /sponsors/rows/{rowId}',
+    'DELETE /sponsors/rows/{rowId}',
+    'GET /sponsor-rows',
+    'GET /games/{gameId}/sponsors'
+  ],
+  social: [
+    'GET /me/follows',
+    'PUT /me/follows/{kind}/{id}',
+    'DELETE /me/follows/{kind}/{id}',
+    'GET /me/team-follows',
+    'PUT /teams/{teamId}/follow',
+    'DELETE /teams/{teamId}/follow',
+    // The search for teams to follow, not a team called `search`.
+    'GET /teams/search',
+    'GET /me/notifications',
+    'GET /me/notifications/summary',
+    'GET /me/notifications/{id}',
+    'PUT /me/notifications/{id}/viewed',
+    'PUT /me/notifications/{id}/dismissed'
   ]
 }
 
 /**
- * Literal paths a `{param}` entry above would otherwise catch: `/teams/search`
- * is the follows search, not a team.
+ * What no key may call, whatever it holds. `*` is any method, and a path
+ * ending `/**` is that path and everything below it. These belong to the
+ * signed-in person, or to the node: who they are and how they sign in, their
+ * age and SafeSport settings, whom a child is linked to, chat, which only
+ * their own devices can read, and the node's administration.
  */
-const NEVER: readonly string[] = ['GET /teams/search']
+export const KEPT_REFUSED: readonly string[] = [
+  // Signing in and out, TV pairing, OAuth approvals and join codes.
+  '* /auth/**',
+  '* /oauth/**',
+  '* /join/**',
+  // The account itself, and its keys.
+  'DELETE /me/account',
+  '* /me/account/password/**',
+  '* /me/api-keys/**',
+  // Age and SafeSport.
+  '* /me/account/age',
+  'PUT /people/{userId}/age',
+  'PUT /manage/league/{leagueId}/safesport',
+  // Linking a guardian, or anybody to anybody.
+  'POST /teams/{teamId}/players/{userId}/guardians',
+  'DELETE /teams/{teamId}/players/{userId}/guardians/{guardianId}',
+  '* /relationship-requests/**',
+  '* /chat/**',
+  // The node and the site.
+  '* /admin/**',
+  '* /users/**',
+  '* /node/jev-key',
+  '* /node/logins',
+  '* /node/mail',
+  '* /node/ownership-preflight',
+  '* /node/sessions',
+  '* /node/settings',
+  '* /node/sponsor-sample',
+  '* /analytics/**',
+  // The person's own devices, and what the Director's own app does.
+  '* /push/**',
+  '* /me/push-registrations/**',
+  '* /me/builds',
+  '* /device-event-control/**',
+  '* /director/events/**',
+  '* /director/uploads/**',
+  '* /me/tess/**'
+]
 
 /**
  * Routes a key may call with any read it holds. GraphQL is one: each field
@@ -198,10 +354,15 @@ interface Entry {
   method: string
   pattern: RegExp
   area: ApiKeyArea | null
+  /** How many of its segments are written out, rather than a `{param}`. */
+  literals: number
 }
 
 function entryOf(route: string, area: ApiKeyArea | null): Entry {
-  const [method, path] = route.split(' ')
+  const [method, whole] = route.split(' ')
+  const below = whole.endsWith('/**')
+  const path = below ? whole.slice(0, -'/**'.length) : whole
+  const segments = path.split('/')
   const source = path
     .split('/')
     .map(segment =>
@@ -210,16 +371,24 @@ function entryOf(route: string, area: ApiKeyArea | null): Entry {
         : segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     )
     .join('/')
-  return { method, pattern: new RegExp(`^${source}/?$`, 'i'), area }
+  return {
+    method,
+    pattern: new RegExp(`^${source}${below ? '(/.*)?' : '/?'}$`, 'i'),
+    area,
+    literals: segments.filter(segment => !segment.startsWith('{')).length
+  }
 }
 
-const NEVER_ENTRIES = NEVER.map(route => entryOf(route, null))
+const REFUSED_ENTRIES = KEPT_REFUSED.map(route => entryOf(route, null))
 const KEYLESS_ENTRIES = KEYLESS.map(route => entryOf(route, null))
 const SESSIONLESS_ENTRIES = SESSIONLESS.map(route => entryOf(route, null))
 const ANY_READ_ENTRIES = ANY_READ.map(route => entryOf(route, null))
+/** The most literal first, so `/teams/search` is not `/teams/{id}`. */
 const ENTRIES: Entry[] = (
   Object.entries(API_KEY_FAMILIES) as Array<[ApiKeyArea, readonly string[]]>
-).flatMap(([area, routes]) => routes.map(route => entryOf(route, area)))
+)
+  .flatMap(([area, routes]) => routes.map(route => entryOf(route, area)))
+  .sort((a, b) => b.literals - a.literals)
 
 /** Read for `GET` and `HEAD`, write for anything else. */
 function accessOf(method: string): 'read' | 'write' {
@@ -236,34 +405,48 @@ export function belowApiPrefix(path: string): string | null {
 /** Whether a request (its whole path) is a `SESSIONLESS` read. */
 export function ignoresSession(method: string, path: string): boolean {
   const below = belowApiPrefix(path)
-  // Express answers HEAD with the GET route, as `keyNeeds` reads it too.
-  const upper = method.toUpperCase()
-  const asGet = upper === 'HEAD' ? 'GET' : upper
+  const routed = asRouted(method)
   return (
     below != null &&
     SESSIONLESS_ENTRIES.some(
-      entry => entry.method === asGet && entry.pattern.test(below)
+      entry => entry.method === routed && entry.pattern.test(below)
     )
+  )
+}
+
+/** `HEAD` as `GET`, which Express answers it with; any case. */
+function asRouted(method: string): string {
+  const upper = method.toUpperCase()
+  return upper === 'HEAD' ? 'GET' : upper
+}
+
+/** Whether `method path` (below `/api/v1`) is on `KEPT_REFUSED`. */
+export function keptRefused(method: string, path: string): boolean {
+  const routed = asRouted(method)
+  return REFUSED_ENTRIES.some(
+    entry =>
+      (entry.method === '*' || entry.method === routed) &&
+      entry.pattern.test(path)
   )
 }
 
 /**
  * A key on `method path` (below `/api/v1`): `keyless` for a route that
  * ignores the key, `anyRead` for one any read permission opens, the
- * permission it needs, or null for a route no key may call.
+ * permission it needs, or null for a route no key may call. Of the entries
+ * that match, the one with more literal segments decides.
  */
 export function keyNeeds(
   method: string,
   path: string
 ): ApiKeyPermission | 'keyless' | 'anyRead' | null {
-  const upper = method.toUpperCase()
-  const asGet = upper === 'HEAD' ? 'GET' : upper
+  const routed = asRouted(method)
   const matches = (entry: Entry): boolean =>
-    entry.method === asGet && entry.pattern.test(path)
+    entry.method === routed && entry.pattern.test(path)
   if (KEYLESS_ENTRIES.some(matches)) return 'keyless'
   if (ANY_READ_ENTRIES.some(matches)) return 'anyRead'
-  if (NEVER_ENTRIES.some(matches)) return null
+  if (keptRefused(method, path)) return null
   const entry = ENTRIES.find(matches)
   if (entry?.area == null) return null
-  return `${entry.area}:${accessOf(upper)}`
+  return `${entry.area}:${accessOf(method.toUpperCase())}`
 }

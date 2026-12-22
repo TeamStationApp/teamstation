@@ -2,7 +2,12 @@ import { expect } from 'chai'
 import { after, before, beforeEach, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
-import { asApiKey, asApiKeys, MAX_API_KEYS } from '../../common/apiKeys'
+import {
+  API_KEY_AREAS,
+  asApiKey,
+  asApiKeys,
+  MAX_API_KEYS
+} from '../../common/apiKeys'
 import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
@@ -125,6 +130,50 @@ describe('user API keys', function () {
     expect(row.secret_sealed).not.include(key.secret ?? '')
     expect(openSecret(SECRET, row.secret_sealed)).equals(key.secret)
     expect(() => openSecret('another secret', row.secret_sealed)).to.throw()
+  })
+
+  it('lists the areas an older app knows, and the others once a client names them', async function () {
+    const made = asApiKey(
+      await (
+        await create({
+          name: 'Agent',
+          permissions: ['venue:write', 'team:read', 'social:read']
+        })
+      ).json()
+    )
+    // The app that makes a key knows the areas it asked for.
+    expect(made.permissions).deep.equals([
+      'team:read',
+      'venue:read',
+      'venue:write',
+      'social:read'
+    ])
+    const onlyNew = asApiKey(
+      await (await create({ name: 'New', permissions: ['live:read'] })).json()
+    )
+    // As the server sends them: the client's own reading drops what it
+    // does not know.
+    const listed = async (query: string): Promise<unknown[]> =>
+      (
+        (await (
+          await harness().request('GET', `/me/api-keys${query}`)
+        ).json()) as { keys: Array<{ permissions: unknown }> }
+      ).keys.map(key => key.permissions)
+    for (const query of [
+      '',
+      '?areas=',
+      '?areas=parking',
+      '?areas=a&areas=venue'
+    ])
+      expect(await listed(query), query).deep.equals([['team:read'], []])
+    expect(await listed('?areas=venue,live')).deep.equals([
+      ['team:read', 'venue:read', 'venue:write'],
+      ['live:read']
+    ])
+    expect(await listed(`?areas=${API_KEY_AREAS.join(',')}`)).deep.equals([
+      made.permissions,
+      onlyNew.permissions
+    ])
   })
 
   it('signs in with the key as the person, within its permissions', async function () {

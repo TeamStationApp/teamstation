@@ -5,6 +5,7 @@ import {
   API_KEY_CREATE_WINDOW_MIN,
   API_KEY_CREATES_PER_WINDOW,
   type ApiKey,
+  type ApiKeyArea,
   type ApiKeyPermission,
   asApiKeyCreate,
   MAX_API_KEYS
@@ -52,7 +53,16 @@ export function apiKeyRoutes(
     '/me/api-keys',
     withAsync(async (req, res) => {
       const userId = personOf(req)
-      res.json({ keys: await activeKeys(db, userId, options.sessionSecret) })
+      const keys = await activeKeys(db, userId, options.sessionSecret)
+      const known = knownAreas(req.query.areas)
+      res.json({
+        keys: keys.map(key => ({
+          ...key,
+          permissions: key.permissions.filter(permission =>
+            known.has(permission.split(':')[0])
+          )
+        }))
+      })
     })
   )
 
@@ -131,6 +141,29 @@ export function apiKeyRoutes(
   )
 
   return router
+}
+
+/**
+ * The areas every build knows. A build made before the others refuses its
+ * whole list of keys over one permission it does not know, so an area is
+ * listed only to a client that names it.
+ */
+const FIRST_AREAS: readonly ApiKeyArea[] = [
+  'account',
+  'gameEvents',
+  'schedule',
+  'league',
+  'season',
+  'team',
+  'umpire'
+]
+
+/** The areas to list: the first ones, and those `?areas=a,b` names. */
+function knownAreas(raw: unknown): ReadonlySet<string> {
+  return new Set([
+    ...FIRST_AREAS,
+    ...(typeof raw === 'string' ? raw.split(',') : [])
+  ])
 }
 
 /** The signed-in person's id, or a refusal for anything acting for them. */

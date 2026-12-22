@@ -3802,7 +3802,7 @@ function Shell(props: AppProps): React.ReactElement {
       ))
     ) : top.name === 'apiKeyNew' ? (
       session == null ? null : (
-        <NewApiKeyScreen client={client} onCreated={pop} />
+        <NewApiKeyScreen client={client} onCreated={pop} onNotice={notify} />
       )
     ) : top.name === 'teamStationTv' && session != null ? (
       <TeamStationTvScreen

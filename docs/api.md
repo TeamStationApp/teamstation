@@ -242,6 +242,44 @@ API keys and machine actors are refused.
 The app enforces it: it opens a chat surface only for a confirmed account,
 and asks first otherwise. The chat routes do not read it.
 
+## API keys
+
+A person makes a key under Account. It calls the API as them, and only takes
+rights away: every route keeps its own checks, so a key never does what its
+owner cannot. Its permissions are `<area>:read` for `GET` and `HEAD`, and
+`<area>:write`, which brings read, for the rest. The routes of each area are
+`API_KEY_FAMILIES` in `src/server/auth/apiKeyFamilies.ts`:
+
+| Area | What it opens |
+| --- | --- |
+| `account` | Name, email addresses, photo, home, first-run setup and memberships |
+| `gameEvents` | Scoring, lineups, roster, stats, RSVPs, game plans, guests, walk-up songs, narration |
+| `schedule` | Games, events, requests, schedule and practice previews, league times on a field |
+| `league`, `season`, `team` | Their details, and what belongs to each |
+| `umpire` | Umpire management |
+| `people` | People, roles and invites; guardians to read only |
+| `venue` | Venues, fields, claims and place search |
+| `live` | A game's stream keys and cameras |
+| `video` | Recorded video and highlights |
+| `sponsor` | A league's logos, reels and sponsor rows |
+| `social` | Follows and notifications |
+
+No key may call what `KEPT_REFUSED` lists there, whatever it holds: signing in
+and out, join codes, passwords, deleting the account, the keys themselves, age
+and SafeSport settings, linking or unlinking a guardian, relationship requests,
+chat, push registrations, Tess, and administering the node or its people. Chat
+is encrypted for the person's own devices, so a key has nothing to read there.
+
+Every route is in exactly one place: an area, `ANY_READ`, `KEYLESS` or
+`KEPT_REFUSED`. `apiKeyFamilies.test.ts` fails on a new route that is in none.
+When two entries match one request, the one with more of its path written out
+decides, so `/teams/search` is not `/teams/{id}`.
+
+`GET /me/api-keys` lists the permissions of the first seven areas (`account`,
+`gameEvents`, `schedule`, `league`, `season`, `team`, `umpire`) and of those
+`?areas=` names. An app built before an area existed cannot read a list that
+holds it, so a client names the areas it knows.
+
 ## Umpire leaderboard pages
 
 `GET /leagues/:leagueId/umpire-leaderboard` accepts `order` (`asc` or `desc`, default `desc`), `limit` (1 to 50, default 50) and `offset` (default 0). With none of them it answers the top ten with at least one game, to any league umpire. With any of them it needs a league administrator, and ranks every current league umpire who is not disabled, including those with no games, along with anyone else with a game still counted, such as a removed umpire. It adds `page: { order, limit, offset, total }`. It names people as the league's roster does, and anyone no longer on the roster by first name and last initial, as the default answer does. Equal counts sort by name in both directions, so the order of a tie can follow the people's name format. The defaults apply only once one of the three is named, so OpenAPI declares none. Only the real top ten have a symbol, and an invalid value returns 400. Pages rank live data, so a signup between two reads can repeat or skip someone at a page boundary.

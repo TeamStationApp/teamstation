@@ -362,7 +362,17 @@ const apiKeyPaths = {
       security: [{ bearer: [] }],
       summary: 'List your API keys (signed-in sessions only)',
       description:
-        'Active keys, oldest first, each with its secret. A machine token, Tess and an API key are refused.',
+        'Active keys, oldest first, each with its secret. A machine token, Tess and an API key are refused. A key’s `permissions` leave out an area added after the first seven (`account`, `gameEvents`, `schedule`, `league`, `season`, `team`, `umpire`) unless `areas` names it, because an older app cannot read one it does not know.',
+      parameters: [
+        {
+          name: 'areas',
+          in: 'query',
+          required: false,
+          description:
+            'The areas the client knows, separated by commas, such as `venue,live`.',
+          schema: { type: 'string' }
+        }
+      ],
       responses: {
         200: {
           description: 'Your keys',
@@ -381,7 +391,7 @@ const apiKeyPaths = {
     post: {
       security: [{ bearer: [] }],
       summary: 'Create an API key (signed-in sessions only)',
-      description: `A key calls this API as you, within its permissions: \`<area>:read\` allows GET and HEAD on that area’s routes, \`<area>:write\` allows POST, PUT, PATCH and DELETE, and write is stored with read. Any route outside the areas answers 403 to a key. A key does not expire. An account holds at most ${MAX_API_KEYS} keys and may create ${API_KEY_CREATES_PER_WINDOW} per ${API_KEY_CREATE_WINDOW_MIN} minutes.`,
+      description: `A key calls this API as you, within its permissions: \`<area>:read\` allows GET and HEAD on that area’s routes, \`<area>:write\` allows POST, PUT, PATCH and DELETE, and write is stored with read. The areas are ${API_KEY_AREAS.map(area => `\`${area}\``).join(', ')}. Any route outside the areas answers 403 to a key: signing in, passwords, deleting the account, API keys, age and SafeSport settings, linking guardians, chat, and administering the node are the person’s own. A key does not expire. An account holds at most ${MAX_API_KEYS} keys and may create ${API_KEY_CREATES_PER_WINDOW} per ${API_KEY_CREATE_WINDOW_MIN} minutes.`,
       requestBody: {
         required: true,
         content: {
@@ -7587,6 +7597,45 @@ export function openApiDocument(version: string): OpenApiDocument {
               }
             },
             303: { description: 'A merged row: the person it was merged into' },
+            404: errorResponse
+          }
+        }
+      },
+      '/players/{userId}/name': {
+        get: {
+          summary: 'A person’s name in full, to change it',
+          description:
+            'For whoever may change the name: the person, a guardian of ' +
+            'them, their team’s staff and a site administrator. Anybody ' +
+            'else gets 404. A merged row answers 303 to the person it was ' +
+            'merged into. An API key needs `gameEvents:read`.',
+          security: [{ bearer: [] }],
+          parameters: [userIdParam],
+          responses: {
+            200: {
+              description: 'The name and its parts',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: [
+                      'userId',
+                      'displayName',
+                      'firstName',
+                      'lastName'
+                    ],
+                    properties: {
+                      userId: userIdSchema,
+                      displayName: { type: 'string' },
+                      firstName: { type: ['string', 'null'] },
+                      lastName: { type: ['string', 'null'] }
+                    }
+                  }
+                }
+              }
+            },
+            303: { description: 'A merged row: the person it was merged into' },
+            401: errorResponse,
             404: errorResponse
           }
         }

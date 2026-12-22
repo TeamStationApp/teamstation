@@ -4,7 +4,12 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { TeamStationClient } from '../../common/api'
-import type { ApiKey } from '../../common/apiKeys'
+import {
+  API_KEY_AREA_LABELS,
+  API_KEY_AREAS,
+  type ApiKey
+} from '../../common/apiKeys'
+import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { ApiKeysSection } from './ApiKeysSection'
@@ -80,7 +85,7 @@ function server(initial: ApiKey[] = []): {
         : input instanceof URL
           ? input.href
           : input.url
-    const route = url.replace('/api/v1', '')
+    const [route, query] = url.replace('/api/v1', '').split('?')
     const method = init?.method ?? 'GET'
     const body =
       typeof init?.body === 'string'
@@ -96,8 +101,10 @@ function server(initial: ApiKey[] = []): {
         }),
         { status: 409 }
       )
-    if (method === 'GET' && route === '/me/api-keys')
+    if (method === 'GET' && route === '/me/api-keys') {
+      expect(query).equals(`areas=${API_KEY_AREAS.join(',')}`)
       return new Response(JSON.stringify({ keys }))
+    }
     if (method === 'POST' && route === '/me/api-keys') {
       const made: ApiKey = {
         id: `uak_${keys.length + 1}`,
@@ -236,6 +243,20 @@ describe('Account’s API keys', () => {
     expect(reads()).equals(2)
   })
 
+  it('lists every key when one holds a permission this build does not know', async () => {
+    const { client } = server([
+      {
+        ...agentKey,
+        permissions: ['parking:write'] as unknown as ApiKey['permissions']
+      },
+      { ...agentKey, id: 'uak_second', name: 'Second' }
+    ])
+    await render(<ApiKeysSection client={client} copy={() => undefined} />)
+    expect(text()).includes('Agent')
+    expect(text()).includes('Second')
+    expect(button('Delete Agent')).not.equals(undefined)
+  })
+
   it('deletes a key only once the sheet is confirmed', async () => {
     const { client, keys, calls } = server([agentKey])
     await render(<ApiKeysSection client={client} copy={() => undefined} />)
@@ -289,30 +310,28 @@ describe('Account’s API keys', () => {
 })
 
 describe('Create API key', () => {
-  it('shows the name, R and W, and seven rows, three with subtext, and starts disabled', async () => {
+  it('shows the name, R and W, and a row for each area, every circle off, and starts disabled', async () => {
     const { client } = server()
     await render(
       <NewApiKeyScreen client={client} onCreated={() => undefined} />
     )
     expect(document.querySelector('input[aria-label="Name"]')).not.equals(null)
-    for (const title of [
-      'Account settings',
-      'Game events',
-      'Schedule',
-      'League details',
-      'Season details',
-      'Team details',
-      'Umpire management'
-    ]) {
-      expect(byLabel(`${title} read`), title).not.equals(undefined)
-      expect(byLabel(`${title} write`), title).not.equals(undefined)
+    expect(
+      [...document.querySelectorAll('[role="checkbox"]')].map(node =>
+        node.getAttribute('aria-label')
+      )
+    ).deep.equals(
+      API_KEY_AREAS.flatMap(area => {
+        const { title } = API_KEY_AREA_LABELS[area]
+        return [`${title} read`, `${title} write`]
+      })
+    )
+    for (const area of API_KEY_AREAS) {
+      const { title, subtext } = API_KEY_AREA_LABELS[area]
+      expect(checked(`${title} read`), title).equals(false)
+      expect(checked(`${title} write`), title).equals(false)
+      if (subtext != null) expect(text()).includes(subtext)
     }
-    for (const subtext of [
-      'Name, email, photo, and memberships',
-      'Scoring, roster, stats, and RSVPs',
-      'View and create games and events'
-    ])
-      expect(text()).includes(subtext)
     expect(text()).includes('R')
     expect(text()).includes('W')
     expect(disabled('Create API key')).equals(true)
@@ -339,6 +358,102 @@ describe('Create API key', () => {
     expect(checked('Schedule write')).equals(false)
     expect(checked('Schedule read')).equals(false)
     expect(disabled('Create API key')).equals(true)
+  })
+
+  // The test page asks for reduced motion (`scoringDomSetup.cjs`), so what
+  // moves here moves with it on.
+  describe('its circles', () => {
+    let clock: FrameClock | undefined
+    afterEach(() => {
+      clock?.restore()
+      clock = undefined
+    })
+    const circle = (label: string): { fill: number; border: string } => {
+      const { style } = byLabel(label)!.firstElementChild as HTMLElement
+      const alpha = /^rgba\(.*,\s*([\d.]+)\)$/.exec(style.backgroundColor)
+      return {
+        // Whole when the colour is written without an opacity.
+        fill:
+          alpha != null
+            ? Number(alpha[1])
+            : style.backgroundColor === 'transparent'
+              ? 0
+              : 1,
+        // Reanimated writes each side; the shorthand then reads as nothing.
+        border: style.borderTopColor
+      }
+    }
+    const tap = async (label: string): Promise<void> => {
+      await act(async () => {
+        button(label)!.click()
+      })
+    }
+    const step = async (ms: number): Promise<void> => {
+      await act(async () => {
+        clock!.advance(ms)
+      })
+    }
+    const read = 'Venues and fields read'
+    const write = 'Venues and fields write'
+
+    it('fill together, and empty the same way, a little faster', async () => {
+      const { client } = server()
+      clock = installFrameClock()
+      await render(
+        <NewApiKeyScreen client={client} onCreated={() => undefined} />
+      )
+      await step(32)
+      const off = circle(read)
+      expect(off.fill).equals(0)
+
+      // One tap on write turns both on.
+      await tap(write)
+      await step(64)
+      const rising = circle(read)
+      expect(rising.fill).greaterThan(0)
+      expect(rising.fill).lessThan(1)
+      expect(off.border).not.equals('')
+      expect(rising.border).not.equals(off.border)
+      expect(circle(write)).deep.equals(rising)
+      await step(160)
+      const on = circle(read)
+      expect(on.fill).equals(1)
+      expect(on.border).not.equals(rising.border)
+      expect(circle(write)).deep.equals(on)
+      expect(circle('Sponsors read')).deep.equals(off)
+
+      // Read off empties both, through the colours between.
+      await tap(read)
+      await step(64)
+      const falling = circle(read)
+      expect(falling.fill).greaterThan(0)
+      expect(falling.fill).lessThan(1)
+      expect(circle(write)).deep.equals(falling)
+      await step(80)
+      expect(circle(read)).deep.equals(off)
+      expect(circle(write)).deep.equals(off)
+    })
+
+    it('turn round from where they are when tapped again', async () => {
+      const { client } = server()
+      clock = installFrameClock()
+      await render(
+        <NewApiKeyScreen client={client} onCreated={() => undefined} />
+      )
+      await step(32)
+      await tap(read)
+      await step(48)
+      const { fill } = circle(read)
+      expect(fill).greaterThan(0)
+      expect(fill).lessThan(1)
+      await tap(read)
+      await step(16)
+      const turned = circle(read).fill
+      expect(turned).greaterThan(0)
+      expect(turned).at.most(fill)
+      await step(160)
+      expect(circle(read).fill).equals(0)
+    })
   })
 
   it('makes the key from the pill, and returns to Account', async () => {
@@ -387,19 +502,29 @@ describe('Create API key', () => {
     const { client, controls } = server()
     controls.fail = 'POST /me/api-keys'
     let returned = 0
+    const notices: Array<[string, string | undefined]> = []
     await render(
       <NewApiKeyScreen
         client={client}
         onCreated={() => {
           returned++
         }}
+        onNotice={(message, tone) => {
+          notices.push([message, tone])
+        }}
       />
     )
     await change('Name', 'Agent')
     await press('Team details read')
+    const pill = button('Create API key')!
+    const above = (): Element[] => [...pill.parentElement!.children]
+    const before = above()
     await press('Create API key')
     expect(returned).equals(0)
-    expect(text()).includes('An account may hold 20 API keys')
+    // In the shell's toast, so nothing on the screen moves the button.
+    expect(notices).deep.equals([['An account may hold 20 API keys', 'error']])
+    expect(text()).not.includes('An account may hold 20 API keys')
+    expect(above()).deep.equals(before)
     expect(disabled('Create API key')).equals(false)
   })
 })

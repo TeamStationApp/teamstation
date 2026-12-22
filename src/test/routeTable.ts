@@ -9,16 +9,23 @@ import { accountRoutes } from '../server/routes/account'
 import { adminRoutes } from '../server/routes/admin'
 import { apiKeyRoutes } from '../server/routes/apiKeys'
 import { authRoutes } from '../server/routes/auth'
+import { chatRoutes } from '../server/routes/chat'
+import { chatAttachmentRoutes } from '../server/routes/chatAttachments'
+import { chatEpochRoutes } from '../server/routes/chatEpochs'
+import { chatKeyRoutes } from '../server/routes/chatKeys'
+import { chatMessageRoutes } from '../server/routes/chatMessages'
 import { deviceEventControlRoutes } from '../server/routes/deviceEventControl'
 import { directorRoutes } from '../server/routes/director'
 import { directorUploadRoutes } from '../server/routes/directorUploads'
 import { eventInfoRoutes } from '../server/routes/eventInfo'
 import { eventListRoutes } from '../server/routes/eventList'
 import { eventRoutes } from '../server/routes/events'
+import { followRoutes } from '../server/routes/follows'
 import { gameApprovalRoutes } from '../server/routes/gameApprovals'
 import { gamePlanRoutes } from '../server/routes/gamePlans'
 import { graphqlRoutes } from '../server/routes/graphql'
 import { groupRoutes } from '../server/routes/groups'
+import { guardianRoutes } from '../server/routes/guardians'
 import { healthRoutes } from '../server/routes/health'
 import { inviteRoutes } from '../server/routes/invites'
 import { lineupRoutes } from '../server/routes/lineups'
@@ -29,6 +36,7 @@ import { meRoutes } from '../server/routes/me'
 import { mediaRoutes } from '../server/routes/media'
 import { narrationRoutes } from '../server/routes/narrations'
 import { nodeAdministrationRoutes } from '../server/routes/nodeAdministration'
+import { nodeSampleVideoRoutes } from '../server/routes/nodeSampleVideo'
 import { notificationRoutes } from '../server/routes/notifications'
 import { onboardingRoutes } from '../server/routes/onboarding'
 import { peopleRoutes } from '../server/routes/people'
@@ -41,6 +49,7 @@ import { schedulePreviewRoutes } from '../server/routes/schedulePreviews'
 import { schedulingSetupRoutes } from '../server/routes/schedulingSetup'
 import { scoreboardRoutes } from '../server/routes/scoreboard'
 import { seasonRoutes } from '../server/routes/seasons'
+import { sponsorRoutes } from '../server/routes/sponsors'
 import { statsRoutes } from '../server/routes/stats'
 import { teamMemberRoutes } from '../server/routes/teamMembers'
 import { teamRoutes } from '../server/routes/teams'
@@ -82,6 +91,7 @@ export function routesOf(router: Router): string[] {
 /**
  * Every route the server mounts under `/api/v1`, from each router `runWorker`
  * mounts there, built against nothing: what the server answers, by shape.
+ * `apiKeyFamilies.test.ts` holds this list to the routers `index.ts` mounts.
  */
 export function apiRoutes(): string[] {
   const db = {} as unknown as PooledDatabase
@@ -159,6 +169,17 @@ export function apiRoutes(): string[] {
     ...routesOf(onboardingRoutes(db, media)),
     ...routesOf(pictureRoutes(db, media.space)),
     ...routesOf(locationRoutes()),
+    ...routesOf(guardianRoutes(db, { sendInvite: async () => undefined })),
+    ...routesOf(followRoutes(db, media)),
+    ...routesOf(chatRoutes(db, media)),
+    ...routesOf(chatKeyRoutes(db)),
+    ...routesOf(chatEpochRoutes(db)),
+    ...routesOf(chatMessageRoutes(db, media)),
+    ...routesOf(
+      chatAttachmentRoutes(db, { space: media.space, uploadsDir: '/tmp' })
+    ),
+    ...routesOf(sponsorRoutes(db, media, { uploadsDir: '/tmp' })),
+    ...routesOf(nodeSampleVideoRoutes(db, media, { uploadsDir: '/tmp' })),
     ...routesOf(groupRoutes(db, media)),
     ...routesOf(gameApprovalRoutes(db)),
     ...routesOf(umpireRoutes(db)),

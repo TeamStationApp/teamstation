@@ -25,7 +25,13 @@ import {
   asPersonAge,
   type PersonAge
 } from './age'
-import { type ApiKey, type ApiKeyCreate, asApiKey, asApiKeys } from './apiKeys'
+import {
+  API_KEY_AREAS,
+  type ApiKey,
+  type ApiKeyCreate,
+  asApiKey,
+  asApiKeys
+} from './apiKeys'
 import { asLiteral } from './asLiteral'
 import { asChatBoxCursor } from './chatHistory'
 import { CHAT_KINDS_HEADER, NEWER_CHAT_KINDS } from './chatKinds'
@@ -5298,9 +5304,13 @@ export class TeamStationClient {
     return await this.request('DELETE', '/me/account/photo', asAccountSettings)
   }
 
-  /** The account's API keys, oldest first, each with its secret. */
+  /**
+   * The account's API keys, oldest first, each with its secret. It names the
+   * areas this build knows, which are the ones the server lists for it.
+   */
   async apiKeys(): Promise<ApiKey[]> {
-    return (await this.request('GET', '/me/api-keys', asApiKeys)).keys
+    const path = `/me/api-keys?areas=${API_KEY_AREAS.join(',')}`
+    return (await this.request('GET', path, asApiKeys)).keys
   }
 
   async createApiKey(body: ApiKeyCreate): Promise<ApiKey> {

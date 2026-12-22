@@ -1,147 +1,225 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { expect } from 'chai'
-import type { Kysely } from 'kysely'
 import { describe, it } from 'mocha'
 
-import { apiRoutes, routesOf } from '../../test/routeTable'
-import type { Database } from '../db/database'
-import type { MediaContext } from '../media/mediaContext'
-import { chatRoutes } from '../routes/chat'
-import { chatAttachmentRoutes } from '../routes/chatAttachments'
-import { chatEpochRoutes } from '../routes/chatEpochs'
-import { chatKeyRoutes } from '../routes/chatKeys'
-import { chatMessageRoutes } from '../routes/chatMessages'
-import { followRoutes } from '../routes/follows'
-import { guardianRoutes } from '../routes/guardians'
+import type { ApiKeyArea } from '../../common/apiKeys'
+import { apiRoutes } from '../../test/routeTable'
 import {
+  ANY_READ,
   API_KEY_FAMILIES,
   belowApiPrefix,
   ignoresSession,
+  KEPT_REFUSED,
+  keptRefused,
   KEYLESS,
   keyNeeds,
   SESSIONLESS
 } from './apiKeyFamilies'
 
-const db = {} as unknown as Kysely<Database>
-const media: MediaContext = {
-  ffmpegPath: '/usr/bin/ffmpeg',
-  mediaRoot: '/tmp',
-  mediaSecret: 'secret',
-  publicUrl: 'http://127.0.0.1',
-  space: {
-    endpoint: '',
-    region: '',
-    bucket: '',
-    accessKeyId: '',
-    secretAccessKey: '',
-    pathStyle: false
-  }
-}
-
-/** Every route the server mounts under `/api/v1`, by shape. */
+/**
+ * Every route the server mounts under `/api/v1`, by shape. One whose
+ * parameter chooses its area is there once for each value it takes.
+ */
 function mounted(): string[] {
-  return [
-    ...new Set([
-      ...apiRoutes(),
-      ...routesOf(followRoutes(db, media)),
-      ...routesOf(
-        guardianRoutes(db, {
-          sendInvite: async () => undefined,
-          publicUrl: 'http://127.0.0.1'
-        })
-      ),
-      ...routesOf(chatRoutes(db, media)),
-      ...routesOf(chatKeyRoutes(db)),
-      ...routesOf(chatEpochRoutes(db)),
-      ...routesOf(chatMessageRoutes(db, media)),
-      ...routesOf(
-        chatAttachmentRoutes(db, { space: media.space, uploadsDir: '/tmp' })
-      ),
-      'GET /openapi.json'
-    ])
-  ]
-}
-
-/** A route of the families as a mounted route would write it. */
-function matchesMounted(entry: string, route: string): boolean {
-  const [method, path] = entry.split(' ')
-  const [mountedMethod, mountedPath] = route.split(' ')
-  if (method !== mountedMethod) return false
-  const want = path.split('/')
-  const have = mountedPath.split('/')
-  return (
-    want.length === have.length &&
-    want.every(
-      (segment, i) =>
-        segment === have[i] ||
-        (/^\{[^}]+\}$/.test(have[i]) && !segment.startsWith('{')) ||
-        (/^\{[^}]+\}$/.test(have[i]) && /^\{[^}]+\}$/.test(segment))
-    )
+  return [...new Set([...apiRoutes(), 'GET /openapi.json'])].flatMap(route =>
+    route === GROUP_SAVE
+      ? ['league', 'season', 'team'].map(kind => route.replace('{kind}', kind))
+      : [route]
   )
 }
+const GROUP_SAVE = 'PUT /groups/{kind}/{id}'
+
+/** A route without its parameters' names, which two spellings may differ in. */
+const shape = (route: string): string => route.replace(/\{[^}]+\}/g, '{}')
 
 /** A concrete path for a route, with `x` for each parameter. */
 const concrete = (path: string): string => path.replace(/\{[^}]+\}/g, 'x')
 
+const FAMILIES = Object.entries(API_KEY_FAMILIES) as Array<
+  [ApiKeyArea, readonly string[]]
+>
+
+/** Every place a mounted route is listed: one, or the lists are wrong. */
+function placesOf(route: string): string[] {
+  const [method, path] = route.split(' ')
+  const listed = (entries: readonly string[]): boolean =>
+    entries.some(entry => shape(entry) === shape(route))
+  return [
+    ...FAMILIES.filter(([, entries]) => listed(entries)).map(([area]) => area),
+    ...(listed(ANY_READ) ? ['anyRead'] : []),
+    ...(listed(KEYLESS) ? ['keyless'] : []),
+    ...(keptRefused(method, concrete(path)) ? ['refused'] : [])
+  ]
+}
+
 describe('what an API key may call', function () {
   const routes = mounted()
 
-  it('names only routes the server mounts', function () {
-    for (const [area, entries] of Object.entries(API_KEY_FAMILIES))
-      for (const entry of entries)
-        expect(
-          routes.some(route => matchesMounted(entry, route)),
-          `${area}: ${entry}`
-        ).equals(true)
-    for (const entry of KEYLESS) expect(routes, entry).includes(entry)
+  it('puts every mounted route in exactly one place, and asks for that', function () {
+    const wrong: string[] = []
+    for (const route of routes) {
+      const places = placesOf(route)
+      if (places.length !== 1) {
+        wrong.push(`${route}: in [${places.join(', ')}]`)
+        continue
+      }
+      const [method, path] = route.split(' ')
+      const [place] = places
+      expect(keyNeeds(method, concrete(path)), route).equals(
+        place === 'refused'
+          ? null
+          : place === 'anyRead' || place === 'keyless'
+            ? place
+            : `${place}:${method === 'GET' ? 'read' : 'write'}`
+      )
+    }
+    expect(wrong, 'see apiKeyFamilies.ts').deep.equals([])
+    // A scan that found nothing would pass.
+    expect(routes.length).greaterThan(300)
   })
 
-  it('leaves out every area the issue keeps from a key', function () {
-    const outside = [
-      /^\w+ \/me\/account\/password/,
-      /^DELETE \/me\/account$/,
-      /^\w+ \/me\/account\/catalog-picture/,
-      /^\w+ \/pictures/,
-      /^\w+ \/me\/onboarding/,
-      /^\w+ \/me\/follows/,
-      /^\w+ \/teams\/\{teamId\}\/follow$/,
-      /^\w+ \/me\/team-follows/,
-      /^\w+ \/me\/notifications/,
-      /^\w+ \/invites/,
-      /^\w+ \/join\//,
-      /^\w+ \/manage\//,
-      /^\w+ \/(teams|seasons|leagues)\/\{id\}\/people/,
-      /^\w+ \/venues/,
-      /^\w+ \/locations?/,
-      /^\w+ \/location-suggestions/,
-      /^\w+ \/parent-(links|previews)/,
-      /^\w+ \/relationship-requests/,
-      /^\w+ \/games\/\{gameId\}\/live-streams/,
-      /^\w+ \/live$/,
-      /^\w+ \/videos\//,
-      /^\w+ \/director\//,
-      /^\w+ \/device-event-control/,
-      /^\w+ \/node\//,
-      /^\w+ \/users/,
-      /walk-up-song/,
-      /^\w+ \/games\/\{gameId\}\/narrations/,
-      /^\w+ \/chat\//,
-      /^\w+ \/admin\//,
-      /^\w+ \/me\/tess/,
-      /^\w+ \/oauth\//,
-      /^\w+ \/auth\//,
-      /^\w+ \/me\/api-keys/,
-      /^\w+ \/push\//,
-      /^\w+ \/me\/push-registrations/,
-      /^\w+ \/me\/builds/
-    ]
-    const leaked = routes.filter(route => {
-      if (route === 'GET /node/ios-app-banner') return false
-      if (!outside.some(rule => rule.test(route))) return false
-      const [method, path] = route.split(' ')
-      const needs = keyNeeds(method, concrete(path))
-      return needs !== null
+  it('names only routes the server mounts', function () {
+    const shapes = new Set(routes.map(shape))
+    for (const [area, entries] of FAMILIES)
+      for (const entry of entries)
+        expect(shapes.has(shape(entry)), `${area}: ${entry}`).equals(true)
+    for (const entry of [...KEYLESS, ...ANY_READ])
+      expect(routes, entry).includes(entry)
+    for (const entry of KEPT_REFUSED) {
+      const [method, whole] = entry.split(' ')
+      const path = concrete(whole.replace(/\/\*\*$/, ''))
+      expect(
+        routes.some(route => {
+          const [mountedMethod, mountedPath] = route.split(' ')
+          const have = concrete(mountedPath)
+          return (
+            (method === '*' || method === mountedMethod) &&
+            (have === path ||
+              (whole.endsWith('/**') && have.startsWith(`${path}/`)))
+          )
+        }),
+        `kept refused: ${entry}`
+      ).equals(true)
+    }
+  })
+
+  it('reads its routes from every router the server mounts', function () {
+    const read = (file: string): string =>
+      readFileSync(join(__dirname, '../..', file), 'utf8')
+    const names = (text: string, pattern: RegExp): string[] =>
+      [...new Set([...text.matchAll(pattern)].map(match => match[1]))].sort()
+    // The analytics router is mounted by the service `index.ts` starts.
+    const server = names(
+      read('server/index.ts') + read('server/observability/service.ts'),
+      /app\.use\(\s*(?:'\/api\/v1',\s*)?(\w+Routes)\(/g
+    )
+    // Mounted outside `/api/v1`: local media files and app link files.
+    const outside = ['appLinkRoutes', 'devMediaRoutes']
+    expect(server).includes.members(outside)
+    expect(
+      names(read('test/routeTable.ts'), /routesOf\(\s*(\w+Routes)\(/g)
+    ).deep.equals(server.filter(name => !outside.includes(name)))
+  })
+
+  it('has no two entries that match one request with as much written out', function () {
+    const entries = FAMILIES.flatMap(([, listed]) => listed)
+    const literals = (path: string): number =>
+      path.split('/').filter(segment => !segment.startsWith('{')).length
+    const ties: string[] = []
+    entries.forEach((one, i) => {
+      const [method, path] = one.split(' ')
+      const segments = path.split('/')
+      for (const other of entries.slice(i + 1)) {
+        const [otherMethod, otherPath] = other.split(' ')
+        const others = otherPath.split('/')
+        if (
+          method === otherMethod &&
+          segments.length === others.length &&
+          literals(path) === literals(otherPath) &&
+          segments.every(
+            (segment, at) =>
+              segment === others[at] ||
+              segment.startsWith('{') ||
+              others[at].startsWith('{')
+          )
+        )
+          ties.push(`${one} and ${other}`)
+      }
     })
-    expect(leaked).deep.equals([])
+    expect(ties).deep.equals([])
+  })
+
+  it('lets the entry with more of its path written out decide', function () {
+    // `team` lists `/teams/{id}` before `social` lists the search.
+    expect(keyNeeds('GET', '/teams/search')).equals('social:read')
+    expect(keyNeeds('GET', '/teams/SEARCH/')).equals('social:read')
+    expect(keyNeeds('GET', '/teams/tem_1')).equals('team:read')
+    // A league's hours on a field are the schedule's; the field is not.
+    expect(keyNeeds('GET', '/venues/ven_1/fields/fld_1/league-times')).equals(
+      'schedule:read'
+    )
+    expect(keyNeeds('PUT', '/venues/ven_1/fields/fld_1')).equals('venue:write')
+  })
+
+  it('refuses every key what is the person’s own, or the node’s', function () {
+    for (const [method, path] of [
+      ['POST', '/auth/logout'],
+      ['GET', '/oauth/approvals/oap_1'],
+      ['GET', '/join/CODE1'],
+      ['DELETE', '/me/account'],
+      ['PUT', '/me/account/password'],
+      ['POST', '/me/account/password/reset'],
+      ['GET', '/me/api-keys'],
+      ['DELETE', '/me/api-keys/uak_1'],
+      ['PUT', '/me/account/age'],
+      ['PUT', '/people/usr_1/age'],
+      ['PUT', '/manage/league/lea_1/safesport'],
+      ['POST', '/teams/tem_1/players/usr_1/guardians'],
+      ['DELETE', '/teams/tem_1/players/usr_1/guardians/usr_2'],
+      ['POST', '/relationship-requests'],
+      ['GET', '/chat/conversations'],
+      ['POST', '/chat/conversations/cnv_1/messages'],
+      ['GET', '/admin/chat/reports'],
+      ['GET', '/users'],
+      ['GET', '/users/usr_1/account'],
+      ['PUT', '/node/settings'],
+      ['PUT', '/node/sponsor-sample'],
+      ['PUT', '/me/push-registrations/psh_1'],
+      ['GET', '/push/web-key'],
+      ['GET', '/me/builds'],
+      ['GET', '/device-event-control/key'],
+      ['POST', '/director/uploads'],
+      ['POST', '/me/tess/messages']
+    ])
+      for (const written of [path, `${path.toUpperCase()}/`])
+        expect(keyNeeds(method, written), `${method} ${written}`).equals(null)
+    // The rest of the account beside them stays open.
+    expect(keptRefused('PUT', '/me/account/name')).equals(false)
+    expect(keptRefused('HEAD', '/me/api-keys')).equals(true)
+    // One that only begins the same is not below it.
+    expect(keptRefused('GET', '/chats')).equals(false)
+  })
+
+  it('asks each new area for read on a read and write on a change', function () {
+    for (const [area, read, change] of [
+      ['people', '/manage/team/tem_1', 'POST /invites'],
+      ['venue', '/locations', 'POST /venues/ven_1/claims'],
+      ['live', '/games/gam_1/live-streams', 'POST /games/gam_1/live-streams'],
+      ['video', '/videos/vid_1/playback', 'DELETE /videos/vid_1'],
+      ['sponsor', '/sponsor-rows', 'PATCH /sponsors/rows/ser_1'],
+      ['social', '/me/notifications', 'PUT /teams/tem_1/follow']
+    ]) {
+      const [method, path] = change.split(' ')
+      expect(keyNeeds('GET', read), read).equals(`${area}:read`)
+      expect(keyNeeds('HEAD', read), read).equals(`${area}:read`)
+      expect(keyNeeds(method, path), change).equals(`${area}:write`)
+    }
+    // A child's guardians may be read, and not changed.
+    expect(keyNeeds('GET', '/teams/tem_1/players/usr_1/guardians')).equals(
+      'people:read'
+    )
   })
 
   it('asks read of a read and write of a change, in its own area', function () {
@@ -158,7 +236,7 @@ describe('what an API key may call', function () {
     expect(keyNeeds('POST', '/games/gam_1/events')).equals('gameEvents:write')
     expect(keyNeeds('POST', '/events')).equals('schedule:write')
     expect(keyNeeds('GET', '/players/usr_1/name')).equals('gameEvents:read')
-    expect(keyNeeds('GET', '/players/usr_1/highlights')).equals(null)
+    expect(keyNeeds('GET', '/players/usr_1/highlights')).equals('video:read')
     expect(keyNeeds('PUT', '/groups/league/lea_1')).equals('league:write')
     expect(keyNeeds('PUT', '/groups/team/tem_1')).equals('team:write')
     expect(keyNeeds('PUT', '/groups/club/x')).equals(null)
@@ -202,8 +280,6 @@ describe('what an API key may call', function () {
     expect(keyNeeds('get', '/ME/Account/')).equals('account:read')
     expect(keyNeeds('GET', '/me/account//')).equals(null)
     expect(keyNeeds('GET', '/teams/a/b/games')).equals(null)
-    expect(keyNeeds('GET', '/teams/search')).equals(null)
-    expect(keyNeeds('GET', '/teams/tem_1')).equals('team:read')
     expect(keyNeeds('OPTIONS', '/me/account')).equals(null)
   })
 

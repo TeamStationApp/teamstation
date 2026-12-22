@@ -2054,6 +2054,7 @@ describe('document keys', function () {
       '/live',
       '/me/builds',
       '/me/api-keys',
+      '/me/api-keys?areas=account,venue',
       '/videos/v1/playback',
       '/videos/v1/wall-timeline?from=1',
       '/games/g/scoreboard-timeline',

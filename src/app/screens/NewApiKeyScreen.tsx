@@ -1,5 +1,12 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated, {
+  interpolateColor,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import {
@@ -11,6 +18,7 @@ import {
   normalizePermissions
 } from '../../common/apiKeys'
 import { Button, ListCard, Screen, TextField } from '../components'
+import { EASE_OUT } from '../components/presenceMotion'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -45,6 +53,45 @@ export interface NewApiKeyScreenProps {
   client: TeamStationClient
   /** After the key is made: back to Account, which lists it. */
   onCreated: () => void
+  /** A passing notice, in the shell's toast; a failure has the error tone. */
+  onNotice?: (message: string, tone?: 'error') => void
+}
+
+/** How long a circle takes to fill, and to empty, a little faster. */
+const FILL_MS = 160
+const EMPTY_MS = 120
+
+/**
+ * One permission's circle. Its fill and border travel between unchecked and
+ * checked, and back the same way; a tap while they move turns them round
+ * from where they are. Nothing moves in space, so Reduce Motion keeps it.
+ */
+function PermissionCircle({
+  checked
+}: {
+  checked: boolean
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const fill = useSharedValue(checked ? 1 : 0)
+  useEffect(() => {
+    fill.value = withTiming(checked ? 1 : 0, {
+      duration: checked ? FILL_MS : EMPTY_MS,
+      easing: EASE_OUT,
+      reduceMotion: ReduceMotion.Never
+    })
+  }, [checked, fill])
+  const { primaryButtonColor: on, secondaryTextColor: off } = theme
+  const colors = useAnimatedStyle(
+    () => ({
+      // The empty circle is the fill's own colour at no opacity, so it does
+      // not pass through grey on the way.
+      backgroundColor: interpolateColor(fill.value, [0, 1], [`${on}00`, on]),
+      borderColor: interpolateColor(fill.value, [0, 1], [off, on])
+    }),
+    [on, off]
+  )
+  return <Animated.View style={[styles.circle, colors]} />
 }
 
 /**
@@ -54,13 +101,12 @@ export interface NewApiKeyScreenProps {
 export function NewApiKeyScreen(
   props: NewApiKeyScreenProps
 ): React.ReactElement {
-  const { client, onCreated } = props
+  const { client, onCreated, onNotice } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const [name, setName] = useState('')
   const [permissions, setPermissions] = useState<ApiKeyPermission[]>([])
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const working = useRef(false)
   const ready = name.trim() !== '' && permissions.length > 0 && !busy
 
@@ -68,7 +114,6 @@ export function NewApiKeyScreen(
     if (!ready || working.current) return
     working.current = true
     setBusy(true)
-    setError('')
     client
       .createApiKey({ name: name.trim(), permissions })
       .then(
@@ -76,10 +121,11 @@ export function NewApiKeyScreen(
           onCreated()
         },
         (failure: unknown) => {
-          setError(
+          onNotice?.(
             failure instanceof Error
               ? failure.message
-              : 'The key could not be created. Please try again'
+              : 'The key could not be created. Please try again',
+            'error'
           )
         }
       )
@@ -112,9 +158,7 @@ export function NewApiKeyScreen(
         }}
         style={styles.target}
       >
-        <View
-          style={[styles.circle, checked ? styles.checked : styles.unchecked]}
-        />
+        <PermissionCircle checked={checked} />
       </Pressable>
     )
   }
@@ -152,11 +196,6 @@ export function NewApiKeyScreen(
           )
         })}
       </ListCard>
-      {error !== '' && (
-        <Text accessibilityLiveRegion="polite" style={styles.error}>
-          {error}
-        </Text>
-      )}
       <Button
         label={lstrings.api_key_new_create}
         testID="create-api-key"
@@ -213,17 +252,5 @@ const getStyles = cacheStyles((theme: Theme) => ({
     height: theme.rem(1.5),
     borderRadius: theme.rem(0.75),
     borderWidth: 2
-  },
-  unchecked: {
-    borderColor: theme.secondaryTextColor,
-    backgroundColor: 'transparent'
-  },
-  checked: {
-    borderColor: theme.primaryButtonColor,
-    backgroundColor: theme.primaryButtonColor
-  },
-  error: {
-    color: theme.dangerColor,
-    fontSize: theme.rem(0.875)
   }
 }))
