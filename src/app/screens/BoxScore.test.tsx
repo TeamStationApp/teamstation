@@ -18,7 +18,7 @@ import {
 } from '../../common/api'
 import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
-import { drawnFade } from '../../test/drawnFade'
+import { drawnFade, fadeDone } from '../../test/drawnFade'
 import { motionAbove } from '../../test/fiberProps'
 import { FADE_IN } from '../components/presenceMotion'
 import { ReducedCrossFade } from '../components/ReducedCrossFade'
@@ -1439,11 +1439,11 @@ describe('the box score as the game moves on', function () {
     await draw({})
     const played = at('box-score')!
     expect(played).not.equals(empty)
-    expect(opacityOf(played)).lessThan(1)
+    expect(drawnFade(played)).deep.include({ from: 0, to: 1 })
     expect(empty.getAttribute('aria-hidden')).equals('true')
     // What it holds comes with it, not on its own.
     expect(opacityOf(at('box-line-score')!)).equals(1)
-    await wait(400)
+    await fadeDone()
     expect(empty.isConnected).equals(false)
     expect(opacityOf(at('box-score')!)).equals(1)
     // An inning, then a reliever: the block stands.
@@ -1470,12 +1470,12 @@ describe('the box score as the game moves on', function () {
     expect(lineScore()).equals(line)
     // The tables alone are drawn anew.
     expect(at('box-tables')).not.equals(tables)
-    await wait(400)
+    await fadeDone()
     // The play undone goes the same way it came.
     await draw({ game: before, box: NOTHING })
     expect(at('box-score')).not.equals(played)
     expect(played.getAttribute('aria-hidden')).equals('true')
-    await wait(400)
+    await fadeDone()
     expect(played.isConnected).equals(false)
     expect(host!.textContent).equals('')
   })

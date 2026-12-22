@@ -7,6 +7,7 @@ import type {
   ReplayBoxScore as Box,
   ReplaySide
 } from '../../common/replay/replayBoxScore'
+import { drawnFade, fadeDone } from '../../test/drawnFade'
 import { motionAbove } from '../../test/fiberProps'
 import { preferMotion, restoreMotion } from '../../test/motionPreference'
 import { render, rerender, unmount } from '../../test/tessTestKit'
@@ -334,7 +335,7 @@ describe('the replay box score as the game moves on', () => {
     await rerender(<ReplayBoxScore box={relieved} />)
     const coming = el('replay-box-score-rows')
     expect(coming).not.equals(before)
-    expect(Number(coming.style.opacity)).lessThan(1)
+    expect(drawnFade(coming)).deep.include({ from: 0, to: 1 })
     expect(coming.querySelector('[data-testid="box-stats-key"]')).not.equals(
       null
     )
@@ -342,7 +343,7 @@ describe('the replay box score as the game moves on', () => {
     expect(getComputedStyle(before).position).equals('absolute')
     // The line score stands outside them.
     expect(el('replay-box-score-line')).equals(line)
-    await wait(400)
+    await fadeDone()
     expect(before.isConnected).equals(false)
     expect(Number(coming.style.opacity)).equals(1)
   })
