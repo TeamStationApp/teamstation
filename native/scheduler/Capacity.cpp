@@ -82,14 +82,14 @@ int fieldCapacity(const RunContext& context, const DivisionContext& division) {
   return games;
 }
 
-int teamCapacity(const DivisionContext& division, int team, bool ownTime) {
+int teamCapacity(const RunContext& context, const DivisionContext& division, int team,
+                 bool ownTime) {
   const std::vector<uint8_t>* free = division.freeOf(team);
-  const int perDay = division.settings().doubleheaders == Doubleheaders::Never
-                         ? 1
-                         : std::numeric_limits<int>::max();
+  const TeamLimits limits = context.limitsFor(division, team);
+  const int perDay = limits.oneADay ? 1 : std::numeric_limits<int>::max();
   std::unordered_map<int64_t, int64_t> portions;
   if (ownTime)
-    for (const WeeklyPoint& game : division.weeklyGames)
+    for (const WeeklyPoint& game : context.weeklyGames)
       if (std::find(game.teams.begin(), game.teams.end(), team) != game.teams.end())
         portions[gameWeekPart(game.point.day).key]++;
   std::vector<const Slot*> slots;
@@ -113,7 +113,7 @@ int teamCapacity(const DivisionContext& division, int team, bool ownTime) {
     const WeekPart part = gameWeekPart(slot->point.day);
     const int64_t used = portions[part.key];
     if (today < perDay && slot->start >= busyUntil &&
-        used < weekPartMaximum(division.settings(), part.weekend)) {
+        used < limits.most(part.weekend)) {
       portions[part.key] = used + 1;
       ++today;
       ++games;
@@ -175,7 +175,7 @@ bool weekPartCause(const RunContext& context, const DivisionContext& division,
   }
   std::shared_ptr<RunContext> withoutLimits;
   for (const auto& [team, count] : needed) {
-    const int capped = teamCapacity(division, team, true);
+    const int capped = teamCapacity(context, division, team, true);
     if (capped >= count) continue;
     // Rebuilt, availability too: zero or full caps make teamFree busy.
     if (withoutLimits == nullptr) {
@@ -185,7 +185,8 @@ bool weekPartCause(const RunContext& context, const DivisionContext& division,
       settings.maxGamesOnWeekend = 9007199254740991LL;
       withoutLimits = buildContext(input);
     }
-    if (capped < teamCapacity(withoutLimits->divisions[division.index], team, true))
+    if (capped <
+        teamCapacity(*withoutLimits, withoutLimits->divisions[division.index], team, true))
       return true;
   }
   return false;
@@ -210,8 +211,8 @@ Cause capacityCause(const RunContext& context, const DivisionContext& division,
   for (const auto& [team, need] : needs) {
     const int total = need.regular;
     if (total == 0) continue;
-    const int open = teamCapacity(division, team, true);
-    if (open >= total || open >= teamCapacity(division, team, false)) continue;
+    const int open = teamCapacity(context, division, team, true);
+    if (open >= total || open >= teamCapacity(context, division, team, false)) continue;
     if (shortTeam < 0 || total - open > shortBy) {
       shortTeam = team;
       shortBy = total - open;
@@ -255,6 +256,36 @@ Cause requiredCause(const RunContext& context, const DivisionContext& division,
   return fieldTime;
 }
 
+bool crossoverOpen(const RunContext& context, int group, int team) {
+  const std::vector<GroupTeam> teams = groupTeams(context, group);
+  for (const int host : context.input->groups[group].divisions) {
+    const DivisionContext& division = context.divisions[host];
+    for (const Slot& slot : division.slots) {
+      if (!slot.onGrid || division.fieldFree[slot.index] != 1) continue;
+      auto free = [&](const GroupTeam& each) {
+        const std::vector<uint8_t>* open = division.freeOf(each.team);
+        return open != nullptr && (*open)[slot.index] == kFree;
+      };
+      // Among those free then, a home team and a visitor, one of them `team`.
+      bool home = false;
+      bool away = false;
+      bool asked = team < 0;
+      bool askedHosts = false;
+      for (const GroupTeam& each : teams) {
+        const bool hosts = each.division == host;
+        if ((!hosts && !canVisit(context, each, host)) || !free(each)) continue;
+        (hosts ? home : away) = true;
+        if (each.team == team) {
+          asked = true;
+          askedHosts = hosts;
+        }
+      }
+      if (asked && (team < 0 ? home && away : askedHosts ? away : home)) return true;
+    }
+  }
+  return false;
+}
+
 std::optional<Cause> blockingCause(const RunContext& context) {
   if (context.hasRequired) {
     if (context.required.empty()) return std::nullopt;
@@ -279,6 +310,10 @@ std::optional<Cause> blockingCause(const RunContext& context) {
     if (blocked == nullptr) blocked = &division;
   }
   if (blocked == nullptr) return std::nullopt;
+  for (size_t group = 0; group < context.input->groups.size(); ++group)
+    if (context.input->groups[group].interleague > 0 &&
+        crossoverOpen(context, static_cast<int>(group)))
+      return std::nullopt;
   return capacityCause(context, *blocked, GameKind::Regular,
                        requestedTargets(*blocked).regular);
 }

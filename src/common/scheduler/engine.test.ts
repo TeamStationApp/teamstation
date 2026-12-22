@@ -18,14 +18,19 @@ import {
   fixedGame,
   hoursOn,
   input,
+  manyLeagues,
   PARTICIPANTS,
   saturdaysInput,
+  twoLeagues,
   ZONE
 } from '../autoScheduler/fixtures.test'
+import { runColumns } from '../autoScheduler/groups'
 import type {
   EngineBooking,
+  EngineDivision,
   EngineInput,
-  PlannedGame
+  PlannedGame,
+  ScheduleOption
 } from '../autoScheduler/types'
 import { wallInstant } from '../fieldAvailability'
 import { gameCalendarDay } from '../gameTime'
@@ -40,6 +45,7 @@ import {
   type EngineEvent,
   EngineFailureError,
   type EngineLimit,
+  engineResult,
   failure,
   loadAddon,
   offsetAt,
@@ -593,7 +599,7 @@ describe('the C++ engine: building options', function () {
         expect(row?.regularGames, team).equals(4)
       }
       expect(option.games).length(12)
-      expect(option.score).length(8)
+      expect(option.score).length(9)
       expect(replay(run, option.games).violations).deep.equals([])
     }
   })
@@ -639,15 +645,10 @@ describe('the C++ engine: building options', function () {
         const months = new Set(
           starts.map(start => new Date(start).toISOString().slice(0, 7))
         )
-        // Four games each since exhibition left: the best option spreads them
-        // over the run; the others, at least 25% different from it, still
-        // reach two months.
-        if (index > 0) {
-          expect(months.size, `Option ${index + 1}, ${team}`).at.least(2)
-          continue
-        }
+        // Four games each: the best option reaches three months for every
+        // team; the others, at least 25% different from it, two.
         expect(months.size, `Option ${index + 1}, ${team}`).at.least(
-          Math.min(4, starts.length - 1)
+          index === 0 ? Math.min(4, starts.length - 1) : 2
         )
         expect(
           (starts[starts.length - 1] - starts[0]) / DAY,
@@ -1566,6 +1567,287 @@ describe('the C++ engine: regular games only', function () {
   })
 })
 
+/** Each team's games and crossovers in an option, every crossover checked. */
+function crossoversOf(
+  run: EngineInput,
+  option: ScheduleOption
+): Map<string, { games: number; home: number; away: number }> {
+  const ownDivision = (team: string): EngineDivision | undefined =>
+    run.divisions.find(each => each.participants.includes(team))
+  const teams = new Map<string, { games: number; home: number; away: number }>()
+  const held = new Map<string, Array<[number, number]>>()
+  for (const game of option.games) {
+    const home = ownDivision(game.homeTeamId)
+    const away = ownDivision(game.awayTeamId)
+    if (home == null || away == null) throw new Error(`No division ${game.key}`)
+    const crossover = home !== away
+    expect(game.divisionId, game.key).equals(home.id)
+    expect(game.groupId, game.key).equals(
+      crossover ? run.groups?.[0].id : undefined
+    )
+    expect(home.settings.fieldIds, game.key).include(game.fieldId)
+    // At the home league's times, on both divisions' dates.
+    const times = run.fields.find(each => each.id === game.fieldId)
+      ?.availabilityByLeague?.[home.league ?? 0]
+    const date = gameCalendarDay(game.startAt, ZONE)
+    const weekday = new Date(`${date}T00:00:00Z`).getUTCDay()
+    expect(
+      times?.hours.some(
+        open =>
+          open.weekday === weekday &&
+          wallInstant(date, open.start, ZONE) <= Date.parse(game.startAt) &&
+          Date.parse(game.endAt) <= wallInstant(date, open.end, ZONE)
+      ),
+      `${game.key} at ${game.startAt}`
+    ).equals(true)
+    for (const { settings } of [home, away]) {
+      expect(date >= settings.startsOn && date <= settings.endsOn).equals(true)
+      expect(settings.blackouts).not.include(date)
+    }
+    for (const [team, hosts] of [
+      [game.homeTeamId, true],
+      [game.awayTeamId, false]
+    ] as const) {
+      const count = teams.get(team) ?? { games: 0, home: 0, away: 0 }
+      count.games++
+      if (crossover) count[hosts ? 'home' : 'away']++
+      teams.set(team, count)
+    }
+    for (const key of [game.homeTeamId, game.awayTeamId, game.fieldId]) {
+      const list = held.get(key) ?? []
+      const span: [number, number] = [
+        Date.parse(game.startAt),
+        Date.parse(game.endAt)
+      ]
+      for (const [start, end] of list)
+        expect(span[0] >= end || start >= span[1], `${key} twice`).equals(true)
+      held.set(key, [...list, span])
+    }
+  }
+  return teams
+}
+
+describe('the C++ engine: several leagues and division groups', function () {
+  this.timeout(120_000)
+
+  it('gives two leagues’ Majors 9 division games and 3 crossovers each, the Minors in the same run', async function () {
+    const run = twoLeagues()
+    run.divisions[0].settings.blackouts = ['2027-04-03']
+    run.divisions[2].settings.endsOn = '2027-06-06'
+    const result = await build(run)
+    expect(result.targets.map(each => each.regular)).deep.equals([9, 4, 9, 4])
+    expect(result.groups).deep.equals([
+      { groupId: 'grp_majors', wanted: 12, placed: 12 }
+    ])
+    expect(engineResult(result).groups).deep.equals(result.groups)
+    for (const option of result.options) {
+      expect(option.unmet).deep.equals([])
+      const teams = crossoversOf(run, option)
+      for (const row of option.fairness) {
+        const counts = teams.get(row.teamId)
+        const majors = row.divisionId.endsWith('Majors')
+        expect(counts?.games, row.teamId).equals(majors ? 12 : 4)
+        expect(row.regularGames, row.teamId).equals(majors ? 12 : 4)
+        expect(
+          [row.interleague, row.crossHome, row.crossAway],
+          row.teamId
+        ).deep.equals(
+          majors ? [3, counts?.home, counts?.away] : Array(3).fill(undefined)
+        )
+        if (majors)
+          expect(
+            Math.abs((counts?.home ?? 0) - (counts?.away ?? 0)),
+            row.teamId
+          ).equals(1)
+      }
+    }
+  })
+
+  it('spreads three leagues’ crossovers over both other divisions', async function () {
+    const run = manyLeagues([4, 4, 4], 6, 4)
+    const { options } = await build(run)
+    const [best] = options
+    expect(best.unmet).deep.equals([])
+    const teams = crossoversOf(run, best)
+    for (const { participants } of run.divisions)
+      for (const team of participants) {
+        expect(teams.get(team), team).deep.equals({
+          games: 6,
+          home: 2,
+          away: 2
+        })
+        const opponents = best.games
+          .filter(
+            game =>
+              game.groupId != null &&
+              [game.homeTeamId, game.awayTeamId].includes(team)
+          )
+          .map(game =>
+            game.homeTeamId === team ? game.awayTeamId : game.homeTeamId
+          )
+        expect(new Set(opponents).size, team).equals(4)
+        for (const other of run.divisions)
+          if (!other.participants.includes(team))
+            expect(
+              opponents.filter(each => other.participants.includes(each)),
+              team
+            ).length(2)
+      }
+  })
+
+  it('names a league’s team short of crossovers under its own division, with the group', async function () {
+    const run = twoLeagues(5, 3)
+    // Westside hosts nothing and Eastside opens for two Saturday mornings.
+    run.divisions[0].settings.endsOn = '2027-03-13'
+    run.divisions[2].settings.startsOn = '2027-03-13'
+    const result = await build(run)
+    const [option] = result.options
+    crossoversOf(run, option)
+    const lines = option.unmet.filter(line => line.groupId != null)
+    expect(lines).length.greaterThan(0)
+    const [causes] = result.causes
+    option.unmet.forEach((line, i) => {
+      const cause = causes[i]
+      if (!('groupId' in cause)) return
+      const team = cause.teamId
+      expect(line.groupId).equals('grp_majors')
+      expect(line.divisionId).equals(
+        run.divisions.find(each => each.participants.includes(team))?.id
+      )
+      expect(line.message.startsWith(`Majors: ${run.teamNames[team]} `)).equals(
+        true
+      )
+    })
+    expect(result.groups?.[0].placed).lessThan(6)
+  })
+
+  it('refuses more interleague games than a division’s games, naming the league’s division', async function () {
+    const run = twoLeagues()
+    run.divisions[2].settings.regularGames = 2
+    expect(await buildSchedule({ input: run })).deep.equals(
+      failure(
+        'blocked',
+        'Eastside_Majors: 3 interleague games are more than the 2 games each team plays'
+      )
+    )
+  })
+
+  it('counts the largest run of three leagues as runColumns does, and refuses a fourth league’s', async function () {
+    for (const [sizes, columns] of [
+      [[10, 10, 10], 245_700],
+      [[10, 10, 10, 10], 447_600]
+    ] as const) {
+      const run = manyLeagues([...sizes], 12, 4, 8)
+      expect(runColumns(run)).equals(columns)
+      const result = await buildSchedule({
+        input: run,
+        maxColumns: Math.min(400_000, columns - 1)
+      })
+      expect(result).include({ kind: 'failure', failure: 'broken', columns })
+    }
+  })
+
+  it('sends the leagues, the groups and every league’s zones', function () {
+    const run = twoLeagues()
+    const [first, ...others] = run.fields
+    const eastern = { ...first.availability, timezone: 'America/New_York' }
+    const sent = JSON.parse(
+      JSON.stringify(
+        wireRequest({
+          input: {
+            ...run,
+            fields: [
+              { ...first, availabilityByLeague: [first.availability, eastern] },
+              ...others
+            ]
+          }
+        })
+      )
+    )
+    expect(sent.input.leagues).deep.equals(['lea_west', 'lea_east'])
+    expect(sent.input.groups).deep.equals(run.groups)
+    expect(
+      sent.input.divisions.map((each: { league: number }) => each.league)
+    ).deep.equals([0, 0, 1, 1])
+    expect(sent.input.fields[1].availabilityByLeague).deep.equals([
+      others[0].availability,
+      null
+    ])
+    expect(Object.keys(sent.offsets).sort()).deep.equals([
+      'America/Chicago',
+      'America/New_York'
+    ])
+    // A run of one league sends none of it, and its result has no groups.
+    const plain = wireRequest({ input: input() })
+    expect(plain.input).not.have.any.keys('leagues', 'groups')
+  })
+
+  it('words a group’s unmet lines, each under its team’s own league’s division', function () {
+    const run = twoLeagues()
+    const line = {
+      groupId: 'grp_majors',
+      divisionId: 'sea_Westside_Majors',
+      teamId: 'tem_Westside_Majors_1'
+    }
+    const unmet = [
+      ...[
+        'noSharedTimes',
+        'tooFewOpponents',
+        'oddTotal',
+        'crossoverTime',
+        'timeLimit'
+      ].map(rule => ({
+        ...line,
+        kind: 'interleague',
+        wanted: 3,
+        placed: 2,
+        rule
+      })),
+      { ...line, kind: 'homeAway', home: 3, away: 0, rule: 'hosting' }
+    ]
+    const text = JSON.stringify({
+      kind: 'options',
+      options: [{ games: [], fairness: [], reasons: [], unmet, score: [] }],
+      blocking: null
+    })
+    const read = (changes: Partial<EngineInput> = {}): Built => {
+      const result = readResult(text, { ...run, ...changes })
+      if (result.kind !== 'options') throw new Error(result.message)
+      return result
+    }
+    const result = read()
+    const lines = result.options[0].unmet
+    expect(lines[0]).deep.equals({
+      divisionId: 'sea_Westside_Majors',
+      groupId: 'grp_majors',
+      message: 'Majors: Westside Majors 1 got 2 of 3 interleague games',
+      cause: 'its open dates and the other divisions’ field times never overlap'
+    })
+    expect(lines[4].cause).equals(TIME_LIMIT_CAUSE)
+    expect(lines[5]).include({
+      message:
+        'Majors: Westside Majors 1 has 3 home and 0 away interleague games',
+      cause: 'the open field times allow no even split of home and away games'
+    })
+    expect(new Set(lines.map(each => each.cause)).size).equals(6)
+    expect(result.causes[0][2]).deep.equals({
+      ...line,
+      kind: 'interleague',
+      rule: 'oddTotal'
+    })
+    expect(result).not.have.property('groups')
+    expect(engineResult(result)).not.have.property('groups')
+    // A group with no name goes by its divisions'; an unknown team by its id.
+    const [group] = run.groups ?? []
+    const { name: _, ...unnamed } = group
+    expect(
+      read({ groups: [unnamed], teamNames: {} }).options[0].unmet[0].message
+    ).equals(
+      'Westside_Majors / Eastside_Majors: tem_Westside_Majors_1 got 2 of 3 interleague games'
+    )
+  })
+})
+
 describe('the C++ engine’s wrapper', function () {
   it('reads a zone’s offsets, each change to the minute', function () {
     const from = Date.parse('2027-03-01T00:00:00Z')
@@ -1849,6 +2131,7 @@ describe('the C++ engine’s wrapper', function () {
       reasonLine({ term: 'gap', teamId: 'tem_new', days: null }, names),
       reasonLine({ term: 'scarcity', more: 1 }, names),
       reasonLine({ term: 'scarcity', more: 0 }, names),
+      reasonLine({ term: 'crossSpread', more: 2 }, names),
       reasonLine({ term: 'balanced' }, names)
     ]
     expect(lines).deep.equals([
@@ -1862,6 +2145,7 @@ describe('the C++ engine’s wrapper', function () {
       'tem_new goes -Infinity days without a game',
       '1 more game on fields other divisions also need',
       'more use of fields other divisions also need',
+      '2 more interleague games in a week that already has one',
       'Just as balanced as Option 1, at other dates and times'
     ])
     const read = readResult(

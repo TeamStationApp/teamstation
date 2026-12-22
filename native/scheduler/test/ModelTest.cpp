@@ -1157,3 +1157,85 @@ TEST_CASE("a model's rows hold through the build: switch time, buffers, managers
   CHECK(result.teams.at("tem_hawks") == 3);
   CHECK(result.teams.at("tem_foxes") == 3);
 }
+
+TEST_CASE("the largest run one build supports is under the column limit, and a league more is over it") {
+  const auto largest = fixtures::context(fixtures::largestRun(3));
+  // Three leagues of C(10,2) and C(8,2) pairs in 300 slots, and the group's
+  // 10 home teams of each and 20 visitors.
+  const int64_t columns = 3 * (45 + 28) * 300 + 3 * 10 * 20 * 300;
+  CHECK(columns == 245'700);
+  const auto model = targetModel(*largest, 400'000);
+  REQUIRE(model);
+  int64_t games = 0;
+  for (size_t j = 0; j < model->model.colUpper.size(); ++j)
+    if (model->model.colCost[j] == 0 && model->model.colUpper[j] == 1) ++games;
+  CHECK(games >= columns);
+  CHECK(targetModel(*largest, columns));
+  CHECK(!targetModel(*largest, columns - 1));
+  const auto more = fixtures::context(fixtures::largestRun(4));
+  CHECK(!targetModel(*more, 400'000));
+  CHECK(!targetModel(*more, 447'599));
+}
+
+TEST_CASE("a large run with groups is settled from a sample of its slots, its solution one of the full model") {
+  // Three leagues of 6 teams: 13,500 pairs' columns and 64,800 crossovers.
+  Run run = fixtures::largestRun(3);
+  run.divisions = {run.divisions[0], run.divisions[2], run.divisions[4]};
+  for (fixtures::Division& division : run.divisions) division.participants.resize(6);
+  const auto context = fixtures::context(run);
+  const auto full = targetModel(*context, 400'000);
+  REQUIRE(full);
+  const size_t columns = full->model.colCost.size();
+  const Solver highs = highsSolver(7);
+
+  std::vector<size_t> sizes;
+  const Solver counting = [&](const Model& model, const Limits& limits) {
+    sizes.push_back(model.colCost.size());
+    return highs(model, limits);
+  };
+  const Settled sampled = settled(run, &counting);
+  // The pairings, then the sample; never the full model.
+  REQUIRE(sizes.size() == 2);
+  CHECK(sizes[0] < 1000);
+  CHECK(sizes[1] < columns / 2);
+  CHECK(sampled.settlement.provenOptimal);
+  for (const auto& [team, games] : sampled.teams) CHECK(games == 12);
+  CHECK(sampled.teams.size() == 18);
+
+  // A sample that falls short is only the full model's start: a schedule that
+  // keeps every rule there.
+  int calls = 0;
+  const Solver short_ = [&](const Model& model, const Limits& limits) -> SolveResult {
+    if (++calls <= 2) {
+      SolveResult result = highs(model, limits);
+      result.objective -= 1;
+      return result;
+    }
+    CHECK(model.colCost.size() == columns);
+    REQUIRE(model.start.size() == columns);
+    for (size_t row = 0; row < model.rowLower.size(); ++row) {
+      double sum = 0;
+      for (int k = model.rowStart[row]; k < model.rowStart[row + 1]; ++k)
+        sum += model.rowValue[static_cast<size_t>(k)] *
+               model.start[static_cast<size_t>(model.rowIndex[static_cast<size_t>(k)])];
+      if (sum < model.rowLower[row] - 1e-6 || sum > model.rowUpper[row] + 1e-6)
+        FAIL("the start breaks row " << row);
+    }
+    return {SolveStatus::Optimal, 0, model.start};
+  };
+  const Settled started = settled(run, &short_);
+  CHECK(calls == 3);
+  for (const auto& [team, games] : started.teams) CHECK(games == 12);
+
+  // No pairings, and a sample with no schedule, leave the full model to a
+  // solve of its own.
+  calls = 0;
+  const Solver none = [&](const Model& model, const Limits&) -> SolveResult {
+    if (++calls <= 2) return {SolveStatus::Infeasible, 0, {}};
+    CHECK(model.start.empty());
+    CHECK(model.colCost.size() == columns);
+    return {SolveStatus::Error, 0, {}};
+  };
+  CHECK_THROWS_AS(settle(run, &none), Failure);
+  CHECK(calls == 3);
+}

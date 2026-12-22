@@ -188,3 +188,55 @@ TEST_CASE("the request's optional parts: weekly games, no head coaches, the UTC 
   CHECK(context->divisionOf("sea_none") == nullptr);
   CHECK(Names{}.find("x") == -1);
 }
+
+TEST_CASE("the request's leagues and groups: each league's times on a field, and what is refused") {
+  fixtures::Run run = fixtures::twoLeagues();
+  // Both Majors on one field: Westside's evenings, Eastside's Saturdays.
+  run.divisions[2].fieldIds = {"fld_westmajors"};
+  run.fields[0].leagues[1] = {{{6}, "09:00", "11:00"}};
+  const auto context = fixtures::context(run);
+  const Input& input = *context->input;
+  CHECK(input.divisions[0].league == 0);
+  CHECK(input.divisions[3].league == 1);
+  REQUIRE(input.groups.size() == 1);
+  CHECK(input.groups[0].id == "grp_majors");
+  CHECK(input.groups[0].divisions == std::vector<int>{0, 2});
+  CHECK(input.groups[0].interleague == 3);
+  CHECK(input.divisions[1].group == -1);
+  CHECK(input.divisions[2].interleague == 3);
+  CHECK(input.fields[1].availabilityOf(1) == nullptr);
+  CHECK(input.fields[1].availabilityOf(2) == nullptr);
+  CHECK(input.fields[1].availabilityOf(-1) == nullptr);
+  REQUIRE(!context->divisions[2].slots.empty());
+  for (const Slot& slot : context->divisions[2].slots) CHECK(slot.point.weekday == 6);
+  bool evenings = false;
+  for (const Slot& slot : context->divisions[0].slots) evenings |= slot.point.weekday == 3;
+  CHECK(evenings);
+  // A field its league has no times on gives no slots.
+  run.fields[0].leagues[1] = {};
+  CHECK(fixtures::context(run)->divisions[2].slots.empty());
+
+  // Without any of it, the run is one league's.
+  const auto plain = fixtures::context(fixtures::Run{});
+  CHECK(plain->input->groups.empty());
+  CHECK(plain->input->divisions[0].league == 0);
+  CHECK(plain->input->fields[0].availabilityOf(0) == &plain->input->fields[0].availability);
+
+  auto message = [](const fixtures::Run& bad) {
+    const json::Value answer = fixtures::build(bad);
+    CHECK(fixtures::text(answer.find("failure")) == "broken");
+    return fixtures::text(answer.find("message"));
+  };
+  fixtures::Run bad = fixtures::twoLeagues();
+  bad.divisions[1].league = 2;
+  CHECK(message(bad).find("league is not in the run") != std::string::npos);
+  bad = fixtures::twoLeagues();
+  bad.groups[0].divisions.push_back("sea_none");
+  CHECK(message(bad).find("division is not in the run") != std::string::npos);
+  bad = fixtures::twoLeagues();
+  bad.groups.push_back({"grp_again", {"sea_eastmajors"}, 1});
+  CHECK(message(bad).find("is in two groups") != std::string::npos);
+  bad = fixtures::twoLeagues();
+  bad.groups[0].interleague = -1;
+  CHECK(message(bad).find("interleagueGames") != std::string::npos);
+}
