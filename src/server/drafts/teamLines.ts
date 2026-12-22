@@ -56,6 +56,7 @@ export async function teamLines(
         startsOn: null,
         endsOn: null,
         season: null,
+        hasSeason: null,
         inside: true,
         miles: null,
         lastActivityAt: null

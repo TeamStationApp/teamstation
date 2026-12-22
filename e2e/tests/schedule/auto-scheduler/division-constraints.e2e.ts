@@ -68,7 +68,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
     [
       'scheduler',
       paths.scheduler,
-      'Step 2: Select division schedule constraints'
+      'Step 4: Select division schedule constraints'
     ],
     // The division's own page: its windows, blackout days and fields;
     // its weekday limits are the grid's since a86703d7e.
@@ -82,7 +82,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
     await web.m.takeScreenshot(ctx.artifact(`${name}-after.png`))
   }
   await visit(paths.scheduler)
-  await pageHolds(web, 'Step 2: Select division schedule constraints')
+  await pageHolds(web, 'Step 4: Select division schedule constraints')
   await ctx.checkpoint('one-table', {
     readBack: async () => {
       const body = String(
@@ -254,7 +254,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   // The Auto-Scheduler wide, as a desk shows it.
   await web.resize({ width: 1200, height: 900 })
   await visit(paths.scheduler)
-  await pageHolds(web, 'Step 2: Select division schedule constraints')
+  await pageHolds(web, 'Step 4: Select division schedule constraints')
   await ctx.checkpoint('scheduler-wide', { readBack: async () => undefined })
   await web.m.takeScreenshot(ctx.artifact('scheduler-wide.png'))
 }

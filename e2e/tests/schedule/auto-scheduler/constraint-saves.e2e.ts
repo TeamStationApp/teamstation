@@ -64,7 +64,7 @@ async function failedSaveRetries(ctx: HarnessContext): Promise<void> {
   if (control == null) throw new BlockedError('this stack has no fault routes')
   const weekend = `${names.regular} Most games a team plays on the weekend in a week`
   await visit(stagePaths(ids).scheduler)
-  await pageHolds(web, 'Step 2: Select division schedule constraints')
+  await pageHolds(web, 'Step 4: Select division schedule constraints')
   await ctx.checkpoint('scheduler-open', {
     expect: [{ text: 'Build schedule' }]
   })

@@ -53,8 +53,9 @@ import {
  *
  * - `league-lists-seasonless`: Riverside LL's League pill, its tabs, its
  *   Divisions tab interleaving its seasonless divisions and Spring
- *   2027 newest first with their team counts and the Auto-Scheduler row for
- *   its admin only; its People tab lists Admins and Staff alone.
+ *   2027 newest first with their team counts, and no Auto-Scheduler row,
+ *   which its admin has on Spring 2027's page; its People tab lists Admins
+ *   and Staff alone.
  * - `league-teams`: Lakeside LL's Teams tab lists its nineteen teams, the
  *   most recent first, a placeholder in no division among them: five, then
  *   fifteen, then all as More is pressed, which keeps its focus and the
@@ -210,13 +211,14 @@ async function leagueListsSeasonless(
   expect(counts[`Open ${n('10U')}`], '10U').includes('1 team')
   expect(counts[`Open ${n('Majors')}`], 'Majors').includes('0 teams')
   expect(counts[`Open ${n('Minors')}`], 'Minors').includes('1 team')
-  await labelled(admin.web, AUTO_SCHEDULER)
+  // The Auto-Scheduler is on each season's page, not here.
+  await labelled(admin.web, AUTO_SCHEDULER, true)
   await ctx.checkpoint('league-divisions', {
     expect: [
       { text: holding(n('10U')) },
       { text: holding(n('Majors')) },
       { text: holding(n('Minors')) },
-      { text: 'Auto-Scheduler' }
+      { text: AUTO_SCHEDULER, absent: true }
     ],
     readBack: async () => {
       const tabs = await tabsOnTop(admin.web)
@@ -224,6 +226,7 @@ async function leagueListsSeasonless(
     }
   })
   await shot(admin, 'league-divisions-after.png')
+  await open(admin, `/seasons/${ids.spring2027}`, n('12U'))
   await pressNamed(admin.web, AUTO_SCHEDULER)
   await pathMatches(admin.web, /^\/groups\/league\/[^/]+\/scheduler/)
   motionClean(admin)

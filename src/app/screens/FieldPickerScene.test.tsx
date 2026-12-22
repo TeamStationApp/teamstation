@@ -36,6 +36,7 @@ const harbor: VenueSummary = {
   pendingClaim: false,
   claimed: false,
   group: 'unclaimed',
+  league: false,
   distanceKm: null
 }
 

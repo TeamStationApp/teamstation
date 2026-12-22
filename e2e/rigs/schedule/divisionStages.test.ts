@@ -50,6 +50,7 @@ function manifest(): any {
     accounts: { parkAdmin: { email: 'a', password: 'p' } },
     ids: {
       parkLeague: 'lea_1',
+      parkSeason: 'szn_1',
       parkDivision: 'sea_1',
       parkPlayoffs: 'sea_2',
       parkG1: 'gam_1',
@@ -191,6 +192,7 @@ describe('divisionStages', () => {
 
   it('knows the pages a stage visits', () => {
     const paths = stagePaths(stageWorld(manifest(), 'park').ids)
+    expect(paths.season).equals('/seasons/szn_1')
     expect(paths.scheduler).equals('/groups/league/lea_1/scheduler')
     expect(paths.division('sea 2')).equals(
       '/groups/league/lea_1/scheduler/divisions/sea%202'
