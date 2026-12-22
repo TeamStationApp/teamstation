@@ -3,6 +3,7 @@
 // bindings pass, with HiGHS and with stand-in solvers.
 #include <algorithm>
 #include <atomic>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -100,6 +101,41 @@ TEST_CASE("a solve places what no single move makes room for") {
   const PracticeAnswer answer = place(contested());
   CHECK(placed(answer) == 4);
   CHECK(answer.solves == 1);
+}
+
+TEST_CASE("a team's practice moves another of its own aside") {
+  // Weeks of teams with two or three practices each, every field short of
+  // time: making room for one often moves the same team's next one.
+  for (unsigned seed = 1; seed <= 60; ++seed) {
+    unsigned state = seed;
+    const auto below = [&state](int most) {
+      state = state * 1103515245u + 12345u;
+      return static_cast<int>((state >> 16) % static_cast<unsigned>(most));
+    };
+    std::vector<PracticeSlot> slots;
+    for (int day = 0; day < 4; ++day)
+      for (int field = 0; field < 3; ++field)
+        slots.push_back(slot(field, day * 24 + 17, day * 24 + 18, below(3)));
+    PracticeWeek week = weekOf(slots, 3);
+    for (int team = 0; team < 5; ++team) {
+      std::vector<PracticeChoice> choices;
+      for (int s = 0; s < static_cast<int>(slots.size()); ++s)
+        if (below(3) > 0) choices.push_back(choice(week, s, below(2)));
+      week.demands.push_back(demand(team, 2 + below(2), choices));
+    }
+    CAPTURE(seed);
+    const PracticeAnswer answer = place(week);
+    std::set<int> used;
+    for (size_t d = 0; d < week.demands.size(); ++d) {
+      std::set<int> days;
+      for (const int index : answer.chosen[d]) {
+        const PracticeChoice& taken = week.demands[d].choices[index];
+        CHECK(used.insert(taken.slot).second);
+        CHECK(days.insert(taken.days.front()).second);
+      }
+      CHECK(static_cast<int>(days.size()) <= week.demands[d].wanted);
+    }
+  }
 }
 
 TEST_CASE("a practice goes over another league's booking only when no free time is left") {

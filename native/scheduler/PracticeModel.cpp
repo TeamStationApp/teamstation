@@ -90,7 +90,9 @@ class Board {
     const PracticeDemand& wants = week_->demands[demand];
     const PracticeChoice& taken = wants.choices[index];
     std::vector<int>& chosen = plan_[demand];
-    chosen.erase(std::find(chosen.begin(), chosen.end(), index));
+    const auto at = std::find(chosen.begin(), chosen.end(), index);
+    if (at == chosen.end()) throw Failure("broken", "A practice left a slot it did not have");
+    chosen.erase(at);
     for (const int day : taken.days) days_.erase({wants.team, day});
     if (--teams_[taken.slot] == 0) open_[week_->slots[taken.slot].field].erase(taken.slot);
     if (wants.coach >= 0) {
@@ -470,7 +472,13 @@ class Placer {
       throwIfCanceled();
       for (size_t d = 0; d < week_.demands.size(); ++d) {
         const std::vector<int> held = board_.plan()[d];
-        for (const int from : held) again = bettered(d, from) || again;
+        for (const int from : held) {
+          // Moving one can have moved the team's next: its new slot has its
+          // turn on the next pass.
+          const std::vector<int>& now = board_.plan()[d];
+          if (std::find(now.begin(), now.end(), from) != now.end())
+            again = bettered(d, from) || again;
+        }
         while (board_.placed(d) < week_.demands[d].wanted && bettered(d, -1)) again = true;
       }
       moved = moved || again;

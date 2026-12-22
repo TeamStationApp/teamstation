@@ -1044,9 +1044,16 @@ async function weekProgress(ctx: HarnessContext): Promise<void> {
     if (!reduced)
       await web.m.takeScreenshot(ctx.artifact('practice-week-progress-1.png'))
     let second = 0
-    await motion(world, 'the week counts up', async () => {
-      second = await weekPast(web, first)
-    })
+    await motion(
+      world,
+      'the week counts up',
+      async () => {
+        second = await weekPast(web, first)
+      },
+      [],
+      // The log is never still, and the whole build takes some ten seconds.
+      { settleMs: 500 }
+    )
     if (!reduced)
       await web.m.takeScreenshot(ctx.artifact('practice-week-progress-2.png'))
     expect(second).greaterThan(first)
