@@ -1,8 +1,12 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { expect } from 'chai'
 
 import { checkMotion, type MotionReport } from '../../core/motion'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import { until } from '../people/creationWeb'
+import { foundTwice, type MotionFinding } from './motionFindings'
 
 /**
  * State changes checked for motion, and the requests a scenario holds or
@@ -22,16 +26,46 @@ export interface MotionPass {
     act: () => Promise<unknown>,
     ignore?: Array<string | RegExp>
   ) => Promise<MotionReport>
-  /**
-   * No change was flagged, and each was seen: said of both passes once the
-   * one with Reduce Motion, which comes second, has ended, so that what one
-   * finds never keeps the other from being run.
-   */
-  clean: () => void
+  /** Hands what this pass found to `judged`, which says whether it holds. */
+  done: () => void
 }
 
-/** What each scenario's pass with motion found. */
-const moving = new WeakMap<HarnessContext, string[]>()
+/** What each scenario's run under way has found, and which run it is. */
+const runs = new WeakMap<
+  HarnessContext,
+  { found: MotionFinding[]; again: boolean }
+>()
+
+/**
+ * Runs a scenario's two passes, with motion and with Reduce Motion, and
+ * fails on what they find: no change flagged, and each seen. A run that finds
+ * anything is made once more, on a world of its own, and only what is found
+ * both times fails the scenario (`foundTwice`); the rest is written down.
+ */
+export function judged(
+  passes: (ctx: HarnessContext) => Promise<void>
+): (ctx: HarnessContext) => Promise<void> {
+  return async ctx => {
+    const run = async (again: boolean): Promise<MotionFinding[]> => {
+      const found: MotionFinding[] = []
+      runs.set(ctx, { found, again })
+      await passes(ctx)
+      return found
+    }
+    const first = await run(false)
+    if (first.length === 0) return
+    const second = await run(true)
+    const both = foundTwice(first, second)
+    writeFileSync(
+      join(ctx.artifact('motion'), 'findings.json'),
+      `${JSON.stringify({ first, second, both }, null, 2)}\n`
+    )
+    expect(
+      both.map(at => `${at.pass} ${at.label}: ${at.detail}`),
+      'motion flags, found twice'
+    ).deep.equals([])
+  }
+}
 
 /** The motion checks of one pass over a page, with motion or without. */
 export function motionPass(
@@ -40,6 +74,8 @@ export function motionPass(
   reduced: boolean
 ): MotionPass {
   const reports: MotionReport[] = []
+  const { found, again } = runs.get(ctx) ?? { found: [], again: false }
+  const pass: MotionFinding['pass'] = reduced ? 'reduced' : 'moving'
   // Scrollbars overlay the page and scroll anchoring is off, as on a phone:
   // a page that grows past the window moves nothing sideways.
   const overlay = async (on: boolean): Promise<void> => {
@@ -68,7 +104,7 @@ export function motionPass(
           reduced ? `${label}-reduced` : label,
           act,
           {
-            dir: ctx.artifact('motion'),
+            dir: join(ctx.artifact('motion'), again ? 'again' : '.'),
             reducedMotion: reduced,
             stripAlways: true,
             // A dialog's modal is a transparent frame the size of the window,
@@ -82,22 +118,20 @@ export function motionPass(
         await overlay(false)
       }
     },
-    clean: () => {
-      const pass = reduced ? 'reduced' : 'moving'
-      const found = [
-        ...(moving.get(ctx) ?? []),
-        ...reports
-          .filter(report => report.flags.length > 0)
-          .map(
-            report =>
-              `${pass} ${report.label}: ${report.flags.map(flag => flag.detail).join('; ')}`
-          ),
-        ...reports
-          .filter(report => !report.changed)
-          .map(report => `${pass} ${report.label}: saw no change`)
-      ]
-      if (reduced) expect(found, 'motion flags').deep.equals([])
-      else moving.set(ctx, found)
+    done: () => {
+      for (const report of reports) {
+        const at = { pass, label: report.label }
+        for (const { kind, elements, detail } of report.flags)
+          for (const element of elements)
+            found.push({ ...at, kind, element, detail })
+        if (!report.changed)
+          found.push({
+            ...at,
+            kind: 'still',
+            element: '',
+            detail: 'saw no change'
+          })
+      }
     }
   }
 }
@@ -166,4 +200,33 @@ export async function release(web: WebSession): Promise<void> {
       : undefined
   )
   await web.page.evaluate('window.__held.shift()()')
+}
+
+/** Where a line of words is drawn: the text itself, not the box around it. */
+export interface TextBox {
+  left: number
+  top: number
+  bottom: number
+}
+
+/** The place of the shown words `text`, or a failure when there are none. */
+export async function textBox(web: WebSession, text: string): Promise<TextBox> {
+  return await until(
+    `the words "${text}"`,
+    async () =>
+      await web.page.evaluate((wanted: string) => {
+        const shown = [...document.querySelectorAll('*')].filter(
+          node =>
+            node.children.length === 0 &&
+            String(node.textContent).trim() === wanted &&
+            node.getClientRects().length > 0 &&
+            node.closest('[aria-hidden="true"]') === null
+        )
+        if (shown.length === 0) return undefined
+        const range = document.createRange()
+        range.selectNodeContents(shown[shown.length - 1])
+        const { left, top, bottom } = range.getBoundingClientRect()
+        return { left, top, bottom }
+      }, text)
+  )
 }

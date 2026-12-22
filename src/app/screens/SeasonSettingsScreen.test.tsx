@@ -2,11 +2,21 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { Platform } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
 import { asSeasonDetail, type SeasonDetail } from '../../common/seasons'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
+import { propsOf } from '../../test/fiberProps'
+import { preferMotion } from '../../test/gameFormDom'
+import { CardDivider } from '../components/Card'
+import {
+  DateRangeRow,
+  type DateRangeRowProps
+} from '../components/DateRangeRow'
+import { ListCard } from '../components/ListCard'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { SeasonSettingsScreen } from './SeasonSettingsScreen'
@@ -173,7 +183,8 @@ describe('Season settings', () => {
         .click()
     })
     await press('Use this range')
-    await settle()
+    // The row takes them once it has faded out (Reduce Motion is on here).
+    await settle(300)
     expect(f.calls.at(-1)).deep.equals([
       'update',
       'szn_spring',
@@ -183,6 +194,101 @@ describe('Season settings', () => {
     expect(
       button(`Time frame: ${seasonPeriodLabel('2027-09-01', '2027-11-30')}`)
     ).not.equals(undefined)
+  })
+
+  it('says its note in the Time frame row, and refused dates under it', async () => {
+    const f = fake(season(2))
+    await mount(f)
+    const row = (): DateRangeRowProps =>
+      propsOf<DateRangeRowProps>(DateRangeRow)[0]
+    expect(row().notes).deep.equals([
+      'Its divisions take these dates, unless one overrides them. Editing them does not move scheduled games.'
+    ])
+    const dividers = propsOf(CardDivider).length
+    const choose = async (): Promise<void> => {
+      await act(async () => {
+        row().onChoose({ startsOn: '2027-09-01', endsOn: '2027-11-30' })
+      })
+      await settle()
+    }
+    const alerts = (): Element[] => [
+      ...document.querySelectorAll('[role="alert"]')
+    ]
+    f.fail.write = true
+    await choose()
+    expect(alerts().map(node => node.textContent)).deep.equals([
+      'That name is taken'
+    ])
+    // After the row, in its place in the card, on its inset.
+    expect(
+      document
+        .querySelector('[aria-label^="Time frame: "]')!
+        .compareDocumentPosition(alerts()[0]) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.equals(0)
+    expect(propsOf(CardDivider).length).equals(dividers)
+    const inset = getComputedStyle(alerts()[0].parentElement!)
+    expect([inset.paddingTop, inset.paddingLeft]).deep.equals(['0px', '16px'])
+    // A read clears it, and so does the save that goes through.
+    await showAgain(f)
+    expect(alerts()).deep.equals([])
+    await choose()
+    expect(alerts()).length(1)
+    f.fail.write = false
+    await choose()
+    expect(alerts()).deep.equals([])
+    await settle(300)
+    expect(text()).includes('Dates saved')
+  })
+
+  it('with Reduce Motion on, takes new dates while the row is faded out', async () => {
+    const putBack = preferMotion(true)
+    try {
+      const f = fake(season(2))
+      await mount(f)
+      const row = (): DateRangeRowProps =>
+        propsOf<DateRangeRowProps>(DateRangeRow)[0]
+      await act(async () => {
+        row().onChoose({ startsOn: '2027-09-01', endsOn: '2027-11-30' })
+      })
+      expect(row().startsOn).equals('2027-03-01')
+      expect(text()).not.includes('Dates saved')
+      await settle(300)
+      expect(row().startsOn).equals('2027-09-01')
+      expect(text()).includes('Dates saved')
+    } finally {
+      putBack()
+    }
+  })
+
+  it('draws its saved line in a Reveal, which with Reduce Motion moves what is below it once', async () => {
+    const putBack = preferMotion(true)
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    try {
+      const f = fake(season(2))
+      await mount(f)
+      const line = (): RevealProps =>
+        propsOf<RevealProps>(Reveal).find(
+          ({ testID }) => testID === 'season-settings-notice'
+        )!
+      // An `Expanding` eases its height even so, and Delete season's fade to
+      // its new place would start over on every frame of that.
+      expect(line().shown).equals(false)
+      Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+      await fill('Season name', 'Spring Ball')
+      await press('Save name')
+      expect(line().shown).equals(true)
+      expect(text()).includes('Name saved')
+      // The dates' row is one that moves in the card itself: a phone fades no
+      // move of a view that only goes along with its parent.
+      const card = propsOf<{ children?: React.ReactNode }>(ListCard)[0]
+      const row = React.Children.toArray(card.children).at(-1)
+      expect(
+        (row as React.ReactElement<{ layout?: unknown }>).props.layout
+      ).not.equals(undefined)
+    } finally {
+      Object.defineProperty(Platform, 'OS', os)
+      putBack()
+    }
   })
 
   it('refuses Delete season while it has divisions, and says why', async () => {
