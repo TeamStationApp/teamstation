@@ -1,13 +1,16 @@
 import { expect } from 'chai'
+import express from 'express'
 import type { KyselyPlugin } from 'kysely'
-import { before, describe, it } from 'mocha'
+import { after, before, describe, it } from 'mocha'
 
+import { emptyAdvancedStats } from '../../common/advancedStats'
 import {
   BASEBALL_GAME_RULES,
   rulesForGame
 } from '../../common/gameRules/forGame'
 import { PRESETS } from '../../common/gameRules/presets'
 import { shortNames } from '../../common/names'
+import { emptyStatExtras } from '../../common/statExtras'
 import { BASEBALL_STAT_FLAGS, statFlagsOf } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import {
@@ -17,6 +20,10 @@ import {
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { statsDatabase } from '../../test/statsDatabase'
+import type { MediaContext } from '../media/mediaContext'
+import { errorHandler } from '../middleware/withErrors'
+import { statsRoutes } from '../routes/stats'
+import { teamRoutes } from '../routes/teams'
 import {
   battingLines,
   battingRates,
@@ -25,6 +32,24 @@ import {
   withGameRules
 } from '../stats'
 import { gameStatRules, statRows, teamStatRows } from './rows'
+
+interface Spied {
+  db: ReturnType<typeof statsDatabase>['db']
+  sql: string[]
+}
+/** The database, with every statement it runs written down. */
+function spiedOn(fixture: ReturnType<typeof statsDatabase>): Spied {
+  const sql: string[] = []
+  const executor = fixture.db.getExecutor()
+  const plugin: KyselyPlugin = {
+    transformQuery: args => {
+      sql.push(executor.compileQuery(args.node, args.queryId).sql)
+      return args.node
+    },
+    transformResult: async args => args.result
+  }
+  return { db: fixture.db.withPlugin(plugin), sql }
+}
 
 describe('stat rows', function () {
   this.timeout(60000)
@@ -322,19 +347,7 @@ describe('stat rows by the game’s locked rules', function () {
   const CA = 'gam_rules_ca'
   const BASE = 'gam_rules_baseball'
 
-  /** The database, with every statement it runs written down. */
-  function spied(): { db: typeof fixture.db; sql: string[] } {
-    const sql: string[] = []
-    const executor = fixture.db.getExecutor()
-    const plugin: KyselyPlugin = {
-      transformQuery: args => {
-        sql.push(executor.compileQuery(args.node, args.queryId).sql)
-        return args.node
-      },
-      transformResult: async args => args.result
-    }
-    return { db: fixture.db.withPlugin(plugin), sql }
-  }
+  const spied = (): Spied => spiedOn(fixture)
 
   before(async function () {
     const { db, ids } = fixture
@@ -508,5 +521,166 @@ describe('stat rows by the game’s locked rules', function () {
       { teamId: 'tem_away', r: 2, er: 1, autoOuts: 1 }
     ])
     expect(await teamStatRows(fixture.db, BASE)).deep.equals([])
+  })
+})
+
+describe('the advanced counts of stat rows', function () {
+  this.timeout(60000)
+  const fixture = statsDatabase('rowsadvanced')
+  const counted = emptyAdvancedStats()
+  counted.batting.qab = 2
+  counted.pitching.fps = 3
+  const extra = { ...emptyStatExtras(), lbfp: 17 }
+  const media = {} as unknown as MediaContext
+
+  before(async function () {
+    await fixture.db
+      .insertInto('game_player_stats')
+      .values({
+        id: 'gps_advanced',
+        game_id: 'gam_demo',
+        team_id: 'tem_home',
+        gumbo_id: fixture.ids[0],
+        pa: 3,
+        ab: 3,
+        pitch_bf: 4,
+        extra: JSON.stringify(extra),
+        advanced: JSON.stringify(counted)
+      })
+      .execute()
+    // The routes' reader, who may see every team.
+    await fixture.db
+      .updateTable('users')
+      .set({ is_admin: true })
+      .where('id', '=', userIdOfGumbo(fixture.ids[0]))
+      .execute()
+  })
+
+  it('are read only when asked for, a side at a time or both, and LBFP always', async function () {
+    const { db } = fixture
+    const { batting, pitching } = counted
+    for (const [advanced, asked] of [
+      [undefined, {}],
+      ['batting', { advancedBatting: batting }],
+      ['pitching', { advancedPitching: pitching }],
+      ['both', { advancedBatting: batting, advancedPitching: pitching }]
+    ] as const) {
+      const [row] = await statRows(db, { gameId: 'gam_demo', advanced })
+      expect(row.extra).deep.equals(extra)
+      const { advancedBatting, advancedPitching } = row
+      expect(
+        {
+          ...('advancedBatting' in row ? { advancedBatting } : {}),
+          ...('advancedPitching' in row ? { advancedPitching } : {})
+        },
+        advanced
+      ).deep.equals(asked)
+    }
+  })
+
+  it('are null on a row built before them', async function () {
+    const { db } = fixture
+    await db
+      .updateTable('game_player_stats')
+      .set({ advanced: null })
+      .where('id', '=', 'gps_advanced')
+      .execute()
+    try {
+      const [row] = await statRows(db, { gameId: 'gam_demo', advanced: 'both' })
+      expect([row.advancedBatting, row.advancedPitching]).deep.equals([
+        null,
+        null
+      ])
+    } finally {
+      await db
+        .updateTable('game_player_stats')
+        .set({ advanced: JSON.stringify(counted) })
+        .where('id', '=', 'gps_advanced')
+        .execute()
+    }
+  })
+
+  describe('and the routes', function () {
+    let sql: string[] = []
+    let base = ''
+    let server: ReturnType<express.Express['listen']> | undefined
+
+    before(function () {
+      const spied = spiedOn(fixture)
+      sql = spied.sql
+      const app = express()
+      app.use((req, _res, next) => {
+        req.actor = {
+          userId: userIdOfGumbo(fixture.ids[0]),
+          isAdmin: true,
+          scopes: []
+        }
+        next()
+      })
+      app.use('/api/v1', teamRoutes(spied.db, media))
+      app.use('/api/v1', statsRoutes(spied.db))
+      app.use(errorHandler)
+      server = app.listen(0)
+      const address = server.address()
+      if (typeof address === 'object' && address != null)
+        base = `http://127.0.0.1:${address.port}/api/v1`
+    })
+    after(function () {
+      server?.close()
+    })
+
+    for (const [name, path] of [
+      ['the box score, with its averages to date', '/games/gam_demo/box-score'],
+      ['a division’s stats', '/divisions/sea_demo/stats'],
+      ['a team’s batting', '/teams/tem_home/stats'],
+      ['a team’s pitching', '/teams/tem_home/stats?kind=pitching'],
+      ['a player’s stats', '/players/USER/stats']
+    ])
+      it(`leave them in the database: ${name}`, async function () {
+        sql.length = 0
+        const res = await fetch(
+          base + path.replace('USER', userIdOfGumbo(fixture.ids[0]))
+        )
+        expect(res.status).equals(200)
+        const reads = sql.filter(text =>
+          text.includes('"game_player_stats"."pa"')
+        )
+        expect(reads.length).greaterThan(name.startsWith('the box') ? 1 : 0)
+        for (const text of reads) {
+          expect(text).includes('"game_player_stats"."extra"')
+          expect(text).not.match(/game_player_stats"?\."?advanced/)
+        }
+      })
+
+    for (const [name, path, sides] of [
+      ['a team’s batting', '/teams/tem_home/stats?advanced=true', ['batting']],
+      [
+        'a team’s pitching',
+        '/teams/tem_home/stats?kind=pitching&advanced=true',
+        ['pitching']
+      ],
+      [
+        'a player’s stats',
+        '/players/USER/stats?advanced=true',
+        ['batting', 'pitching']
+      ]
+    ] as const)
+      it(`read the side they draw when asked: ${name}`, async function () {
+        sql.length = 0
+        const res = await fetch(
+          base + path.replace('USER', userIdOfGumbo(fixture.ids[0]))
+        )
+        expect(res.status).equals(200)
+        const reads = sql.filter(text =>
+          text.includes('"game_player_stats"."pa"')
+        )
+        expect(reads).to.have.length(1)
+        for (const text of reads)
+          expect(
+            [...text.matchAll(/game_player_stats\.advanced -> '(\w+)'/g)].map(
+              match => match[1]
+            )
+          ).deep.equals([...sides])
+      })
   })
 })

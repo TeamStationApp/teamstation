@@ -2,6 +2,9 @@ import { type Kysely, sql } from 'kysely'
 
 import type { Database } from '../db/database'
 
+/** The notice that is about no one game: any of them may be owed or outdated. */
+export const ALL_GAMES = 'all'
+
 /** A game already queued starts over, whatever state it had reached. */
 const askAgain = sql`
     on conflict (game_id) do update
