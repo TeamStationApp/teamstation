@@ -4,6 +4,7 @@ import { expect } from 'chai'
 
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import type { FixtureAccount, FixtureManifest } from '../../../core/fixtures'
+import { checkMotion } from '../../../core/motion'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import type { HTTPResponse } from '../../../core/web'
@@ -57,9 +58,8 @@ interface Division {
 
 /**
  * Seeds the world and signs its league admin in on a window of `size`. The
- * page observes the network: the scheduler's checks wait for its saves
- * (`waitForNetworkIdle`) and read the publication's answer
- * (`waitForResponse`), which an unobserved page never sees.
+ * page observes the network: the scheduler's checks read the publication's
+ * answer (`waitForResponse`), which an unobserved page never sees.
  */
 async function division(ctx: HarnessContext, size = SIZE): Promise<Division> {
   const world = await ctx.fixture(WORLD)
@@ -246,11 +246,30 @@ function schedulerPath(s: Division): string {
 async function constraintChecked(web: WebPage): Promise<boolean> {
   return await web.page.$eval(
     CONSTRAINT,
-    el => (el as HTMLInputElement).checked
+    el => el.getAttribute('aria-checked') === 'true'
   )
 }
 
-/** The scheduler's constraint: on, readable at phone width, and kept off once turned off. */
+/** The constraint's save is stored, and its row takes a press again. */
+async function constraintSaved(s: Division, on: boolean): Promise<void> {
+  await eventually(async () => {
+    const setup = await s.api(
+      s.world.accounts.admin,
+      'GET',
+      `/leagues/${s.ids.leagueA}/schedule-setup`
+    )
+    expect(setup.json().avoidHeadCoachConflicts).equals(on)
+    expect(
+      await s.web.page.$eval(CONSTRAINT, el => el.getAttribute('aria-disabled'))
+    ).not.equals('true')
+  }, 20000)
+  expect(await constraintChecked(s.web)).equals(on)
+}
+
+/**
+ * The scheduler's constraint: on, readable at phone width, flipped by a tap
+ * on its words and by Space, and kept off once turned off.
+ */
 async function constraintToggle(ctx: HarnessContext): Promise<void> {
   const s = await division(ctx)
   const { web } = s
@@ -269,17 +288,27 @@ async function constraintToggle(ctx: HarnessContext): Promise<void> {
     return label != null && label.scrollWidth <= label.clientWidth
   }, CONSTRAINT_LABEL)
   expect(readable, 'The full constraint label fits at phone width').equals(true)
+  // The words are the switch as much as the switch is: a tap on them moves
+  // its thumb across. Nothing here waits for an idle network, which at phone
+  // width this page never reaches in time: the stored setup says it saved.
+  const tapped = await checkMotion(
+    web.page,
+    'constraint-tap',
+    async () => {
+      await web.m.tapOn({ text: CONSTRAINT_LABEL, timeout: 15000 })
+    },
+    { dir: ctx.artifact('motion'), stripAlways: true }
+  )
+  expect(tapped.flags.map(flag => flag.detail)).deep.equals([])
+  expect(tapped.changed, 'the switch was seen to move').equals(true)
+  await constraintSaved(s, false)
+  await web.m.evalBrowserScript({
+    script: `document.querySelector(${JSON.stringify(CONSTRAINT)}).focus()`
+  })
+  await web.m.pressKey({ key: 'Space' })
+  await constraintSaved(s, true)
   await press(web, CONSTRAINT)
-  // The save has landed once the stored setup reads it off. (An idle network
-  // is no sign here: at phone width this page's never settles in time.)
-  await eventually(async () => {
-    const setup = await s.api(
-      s.world.accounts.admin,
-      'GET',
-      `/leagues/${s.ids.leagueA}/schedule-setup`
-    )
-    expect(setup.json().avoidHeadCoachConflicts).equals(false)
-  }, 20000)
+  await constraintSaved(s, false)
   await web.m.openLink({ link: web.page.url() })
   await web.page.waitForSelector(CONSTRAINT)
   await ctx.checkpoint('constraint-off', {
@@ -331,8 +360,7 @@ async function avoidOutsideGames(ctx: HarnessContext): Promise<void> {
   await web.visit(schedulerPath(s))
   await web.page.waitForSelector(CONSTRAINT)
   await press(web, CONSTRAINT)
-  await web.page.waitForNetworkIdle()
-  expect(await constraintChecked(web)).equals(false)
+  await constraintSaved(s, false)
 
   const managed = (game: PreviewGame): boolean =>
     [game.homeTeamId, game.awayTeamId].includes(ids.teamA)
@@ -376,8 +404,7 @@ async function avoidOutsideGames(ctx: HarnessContext): Promise<void> {
   await web.visit(schedulerPath(s))
   await web.page.waitForSelector(CONSTRAINT)
   await press(web, CONSTRAINT)
-  await web.page.waitForNetworkIdle()
-  expect(await constraintChecked(web)).equals(true)
+  await constraintSaved(s, true)
   const protectedPreview = await generate(s)
   for (const option of protectedPreview.options)
     for (const game of option.games.filter(managed))
