@@ -5,7 +5,10 @@ import Animated from 'react-native-reanimated'
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CrossFade } from './CrossFade'
+import { type HeaderAction, HeaderPill } from './HeaderPill'
 import { FADE_IN, FADE_OUT } from './presenceMotion'
+
+export type { HeaderAction }
 
 export interface SectionHeaderProps {
   title: string
@@ -38,14 +41,6 @@ export interface SectionHeaderProps {
   uppercase?: boolean
 }
 
-/** A small header pill, naming its section in its accessible label. */
-export interface HeaderAction {
-  label: string
-  accessibilityLabel?: string
-  testID?: string
-  onPress: () => void
-}
-
 /**
  * `GAME VIDEO LIBRARY   9 Total Replays` — the small caps rule that separates
  * the stacked sections of a screen.
@@ -76,50 +71,15 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
   }, [])
   const hadActions = useRef(false)
   if (actions.length > 0) hadActions.current = true
-  const pill =
-    (from: 'note' | 'end') =>
-    (action: HeaderAction): React.ReactElement => (
-      <Animated.View
-        key={`${from}:${action.label}`}
-        entering={drawn.current ? FADE_IN : undefined}
-        exiting={FADE_OUT}
-      >
-        {pillBody(from, action)}
-      </Animated.View>
-    )
-  const endPill = (action: HeaderAction): React.ReactElement => (
-    <React.Fragment key={action.label}>
-      {pillBody('end', action)}
-    </React.Fragment>
+  const notePill = (action: HeaderAction): React.ReactElement => (
+    <Animated.View
+      key={pillKey(action)}
+      entering={drawn.current ? FADE_IN : undefined}
+      exiting={FADE_OUT}
+    >
+      <HeaderPill action={action} from="note" />
+    </Animated.View>
   )
-  function pillBody(
-    from: 'note' | 'end',
-    action: HeaderAction
-  ): React.ReactElement {
-    return (
-      <Pressable
-        testID={action.testID}
-        accessibilityRole="button"
-        accessibilityLabel={action.accessibilityLabel ?? action.label}
-        onPress={() => {
-          action.onPress()
-        }}
-        hitSlop={8}
-        style={({ pressed }) => [styles.target, pressed && styles.pressed]}
-      >
-        <View
-          testID={
-            from === 'note'
-              ? 'settings-pill-note-action'
-              : 'settings-pill-header-action'
-          }
-          style={styles.smallPill}
-        >
-          <Text style={styles.smallPillText}>{action.label}</Text>
-        </View>
-      </Pressable>
-    )
-  }
 
   return (
     // Once it has held pills, as tall as they are while it has none (a save
@@ -132,7 +92,7 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
         {uppercase ? title.toUpperCase() : title}
       </Text>
       <View style={styles.right}>
-        {noteActions.map(pill('note'))}
+        {noteActions.map(notePill)}
         {note != null && (
           <View testID="settings-pill-count" style={styles.note}>
             <Text style={styles.noteLabel}>{note}</Text>
@@ -155,18 +115,26 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
         {(actions.length > 0 || hadActions.current) && (
           // The end pills as one group: a new set (Sort and Add for Cancel
           // and Done) fades in where the old one fades out, drawn over it,
-          // so nothing beside them moves while they cross.
+          // so nothing beside them moves while they cross. A pill whose label
+          // changes under one `id` is the same pill, and stays.
           <CrossFade
-            id={actions.map(action => action.label).join('\n')}
+            id={actions.map(pillKey).join('\n')}
             anchor="end"
+            appear={drawn.current}
           >
-            <View style={styles.right}>{actions.map(endPill)}</View>
+            <View style={styles.right}>
+              {actions.map(action => (
+                <HeaderPill key={pillKey(action)} action={action} />
+              ))}
+            </View>
           </CrossFade>
         )}
       </View>
     </View>
   )
 }
+
+const pillKey = (action: HeaderAction): string => action.id ?? action.label
 
 const getStyles = cacheStyles((theme: Theme) => ({
   row: {
@@ -218,21 +186,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     minHeight: theme.rem(2.75),
     justifyContent: 'center' as const
   },
-  smallPill: {
-    backgroundColor: theme.containerBackgroundColor,
-    borderRadius: theme.radiusPill,
-    paddingHorizontal: pillPadding(theme.rem(1.75)),
-    height: theme.rem(1.75),
-    minHeight: theme.rem(1.75),
-    justifyContent: 'center' as const
-  },
   target: { minHeight: 48, justifyContent: 'center' as const },
-  smallPillText: {
-    fontFamily: theme.semiBoldTextFont,
-    fontSize: theme.rem(0.8125),
-    fontWeight: '600',
-    color: theme.activeColor
-  },
   pressed: {
     opacity: 0.6
   }

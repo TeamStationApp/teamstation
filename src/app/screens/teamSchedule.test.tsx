@@ -15,6 +15,7 @@ import type {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
+import { preferMotion, withMotion } from '../../test/motionPreference'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import {
   listProps,
@@ -34,6 +35,7 @@ import {
   teamScheduleAnswer
 } from '../../test/teamScheduleFixture'
 import { Screen } from '../components/Screen'
+import { PAGE_MS } from '../components/TabPages'
 import { type PagedRows, usePagedList } from '../hooks/usePagedList'
 import { cacheFileName, openCacheStore } from '../sync/cacheStore'
 import { CachingClient } from '../sync/cachingClient'
@@ -140,6 +142,8 @@ afterEach(async function () {
 })
 
 describe('schedule event creation entry', () => {
+  withMotion()
+
   for (const division of ['normal', 'empty'] as const)
     it(`ends a ${division} schedule with a centered blue Add Game pill`, async () => {
       let creates = 0
@@ -199,6 +203,8 @@ const linesOf = (row: HTMLElement): string[] =>
     .filter(line => line !== '')
 
 describe('a team’s schedule', function () {
+  withMotion()
+
   it('draws one row a game, in the order the division is played', async function () {
     await mount()
     const teams = rows().map(row =>
@@ -536,6 +542,8 @@ describe('a team’s schedule', function () {
 })
 
 describe('a team’s schedule, a page at a time', function () {
+  withMotion()
+
   /** An upcoming game with replies to answer, among the rest. */
   const answering = (games: Array<Record<string, unknown>>): unknown[] =>
     games.map(game =>
@@ -737,6 +745,8 @@ describe('a team’s schedule, a page at a time', function () {
 })
 
 describe('a team’s tabs, each started under the pills', function () {
+  withMotion()
+
   /** The page's scroll offset, as the stubbed scroller keeps it. */
   let scrollTop = 0
   const ROW = 100
@@ -808,18 +818,30 @@ describe('a team’s tabs, each started under the pills', function () {
     expect(pill, label).not.equals(undefined)
     await act(async () => {
       pill!.click()
-      await delay(10)
+    })
+    // The page it opens slides in.
+    await act(async () => {
+      await delay(PAGE_MS + 120)
     })
   }
 
   it('opens the schedule at its next game, and other tabs at their top', async function () {
-    await mount('normal', 'videos')
-    expect(scrollTop).equals(0)
-    await tap('Schedule')
-    // vs Falcons is the ninth game.
-    expect(scrollTop).equals(8 * ROW)
-    await tap('Videos')
-    expect(scrollTop).equals(0)
+    // With Reduce Motion on, a pill puts its page there at once.
+    await preferMotion(true)
+    try {
+      await mount('normal', 'videos')
+      await act(async () => {
+        await delay(400)
+      })
+      expect(scrollTop).equals(0)
+      await tap('Schedule')
+      // vs Falcons is the ninth game.
+      expect(scrollTop).equals(8 * ROW)
+      await tap('Videos')
+      expect(scrollTop).equals(0)
+    } finally {
+      await preferMotion(false)
+    }
   })
 
   it('opens the schedule at a practice or other event when it is the next thing on it', async function () {
@@ -910,6 +932,8 @@ describe('a team’s tabs, each started under the pills', function () {
 })
 
 describe('TeamScreen’s lists, a page at a time', function () {
+  withMotion()
+
   /** The fixture's rows, a few at a time, with each query kept. */
   function paged(
     limit: number,
@@ -1098,6 +1122,8 @@ describe('TeamScreen’s lists, a page at a time', function () {
 })
 
 describe('a team’s schedule with no signal', function () {
+  withMotion()
+
   let dir: string
   let executors: Array<ReturnType<typeof nodeSqliteExecutor>>
 
@@ -1163,6 +1189,8 @@ describe('a team’s schedule with no signal', function () {
 })
 
 describe('a team opened before, with every request held', function () {
+  withMotion()
+
   let dir: string
   let executors: Array<ReturnType<typeof nodeSqliteExecutor>>
 

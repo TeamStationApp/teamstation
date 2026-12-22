@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
@@ -27,6 +27,7 @@ import {
   pressChatAge,
   TestChatAge
 } from '../../test/chatAgeTesting'
+import { preferMotion, restoreMotion } from '../../test/motionPreference'
 import { pageOfGames } from '../../test/pageOf'
 import type { TabCorrection } from '../chat/AgeGate'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -38,6 +39,15 @@ import { staffSubtitle, TeamScreen } from './TeamScreen'
  * toggle for anybody not on it, against a fake client.
  */
 let root: Root | undefined
+
+// What a read changes stands at once, as nothing here is laid out: with
+// Reduce Motion on, the page's own answer, it would wait for a fade.
+beforeEach(async () => {
+  await preferMotion(false)
+})
+afterEach(async () => {
+  await restoreMotion()
+})
 
 const delay = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -79,6 +89,11 @@ async function press(label: string): Promise<void> {
     found!.click()
     await delay(10)
   })
+  // A tab chosen for the first time is drawn once it has slid in.
+  if (found!.getAttribute('role') === 'tab')
+    await act(async () => {
+      await delay(350)
+    })
 }
 
 const tabs = (): string[] =>
@@ -729,6 +744,15 @@ describe('a team page before the age sheet is agreed to', function () {
   })
 
   it('keeps the Chats pill, asks on it, and Not Now returns to the tab before', async function () {
+    const chatList = (): Element | null =>
+      document.querySelector('[data-testid="entity-chat-list"]')
+    // As long as a loaded machine needs, rather than a set number of frames.
+    const until = async (met: () => boolean): Promise<void> => {
+      for (let tries = 0; !met() && tries < 100; tries++)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 20))
+        })
+    }
     const { client } = fakeClient()
     await render(
       <TestChatAge access="ask">
@@ -744,34 +768,30 @@ describe('a team page before the age sheet is agreed to', function () {
     expect(tabs()).includes('Chats')
     await act(async () => {
       clickPill('Schedule')
-      await new Promise(resolve => setTimeout(resolve, 20))
     })
+    await until(() => pillTabs().selected === 'Schedule')
     await act(async () => {
       clickPill('Chats')
-      await new Promise(resolve => setTimeout(resolve, 20))
     })
+    await until(() => chatAgeSheet() != null)
     expect(chatAgeSheet()).not.equals(null)
-    expect(document.querySelector('[data-testid="entity-chat-list"]')).equals(
-      null
-    )
+    expect(chatList()).equals(null)
     await act(async () => {
       pressChatAge('close')
-      await new Promise(resolve => setTimeout(resolve, 20))
     })
+    await until(() => chatAgeSheet() == null)
     expect(chatAgeSheet()).equals(null)
     expect(pillTabs().selected).equals('Schedule')
     await act(async () => {
       clickPill('Chats')
-      await new Promise(resolve => setTimeout(resolve, 20))
     })
+    await until(() => chatAgeSheet() != null)
     await act(async () => {
       pressChatAge('adult')
-      await new Promise(resolve => setTimeout(resolve, 20))
     })
+    await until(() => chatAgeSheet() == null && chatList() != null)
     expect(chatAgeSheet()).equals(null)
-    expect(
-      document.querySelector('[data-testid="entity-chat-list"]')
-    ).not.equals(null)
+    expect(chatList()).not.equals(null)
   })
 
   it('opens a Chats address under the sheet, and Not Now lands on Videos', async function () {
@@ -977,10 +997,7 @@ describe('a team’s page, from the first page of its lists', function () {
     expect(text()).not.contains('No games scheduled.')
     expect(control('Retry')).not.equals(undefined)
     for (const tab of ['Videos', 'Schedule']) {
-      await act(async () => {
-        control(tab)!.click()
-        await delay(10)
-      })
+      await press(tab)
       expect(document.querySelector('[aria-label="Loading games"]')).equals(
         null
       )
@@ -1002,10 +1019,7 @@ describe('a team’s page, from the first page of its lists', function () {
     expect(text()).not.contains('Something went wrong')
     expect(text()).contains('345 games, 120 to play')
     // A page kept out of sight is drawn again as it comes on show.
-    await act(async () => {
-      control('Videos')!.click()
-      await delay(10)
-    })
+    await press('Videos')
     expect(text()).contains('65 with video')
     expect(
       document.querySelector('[data-testid="paged-list-empty-failed"]')

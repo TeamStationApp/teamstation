@@ -12,6 +12,7 @@ import {
   pitchingColumnsFor
 } from './statColumns'
 import { meaningOf, StatsKey, statsKeyId } from './StatsKey'
+import { statColumnsOf } from './statsView'
 
 const LBFP = 'LBFP - Pitch count at the first pitch to the last batter faced'
 
@@ -202,11 +203,55 @@ describe('stats keys by the games’ rules', function () {
       await unmount()
     }
     // What a page cross-fades its key by: its labels, and what they mean.
-    const id = statsKeyId(career, BASEBALL_STAT_FLAGS)
-    expect(statsKeyId([...career], BASEBALL_STAT_FLAGS)).equals(id)
-    expect(statsKeyId(single, BASEBALL_STAT_FLAGS)).not.equals(id)
-    expect(statsKeyId(['AVG'], IPRIDE)).not.equals(
-      statsKeyId(['AVG'], BASEBALL_STAT_FLAGS)
+    const id = statsKeyId('pitching', career, BASEBALL_STAT_FLAGS)
+    expect(statsKeyId('pitching', [...career], BASEBALL_STAT_FLAGS)).equals(id)
+    expect(statsKeyId('pitching', single, BASEBALL_STAT_FLAGS)).not.equals(id)
+    expect(statsKeyId('batting', ['AVG'], IPRIDE)).not.equals(
+      statsKeyId('batting', ['AVG'], BASEBALL_STAT_FLAGS)
+    )
+  })
+
+  it('says what every advanced and scoring-position label means, each once', async function () {
+    for (const kind of ['batting', 'pitching'] as const) {
+      const columns = [
+        ...statColumnsOf(kind, 'advanced', IPRIDE),
+        ...statColumnsOf(kind, 'risp', BASEBALL_STAT_FLAGS)
+      ].map(column => column.label)
+      await render(<StatsKey kind={kind} columns={columns} />)
+      const labels = lines(kind).map(line => line.split(' - ')[0])
+      expect(labels).deep.equals([...new Set(columns)])
+      for (const label of columns)
+        expect(
+          meaningOf(label, BASEBALL_STAT_FLAGS, kind),
+          `${kind} ${label}`
+        ).not.equals(undefined)
+      await unmount()
+    }
+  })
+
+  it('reads each side’s own meaning where a label has two', function () {
+    const of = (label: string): Array<string | undefined> =>
+      (['batting', 'pitching'] as const).map(kind =>
+        meaningOf(label, BASEBALL_STAT_FLAGS, kind)
+      )
+    expect(of('LOB')).deep.equals([
+      'Runners left on base after making an out',
+      'Runners left on base'
+    ])
+    expect(of('BABIP')).deep.equals([
+      'Batting average on balls in play',
+      'Opponent batting average on balls in play'
+    ])
+    expect(of('BA/RISP')).deep.equals([
+      'Batting average with runners in scoring position',
+      'Opponent batting average with runners in scoring position'
+    ])
+    expect(of('HHB')[0]).equals(
+      "Hard hit balls: line drives, ground balls that reach the outfield, and balls a radar read at the division's hard-hit speed or faster"
+    )
+    // So a key that changes sides is another key.
+    expect(statsKeyId('batting', ['LOB'], BASEBALL_STAT_FLAGS)).not.equals(
+      statsKeyId('pitching', ['LOB'], BASEBALL_STAT_FLAGS)
     )
   })
 
