@@ -1,3 +1,4 @@
+import { FIELD_RANK } from '../../common/autoScheduler/fieldRanks'
 import {
   MAX_SHARE_TEAMS,
   PRACTICE_MINUTES,
@@ -20,6 +21,18 @@ export const weeklyHours = {
     }
   }
 }
+
+/** A division's priority on each field, for games or for practices. */
+const fieldRanks = (what: string): Record<string, unknown> => ({
+  type: 'object',
+  description: `The division’s priority on each field for ${what}, by field id; the higher number has the first claim. A field left out has 1. Omitted on update preserves the saved numbers.`,
+  additionalProperties: {
+    type: 'number',
+    minimum: FIELD_RANK.min,
+    maximum: FIELD_RANK.max,
+    description: 'With at most one decimal.'
+  }
+})
 
 /** What each practice date window sets for the practices in its dates. */
 const windowPractice = {
@@ -82,6 +95,7 @@ const practiceSettings = {
       default: []
     },
     timedBlackouts: { ...timedBlackoutsSchema, default: [] },
+    fieldRanks: fieldRanks('practices'),
     teamPreferences: {
       type: 'object',
       description:
@@ -119,7 +133,7 @@ const practiceSettings = {
 /**
  * What a save takes: what it leaves out of a window keeps that of the stored
  * window with the same first day, else takes the older division-wide value,
- * and preferences it leaves out stay as stored.
+ * and preferences and field priorities it leaves out stay as stored.
  */
 const sentPractices = {
   ...practiceSettings,
@@ -260,7 +274,8 @@ export function schedulingSetupPaths(
             hours: weeklyHours
           }
         }
-      }
+      },
+      fieldRanks: fieldRanks('games')
     }
   }
   const fieldIdString = { type: 'string' }
@@ -344,7 +359,7 @@ export function schedulingSetupPaths(
   const setup = {
     200: {
       description:
-        '{ leagueId, divisionIds, fieldIds, addedFieldIds, avoidHeadCoachConflicts (default true), divisions, fields }: the chosen divisions and fields, the fields added from other venues, none deleted, every division of the league with its settings, team counts, and nullable changedAt and sentAt timestamps, and the fields of the league’s venues, every added field and any other chosen field; each field has ours, true when the league owns its venue, ownerNames, the leagues whose claims on the venue count, by name, and byVenue, true while the field is its venue’s only live field and still named Main field, so the venue’s name alone names it'
+        '{ leagueId, divisionIds, fieldIds, addedFieldIds, avoidHeadCoachConflicts (default true), divisions, fields }: the chosen divisions and fields, the fields added from other venues, none deleted, every division of the league with its settings, team counts, practices (the fields it practises on, fieldIds, and its fieldRanks on them), and nullable changedAt and sentAt timestamps, and the fields of the league’s venues, every added field and any other chosen field; each field has ours, true when the league owns its venue, ownerNames, the leagues whose claims on the venue count, by name, and byVenue, true while the field is its venue’s only live field and still named Main field, so the venue’s name alone names it'
     },
     ...errors
   }
@@ -414,7 +429,7 @@ export function schedulingSetupPaths(
         summary: 'Replace a division’s practice settings',
         security: [{ bearer: [] }],
         description:
-          'For an admin of the division’s league. A chosen field of a venue the league does not own joins the league’s added fields. With addedFieldIds, such a field that the league lists nowhere, the division does not practise on, and addedFieldIds does not name is left out as stale, from a screen that read before another admin turned it off; the answer is the settings as saved, without it. A window that leaves out its practice length, same day or sharing keeps those of the stored window with the same first day, else takes the division-wide value sent, else the default; teamPreferences left out stay as stored.',
+          'For an admin of the division’s league. A chosen field of a venue the league does not own joins the league’s added fields. With addedFieldIds, such a field that the league lists nowhere, the division does not practise on, and addedFieldIds does not name is left out as stale, from a screen that read before another admin turned it off; the answer is the settings as saved, without it. A window that leaves out its practice length, same day or sharing keeps those of the stored window with the same first day, else takes the division-wide value sent, else the default; teamPreferences and fieldRanks left out stay as stored.',
         parameters: [pathId('divisionId')],
         requestBody: jsonBody({
           ...sentPractices,

@@ -22,6 +22,7 @@ import type {
   PreviewRequest
 } from '../../common/schedulePreviews'
 import { EngineFailureError } from '../../common/scheduler/wire'
+import type { SchedulingCheck } from '../../common/schedulingChecks'
 import type { VenueSummary } from '../../common/venues'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
 import {
@@ -45,7 +46,9 @@ import { tsDark } from '../theme/tsDark'
 import {
   AutoSchedulerScreen,
   chosenDivisions,
-  latestLabel
+  EarlyWarnings,
+  latestLabel,
+  ranksLabel
 } from './AutoSchedulerScreen'
 import { DivisionPracticesScreen } from './DivisionPracticesScreen'
 
@@ -289,6 +292,8 @@ async function show(
     divisions: string[]
     builds: number
     pages?: string[]
+    /** Each priority table opened: its league and its kind. */
+    ranks?: string[][]
   }
 ): Promise<void> {
   await mount(
@@ -304,6 +309,9 @@ async function show(
       }}
       onOpenDivisionPage={divisionId => {
         calls.pages?.push(divisionId)
+      }}
+      onOpenRanks={(...ranks) => {
+        calls.ranks?.push(ranks)
       }}
       onOpenPracticePreview={() => undefined}
       onOpenPreview={() => {
@@ -330,6 +338,7 @@ async function showCoverable(client: TeamStationClient): Promise<void> {
         onFieldManager={() => undefined}
         onOpenDivision={() => undefined}
         onOpenDivisionPage={() => undefined}
+        onOpenRanks={() => undefined}
         onOpenPracticePreview={() => undefined}
         onOpenPreview={() => undefined}
       />
@@ -373,7 +382,9 @@ const FIELD_MANAGER =
 const HEADERS = [
   'Step 1: Select fields to use in your schedule',
   'Step 2: Select division schedule constraints',
-  'Other constraints',
+  'Step 3: Rank fields for games (optional)',
+  'Step 4: Rank fields for practices (optional)',
+  'Step 5: Other constraints',
   'Early warnings',
   'Needs rescheduling'
 ]
@@ -721,6 +732,7 @@ describe('the Auto-Scheduler setup', () => {
         onOpenPreview={() => {
           throw new Error('Opened a game preview')
         }}
+        onOpenRanks={() => undefined}
         onOpenPracticePreview={id => {
           opened.push(id)
         }}
@@ -777,7 +789,7 @@ describe('the Auto-Scheduler setup', () => {
     expect(calls.pages).deep.equals(['sea_a'])
   })
 
-  it('numbers its steps above the fields and the division grid, and heads the rest unnumbered as written', async () => {
+  it('numbers its steps, and heads the warnings and what needs rescheduling unnumbered as written', async () => {
     const fake = fakeClient(setupOf(), { listed: TO_RESCHEDULE })
     await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
     expect(
@@ -785,7 +797,15 @@ describe('the Auto-Scheduler setup', () => {
         .map(node => node.textContent ?? '')
         .filter(words => HEADERS.includes(words))
     ).deep.equals(HEADERS)
-    const [fields, divisions, others, warnings, reschedule] = HEADERS.map(drawn)
+    const [
+      fields,
+      divisions,
+      gameRanks,
+      practiceRanks,
+      others,
+      warnings,
+      reschedule
+    ] = HEADERS.map(drawn)
     // Step 1 sits under the league's name and heads the Field Manager row.
     expect(above(drawn('Demo League A'), fields)).equals(true)
     expect(above(fields, find(FIELD_MANAGER)!)).equals(true)
@@ -799,7 +819,14 @@ describe('the Auto-Scheduler setup', () => {
     const coach = document.querySelector(
       '[aria-label="Avoid manager/head coach double bookings"]'
     )!
-    expect(above(grid, others)).equals(true)
+    const [games, practices] = ['games', 'practices'].map(kind =>
+      document.querySelector(`[data-testid="rank-${kind}"]`)!
+    )
+    expect(above(grid, gameRanks)).equals(true)
+    expect(above(gameRanks, games)).equals(true)
+    expect(above(games, practiceRanks)).equals(true)
+    expect(above(practiceRanks, practices)).equals(true)
+    expect(above(practices, others)).equals(true)
     expect(above(others, coach)).equals(true)
     expect(above(coach, warnings)).equals(true)
     expect(above(reschedule, drawn('Demo Owls at Demo Hawks'))).equals(true)
@@ -811,15 +838,75 @@ describe('the Auto-Scheduler setup', () => {
         )
       ].map(node => node.textContent)
     ).deep.equals(['1', '2'])
-    // Drawn as written, and nothing past Step 2 is numbered.
+    // Drawn as written, and nothing past Step 5 is numbered.
     for (const capitals of [
       'SELECT DIVISIONS TO AUTO SCHEDULE.',
       'OTHER CONSTRAINTS',
       'EARLY WARNINGS',
       'NEEDS RESCHEDULING',
-      'Step 3'
+      'Step 6'
     ])
       expect(text()).not.includes(capitals)
+  })
+
+  it('has one row for the league in each optional rank step, which opens its table once the open cell is saved', async () => {
+    const fake = fakeClient(
+      setupOf({
+        divisions: [
+          division({ practices: { fieldIds: ['fld_one'], fieldRanks: {} } }),
+          division({ id: 'sea_c', name: 'Demo Fall' })
+        ]
+      })
+    )
+    const refs: unknown[] = []
+    fake.client.group = (async (ref: unknown) => {
+      refs.push(ref)
+      return { group: { name: 'Demo League A', imageUrl: null } }
+    }) as unknown as TeamStationClient['group']
+    const calls = {
+      fieldManager: 0,
+      divisions: [],
+      builds: 0,
+      ranks: [] as string[][]
+    }
+    await show(fake.client, calls)
+    expect(refs).deep.equals([{ kind: 'league', id: 'lea_a' }])
+    for (const kind of ['games', 'practices']) {
+      const rows = document.querySelectorAll<HTMLElement>(
+        `[data-testid="rank-${kind}"]`
+      )
+      expect(rows).length(1)
+      expect(rows[0].textContent).includes('Demo League A')
+      expect(rows[0].textContent).includes('2 divisions · 1 field')
+      await act(async () => {
+        rows[0].click()
+      })
+      await settle(20)
+    }
+    expect(calls.ranks).deep.equals([
+      ['lea_a', 'games'],
+      ['lea_a', 'practices']
+    ])
+    expect(ranksLabel(setupOf({ divisions: [], fields: [] }), 'games')).equals(
+      '0 divisions · 0 fields'
+    )
+  })
+
+  it('leaves the field priorities out of the settings it saves, so a table’s own save stands', async () => {
+    const fake = fakeClient(
+      setupOf({
+        divisions: [
+          division({ settings: { ...SETTINGS, fieldRanks: { fld_one: 5 } } })
+        ]
+      })
+    )
+    await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
+    await tapLabel('Demo Regular Total games: 3')
+    await fill('Edit Demo Regular Total games', '4')
+    await key('Enter')
+    expect(fake.saves).length(1)
+    expect(fake.saves[0][1].regularGames).equals(4)
+    expect(fake.saves[0][1]).not.have.property('fieldRanks')
   })
 
   it('keeps Step 2 over a league with no divisions', async () => {
@@ -851,6 +938,7 @@ describe('the Auto-Scheduler setup', () => {
           onFieldManager={() => undefined}
           onOpenDivision={() => undefined}
           onOpenDivisionPage={() => undefined}
+          onOpenRanks={() => undefined}
           onOpenPracticePreview={() => undefined}
           onOpenPreview={() => undefined}
         />
@@ -1006,6 +1094,7 @@ describe('the Auto-Scheduler setup', () => {
           onFieldManager={() => undefined}
           onOpenDivision={() => undefined}
           onOpenDivisionPage={() => undefined}
+          onOpenRanks={() => undefined}
           onOpenPracticePreview={() => undefined}
           onOpenPreview={() => undefined}
         />
@@ -1410,6 +1499,7 @@ describe('the Auto-Scheduler setup', () => {
           }}
           onOpenDivision={() => undefined}
           onOpenDivisionPage={() => undefined}
+          onOpenRanks={() => undefined}
           onOpenPracticePreview={() => undefined}
           onOpenPreview={() => undefined}
         />
@@ -1780,6 +1870,7 @@ describe('the Auto-Scheduler setup', () => {
         onFieldManager={() => undefined}
         onOpenDivision={() => undefined}
         onOpenDivisionPage={() => undefined}
+        onOpenRanks={() => undefined}
         onOpenPracticePreview={() => undefined}
         onOpenPreview={id => {
           opened.push(id)
@@ -1809,6 +1900,46 @@ describe('the Auto-Scheduler setup', () => {
       expect(text()).not.includes('Show previous schedule preview')
       await unmount()
     }
+  })
+
+  it('swaps its early-warnings card for “No early warnings.” and back, a line that has gone leaving the card', async () => {
+    const odd: SchedulingCheck = {
+      kind: 'oddTotal',
+      divisionId: 'sea_a',
+      message: 'Demo Regular is one game short.',
+      blocking: false
+    }
+    const none: SchedulingCheck = {
+      kind: 'noGames',
+      divisionId: 'sea_a',
+      message: 'Demo Regular has no games to schedule.',
+      blocking: true
+    }
+    let draw: (checks: SchedulingCheck[]) => void = () => undefined
+    function Host(): React.ReactElement {
+      const [checks, setChecks] = React.useState([none, odd])
+      draw = setChecks
+      return <EarlyWarnings checks={checks} gap={16} />
+    }
+    const change = async (checks: SchedulingCheck[]): Promise<void> => {
+      await act(async () => {
+        draw(checks)
+      })
+      await settle(600)
+    }
+    const card = (): string | undefined =>
+      document.querySelector('[data-testid="early-warnings"]')?.textContent ??
+      undefined
+    await mount(<Host />)
+    expect(card()).equals(`Must fix: ${none.message}${odd.message}`)
+    await change([odd])
+    expect(card()).equals(odd.message)
+    await change([])
+    expect(card()).equals(undefined)
+    expect(text()).includes('No early warnings.')
+    await change([none])
+    expect(card()).equals(`Must fix: ${none.message}`)
+    expect(text()).not.includes('No early warnings.')
   })
 
   it('says when the previous preview was built or published', () => {

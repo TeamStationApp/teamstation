@@ -12,7 +12,8 @@ import type { FieldSize } from '../venues'
 
 /**
  * A division's settings as the engine reads them: every game it schedules is
- * a regular one, so the stored exhibition count is not sent.
+ * a regular one, so the stored exhibition count is not sent. Its `fieldRanks`
+ * has a number for every run field the division can use, in tenths.
  */
 export type EngineSettings = Omit<ScheduleSettings, 'exhibitionGames'>
 

@@ -1,0 +1,380 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act, useState } from 'react'
+
+import type {
+  FieldRanks,
+  RankKind
+} from '../../common/autoScheduler/fieldRanks'
+import {
+  endLeavingDialogs,
+  find,
+  mount,
+  preferMotion,
+  press,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
+import { layOutEach } from '../../test/revealDom'
+import {
+  PriorityRankTable,
+  type RankFocus,
+  type RankTableDivision,
+  type RankTableField
+} from './PriorityRankTable'
+
+const field = (
+  id: string,
+  name: string,
+  more: Partial<RankTableField> = {}
+): RankTableField => ({
+  id,
+  name,
+  venueId: 'oak',
+  venueName: 'Oak Hill Sports Complex',
+  byVenue: false,
+  sizes: ['46/60'],
+  deleted: false,
+  ...more
+})
+const FIELDS = [field('f1', 'F1'), field('f2', 'F2'), field('f3', 'F3')]
+
+const division = (
+  id: string,
+  name: string,
+  fieldIds: string[] = ['f1', 'f2']
+): RankTableDivision => ({
+  id,
+  name,
+  settings: { fieldIds, fieldSize: '46/60' },
+  practices: { fieldIds }
+})
+// F3 is AA's alone.
+const DIVISIONS = [
+  division('juniors', 'Juniors'),
+  division('majors', 'Majors'),
+  division('aa', 'AA', ['f1', 'f2', 'f3'])
+]
+
+let placed: Array<[string, Record<string, number>, string | undefined]> = []
+
+function Table({
+  first = {},
+  fields = FIELDS,
+  divisions = DIVISIONS,
+  kind = 'games'
+}: {
+  first?: Record<string, FieldRanks>
+  fields?: RankTableField[]
+  divisions?: RankTableDivision[]
+  kind?: RankKind
+}): React.ReactElement {
+  const [ranks, setRanks] = useState(new Map(Object.entries(first)))
+  const [focus, setFocus] = useState<RankFocus>()
+  return (
+    <PriorityRankTable
+      kind={kind}
+      divisions={divisions}
+      fields={fields}
+      ranks={ranks}
+      focus={focus}
+      onFocus={next => {
+        setFocus(was =>
+          was?.line === next.line && was.id === next.id ? undefined : next
+        )
+      }}
+      onRank={(fieldId, changed, notice) => {
+        placed.push([fieldId, Object.fromEntries(changed), notice])
+        setRanks(before => {
+          const next = new Map(before)
+          for (const [id, rank] of changed)
+            next.set(id, { ...next.get(id), [fieldId]: rank })
+          return next
+        })
+      }}
+    />
+  )
+}
+
+const place = (name: string): string => `Oak Hill Sports Complex/${name}`
+const cell = (id: string): HTMLElement =>
+  document.querySelector<HTMLElement>(`[data-testid="rank-${id}"]`)!
+const input = (): HTMLInputElement => document.querySelector('input')!
+const openCell = (): string | undefined =>
+  document
+    .querySelector('input')
+    ?.getAttribute('data-testid')
+    ?.replace(/^rank-(.*)-input$/, '$1')
+async function type(value: string): Promise<void> {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      'value'
+    )!.set!.call(input(), value)
+    input().dispatchEvent(new window.Event('input', { bubbles: true }))
+  })
+}
+async function key(name: string, more = {}): Promise<void> {
+  await act(async () => {
+    input().dispatchEvent(
+      new window.KeyboardEvent('keydown', {
+        key: name,
+        bubbles: true,
+        cancelable: true,
+        ...more
+      })
+    )
+  })
+  await settle(20)
+}
+async function open(id: string): Promise<void> {
+  await act(async () => {
+    cell(id).click()
+  })
+  await settle(20)
+}
+/** The rows' numbers as drawn, top to bottom and left to right. */
+const drawn = (): string[] =>
+  [...document.querySelectorAll('[data-testid^="rank-"]')]
+    .filter(node => node.closest('[aria-hidden="true"]') == null)
+    .map(node =>
+      node.getAttribute('data-testid')!.replace(/^rank-|-input$/g, '')
+    )
+/** A column header's own box, whose width eases. */
+const box = (name: string): HTMLElement =>
+  find(place(name))!.parentElement!.parentElement!
+
+describe('the field priority table', () => {
+  const undo: Array<() => void> = []
+  afterEach(async () => {
+    await unmount()
+    placed = []
+    for (const one of undo.splice(0).reverse()) one()
+  })
+
+  it('draws 1 in each cell a division can use and a dash that takes no typing in the rest, under headers of three lines', async () => {
+    await mount(<Table first={{ majors: { f2: 4.5, f3: 9 } }} />)
+    expect(drawn()).length(7)
+    expect(cell('juniors-f1').textContent).equals('1')
+    expect(cell('majors-f2').textContent).equals('4.5')
+    const dash = document.querySelector(
+      `[aria-label="Majors on ${place('F3')}: not used"]`
+    )!
+    expect(dash.textContent).equals('–')
+    expect(dash.closest('[role="button"]')).equals(null)
+    // One venue: the field's name alone, its whole place read out and shown
+    // under the pointer.
+    const head = find(place('F1'))!
+    expect(head.textContent).equals('F1')
+    expect(head.title).equals(place('F1'))
+    expect(
+      getComputedStyle(head.parentElement!.parentElement!.parentElement!).height
+    ).equals('72px')
+    // Three lines of 12 px text, at 1.2, and 8 px above and below.
+    expect(getComputedStyle(head.firstElementChild!).fontSize).equals('12px')
+    expect(3 * 12 * 1.2 + 2 * 8).lessThan(72)
+  })
+
+  it('names the shortened venue too where there are several', async () => {
+    await mount(
+      <Table
+        fields={[
+          FIELDS[0],
+          field('f2', 'Diamond', { venueId: 'elm', venueName: 'Elm Park' })
+        ]}
+      />
+    )
+    expect(find(place('F1'))!.textContent).equals('OHS/F1')
+  })
+
+  it('takes one decimal and refuses a second, a second point and a third digit with a flash of the border', async () => {
+    await mount(<Table />)
+    await open('juniors-f1')
+    const colour = (): string =>
+      getComputedStyle(input().parentElement!).borderTopColor
+    const calm = colour()
+    await type('2.5')
+    expect(input().value).equals('2.5')
+    for (const refused of ['2.55', '2..5', '100']) {
+      await type(refused)
+      expect(input().value).equals('2.5')
+      await settle(100)
+      expect(colour(), refused).not.equals(calm)
+      await settle(300)
+      expect(colour(), refused).equals(calm)
+    }
+    expect(placed).deep.equals([])
+    await key('Enter')
+    expect(placed).deep.equals([['f1', { juniors: 2.5 }, undefined]])
+    expect(openCell()).equals('majors-f1')
+  })
+
+  it('keeps a refused number’s cell open and says why under the table', async () => {
+    await mount(<Table />)
+    await open('aa-f3')
+    for (const refused of ['', '0', '0.5']) {
+      await type(refused)
+      await key('Enter')
+      expect(openCell()).equals('aa-f3')
+      expect(document.querySelector('[role="alert"]')!.textContent).equals(
+        'Choose a priority from 1 to 99, with at most one decimal.'
+      )
+    }
+    expect(placed).deep.equals([])
+  })
+
+  it('moves with Enter, Shift+Enter, Tab and Shift+Tab past a cell with no number, and leaves one as it was on Esc', async () => {
+    await mount(<Table />)
+    await open('juniors-f2')
+    await key('Tab')
+    // Juniors have no F3.
+    expect(openCell()).equals(undefined)
+    await open('juniors-f1')
+    for (const [name, more, at] of [
+      ['Tab', {}, 'juniors-f2'],
+      ['Tab', { shiftKey: true }, 'juniors-f1'],
+      ['Enter', {}, 'majors-f1'],
+      ['Enter', { shiftKey: true }, 'juniors-f1']
+    ] as const) {
+      await key(name, more)
+      expect(openCell()).equals(at)
+    }
+    await type('7')
+    await key('Escape')
+    expect(openCell()).equals(undefined)
+    expect(cell('juniors-f1').textContent).equals('1')
+    // A number typed as it was changes nothing.
+    expect(placed).deep.equals([])
+  })
+
+  it('moves the division a number ties just below it, and names it', async () => {
+    await mount(<Table first={{ juniors: { f1: 5 } }} />)
+    await open('aa-f1')
+    await type('5')
+    await key('Enter')
+    expect(placed).deep.equals([
+      ['f1', { aa: 5, juniors: 4.9 }, 'Juniors moved to 4.9 on F1']
+    ])
+    expect(cell('juniors-f1').textContent).equals('4.9')
+  })
+
+  it('narrows a tapped field’s table to its column, highest first, sorts it again as a number changes, and widens back', async () => {
+    undo.push(
+      preferMotion(false),
+      layOutEach(() => 64)
+    )
+    await mount(<Table first={{ majors: { f1: 3 }, aa: { f1: 2 } }} />)
+    const other = box('F2')
+    expect(other.style.width).equals('96px')
+    await press(place('F1'))
+    // It eases, rather than going at once.
+    await settle(60)
+    expect(parseFloat(other.style.width)).within(1, 95)
+    expect(Number(other.style.opacity)).within(0.01, 0.99)
+    expect(other.getAttribute('aria-hidden')).equals('true')
+    await settle(400)
+    expect(other.isConnected).equals(false)
+    expect(drawn()).deep.equals(['majors-f1', 'aa-f1', 'juniors-f1'])
+    await open('juniors-f1')
+    await type('9')
+    await key('Escape')
+    await open('juniors-f1')
+    await type('9')
+    await key('Enter')
+    await settle(400)
+    expect(drawn()).deep.equals(['juniors-f1', 'majors-f1', 'aa-f1'])
+    // The same header again shows the whole table.
+    await press(place('F1'))
+    await settle(400)
+    expect(box('F2').style.width).equals('96px')
+    expect(drawn()).deep.equals([
+      'juniors-f1',
+      'juniors-f2',
+      'majors-f1',
+      'majors-f2',
+      'aa-f1',
+      'aa-f2',
+      'aa-f3'
+    ])
+  })
+
+  it('leaves out of a focused field a division that can’t use it', async () => {
+    undo.push(
+      preferMotion(false),
+      layOutEach(() => 64)
+    )
+    await mount(<Table />)
+    await press(place('F3'))
+    await settle(500)
+    expect(drawn()).deep.equals(['aa-f3'])
+  })
+
+  it('narrows a tapped division’s table to its row, its highest field at the left', async () => {
+    undo.push(
+      preferMotion(false),
+      layOutEach(() => 64)
+    )
+    await mount(<Table first={{ aa: { f2: 2, f3: 7 } }} kind="practices" />)
+    await press('AA')
+    await settle(500)
+    expect(drawn()).deep.equals(['aa-f3', 'aa-f2', 'aa-f1'])
+    expect(text()).not.includes('Juniors')
+    await press('AA')
+    await settle(500)
+    expect(drawn()).length(7)
+  })
+
+  it('commits an open cell as a header is tapped, and stays put while it refuses its text', async () => {
+    await mount(<Table />)
+    await open('juniors-f1')
+    await type('0')
+    await press(place('F1'))
+    await settle(400)
+    expect(openCell()).equals('juniors-f1')
+    expect(drawn()).length(7)
+    await type('6')
+    await press(place('F1'))
+    await settle(400)
+    expect(placed).deep.equals([['f1', { juniors: 6 }, undefined]])
+    expect(drawn()).deep.equals(['juniors-f1', 'majors-f1', 'aa-f1'])
+  })
+
+  it('cross-fades the whole table with Reduce Motion on, no column narrowing', async () => {
+    undo.push(
+      preferMotion(true),
+      layOutEach(() => 64)
+    )
+    await mount(<Table />)
+    const other = box('F2')
+    await press(place('F1'))
+    expect(other.style.width).equals('96px')
+    await endLeavingDialogs()
+    await settle(400)
+    expect(drawn()).deep.equals(['juniors-f1', 'majors-f1', 'aa-f1'])
+    await press(place('F1'))
+    await endLeavingDialogs()
+    await settle(400)
+    expect(box('F2').style.width).equals('96px')
+    expect(drawn()).length(7)
+  })
+
+  it('says under the table that only six numbers are told apart, once more than six compete', async () => {
+    const many = (count: number): RankTableDivision[] =>
+      Array.from({ length: count }, (_, i) => division(`d${i}`, `Group ${i}`))
+    const numbers = (count: number): Record<string, FieldRanks> =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, i) => [
+          `d${i}`,
+          { f1: i + 1, f2: i + 1 }
+        ])
+      )
+    const note =
+      'Only the six highest numbers in use are told apart when scheduling.'
+    await mount(<Table divisions={many(6)} first={numbers(6)} />)
+    expect(text()).not.includes(note)
+    await unmount()
+    await mount(<Table divisions={many(7)} first={numbers(7)} />)
+    expect(text()).includes(note)
+  })
+})

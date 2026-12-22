@@ -366,7 +366,9 @@ export default defineHarness({
               'Step 1: Select fields to use in your schedule',
               'Field Manager',
               'Step 2: Select division schedule constraints',
-              'Other constraints'
+              'Step 3: Rank fields for games (optional)',
+              'Step 4: Rank fields for practices (optional)',
+              'Step 5: Other constraints'
             ])
             // The Constraints column comes first after the divisions' names.
             const first = await web.page.evaluate(() => {

@@ -249,8 +249,11 @@ export function ScheduleDivisionScreen({
       const before = currentDivision.current
       if (currentKey.current !== screenKey || before?.id !== divisionId)
         throw new Error('This division is no longer open here.')
+      // The field priorities are the priority table's own: left out, they
+      // stay as stored, whatever this screen last read.
+      const { fieldRanks: _kept, ...settings } = before.settings
       const saved = await client.saveScheduleSettings(before.id, {
-        ...before.settings,
+        ...settings,
         ...(typeof changes === 'function' ? changes(before.settings) : changes)
       })
       if (currentKey.current === screenKey) {
