@@ -297,4 +297,76 @@ describe('the scheduler input’s divisions', () => {
       }
     )
   })
+
+  it('sends each division’s number on every run field it can use, in tenths, and the device those alone', async () => {
+    const small = field({ id: 'fld_small', sizes: ['46/60'] })
+    const plain = field({ id: 'fld_plain' })
+    const settings = {
+      ...division.settings,
+      exhibitionGames: 0,
+      fieldIds: [venue.id, plain.id, small.id],
+      // fld_gone has left the run since it was numbered.
+      fieldRanks: { [venue.id]: 4.9, fld_small: 7, fld_gone: 9 }
+    }
+    mock.method(setup, 'scheduleSetup', async () => ({
+      divisionIds: [division.id],
+      fieldIds: [],
+      divisions: [{ ...division, settings, teams: [] }]
+    }))
+    mock.method(
+      facts,
+      'fieldFacts',
+      async () =>
+        new Map(
+          [venue, plain, small].map(each => [
+            each.id,
+            { ...each, venueId: 'ven', switchMs: 0 }
+          ])
+        )
+    )
+    mock.method(leagueWindows, 'leagueFieldWindowsOf', async () => new Map())
+    mock.method(
+      ownership,
+      'venueRoles',
+      async () => new Map([['ven', { owners: ['lea_x'], keepers: new Set() }]])
+    )
+    mock.method(calendar, 'occupancy', async () => [])
+    mock.method(calendar, 'teamEventHolds', async () => ({
+      fieldHolds: [],
+      teamHolds: [],
+      practiceDays: []
+    }))
+    await withQueryReplies(
+      () => [],
+      async db => {
+        const { engine } = await snapshot(
+          db,
+          {
+            leagueId: 'lea_x',
+            existing: 'workAround',
+            teamIds: null,
+            reschedules: []
+          },
+          clock
+        )
+        const ranks = { [venue.id]: 49, [plain.id]: 10 }
+        expect(engine.divisions[0].settings.fieldRanks).deep.equals(ranks)
+        const device = deviceInput(engine)
+        expect(device.divisions[0].settings.fieldRanks).deep.equals(ranks)
+        const { fieldRanks: _none, ...older } = engine.divisions[0].settings
+        const [first] = engine.divisions
+        for (const [sent, wanted] of [
+          [{ ...older, fieldRanks: { ...ranks, fld_gone: 90 } }, ranks],
+          // A preview stored before the numbers has none.
+          [older, undefined]
+        ] as const)
+          expect(
+            deviceInput({
+              ...engine,
+              divisions: [{ ...first, settings: sent }]
+            }).divisions[0].settings.fieldRanks
+          ).deep.equals(wanted)
+      }
+    )
+  })
 })

@@ -1372,6 +1372,8 @@ export interface DivisionPracticeSettingsTable {
   timed_blackouts: ColumnType<unknown, string | undefined, string>
   /** Teams' preferred practice times, by team id. */
   team_preferences: ColumnType<unknown, string | undefined, string>
+  /** The division's priority on each field for practices, by field id. */
+  field_ranks: ColumnType<unknown, string | undefined, string>
   updated_at: Generated<Date>
 }
 
@@ -1394,6 +1396,8 @@ export interface DivisionScheduleSettingsTable {
   timed_blackouts: ColumnType<unknown, string | undefined, string>
   /** A list of window periods (`src/common/divisionScheduling.ts`). */
   windows: ColumnType<unknown, string | undefined, string>
+  /** The division's priority on each field for games, by field id. */
+  field_ranks: ColumnType<unknown, string | undefined, string>
   updated_at: Generated<Date>
 }
 
