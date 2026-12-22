@@ -17,6 +17,7 @@ import {
   boxTexts,
   BUTTON_ROLES,
   byLabel,
+  calendarOpen,
   calendarTo,
   centerScript,
   chooseDate,
@@ -962,6 +963,22 @@ describe('scheduler steps: forms and pickers', function () {
     const open = device(['1'])
     await chooseRange(open.m, page([true, '2027-06-01', true]), '2027-06-01')
     expect(taps(open.calls)).deep.equals(['[aria-label="2027-06-01"]'])
+  })
+
+  it('waits for a closing calendar to go before it uses the new one', async function () {
+    const shows = domPage(
+      `<div id="closing" inert><button aria-label="Next month"></button></div>
+       <button aria-label="Next month"></button>`
+    )
+    let open = false
+    const opened = calendarOpen(shows).then(() => {
+      open = true
+    })
+    await new Promise(resolve => setTimeout(resolve, 300))
+    expect(open).equals(false)
+    await shows.evaluate(`document.getElementById('closing').remove()`)
+    await opened
+    expect(open).equals(true)
   })
 
   it('reads the first day a calendar shows, and finds a window’s Dates row', async function () {

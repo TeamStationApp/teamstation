@@ -877,6 +877,22 @@ const FIRST_DAY = `(() => {
 })()`
 
 /**
+ * Waits for an open calendar with none still closing: a closed dialog stays in
+ * the page, `inert`, until it has faded, and its buttons would be found first.
+ */
+export async function calendarOpen(page: Reader): Promise<void> {
+  await until(
+    page,
+    `(() => {
+      const next = [...document.querySelectorAll('[aria-label="Next month"]')]
+      return next.length > 0 && next.every(node => node.closest('[inert]') === null)
+    })()`,
+    STEP_MS,
+    'an open calendar, with none closing'
+  )
+}
+
+/**
  * Chooses the open range calendar's first and last day, whichever month it
  * opened on, and `Use this range`. With no last day it leaves the first
  * tapped, for a choice such as `No end date`.
@@ -885,15 +901,15 @@ export async function chooseRange(
   m: Driver,
   page: Reader,
   from: string,
-  until?: string
+  last?: string
 ): Promise<void> {
-  await element(page, byLabel('Next month'))
-  for (const day of until == null ? [from] : [from, until]) {
+  await calendarOpen(page)
+  for (const day of last == null ? [from] : [from, last]) {
     const first = await page.evaluate(FIRST_DAY)
     await calendarTo(m, page, day, typeof first === 'string' && day < first)
     await tapLabel(m, day)
   }
-  if (until != null) await tapText(m, 'Use this range')
+  if (last != null) await tapText(m, 'Use this range')
 }
 
 /** The CSS of a date window's Dates row, whose label ends with its dates. */
