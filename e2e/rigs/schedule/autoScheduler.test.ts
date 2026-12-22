@@ -93,13 +93,21 @@ describe('the Auto-Scheduler rig', function () {
     const rect = (top: number): { top: number } => ({ top })
     const row = {
       innerText: '0:02  Finding a schedule…',
+      closest: () => null,
       getBoundingClientRect: () => rect(90)
+    }
+    // The words it had, fading out over it.
+    const leaving = {
+      ...row,
+      innerText: '0:02  Model (1.0 s)',
+      closest: (selector: string) =>
+        selector === '[aria-hidden="true"]' ? {} : null
     }
     const box = {
       clientHeight: 80,
       scrollHeight: 160,
       scrollTop: 80,
-      querySelectorAll: () => [row],
+      querySelectorAll: () => [row, leaving],
       getBoundingClientRect: () => rect(20)
     }
     // The page has only its document: a function the transform gave a helper

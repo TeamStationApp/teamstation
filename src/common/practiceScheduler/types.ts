@@ -56,6 +56,11 @@ export interface PracticeInput {
   >
   headCoaches: Record<string, string>
   notBefore: number
+  /**
+   * How long the device may place practices before it asks whether to go on.
+   * On the device's input alone.
+   */
+  solverLimitMs?: number
 }
 
 export interface PlannedPractice {

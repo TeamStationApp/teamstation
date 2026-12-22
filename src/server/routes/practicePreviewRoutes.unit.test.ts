@@ -97,7 +97,7 @@ describe('practice preview HTTP routes', () => {
     await withQueryReplies(
       [['from "practice_previews"', [{ league_id: 'league' }]]],
       async db => {
-        const router = practicePreviewRoutes(db, clock)
+        const router = practicePreviewRoutes(db, { clock, testSettings: true })
         const url = '/practice-previews/p'
         expect(
           await request(
@@ -111,7 +111,9 @@ describe('practice preview HTTP routes', () => {
           actor,
           'league',
           ['a', 'b'],
-          clock
+          clock,
+          // A test server's builds take the league's own time limit.
+          { testSettings: true }
         ])
         expect(
           await request(router, 'PUT', url + '/result', result)

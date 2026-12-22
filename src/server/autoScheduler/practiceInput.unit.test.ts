@@ -266,11 +266,17 @@ describe('practice preparation calendar', () => {
           end,
           game: true
         })
-        const safe = practiceDeviceInput({
-          ...input,
-          gameDays: { ...input.gameDays, outside: ['2027-03-03'] },
-          gameDaysByTimezone: { UTC: { outside: ['2027-03-04'] } }
-        })
+        const safe = practiceDeviceInput(
+          {
+            ...input,
+            gameDays: { ...input.gameDays, outside: ['2027-03-03'] },
+            gameDaysByTimezone: { UTC: { outside: ['2027-03-04'] } }
+          },
+          130_000
+        )
+        expect(safe.solverLimitMs).equals(130_000)
+        // The device's alone: the snapshot keeps none.
+        expect(input).not.property('solverLimitMs')
         expect(safe.headCoaches.mine).equals(safe.headCoaches['team:1'])
         expect(safe.headCoaches.mine).not.equals('u')
         expect(safe.gameDays['team:1']).deep.equals(['2027-03-03'])
@@ -469,7 +475,7 @@ describe('practice preparation calendar', () => {
         // The joined practice's team is named, though the build does not
         // schedule it.
         expect(teamNames).deep.equals({ mine: 'Hawks', joined: 'Owls' })
-        const device = practiceDeviceInput(input)
+        const device = practiceDeviceInput(input, 60_000)
         // The device reads the joined practice's team by a token; the
         // server's input keeps its id, which the preview names it by.
         expect(device.fieldBusy[0]).deep.equals({
@@ -717,7 +723,7 @@ describe('practice preparation calendar', () => {
         }
       ])
       // The device gets the tokens, and no other league's name or booking.
-      const sent = JSON.stringify(practiceDeviceInput(snap.input))
+      const sent = JSON.stringify(practiceDeviceInput(snap.input, 60_000))
       expect(sent).includes('soft:5')
       expect(sent).not.includes('Demo League')
       for (const key of ['owners', 'visitors', '"co"', 'hand-made'])

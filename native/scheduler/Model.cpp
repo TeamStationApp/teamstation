@@ -19,8 +19,8 @@
 //   search; each chosen game then goes to the next of them in order.
 // - A slot over another league's soft booking has its columns like any other,
 //   at the same value. Only a placement with games there is solved once
-//   more, its counts held, for the fewest of them (`offSoftTime`), for at most
-//   kSoftTimeMaximumMs and never past the deadline.
+//   more, its counts held, for the fewest of them (`offSoftTime`), in its
+//   share of the build's one time limit and never past the deadline.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -983,97 +983,13 @@ double causeUntil(const Clock& clock, const Session* session, double budgetEnd, 
 }
 
 // When the solve for fewer games on soft time must stop: one share of what is
-// left beside the `causes` still to solve, never more than kSoftTimeMaximumMs,
-// and, unlike a cause, with no least, so it never runs past the deadline.
+// left beside the `causes` still to solve, and, unlike a cause, with no least,
+// so it never runs past the deadline.
 double softTimeUntil(const Clock& clock, const Session* session, double budgetEnd,
                      size_t causes) {
   const double left =
       session != nullptr ? session->remainingMs() : budgetEnd - clock.now();
-  return clock.now() + std::min(kSoftTimeMaximumMs, left / static_cast<double>(causes + 1));
-}
-
-// A proven placement again, with as few of its games on soft time as can be:
-// the same model with every division's games held at
-// the counts `placed` has, started from it. Nullopt when `placed` stands: it
-// has no game on soft time, no time is left, or none of its games can come
-// off it. It takes one share of the time beside the `causes` still to solve,
-// at most kSoftTimeMaximumMs, and never pauses; stopped there, it answers the
-// best it found.
-std::optional<SolveResult> offSoftTime(const RunContext& context, const std::vector<Spec>& specs,
-                                       const Built& built, const SolveResult& placed,
-                                       const Solver& solve, double budgetEnd, size_t causes,
-                                       const Clock& clock, Session* session) {
-  std::vector<size_t> soft;
-  for (size_t col = 0; col < built.games.size(); ++col) {
-    const Column& game = built.games[col];
-    if (specs[game.spec].division->fieldSoft[game.slot] == 1) soft.push_back(col);
-  }
-  auto bookedOver = [&soft](const SolveResult& result) {
-    return std::count_if(soft.begin(), soft.end(),
-                         [&result](size_t col) { return chosen(result, col); });
-  };
-  const auto over = bookedOver(placed);
-  if (over == 0 || (session != nullptr && session->remainingMs() <= 0)) return std::nullopt;
-  Built fewest = built;
-  Model& model = fewest.model;
-  std::fill(model.colCost.begin(), model.colCost.end(), 0);
-  for (const size_t col : soft) model.colCost[col] = -1;
-  for (const int col : built.targetCol)
-    if (col >= 0) model.colLower[col] = model.colUpper[col] = value(placed, col);
-  // Each division's games, and a recalculation's exhibitions apart from them.
-  std::map<std::pair<int, bool>, std::vector<int>> held;
-  for (size_t col = 0; col < built.games.size(); ++col) {
-    const Column& game = built.games[col];
-    const bool exhibition =
-        game.kind == ColumnKind::Required &&
-        context.required[specs[game.spec].classes[game.item].front()].exhibition;
-    held[{game.spec, exhibition}].push_back(static_cast<int>(col));
-  }
-  for (const auto& [key, cols] : held) {
-    const auto games = std::count_if(cols.begin(), cols.end(), [&placed](int col) {
-      return chosen(placed, static_cast<size_t>(col));
-    });
-    model.rowIndex.insert(model.rowIndex.end(), cols.begin(), cols.end());
-    model.rowValue.insert(model.rowValue.end(), cols.size(), 1);
-    model.rowStart.push_back(static_cast<int>(model.rowIndex.size()));
-    model.rowLower.push_back(static_cast<double>(games));
-    model.rowUpper.push_back(static_cast<double>(games));
-  }
-  model.start = placed.colValue;
-  for (size_t col = 0; col < model.start.size(); ++col)
-    if (model.integer[col] == 1) model.start[col] = std::round(model.start[col]);
-  SolveResult result = run(solve, fewest, softTimeUntil(clock, session, budgetEnd, causes), clock,
-                           Stage::Cause, session);
-  if (result.status != SolveStatus::Optimal || bookedOver(result) >= over) return std::nullopt;
-  return result;
-}
-
-// At the floors, as many games as fit: what the search did when even the
-// floors could not all be reached. `used`: an earlier solve was taken at the
-// time limit, so nothing is solved after this one.
-Settlement mostAtFloors(const RunContext& context, const std::vector<Spec>& specs,
-                        const Solver& solve, double until, const Clock& clock,
-                        const ExactOptions& options, bool used) {
-  Session* session = options.session;
-  std::vector<Bound> bounds;
-  for (const Spec& spec : specs)
-    bounds.push_back({spec.floor, spec.floor, spec.floor});
-  BuildArgs args;
-  args.bounds = &bounds;
-  args.mode = Mode::MostAtFloor;
-  const Built built = mustBuild(context, specs, args, options.maxColumns);
-  const SolveResult result = run(solve, built, until, clock, Stage::Targets, session);
-  if (result.status != SolveStatus::Optimal) broken(result, "floor");
-  Settlement settlement;
-  for (const Spec& spec : specs) settlement.targets.push_back({spec.floor});
-  std::optional<SolveResult> fewest;
-  if (result.proven && !used)
-    fewest = offSoftTime(context, specs, built, result, solve,
-                         clock.now() + options.causeBudgetMs, 0, clock, session);
-  settlementOf(context, specs, built, fewest ? *fewest : result, settlement);
-  settlement.lowered = true;
-  settlement.provenOptimal = result.proven;
-  return settlement;
+  return clock.now() + left / static_cast<double>(causes + 1);
 }
 
 // The phases a settlement goes through, one at a time, each reported to the
@@ -1110,6 +1026,93 @@ class Phases {
   const char* running_ = nullptr;
   std::optional<PhaseTimer> timer_;
 };
+
+// A proven placement again, with as few of its games on soft time as can be:
+// the same model with every division's games held at
+// the counts `placed` has, started from it. Nullopt when `placed` stands: it
+// has no game on soft time, no time is left, or none of its games can come
+// off it. It takes one share of the time beside the `causes` still to solve,
+// and never pauses; stopped there, it answers the best it found. A phase of its
+// own, `bookedOver`, it ends the one it is reached from.
+std::optional<SolveResult> offSoftTime(const RunContext& context, const std::vector<Spec>& specs,
+                                       const Built& built, const SolveResult& placed,
+                                       const Solver& solve, double budgetEnd, size_t causes,
+                                       const Clock& clock, Session* session, Phases& phases) {
+  std::vector<size_t> soft;
+  for (size_t col = 0; col < built.games.size(); ++col) {
+    const Column& game = built.games[col];
+    if (specs[game.spec].division->fieldSoft[game.slot] == 1) soft.push_back(col);
+  }
+  auto bookedOver = [&soft](const SolveResult& result) {
+    return std::count_if(soft.begin(), soft.end(),
+                         [&result](size_t col) { return chosen(result, col); });
+  };
+  const auto over = bookedOver(placed);
+  if (over == 0 || (session != nullptr && session->remainingMs() <= 0)) return std::nullopt;
+  phases.endRunning();
+  phases.begin("bookedOver");
+  Built fewest = built;
+  Model& model = fewest.model;
+  std::fill(model.colCost.begin(), model.colCost.end(), 0);
+  for (const size_t col : soft) model.colCost[col] = -1;
+  for (const int col : built.targetCol)
+    if (col >= 0) model.colLower[col] = model.colUpper[col] = value(placed, col);
+  // Each division's games, and a recalculation's exhibitions apart from them.
+  std::map<std::pair<int, bool>, std::vector<int>> held;
+  for (size_t col = 0; col < built.games.size(); ++col) {
+    const Column& game = built.games[col];
+    const bool exhibition =
+        game.kind == ColumnKind::Required &&
+        context.required[specs[game.spec].classes[game.item].front()].exhibition;
+    held[{game.spec, exhibition}].push_back(static_cast<int>(col));
+  }
+  for (const auto& [key, cols] : held) {
+    const auto games = std::count_if(cols.begin(), cols.end(), [&placed](int col) {
+      return chosen(placed, static_cast<size_t>(col));
+    });
+    model.rowIndex.insert(model.rowIndex.end(), cols.begin(), cols.end());
+    model.rowValue.insert(model.rowValue.end(), cols.size(), 1);
+    model.rowStart.push_back(static_cast<int>(model.rowIndex.size()));
+    model.rowLower.push_back(static_cast<double>(games));
+    model.rowUpper.push_back(static_cast<double>(games));
+  }
+  model.start = placed.colValue;
+  for (size_t col = 0; col < model.start.size(); ++col)
+    if (model.integer[col] == 1) model.start[col] = std::round(model.start[col]);
+  SolveResult result = run(solve, fewest, softTimeUntil(clock, session, budgetEnd, causes), clock,
+                           Stage::Cause, session);
+  phases.end("bookedOver");
+  if (result.status != SolveStatus::Optimal || bookedOver(result) >= over) return std::nullopt;
+  return result;
+}
+
+// At the floors, as many games as fit: what the search did when even the
+// floors could not all be reached. `used`: an earlier solve was taken at the
+// time limit, so nothing is solved after this one.
+Settlement mostAtFloors(const RunContext& context, const std::vector<Spec>& specs,
+                        const Solver& solve, double until, const Clock& clock,
+                        const ExactOptions& options, bool used, Phases& phases) {
+  Session* session = options.session;
+  std::vector<Bound> bounds;
+  for (const Spec& spec : specs)
+    bounds.push_back({spec.floor, spec.floor, spec.floor});
+  BuildArgs args;
+  args.bounds = &bounds;
+  args.mode = Mode::MostAtFloor;
+  const Built built = mustBuild(context, specs, args, options.maxColumns);
+  const SolveResult result = run(solve, built, until, clock, Stage::Targets, session);
+  if (result.status != SolveStatus::Optimal) broken(result, "floor");
+  Settlement settlement;
+  for (const Spec& spec : specs) settlement.targets.push_back({spec.floor});
+  std::optional<SolveResult> fewest;
+  if (result.proven && !used)
+    fewest = offSoftTime(context, specs, built, result, solve,
+                         clock.now() + options.causeBudgetMs, 0, clock, session, phases);
+  settlementOf(context, specs, built, fewest ? *fewest : result, settlement);
+  settlement.lowered = true;
+  settlement.provenOptimal = result.proven;
+  return settlement;
+}
 
 PhaseDetail sizeOf(const Built& built) {
   PhaseDetail detail;
@@ -1171,7 +1174,7 @@ Settlement settleRequired(const RunContext& context, const Solver& solve,
   const double budgetEnd = clock.now() + options.causeBudgetMs;
   if (result.proven)
     if (const auto fewest = offSoftTime(context, specs, built, result, solve, budgetEnd,
-                                        shortSpecs.size(), clock, session))
+                                        shortSpecs.size(), clock, session, phases))
       take(*fewest);
   phases.end("placement");
   // The causes: one more placed, with one rule left out at a time; for a
@@ -1442,7 +1445,8 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
   // them in one solve, which ends the step it is reached from: the targets,
   // or the placement when no lowering lets it through.
   auto floors = [&] {
-    Settlement settled = mostAtFloors(context, specs, solve, deadline, clock, options, !proven);
+    Settlement settled =
+        mostAtFloors(context, specs, solve, deadline, clock, options, !proven, phases);
     phases.endRunning();
     return settled;
   };
@@ -1560,7 +1564,7 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
   std::optional<SolveResult> fewest;
   if (proven)
     fewest = offSoftTime(context, specs, *placedModel, placed, solve, budgetEnd,
-                         shortCounts.size(), clock, session);
+                         shortCounts.size(), clock, session, phases);
   settlementOf(context, specs, *placedModel, fewest ? *fewest : placed, settlement);
   phases.end("placement");
 
