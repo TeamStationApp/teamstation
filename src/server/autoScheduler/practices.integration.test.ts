@@ -17,6 +17,7 @@ import { DIVISION_TIMEZONE } from '../../test/autoSchedulerFixture'
 import { type Database, makeDatabase } from '../db/database'
 import { type FixtureManifest, makeNonce } from '../dev/fixtures/accounts'
 import { runAutoSchedulerDivision } from '../dev/fixtures/autoSchedulerDivision'
+import { DIVISIONS, runNpllPractices } from '../dev/fixtures/npllPractices'
 import {
   practiceCalendar,
   practiceStartsOn
@@ -99,11 +100,13 @@ describe('practices shared by the teams of a division', function () {
             until: on('2027-03-21'),
             hours: [{ weekday: 1, start: '16:00', end: '17:30' }],
             weekdayPractices: 1,
-            weekendPractices: 0
+            weekendPractices: 0,
+            practiceMinutes: 90,
+            sameSlot: true,
+            shareTeams: 2
           }
         ]),
-        blackouts: [],
-        share_teams: 2
+        blackouts: []
       })
       .where('division_id', '=', division)
       .execute()
@@ -374,5 +377,27 @@ describe('practices shared by the teams of a division', function () {
         .where('league_id', '=', ids.neighbourLeague)
         .execute()
     }
+  })
+
+  it('places every wanted practice of a league of forty teams on four fields: the count a weekly solver must match', async () => {
+    const npll = await runNpllPractices({
+      db: the(),
+      mailbox: MAILBOX,
+      nonce: makeNonce()
+    })
+    const { input } = await preparePracticePreview(
+      the(),
+      {
+        userId: npll.accounts.admin.userId,
+        isAdmin: false,
+        scopes: []
+      },
+      npll.ids.league,
+      DIVISIONS.map(name => npll.ids[name])
+    )
+    const { practices, shortfalls } = buildPractices(input)
+    // Five divisions of eight teams, two practices a week for twelve weeks.
+    expect(practices).length(960)
+    expect(shortfalls).deep.equals([])
   })
 })

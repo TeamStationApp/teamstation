@@ -103,10 +103,9 @@ function divisionClient(): Partial<TeamStationClient> {
     year: 2027,
     timezone: 'America/New_York',
     participants: 2,
-    exhibitionTeams: 0,
     teams: [
-      { id: 'hawks', name: 'Demo Hawks', exhibition: false },
-      { id: 'owls', name: 'Demo Owls', exhibition: false }
+      { id: 'hawks', name: 'Demo Hawks' },
+      { id: 'owls', name: 'Demo Owls' }
     ],
     saved: true,
     settings
@@ -141,18 +140,19 @@ function divisionClient(): Partial<TeamStationClient> {
 function practicesClient(): Partial<TeamStationClient> {
   const settings: PracticeSettings = {
     fieldIds: [],
-    practiceMinutes: 90,
-    sameSlot: true,
-    shareTeams: 0,
     blocks: WINDOWS.map(({ from, until, hours }) => ({
       from,
       until: until!,
       hours,
       weekdayPractices: 1,
-      weekendPractices: 0
+      weekendPractices: 0,
+      practiceMinutes: 90,
+      sameSlot: true,
+      shareTeams: 0
     })),
     blackouts: BLACKOUTS,
-    timedBlackouts: []
+    timedBlackouts: [],
+    teamPreferences: {}
   }
   return {
     ...divisionClient(),
