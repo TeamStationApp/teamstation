@@ -262,12 +262,15 @@ describe('the app’s ask about notifications', function () {
   it('asks on a person’s Message button, over the conversation it opens', async function () {
     await open(`/teams/group_demo/people/${OTHER}`)
     expect(ask()).equals(null)
-    const message = document.querySelector<HTMLElement>(
-      '[data-testid="person-message"]'
-    )
-    expect(message).not.equals(null)
+    const message = (): HTMLElement | null =>
+      document.querySelector('[data-testid="person-message"]')
+    // Its row comes in once the page has faded for it, which takes longer
+    // than a page's opening is given.
+    for (let waits = 0; message() == null && waits < 100; waits++)
+      await settle(() => undefined)
+    expect(message()).not.equals(null)
     await settle(() => {
-      message!.click()
+      message()!.click()
     })
     await act(async () => {
       await delay()

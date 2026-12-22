@@ -4,6 +4,7 @@ import { Text, View } from 'react-native'
 import type { TeamStationClient } from '../../common/api'
 import { Button, Card, TextField } from '../components'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { CrossFade } from '../components/CrossFade'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -121,6 +122,9 @@ export interface GuardianRequestProps {
   playerName: string
   /** The signed-in viewer, who asks for themselves. */
   viewerId: string
+  /** Why the last request was refused, which the page keeps. */
+  error: string | undefined
+  onError: (error: string | undefined) => void
 }
 
 /**
@@ -137,18 +141,17 @@ export interface GuardianRequestProps {
 export function GuardianRequest(
   props: GuardianRequestProps
 ): React.ReactElement {
-  const { client, playerUserId, playerName, viewerId } = props
+  const { client, playerUserId, playerName, viewerId, error, onError } = props
   const styles = getStyles(useTheme())
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState(false)
-  const [error, setError] = useState<string | undefined>(undefined)
   const attempt = useRef<string | undefined>(undefined)
 
   const send = async (): Promise<void> => {
     if (busy) return
     setBusy(true)
-    setError(undefined)
+    onError(undefined)
     attempt.current ??= retryKey('guardian-request')
     try {
       await client.inviteRelationship({
@@ -160,7 +163,7 @@ export function GuardianRequest(
       attempt.current = undefined
       setSent(true)
     } catch (caught) {
-      setError(
+      onError(
         caught instanceof Error
           ? caught.message
           : lstrings.player_guardian_cannot_request
@@ -188,31 +191,37 @@ export function GuardianRequest(
           }}
         />
       </View>
-      {error != null && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {error}
-        </Text>
-      )}
-      {asking && (
-        <ChoiceSheet
-          title={sprintf(lstrings.player_guardian_request_title, playerName)}
-          choices={[
-            {
-              label: lstrings.player_guardian_request_send,
-              detail: sprintf(
-                lstrings.player_guardian_request_detail,
-                playerName
-              ),
-              onPress: () => {
-                send().catch(() => undefined)
-              }
+      {/* Empty, it gives back the gap before it; its card eases its height. */}
+      <CrossFade
+        id={error ?? 'none'}
+        style={error == null && { marginTop: -styles.request.gap }}
+      >
+        {error != null && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {error}
+          </Text>
+        )}
+      </CrossFade>
+      {/* Kept while hidden, so it leaves along the path it came by. */}
+      <ChoiceSheet
+        visible={asking}
+        title={sprintf(lstrings.player_guardian_request_title, playerName)}
+        choices={[
+          {
+            label: lstrings.player_guardian_request_send,
+            detail: sprintf(
+              lstrings.player_guardian_request_detail,
+              playerName
+            ),
+            onPress: () => {
+              send().catch(() => undefined)
             }
-          ]}
-          onClose={() => {
-            setAsking(false)
-          }}
-        />
-      )}
+          }
+        ]}
+        onClose={() => {
+          setAsking(false)
+        }}
+      />
     </View>
   )
 }

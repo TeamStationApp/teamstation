@@ -7,6 +7,8 @@ import { ReducedCrossFade } from '../app/components/ReducedCrossFade'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
 const listen = AccessibilityInfo.addEventListener
+/** Who is to be told as the setting changes, from `preferMotion` on. */
+const told = new Set<(reduced: boolean) => void>()
 
 /**
  * Answers Reduce Motion as asked, until `restoreMotion`. The last answer is
@@ -15,8 +17,22 @@ const listen = AccessibilityInfo.addEventListener
  */
 export async function preferMotion(reduced: boolean): Promise<void> {
   AccessibilityInfo.isReduceMotionEnabled = async () => reduced
-  AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+  AccessibilityInfo.addEventListener = ((
+    _name: string,
+    listener: (reduced: boolean) => void
+  ) => {
+    told.add(listener)
+    return { remove: () => told.delete(listener) }
+  }) as typeof AccessibilityInfo.addEventListener
   await settle()
+}
+
+/** Changes the setting on a page drawn since `preferMotion`. */
+export async function changeMotion(reduced: boolean): Promise<void> {
+  AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+  await act(async () => {
+    for (const listener of [...told]) listener(reduced)
+  })
 }
 
 /** Puts the page's own answer back, and has it remembered. */
