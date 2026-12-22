@@ -5,7 +5,9 @@ import {
   type FrameRegion,
   frameTimesMs,
   lastBefore,
+  LATE_START,
   meanDifference,
+  provenBefore,
   SETTLED_MS,
   settledIndex,
   STALL_ABSENT_MS,
@@ -39,6 +41,38 @@ describe('timing', function () {
     it('takes the last frame by the settle time as settled, or the last frame', function () {
       expect(settledIndex(times, 10_200, 2500)).equals(4)
       expect(settledIndex(times, 20_000)).equals(6)
+    })
+  })
+
+  describe('provenBefore', function () {
+    // Started answered at 10 s; frames every 500 ms; stop answered at 14.2 s.
+    const pts = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4]
+    const times = frameTimesMs(10_000, pts)
+
+    it('takes the last frame before the tap when the stop proves it', function () {
+      // The last frame (pts 4) is drawn by 14.2 s, so frame 4 (pts 2) by
+      // 12.2 s: the same frame the start puts last before the tap.
+      expect(provenBefore(times, pts, 14_200, 12_300)).equals(4)
+      expect(lastBefore(times, 12_300)).equals(4)
+    })
+
+    it('rejects a frame whose stop-anchored time is after the tap', function () {
+      // From the start, frames 0 to 4 are before 12.3 s; from the stop
+      // (16 s, a recording that began 2 s late) only frame 0 is.
+      expect(provenBefore(times, pts, 16_000, 12_300)).equals(0)
+      expect(provenBefore(times, pts, 16_000, 12_000)).equals(-1)
+    })
+
+    it('needs a frame before the tap by its start time as well', function () {
+      // The stop proves every frame early, but none is before the tap from
+      // the start.
+      expect(provenBefore(times, pts, 4_000, 9_000)).equals(-1)
+    })
+
+    it('needs one presentation time per frame time', function () {
+      expect(() => provenBefore(times, pts.slice(1), 14_000, 12_000)).to.throw(
+        '9 frame times for 8 presentation times'
+      )
     })
   })
 
@@ -98,6 +132,35 @@ describe('timing', function () {
       ])
       expect(none.ms).equals(undefined)
       expect(none.detail).includes('0 crops for 30 frames')
+    })
+
+    it('compares with the proven frame, and times the frames after the tap from the start', function () {
+      // Frame 0 is proven; frames 1 and 2 are before the tap only by the
+      // start and are already half drawn.
+      const values = times.map((_, i) => (i === 0 ? 0 : i < 8 ? 50 : 100))
+      const found = swapFrame(times, 250, [region(values)], SETTLED_MS, 0)
+      expect(found.index).equals(8)
+      expect(found.ms).equals(550)
+      expect(found.detail).includes('frame 0 was the last proven before it')
+      // Against frame 2, the half-drawn frame, the same frames settle at 8
+      // too, but the detail names the last frame before the tap.
+      expect(swapFrame(times, 250, [region(values)]).detail).includes(
+        'frame 2 was the last before it'
+      )
+    })
+
+    it('answers the late-start reason when no frame is proven before the tap', function () {
+      const late = swapFrame(
+        times,
+        250,
+        [region(swappedFrom(8))],
+        SETTLED_MS,
+        -1
+      )
+      expect(late).deep.equals({ lateStart: true, detail: LATE_START })
+      expect(LATE_START).equals(
+        'the recording started late: no frame is proven before the tap'
+      )
     })
 
     it('needs frames before the tap and after it', function () {

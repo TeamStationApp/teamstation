@@ -3,9 +3,13 @@
  * the instant a tap was sent, the stalled link's offline-line windows, and
  * the swap's budget. Every time is ms since 1970 on the runner's clock.
  *
- * A frame is timed no earlier than it was drawn (the recording started
- * before its start was noted) and the tap no later than it was sent, so a
- * time from the tap to a frame is never short.
+ * A frame has two times. From the recording's start (`frameTimesMs`): a
+ * device can begin drawing its recording after its start is answered, so
+ * this time can read early, and a frame read as before the tap may have
+ * been drawn after it. From the recording's stop (`provenBefore`): the last
+ * frame is drawn before the stop is answered, so this time is the latest
+ * the frame can have been drawn, and a frame it puts before the tap was.
+ * The tap is timed before it is sent.
  */
 
 /** When after the tap the scorer is taken as settled, to compare frames with. */
@@ -47,6 +51,34 @@ export function frameTimesMs(
   return ptsSeconds.map(pts => startedAtMs + Math.round(pts * 1000))
 }
 
+/**
+ * The last frame proven drawn before the tap, or -1 when none is: the last
+ * frame before the tap by `times` (from the recording's start) whose latest
+ * time, placed back from the stop by its presentation time
+ * (`stoppedAtMs - (lastPts - pts)`), is also before the tap.
+ */
+export function provenBefore(
+  times: number[],
+  ptsSeconds: number[],
+  stoppedAtMs: number,
+  tapAt: number
+): number {
+  if (ptsSeconds.length !== times.length)
+    throw new Error(
+      `${times.length} frame times for ${ptsSeconds.length} presentation times`
+    )
+  const lastPts = Math.max(...ptsSeconds)
+  for (let i = lastBefore(times, tapAt); i >= 0; i--) {
+    if (stoppedAtMs - Math.round((lastPts - ptsSeconds[i]) * 1000) < tapAt)
+      return i
+  }
+  return -1
+}
+
+/** Why a swap is not timed when no frame is proven before the tap. */
+export const LATE_START =
+  'the recording started late: no frame is proven before the tap'
+
 /** The last frame before the tap, or -1 when the recording begins after it. */
 export function lastBefore(times: number[], tapAt: number): number {
   return times.filter(time => time < tapAt).length - 1
@@ -86,21 +118,27 @@ export interface SwapFrame {
   ms?: number
   /** That frame's index. */
   index?: number
+  /** No frame is proven before the tap: the harness's fault, not the app's. */
+  lateStart?: true
   detail: string
 }
 
 /**
  * The first frame after the tap in which every region matches the settled
  * frame, within 8% of how far it was from it before the tap (and at least
- * a mean of 2); at worst the settled frame itself. Answers no `ms` when the
- * recording cannot show it: no frame before the tap, too few after, or a
- * region that should change and did not.
+ * a mean of 2); at worst the settled frame itself. The frame before the tap
+ * compared with is `proven` (from `provenBefore`) when given, else the last
+ * before it by `times`; frames after the tap are timed by `times`. Answers
+ * no `ms` when the recording cannot show it: no frame before the tap (with
+ * `proven` -1, `lateStart` and `LATE_START`), too few after, or a region
+ * that should change and did not.
  */
 export function swapFrame(
   times: number[],
   tapAt: number,
   regions: FrameRegion[],
-  settledMs = SETTLED_MS
+  settledMs = SETTLED_MS,
+  proven?: number
 ): SwapFrame {
   const n = times.length
   for (const region of regions) {
@@ -109,15 +147,18 @@ export function swapFrame(
         detail: `${region.what} has ${region.crops.length} crops for ${n} frames`
       }
   }
+  if (proven != null && proven < 0)
+    return { lateStart: true, detail: LATE_START }
   const before = lastBefore(times, tapAt)
   if (before < 0 || n - before < 3)
     return {
       detail: `the recording has ${before + 1} frames before the tap and ${n - before - 1} after`
     }
+  const reference = proven ?? before
   const last = Math.max(before + 2, settledIndex(times, tapAt, settledMs))
   const spans = regions.map(region => ({
     ...region,
-    span: meanDifference(region.crops[before], region.crops[last])
+    span: meanDifference(region.crops[reference], region.crops[last])
   }))
   const still = spans.filter(region => region.mustChange && region.span < 3)
   if (still.length > 0)
@@ -137,7 +178,7 @@ export function swapFrame(
   return {
     ms,
     index: i,
-    detail: `the swap is drawn at frame ${i} of ${n}, ${ms} ms after the tap was sent (frame ${before} was the last before it)`
+    detail: `the swap is drawn at frame ${i} of ${n}, ${ms} ms after the tap was sent (frame ${reference} was ${proven == null ? 'the last' : 'the last proven'} before it)`
   }
 }
 
