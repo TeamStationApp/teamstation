@@ -4,6 +4,11 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { couldBeAged } from '../../common/age'
+import { propsAbove, propsOf } from '../../test/fiberProps'
+import { layOutAll, preferMotion } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
+import { InPlaceFade } from '../components/InPlaceFade'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { AgeEntry, birthYears, startingBirth } from './AgeEntry.native'
@@ -104,6 +109,49 @@ describe('the native age entry', function () {
     await tap('chat-age-month-4')
     expect(saveOn()).equals(true)
   })
+
+  it(
+    'eases its line in and out, and fades the month and year it changes',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      try {
+        await draw('none')
+        await layOutAll()
+        const line = (): RevealProps | undefined => {
+          const node = [...document.querySelectorAll('*')].find(
+            at => at.textContent === lstrings.chat_age_invalid
+          )
+          return node == null
+            ? undefined
+            : propsAbove<RevealProps>(node, Reveal)[0]
+        }
+        const words = (): Array<{ id: string; hold?: boolean }> =>
+          propsOf<{ id: string; hold?: boolean }>(InPlaceFade).map(
+            ({ id, hold }) => ({ id, hold })
+          )
+        const settled = async (): Promise<void> => {
+          for (let step = 0; step < 12; step++)
+            await act(async () => {
+              await delay(40)
+            })
+        }
+        expect(line()).equals(undefined)
+        await tap('chat-age-year-2027')
+        expect(words()).deep.equals([{ id: 'April 2027', hold: true }])
+        expect(chosen()).equals('April 2027')
+        await tap('chat-age-month-5')
+        expect(line()?.shown).equals(true)
+        await layOutAll()
+        await settled()
+        await tap('chat-age-month-4')
+        expect(line()?.shown).equals(false)
+        await settled()
+        expect(line()).equals(undefined)
+      } finally {
+        putBack()
+      }
+    })
+  )
 
   it('offers only the years Apple’s range allows, and starts inside it', async function () {
     for (const apple of [TEEN, OLDER_TEEN] as const) {
