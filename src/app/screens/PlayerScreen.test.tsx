@@ -270,6 +270,8 @@ function playerClient(
 const reduceMotionQuery = AccessibilityInfo.isReduceMotionEnabled
 const reduceMotionListener = AccessibilityInfo.addEventListener
 /* eslint-enable @typescript-eslint/unbound-method */
+/** Whether a test answered Reduce Motion itself (`prefer`). */
+let preferred = false
 
 /**
  * Answers Reduce Motion as asked. The last answer is remembered, so a view
@@ -278,6 +280,12 @@ const reduceMotionListener = AccessibilityInfo.addEventListener
 async function prefer(reduced: boolean): Promise<void> {
   AccessibilityInfo.isReduceMotionEnabled = async () => reduced
   AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+  preferred = true
+  await settleMotionPreference()
+}
+
+/** Has a view ask the setting, which every view drawn after it remembers. */
+async function settleMotionPreference(): Promise<void> {
   const settling = createRoot(document.createElement('div'))
   await act(async () => {
     settling.render(<ReducedCrossFade shows="">{null}</ReducedCrossFade>)
@@ -297,6 +305,12 @@ function fadesIn(node: Element): boolean {
   return style.visibility === 'hidden' || style.animationName !== ''
 }
 
+/** A view's own opacity, as Reanimated last drew it. */
+function opacityOf(node: Element): number {
+  const value = (node as HTMLElement).style.opacity
+  return value === '' ? 1 : Number(value)
+}
+
 afterEach(async function () {
   await act(async () => {
     root?.unmount()
@@ -305,6 +319,9 @@ afterEach(async function () {
   globalThis.fetch = originalFetch
   AccessibilityInfo.isReduceMotionEnabled = reduceMotionQuery
   AccessibilityInfo.addEventListener = reduceMotionListener
+  // The next test's views start from the platform's own answer again.
+  if (preferred) await settleMotionPreference()
+  preferred = false
 })
 
 describe('a player’s tabs', function () {
@@ -3229,29 +3246,48 @@ describe('a player’s stats tables', function () {
       // With motion on the tables ease their own heights (`Reveal`), moving
       // what is below them; nothing else is drawn anew.
       expect(cards()).equals(standing)
-      expect(fadesIn(cards())).equals(false)
+      expect(opacityOf(cards())).equals(1)
       expect(key()).equals(keyed)
     })
 
-    it('with Reduce Motion on, fades the cards out as the new ones fade in, so nothing below a table moves at full opacity', async function () {
+    it('with Reduce Motion on, fades the cards out where they stood as the new ones fade in, so nothing below a table moves at full opacity', async function () {
       await prefer(true)
       await showCareer()
       const [standing, keyed] = [cards(), key()]
       // First drawn, they stand there at once.
-      expect(fadesIn(standing)).equals(false)
+      expect(opacityOf(standing)).equals(1)
 
       await chooseSpring()
-      expect(table(0).names[0]).equals('Game')
-      expect(standing.isConnected).equals(false)
-      expect(fadesIn(cards())).equals(true)
-      // The key and the pitching card below come with the new cards.
-      expect(keyed.isConnected).equals(false)
-      expect(cards().contains(key())).equals(true)
+      // The new cards, with the key and the pitching card below them, fade
+      // in where they stand.
+      const coming = cards()
+      expect(coming).not.equals(standing)
+      expect(coming.textContent).includes('Game')
+      const comingKey = coming.querySelector(
+        '[data-testid="batting-stats-key-reveal"]'
+      )
+      expect(comingKey).not.equals(null)
+      expect(comingKey).not.equals(keyed)
       expect(
-        cards().contains(
-          document.querySelector('[data-testid="pitching-stats-table"]')
-        )
-      ).equals(true)
+        coming.querySelector('[data-testid="pitching-stats-table"]')
+      ).not.equals(null)
+      // The old ones fade out where they stood, over the page, hidden from a
+      // screen reader, their key with them.
+      if (standing.isConnected) {
+        expect(standing.getAttribute('aria-hidden')).equals('true')
+        expect(getComputedStyle(standing).position).equals('absolute')
+        expect(standing.contains(keyed)).equals(true)
+        // Until the old ones have faded, the new ones have not come in full:
+        // they fade in over a little longer than the old fade out.
+        if (opacityOf(standing) > 0) expect(opacityOf(coming)).lessThan(1)
+      }
+      await act(async () => {
+        await delay(400)
+      })
+      expect(standing.isConnected).equals(false)
+      expect(cards()).equals(coming)
+      expect(opacityOf(coming)).equals(1)
+      expect(table(0).names[0]).equals('Game')
     })
   })
 })

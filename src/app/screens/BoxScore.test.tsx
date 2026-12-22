@@ -31,6 +31,8 @@ let host: HTMLElement | undefined
 const reduceMotionQuery = AccessibilityInfo.isReduceMotionEnabled
 const reduceMotionListener = AccessibilityInfo.addEventListener
 /* eslint-enable @typescript-eslint/unbound-method */
+/** Whether a test answered Reduce Motion itself (`prefer`). */
+let preferred = false
 
 afterEach(async function () {
   await act(async () => {
@@ -41,6 +43,9 @@ afterEach(async function () {
   host = undefined
   AccessibilityInfo.isReduceMotionEnabled = reduceMotionQuery
   AccessibilityInfo.addEventListener = reduceMotionListener
+  // The next test's views start from the platform's own answer again.
+  if (preferred) await settleMotionPreference()
+  preferred = false
 })
 
 /**
@@ -50,6 +55,12 @@ afterEach(async function () {
 async function prefer(reduced: boolean): Promise<void> {
   AccessibilityInfo.isReduceMotionEnabled = async () => reduced
   AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+  preferred = true
+  await settleMotionPreference()
+}
+
+/** Has a view ask the setting, which every view drawn after it remembers. */
+async function settleMotionPreference(): Promise<void> {
   const settling = createRoot(document.createElement('div'))
   await act(async () => {
     settling.render(<ReducedCrossFade shows="">{null}</ReducedCrossFade>)
@@ -60,13 +71,10 @@ async function prefer(reduced: boolean): Promise<void> {
   })
 }
 
-/**
- * Whether a view fades in: Reanimated on the web draws one with `entering`
- * hidden, then names its animation; jsdom never starts it, so it stays so.
- */
-function fadesIn(node: Element): boolean {
-  const { style } = node as HTMLElement
-  return style.visibility === 'hidden' || style.animationName !== ''
+/** A view's own opacity, as Reanimated last drew it. */
+function opacityOf(node: Element): number {
+  const value = (node as HTMLElement).style.opacity
+  return value === '' ? 1 : Number(value)
 }
 
 /** `#F5F7F1` → `rgb(245, 247, 241)`, as the computed style reports it. */
@@ -1351,14 +1359,14 @@ describe('the box score by the game’s rules', function () {
     expect(side('home')).equals(home)
     expect(side('away')).equals(away)
     expect(host!.querySelector('[data-testid="box-tables"]')).equals(tables)
-    expect(fadesIn(tables)).equals(false)
+    expect(opacityOf(tables)).equals(1)
     const [team] = frozen(host!, 'Team')
     expect(team, 'the Team row').not.equals(undefined)
     expect(home.contains(team)).equals(true)
     // The side without a Team line draws as before.
     expect(side('away').textContent).equals(awayBefore)
   })
-  it('with Reduce Motion on, fades the box out as the box with a joining Team line fades in, so nothing below a side moves at full opacity', async function () {
+  it('with Reduce Motion on, fades the box out where it stood as the box with a joining Team line fades in, so nothing below a side moves at full opacity', async function () {
     await prefer(true)
     const game = {
       ...gameFixture,
@@ -1398,22 +1406,30 @@ describe('the box score by the game’s rules', function () {
       host!.querySelector('[data-testid="box-tables"]')!
     await draw([])
     const before = tables()
-    const key = host!.querySelector('[data-testid="box-stats-key"]')
+    const key = before.querySelector('[data-testid="box-stats-key"]')
     expect(key, 'the box key').not.equals(null)
-    expect(before.contains(key)).equals(true)
-    expect(fadesIn(before)).equals(false)
+    expect(opacityOf(before)).equals(1)
     // A play that changes no row draws the box where it stands.
     await draw([])
     expect(tables()).equals(before)
     // Coach Game reads the box again as a play charges a run to the team.
     await draw([{ teamId: 'home', r: 1, er: 1, autoOuts: 0 }])
-    expect(before.isConnected).equals(false)
-    expect(fadesIn(tables())).equals(true)
-    expect(frozen(host!, 'Team')).has.length(1)
+    const coming = tables()
+    expect(coming).not.equals(before)
+    expect(opacityOf(coming)).lessThan(1)
     // The key below comes with the new box, rather than moving.
-    expect(key!.isConnected).equals(false)
-    expect(tables().querySelector('[data-testid="box-stats-key"]')).not.equals(
-      null
-    )
+    const comingKey = coming.querySelector('[data-testid="box-stats-key"]')
+    expect(comingKey).not.equals(null)
+    expect(comingKey).not.equals(key)
+    // The old box fades out where it stood, over the page.
+    expect(before.getAttribute('aria-hidden')).equals('true')
+    expect(getComputedStyle(before).position).equals('absolute')
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 400))
+    })
+    expect(before.isConnected).equals(false)
+    expect(opacityOf(tables())).equals(1)
+    expect(frozen(host!, 'Team')).has.length(1)
+    expect(tables().contains(frozen(host!, 'Team')[0])).equals(true)
   })
 })
