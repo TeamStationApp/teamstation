@@ -1,3 +1,11 @@
+import {
+  addAdvanced,
+  type AdvancedBattingLine,
+  advancedBattingLine,
+  type AdvancedPitchingLine,
+  advancedPitchingLine,
+  type AdvancedStats
+} from '../common/advancedStats'
 import { addStatCount, type StatExtras } from '../common/statExtras'
 import { BASEBALL_STAT_FLAGS, type StatFlags } from '../common/statFlags'
 
@@ -257,6 +265,10 @@ export function battingLines(rows: StatRow[]): BattingLine[] {
     })
 }
 
+/** Whether a row is a pitcher's: one with no batter faced may still have come in. */
+const isPitching = (row: StatRow): boolean =>
+  row.pitchBf !== 0 || row.pitchOuts !== 0 || row.extra?.appeared === true
+
 /** One per pitcher, most outs first; the starter is recorded separately. */
 export function pitchingLines(rows: StatRow[]): PitchingLine[] {
   const byPlayer = new Map<string, PitchingLine>()
@@ -265,12 +277,7 @@ export function pitchingLines(rows: StatRow[]): PitchingLine[] {
   // rather than on whichever division came last.
   const weighted = new Map<string, { outs: number; product: number }>()
   for (const row of rows) {
-    if (
-      row.pitchBf === 0 &&
-      row.pitchOuts === 0 &&
-      row.extra?.appeared !== true
-    )
-      continue
+    if (!isPitching(row)) continue
     const held =
       byPlayer.get(row.userId) ?? emptyPitching(row.userId, row.teamId)
     if (held.teamId !== row.teamId) held.teamId = null
@@ -319,6 +326,80 @@ export function pitchingLines(rows: StatRow[]): PitchingLine[] {
     if (byOuts !== 0) return byOuts
     return a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0
   })
+}
+
+/**
+ * Each pitcher's LBFP in one game, from that game's rows: null where it has
+ * none, or where his line is two rows' (merged from two ids that both
+ * pitched, or a pool player who pitched for both sides), whose pitch count
+ * is their sum and neither row's.
+ */
+export function lastBatterPitches(
+  rows: readonly StatRow[]
+): Map<string, number | null> {
+  const byPlayer = new Map<string, number | null>()
+  for (const row of rows)
+    if (isPitching(row))
+      byPlayer.set(
+        row.userId,
+        byPlayer.has(row.userId) ? null : (row.extra?.lbfp ?? null)
+      )
+  return byPlayer
+}
+
+/** Rows' advanced counts summed, and the simple counts no line carries. */
+interface AdvancedTotal {
+  counts: AdvancedStats | null
+  ci: number
+}
+export type AdvancedTotals = ReadonlyMap<string, AdvancedTotal>
+
+/**
+ * Each player's advanced counts, over rows read with them (`statRows`'
+ * `advanced`): the sum over the rows that have them, null when none has. Kept
+ * off the lines, as MBA's are: only an answer asked for them carries them.
+ */
+export function advancedTotals(rows: Iterable<StatRow>): AdvancedTotals {
+  const totals = new Map<string, AdvancedTotal>()
+  for (const row of rows) {
+    const held = totals.get(row.userId)
+    totals.set(row.userId, {
+      counts: addAdvanced(held?.counts ?? null, row.extra?.advanced ?? null),
+      ci: (held?.ci ?? 0) + row.ci
+    })
+  }
+  return totals
+}
+
+/**
+ * What a batting line carries under `advanced` when it was asked for; nothing
+ * when it was not.
+ */
+export function withAdvancedBatting(
+  line: BattingLine,
+  totals: AdvancedTotals | undefined
+): { advanced?: AdvancedBattingLine | null } {
+  if (totals == null) return {}
+  const total = totals.get(line.userId)
+  return {
+    advanced:
+      total?.counts == null
+        ? null
+        : advancedBattingLine({ ...line, ci: total.ci }, total.counts.batting)
+  }
+}
+
+/** What a pitching line carries under `advanced`, as a batting line does. */
+export function withAdvancedPitching(
+  line: PitchingLine,
+  totals: AdvancedTotals | undefined
+): { advanced?: AdvancedPitchingLine | null } {
+  if (totals == null) return {}
+  const counts = totals.get(line.userId)?.counts
+  return {
+    advanced:
+      counts == null ? null : advancedPitchingLine(line, counts.pitching)
+  }
 }
 
 export interface BattingRates {

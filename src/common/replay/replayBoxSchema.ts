@@ -39,6 +39,7 @@ const asPitching = asObject({
   hbp: asOptional(asNullable(asNumber), null),
   strikes: asOptional(asNullable(asNumber), null),
   pc: asNullable(asNumber),
+  lbfp: asOptional(asNullable(asNumber), null),
   current: asBoolean
 })
 const asSide = asObject({

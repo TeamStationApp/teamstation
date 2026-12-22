@@ -60,6 +60,26 @@ describe('unified historical game statistics', function () {
       statisticsWindow(all.boxes, { at: all.boxes[0].at })[0].box?.home.runs
     ).equals(0)
   })
+  it('gives an imported game’s pitchers their LBFP part way and at the end, and none without its pitches', () => {
+    // The visitors' first four batters, then after the hosts' half two more.
+    const pitches = [3, 3, 1, 2, 1, 1, 1, 1, 0, 3, 4]
+    const plays = pitches.map((length, index) => ({
+      ...imported.plays[index],
+      playEvents: Array.from({ length }, (_, pitch) => ({
+        index: pitch,
+        isPitch: true,
+        details: { call: { code: 'B' } }
+      }))
+    }))
+    const thrown = (list: GumboPlay[]): unknown[] =>
+      importedStatistics(game, list).box!.home.pitching.map(line => [
+        line.pc,
+        line.lbfp
+      ])
+    expect(thrown(plays.slice(0, 4))).deep.equals([[9, 8]])
+    expect(thrown(plays)).deep.equals([[16, 13]])
+    expect(thrown(imported.plays.slice(0, 4))).deep.equals([[null, null]])
+  })
   it('orders imported pitchers by mound appearance even when they batted earlier', () => {
     const plays = [
       [100, 200, 'top'],
