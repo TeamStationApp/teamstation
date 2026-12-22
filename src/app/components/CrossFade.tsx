@@ -17,9 +17,10 @@ interface Copy {
 interface LeavingCopy extends Copy {
   /**
    * Drawn where the fade out is to start. On the web, Reanimated reads where a
-   * view is only as it is drawn, and the swap's own commit is read before what
-   * comes later on the page (a `Reveal` that grows with the same change) is
-   * laid out at the size it starts from: the copy is drawn once more after.
+   * view is on screen only as it is drawn, and the swap's own commit is read
+   * before what comes later on the page (a `Reveal` that grows with the same
+   * change) is laid out at the size it starts from: the copy is drawn once
+   * more after.
    */
   placed: boolean
 }
@@ -113,13 +114,16 @@ export function CrossFade({
   useLayoutEffect(() => {
     last.current = { id, node: children, source: drawn.current?.source }
   })
-  useLayoutEffect(() => {
-    if (leaving?.placed === false) setLeaving({ ...leaving, placed: true })
-  }, [leaving])
   // Out of the flow and in its place, the old copy is then taken away, so its
-  // fade out plays from where it stands over the new one.
+  // fade out plays from where it stands over the new one. On the web that is
+  // before the next frame, which may move the box: Reanimated would draw the
+  // copy where it last read it on screen, off the box by as much as that moved.
+  useLayoutEffect(() => {
+    if (leaving == null || Platform.OS !== 'web') return
+    setLeaving(leaving.placed ? null : { ...leaving, placed: true })
+  }, [leaving])
   useEffect(() => {
-    if (leaving?.placed === true) setLeaving(null)
+    if (leaving != null && Platform.OS !== 'web') setLeaving(null)
   }, [leaving])
   // The copy's own view is drawn once per `id`, whatever the host draws
   // again meanwhile: Reanimated on the web hides an entering view only in its

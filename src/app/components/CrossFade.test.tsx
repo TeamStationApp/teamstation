@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { type StyleProp, StyleSheet, Text, type ViewStyle } from 'react-native'
 
@@ -109,6 +110,60 @@ describe('a cross-fade', function () {
     await render('b', 'Beta', <Below />)
     // Its place is read again after, and that one is where it fades from.
     expect(read.at(-1)).equals(true)
+  })
+
+  it('fades the old copy out in its box, though a frame moves the box right after the swap', async function () {
+    // Where the box stands on screen: a card above it that grows moves it.
+    let top = 100
+    const proto = window.HTMLElement.prototype
+    const bounds = Object.getOwnPropertyDescriptor(
+      window.Element.prototype,
+      'getBoundingClientRect'
+    )!
+    const offsetParent = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
+    const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    const acting = environment.IS_REACT_ACT_ENVIRONMENT
+    await render('a', 'Alpha')
+    try {
+      Object.defineProperty(window.Element.prototype, 'getBoundingClientRect', {
+        ...bounds,
+        value(this: HTMLElement) {
+          const own = parseFloat(this.style.top)
+          const at = Number.isNaN(own) ? top : top + own
+          return { top: at, left: 0, width: 80, height: 20 }
+        }
+      })
+      Object.defineProperty(proto, 'offsetParent', {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.parentElement
+        }
+      })
+      environment.IS_REACT_ACT_ENVIRONMENT = false
+      // The swap as a press draws it; the box then moves before anything the
+      // swap put off runs.
+      flushSync(() => {
+        root!.render(
+          <CrossFade id="b">
+            <Text>Beta</Text>
+          </CrossFade>
+        )
+      })
+      top = 154
+      await new Promise(resolve => setTimeout(resolve, 20))
+      const fading = node('Alpha')!.parentElement!
+      expect(fading.style.position).equals('absolute')
+      // Placed from its box's top: where it stood, not 54 px above.
+      expect(fading.style.top).equals('0px')
+    } finally {
+      environment.IS_REACT_ACT_ENVIRONMENT = acting
+      Object.defineProperty(
+        window.Element.prototype,
+        'getBoundingClientRect',
+        bounds
+      )
+      Object.defineProperty(proto, 'offsetParent', offsetParent)
+    }
   })
 
   it('fades the first copy in too when it comes back after another', async function () {
