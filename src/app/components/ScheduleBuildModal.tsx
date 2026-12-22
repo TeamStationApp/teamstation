@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -13,14 +20,14 @@ import { HttpError } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
 import type { PracticePreview } from '../../common/practicePreviews'
 import type {
+  BuildLimit,
   BuildSession,
   PreviewRequest,
   SchedulePreview
 } from '../../common/schedulePreviews'
 import {
   type EngineDecision,
-  EngineFailureError,
-  type EngineLimit
+  EngineFailureError
 } from '../../common/scheduler/wire'
 import { developBuild } from '../platform/developBuild'
 import {
@@ -28,16 +35,22 @@ import {
   type BuildLogAction,
   FULL_LOG,
   FULL_LOG_BREAK,
+  type GamesReached,
+  leaguesText,
   limitText,
   lineText,
   logClock,
   logReducer,
+  type PracticeReached,
+  reachedAt,
   startLog,
   ticking
 } from '../scheduling/buildLog'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
+import { CrossFade } from './CrossFade'
 import { Modal } from './Modal'
+import { Reveal } from './Reveal'
 
 /** Where a build stands, as the modal shows it. */
 export type ScheduleBuildState =
@@ -50,15 +63,11 @@ export type ScheduleBuildState =
        */
       awaitingFirst?: boolean
     }
-  | {
-      /** The solver's time limit passed before it proved its best. */
-      kind: 'limit'
-      /** The solve time so far, not counting time spent waiting here. */
-      solvedMs: number
-      /** The best schedule's games, or null while none has been found. */
-      bestGames: number | null
-      boundGames: number
-    }
+  /**
+   * The build's time limit passed: before the solver proved its best
+   * schedule, or before every week's practices were placed.
+   */
+  | ({ kind: 'limit' } & (GamesReached | PracticeReached))
   | { kind: 'noSolver'; reason: string }
   | { kind: 'failed'; message: string }
 
@@ -77,7 +86,10 @@ export const LOG_ROWS = 4
  * its log in a box four lines high, as a terminal shows it (the first line
  * on the bottom row, each new one pushing the others up, scrolled smoothly),
  * with each running step's time ticking each second; Cancel while it runs;
- * and, at the time limit, whether to go on. A new line, or a line that grows
+ * and, at the time limit, whether to go on. What the card says under its
+ * title and the question's buttons grow into it and shrink out of it, and a
+ * title, a step's line or a button that takes another's place fades into it.
+ * A new line, or a line that grows
  * while the box is at its foot, scrolls back to the foot; scrolled up, the
  * admin can read earlier lines until the next one comes. The whole log, every
  * step's start and end, is also in the modal for tests and timing logs to
@@ -156,6 +168,17 @@ export function ScheduleBuildModal({
           ? 'This device can’t run the scheduler'
           : 'The schedule couldn’t be built'
   const ended = state.kind === 'noSolver' || state.kind === 'failed'
+  const message =
+    state.kind === 'limit'
+      ? limitText(state)
+      : state.kind === 'noSolver'
+        ? state.reason
+        : state.kind === 'failed'
+          ? state.message
+          : state.awaitingFirst === true
+            ? AWAITING_FIRST
+            : undefined
+  const gap = theme.rem(CARD_GAP_REM)
   return (
     <Modal
       transparent
@@ -169,21 +192,20 @@ export function ScheduleBuildModal({
           accessibilityViewIsModal
           testID="schedule-build-modal"
         >
-          <Text accessibilityRole="header" style={styles.heading}>
-            {title}
-          </Text>
-          {state.kind === 'building' && state.awaitingFirst === true && (
-            <Text style={styles.text}>{AWAITING_FIRST}</Text>
-          )}
-          {state.kind === 'limit' && (
-            <Text style={styles.text}>{limitText(state)}</Text>
-          )}
-          {state.kind === 'noSolver' && (
-            <Text style={styles.text}>{state.reason}</Text>
-          )}
-          {state.kind === 'failed' && (
-            <Text style={styles.text}>{state.message}</Text>
-          )}
+          <Reveal resizes>
+            <CrossFade id={title} hold>
+              <Text accessibilityRole="header" style={styles.heading}>
+                {title}
+              </Text>
+            </CrossFade>
+          </Reveal>
+          <Reveal shown={message != null} resizes gapBefore={gap}>
+            {message != null && (
+              <CrossFade id={message} hold>
+                <Text style={styles.text}>{message}</Text>
+              </CrossFade>
+            )}
+          </Reveal>
           <ScrollView
             ref={box}
             style={styles.log}
@@ -220,21 +242,25 @@ export function ScheduleBuildModal({
               <View testID={full} collapsable={false} style={styles.fullLog} />
             )
           )}
-          {state.kind === 'limit' && (
-            <>
-              <Button label="Continue processing" onPress={onContinue} />
-              <Button
-                label="Use this schedule"
-                kind="secondary"
-                onPress={onUse}
-              />
-            </>
-          )}
-          {ended ? (
-            <Button label="Close" kind="secondary" onPress={onClose} />
-          ) : (
-            <Button label="Cancel" kind="secondary" onPress={onCancel} />
-          )}
+          <Reveal
+            shown={state.kind === 'limit'}
+            gapBefore={gap}
+            style={styles.answers}
+          >
+            <Button label="Continue processing" onPress={onContinue} />
+            <Button
+              label="Use this schedule"
+              kind="secondary"
+              onPress={onUse}
+            />
+          </Reveal>
+          <CrossFade id={ended ? 'close' : 'cancel'}>
+            <Button
+              label={ended ? 'Close' : 'Cancel'}
+              kind="secondary"
+              onPress={ended ? onClose : onCancel}
+            />
+          </CrossFade>
         </View>
       </View>
     </Modal>
@@ -270,13 +296,39 @@ function LogLines({
   return (
     <>
       {lines.map((line, i) => (
-        <Text key={i} selectable style={style}>
-          {lineText(line)}
-        </Text>
+        <LogLineText
+          key={i}
+          words={line.text}
+          text={lineText(line)}
+          style={style}
+        />
       ))}
     </>
   )
 }
+
+/**
+ * One line of the box. Its new words (a step's end, a practice build's next
+ * week) fade in where its old ones stood; its clock ticks in place.
+ */
+const LogLineText = memo(function LogLineText({
+  words,
+  text,
+  style
+}: {
+  /** What the line says without its time. */
+  words: string
+  text: string
+  style: ReturnType<typeof getStyles>['line']
+}): React.ReactElement {
+  return (
+    <CrossFade id={words}>
+      <Text selectable style={style}>
+        {text}
+      </Text>
+    </CrossFade>
+  )
+})
 
 /**
  * Runs a league's schedule builds in the modal: `run` builds a preview on
@@ -291,7 +343,11 @@ export function useScheduleBuild(
   client: TeamStationClient,
   leagueId: string
 ): {
-  run: (request: PreviewRequest) => Promise<SchedulePreview | undefined>
+  /** With `over`, a run of several leagues, whose log says so first. */
+  run: (
+    request: PreviewRequest,
+    over?: { leagues: number; groups: number }
+  ) => Promise<SchedulePreview | undefined>
   runPractices: (divisionIds: string[]) => Promise<PracticePreview | undefined>
   running: boolean
   modal: React.ReactElement | null
@@ -349,13 +405,21 @@ export function useScheduleBuild(
   }, [])
   const runBuild = useCallback(
     async <T,>(
-      invoke: (session: BuildSession) => Promise<T>
+      invoke: (session: BuildSession) => Promise<T>,
+      /** The log's first line, before any step's. */
+      note?: string
     ): Promise<T | undefined> => {
       if (controller.current != null) return undefined
       const abort = new AbortController()
       controller.current = abort
       setRunning(true)
-      setShown({ state: { kind: 'building' }, log: startLog(Date.now()) })
+      const at = Date.now()
+      const log = startLog(at)
+      setShown({
+        state: { kind: 'building' },
+        log:
+          note == null ? log : logReducer(log, { type: 'note', text: note, at })
+      })
       const show = (state: ScheduleBuildState): void => {
         if (!abort.signal.aborted && mounted.current)
           logged({ type: 'stop', at: Date.now() }, () => state)
@@ -375,15 +439,13 @@ export function useScheduleBuild(
                 : state
             )
           },
-          onLimit: async (limit: EngineLimit) =>
+          onLimit: async (limit: BuildLimit) =>
             await new Promise<EngineDecision>(resolve => {
               decide.current = resolve
               if (abort.signal.aborted || !mounted.current) return
               logged({ type: 'pause', at: Date.now() }, () => ({
                 kind: 'limit',
-                solvedMs: limit.solvedMs,
-                bestGames: limit.bestGames,
-                boundGames: limit.boundGames
+                ...reachedAt(limit)
               }))
             })
         })
@@ -440,10 +502,16 @@ export function useScheduleBuild(
     []
   )
   const run = useCallback(
-    async (request: PreviewRequest) =>
+    async (
+      request: PreviewRequest,
+      over?: { leagues: number; groups: number }
+    ) =>
       await runBuild(
         async session =>
-          await client.buildSchedulePreview(leagueId, request, session)
+          await client.buildSchedulePreview(leagueId, request, session),
+        over != null && over.leagues > 1
+          ? leaguesText(over.leagues, over.groups)
+          : undefined
       ),
     [client, leagueId, runBuild]
   )
@@ -480,6 +548,7 @@ export function useScheduleBuild(
             // With no schedule found yet, the engine waits for its first.
             if (
               current.state.kind === 'limit' &&
+              'bestGames' in current.state &&
               current.state.bestGames == null
             )
               return {
@@ -497,6 +566,9 @@ export function useScheduleBuild(
   return { run, runPractices, running, modal }
 }
 
+/** The space between the card's parts, in rem. */
+const CARD_GAP_REM = 0.75
+
 /** A log line's height, in rem: each row of the box. */
 const LINE_REM = 1.25
 
@@ -513,7 +585,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     maxWidth: theme.rem(32),
     maxHeight: '80%',
     padding: theme.rem(1.5),
-    gap: theme.rem(0.75),
+    gap: theme.rem(CARD_GAP_REM),
     backgroundColor: theme.cardBackgroundColor,
     borderRadius: theme.rem(theme.radiusRem)
   },
@@ -527,6 +599,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(1)
   },
+  answers: { gap: theme.rem(CARD_GAP_REM) },
   log: { height: theme.rem(LINE_REM * LOG_ROWS), flexGrow: 0 },
   logRoom: { height: theme.rem(LINE_REM * LOG_ROWS) },
   line: {

@@ -31,8 +31,9 @@ export interface EngineRequest {
   input: EngineInput
   /**
    * The session's time limit, from the first solve's start; 45 s by
-   * default. At it the build pauses for the session's `onLimit`; causes get
-   * what is left of it, at least 5 s each.
+   * default. At it the build pauses for the session's `onLimit`. The solve
+   * that takes games off other leagues' time gets a share of what is left,
+   * never past it; causes get what is left then, at least 5 s each.
    */
   limitMs?: number
   /** The most columns a model may have; 400,000 by default. */
@@ -255,9 +256,21 @@ export function readResult(text: string, input: EngineInput): EngineBuild {
   }
 }
 
-/** A step of a build, in the order they run. */
+/**
+ * A step of a build, in the order they run. `bookedOver` takes games off
+ * other leagues' time where it can, only when some are on it; `fieldPriority`
+ * gives fields to the divisions with the higher numbers for them.
+ */
 export type EnginePhaseName =
-  'context' | 'model' | 'targets' | 'placement' | 'cause' | 'polish' | 'options'
+  | 'context'
+  | 'model'
+  | 'targets'
+  | 'placement'
+  | 'bookedOver'
+  | 'fieldPriority'
+  | 'cause'
+  | 'polish'
+  | 'options'
 
 /**
  * A step of the build has finished, taking `ms` of the engine's time (time

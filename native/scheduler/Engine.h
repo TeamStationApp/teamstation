@@ -728,11 +728,6 @@ struct ExactOptions {
 // The least time a cause solve gets, however little the session has left.
 constexpr double kCauseMinimumMs = 5'000;
 
-// The most time the solve for fewer games on soft time gets, however much the
-// session has left: it only improves on an answer the placement already
-// gives, so a longer search costs the build more than it can win.
-constexpr double kSoftTimeMaximumMs = 5'000;
-
 // Settles and places a run exactly: targets and placement for a full or
 // partial build, or the most of the required matchups for a recalculation.
 // Throws Failure.

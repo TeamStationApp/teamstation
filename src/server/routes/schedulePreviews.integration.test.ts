@@ -599,9 +599,10 @@ describe('schedule preview routes', function () {
         .select('id')
         .where('id', '=', id)
         .executeTakeFirst()) != null
-    // Two minutes, unless this test server is given the league's own.
+    // The least, a minute, for a build of few games, unless this test server
+    // is given the league's own.
     const first = await prepare()
-    expect(first.solverLimitMs).equals(120000)
+    expect(first.solverLimitMs).equals(60000)
     await w.fx.f.h.db
       .updateTable('league_schedule_setups')
       .set({ solver_limit_ms: 3000 })

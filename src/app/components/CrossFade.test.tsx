@@ -88,6 +88,29 @@ describe('a cross-fade', function () {
     expect(node('Alpha')).equals(undefined)
   })
 
+  it('fades the old copy out from where it stands once what comes later on the page is laid out', async function () {
+    // Something below grows with the same change, and is only then drawn at
+    // the size it starts from, as a `Reveal` is in a card centred on screen.
+    let laidOut = false
+    const read: boolean[] = []
+    function Below(): null {
+      React.useLayoutEffect(() => {
+        if (node('Beta') != null) laidOut = true
+      })
+      return null
+    }
+    await render('a', 'Alpha', <Below />)
+    const old = node('Alpha')!.parentElement!
+    const rect = old.getBoundingClientRect.bind(old)
+    old.getBoundingClientRect = () => {
+      read.push(laidOut)
+      return rect()
+    }
+    await render('b', 'Beta', <Below />)
+    // Its place is read again after, and that one is where it fades from.
+    expect(read.at(-1)).equals(true)
+  })
+
   it('fades the first copy in too when it comes back after another', async function () {
     await render('a', 'Alpha')
     await render('b', 'Beta')
