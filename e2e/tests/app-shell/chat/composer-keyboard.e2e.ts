@@ -66,7 +66,9 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'rides-keyboard': async ctx => {
-      await ctx.fixture('messaging')
+      // The sender's direct conversation with the observer: the one the
+      // fixture made, never whichever conversation lists first.
+      const world = await ctx.fixture('messaging')
       const ios = platformOf(ctx) === 'ios'
       const appId = appOf(ctx)
       const device = await ctx.attach('phone', {
@@ -74,52 +76,55 @@ export default defineHarness({
         appId
       })
       await device.launchApp({ appId, stopApp: true, clearState: true })
-      try {
-        await pointAtStack(device, ctx.stack.origin, appId)
-        await ctx.signIn('sender', device)
-        await device.tapOn({ id: navTabId('chat') })
-        await device.tapOn({ id: 'chat-conversation-.*' })
-        let composer: ReturnType<typeof boxOf>
-        let above: Awaited<ReturnType<typeof aboveKeyboard>> = null
-        const motion = await measure(
-          ctx,
-          device,
-          'composer',
-          async () => {
-            await device.tapOn({ id: 'chat-composer' })
-            await typeKeys(device, ios, 'keyboard')
-            composer = boxOf(
-              flatten((await device.hierarchy()) as Node).find(
-                node => node.id === 'chat-composer'
-              )
+      await pointAtStack(device, ctx.stack.origin, appId)
+      await ctx.signIn('sender', device)
+      await device.tapOn({ id: navTabId('chat') })
+      await device.tapOn({ id: `chat-conversation-${world.ids.conversation}` })
+      // On iOS the conversation renders its composer a beat after the tap;
+      // measuring before then finds no composer at rest.
+      if (ios)
+        await device.assertVisible({ id: 'chat-composer', timeout: 20000 })
+      let composer: ReturnType<typeof boxOf>
+      let above: Awaited<ReturnType<typeof aboveKeyboard>> = null
+      const motion = await measure(
+        ctx,
+        device,
+        'composer',
+        async () => {
+          await device.tapOn({ id: 'chat-composer' })
+          await typeKeys(device, ios, 'keyboard')
+          composer = boxOf(
+            flatten((await device.hierarchy()) as Node).find(
+              node => node.id === 'chat-composer'
             )
-            if (composer != null) above = await aboveKeyboard(device, composer)
-            await device.eraseText({ characters: 8 })
-            await device.hideKeyboard()
-          },
-          composerBox
-        )
-        await ctx.checkpoint('composer-over-keyboard', {
-          expect: [{ id: 'chat-composer' }],
-          readBack: async () => {
-            expect(composer, 'the composer is on screen').not.equals(undefined)
-            if (above != null)
-              expect(
-                (above as { above: boolean }).above,
-                'the composer rides above the keyboard'
-              ).equals(true)
-            if (motion != null) {
-              expect(motion.up, 'it rose through the keyboard’s frames').equals(
-                true
-              )
-              expect(motion.down, 'and came down through them').equals(true)
-            }
+          )
+          if (composer != null) above = await aboveKeyboard(device, composer)
+          await device.eraseText({ characters: 8 })
+          await device.hideKeyboard()
+        },
+        composerBox
+      )
+      await ctx.checkpoint('composer-over-keyboard', {
+        expect: [{ id: 'chat-composer' }],
+        readBack: async () => {
+          expect(composer, 'the composer is on screen').not.equals(undefined)
+          if (above != null)
+            expect(
+              (above as { above: boolean }).above,
+              'the composer rides above the keyboard'
+            ).equals(true)
+          if (motion != null) {
+            expect(motion.up, 'it rose through the keyboard’s frames').equals(
+              true
+            )
+            expect(motion.down, 'and came down through them').equals(true)
           }
-        })
-      } finally {
-        // Signed out again, as the other phone scenarios expect.
-        await device.launchApp({ appId, stopApp: true, clearState: true })
-      }
+        }
+      })
+      // Signed out again, as the other phone scenarios expect. Only after a
+      // pass: a failure leaves the screen as it was for the runner's capture,
+      // and the next run clears the app's state before it starts.
+      await device.launchApp({ appId, stopApp: true, clearState: true })
     }
   }
 })
