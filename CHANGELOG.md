@@ -76,6 +76,7 @@
 - fixed: Test infrastructure: a tool's output too long to hold in memory (a long recording's frame list, loudness or picture comparison) is read line by line from its file on disk, so a long soak no longer fails reading it and no line is lost
 - fixed: Test infrastructure: the runner waits a bounded time for the stream publisher machine's public address and gets it, instead of failing the row now and then
 - fixed: Test infrastructure: the server start, roster cache, location pill and people-by-external-id integration tests no longer fail now and then on a busy machine, and `e2e validate` reports each fault-catalogue problem once
+- fixed: Test infrastructure: the unit test of a machine forward's drops in a row drops each forward once the forward has taken it, so it no longer fails now and then on a busy machine
 - changed: Every tab strip shows its tabs as plain labels with one pill that slides to the selected tab, Liquid Glass on iOS
 - changed: The header's glass grows down over a screen's pinned tabs and sticky sections as they scroll up to it, so what scrolls under them blurs as it does under the header
 - fixed: Safari on iPhone: a live game's angle grid starts playing soon after going full screen or a scrub, instead of seconds late or not at all
