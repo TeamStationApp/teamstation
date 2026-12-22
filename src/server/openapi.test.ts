@@ -60,6 +60,7 @@ import { pictureRoutes } from './routes/pictures'
 import { playerRoutes } from './routes/players'
 import { practicePreviewRoutes } from './routes/practicePreviews'
 import { pushRoutes } from './routes/push'
+import { recapRoutes } from './routes/recap'
 import { scheduleRoutes } from './routes/schedule'
 import { schedulePreviewRoutes } from './routes/schedulePreviews'
 import { schedulingSetupRoutes } from './routes/schedulingSetup'
@@ -316,6 +317,7 @@ describe('the API document', function () {
       ...routesOf(schedulingSetupRoutes(db)),
       ...routesOf(schedulePreviewRoutes(db)),
       ...routesOf(practicePreviewRoutes(db)),
+      ...routesOf(recapRoutes(db)),
       ...routesOf(scoreboardRoutes(db, store)),
       ...routesOf(tessRoutes(db, { settings: null, origin: () => '' }))
     ]
@@ -396,6 +398,7 @@ describe('the API document', function () {
       // Only the player routes the document describes: the reads of a
       // player's page are left out of it, as they always have been.
       ...routesOf(playerRoutes(db, media)),
+      ...routesOf(recapRoutes(db)),
       ...routesOf(scoreboardRoutes(db, store)),
       ...routesOf(tessRoutes(db, { settings: null, origin: () => '' }))
     ])

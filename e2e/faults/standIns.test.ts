@@ -8,6 +8,7 @@ import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 import WebSocket from 'ws'
 
+import { validateRecap } from '../../src/common/gameRecap'
 import { googlePlaces } from '../../src/server/location/googlePlaces'
 import { speechSettings } from '../../src/server/replay/speech'
 import { asServerConfig } from '../../src/server/serverConfigSchema'
@@ -126,6 +127,78 @@ describe('the stack stand-ins', function () {
     expect(
       (await call(`${served.url}/__e2e/model/script`, 'PUT', { no: 1 })).status
     ).equals(400)
+  })
+
+  it('holds, releases, fails and scripts the recaps, listing each as it arrives', async function () {
+    const route = `${served.url}/__e2e/model/recap`
+    const game = {
+      date: 'June 6, 2026',
+      away: { name: 'Owls', score: 1 },
+      home: { name: 'Hawks', score: 2 },
+      plays: [{ play: 4, text: 'Casey B singled.' }]
+    }
+    const ask = async (): Promise<{ status: number; body: any }> =>
+      await call(`${standIns.model.baseUrl}/messages`, 'POST', {
+        model: 'claude-test',
+        messages: [{ role: 'user', content: JSON.stringify(game) }],
+        output_config: { format: { type: 'json_schema' } }
+      })
+    const recaps = async (): Promise<any[]> =>
+      (await call(`${served.url}/__e2e/model/calls`, 'GET')).body.calls.filter(
+        (one: any) => one.recap != null
+      )
+    const written = (answer: { body: any }): any =>
+      JSON.parse(answer.body.content[0].text)
+    const { requests } = standIns.model.totals()
+
+    // By default, a recap of the game given, which the app would take.
+    const document = written(await ask())
+    expect(document.headline).equals('Owls 1, Hawks 2')
+    expect(
+      validateRecap(document, { dateLine: game.date, plays: new Set([4]) })
+    ).deep.equals(document)
+
+    // Held: on the list, and not answered until it is released.
+    expect((await call(route, 'PUT', { hold: true })).body).deep.equals({
+      hold: true
+    })
+    let answered = false
+    const held = ask().then(answer => {
+      answered = true
+      return answer
+    })
+    while ((await recaps()).length < 2)
+      await new Promise(resolve => setTimeout(resolve, 5))
+    expect((await recaps())[1]).deep.include({
+      model: 'claude-test',
+      recap: game
+    })
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect(answered).equals(false)
+    expect((await call(route, 'DELETE')).body).deep.equals({ released: true })
+    expect(written(await held)).deep.equals(document)
+
+    // Failed, by status or by why it stopped, and scripted.
+    await call(route, 'PUT', { fail: 503 })
+    expect((await ask()).status).equals(503)
+    await call(route, 'PUT', { fail: 'refusal' })
+    expect((await ask()).body.stop_reason).equals('refusal')
+    await call(route, 'PUT', { document: { headline: 'Mine' } })
+    expect(written(await ask())).deep.equals({ headline: 'Mine' })
+    await call(route, 'DELETE')
+    expect(written(await ask())).deep.equals(document)
+
+    // A recap's tokens are not Tess's to add up.
+    expect(standIns.model.totals().requests).equals(requests)
+    for (const wrong of [
+      undefined,
+      [1],
+      { hold: 1 },
+      { fail: 200 },
+      { fail: true },
+      { held: true }
+    ])
+      expect((await call(route, 'PUT', wrong)).status).equals(400)
   })
 
   it('hears its sentence for each utterance, and counts each one begun', async function () {
@@ -512,7 +585,7 @@ describe('the scripted Places answers', function () {
 })
 
 describe('the stack config', function () {
-  it('points Places, Tess and dictation at the stand-ins, and keeps the rest', function () {
+  it('points Places, Tess, recaps and dictation at the stand-ins, and keeps the rest', function () {
     const config = standInConfig(
       {
         sessionSecret: 's',
@@ -528,6 +601,10 @@ describe('the stack config', function () {
     })
     expect(config.tess).deep.equals({
       model: 'claude-sonnet-5-5',
+      apiKey: 'stub',
+      baseUrl: 'http://127.0.0.1:9301/v1'
+    })
+    expect(config.recap).deep.equals({
       apiKey: 'stub',
       baseUrl: 'http://127.0.0.1:9301/v1'
     })

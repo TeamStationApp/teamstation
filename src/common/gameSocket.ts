@@ -142,6 +142,7 @@ export type GameChangeKind =
   | 'walkUpSong'
   | 'game'
   | 'plans'
+  | 'recap'
   | 'roster'
   | 'defaultLineup'
 
@@ -199,6 +200,11 @@ export interface GameChangeData {
    * coaches read `GET /games/:gameId/plans` again.
    */
   plans: { teamId: string; inning: number }
+  /**
+   * The game's written recap changed: read `GET /games/:gameId/recap` again.
+   * It says nothing of the recap, whose readers are fewer than the game's.
+   */
+  recap: Record<string, never>
   /** One side's roster changed: read it again. */
   roster: { teamId: string }
   /** One side's default lineup changed: read it again. */
@@ -613,6 +619,7 @@ const asChangeHead = asObject({
     'walkUpSong',
     'game',
     'plans',
+    'recap',
     'roster',
     'defaultLineup'
   ) as Cleaner<GameChangeKind>,

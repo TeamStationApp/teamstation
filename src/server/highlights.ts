@@ -391,7 +391,8 @@ export function leadFor(
     : settings.leadSec
 }
 
-function toOffset(
+/** A moment as seconds into a recording, to a tenth. */
+export function toOffset(
   atMs: number,
   videoStartMs: number,
   syncOffsetSec: number

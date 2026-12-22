@@ -1580,6 +1580,65 @@ describe('the game socket fan-out (U15)', function () {
     await one.close()
   })
 
+  it('spreads a recap’s notice, with nothing of the recap, over those still there', async function () {
+    const spreading = fanout({ recapSpreadMs: 300 })
+    await spreading.listening
+    const viewers = Array.from({ length: 20 }, () => subscriber())
+    const arrived: number[] = []
+    for (const viewer of viewers)
+      spreading.watch(elsewhere, scopeOf(other, rival), {
+        ...viewer,
+        send: message => {
+          arrived.push(Date.now())
+          viewer.send(message)
+        }
+      })
+    const blind = subscriber(false)
+    spreading.watch(elsewhere, scopeOf(other, rival), blind)
+    const missing = subscriber()
+    spreading.watch(today, scopeOf(team, rival), missing)
+    await notify({ game: elsewhere, kind: 'recap' })
+    await until(() => arrived.length === 20, 'every viewer to be told')
+    for (const { sent } of viewers) {
+      expect(sent).lengthOf(1)
+      expect(sent[0]).deep.include({
+        type: 'change',
+        gameId: elsewhere,
+        kind: 'recap',
+        data: {}
+      })
+    }
+    expect(Math.max(...arrived) - Math.min(...arrived)).greaterThan(100)
+    expect(blind.sent).lengthOf(0)
+    expect(missing.sent).lengthOf(0)
+    await spreading.close()
+
+    // One that leaves before its turn is told nothing, nor is anybody once
+    // the worker closes.
+    const slow = fanout({ recapSpreadMs: 600_000, coalesceMs: 1 })
+    await slow.listening
+    const waiting = subscriber()
+    slow.watch(elsewhere, scopeOf(other, rival), waiting)
+    await slow.deliver(JSON.stringify({ game: elsewhere, kind: 'recap' }))
+    await slow.close()
+    const brief = fanout({ recapSpreadMs: 200 })
+    await brief.listening
+    const leaving = subscriber()
+    brief.watch(elsewhere, scopeOf(other, rival), leaving)
+    const random = Math.random
+    Math.random = () => 0.9
+    try {
+      await brief.deliver(JSON.stringify({ game: elsewhere, kind: 'recap' }))
+    } finally {
+      Math.random = random
+    }
+    brief.unwatch(elsewhere, leaving)
+    await wait(250)
+    expect(waiting.sent).lengthOf(0)
+    expect(leaving.sent).lengthOf(0)
+    await brief.close()
+  })
+
   it('skips a subscriber who may no longer see the game, and games nobody here watches', async function () {
     const one = fanout()
     const sees = subscriber()

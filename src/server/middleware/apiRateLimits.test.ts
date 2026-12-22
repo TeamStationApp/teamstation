@@ -32,6 +32,7 @@ describe('API traffic budgets', () => {
       ['GET', '/teams/abc', 'aggregate'],
       ['GET', '/teams/abc/roster', 'aggregate'],
       ['GET', '/events/abc/info', 'aggregate'],
+      ['GET', '/games/abc/recap', 'aggregate'],
       ['GET', '/events', 'aggregate'],
       ['GET', '/chat/conversations', 'aggregate'],
       ['PUT', '/groups/team/abc', 'aggregate'],
