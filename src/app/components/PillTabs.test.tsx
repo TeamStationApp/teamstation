@@ -1,9 +1,10 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, View } from 'react-native'
 
+import { layoutAbove } from '../../test/fiberProps'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { ContentInsetContext, useContentInset } from './contentInset'
@@ -445,6 +446,8 @@ describe('PillTabs motion', function () {
     await redraw(strip3([A, B, C], 'a'))
     expect(labels()).deep.equals(['Games', 'People', 'Orgs'])
     expect(parseFloat(slotOf('People').style.width)).equals(0)
+    // Nor has it the row's gap yet: the pill after it stands where it did.
+    expect(slotOf('People').style.marginLeft).equals('-8px')
     await layOut('People', 80)
     await wait(60)
     const midway = parseFloat(slotOf('People').style.width)
@@ -454,8 +457,45 @@ describe('PillTabs motion', function () {
     await wait(300)
     // Settled: it sizes to its own label again.
     expect(slotOf('People').style.width).equals('')
+    expect(slotOf('People').style.marginLeft).equals('')
     expect(labels()).deep.equals(['Games', 'People', 'Orgs'])
   })
+
+  for (const reduced of [false, true])
+    it(`${reduced ? 'fades' : 'slides'} the pills to a new order, and leaves them to the layout when one only joins or leaves`, async function () {
+      await prefer(reduced)
+      let moved: string[] = []
+      const watched = (
+        tabs: Array<{ id: string; label: string }>
+      ): React.ReactElement => (
+        <Profiler
+          id="strip"
+          onRender={() => {
+            for (const slot of slots())
+              if (layoutAbove(slot.firstElementChild!) != null)
+                moved.push(slot.textContent ?? '')
+          }}
+        >
+          {strip3(tabs, 'a')}
+        </Profiler>
+      )
+      await render(watched([A, C]))
+      await redraw(watched([A, B, C]))
+      await wait(300)
+      expect(moved).deep.equals([])
+      // The first goes last, as a game's Info does as it starts.
+      await redraw(watched([B, C, A]))
+      expect([...new Set(moved)].sort()).deep.equals([
+        'Games',
+        'Orgs',
+        'People'
+      ])
+      expect(labels()).deep.equals(['People', 'Orgs', 'Games'])
+      moved = []
+      await redraw(watched([B, A]))
+      await wait(300)
+      expect(moved).deep.equals([])
+    })
 
   it('keeps a pill that leaves in its place while it shrinks and fades, unchoosable, then removes it', async function () {
     await prefer(false)
@@ -480,6 +520,7 @@ describe('PillTabs motion', function () {
     const midway = parseFloat(slotOf('People').style.width)
     expect(midway).greaterThan(0)
     expect(midway).lessThan(80)
+    expect(parseFloat(slotOf('People').style.marginLeft)).lessThan(0)
     await wait(300)
     expect(labels()).deep.equals(['Games', 'Orgs'])
   })

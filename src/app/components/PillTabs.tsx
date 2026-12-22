@@ -9,6 +9,7 @@ import {
   type ViewStyle
 } from 'react-native'
 import Animated, {
+  type BaseAnimationBuilder,
   interpolateColor,
   ReduceMotion,
   type SharedValue,
@@ -21,7 +22,7 @@ import { scheduleOnRN } from 'react-native-worklets'
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { useContentInset } from './contentInset'
-import { EASE_OUT } from './presenceMotion'
+import { EASE_OUT, useReorderedTransition } from './presenceMotion'
 import { useLeaving } from './Reveal'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -135,6 +136,11 @@ export function PillTabs<Id extends string = string>(
   // while it leaves. Callers build `tabs` afresh each render, so the list is
   // kept while its pills read the same.
   const { entries, gone } = useLeaving(useSameTabs(tabs), tabKey)
+  // The pills that stay slide to a new order, or fade there under Reduce
+  // Motion. One that joins or leaves moves the rest by its own width.
+  const layout = useReorderedTransition(useOrder(tabs), false)
+  const gap =
+    size === 'small' ? 0 : dense ? styles.rowDense.gap : styles.row.gap
 
   const row = (
     <View
@@ -150,6 +156,8 @@ export function PillTabs<Id extends string = string>(
           shown={shown}
           fresh={fresh}
           reduced={reduced}
+          layout={layout}
+          gap={gap}
           onGone={() => {
             gone(key)
           }}
@@ -215,11 +223,26 @@ function useSameTabs<Id extends string>(
   return kept
 }
 
+/** Names the order `tabs` are in, which one joining or leaving leaves alone. */
+function useOrder(tabs: PillTab[]): string {
+  const last = useRef({ ids: tabs.map(tabKey), order: 0 })
+  const ids = tabs.map(tabKey)
+  const before = last.current.ids.filter(id => ids.includes(id))
+  const now = ids.filter(id => last.current.ids.includes(id))
+  last.current = {
+    ids,
+    order:
+      last.current.order +
+      (before.some((id, index) => id !== now[index]) ? 1 : 0)
+  }
+  return String(last.current.order)
+}
+
 /**
  * One pill's place in the strip. Its fill and label cross-fade as it is
  * chosen or left (`selectedProgress`). A pill that joins a strip already
- * drawn grows its width from 0 as it fades in, the pills after it going
- * along through the layout; one that leaves stays where it was while its
+ * drawn grows its width, and the row's gap, from 0 as it fades in, the pills
+ * after it going along through the layout; one that leaves stays where it was while its
  * width eases back to 0 as it fades, then is gone (`onGone`). Under Reduce
  * Motion each fades where it stands. While it grows or shrinks its pill is
  * laid out at its own width, out of flow, and clipped by the easing width.
@@ -228,6 +251,8 @@ function PillSlot({
   shown,
   fresh,
   reduced,
+  layout,
+  gap,
   selected,
   onGone,
   render
@@ -235,6 +260,10 @@ function PillSlot({
   shown: boolean
   fresh: boolean
   reduced: boolean
+  /** Its move to another place in the strip. */
+  layout: BaseAnimationBuilder | undefined
+  /** The row's gap, which comes and goes with it. */
+  gap: number
   selected: boolean
   onGone: () => void
   render: (selectedProgress: SharedValue<number>) => React.ReactElement
@@ -304,11 +333,12 @@ function PillSlot({
       sized
         ? {
             width: width.value * progress.value,
+            marginLeft: gap * (progress.value - 1),
             height: height.value,
             opacity: progress.value
           }
         : { opacity: progress.value },
-    [sized]
+    [sized, gap]
   )
   const onLayout = (event: LayoutChangeEvent): void => {
     const { width: w, height: h } = event.nativeEvent.layout
@@ -322,6 +352,7 @@ function PillSlot({
     <Animated.View
       key={mode}
       testID="pill-slot"
+      layout={layout}
       pointerEvents={shown ? 'auto' : 'none'}
       accessibilityElementsHidden={!shown}
       aria-hidden={!shown}

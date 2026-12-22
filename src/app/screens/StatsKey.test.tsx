@@ -11,7 +11,9 @@ import {
   pitchingColumns,
   pitchingColumnsFor
 } from './statColumns'
-import { meaningOf, StatsKey } from './StatsKey'
+import { meaningOf, StatsKey, statsKeyId } from './StatsKey'
+
+const LBFP = 'LBFP - Pitch count at the first pitch to the last batter faced'
 
 describe('stats keys', function () {
   afterEach(unmount)
@@ -66,18 +68,19 @@ describe('stats keys', function () {
       'ER',
       'HBP',
       '#P',
+      'LBFP',
       'S',
       'E'
     ])
     expect(new Set(labels).size).equals(labels.length)
     expect([...key.children].map(column => column.children.length)).deep.equals(
-      [6, 6]
+      [7, 6]
     )
     for (const column of [...key.children])
       for (const row of [...column.children])
         expect(row.children[2].textContent!.length).greaterThan(0)
     expect(key.textContent).includes('E - Errors')
-    expect(key.textContent).includes('#P - Number of pitchesS - Strikes')
+    expect(key.textContent).includes(`#P - Number of pitches${LBFP}S - Strikes`)
     expect(
       getComputedStyle(key.children[0].children[0].children[0]).color
     ).equals('rgb(255, 255, 255)')
@@ -176,16 +179,42 @@ describe('stats keys by the games’ rules', function () {
       'ER - Earned runs',
       'HBP - Hit by pitch',
       '#P - Number of pitches',
+      LBFP,
       'S - Strikes',
       'E - Errors'
     ])
+  })
+
+  it('defines LBFP only beside a table that draws it', async function () {
+    const single = pitchingColumnsFor(BASEBALL_STAT_FLAGS, {
+      singleGame: true
+    }).map(column => column.label)
+    const career = pitchingColumns.map(column => column.label)
+    await render(<StatsKey kind="pitching" columns={single} />)
+    expect(lines('pitching')).includes(LBFP)
+    expect(lines('pitching').map(line => line.split(' - ')[0])).deep.equals(
+      single
+    )
+    await unmount()
+    for (const columns of [career, undefined]) {
+      await render(<StatsKey kind="pitching" columns={columns} />)
+      expect(lines('pitching')).not.includes(LBFP)
+      await unmount()
+    }
+    // What a page cross-fades its key by: its labels, and what they mean.
+    const id = statsKeyId(career, BASEBALL_STAT_FLAGS)
+    expect(statsKeyId([...career], BASEBALL_STAT_FLAGS)).equals(id)
+    expect(statsKeyId(single, BASEBALL_STAT_FLAGS)).not.equals(id)
+    expect(statsKeyId(['AVG'], IPRIDE)).not.equals(
+      statsKeyId(['AVG'], BASEBALL_STAT_FLAGS)
+    )
   })
 
   it('gives every label of both flagged lists a meaning', function () {
     for (const flags of [IPRIDE, BASEBALL_STAT_FLAGS])
       for (const column of [
         ...battingColumnsFor(flags),
-        ...pitchingColumnsFor(flags)
+        ...pitchingColumnsFor(flags, { singleGame: true })
       ])
         expect(meaningOf(column.label, flags), column.label).not.equals(
           undefined

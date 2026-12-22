@@ -1,9 +1,9 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { act } from 'react'
 import { Text } from 'react-native'
 
-import { render, unmount, windowSize } from '../../test/tessTestKit'
+import { render, rerender, unmount, windowSize } from '../../test/tessTestKit'
 import type { StatColumn } from '../screens/statColumns'
 import { FrozenNameTable, scaledSize } from './FrozenNameTable'
 import { StatisticsTable } from './StatisticsTable'
@@ -70,6 +70,74 @@ describe('the frozen names column', () => {
     expect(await namesWidth({ x: 400, y: 0, width: 880, height: 900 })).equals(
       wide
     )
+  })
+})
+
+describe('a table that keeps how far across it is scrolled', () => {
+  afterEach(async () => {
+    await unmount()
+  })
+
+  const table = (
+    key: string,
+    sideways?: { current: number }
+  ): React.ReactElement => (
+    <FrozenNameTable
+      key={key}
+      rows={rows}
+      columns={[{ label: 'R', value: row => String(row.runs) }]}
+      rowKey={row => row.name}
+      name={row => <Text>{row.name}</Text>}
+      sideways={sideways}
+    />
+  )
+  type Measured = HTMLElement & {
+    __reactLayoutHandler?: (event: unknown) => void
+  }
+  const figures = (): HTMLElement =>
+    document.querySelector<HTMLElement>('[data-testid="frozen-figures"]')!
+  /** Lays its figures out, as a browser would. */
+  async function layOut(): Promise<void> {
+    await act(async () => {
+      ;(figures().firstElementChild as Measured).__reactLayoutHandler?.({
+        nativeEvent: { layout: { x: 0, y: 0, width: 900, height: 80 } }
+      })
+    })
+  }
+  async function scrollTo(x: number): Promise<void> {
+    await act(async () => {
+      figures().scrollLeft = x
+      figures().dispatchEvent(new window.Event('scroll'))
+      await new Promise(resolve => setTimeout(resolve, 150))
+    })
+  }
+
+  it('opens another where this one stood, and lets it be scrolled on from there', async () => {
+    const sideways = { current: 0 }
+    await render(table('six innings', sideways))
+    await layOut()
+    expect(figures().scrollLeft).equals(0)
+    await scrollTo(140)
+    expect(sideways.current).equals(140)
+    const old = figures()
+    await rerender(table('seven innings', sideways))
+    expect(figures()).not.equals(old)
+    await layOut()
+    expect(figures().scrollLeft).equals(140)
+    // Only as it is first laid out: a figure that grows moves nothing.
+    await scrollTo(60)
+    figures().scrollLeft = 0
+    await layOut()
+    expect(figures().scrollLeft).equals(0)
+  })
+
+  it('never scrolls a table given nowhere to keep it', async () => {
+    await render(table('six innings'))
+    await layOut()
+    await scrollTo(140)
+    await rerender(table('seven innings'))
+    await layOut()
+    expect(figures().scrollLeft).equals(0)
   })
 })
 
