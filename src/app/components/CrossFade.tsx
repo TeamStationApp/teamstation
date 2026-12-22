@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { type StyleProp, View, type ViewStyle } from 'react-native'
+import { Platform, type StyleProp, View, type ViewStyle } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import { FADE_IN, FADE_OUT } from './presenceMotion'
@@ -11,6 +11,17 @@ interface Copy {
   source?: Source
   /** Its width as last laid out, which it keeps out of the flow. */
   width?: number
+}
+
+/** The old copy, on its way out. */
+interface LeavingCopy extends Copy {
+  /**
+   * Drawn where the fade out is to start. On the web, Reanimated reads where a
+   * view is only as it is drawn, and the swap's own commit is read before what
+   * comes later on the page (a `Reveal` that grows with the same change) is
+   * laid out at the size it starts from: the copy is drawn once more after.
+   */
+  placed: boolean
 }
 
 /** What a copy's contents draw, and who to tell when it changes. */
@@ -90,18 +101,25 @@ export function CrossFade({
   // box's end keeps that width rather than wrapping to the new one's.
   const widths = useRef(new Map<string, number>())
   const [shownId, setShownId] = useState(id)
-  const [leaving, setLeaving] = useState<Copy | null>(null)
+  const [leaving, setLeaving] = useState<LeavingCopy | null>(null)
   if (shownId !== id) {
     setShownId(id)
-    setLeaving({ ...last.current, width: widths.current.get(last.current.id) })
+    setLeaving({
+      ...last.current,
+      width: widths.current.get(last.current.id),
+      placed: Platform.OS !== 'web'
+    })
   }
   useLayoutEffect(() => {
     last.current = { id, node: children, source: drawn.current?.source }
   })
-  // Out of the flow for one commit, the old copy is then taken away, so its
+  useLayoutEffect(() => {
+    if (leaving?.placed === false) setLeaving({ ...leaving, placed: true })
+  }, [leaving])
+  // Out of the flow and in its place, the old copy is then taken away, so its
   // fade out plays from where it stands over the new one.
   useEffect(() => {
-    if (leaving != null) setLeaving(null)
+    if (leaving?.placed === true) setLeaving(null)
   }, [leaving])
   // The copy's own view is drawn once per `id`, whatever the host draws
   // again meanwhile: Reanimated on the web hides an entering view only in its

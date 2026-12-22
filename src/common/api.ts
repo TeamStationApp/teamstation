@@ -6381,7 +6381,11 @@ export class TeamStationClient {
     ).items
   }
 
-  /** Prepare the league calendar, place practices on this device, then save the proposed times. */
+  /**
+   * Prepare the league calendar, place practices on this device, then save
+   * the proposed times. The session hears each step, answers a time limit
+   * and aborts the build, as for a game build.
+   */
   async buildPracticePreview(
     leagueId: string,
     divisionIds: string[],
@@ -6414,8 +6418,15 @@ export class TeamStationClient {
       checkAbort()
       const { buildDevicePractices } =
         await import('./practiceScheduler/device')
-      const result = await buildDevicePractices(prepared.input, signal)
+      onProgress?.({ kind: 'phase-start', phase: 'practices' })
+      started = Date.now()
+      const result = await buildDevicePractices(prepared.input, session)
       checkAbort()
+      onProgress?.({
+        kind: 'phase',
+        phase: 'practices',
+        ms: Date.now() - started
+      })
       onProgress?.({ kind: 'phase-start', phase: 'upload' })
       started = Date.now()
       sent = true

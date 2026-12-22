@@ -1,13 +1,17 @@
-import type { BuildEvent } from '../../common/schedulePreviews'
+import type {
+  BuildEvent,
+  BuildLimit,
+  PracticeLimit
+} from '../../common/schedulePreviews'
 import type { EngineLimit } from '../../common/scheduler/wire'
 
 /**
  * The lines the schedule build modal shows, from a build's events, as a
  * terminal shows them: each step's line appears as it starts, its time
  * counting up while it runs, and becomes its finished line, with how long it
- * took, where it is; the solver's better schedules and each time limit add
- * lines of their own below. The build's clock stops while it waits at a time
- * limit.
+ * took, where it is; a practice build's names the week it has come to, in
+ * place; the solver's better schedules and each time limit add lines of their
+ * own below. The build's clock stops while it waits at a time limit.
  */
 
 /**
@@ -56,6 +60,9 @@ const RUNNING: Record<PhaseName, string> = {
   model: 'Building the model…',
   targets: 'Finding a schedule…',
   placement: 'Placing games…',
+  bookedOver: 'Booking over other leagues’ time…',
+  fieldPriority: 'Applying field priorities…',
+  practices: 'Placing practices…',
   cause: 'Explaining the shortfall…',
   polish: 'Polishing options…',
   options: 'Choosing options…',
@@ -68,6 +75,9 @@ const PHASES: Record<PhaseName, string> = {
   model: 'Model',
   targets: 'Games per team settled',
   placement: 'Games placed',
+  bookedOver: 'Booked over other leagues’ time',
+  fieldPriority: 'Field priorities applied',
+  practices: 'Practices placed',
   cause: 'Shortfall explained',
   polish: 'Options polished',
   options: 'Options chosen',
@@ -82,11 +92,40 @@ export function clockText(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }
 
+const some = (n: number, one: string): string =>
+  `${count(n)} ${one}${n === 1 ? '' : 's'}`
+
+/** The first line of a build of several leagues: `3 leagues, 1 division group`. */
+export function leaguesText(leagues: number, groups: number): string {
+  return `${some(leagues, 'league')}, ${some(groups, 'division group')}`
+}
+
+/** What a game build had at its time limit. */
+export type GamesReached = Omit<EngineLimit, 'kind' | 'stage'>
+/** What a practice build had at its time limit. */
+export type PracticeReached = Omit<PracticeLimit, 'kind' | 'stage'>
+
+/** `412 practices through week 5 of 12` */
+const practicesText = ({
+  placed,
+  week,
+  weeks
+}: Pick<PracticeLimit, 'placed' | 'week' | 'weeks'>): string =>
+  `${some(placed, 'practice')} through week ${week} of ${weeks}`
+
+/** What a build had at its time limit, for the modal to ask about. */
+export function reachedAt(limit: BuildLimit): GamesReached | PracticeReached {
+  const { kind: _kind, stage: _stage, ...reached } = limit
+  return reached
+}
+
 /**
- * What the modal says at a time limit, timed by the solve so far (not the
- * time spent waiting for an answer).
+ * What the modal says at a time limit: a game build's timed by the solve so
+ * far (not the time spent waiting for an answer), a practice build's by the
+ * week it had come to.
  */
-export function limitText(limit: Omit<EngineLimit, 'kind' | 'stage'>): string {
+export function limitText(limit: GamesReached | PracticeReached): string {
+  if ('placed' in limit) return `Placed ${practicesText(limit)}.`
   const after = `After ${clockText(limit.solvedMs)} the solver`
   return limit.bestGames == null
     ? `${after} hasn’t found a schedule yet; at most ${count(limit.boundGames)} games possible.`
@@ -98,6 +137,8 @@ export function eventText(event: BuildEvent): string {
   if (event.kind === 'phase-start') return runningText(event)
   if (event.kind === 'progress')
     return `Found a schedule with ${count(event.incumbentGames)} games — at most ${count(event.boundGames)} possible (${(event.gap * 100).toFixed(1)}%)`
+  if (event.kind === 'limit' && event.stage === 'practices')
+    return `Time limit reached: placed ${practicesText(event)}`
   if (event.kind === 'limit')
     return event.bestGames == null
       ? `Time limit reached: no schedule yet; at most ${count(event.boundGames)} games possible`
@@ -128,7 +169,7 @@ type StepEvent = Extract<BuildEvent, { kind: 'phase' | 'phase-start' }>
 
 /** The division a cause's event names. */
 function divisionOf(event: StepEvent): string | undefined {
-  return 'detail' in event ? event.detail?.divisionName : undefined
+  return event.phase === 'cause' ? event.detail?.divisionName : undefined
 }
 
 /** Which step an event is of: its phase, and a cause's division. */
@@ -137,8 +178,17 @@ function stepOf(event: StepEvent): string {
   return division == null ? event.phase : `${event.phase} ${division}`
 }
 
-/** What a step says while it runs: `Explaining S5’s shortfall…`. */
+/**
+ * What a step says while it runs: `Explaining S5’s shortfall…`, `Placing
+ * practices, week 2 of 9…`.
+ */
 export function runningText(event: StepEvent): string {
+  if (
+    event.phase === 'practices' &&
+    event.kind === 'phase-start' &&
+    event.detail != null
+  )
+    return `Placing practices, week ${event.detail.week} of ${event.detail.weeks}…`
   const division = divisionOf(event)
   return event.phase === 'cause' && division != null
     ? `Explaining ${division}’s shortfall…`
@@ -287,12 +337,27 @@ export function logReducer(log: BuildLog, action: BuildLogAction): BuildLog {
       break
   }
   const { event } = action
-  if (event.kind === 'phase-start')
+  if (event.kind === 'phase-start') {
+    const step = stepOf(event)
+    const text = runningText(event)
+    // The practices' next week: the running line says it, where it is.
+    if (
+      event.phase === 'practices' &&
+      log.lines.some(shown => shown.step === step)
+    )
+      return {
+        ...log,
+        lines: advanced(log.lines, atMs, false).map(shown =>
+          shown.step === step ? { ...shown, text } : shown
+        ),
+        transcript: [...log.transcript, { atMs, text }]
+      }
     // Steps run one at a time: one that never said it ended stops here.
     return added(
-      { atMs, text: runningText(event), step: stepOf(event), fromMs: atMs },
+      { atMs, text, step, fromMs: atMs },
       advanced(log.lines, atMs, true)
     )
+  }
   const line = { atMs, text: eventText(event) }
   if (event.kind === 'limit') {
     const paused = logReducer(log, { type: 'pause', at: action.at })

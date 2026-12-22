@@ -12,7 +12,10 @@ import {
   dropScratchDatabase,
   testDatabaseUrl
 } from '../../../migrate/testDatabase'
+import { preparePracticePreview } from '../../autoScheduler/practices'
+import { preparePreview } from '../../autoScheduler/previews'
 import { type Database, makeDatabase } from '../../db/database'
+import { realClock } from '../../groups/requests'
 import { scheduleSetup } from '../../scheduler/setup'
 import {
   DIVISIONS,
@@ -173,6 +176,28 @@ describe('npll-practices world', function () {
       )
     }
     expect(gamesToPlace).equals(240)
+    // Each build's time limit is sized to them: 30 s, and half a second a
+    // game or a quarter of a second a practice.
+    const admin = {
+      userId: manifest.accounts.admin.userId,
+      isAdmin: false,
+      scopes: []
+    }
+    const preparedGames = await preparePreview(
+      the(),
+      admin,
+      ids.league,
+      { mode: 'full' },
+      realClock
+    )
+    expect(preparedGames.solverLimitMs).equals(150_000)
+    const preparedPractices = await preparePracticePreview(
+      the(),
+      admin,
+      ids.league,
+      setup.divisionIds
+    )
+    expect(preparedPractices.input.solverLimitMs).equals(270_000)
     for (const field of fields) {
       const listed = setup.fields.find(row => row.id === field)!
       expect(listed.sizes).deep.equals(['46/60'])

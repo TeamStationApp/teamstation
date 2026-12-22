@@ -9,6 +9,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { motion, motionClean, type Session } from '../../../rigs/motionSession'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   apiGet,
@@ -30,6 +31,7 @@ import {
   requested,
   RESULT,
   SHORT_DIVISION_LINES,
+  WATCH_PAGE,
   WORKER
 } from '../../../rigs/schedule/autoScheduler'
 import { EMBLEMS } from '../../../rigs/tessWeb'
@@ -41,7 +43,10 @@ import { EMBLEMS } from '../../../rigs/tessWeb'
  * the build stops at its limit and the admin goes on, or uses the best
  * schedule found. A browser without WebAssembly is told it can't build.
  * After a build the Auto-Scheduler offers the previous preview, and the
- * packed league's 338 games publish in seconds.
+ * packed league's 338 games publish in seconds. In the `npll-practices`
+ * world, whose Mor2 another league owns and books, the log names each pass
+ * of a game build and of a practice build, whose time limits the server
+ * sizes to what each has to place.
  */
 
 const COMMAND = (scenario: string): string =>
@@ -52,7 +57,7 @@ const WORLD_LIMIT_MS = 3000
 
 /**
  * A stack's server runs without `testSettings`, so it sends every build the
- * full two minutes and ignores the world's 3 s. This stands in for that
+ * limit for its workload and ignores the world's 3 s. This stands in for that
  * setting: it gives the page's build the world's limit, and keeps what the
  * server sent where the scenario can read it.
  */
@@ -80,6 +85,72 @@ async function sentLimits(web: WebSession): Promise<number[]> {
     () => (window as unknown as { __solverLimits: number[] }).__solverLimits
   )
 }
+
+/**
+ * Keeps the time limit the server sent each build of the page, games then
+ * practices, and holds each finished build's upload until the scenario lets
+ * it go, so the modal can be read with its last pass done.
+ */
+const HOLD_RESULTS = `
+  window.__solverLimits = []
+  window.__letGo = () => undefined
+  const fetchBefore = window.fetch.bind(window)
+  window.fetch = async (input, init) => {
+    const { pathname } = new URL(String(input && input.url ? input.url : input), location.href)
+    if (/-previews\\/[^/]+\\/result$/.test(pathname))
+      await new Promise(resolve => { window.__letGo = resolve })
+    const response = await fetchBefore(input, init)
+    if (/-previews\\/preparations$/.test(pathname) && response.ok) {
+      const body = await response.clone().json()
+      window.__solverLimits.push(
+        body.solverLimitMs === undefined ? body.input.solverLimitMs : body.solverLimitMs
+      )
+    }
+    return response
+  }
+`
+
+/** Lets the held upload go, and waits for the preview it opens. */
+async function letResultGo(web: WebSession, path: string): Promise<void> {
+  await web.page.evaluate(() => {
+    ;(window as unknown as { __letGo: () => void }).__letGo()
+  })
+  await web.page.waitForFunction(
+    (wanted: string) => location.pathname.includes(wanted),
+    { timeout: 60_000 },
+    path
+  )
+}
+
+/** Waits for a line of the build's full log that holds `text`. */
+async function logged(
+  web: WebSession,
+  text: string,
+  timeoutMs: number
+): Promise<void> {
+  await eventually(async () => {
+    const log = await buildLog(web)
+    if (!log.some(line => line.includes(text)))
+      throw new Error(`No "${text}" line yet: ${log.join(' | ')}`)
+  }, timeoutMs)
+  // Its words fade in over the line's old ones, and the box scrolls to it.
+  await new Promise(resolve => setTimeout(resolve, 600))
+}
+
+/** The words of each log line among `wanted`, without times, in order. */
+function passes(log: readonly string[], wanted: readonly string[]): string[] {
+  return log
+    .map(line =>
+      line.replace(/^\d+:\d\d {2}/, '').replace(/ \([\d.]+ s\)$/, '')
+    )
+    .filter(line => wanted.includes(line))
+}
+
+/** The log's lines, which a clock ticks and new ones scroll: not the card's motion. */
+const LOG_LINES = [/\d+:\d\d\s/]
+
+/** The size of the proving screenshots, as the ones before were taken. */
+const PROOF_SIZE = { width: 1280, height: 900 }
 
 /** How long publishing the packed league's 338 games may take on a stack. */
 const PUBLISH_BOUND_MS = 10_000
@@ -165,7 +236,7 @@ async function buildAnswering(
   ctx: HarnessContext,
   web: WebSession,
   answer: 'Continue processing' | 'Use this schedule' | null,
-  options: { maxLimits?: number; limitShot?: string } = {}
+  options: { maxLimits?: number; limitShot?: string; watched?: Session } = {}
 ): Promise<Built> {
   const maxLimits = options.maxLimits ?? 0
   await web.m.tapOn({ text: 'Build schedule' })
@@ -175,7 +246,14 @@ async function buildAnswering(
   const awaitingFirst: boolean[] = []
   let shot = false
   for (;;) {
-    const shown = await modalOrPreview(web, [LIMIT_REACHED], 240_000)
+    let shown = ''
+    const reached = async (): Promise<void> => {
+      shown = await modalOrPreview(web, [LIMIT_REACHED], 240_000)
+    }
+    // The first limit's question comes and goes in the motion check.
+    const watched = limits.length === 0 ? options.watched : undefined
+    if (watched == null) await reached()
+    else await motion(watched, 'the question comes', reached, LOG_LINES)
     if (shown === PREVIEW_OPEN) break
     if (answer == null || limits.length >= maxLimits)
       throw new Error(`Time limit ${limits.length + 1} reached`)
@@ -203,7 +281,11 @@ async function buildAnswering(
       shot = said?.includes('Best found') === true
     }
     const lines = (await buildLog(web)).length
-    await web.m.tapOn({ text: answer })
+    const reply = async (): Promise<void> => {
+      await web.m.tapOn({ text: answer })
+    }
+    if (watched == null) await reply()
+    else await motion(watched, 'the question goes', reply, LOG_LINES)
     const usedNone = answer === 'Use this schedule' && said?.includes(NONE_YET)
     if (usedNone === true) {
       const text = await modalText(web)
@@ -297,13 +379,15 @@ export default defineHarness({
     'src/app/scheduling/buildLog.ts',
     'src/app/screens/AutoSchedulerScreen.tsx',
     'src/app/screens/SchedulePreviewScreen.tsx',
+    'src/common/autoScheduler/solverLimit.ts',
+    'src/common/practiceScheduler/**',
     'src/common/scheduler/**',
     'src/server/autoScheduler/**',
     'src/server/groups/rights.ts',
     'src/server/routes/schedulePreviews.ts'
   ],
   stack: 'isolated',
-  fixtures: ['packed-league', 'packed-league-limit'],
+  fixtures: ['packed-league', 'packed-league-limit', 'npll-practices'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
@@ -411,10 +495,13 @@ export default defineHarness({
         world: 'packed-league-limit',
         beforeLoad: WORLD_LIMIT
       })
+      const watched: Session = { ctx, web, reduced: false, reports: [] }
       const built = await buildAnswering(ctx, web, 'Continue processing', {
         maxLimits: 10,
-        limitShot: ctx.artifact('limit-reached.png')
+        limitShot: ctx.artifact('limit-reached.png'),
+        watched
       })
+      motionClean(watched)
       const sent = await sentLimits(web)
       writeTimings(ctx, 'limit-continue', built, [
         `Continue processing tapped ${built.limits.length} times`,
@@ -479,6 +566,75 @@ export default defineHarness({
           expect(text.split(TIME_LIMIT_LINE).length - 1).greaterThan(0)
         }
       })
+    },
+
+    'named-passes': async ctx => {
+      const { ids } = await ctx.fixture('npll-practices')
+      const web = await ctx.browser(PROOF_SIZE, {
+        beforeLoad: WATCH_PAGE + HOLD_RESULTS
+      })
+      const open = async (): Promise<void> => {
+        await web.m.openLink({
+          link: `${ctx.stack.origin}/groups/league/${encodeURIComponent(ids.league)}/scheduler`
+        })
+      }
+      await web.m.openLink({ link: ctx.stack.origin })
+      await ctx.signIn('admin')
+      await open()
+
+      // Westside Owners' bookings hold Mor2 on four Saturdays: the build can
+      // only book over them.
+      const over = 'Booked over other leagues’ time'
+      await web.m.tapOn({ text: 'Build schedule', timeout: 30_000 })
+      await logged(web, over, 240_000)
+      await web.m.takeScreenshot(ctx.artifact('named-passes-games.png'))
+      await logged(web, 'Saving…', 240_000)
+      const games = await buildLog(web)
+      await letResultGo(web, '/previews/')
+      const gamePasses = [
+        'Placing games…',
+        'Games placed',
+        'Booking over other leagues’ time…',
+        over,
+        'Polishing options…'
+      ]
+      await ctx.checkpoint('games-built', {
+        expect: [{ text: PREVIEW_OPEN, timeout: 30_000 }],
+        readBack: async () => {
+          expect(passes(games, gamePasses)).deep.equals(gamePasses)
+          // 240 games to place: 30 s, and half a second each.
+          expect(await sentLimits(web)).deep.equals([30_000 + 240 * 500])
+        }
+      })
+
+      await open()
+      await web.m.tapOn({ text: 'Build practices', timeout: 30_000 })
+      await logged(web, 'Practices placed', 240_000)
+      await logged(web, 'Saving…', 30_000)
+      await web.m.takeScreenshot(ctx.artifact('named-passes-practices.png'))
+      const practices = await buildLog(web)
+      const [limit] = await sentLimits(web)
+      await letResultGo(web, '/practice-previews/')
+      await ctx.checkpoint('practices-built', {
+        readBack: async () => {
+          expect(
+            passes(practices, ['Placing practices…', 'Practices placed'])
+          ).deep.equals(['Placing practices…', 'Practices placed'])
+          // 960 practices to place: 30 s, and a quarter of a second each.
+          expect(limit).equals(30_000 + 960 * 250)
+        }
+      })
+      writeFileSync(
+        ctx.artifact('named-passes.log'),
+        [
+          `$ ${COMMAND('named-passes')}`,
+          'Games:',
+          ...games.map(line => `  ${line}`),
+          'Practices:',
+          ...practices.map(line => `  ${line}`),
+          ''
+        ].join('\n')
+      )
     },
 
     'no-solver': async ctx => {
