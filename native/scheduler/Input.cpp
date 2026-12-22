@@ -145,6 +145,18 @@ Settings readSettings(Input& input, const Value& value) {
   if (const Value* ids = optional(value, "fieldIds"))
     for (const Value& id : list(*ids, "fieldIds"))
       settings.fieldIds.push_back(input.fieldNames.intern(text(id, "fieldId")));
+  settings.fieldRank.assign(input.fieldNames.size(), 0);
+  for (const int id : settings.fieldIds) settings.fieldRank[id] = kLeastRank;
+  if (const Value* ranks = optional(value, "fieldRanks")) {
+    if (ranks->type != Value::Type::Object) bad("fieldRanks is not an object");
+    for (const auto& [id, rank] : ranks->object) {
+      const int field = input.fieldNames.find(id);
+      if (field < 0 || settings.fieldRank[field] == 0) continue;
+      const auto tenths = static_cast<int>(whole(rank, "fieldRanks"));
+      if (tenths < kLeastRank) bad("a field priority is under 1");
+      settings.fieldRank[field] = tenths;
+    }
+  }
   settings.fieldSize = input.sizes.intern(text(member(value, "fieldSize"), "fieldSize"));
   settings.gameMinutes = static_cast<int>(whole(member(value, "gameMinutes"), "gameMinutes"));
   settings.bufferMinutes =

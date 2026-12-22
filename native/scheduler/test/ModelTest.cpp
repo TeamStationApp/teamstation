@@ -1239,3 +1239,364 @@ TEST_CASE("a large run with groups is settled from a sample of its slots, its so
   CHECK_THROWS_AS(settle(run, &none), Failure);
   CHECK(calls == 3);
 }
+
+// ------------------------------------------------------ field priorities
+
+namespace {
+
+// The games each division has on each field: "10u@north".
+std::map<std::string, int> fieldsOf(const Settled& settled) {
+  std::map<std::string, int> out;
+  const Input& input = *settled.context->input;
+  for (size_t i = 0; i < settled.settlement.slots.size(); ++i)
+    if (const Slot* slot = settled.settlement.slots[i])
+      out[settled.settlement.matchups[i].divisionId + "@" + input.fieldNames.name(slot->field)]++;
+  return out;
+}
+
+// A 10U and a 12U of `teams` teams each, on Oak North and Oak South, each
+// field open for `slots` games on one Saturday; one game a team.
+Run oakFields(int teams, int slots) {
+  Run run;
+  run.divisions.clear();
+  run.fields.clear();
+  const int minutes = 8 * 60 + slots * 100;
+  std::string until = std::to_string(100 + minutes / 60) + ":" + std::to_string(100 + minutes % 60);
+  until = until.substr(1, 3) + until.substr(5);
+  for (const char* id : {"10u", "12u"}) {
+    fixtures::Division division;
+    division.id = id;
+    division.participants.clear();
+    for (int team = 0; team < teams; ++team)
+      division.participants.push_back(std::string("tem_") + id + "_" + std::to_string(team));
+    division.fieldIds = {"north", "south"};
+    division.regularGames = 1;
+    division.startsOn = division.endsOn = "2027-03-06";
+    division.windows = {{"2027-03-06", "2027-03-06", {{{6}, "08:00", until}}}};
+    run.divisions.push_back(division);
+  }
+  for (const char* id : {"north", "south"}) {
+    fixtures::Field field;
+    field.id = id;
+    field.hours = {{{6}, "08:00", until}};
+    run.fields.push_back(field);
+  }
+  return run;
+}
+
+void rank(Run& run, size_t division, int north, int south) {
+  run.divisions[division].fieldRanks = {{"north", north}, {"south", south}};
+}
+
+// Settles a run, counting the solves of each phase.
+struct Ranked {
+  double clock = 0;
+  std::vector<std::string> steps;
+  std::vector<Decision> answers;
+  size_t asked = 0;
+  std::map<std::string, int> solves;
+  // The time limit each priority solve was given, in seconds.
+  std::vector<double> seconds;
+  // Stands in for the priority solves, by their turn.
+  std::function<std::optional<SolveResult>(int, const Model&)> pass;
+
+  Settled settle(const Run& run) {
+    Reporter reporter;
+    reporter.emit = [this](const std::string& text) {
+      const json::Value event = json::parse(text);
+      if (fixtures::text(event.find("kind")) == "phase-start")
+        steps.push_back(fixtures::text(event.find("phase")));
+      if (fixtures::text(event.find("kind")) == "limit") steps.push_back("limit");
+    };
+    reporter.decide = [this] { return answers.at(asked++); };
+    Session session(&reporter, 40'000, [this] { return clock; });
+    ExactOptions options;
+    options.session = &session;
+    const Solver solver = [&](const Model& model, const Limits& limits) {
+      const std::string step = steps.back() == "limit" ? "fieldPriority" : steps.back();
+      const int turn = solves[step]++;
+      if (step == "fieldPriority") {
+        seconds.push_back(limits.seconds);
+        if (pass)
+          if (const auto answer = pass(turn, model)) return *answer;
+      }
+      return highsSolver(7, &session)(model, limits);
+    };
+    Settled out;
+    out.context = fixtures::context(run);
+    out.settlement = exactSettle(*out.context, solver, options);
+    out.teams = replay(*out.context, out.settlement);
+    return out;
+  }
+};
+
+using Fields = std::map<std::string, int>;
+
+}  // namespace
+
+TEST_CASE("field priorities: the numbers a division is sent, in tenths, and the levels that compete") {
+  Run run = oakFields(2, 1);
+  CHECK(fixtures::context(run)->levels.empty());
+  rank(run, 0, 20, 20);
+  rank(run, 1, 20, 20);
+  CHECK(fixtures::context(run)->levels.empty());
+  // A field left out has 1; one not in the run is passed over.
+  run.divisions[0].fieldRanks = {{"north", 49}, {"elsewhere", 70}};
+  const auto context = fixtures::context(run);
+  CHECK(context->levels == std::vector<int>{49, 20, 10});
+  const int north = context->input->fieldNames.find("north");
+  for (const Slot& slot : context->divisions[0].slots)
+    CHECK(slot.rank == (slot.field == north ? 49 : 10));
+  // One division's row alone competes; a field it does not use has none.
+  rank(run, 0, 30, 40);
+  run.divisions[1].fieldIds = {"south"};
+  run.divisions[1].fieldRanks = {{"north", 90}, {"south", 40}};
+  const auto alone = fixtures::context(run);
+  CHECK(alone->levels == std::vector<int>{40, 30});
+  CHECK(alone->divisions[1].settings().fieldRank[static_cast<size_t>(north)] == 0);
+  // Every number past the fifth shares the sixth level.
+  std::vector<std::string> fields;
+  run.fields.clear();
+  std::map<std::string, int> ranks;
+  for (int i = 0; i < 20; ++i) {
+    fixtures::Field field;
+    field.id = "f" + std::to_string(i);
+    run.fields.push_back(field);
+    fields.push_back(field.id);
+    ranks[field.id] = 10 * (i + 1);
+  }
+  run.divisions.resize(1);
+  run.divisions[0].fieldIds = fields;
+  run.divisions[0].fieldRanks = ranks;
+  CHECK(fixtures::context(run)->levels == std::vector<int>{200, 190, 180, 170, 160, 10});
+  run.divisions[0].fieldRanks["f0"] = 9;
+  CHECK_THROWS(fixtures::context(run));
+}
+
+TEST_CASE("field priorities: a field with one slot goes to the division with the higher number on it") {
+  // 10U has Oak North 5 and Oak South 4, 12U 2 and 1, and each one game.
+  Run run = oakFields(2, 1);
+  rank(run, 0, 50, 40);
+  rank(run, 1, 20, 10);
+  Ranked ranked;
+  const Settled tens = ranked.settle(run);
+  CHECK(fieldsOf(tens) == Fields{{"10u@north", 1}, {"12u@south", 1}});
+  CHECK(std::count(ranked.steps.begin(), ranked.steps.end(), "fieldPriority") == 4);
+  // The other way about, the 12U has it.
+  rank(run, 0, 20, 10);
+  rank(run, 1, 50, 40);
+  CHECK(fieldsOf(settled(run)) == Fields{{"10u@south", 1}, {"12u@north", 1}});
+}
+
+TEST_CASE("field priorities: every game on the higher number, and what it cannot hold on the next") {
+  Run run = oakFields(8, 4);
+  run.divisions.resize(1);
+  for (const bool north : {true, false}) {
+    CAPTURE(north);
+    rank(run, 0, north ? 50 : 10, north ? 10 : 50);
+    CHECK(fieldsOf(settled(run)) == Fields{{north ? "10u@north" : "10u@south", 4}});
+  }
+  // Three slots each: the count is that of equal numbers, one on the next.
+  Run less = oakFields(8, 3);
+  less.divisions.resize(1);
+  Ranked equal;
+  CHECK(placedOf(equal.settle(less)) == 4);
+  CHECK(equal.solves.count("fieldPriority") == 0);
+  CHECK(std::count(equal.steps.begin(), equal.steps.end(), "fieldPriority") == 0);
+  rank(less, 0, 50, 10);
+  CHECK(fieldsOf(settled(less)) == Fields{{"10u@north", 3}, {"10u@south", 1}});
+  // Two divisions that just fill both fields, each the first on its own.
+  Run full = oakFields(6, 3);
+  const Settled before = settled(full);
+  rank(full, 0, 50, 10);
+  rank(full, 1, 10, 50);
+  const Settled after = settled(full);
+  CHECK(placedOf(after) == placedOf(before));
+  CHECK(fieldsOf(after) == Fields{{"10u@north", 3}, {"12u@south", 3}});
+}
+
+TEST_CASE("field priorities: they never book over more time, nor cost a game") {
+  // Oak North, the higher, is another league's all day: four games fit on Oak
+  // South without it.
+  Run run = oakFields(8, 4);
+  run.divisions.resize(1);
+  rank(run, 0, 50, 10);
+  fixtures::Booking taken = fixtures::softly(saturday(14, 0), saturday(22, 0));
+  taken.field = "north";
+  run.bookings = {taken};
+  Ranked free;
+  const Settled kept = free.settle(run);
+  CHECK(overOf(kept) == 0);
+  CHECK(fieldsOf(kept) == Fields{{"10u@south", 4}});
+  // The higher number is solved for; every game has the lower one or more.
+  CHECK(free.solves["fieldPriority"] == 1);
+}
+
+TEST_CASE("field priorities: a crossover has its home division's number") {
+  // Two divisions of one group, a field each and one crossover a team. The
+  // hosts are the west's, whose field has the higher number.
+  for (const bool west : {true, false}) {
+    CAPTURE(west);
+    Run run = oakFields(1, 2);
+    run.divisions[0].fieldIds = {"north"};
+    run.divisions[1].fieldIds = {"south"};
+    run.divisions[0].fieldRanks = {{"north", west ? 50 : 10}};
+    run.divisions[1].fieldRanks = {{"south", west ? 10 : 50}};
+    // A second field each, so that the numbers compete.
+    fixtures::Field spare = run.fields[0];
+    spare.id = "spare";
+    run.fields.push_back(spare);
+    for (fixtures::Division& division : run.divisions) {
+      division.fieldIds.push_back("spare");
+      division.fieldRanks["spare"] = 10;
+    }
+    run.groups = {{"grp", {"10u", "12u"}, 1}};
+    CHECK(fieldsOf(settled(run)) == Fields{{west ? "10u@north" : "12u@south", 1}});
+  }
+}
+
+TEST_CASE("field priorities: twenty numbers are six levels after the count and the booked-over solve") {
+  Run run = oakFields(8, 4);
+  run.fields.clear();
+  int number = 20;
+  for (fixtures::Division& division : run.divisions) {
+    division.fieldIds.clear();
+  }
+  for (int i = 0; i < 10; ++i) {
+    fixtures::Field field;
+    field.id = "f" + std::to_string(i);
+    field.hours = {{{6}, "08:00", "09:40"}};
+    run.fields.push_back(field);
+    for (fixtures::Division& division : run.divisions) {
+      division.fieldIds.push_back(field.id);
+      division.fieldRanks[field.id] = 10 * number--;
+    }
+  }
+  fixtures::Booking taken = fixtures::softly(saturday(14, 0), saturday(15, 40));
+  taken.field = "f0";
+  fixtures::Booking other = taken;
+  other.field = "f1";
+  fixtures::Booking third = taken;
+  third.field = "f2";
+  run.bookings = {taken, other, third};
+  Ranked ranked;
+  const Settled settled = ranked.settle(run);
+  CHECK(ranked.solves == std::map<std::string, int>{
+                             {"targets", 1}, {"bookedOver", 1}, {"fieldPriority", 5}});
+  CHECK(std::count(ranked.steps.begin(), ranked.steps.end(), "fieldPriority") == 6);
+  CHECK(settled.settlement.provenOptimal);
+  // The levels share what is left of the one limit; every game is on the
+  // last already, which so is not solved.
+  REQUIRE(ranked.seconds.size() == 5);
+  for (size_t i = 0; i < 5; ++i)
+    CHECK(ranked.seconds[i] == doctest::Approx(40.0 / static_cast<double>(6 - i)));
+}
+
+TEST_CASE("field priorities: at the limit, going on, using the levels so far, and canceling") {
+  Run run = oakFields(8, 4);
+  run.divisions.resize(1);
+  // The higher number is on a field the count's solve does not fill.
+  Ranked equal;
+  const bool north = fieldsOf(equal.settle(run))["10u@north"] < 4;
+  rank(run, 0, north ? 50 : 10, north ? 10 : 50);
+  // A level stopped at its limit with the start it was given.
+  const auto late = [](Ranked& ranked) {
+    ranked.pass = [&ranked](int turn, const Model& model) -> std::optional<SolveResult> {
+      if (turn > 0) return std::nullopt;
+      ranked.clock += 40'000;
+      SolveResult result{SolveStatus::Optimal, 0, model.start};
+      result.proven = false;
+      return result;
+    };
+  };
+  Ranked going;
+  late(going);
+  going.answers = {Decision::Continue};
+  CHECK(fieldsOf(going.settle(run)) == Fields{{north ? "10u@north" : "10u@south", 4}});
+  CHECK(going.asked == 1);
+  CHECK(going.solves["fieldPriority"] == 2);
+  // The level goes on with half of a new limit, one more being after it.
+  CHECK(going.seconds == std::vector<double>{20, 20});
+
+  Ranked using_;
+  late(using_);
+  using_.answers = {Decision::Use};
+  const Settled used = using_.settle(run);
+  CHECK(placedOf(used) == 4);
+  CHECK(using_.solves["fieldPriority"] == 1);
+  // The counts were proven before.
+  CHECK(used.settlement.provenOptimal);
+
+  Ranked stopped;
+  late(stopped);
+  stopped.answers = {Decision::Cancel};
+  CHECK_THROWS_WITH_AS(stopped.settle(run), "The build was canceled", Failure);
+
+  // A level that stops at its share, with time left, gives way to the next;
+  // one that fails leaves the schedule as it was.
+  Ranked share;
+  share.pass = [](int, const Model& model) -> std::optional<SolveResult> {
+    SolveResult result{SolveStatus::Optimal, 0, model.start};
+    result.proven = false;
+    return result;
+  };
+  CHECK(placedOf(share.settle(run)) == 4);
+  CHECK(share.solves["fieldPriority"] == 1);
+  CHECK(share.asked == 0);
+  Ranked failing;
+  failing.pass = [](int, const Model&) { return SolveResult{}; };
+  CHECK(placedOf(failing.settle(run)) == 4);
+}
+
+TEST_CASE("field priorities: a recalculation and the floors have them too") {
+  Run again = oakFields(8, 4);
+  again.divisions.resize(1);
+  rank(again, 0, 10, 50);
+  again.required = true;
+  again.matchups = {{"m1", "10u", "tem_10u_0", "tem_10u_1"}, {"m2", "10u", "tem_10u_2", "tem_10u_3"}};
+  CHECK(fieldsOf(settled(again)) == Fields{{"10u@south", 2}});
+}
+
+TEST_CASE("field priorities: a large run's levels are settled from a sample of their slots") {
+  // Three leagues, each division on a morning and a midday field of its own.
+  Run run = fixtures::largestRun(3);
+  run.divisions = {run.divisions[0], run.divisions[2], run.divisions[4]};
+  const std::vector<int> everyDay{0, 1, 2, 3, 4, 5, 6};
+  const std::vector<fixtures::Hours> morning{{everyDay, "08:00", "11:10"}};
+  const std::vector<fixtures::Hours> midday{{everyDay, "11:20", "14:30"}};
+  run.fields.clear();
+  int number = 60;
+  for (int league = 0; league < 3; ++league) {
+    fixtures::Division& division = run.divisions[static_cast<size_t>(league)];
+    division.participants.resize(6);
+    const std::string name = std::to_string(league);
+    run.fields.push_back(fixtures::leagueField("am" + name, league, 3, morning));
+    run.fields.push_back(fixtures::leagueField("noon" + name, league, 3, midday));
+    division.fieldIds = {"fld_am" + name, "fld_noon" + name};
+    division.fieldRanks["fld_am" + name] = number;
+    division.fieldRanks["fld_noon" + name] = number - 10;
+    number -= 20;
+  }
+  const auto context = fixtures::context(run);
+  REQUIRE(context->levels.size() == 6);
+  const auto full = targetModel(*context, 400'000);
+  REQUIRE(full);
+  Ranked ranked;
+  int whole = 0;
+  ranked.pass = [&](int, const Model& model) -> std::optional<SolveResult> {
+    const auto open = std::count_if(
+        model.colUpper.begin(), model.colUpper.end(), [](double upper) { return upper > 0; });
+    if (static_cast<size_t>(open) * 4 > full->model.colCost.size()) ++whole;
+    return std::nullopt;
+  };
+  const Settled settled = ranked.settle(run);
+  for (const auto& [team, games] : settled.teams) CHECK(games == 12);
+  CHECK(whole == 0);
+  // Every game on its host's higher number.
+  for (const Slot* slot : settled.settlement.slots) {
+    REQUIRE(slot != nullptr);
+    const auto& ranks =
+        settled.context->divisions[static_cast<size_t>(slot->division)].settings().fieldRank;
+    CHECK(slot->rank == *std::max_element(ranks.begin(), ranks.end()));
+  }
+}
