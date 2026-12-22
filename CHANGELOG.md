@@ -88,6 +88,7 @@
 - fixed: Analytics: stopping the server waits for a running prune of old analytics, and prunes never overlap
 - fixed: Test infrastructure: on iOS 27 the message-actions spotlight counts as settled while the keyboard's glass edge shimmers a few levels with nothing moving, so the keyboard-open controls row no longer times out with the spotlight fully shown
 - fixed: A live video in Safari on an iPhone starts playing instead of staying blank
+- fixed: Test infrastructure: the chat preview and message link checks read which browser is in front on Android and on the web, so link-previews and message-links run again
 - changed: Every tab strip shows its tabs as plain labels with one pill that slides to the selected tab, Liquid Glass on iOS
 - changed: The header's glass grows down over a screen's pinned tabs and sticky sections as they scroll up to it, so what scrolls under them blurs as it does under the header
 - fixed: Safari on iPhone: a live game's angle grid starts playing soon after going full screen or a scrub, instead of seconds late or not at all
