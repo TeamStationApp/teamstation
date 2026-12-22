@@ -1100,7 +1100,8 @@ instead` is below the fold, so the flow scrolls to it.
   is `web.teamstation.app` and its link host `app.teamstation.app`, so a
   production build names the site apart in `TS_WEB_CREDENTIALS_HOST`
   (`webCredentialsHost` in `Masonfile.ts` for Mason's builds,
-  `scripts/clientConfig.mjs` for a local iOS one; unset, it is the link host).
+  `scripts/clientConfig.mjs` and `android/app/build.gradle` for local ones;
+  elsewhere it is the link host).
   iOS claims it through `webcredentials:` in `TeamStation.entitlements`, Android
   through the `asset_statements` string in `android/app/build.gradle`. The
   server grants it back on its public origin's host only: `webcredentials` in

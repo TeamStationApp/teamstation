@@ -144,11 +144,12 @@ android {
             googleMapsApiKey: System.getenv("GOOGLE_MAPS_ANDROID_API_KEY") ?: ""]
         // The app's claim on the web sign-in's host for shared credentials: that
         // host's assetlinks.json grants get_login_creds back to it. It is the
-        // link host unless the build names another (Masonfile.ts: production's
-        // site has a host of its own). Only a build with a link host declares it
-        // (src/appLinks/AndroidManifest.xml).
+        // link host unless the build names another, or is for production, whose
+        // site has a host of its own (PRODUCTION_WEB_HOST, Masonfile.ts). Only a
+        // build with a link host declares it (src/appLinks/AndroidManifest.xml).
         if (appLinkHost) {
-            def webCredentialsHost = System.getenv("TS_WEB_CREDENTIALS_HOST") ?: appLinkHost
+            def webCredentialsHost = System.getenv("TS_WEB_CREDENTIALS_HOST") ?:
+                (appLinkHost == "app.teamstation.app" ? "web.teamstation.app" : appLinkHost)
             resValue "string", "asset_statements",
                 "[{\\\"include\\\": \\\"https://${webCredentialsHost}/.well-known/assetlinks.json\\\"}]"
         }
