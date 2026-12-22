@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Platform, Text, View } from 'react-native'
 
 import type { Session, SignInWait, TeamStationClient } from '../../common/api'
-import { Button, Card, Screen, TextField } from '../components'
+import { Button, Card, CredentialForm, Screen, TextField } from '../components'
 import { analyticsError, useAnalytics } from '../observability/AnalyticsContext'
 import { signInRequest } from '../platform/signInRequest'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -164,7 +164,7 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
   const canSend = email.trim().length > 3
 
   /**
-   * What Enter in the address field does, and what the web form's submit
+   * What Enter in any of the fields does, and what the web form's submit
    * does. It holds to what the visible button allows, so a password manager's
    * submit neither starts a second sign-in nor sends an empty code.
    */
@@ -187,7 +187,7 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
           </Text>
         </View>
 
-        <SignInForm onSubmit={submit}>
+        <CredentialForm onSubmit={submit}>
           <TextField
             label="E-mail address"
             testID={loginFieldTestId(LOGIN_EMAIL_ID, Platform.OS)}
@@ -224,7 +224,7 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
               onChangeText={setPassword}
               secure
               autoComplete="current-password"
-              onSubmitEditing={signInWithPassword}
+              onSubmitEditing={submit}
             />
           )}
 
@@ -237,7 +237,7 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
               keyboardType="number-pad"
               autoComplete="one-time-code"
               autoFocus
-              onSubmitEditing={signInWithCode}
+              onSubmitEditing={submit}
             />
           )}
 
@@ -268,7 +268,7 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
               onPress={sendCode}
             />
           )}
-        </SignInForm>
+        </CredentialForm>
 
         {method === 'code' && codeSent && (
           <Text style={styles.sent}>
@@ -300,59 +300,6 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
       </Card>
     </Screen>
   )
-}
-
-/**
- * On the web, the sign-in fields sit in a real `<form>`.
- *
- * Safari pairs a password with its username by the form both fields belong
- * to: with only `div`s around them, its Save Password sheet after a sign-in
- * came up with an empty User Name, so the saved password was offered to
- * nobody. The form only groups the fields: `display: contents` keeps it out
- * of the card's layout, `noValidate` keeps the browser's own e-mail check
- * out of the way, and a submit — a password manager filling and submitting
- * it — runs the screen's own sign-in instead of loading a page. Enter in a
- * field never reaches it: the fields' `onSubmitEditing` handles Enter and
- * react-native-web cancels the key's default.
- *
- * `HTMLFormElement.submit()` fires no submit event, so a filler that calls it
- * would load the page again and lose what was typed. `method="dialog"` makes
- * that submit do nothing, as a form outside a dialog has nothing to close,
- * even for an extension calling it from its own isolated script world. A
- * caller in the page's world reaches this form's own `submit()`, which asks
- * for a submit the ordinary way, so `onSubmit` signs in. (An
- * `action="javascript:void 0"` would not do: the CSP's `script-src` blocks
- * `javascript:` URLs, src/buildCsp.mjs.)
- *
- * A phone has no forms, and gets the fields exactly as before.
- */
-function SignInForm(props: {
-  onSubmit: () => void
-  children: React.ReactNode
-}): React.ReactElement {
-  if (Platform.OS !== 'web') return <>{props.children}</>
-  return React.createElement(
-    'form',
-    {
-      noValidate: true,
-      method: 'dialog',
-      style: { display: 'contents' },
-      ref: routeSubmitThroughEvent,
-      onSubmit: (event: React.SyntheticEvent<HTMLFormElement>) => {
-        event.preventDefault()
-        props.onSubmit()
-      }
-    },
-    props.children
-  )
-}
-
-/** Makes `form.submit()` a `requestSubmit()`, which fires the submit event. */
-export function routeSubmitThroughEvent(form: HTMLFormElement | null): void {
-  if (form == null) return
-  form.submit = () => {
-    form.requestSubmit()
-  }
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({

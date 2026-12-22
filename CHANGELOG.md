@@ -23,6 +23,9 @@
 - added: Test infrastructure: a scenario switched off for a known app bug can be switched off on some surfaces only, and each run there finishes blocked naming the bug; phone playback's one-angle rows are switched off in Safari on iPhone until its seek bug is fixed
 - added: Builds: `npm run -s motion-check -- <job.ts>` samples a web page on every animation frame around each state change a job file makes, with motion on and with Reduce Motion, and flags a snap, a jump, a squashed or stretched text, a first frame that moves the wrong way, a text that changes at full opacity in one frame, and anything that appears or leaves at full opacity in one frame, with a report and a frame strip for each, and says when the page never went still around a change or nothing changed after it; a spec wraps a change in `checkMotion` for the same check
 - added: Test infrastructure: a spec can keep a scenario to some of its surfaces; the sign-in row that types a decomposed accent runs on Android and Chromium only, as no iOS keyboard sends a combining mark alone
+- added: Password managers recognize the email on the sign-in screen as the username, so a saved password is offered for the right account
+- added: The Account password form shows the account email, so a password manager saves or updates the password for that account
+- added: The iOS and Android apps share saved passwords with the TeamStation website
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
@@ -186,9 +189,6 @@
 - added: A league's settings have a SafeSport switch for leagues that are SafeSport Local Affiliated Organizations: a direct message between someone 13 to 17 on one of its teams and an adult who is not their guardian or family must then include a second adult: their guardian, an adult family member, or an adult coach, assistant or admin of their team. An adult no more than 4 years older needs no second adult
 - added: Guardians and site administrators can change a person's age from Player Settings; only a site administrator can give a first age, make an adult a minor, or clear an age
 - added: The web page describes TeamStation ("where a team keeps its games, scores, and video") to search engines, web filters and browsers without JavaScript
-- added: Password managers recognize the email on the sign-in screen as the username, so a saved password is offered for the right account
-- added: The Account password form shows the account email, so a password manager saves or updates the password for that account
-- added: The iOS and Android apps share saved passwords with the TeamStation website
 - changed: A game's sponsor logo and reels follow the viewer's team, and neutral viewers keep one stable pick
 - changed: Scoring: network, sync and roster-conflict messages show in one yellow bar at the bottom of the screen; nothing moves when one appears.
 - changed: Web scoring on a phone: the buttons and the scoring log stay above the browser's toolbar, with no white around it.

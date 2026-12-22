@@ -183,6 +183,47 @@ describe('the text field while it is typed into', function () {
   })
 })
 
+describe('a locked username', function () {
+  const os = Platform.OS
+  afterEach(async function () {
+    Platform.OS = os
+    await unmount()
+  })
+  const locked = (autoComplete: 'username' | 'email'): React.ReactElement => (
+    <TextField
+      label="Account email"
+      value="jose@example.com"
+      autoComplete={autoComplete}
+      locked
+      onChangeText={() => {}}
+    />
+  )
+
+  it('is read-only on iOS and the web', async function () {
+    for (const platform of ['ios', 'web'] as const) {
+      Platform.OS = platform
+      await mount(locked('username'))
+      expect(input().readOnly, platform).equals(true)
+      await unmount()
+    }
+  })
+
+  it('stays an enabled input on Android, for its autofill hint, and keeps its text', async function () {
+    Platform.OS = 'android'
+    await mount(locked('username'))
+    expect(input().readOnly).equals(false)
+    expect(find('Clear Account email')).equals(undefined)
+    await fill('Account email', 'someone@else.example')
+    expect(input().value).equals('jose@example.com')
+  })
+
+  it('is disabled on Android as any other locked field', async function () {
+    Platform.OS = 'android'
+    await mount(locked('email'))
+    expect(input().readOnly).equals(true)
+  })
+})
+
 describe("a screen reader's Clear on the web", function () {
   afterEach(unmount)
 

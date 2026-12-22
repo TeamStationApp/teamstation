@@ -24,6 +24,7 @@ import {
   ButtonIcon,
   Card,
   CardContent,
+  CredentialForm,
   DangerText,
   HeroCard,
   ListCard,
@@ -345,6 +346,42 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
         setBusy('')
       })
   }
+
+  // What the Save button allows, held to by the web form's submit as well.
+  const canSavePassword =
+    busy === '' &&
+    newPasswordRequirements(password).valid &&
+    samePassword(password, confirmation) &&
+    preparationError === '' &&
+    (reset == null || resetCode.trim() !== '')
+  const savePassword = (): void => {
+    if (!canSavePassword) return
+    run(
+      'password',
+      async () => {
+        const signal = passwordLifetime.current?.signal
+        const value = await client.setAccountPassword(
+          password,
+          currentPassword,
+          reset == null
+            ? undefined
+            : { requestId: reset.requestId, code: resetCode },
+          preparation.current,
+          signal
+        )
+        if (signal?.aborted === true) return
+        accept(value)
+        setReset(undefined)
+        setResetCode('')
+        setCurrentPassword('')
+        setPassword('')
+        setConfirmation('')
+        setPasswordOpen(false)
+        setNotice({ section: 'password', message: 'Password saved' })
+      },
+      'savePassword'
+    )
+  }
   const feedback = (section: string): React.ReactNode =>
     notice?.section === section ? (
       <Text accessibilityLiveRegion="polite" style={styles.feedback}>
@@ -589,7 +626,7 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
                       }}
                     />
                   ) : (
-                    <>
+                    <CredentialForm onSubmit={savePassword}>
                       {/* Password managers store a password against the
                           username beside it. Without one, iOS and Google
                           offer to save or update a password for no account.
@@ -692,50 +729,8 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
                           label="Save password"
                           busy={busy === 'savePassword'}
                           busyLabel="Saving password"
-                          disabled={
-                            busy !== '' ||
-                            !newPasswordRequirements(password).valid ||
-                            !samePassword(password, confirmation) ||
-                            preparationError !== '' ||
-                            (reset != null && resetCode.trim() === '')
-                          }
-                          onPress={() => {
-                            run(
-                              'password',
-                              async () => {
-                                if (!samePassword(password, confirmation))
-                                  throw new Error(
-                                    'The new passwords do not match'
-                                  )
-                                const signal = passwordLifetime.current?.signal
-                                const value = await client.setAccountPassword(
-                                  password,
-                                  currentPassword,
-                                  reset == null
-                                    ? undefined
-                                    : {
-                                        requestId: reset.requestId,
-                                        code: resetCode
-                                      },
-                                  preparation.current,
-                                  signal
-                                )
-                                if (signal?.aborted === true) return
-                                accept(value)
-                                setReset(undefined)
-                                setResetCode('')
-                                setCurrentPassword('')
-                                setPassword('')
-                                setConfirmation('')
-                                setPasswordOpen(false)
-                                setNotice({
-                                  section: 'password',
-                                  message: 'Password saved'
-                                })
-                              },
-                              'savePassword'
-                            )
-                          }}
+                          disabled={!canSavePassword}
+                          onPress={savePassword}
                         />
                         <Button
                           label="Cancel password change"
@@ -752,7 +747,7 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
                           }}
                         />
                       </View>
-                    </>
+                    </CredentialForm>
                   )}
                   {feedback('password')}
                 </Card>

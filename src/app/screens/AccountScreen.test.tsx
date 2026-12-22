@@ -1184,6 +1184,49 @@ describe('Account settings screen', () => {
     expect(button('Change password')).equals(undefined)
     expect(usernameField()).equals(null)
   })
+  it('holds the username and the passwords in one form on the web, whose submit obeys the Save button', async () => {
+    const f = fixture()
+    const saves = (): number =>
+      f.calls.filter(call => call === '/me/account/password').length
+    const submitForm = async (): Promise<void> => {
+      await act(async () => {
+        document
+          .querySelector('form')!
+          .dispatchEvent(
+            new window.Event('submit', { bubbles: true, cancelable: true })
+          )
+        await delay()
+      })
+    }
+    const formOf = (label: string): Element | null | undefined =>
+      document.querySelector(`input[aria-label="${label}"]`)?.closest('form')
+    const expectOneForm = (...labels: string[]): void => {
+      expect(document.querySelectorAll('form').length).equals(1)
+      for (const label of labels)
+        expect(formOf(label), label).equals(document.querySelector('form'))
+    }
+    await render(<AccountScreen {...f} onSignOut={() => undefined} />)
+    expect(document.querySelector('form')).equals(null)
+    await press('Set password')
+    expectOneForm('Account email', 'New password', 'Confirm new password')
+    await change('New password', 'invented test password')
+    await change('Confirm new password', 'different')
+    await submitForm()
+    expect(saves(), 'passwords that differ').equals(0)
+    await change('Confirm new password', 'invented test password')
+    await submitForm()
+    expect(saves()).equals(1)
+    expect(text()).includes('Password saved')
+    expect(document.querySelector('form')).equals(null)
+    await press('Change password')
+    expectOneForm('Account email', 'Current password', 'New password')
+    await press('Reset with an email code')
+    expectOneForm('Account email', 'Password reset code', 'New password')
+    await change('New password', 'invented reset password')
+    await change('Confirm new password', 'invented reset password')
+    await submitForm()
+    expect(saves(), 'no reset code').equals(1)
+  })
   it('names the primary address in the password form, or no username without an address', async () => {
     const usernameValue = (): string | undefined =>
       document.querySelector<HTMLInputElement>(

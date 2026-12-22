@@ -162,6 +162,14 @@ export function TextField(props: TextFieldProps): React.ReactElement {
   const refocus = useRef<'focus' | 'announce' | null>(null)
   useScreenReaderWatch()
   const { locked } = props
+  // Android leaves a disabled input's autofill hint and value out of what it
+  // hands a password manager, so a locked username would name no account. It
+  // stays enabled there, and nothing can edit it: no touch reaches it, focus
+  // raises no keyboard, and text put in it is put back.
+  const lockedUsername =
+    Platform.OS === 'android' &&
+    locked === true &&
+    props.autoComplete === 'username'
   useEffect(() => {
     const node = input.current
     const how = refocus.current
@@ -216,7 +224,10 @@ export function TextField(props: TextFieldProps): React.ReactElement {
           testID={props.testID}
           accessibilityLabel={label}
           value={value}
-          editable={props.disabled !== true && props.locked !== true}
+          editable={
+            lockedUsername || (props.disabled !== true && props.locked !== true)
+          }
+          {...(lockedUsername ? LOCKED_USERNAME : {})}
           multiline={props.multiline}
           maxLength={props.maxLength}
           onChangeText={onChangeText}
@@ -345,6 +356,14 @@ function useScreenReaderWatch(): void {
     }
   }, [])
 }
+
+/** What keeps an enabled input from being edited (Android's locked username). */
+const LOCKED_USERNAME = {
+  pointerEvents: 'none',
+  showSoftInputOnFocus: false,
+  caretHidden: true,
+  contextMenuHidden: true
+} as const
 
 /** The web's mousedown on Clear, which would otherwise take focus from the field. */
 const KEEP_FOCUS: object = {

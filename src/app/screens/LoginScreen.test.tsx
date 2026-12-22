@@ -14,6 +14,32 @@ const input = (label: string): HTMLInputElement => {
   return node!
 }
 
+/** The web form's own submit, as a password manager makes it. */
+const submitForm = async (): Promise<void> => {
+  await act(async () => {
+    document
+      .querySelector('form')!
+      .dispatchEvent(
+        new window.Event('submit', { bubbles: true, cancelable: true })
+      )
+  })
+  await settle(0)
+}
+
+/** Enter pressed in a field, as a person at a keyboard submits. */
+const pressEnter = async (label: string): Promise<void> => {
+  await act(async () => {
+    input(label).dispatchEvent(
+      new window.KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true
+      })
+    )
+  })
+  await settle(0)
+}
+
 /** A client whose sign-in calls are recorded and never reach a server. */
 function client(): {
   client: TeamStationClient
@@ -151,7 +177,7 @@ describe('Sign-in screen', () => {
     expect(input('Password').value).equals('synthetic-password')
   })
 
-  it('applies the button’s guards to a form submit', async () => {
+  it('applies the button’s guards to a form submit and to Enter', async () => {
     const f = client()
     let finish: (() => void) | undefined
     f.client.signInWithPassword = async email => {
@@ -163,26 +189,18 @@ describe('Sign-in screen', () => {
         ReturnType<TeamStationClient['signInWithPassword']>
       >
     }
-    const submitForm = async (): Promise<void> => {
-      await act(async () => {
-        document
-          .querySelector('form')!
-          .dispatchEvent(
-            new window.Event('submit', { bubbles: true, cancelable: true })
-          )
-      })
-      await settle(0)
-    }
     await mount(<LoginScreen client={f.client} onSignedIn={() => undefined} />)
     await press('Use a password instead')
     await fill('E-mail address', 'synthetic@example.com')
     // No password: nothing is signed in.
     await submitForm()
+    await pressEnter('Password')
     expect(f.passwordSignIns).deep.equals([])
     await fill('Password', 'synthetic-password')
     await submitForm()
     // A second submit while the first is in flight starts nothing.
     await submitForm()
+    await pressEnter('Password')
     expect(f.passwordSignIns).deep.equals(['synthetic@example.com'])
     await act(async () => {
       finish?.()
@@ -190,7 +208,7 @@ describe('Sign-in screen', () => {
     await settle(0)
   })
 
-  it('does not submit a short sign-in code from the form', async () => {
+  it('does not submit a short sign-in code from the form or by Enter', async () => {
     const f = client()
     const codeSignIns: string[] = []
     f.client.signInWithCode = async (_email, code) => {
@@ -198,16 +216,6 @@ describe('Sign-in screen', () => {
       return { user: { id: 'synthetic-user' } } as unknown as Awaited<
         ReturnType<TeamStationClient['signInWithCode']>
       >
-    }
-    const submitForm = async (): Promise<void> => {
-      await act(async () => {
-        document
-          .querySelector('form')!
-          .dispatchEvent(
-            new window.Event('submit', { bubbles: true, cancelable: true })
-          )
-      })
-      await settle(0)
     }
     await mount(<LoginScreen client={f.client} onSignedIn={() => undefined} />)
     await fill('E-mail address', 'synthetic@example.com')
@@ -218,9 +226,10 @@ describe('Sign-in screen', () => {
     expect(f.codesSent).deep.equals(['synthetic@example.com'])
     await fill('Sign-in code', '123')
     await submitForm()
+    await pressEnter('Sign-in code')
     expect(codeSignIns).deep.equals([])
     await fill('Sign-in code', '123456')
-    await submitForm()
+    await pressEnter('Sign-in code')
     expect(codeSignIns).deep.equals(['123456'])
   })
 })
