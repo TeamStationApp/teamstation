@@ -8,8 +8,15 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { appFetchThroughWindow } from '../../../rigs/appFetch'
 import { stackSql } from '../../../rigs/coach/coachApp'
-import { rest, sampleStep, slowMotion } from '../../../rigs/scoring/motionSteps'
+import { withReader } from '../../../rigs/readerSession'
+import {
+  rest,
+  sampleStep,
+  slowMotion,
+  startFilm
+} from '../../../rigs/scoring/motionSteps'
 import { micAtRest, swapLastBatters } from '../../../rigs/scoring/rosterFooter'
 
 /**
@@ -19,11 +26,12 @@ import { micAtRest, swapLastBatters } from '../../../rigs/scoring/rosterFooter'
  * the scorekeeper, the assistant and the member take turns in it, signed in
  * by their session cookie. The plays and the scorekeeper's lineup a
  * scenario needs while the coach's screen is open are scored through the
- * API, as the scorekeeper's own session would post them.
+ * API, as the scorekeeper's own session would post them. A walk measured with
+ * Reduce Motion is a scenario of its own: not every browser can ask for it.
  *
- * Everything that acts goes through maestro-d; the page is read. Each API
- * response's method, path and status is kept by a stand-in installed before
- * the page's own script (`RESPONSES`). C5, the dictated lineup, is
+ * Everything that acts goes through maestro-d; the page is read. The API
+ * responses to what a scenario then does are kept, each one's method, path
+ * and status, by a stand-in it puts in the open page (`RESPONSES`). C5, the dictated lineup, is
  * `scoring/coach-game/dictated-lineup`: it needs the real dictation model.
  */
 
@@ -79,11 +87,12 @@ const VISITORS = [
 ]
 
 /**
- * Every API response's method, path and status, from before the page runs.
+ * Every API response's method, path and status, from when it is put in.
  * With `window.__holdHealth` set, the server's word on what it offers waits
  * for `window.__releaseHealth()`, and is then the server's own.
  */
-const RESPONSES = `
+const RESPONSES = `(() => {
+  if (window.__responses != null) return;
   const healthWaiting = [];
   window.__releaseHealth = () => {
     window.__holdHealth = false;
@@ -102,7 +111,22 @@ const RESPONSES = `
       return answer;
     });
   };
-`
+})()`
+
+/** Page script for `holdLineupSaves`, over the page's `fetch` as it is. */
+const HOLD_LINEUP_SAVES = `(() => {
+  let release;
+  const released = new Promise(resolve => { release = resolve });
+  window.__releaseLineupSaves = () => { release() };
+  const send = window.fetch;
+  window.fetch = (input, init) => {
+    const url = typeof input === 'string' ? input : String(input && input.url ? input.url : input);
+    const method = String((init && init.method) || 'GET').toUpperCase();
+    return method === 'POST' && /\\/lineups$/.test(new URL(url, location.href).pathname)
+      ? released.then(() => send(input, init))
+      : send(input, init);
+  };
+})()`
 
 const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -235,7 +259,9 @@ class Web {
   constructor(
     readonly ctx: HarnessContext,
     readonly session: WebSession,
-    readonly fixture: Lineup
+    readonly fixture: Lineup,
+    /** Holds the server's word on what it offers, for the coach's editor. */
+    readonly holdHealth = false
   ) {}
 
   get m(): any {
@@ -244,6 +270,11 @@ class Web {
 
   get page(): WebSession['page'] {
     return this.session.page
+  }
+
+  /** The page's own path. */
+  async path(): Promise<string> {
+    return new URL(await this.session.web.url()).pathname
   }
 
   /** Signs this browser in as one of the world's people, by his cookie. */
@@ -316,6 +347,13 @@ class Web {
   /** Coach Game, opened from the game's pill. */
   async coachGame(): Promise<void> {
     await this.pills()
+    // His editor asks the server what it offers as it opens.
+    if (this.holdHealth) {
+      await this.watchResponses()
+      await this.page.evaluate(() => {
+        ;(window as any).__holdHealth = true
+      })
+    }
     await this.tap('Coach')
     await this.page.waitForSelector('[aria-label="Save Rosters"]', {
       timeout: 60000
@@ -357,6 +395,37 @@ class Web {
             .replace(/\W+$/, '')
         )
     )
+  }
+
+  /**
+   * Notes the batting order drawn at every frame from now on. Answers each
+   * different one, in turn.
+   */
+  async watchLineup(): Promise<() => Promise<string[][]>> {
+    await this.page.evaluate(() => {
+      const orders: string[][] = []
+      const watched = window as any
+      watched.__lineupOrders = orders
+      const look = (): void => {
+        if (watched.__lineupOrders !== orders) return
+        const rows = document.querySelectorAll(
+          '[data-roster-target^="lineup-"][data-roster-player]'
+        )
+        // A number that changes is drawn twice while it fades: the name is
+        // what follows the first jersey.
+        const names = [...rows].map(row => {
+          const found = /#\S+ ([A-Za-z]+)/.exec(String(row.textContent))
+          return found === null ? '' : found[1]
+        })
+        const last = orders[orders.length - 1]
+        if (last === undefined || last.join() !== names.join())
+          orders.push(names)
+        requestAnimationFrame(look)
+      }
+      look()
+    })
+    return async () =>
+      await this.page.evaluate(() => (window as any).__lineupOrders)
   }
 
   async waitLineup(names: string[]): Promise<void> {
@@ -503,7 +572,27 @@ class Web {
     return (await handle.jsonValue()) as { status: number }
   }
 
+  /**
+   * Keeps the next lineup saves from leaving the open page until the function
+   * it answers lets them go.
+   */
+  async holdLineupSaves(): Promise<() => Promise<void>> {
+    await this.watchResponses()
+    await this.page.evaluate(HOLD_LINEUP_SAVES)
+    return async () => {
+      await this.page.evaluate('window.__releaseLineupSaves()')
+    }
+  }
+
+  /** Puts `RESPONSES` in the open page, where the app's requests pass it. */
+  private async watchResponses(): Promise<void> {
+    await this.page.evaluate(RESPONSES)
+    await appFetchThroughWindow(this.page)
+  }
+
+  /** How many responses the page has had, counted from the first call on it. */
   async responses(): Promise<number> {
+    await this.watchResponses()
     return (await this.page.evaluate(
       () => (window as any).__responses.length
     )) as number
@@ -520,15 +609,14 @@ async function setUp(
   { reducedMotion = false, holdHealth = false } = {}
 ): Promise<{ fixture: Lineup; coach: Web }> {
   const fixture = await lineupWorld(ctx)
-  const session = await ctx.browser(
-    { width: WIDTH, height: HEIGHT },
-    {
-      reducedMotion,
-      beforeLoad: `${holdHealth ? 'window.__holdHealth = true;' : ''}${RESPONSES}`
-    }
+  const session = withReader(
+    await ctx.browser(
+      { width: WIDTH, height: HEIGHT },
+      reducedMotion ? { reducedMotion } : {}
+    )
   )
   session.page.setDefaultTimeout(30000)
-  return { fixture, coach: new Web(ctx, session, fixture) }
+  return { fixture, coach: new Web(ctx, session, fixture, holdHealth) }
 }
 
 /** One change of a walk: made as it is, measured, or filmed. */
@@ -688,7 +776,7 @@ async function footerWalk(
     await cancelShown(coach, false)
     await coach.waitLineup(before)
   })
-  expect(new URL(coach.page.url()).pathname).includes('/coach/')
+  expect(await coach.path()).includes('/coach/')
   expect(await coach.saveDisabled()).equals(true)
   await step('a second edit brings it again', edit)
   const mine = await coach.lineup()
@@ -699,6 +787,121 @@ async function footerWalk(
   })
   expect(await coach.lineup()).deep.equals(mine)
   expect((await coachFooter(coach)).save.opacity).lessThan(1)
+}
+
+/** The question asked before he leaves with changes not saved. */
+async function questionAsked(coach: Web): Promise<void> {
+  await coach.page.waitForFunction(
+    () => String(document.body.textContent).includes('Save or Discard Changes'),
+    { timeout: 15000 }
+  )
+}
+
+/**
+ * E13: a plan refused for want of a network, saved from the question. The
+ * screen stays with the cell staged, and the reason grows in above the
+ * editor, which it pushes down, then shrinks away on Cancel.
+ */
+async function refusalWalk(
+  { fixture, coach }: { fixture: Lineup; coach: Web },
+  begin: () => Promise<void>,
+  step: Step
+): Promise<void> {
+  const REASON = 'Unable to save the lineup. Please try again.'
+  const CELL = '[data-testid="Plan cell 1-3"]'
+  const reasonShown = async (shown: boolean): Promise<void> => {
+    await coach.page.waitForFunction(
+      (words: string, wanted: boolean) =>
+        document.body.innerText.includes(words) === wanted,
+      { timeout: 30000 },
+      REASON,
+      shown
+    )
+  }
+  const cell = async (): Promise<string> =>
+    await coach.page.$eval(CELL, node => String(node.textContent))
+  await coach.as('headCoach')
+  await coach.coachGame()
+  await coach.tap('Plan', 'tab')
+  await coach.page.waitForSelector(CELL)
+  await coach.m.waitForAnimationToEnd()
+  const before = await cell()
+  const top = async (): Promise<number> =>
+    (await coach.box('[data-testid="Roster editor top"]')).y
+  await coach.m.tapOn({ css: CELL, timeout: 15000 })
+  await coach.page.waitForSelector('[data-testid="Plan field picker"]')
+  await coach.m.tapOn({ css: '[data-testid="Plan pick LF"]', timeout: 15000 })
+  await coach.waitSave(false)
+  expect(await cell()).equals('LF')
+  // The browser's own offline lets requests by, so the API is cut off too.
+  // It stays so: each walk has a browser of its own.
+  await coach.m.blockNetwork({ patterns: ['*/api/*'] })
+  await coach.m.setNetworkConditions({ offline: true })
+  await coach.tap('Back')
+  await questionAsked(coach)
+  await coach.m.waitForAnimationToEnd()
+  const resting = await top()
+  await begin()
+  await step('Save is refused, and the reason grows in', async () => {
+    await coach.tap('Save')
+    await reasonShown(true)
+  })
+  expect(await coach.path()).equals(
+    `/games/${fixture.gameId}/coach/${fixture.teams.home}`
+  )
+  expect(await cell()).equals('LF')
+  expect(await coach.saveDisabled()).equals(false)
+  // The failed request brings the line saying he is offline, which stays.
+  const line = await coach.box('[data-testid="coachOffline"]')
+  const lowered = resting + line.height + 8
+  expect(await top()).greaterThan(lowered + 8)
+  await step('Cancel shrinks the reason away', async () => {
+    await coach.tap('Cancel')
+    await reasonShown(false)
+    await coach.waitSave(true)
+  })
+  expect(await cell()).equals(before)
+  expect(await top()).closeTo(lowered, 0.5)
+}
+
+/** C11's walk, each change judged frame by frame, in a browser of its own. */
+async function footerMeasured(
+  ctx: HarnessContext,
+  reducedMotion: boolean
+): Promise<void> {
+  const world = await setUp(ctx, { reducedMotion, holdHealth: true })
+  const { coach } = world
+  await footerWalk(
+    world,
+    async () => {
+      await slowMotion(coach.page)
+    },
+    async (label, act) => {
+      await sampleStep(ctx, coach.page, label, act, { reducedMotion })
+    },
+    async name => {
+      if (!reducedMotion) await coach.shot(name)
+    }
+  )
+  await coach.session.close()
+}
+
+/** The refusal's walk, judged the same way. */
+async function refusalMeasured(
+  ctx: HarnessContext,
+  reducedMotion: boolean
+): Promise<void> {
+  const world = await setUp(ctx, { reducedMotion })
+  await refusalWalk(
+    world,
+    async () => {
+      await slowMotion(world.coach.page)
+    },
+    async (label, act) => {
+      await sampleStep(ctx, world.coach.page, label, act, { reducedMotion })
+    }
+  )
+  await world.coach.session.close()
 }
 
 /** The home lineup on screen, by gumbo id. */
@@ -908,7 +1111,7 @@ export default defineHarness({
       const { fixture, coach } = await setUp(ctx)
       await coach.as('headCoach')
       await coach.coachGame()
-      expect(new URL(coach.page.url()).pathname).equals(
+      expect(await coach.path()).equals(
         `/games/${fixture.gameId}/coach/${fixture.teams.home}`
       )
       // No app header or navigation: its own header row.
@@ -1110,10 +1313,29 @@ export default defineHarness({
       const mine = await coach.lineup()
       expect(mine.slice(0, 3)).deep.equals(['Lindor', 'Alonso', 'Ohtani'])
       expect(await coach.saveDisabled()).equals(false)
+      const orders = await coach.watchLineup()
+      // The save is held on its way out for longer than any read behind it
+      // takes, so a read that does not wait for it always answers first.
+      const sendSave = await coach.holdLineupSaves()
       await coach.tapEnabled('Save Rosters')
       await coach.waitSave(true)
-      expect(new URL(coach.page.url()).pathname).includes('/coach/')
+      await sleep(3000)
+      const api = await clientAs(ctx, fixture, 'headCoach')
+      expect((await api.gameLineups(fixture.gameId)).home.current).equals(null)
+      await sendSave()
+      expect(await coach.path()).includes('/coach/')
       await coach.tabOn('Lineup')
+      expect(await coach.lineup()).deep.equals(mine)
+      // Stored, and long enough after it for every read begun around the save
+      // to have been drawn: at no frame did the order he replaced come back.
+      for (let left = 50; ; left--) {
+        const stored = await api.gameLineups(fixture.gameId)
+        if (stored.home.current != null) break
+        expect(left, 'the lineup was stored').greaterThan(0)
+        await sleep(200)
+      }
+      await sleep(3000)
+      expect(await orders()).deep.equals([mine])
       expect(await coach.lineup()).deep.equals(mine)
       // The scorekeeper has it.
       await coach.as('scorekeeper')
@@ -1136,25 +1358,20 @@ export default defineHarness({
       await coach.dragAfter(0, 2)
       const staged = await coach.lineup()
       const asked = async (): Promise<void> => {
-        await coach.page.waitForFunction(
-          () =>
-            String(document.body.textContent).includes(
-              'Discard unsaved roster changes?'
-            ),
-          { timeout: 15000 }
-        )
+        await questionAsked(coach)
       }
       await coach.tap('Back')
       await asked()
+      await coach.shot('after-coach-leave.png')
       await coach.tap('Keep editing')
-      expect(new URL(coach.page.url()).pathname).includes('/coach/')
+      expect(await coach.path()).includes('/coach/')
       expect(await coach.lineup()).deep.equals(staged)
       // The browser's own Back.
       await coach.m.back()
       await asked()
       await coach.tap('Keep editing')
       await sleep(300)
-      expect(new URL(coach.page.url()).pathname).includes('/coach/')
+      expect(await coach.path()).includes('/coach/')
       expect(await coach.lineup()).deep.equals(staged)
       await coach.tap('Back')
       await asked()
@@ -1163,7 +1380,7 @@ export default defineHarness({
         '[aria-label="Box score"][aria-selected="true"]',
         { timeout: 30000 }
       )
-      const url = new URL(coach.page.url())
+      const url = new URL(await coach.session.web.url())
       expect(url.pathname).equals(`/games/${fixture.gameId}`)
       expect(url.searchParams.get('tab')).equals('boxScore')
       // And the browser's Back, with a change staged, leaves on Discard too.
@@ -1178,6 +1395,70 @@ export default defineHarness({
         '[aria-label="Box score"][aria-selected="true"]',
         { timeout: 30000 }
       )
+    },
+
+    // E13: Save from the question leaves once the server has it.
+    'c13-save-from-the-leave-question': async ctx => {
+      const { fixture, coach } = await setUp(ctx)
+      await coach.as('headCoach')
+      const client = await clientAs(ctx, fixture, 'headCoach')
+      const batters = async (): Promise<number[]> =>
+        (
+          (await client.gameLineups(fixture.gameId)).home.current?.batters ?? []
+        ).map((player: any) => player.gumboId)
+      for (const leave of [
+        async () => {
+          await coach.tap('Back')
+        },
+        async () => {
+          await coach.m.back()
+        }
+      ]) {
+        await coach.coachGame()
+        await coach.tap('Lineup', 'tab')
+        await coach.page.waitForSelector('[data-roster-target="lineup-0"]')
+        await coach.dragAfter(0, 2)
+        const mine = await orderShown(coach)
+        await leave()
+        await questionAsked(coach)
+        await coach.tap('Save')
+        await coach.page.waitForSelector(
+          '[aria-label="Box score"][aria-selected="true"]',
+          { timeout: 30000 }
+        )
+        expect(await coach.path()).equals(`/games/${fixture.gameId}`)
+        // The device keeps the save, and sends it behind the screen.
+        const end = Date.now() + 15000
+        while (
+          JSON.stringify(await batters()) !== JSON.stringify(mine) &&
+          Date.now() < end
+        )
+          await rest(300)
+        expect(await batters()).deep.equals(mine)
+      }
+    },
+
+    // The same question, its Save refused: measured, then filmed.
+    'c13-refused-from-the-leave-question': async ctx => {
+      await refusalMeasured(ctx, false)
+      const seen = await setUp(ctx)
+      let stop = async (): Promise<void> => undefined
+      await refusalWalk(
+        seen,
+        async () => {
+          stop = await startFilm(ctx, seen.coach.m, 'coach-refusal-motion.mp4')
+          await rest()
+        },
+        async (_, act) => {
+          await act()
+          await rest()
+        }
+      )
+      await stop()
+    },
+
+    'c13-refused-with-reduced-motion': async ctx => {
+      await refusalMeasured(ctx, true)
     },
 
     'c7-warns-when-scorekeeper-saves-under-him': async ctx => {
@@ -1196,47 +1477,33 @@ export default defineHarness({
           })
         }
       )
+      await measured.coach.session.close()
       const seen = await setUp(ctx)
-      const path = ctx.artifact('message-motion.mp4')
+      let stop = async (): Promise<void> => undefined
       await conflictWalk(
         ctx,
         seen,
         async () => {
-          await seen.coach.m.startRecording({ path })
+          stop = await startFilm(ctx, seen.coach.m, 'message-motion.mp4')
         },
         async (_, act) => {
           await act()
           await rest()
         }
       )
-      await seen.coach.m.stopRecording({ path })
+      await stop()
     },
 
     // E7: nothing edited, the coach's bar is Save Rosters, dark, and the
     // microphone once the server says it dictates.
     'c11-clean-footer-has-no-cancel': async ctx => {
-      for (const reducedMotion of [false, true]) {
-        const world = await setUp(ctx, { reducedMotion, holdHealth: true })
-        const { coach } = world
-        await footerWalk(
-          world,
-          async () => {
-            await slowMotion(coach.page)
-          },
-          async (label, act) => {
-            await sampleStep(ctx, coach.page, label, act, { reducedMotion })
-          },
-          async name => {
-            if (!reducedMotion) await coach.shot(name)
-          }
-        )
-      }
+      await footerMeasured(ctx, false)
       const seen = await setUp(ctx, { holdHealth: true })
-      const path = ctx.artifact('coach-footer-motion.mp4')
+      let stop = async (): Promise<void> => undefined
       await footerWalk(
         seen,
         async () => {
-          await seen.coach.m.startRecording({ path })
+          stop = await startFilm(ctx, seen.coach.m, 'coach-footer-motion.mp4')
           await rest()
         },
         async (_, act) => {
@@ -1245,7 +1512,11 @@ export default defineHarness({
         },
         async () => undefined
       )
-      await seen.coach.m.stopRecording({ path })
+      await stop()
+    },
+
+    'c11-clean-footer-with-reduced-motion': async ctx => {
+      await footerMeasured(ctx, true)
     },
 
     // E8: the visitors' coach, who cannot see the coach's team, saves first
@@ -1254,73 +1525,78 @@ export default defineHarness({
     'c12-own-default-can-be-saved': async ctx => {
       for (const differs of [true, false]) {
         const { fixture, coach } = await setUp(ctx)
-        const home = fixture.teams.home
-        // His default is not there yet: the visitors' save is to leave roster
-        // order, whatever he has.
-        await coach.as('awayCoach')
-        await coach.coachGame()
-        await swapLastBatters(coach.page, async label => {
-          await coach.tap(label)
-        })
-        await coach.tapEnabled('Save Rosters')
-        await coach.waitSave(true)
-        // The team's default, made of what the save left on its side.
-        const client = await clientAs(ctx, fixture, 'headCoach')
-        const stored = async (): Promise<any> =>
-          (await client.gameLineups(fixture.gameId)).home.current
-        const until = Date.now() + 15000
-        while ((await stored()) == null && Date.now() < until) await sleep(300)
-        const left = await stored()
-        const rosterOrder: number[] = left.batters.map(
-          (player: any) => player.gumboId
-        )
-        const person = (
-          player: { gumboId: number; jersey: string } | null
-        ): unknown =>
-          player == null
-            ? null
-            : { gumboId: player.gumboId, jersey: player.jersey }
-        const batters: unknown[] = left.batters.map(person)
-        if (differs) batters.splice(1, 0, batters.shift())
-        await stackSql(
-          ctx,
-          'update teams set default_lineup = $1::jsonb where id = $2',
-          [
-            JSON.stringify({
-              lineup: {
-                batters,
-                defense: Object.fromEntries(
-                  Object.entries(left.defense).map(([position, player]) => [
-                    position,
-                    person(player as never)
-                  ])
-                )
-              },
-              fromGameId: null,
-              setAt: new Date().toISOString()
-            }),
-            home
-          ]
-        )
-        const his = differs
-          ? [rosterOrder[1], rosterOrder[0], ...rosterOrder.slice(2)]
-          : rosterOrder
-        await coach.as('headCoach')
-        await coach.coachGame()
-        await coach.tap('Lineup', 'tab')
-        await coach.page.waitForSelector('[data-roster-target="lineup-0"]')
-        await coach.m.waitForAnimationToEnd()
-        expect(await orderShown(coach)).deep.equals(his)
-        expect((await coachFooter(coach)).left).equals('nothing')
-        expect(await coach.saveDisabled()).equals(!differs)
-        if (!differs) continue
-        await coach.shot('after-coach-own-default.png')
-        await coach.tapEnabled('Save Rosters')
-        await coach.waitSave(true)
-        await coach.as('scorekeeper')
-        await coach.scoreGame()
-        await coach.openRosters()
-        expect(await orderShown(coach)).deep.equals(his)
+        try {
+          const home = fixture.teams.home
+          // His default is not there yet: the visitors' save is to leave roster
+          // order, whatever he has.
+          await coach.as('awayCoach')
+          await coach.coachGame()
+          await swapLastBatters(coach.page, async label => {
+            await coach.tap(label)
+          })
+          await coach.tapEnabled('Save Rosters')
+          await coach.waitSave(true)
+          // The team's default, made of what the save left on its side.
+          const client = await clientAs(ctx, fixture, 'headCoach')
+          const stored = async (): Promise<any> =>
+            (await client.gameLineups(fixture.gameId)).home.current
+          const until = Date.now() + 15000
+          while ((await stored()) == null && Date.now() < until)
+            await sleep(300)
+          const left = await stored()
+          const rosterOrder: number[] = left.batters.map(
+            (player: any) => player.gumboId
+          )
+          const person = (
+            player: { gumboId: number; jersey: string } | null
+          ): unknown =>
+            player == null
+              ? null
+              : { gumboId: player.gumboId, jersey: player.jersey }
+          const batters: unknown[] = left.batters.map(person)
+          if (differs) batters.splice(1, 0, batters.shift())
+          await stackSql(
+            ctx,
+            'update teams set default_lineup = $1::jsonb where id = $2',
+            [
+              JSON.stringify({
+                lineup: {
+                  batters,
+                  defense: Object.fromEntries(
+                    Object.entries(left.defense).map(([position, player]) => [
+                      position,
+                      person(player as never)
+                    ])
+                  )
+                },
+                fromGameId: null,
+                setAt: new Date().toISOString()
+              }),
+              home
+            ]
+          )
+          const his = differs
+            ? [rosterOrder[1], rosterOrder[0], ...rosterOrder.slice(2)]
+            : rosterOrder
+          await coach.as('headCoach')
+          await coach.coachGame()
+          await coach.tap('Lineup', 'tab')
+          await coach.page.waitForSelector('[data-roster-target="lineup-0"]')
+          await coach.m.waitForAnimationToEnd()
+          expect(await orderShown(coach)).deep.equals(his)
+          expect((await coachFooter(coach)).left).equals('nothing')
+          expect(await coach.saveDisabled()).equals(!differs)
+          if (!differs) continue
+          await coach.shot('after-coach-own-default.png')
+          await coach.tapEnabled('Save Rosters')
+          await coach.waitSave(true)
+          await coach.as('scorekeeper')
+          await coach.scoreGame()
+          await coach.openRosters()
+          expect(await orderShown(coach)).deep.equals(his)
+        } finally {
+          await coach.session.close()
+        }
       }
     },
 
@@ -1335,10 +1611,13 @@ export default defineHarness({
       await coach.coachGame()
       await coach.tap('Lineup', 'tab')
       await coach.page.waitForSelector('[data-roster-target="lineup-0"]')
+      const served = await coach.lineup()
       await coach.dragAfter(0, 2)
       const staged = await coach.lineup()
+      expect(staged).not.deep.equals(served)
       const client = await clientAs(ctx, fixture, 'headCoach')
       const before = (await client.gameLineups(fixture.gameId)).home.current
+      const orders = await coach.watchLineup()
       await coach.tapEnabled('Save Rosters')
       await coach.page.waitForFunction(
         () =>
@@ -1349,6 +1628,10 @@ export default defineHarness({
       )
       // Kept as saved on the screen, and held for the coach to send again or
       // drop, as on the phone (Intake 9 of #358); the server's is unchanged.
+      // Long enough after the refusal for any read it began to be drawn: at
+      // no frame did the server's order come back over his.
+      await sleep(3000)
+      expect(await orders()).deep.equals([staged])
       await coach.waitLineup(staged)
       expect(
         (await client.gameLineups(fixture.gameId)).home.current
@@ -1357,6 +1640,10 @@ export default defineHarness({
       expect(
         (await client.gameLineups(fixture.gameId)).home.current
       ).deep.equals(before)
+      // Given up, his order goes, and the screen shows the server's.
+      await coach.coachGame()
+      await coach.tap('Lineup', 'tab')
+      await coach.waitLineup(served)
     }
   }
 })

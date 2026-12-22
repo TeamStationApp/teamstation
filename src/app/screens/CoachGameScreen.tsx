@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import {
   ActivityIndicator,
   Pressable,
@@ -43,10 +50,10 @@ import {
 } from '../../common/scoring/state'
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
-import { Modal } from '../components/Modal'
 import { Reveal, type ToLose } from '../components/Reveal'
 import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
 import { Swapped } from '../components/Swapped'
+import { UnsavedChangesModal } from '../components/UnsavedChangesModal'
 import { useHardwareBack } from '../hooks/useHardwareBack'
 import { edgeMarginRem } from '../layout/margins'
 import { lstrings, sprintf } from '../locales/strings'
@@ -69,7 +76,9 @@ import {
 import {
   RosterEditor,
   type RosterEditorDraft,
-  sameRosterRoom
+  type RosterEditorHandle,
+  sameRosterRoom,
+  useRosterEditorState
 } from '../scoring/RosterEditor'
 import { type GameChanges, listen, useRosterLive } from '../scoring/rosterLive'
 import { resumedScoringState } from '../scoring/scoringMachine'
@@ -286,6 +295,12 @@ function withRefused(
   return { ...read, session }
 }
 
+/** A question about leaving over changes not saved, until it is answered. */
+interface Leaving {
+  answer: Promise<boolean>
+  settle: (leave: boolean) => void
+}
+
 interface Opened {
   game: GameDetail
   side: Side
@@ -329,7 +344,7 @@ export function planContextOf(side: SidePlan, session: GameState): PlanContext {
  * after each save.
  *
  * It leaves by its own back chevron, the browser's Back or Android's, each
- * first asking to discard changes not saved, for the game's Box score tab.
+ * first asking to save or discard changes, for the game's Box score tab.
  */
 export function CoachGameScreen(
   props: CoachGameScreenProps
@@ -390,7 +405,38 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   const [problem, setProblem] = useState<string>()
   const [detail, setDetail] = useState<GameDetail>()
   const [box, setBox] = useState<BoxScoreData>()
-  const [asking, setAsking] = useState<(leave: boolean) => void>()
+  const [asking, setAsking] = useState(false)
+  /** The question asked, and, once hidden, the save it started. */
+  const asked = useRef<Leaving | undefined>(undefined)
+  /** The question whose save has been stored, to be judged once drawn. */
+  const [landed, setLanded] = useState<Leaving>()
+  const editor = useRef<RosterEditorHandle | null>(null)
+  // One editor fades out as the next is drawn: it lets go of its own alone.
+  const holdEditor = useCallback((handle: RosterEditorHandle | null) => {
+    editor.current = handle
+    return () => {
+      if (editor.current === handle) editor.current = null
+    }
+  }, [])
+  const {
+    now: editorNow,
+    onState: onEditorState,
+    question: editorQuestion
+  } = useRosterEditorState(asking)
+  const answer = useCallback((leave: boolean): void => {
+    const question = asked.current
+    asked.current = undefined
+    setAsking(false)
+    question?.settle(leave)
+  }, [])
+  // Gone with the question open, or its save still out: it does not leave.
+  useEffect(
+    () => () => {
+      asked.current?.settle(false)
+      asked.current = undefined
+    },
+    []
+  )
   const [height, setHeight] = useState<number>()
   // His side's game plan as the server answered it (undefined until read,
   // or when it could not be), the plan being edited and the one saved.
@@ -760,6 +806,10 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     let current = true
     setOpened(undefined)
     setFailed(undefined)
+    // The editor goes, and its draft with it: nothing is left to ask about.
+    answer(false)
+    onEditorState(undefined)
+    setDirty(false)
     const load = async (): Promise<void> => {
       // With no signal known, each read answers what the phone stored at
       // once, rather than after its deadline.
@@ -844,7 +894,18 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       current = false
       stopLive()
     }
-  }, [client, gameId, teamId, source, startLive, stopLive, heard, reopened])
+  }, [
+    client,
+    gameId,
+    teamId,
+    source,
+    startLive,
+    stopLive,
+    heard,
+    reopened,
+    answer,
+    onEditorState
+  ])
 
   // The box score, read as the screen opens and again as plays and the
   // score change, at most once every five seconds.
@@ -963,16 +1024,20 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   const health = useCallback(async () => await client.health(), [client])
   const url = useMemo(() => dictationUrl(client.baseUrl), [client])
 
-  // Leaving with changes not saved asks first; Discard leaves, Keep
-  // editing stays.
-  const confirm = useCallback(
-    async (): Promise<boolean> =>
-      !unsaved ||
-      (await new Promise<boolean>(resolve => {
-        setAsking(() => resolve)
-      })),
-    [unsaved]
-  )
+  // Leaving with changes not saved asks first. It stays the same function
+  // whatever is edited: the browser drops the answer of a guard replaced
+  // while its question was open, as a save that cleans the draft would.
+  const confirm = useCallback(async (): Promise<boolean> => {
+    if (asked.current != null) return await asked.current.answer
+    if (!dirtyNow.current) return true
+    let settle: Leaving['settle'] = () => undefined
+    const question = new Promise<boolean>(resolve => {
+      settle = resolve
+    })
+    asked.current = { answer: question, settle }
+    setAsking(true)
+    return await question
+  }, [])
   const returnTo = useMemo<Route>(
     () => ({ name: 'game', gameId, tab: 'boxScore' }),
     [gameId]
@@ -994,18 +1059,40 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     return true
   }, [exit])
   useHardwareBack(unsaved, back)
-  const answer = (leave: boolean): void => {
-    asking?.(leave)
-    setAsking(undefined)
+  const saveAndLeave = (): void => {
+    const question = asked.current
+    const saving = editor.current?.save()
+    setAsking(false)
+    const settled = (saved: boolean): void => {
+      if (question == null || asked.current !== question) return
+      if (saved) setLanded(question)
+      else answer(false)
+    }
+    if (saving == null) settled(false)
+    else
+      saving.then(settled, () => {
+        settled(false)
+      })
   }
+  // In the commit that draws what was saved: an edit made while it was out
+  // is still there, and keeps the screen.
+  useLayoutEffect(() => {
+    if (landed == null || asked.current !== landed) return
+    answer(editorNow.current?.edited !== true)
+  }, [landed, answer])
 
-  const save = (
+  /**
+   * Answers whether what was edited was stored, once every write that holds
+   * an edit has been answered. It never rejects: the screen says why one was
+   * refused.
+   */
+  const save = async (
     edited: GameState,
     nextBatter: number | undefined,
     runners: StagedRunner[] | undefined,
     openedOver: GameState
-  ): void | Promise<void> => {
-    if (opened == null || state == null) return
+  ): Promise<boolean> => {
+    if (opened == null || state == null) return false
     const saving = opened
     setProblem(undefined)
     // Before the game has begun, a plan that holds a position sets the
@@ -1066,48 +1153,50 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       plan != null && (planChanged || planOrderStale(savedPlan, order))
         ? alignPlan(plan, order)
         : undefined
-    const sendPlan = (): void => {
+    // One sent only to follow the order holds nothing of the coach's: refused,
+    // the saved plan stays in the old order, and the next saved lineup sends
+    // it again. So a leave does not wait for its answer.
+    const planEdited = planChanged
+    const sendPlan = async (): Promise<boolean> => {
       if (planned == null) {
         notify('')
-        return
+        return true
       }
       const judged = planContext
       // A reread of the plan sent before this save could answer after it
       // with the plan this save replaces: it is dropped.
       planReads.current++
-      client
-        .saveGamePlan(gameId, teamId, planned)
-        .then(answer => {
-          const stored = answer.plan ?? planned
-          setSidePlan(answer)
-          setSavedPlan(stored)
-          // An edit made while the save was out stays to be saved. A Cancel
-          // left the plan this save replaced.
-          setPlan(shown =>
-            shown === plan || shown === savedPlan ? stored : shown
-          )
-          notify(
-            warningSummary(
-              planWarnings({
-                plan: stored,
-                rules: answer.rules,
-                sameDay: answer.sameDay,
-                playedInnings: judged?.playedInnings,
-                final: judged?.status === 'final'
-              })
-            ).text
-          )
-        })
-        .catch(() => {
-          setProblem(lstrings.coach_save_failed)
-        })
+      try {
+        const answer = await client.saveGamePlan(gameId, teamId, planned)
+        const stored = answer.plan ?? planned
+        setSidePlan(answer)
+        setSavedPlan(stored)
+        // An edit made while the save was out stays to be saved. A Cancel
+        // left the plan this save replaced.
+        setPlan(shown =>
+          shown === plan || shown === savedPlan ? stored : shown
+        )
+        notify(
+          warningSummary(
+            planWarnings({
+              plan: stored,
+              rules: answer.rules,
+              sameDay: answer.sameDay,
+              playedInnings: judged?.playedInnings,
+              final: judged?.status === 'final'
+            })
+          ).text
+        )
+        return true
+      } catch {
+        setProblem(lstrings.coach_save_failed)
+        return !planEdited
+      }
     }
     // Only the plan changed, and not the defence it starts: the lineup is
     // not saved with it, unless he is shown a default the game does not hold.
-    if (!dirty && !defaultWaiting && applied == null && planned != null) {
-      sendPlan()
-      return
-    }
+    if (!dirty && !defaultWaiting && applied == null && planned != null)
+      return await sendPlan()
     const saveNumber = ++saves.current
     const ownBefore = ownLineup.current
     ownLineup.current = draft
@@ -1179,31 +1268,32 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       current == null ? current : { ...current, session: draft }
     )
     redraw(draft)
-    posted
-      .then(lineups => {
-        heard(lineups, saving.side)
-        reload().catch(() => undefined)
-        sendPlan()
-      })
-      .catch((caught: unknown) => {
-        setProblem(
-          caught instanceof HttpError
-            ? caught.message
-            : lstrings.coach_save_failed
-        )
-        if (openedNow.current !== saving) return
-        // A later save is on screen, and may still land: the server's
-        // lineups are read in under it rather than this save's snapshot.
-        if (saveNumber !== saves.current) {
-          setReopened(value => value + 1)
-          return
-        }
-        ownLineup.current = ownBefore
-        judgeDefault(saving.side)
-        mountedOn.current = shownBefore.mountedOn
-        setState(shownBefore.state)
-        redraw(edited, openedOver, true)
-      })
+    try {
+      const lineups = await posted
+      heard(lineups, saving.side)
+      reload().catch(() => undefined)
+      const sent = sendPlan()
+      return planEdited ? await sent : true
+    } catch (caught) {
+      setProblem(
+        caught instanceof HttpError
+          ? caught.message
+          : lstrings.coach_save_failed
+      )
+      if (openedNow.current !== saving) return false
+      // A later save is on screen, and may still land: the server's
+      // lineups are read in under it rather than this save's snapshot.
+      if (saveNumber !== saves.current) {
+        setReopened(value => value + 1)
+        return false
+      }
+      ownLineup.current = ownBefore
+      judgeDefault(saving.side)
+      mountedOn.current = shownBefore.mountedOn
+      setState(shownBefore.state)
+      redraw(edited, openedOver, true)
+      return false
+    }
   }
 
   /** A player just put on team `id`'s roster joins the rosters this game holds. */
@@ -1374,6 +1464,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           >
             <ScoringSheetHeight.Provider value={height}>
               <RosterEditor
+                handle={holdEditor}
                 redraws={read}
                 aboveToLose={noticesToLose}
                 state={state}
@@ -1478,6 +1569,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
                 defaultWaiting={defaultWaiting}
                 conflict={live.conflict}
                 onDirtyChange={setDirty}
+                onStateChange={onEditorState}
                 onHeldChange={onEditorHeld}
                 renderBoxScore={() => (
                   // No page's end below the pane: its last line keeps the
@@ -1571,67 +1663,17 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         )}
       </HeldSheet>
       <SuccessToast notice={planNotice} />
-      <HeldSheet>
-        {asking != null && (
-          <Modal
-            transparent
-            visible
-            animationType="fade"
-            onRequestClose={() => {
-              answer(false)
-            }}
-          >
-            <View
-              style={{
-                flex: 1,
-                justifyContent: 'center',
-                padding: 24,
-                backgroundColor: theme.overlayBackgroundColor
-              }}
-            >
-              <View
-                accessibilityViewIsModal
-                testID="Coach discard"
-                style={{
-                  gap: 12,
-                  padding: 16,
-                  borderRadius: theme.rem(theme.radiusLargeRem),
-                  backgroundColor: theme.scoringSurface.background,
-                  borderWidth: 1,
-                  borderColor: theme.scoringSurface.border
-                }}
-              >
-                <Text
-                  accessibilityRole="header"
-                  style={{
-                    ...text,
-                    fontFamily: theme.boldTextFont,
-                    fontSize: 18
-                  }}
-                >
-                  {lstrings.coach_discard_title}
-                </Text>
-                <Button
-                  label={lstrings.coach_discard}
-                  accessibilityLabel={lstrings.coach_discard}
-                  color={theme.dangerColor}
-                  onPress={() => {
-                    answer(true)
-                  }}
-                />
-                <Button
-                  label={lstrings.coach_keep_editing}
-                  accessibilityLabel={lstrings.coach_keep_editing}
-                  kind="secondary"
-                  onPress={() => {
-                    answer(false)
-                  }}
-                />
-              </View>
-            </View>
-          </Modal>
-        )}
-      </HeldSheet>
+      <UnsavedChangesModal
+        visible={asking}
+        {...editorQuestion}
+        onSave={saveAndLeave}
+        onDiscard={() => {
+          answer(true)
+        }}
+        onKeepEditing={() => {
+          answer(false)
+        }}
+      />
     </View>
   )
 }

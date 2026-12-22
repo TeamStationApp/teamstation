@@ -1,9 +1,12 @@
 import React, {
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState
 } from 'react'
@@ -197,6 +200,53 @@ export interface RosterEditorDraft {
    */
   base?: ScoringSessionState
 }
+/** What a screen asks about before its editor is left. */
+export interface RosterEditorState {
+  /** There is something to save or discard. */
+  edited: boolean
+  /** Why the draft cannot be saved as it stands. */
+  problem?: string
+  /** A dictated sentence is being worked out. */
+  busy: boolean
+  /** Why the draft, as it still stands, was not saved the last time. */
+  refusal?: string
+}
+/** Save Rosters, for the question a screen asks before it is left. */
+export interface RosterEditorHandle {
+  /** Whether it was saved. A refusal is said on the editor. */
+  save: () => Promise<boolean>
+}
+/** What the question about leaving says of Save, over an editor in this state. */
+export function rosterQuestion(state: RosterEditorState | undefined): {
+  problem?: string
+  saveDisabled: boolean
+} {
+  const blocked =
+    state?.problem ??
+    (state?.busy === true ? lstrings.dictation_working : undefined)
+  // What was refused may be saved the next time.
+  return { problem: blocked ?? state?.refusal, saveDisabled: blocked != null }
+}
+/**
+ * What a screen's editor last said of itself (`onStateChange`), for the
+ * question asked before it is left. The screen is drawn again for it only
+ * while that question is `asked`.
+ */
+export function useRosterEditorState(asked: boolean): {
+  now: React.RefObject<RosterEditorState | undefined>
+  onState: (state: RosterEditorState | undefined) => void
+  question: ReturnType<typeof rosterQuestion>
+} {
+  const now = useRef<RosterEditorState>(undefined)
+  const asking = useRef(asked)
+  asking.current = asked
+  const [, redraw] = useReducer((count: number) => count + 1, 0)
+  const onState = useCallback((state: RosterEditorState | undefined): void => {
+    now.current = state
+    if (asking.current) redraw()
+  }, [])
+  return { now, onState, question: rosterQuestion(now.current) }
+}
 /** The heights under which the Defense tab, and any other, is crowded. */
 const CROWDED_DEFENSE = 440
 const CROWDED = 330
@@ -207,6 +257,7 @@ const CROWDED = 330
 export const sameRosterRoom = (one: number, other: number): boolean =>
   [1, CROWDED, CROWDED_DEFENSE].every(least => one < least === other < least)
 export function RosterEditor({
+  handle,
   state,
   audience = 'scorekeeper',
   fixedSide,
@@ -227,6 +278,7 @@ export function RosterEditor({
   conflict = false,
   onDraftChange,
   onDirtyChange,
+  onStateChange,
   onHeldChange,
   onEditPlayer,
   unrostered,
@@ -250,6 +302,7 @@ export function RosterEditor({
   onPlanChange,
   onSave
 }: {
+  handle?: React.Ref<RosterEditorHandle>
   /** A coach's state is never read-only, so his game's own players stay editable. */
   state: ScoringState
   audience?: RosterAudience
@@ -346,6 +399,8 @@ export function RosterEditor({
   guests?: readonly RosterEntry[]
   /** Whether the draft differs from the game it was opened over, as it changes. */
   onDirtyChange?: (dirty: boolean) => void
+  /** What leaving would ask about, said in the commit that changes it. */
+  onStateChange?: (state: RosterEditorState) => void
   /**
    * Whether the editor holds something of the scorer's that a fresh copy of
    * it would lose: a staged change, or one of its sheets open (a player being
@@ -391,10 +446,11 @@ export function RosterEditor({
   /**
    * Save Rosters, lit when the draft validates and has changed or is
    * `defaultWaiting`. A scorekeeper's screen applies the draft and closes
-   * the sheet; a coach's saves it and stays, answering once it is saved. One
-   * that rejects is refused, and the footer says why until the draft
-   * changes. The chat closes once the draft is saved, and stays over a save
-   * refused, to say what was staged.
+   * the sheet; a coach's saves it and stays, answering a promise of false,
+   * and saying itself why, when it was not saved. One that rejects is
+   * refused, and the footer says why until the draft changes. The chat closes
+   * as a coach's save is sent, and once a scorekeeper's is saved: over his
+   * save refused it stays, to say what was staged.
    * `openedOver` is the game the draft was opened over (`base`), not the one
    * shown behind the sheet since: what the draft changes is told from it.
    */
@@ -403,7 +459,7 @@ export function RosterEditor({
     nextBatter: number | undefined,
     runners: StagedRunner[] | undefined,
     openedOver: ScoringSessionState
-  ) => void | Promise<void>
+  ) => unknown
 }): React.ReactElement {
   const coach = audience === 'coach'
   const theme = useTheme()
@@ -1084,6 +1140,12 @@ export function RosterEditor({
       : undefined
   const problem = validation ?? refusal
   const edited = dirty || planChanged
+  const { busy, working } = spoken
+  useLayoutEffect(() => {
+    onStateChange?.({ edited, problem: validation, busy: working, refusal })
+  }, [edited, validation, working, refusal, onStateChange])
+  const savable =
+    !busy && rosterSavable(dirty, defaultWaiting, validation, planChanged)
   const cancel = (): void => {
     drafts.current = {
       ...drafts.current,
@@ -1096,30 +1158,30 @@ export function RosterEditor({
     spoken.discard(lstrings.dictation_changes_discarded)
     onReload?.(base)
   }
-  const save = (): void => {
+  const save = async (): Promise<boolean> => {
+    if (!savable) return false
     setRefused(undefined)
     const under = drafts.current.redraws
-    const saving = onSave(
-      draft,
-      nextBatter,
-      runners.length === 0 ? undefined : runners,
-      openedOver
-    )
-    if (!(saving instanceof Promise)) {
-      spoken.clear()
-      return
+    try {
+      const saving = onSave(
+        draft,
+        nextBatter,
+        runners.length === 0 ? undefined : runners,
+        openedOver
+      )
+      // A coach's is shown as saved at once.
+      if (coach || !(saving instanceof Promise)) spoken.clear()
+      const saved = await saving
+      if (!coach && saving instanceof Promise) spoken.clear()
+      return saved !== false
+    } catch (error) {
+      const text = error instanceof Error ? error.message : ''
+      if (text !== '' && under === drafts.current.redraws)
+        setRefused({ draft, nextBatter, runners, text })
+      return false
     }
-    saving.then(
-      () => {
-        spoken.clear()
-      },
-      (error: unknown) => {
-        const text = error instanceof Error ? error.message : ''
-        if (text !== '' && under === drafts.current.redraws)
-          setRefused({ draft, nextBatter, runners, text })
-      }
-    )
   }
+  useImperativeHandle(handle, () => ({ save }))
   // The window's own size: what it changes does not ease.
   const frame = `${width}x${height}:${availableHeight}`
   const gap = dense && defense ? 2 : dense ? 4 : 8
@@ -1693,10 +1755,7 @@ export function RosterEditor({
         <RosterFooterBar
           edited={edited}
           coach={coach}
-          savable={
-            !spoken.busy &&
-            rosterSavable(dirty, defaultWaiting, validation, planChanged)
-          }
+          savable={savable}
           sizes={sizes}
           frame={frame}
           dictates={dictate != null || dictation != null || dictationAvailable}
@@ -1723,7 +1782,9 @@ export function RosterEditor({
           gap={footerGap}
           onBack={onClose}
           onCancel={cancel}
-          onSave={save}
+          onSave={() => {
+            save().catch(() => undefined)
+          }}
         />
       </View>
       <ChatOverlay footer={footerHeight} gap={gap}>

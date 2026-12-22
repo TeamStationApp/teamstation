@@ -175,6 +175,7 @@
 - changed: Set Team Rosters shows Back until something is changed, and then a red Cancel that discards the changes and stays on the screen; on a coach's game screen Cancel shows only while there are changes
 - changed: Save Rosters lights only once something is changed, also on a lineup nobody has saved yet; a coach shown their own default lineup in place of the roster order can still save it as it stands
 - changed: A roster that could not be saved says why above Save Rosters
+- changed: Leaving a roster with changes not saved asks to save them, discard them or keep editing, on Escape, Android's Back and the browser's Back, and on a coach's game screen by its back arrow too; before, the scoring screen dropped them and a coach could only discard them. A save refused while a player's Settings are open asks again and says why
 - changed: On the roster screens, lineups, messages, tabs, the game plan and dictation's chat ease from one state to the next, and every scoring sheet, dialog and notice leaves as it came; so do the microphone and the words and questions over it, player cards, a player's hands and positions, and the guardians dialog
 - fixed: Scoring: opening a player's settings while the server is busy no longer moves to Videos
 - fixed: A player's settings ask again when the server is busy or the signal drops, and offer Try again when they still cannot load
@@ -191,6 +192,7 @@
 - fixed: On a coach's game screen, Save Rosters keeps the saved lineup in view; the order it replaced no longer comes back for a moment, or stays, as if the save had been lost
 - fixed: On a coach's game screen, a lineup the server refuses stays in view until the coach chooses Try Again or Use Server's Copy; the server's order no longer replaces it
 - fixed: On phones, the Roster tab of Set Team Rosters stays where it was scrolled after a look at another tab, and no longer jumps back later to where it was before
+- fixed: On a coach's game screen, saving a game plan on a connection that never answers gives up after ten seconds, says so and keeps the changes, instead of waiting for good
 - fixed: On phones, what comes into view on a field's league time screens grows into place, without first showing whole for a moment or stopping part-way
 
 ## 1.6.2 (2026-12-18)

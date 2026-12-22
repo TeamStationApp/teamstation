@@ -10,7 +10,12 @@ import { mount, unmount } from '../../test/gameFormDom'
 import { preferMotion, restoreMotion } from '../../test/heldSheets'
 import { scoringSession } from '../../test/scoringSession'
 import { gameFixture } from './isUnscoredGame.test'
-import { RosterEditor, sameRosterRoom } from './RosterEditor'
+import {
+  RosterEditor,
+  type RosterEditorState,
+  sameRosterRoom,
+  useRosterEditorState
+} from './RosterEditor'
 import { initialScoringState } from './scoringMachine'
 
 const settle = async (milliseconds = 0): Promise<void> => {
@@ -235,5 +240,46 @@ describe('what draws the roster editor again', function () {
     expect(sameRosterRoom(400, 331)).equals(true)
     expect(sameRosterRoom(330, 329)).equals(false)
     expect(sameRosterRoom(200, 0)).equals(false)
+  })
+})
+
+describe('what an editor says of itself, for the question before it is left', function () {
+  afterEach(async () => {
+    await unmount()
+  })
+  it('draws the screen again only while the question is asked, and is up to date as it is', async function () {
+    let drawn = 0
+    let seen: ReturnType<typeof useRosterEditorState> | undefined
+    let ask: (asked: boolean) => void = () => undefined
+    function Screen(): React.ReactElement {
+      const [asked, setAsked] = React.useState(false)
+      ask = setAsked
+      seen = useRosterEditorState(asked)
+      drawn++
+      return <></>
+    }
+    const say = async (state: RosterEditorState): Promise<void> => {
+      await act(async () => {
+        seen!.onState(state)
+      })
+    }
+    await mount(<Screen />)
+    drawn = 0
+    await say({ edited: true, busy: false })
+    await say({ edited: true, busy: false, problem: 'Assign a pitcher' })
+    expect(drawn).equals(0)
+    expect(seen!.now.current?.problem).equals('Assign a pitcher')
+    await act(async () => {
+      ask(true)
+    })
+    expect(seen!.question).deep.equals({
+      problem: 'Assign a pitcher',
+      saveDisabled: true
+    })
+    await say({ edited: true, busy: false })
+    expect(seen!.question).deep.equals({
+      problem: undefined,
+      saveDisabled: false
+    })
   })
 })

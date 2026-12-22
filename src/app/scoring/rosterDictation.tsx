@@ -154,7 +154,10 @@ export function useRosterDictation({
    * made for one. An open chat says `text`, also over the redraw this brings.
    */
   discard: (text: string) => void
+  /** Players it named are being created: nothing else is taken meanwhile. */
   busy: boolean
+  /** A sentence is being worked out, from its release to its last change. */
+  working: boolean
 } {
   const [busy, setBusy] = useState(false)
   const pendingWrite = useRef(false)
@@ -395,6 +398,7 @@ export function useRosterDictation({
   }, [heard])
   return {
     busy,
+    working: busy || dictation.busy,
     control: controls.control,
     chat: (
       <RosterChat

@@ -1608,4 +1608,74 @@ describe('actual App scoring player Settings return', function () {
       await closeRoster()
     })
   })
+  for (const [name, route] of [
+    ['the Home tab', 'home'],
+    ['Notifications', 'notifications']
+  ] as const)
+    for (const choice of ['Discard', 'Save'])
+      it(`keeps an unsaved roster through a player’s Settings without asking, and asks on leaving by ${name}: ${choice}`, async function () {
+        const asked = (label: string): HTMLElement | null =>
+          document.querySelector<HTMLElement>(
+            `[data-testid="Unsaved changes"] [aria-label="${label}"]`
+          )
+        const choose = async (label: string): Promise<void> => {
+          await waitFor(() => asked(label) != null)
+          await settle()
+          await act(async () => {
+            asked(label)!.click()
+          })
+          await waitFor(() => asked(label) == null)
+        }
+        const inSettings = (): boolean =>
+          currentRoute().name === 'player' &&
+          document.body.textContent?.includes('JERSEY NUMBER') === true
+        const leave = async (): Promise<void> => {
+          if (route === 'notifications') {
+            await openNotifications()
+            return
+          }
+          // The roster sheet hidden under Settings has a "Home Team" tab.
+          await act(async () => {
+            document.querySelector<HTMLElement>('[aria-label="Home"]')!.click()
+          })
+        }
+        /** The away batters in the game as the server keeps it. */
+        const batters = async (
+          fixture: Awaited<ReturnType<typeof rosterEditFixture>>
+        ): Promise<number> => {
+          const client = new TeamStationClient({
+            baseUrl: fixture.url + '/api/v1'
+          })
+          const session = await new ServerScoringSource(client).open(
+            await client.game(fixture.gameId),
+            await client.roster('away'),
+            await client.roster('home')
+          )
+          return session.state.liveData.boxscore.teams.away.battingOrder.length
+        }
+        await withScoringApp(async fixture => {
+          const kept = JSON.stringify(fixture.stored())
+          const before = await batters(fixture)
+          await openEditor()
+          await press('Lineup')
+          await press('Remove Aaron Judge')
+          await press('Roster')
+          await press('Mookie Betts,')
+          await waitFor(inSettings)
+          expect(asked('Keep editing'), 'on the way there').equals(null)
+          await leave()
+          await choose('Keep editing')
+          await settle()
+          expect(inSettings()).equals(true)
+          await leave()
+          await choose(choice)
+          await waitFor(() => currentRoute().name === route)
+          if (choice === 'Save')
+            await waitFor(() => JSON.stringify(fixture.stored()) !== kept)
+          else expect(JSON.stringify(fixture.stored())).equals(kept)
+          expect(await batters(fixture)).equals(
+            choice === 'Save' ? before - 1 : before
+          )
+        })
+      })
 })
