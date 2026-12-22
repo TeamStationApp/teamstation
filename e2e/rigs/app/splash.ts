@@ -11,8 +11,8 @@ import {
 import { reference as visualReference } from '../../core/visual'
 
 /**
- * The launch splash's end-to-end steps, shared by the phone, iPad and Android
- * specs in e2e/tests/app-shell/splash. The splash reports itself in its
+ * The launch splash's end-to-end steps, shared by the phone, iPad, Android and
+ * Apple TV specs in e2e/tests/app-shell/splash. The splash reports itself in its
  * accessibility value (iOS) or content description (Android) as
  * `ready <w>x<h>@<scale>` once React Native has drawn; the driver's own
  * hierarchy dump carries both, so that is what is read.
@@ -28,14 +28,48 @@ const compare: {
 
 export const FRAME_TIMES = [0, 0.7, 1.4, 2]
 
+/** The app kinds a splash spec can launch: the runner's names for the phone and TV apps. */
+export type SplashApp =
+  'teamstation-ios' | 'teamstation-android' | 'teamstation-tvos'
+
+/**
+ * How long, in ms, to wait for the splash to report ready after a frozen
+ * launch, to be shown after a cold launch, and to leave. A TV starts React
+ * Native more slowly than a phone.
+ */
+export interface SplashTiming {
+  ready?: number
+  shown?: number
+  gone?: number
+}
+
+/** The waits a target without its own timing gets. */
+export const SPLASH_TIMING: Required<SplashTiming> = {
+  ready: 30_000,
+  shown: 3_000,
+  gone: 6_000
+}
+
 export interface SplashTarget {
   platform: 'ios' | 'android'
+  /** The app kind the spec launches; an Apple TV is platform `ios` with `teamstation-tvos`. */
+  app: SplashApp
   /** The app id the caller passed for the platform's app. */
   appId: string
   /** Points (or dp) of status bar the reference does not draw, left out of the comparison. */
   statusBar: number
   /** A prefix for checkpoint and artifact names, such as `phone`. */
   name: string
+  /** Waits longer than SPLASH_TIMING's, where the device needs them. */
+  timing?: SplashTiming
+}
+
+/** The target's wait for one step, or SPLASH_TIMING's. */
+function waitOf(
+  target: Pick<SplashTarget, 'timing'>,
+  step: keyof SplashTiming
+): number {
+  return target.timing?.[step] ?? SPLASH_TIMING[step]
 }
 
 export interface SplashReport {
@@ -70,7 +104,7 @@ const sleep = async (ms: number): Promise<void> => {
 /** Waits until the splash says React Native has drawn, and returns its report. */
 export async function waitReady(
   device: any,
-  timeoutMs = 30_000
+  timeoutMs = SPLASH_TIMING.ready
 ): Promise<SplashReport> {
   const until = Date.now() + timeoutMs
   for (;;) {
@@ -96,7 +130,7 @@ export async function launchFrozen(
     appId: target.appId,
     arguments: { TSSplashFreezeAt: t }
   })
-  return await waitReady(device)
+  return await waitReady(device, waitOf(target, 'ready'))
 }
 
 /**
@@ -169,7 +203,8 @@ export async function waitGone(device: any, timeoutMs: number): Promise<void> {
 /**
  * Cold-launches the app: the splash is up at once, then gone within 6 s, which
  * is React Native's start (the splash holds frame 0 through it) plus the 2 s
- * animation, with room for a slow simulator.
+ * animation, with room for a slow simulator. A target's own timing replaces
+ * both waits.
  */
 export async function dismissal(
   device: any,
@@ -181,8 +216,11 @@ export async function dismissal(
   // so on Android the first dump can come after the splash has gone; the
   // frames scenario proves it was there.
   if (target.platform === 'ios')
-    await device.assertVisible({ id: SPLASH, timeout: 3_000 })
-  await waitGone(device, 6_000)
+    await device.assertVisible({
+      id: SPLASH,
+      timeout: waitOf(target, 'shown')
+    })
+  await waitGone(device, waitOf(target, 'gone'))
 }
 
 /** The splash's id in the hierarchy, while it is up. */
@@ -249,17 +287,12 @@ export async function demoStatusBar(
   }
 }
 
-/** The splash target a scenario runs: the app id the caller passed for the platform's app. */
+/** The splash target a scenario runs: the app id the caller passed for the target's app. */
 export function targetFor(
   ctx: HarnessContext,
   target: Omit<SplashTarget, 'appId'>
 ): SplashTarget {
-  return {
-    ...target,
-    appId: ctx.app(
-      target.platform === 'ios' ? 'teamstation-ios' : 'teamstation-android'
-    )
-  }
+  return { ...target, appId: ctx.app(target.app) }
 }
 
 /** A splash spec for one device role on one surface. */
@@ -268,6 +301,8 @@ export function defineSplash(options: {
   title: string
   surface: 'ios-app' | 'android-app'
   needs: string[]
+  /** Whether the runner may use a simulator or emulator; an Apple TV has none. */
+  simulator?: 'allowed' | 'never'
   covers: string[]
   target: Omit<SplashTarget, 'appId'>
   scenarios: Record<
@@ -287,15 +322,17 @@ export function defineSplash(options: {
     exclusive: false,
     surfaces: {
       [options.surface]: {
-        devices: [{ role: 'app', needs: options.needs, simulator: 'allowed' }]
+        devices: [
+          {
+            role: 'app',
+            needs: options.needs,
+            simulator: options.simulator ?? 'allowed'
+          }
+        ]
       }
     },
     services: [],
-    apps: [
-      options.target.platform === 'ios'
-        ? 'teamstation-ios'
-        : 'teamstation-android'
-    ],
+    apps: [options.target.app],
     secrets: [],
     costUsd: 0,
     minutes: 4,

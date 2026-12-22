@@ -11229,6 +11229,86 @@
       "file": "e2e/tests/app-shell/splash/phone-launch.e2e.ts"
     },
     {
+      "id": "app-shell/splash/tv-launch#dismiss",
+      "title": "The Apple TV launch splash draws each frame as the reference does and leaves for the code screen",
+      "kind": "e2e",
+      "covers": [
+        "mobile/apps/common/TeamStationSplash/**",
+        "mobile/icons/splash/**",
+        "appletv/ios/TeamStationTV/AppDelegate.swift",
+        "appletv/ios/TeamStationTV/LaunchScreen.storyboard"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "app",
+              "needs": [
+                "apple-tv"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-tvos"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/splash/tv-launch",
+      "file": "e2e/tests/app-shell/splash/tv-launch.e2e.ts"
+    },
+    {
+      "id": "app-shell/splash/tv-launch#frames",
+      "title": "The Apple TV launch splash draws each frame as the reference does and leaves for the code screen",
+      "kind": "e2e",
+      "covers": [
+        "mobile/apps/common/TeamStationSplash/**",
+        "mobile/icons/splash/**",
+        "appletv/ios/TeamStationTV/AppDelegate.swift",
+        "appletv/ios/TeamStationTV/LaunchScreen.storyboard"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "app",
+              "needs": [
+                "apple-tv"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-tvos"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/splash/tv-launch",
+      "file": "e2e/tests/app-shell/splash/tv-launch.e2e.ts"
+    },
+    {
       "kind": "e2e",
       "stack": "isolated",
       "fixtures": [

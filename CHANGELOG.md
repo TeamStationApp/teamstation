@@ -25,6 +25,7 @@
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
+- changed: Test infrastructure: the Apple TV launch splash is an e2e spec, `app-shell/splash/tv-launch`, that the runner runs on a physical Apple TV: each frame matches the reference, and the splash leaves for the code screen; the legacy splash script is gone
 - changed: Test infrastructure: the real-model evals (dictation's interpreter cases and Tess's) are `*.models.ts` files that `npm run test.models` runs, no longer parked legacy suite files; each reports its pass rate and the tokens and dollars it spent
 - changed: Test infrastructure: the end-to-end rows that type, paste, tap a point or read the Android keyboard run on Mason 2.0's device driver; a row Mason cannot yet drive finishes blocked naming the missing driver feature
 - changed: Test infrastructure: the last legacy end-to-end rigs are gone, so `e2e validate --strict` passes with no problems; the stacked-layout spec measures the board through Mason, and the sponsor reel is encoded with the FFmpeg the runner hands over

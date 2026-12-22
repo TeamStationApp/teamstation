@@ -40,6 +40,8 @@ node -r sucrase/register appletv/e2e/probe.e2e.ts
 
 The development-only probe checks that four native playback clocks keep advancing while the second angle is hidden, the first is enlarged, and both changes are reversed. These simulator results do not establish physical-device decoder capacity or frame pacing. Production builds ignore development API, Metro, and probe environment overrides.
 
+The launch splash is an end-to-end spec, `e2e/tests/app-shell/splash/tv-launch.e2e.ts`, which the e2e runner runs on a physical Apple TV with the branch's tvOS build: `npm run -s e2e -- run e2e/tests/app-shell/splash/tv-launch.e2e.ts --scenario frames --surface ios-app --app teamstation-tvos=app.teamstation.tv` (and `--scenario dismiss`). A build pointed at the develop server honours the splash's `TSSplashFreezeAt` launch argument, so the frames can be compared with the reference on the device.
+
 ## App icon and device installation
 
 Regenerate the tvOS layered icon and top-shelf assets from the shared TeamStation app logo with `swift appletv/scripts/make-icons.swift`, run from the repository root. The asset catalog is validated by the tvOS build.

@@ -8,7 +8,6 @@
     "appletv/e2e/playback.e2e.ts",
     "appletv/e2e/probe.e2e.ts",
     "appletv/e2e/replayParity.e2e.ts",
-    "appletv/e2e/splash.e2e.ts",
     "appletv/e2e/stats.e2e.ts",
     "appletv/e2e/transport.e2e.ts",
     "mobile/apps/tsCameraman/e2e/focus.e2e.ts",
