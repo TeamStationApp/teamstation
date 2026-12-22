@@ -249,6 +249,34 @@ describe('the grid’s spreadsheet number cells', () => {
     ).equals(undefined)
   })
 
+  it('passes over a cell that cannot be opened', () => {
+    const next = (
+      direction: 'next' | 'previous',
+      canOpen: (cell: { divisionId: string }) => boolean
+    ): unknown =>
+      nextGridCell(
+        {
+          divisionId: direction === 'next' ? 'sea_a' : 'sea_c',
+          column: 'gameMinutes'
+        },
+        ['sea_a', 'sea_b', 'sea_c'],
+        ['gameMinutes'],
+        direction,
+        canOpen
+      )
+    const notB = ({ divisionId }: { divisionId: string }): boolean =>
+      divisionId !== 'sea_b'
+    expect(next('next', notB)).deep.equals({
+      divisionId: 'sea_c',
+      column: 'gameMinutes'
+    })
+    expect(next('previous', notB)).deep.equals({
+      divisionId: 'sea_a',
+      column: 'gameMinutes'
+    })
+    expect(next('next', () => false)).equals(undefined)
+  })
+
   it('refuses numbers outside each column’s range and step', () => {
     expect(numberRefusal('gameMinutes', 'Game MINS', '47')).equals(
       'Game MINS: choose 30 to 600, in 5-minute steps.'

@@ -24,7 +24,7 @@ import {
   tapLabel,
   tapText
 } from '../../../rigs/schedule/divisionStages'
-import { gone } from '../../../rigs/schedule/schedulerSteps'
+import { gone, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * A division's constraints live in one grid row and its own page (legacy
@@ -68,7 +68,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
     [
       'scheduler',
       paths.scheduler,
-      'Step 4: Select division schedule constraints'
+      'Step 6: Select division schedule constraints'
     ],
     // The division's own page: its windows, blackout days and fields;
     // its weekday limits are the grid's since a86703d7e.
@@ -82,7 +82,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
     await web.m.takeScreenshot(ctx.artifact(`${name}-after.png`))
   }
   await visit(paths.scheduler)
-  await pageHolds(web, 'Step 4: Select division schedule constraints')
+  await pageHolds(web, 'Step 6: Select division schedule constraints')
   await ctx.checkpoint('one-table', {
     readBack: async () => {
       const body = String(
@@ -100,23 +100,14 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
     }
   })
   // Off and on again: the division's checkbox, "Auto-schedule <division>" (a86703d7e).
-  await web.m.tapOn({
-    css: labelCss(`Auto-schedule ${names.playoffs}`),
-    timeout: 15000
-  })
-  await web.m.tapOn({
-    css: labelCss(`Auto-schedule ${names.playoffs}`),
-    timeout: 15000
-  })
+  await tapUncovered(web.m, labelCss(`Auto-schedule ${names.playoffs}`))
+  await tapUncovered(web.m, labelCss(`Auto-schedule ${names.playoffs}`))
   const rowLabels = [
     'Game length in minutes',
     'Time between games in minutes',
     'Total games'
   ]
-  await web.m.tapOn({
-    css: labelCss(`${regular} Game length in minutes: 90`),
-    timeout: 15000
-  })
+  await tapUncovered(web.m, labelCss(`${regular} Game length in minutes: 90`))
   for (const [index, value] of ['95', '15', '4'].entries()) {
     await numberSelected(web, `${regular} ${rowLabels[index]}`)
     await web.m.inputText({ text: value })
@@ -155,11 +146,8 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   await web.m.inputText({ text: '201' })
   await web.m.pressKey({ key: 'ENTER' })
   await pageHolds(web, 'Max weekday games: choose 0 to 200.')
-  await web.m.tapOn({
-    css: `input[aria-label="Edit ${weekdays}"]`,
-    timeout: 15000
-  })
-  await web.m.pressKey({ key: 'CTRL+A' })
+  // Refused, it stays, selected, to be typed over.
+  await numberSelected(web, weekdays)
   await web.m.inputText({ text: '2' })
   await web.m.pressKey({ key: 'ENTER' })
   await labelled(web, `${weekdays}: 2`)
@@ -254,7 +242,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   // The Auto-Scheduler wide, as a desk shows it.
   await web.resize({ width: 1200, height: 900 })
   await visit(paths.scheduler)
-  await pageHolds(web, 'Step 4: Select division schedule constraints')
+  await pageHolds(web, 'Step 6: Select division schedule constraints')
   await ctx.checkpoint('scheduler-wide', { readBack: async () => undefined })
   await web.m.takeScreenshot(ctx.artifact('scheduler-wide.png'))
 }

@@ -6867,6 +6867,17 @@ export class TeamStationClient {
     )
   }
 
+  /** What a division's schedule is built from, as it is stored. */
+  async scheduleSettings(
+    divisionId: string
+  ): Promise<DivisionScheduleSettings> {
+    return await this.request(
+      'GET',
+      `/divisions/${encodeURIComponent(divisionId)}/schedule-settings`,
+      asDivisionScheduleSettings
+    )
+  }
+
   async saveScheduleSettings(
     divisionId: string,
     settings: ScheduleSettings
