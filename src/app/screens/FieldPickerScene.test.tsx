@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { act, useState } from 'react'
 
 import { TeamStationClient } from '../../common/api'
 import type { GameFieldSummary } from '../../common/gameApprovals'
@@ -14,11 +14,22 @@ import {
   fill,
   find,
   mount,
+  preferMotion,
   press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import {
+  byId,
+  cameIn,
+  endModalMotion,
+  fadesOut,
+  frame,
+  modalMotion,
+  modalUp,
+  shrinksAway
+} from '../../test/motionDom'
 import {
   hasLabel,
   tapLabel,
@@ -446,5 +457,204 @@ describe('the field picker', () => {
     await settle(20)
     expect(text()).includes('The venue could not load. Try again.')
     expect(onVenues()).equals(true)
+  })
+})
+
+describe('the field picker as it changes', () => {
+  let still: (() => void) | undefined
+  afterEach(async () => {
+    await unmount()
+    still?.()
+    still = undefined
+  })
+
+  /** A picker that stays drawn while hidden, as the game form keeps it. */
+  async function opened(client: TeamStationClient): Promise<{
+    chosen: GameFieldSummary[]
+    gone: () => number
+    hide: () => Promise<void>
+  }> {
+    const chosen: GameFieldSummary[] = []
+    let gone = 0
+    let show!: (visible: boolean) => void
+    function Opener(): React.ReactElement {
+      const [visible, setVisible] = useState(true)
+      show = setVisible
+      return (
+        <FieldPickerScene
+          client={client}
+          forGames
+          visible={visible}
+          onDismiss={() => {
+            gone++
+          }}
+          onChoose={field => {
+            chosen.push(field)
+          }}
+          onClose={() => {
+            setVisible(false)
+          }}
+        />
+      )
+    }
+    await mount(<Opener />)
+    return {
+      chosen,
+      gone: () => gone,
+      hide: async () => {
+        await act(async () => {
+          show(false)
+        })
+      }
+    }
+  }
+
+  it('is up unless told otherwise, slides, and fades with Reduce Motion on', async () => {
+    const motion = async (): Promise<unknown> => {
+      await mount(
+        <FieldPickerScene
+          client={api()}
+          forGames
+          onChoose={() => undefined}
+          onClose={() => undefined}
+        />
+      )
+      await frame()
+      expect(modalUp(byId('field-picker'))).equals(true)
+      return modalMotion(byId('field-picker'))
+    }
+    expect(await motion()).equals('fade')
+    await unmount()
+    still = preferMotion(false)
+    expect(await motion()).equals('slide')
+  })
+
+  it('chooses nothing once hidden, and says when it has gone', async () => {
+    let answer!: (venue: VenueDetail) => void
+    const client = twoVenues([venueField({ sizes: ['50/70'] })])
+    client.venue = async () =>
+      await new Promise(resolve => {
+        answer = resolve
+      })
+    const { chosen, gone, hide } = await opened(client)
+    await settle(50)
+    await press('Bayside Lot, 2 Demo Way, Demo City')
+    await hide()
+    await act(async () => {
+      answer(bayLot([venueField({ sizes: ['50/70'] })]))
+    })
+    expect(chosen).deep.equals([])
+    expect(byId('field-picker')).not.equals(null)
+    expect(gone()).equals(0)
+    await endModalMotion()
+    expect(gone()).equals(1)
+    expect(byId('field-picker')).equals(null)
+  })
+
+  it('leaves its choice and its lines alone once hidden', async () => {
+    const { chosen, hide } = await opened(api())
+    await toHarbor()
+    await press('Harbor Diamond, 50/70 · 60/90')
+    await hide()
+    await press('Use 50/70')
+    await press('Back')
+    await press('Small Diamond, T-ball')
+    expect(chosen).deep.equals([])
+    await unmount()
+
+    const client = api()
+    let fail!: (error: Error) => void
+    client.venue = async () =>
+      await new Promise((_resolve, reject) => {
+        fail = reject
+      })
+    const late = await opened(client)
+    await settle(50)
+    await press('Harbor Field, 1 Demo Way, Demo City')
+    await late.hide()
+    await act(async () => {
+      fail(new Error('down'))
+    })
+    expect(byId('field-picker-error')).equals(null)
+  })
+
+  it('fades its steps into each other, Back last inside its own', async () => {
+    await opened(api())
+    await settle(50)
+    const title = [...document.querySelectorAll('[role="heading"]')].find(
+      node => node.textContent === 'Choose field'
+    )!
+    await fadesOut(title, async () => {
+      await fadesOut(byId('field-picker-venues'), async () => {
+        await press('Harbor Field, 1 Demo Way, Demo City')
+        await settle(20)
+      })
+    })
+    const step = byId('field-picker-fields')!
+    expect(step.style.animationName).equals('FadeIn')
+    expect(step.contains(find('Back')!)).equals(true)
+    expect(step.nextElementSibling).equals(null)
+    await fadesOut(step, async () => {
+      await press('Harbor Diamond, 50/70 · 60/90')
+    })
+    const sizes = byId('field-picker-sizes')!
+    expect(sizes.contains(find('Back')!)).equals(true)
+    expect(sizes.nextElementSibling).equals(null)
+    expect(
+      cameIn(
+        [...document.querySelectorAll('[role="heading"]')].find(
+          node => node.textContent === 'Choose size'
+        )!
+      )
+    ).equals(true)
+    await fadesOut(sizes, async () => {
+      await press('Back')
+    })
+  })
+
+  it('fades its spinner, list and empty line into each other, and its rows and error in and out', async () => {
+    still = preferMotion(false)
+    const client = twoVenues([])
+    let answer!: (venues: VenueSummary[]) => void
+    client.venues = async () =>
+      await new Promise(resolve => {
+        answer = resolve
+      })
+    const search = async (
+      words: string,
+      found: VenueSummary[]
+    ): Promise<void> => {
+      await fill('Search venues', words)
+      await settle(350)
+      await act(async () => {
+        answer(found)
+      })
+    }
+    await opened(client)
+    await fadesOut(byId('field-picker-loading'), async () => {
+      await act(async () => {
+        answer([harbor, bayside])
+      })
+    })
+    expect(byId('field-picker-list')!.style.animationName).equals('FadeIn')
+    await shrinksAway('field-picker-venue-ven_bayside', async () => {
+      await search('Harbor', [harbor])
+    })
+    await search('', [harbor, bayside])
+    expect(byId('field-picker-venue-ven_bayside')).not.equals(null)
+    await fadesOut(byId('field-picker-list'), async () => {
+      await search('zz', [])
+    })
+    expect(byId('field-picker-empty')!.style.animationName).equals('FadeIn')
+    client.venues = async () => {
+      throw new Error('down')
+    }
+    await fill('Search venues', 'down')
+    await settle(700)
+    client.venues = async () => [harbor]
+    await shrinksAway('field-picker-error', async () => {
+      await fill('Search venues', 'Harbor')
+      await settle(340)
+    })
   })
 })

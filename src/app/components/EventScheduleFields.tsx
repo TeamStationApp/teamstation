@@ -16,16 +16,22 @@ import { Button } from './Button'
 import { ButtonIcon } from './ButtonIcon'
 import { blanksBefore, WEEKDAY_LETTERS } from './calendarWeek'
 import { CancelAction } from './CancelAction'
+import { Fading, FadingReveal, FadingText } from './FadingText'
 import { browserNavigator, isIosWebKit } from './iosWebKit'
-import { Modal } from './Modal'
+import { Modal, useKeptModal } from './Modal'
 import { PickerDialog } from './PickerDialog'
 import { RadioMark } from './RadioMark'
+import { Reveal, useLeaving } from './Reveal'
 import { TextField } from './TextField'
+import { useMotionPreference } from './useMotionPreference'
 import { Wheel } from './Wheel'
 
 type CityClient = Pick<TeamStationClient, 'citySuggestions' | 'location'>
 
-type Picker = 'date' | 'time' | 'endDate' | 'endTime' | 'timezone'
+type DialogPicker = 'date' | 'time' | 'endDate' | 'endTime'
+type Picker = DialogPicker | 'timezone'
+
+const cityKey = (city: CitySuggestion): string => city.id
 
 export function EventScheduleFields({
   client,
@@ -38,8 +44,32 @@ export function EventScheduleFields({
   onChange: (value: EventScheduleDraft) => void
   disabled?: boolean
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
-  const [picker, setPicker] = useState<Picker>()
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(0.75)
+  const reduced = useMotionPreference(true)
+  // Each opening is one of its own (`opening`), so a picker opened again as
+  // the last leaves starts anew.
+  const openings = useRef(0)
+  // It holds the value it opened on: a choice changes nothing in what leaves.
+  const [dialogAsked, setDialogAsked] = useState<{
+    picker: DialogPicker
+    held: string
+    opening: number
+  }>()
+  const [zoneAsked, setZoneAsked] = useState<{
+    held: string
+    saved?: string
+    opening: number
+  }>()
+  const dialog = useKeptModal(dialogAsked)
+  const zones = useKeptModal(zoneAsked)
+  const closeDialog = (): void => {
+    setDialogAsked(undefined)
+  }
+  const closeZones = (): void => {
+    setZoneAsked(undefined)
+  }
   const update = (change: Parameters<typeof changeEventSchedule>[1]): void => {
     onChange(changeEventSchedule(value, change))
   }
@@ -56,26 +86,71 @@ export function EventScheduleFields({
         accessibilityLabel={`${label}: ${text}`}
         disabled={disabled}
         onPress={() => {
-          setPicker(key)
+          const opening = ++openings.current
+          if (key === 'timezone')
+            setZoneAsked({
+              held: value.timezone,
+              saved: value.savedTimezone,
+              opening
+            })
+          else setDialogAsked({ picker: key, held: value[key], opening })
         }}
         style={styles.fieldButton}
       >
-        <Text style={styles.value}>{text}</Text>
+        <FadingText style={styles.value}>{text}</FadingText>
         <ButtonIcon name="chevron_right" />
       </Pressable>
     </View>
   )
   const toggle = (label: string, action: () => void): React.ReactElement => (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      disabled={disabled}
-      onPress={action}
-      style={styles.link}
-    >
-      <Text style={styles.linkText}>{label}</Text>
-    </Pressable>
+    <Fading id={label}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        disabled={disabled}
+        onPress={action}
+        style={styles.link}
+      >
+        <Text style={styles.linkText}>{label}</Text>
+      </Pressable>
+    </Fading>
   )
+  // A choice counts only while its dialog is up, not as it leaves.
+  const pickerBody = (
+    picker: DialogPicker,
+    held: string
+  ): React.ReactElement =>
+    picker === 'date' || picker === 'endDate' ? (
+      <CalendarPicker
+        value={held}
+        onChoose={date => {
+          if (!dialog.visible) return
+          update({ [picker]: date })
+          closeDialog()
+        }}
+        onCancel={closeDialog}
+      />
+    ) : (
+      <TimePicker
+        value={held}
+        onChoose={(time, dayOffset) => {
+          if (!dialog.visible) return
+          if (dayOffset === 0) update({ [picker]: time })
+          else {
+            const key = picker === 'time' ? 'date' : 'endDate'
+            const date = new Date(`${value[key]}T12:00:00Z`)
+            date.setUTCDate(date.getUTCDate() + dayOffset)
+            update({
+              [picker]: time,
+              [key]: date.toISOString().slice(0, 10),
+              ...(picker === 'endTime' ? { hasEndDate: true } : {})
+            })
+          }
+          closeDialog()
+        }}
+        onCancel={closeDialog}
+      />
+    )
   let error = ''
   try {
     eventScheduleValue(value)
@@ -85,103 +160,80 @@ export function EventScheduleFields({
   return (
     <View style={styles.fields}>
       {field('date', 'Date', value.date)}
-      {value.hasEndDate ? (
-        <>
-          {field('endDate', 'End date', value.endDate)}
-          {toggle('Remove end date', () => {
-            update({ hasEndDate: false })
-          })}
-        </>
-      ) : (
-        toggle('Set end date', () => {
-          update({ hasEndDate: true })
-        })
-      )}
+      <Reveal
+        testID="event-schedule-end-date-row"
+        shown={value.hasEndDate}
+        gapBefore={gap}
+      >
+        {field('endDate', 'End date', value.endDate)}
+      </Reveal>
+      {toggle(value.hasEndDate ? 'Remove end date' : 'Set end date', () => {
+        update({ hasEndDate: !value.hasEndDate })
+      })}
       {field('time', 'Start time', displayClock(value.time))}
-      {value.hasEndTime ? (
-        <>
-          {field('endTime', 'End time', displayClock(value.endTime))}
-          {toggle('Remove end time', () => {
-            update({ hasEndTime: false })
-          })}
-        </>
-      ) : (
-        toggle('Set end time', () => {
-          update({ hasEndTime: true })
-        })
-      )}
-      {!value.hasEndTime && !value.hasEndDate && (
+      <Reveal
+        testID="event-schedule-end-time-row"
+        shown={value.hasEndTime}
+        gapBefore={gap}
+      >
+        {field('endTime', 'End time', displayClock(value.endTime))}
+      </Reveal>
+      {toggle(value.hasEndTime ? 'Remove end time' : 'Set end time', () => {
+        update({ hasEndTime: !value.hasEndTime })
+      })}
+      <Reveal
+        testID="event-schedule-hint"
+        shown={!value.hasEndTime && !value.hasEndDate}
+        gapBefore={gap}
+      >
         <Text style={styles.hint}>Ends three hours after the start.</Text>
-      )}
+      </Reveal>
       {field('timezone', 'Time zone', value.timezone.replace(/_/g, ' '))}
-      {error !== '' && (
+      <FadingReveal
+        testID="event-schedule-error"
+        id={error}
+        shown={error !== ''}
+        gapBefore={gap}
+      >
         <Text accessibilityRole="alert" style={styles.error}>
           {error}
         </Text>
-      )}
-      {picker === 'timezone' && (
+      </FadingReveal>
+      {zones.kept != null && (
         // Hundreds of zones and a search: a scene of its own that slides up.
         <Modal
-          visible
-          animationType="slide"
+          key={zones.kept.opening}
+          visible={zones.visible}
+          animationType={reduced ? 'fade' : 'slide'}
           presentationStyle="fullScreen"
-          onRequestClose={() => {
-            setPicker(undefined)
+          onDismiss={() => {
+            zones.onDismiss()
           }}
+          onRequestClose={closeZones}
         >
           <TimezonePicker
             client={client}
-            value={value.timezone}
-            savedTimezone={value.savedTimezone}
+            value={zones.kept.held}
+            savedTimezone={zones.kept.saved}
             onChoose={timezone => {
+              if (!zones.visible) return
               update({ timezone })
-              setPicker(undefined)
+              closeZones()
             }}
-            onCancel={() => {
-              setPicker(undefined)
-            }}
+            onCancel={closeZones}
           />
         </Modal>
       )}
-      {picker != null && picker !== 'timezone' && (
+      {dialog.kept != null && (
         <PickerDialog
-          onClose={() => {
-            setPicker(undefined)
+          key={`dialog-${dialog.kept.opening}`}
+          visible={dialog.visible}
+          onDismiss={() => {
+            dialog.onDismiss()
           }}
+          onClose={closeDialog}
         >
-          {picker === 'date' || picker === 'endDate' ? (
-            <CalendarPicker
-              value={value[picker]}
-              onChoose={date => {
-                update({ [picker]: date })
-                setPicker(undefined)
-              }}
-              onCancel={() => {
-                setPicker(undefined)
-              }}
-            />
-          ) : (
-            <TimePicker
-              value={value[picker]}
-              onChoose={(time, dayOffset) => {
-                if (dayOffset === 0) update({ [picker]: time })
-                else {
-                  const key = picker === 'time' ? 'date' : 'endDate'
-                  const date = new Date(`${value[key]}T12:00:00Z`)
-                  date.setUTCDate(date.getUTCDate() + dayOffset)
-                  update({
-                    [picker]: time,
-                    [key]: date.toISOString().slice(0, 10),
-                    ...(picker === 'endTime' ? { hasEndDate: true } : {})
-                  })
-                }
-                setPicker(undefined)
-              }}
-              onCancel={() => {
-                setPicker(undefined)
-              }}
-            />
-          )}
+          {pickerBody(dialog.kept.picker, dialog.kept.held)}
         </PickerDialog>
       )}
     </View>
@@ -254,13 +306,14 @@ export function CalendarPicker({
           }}
         />
         <Pressable
+          testID="calendar-month"
           accessibilityRole="button"
           accessibilityLabel={`Choose month: ${months[month]}`}
           onPress={() => {
             setChoosingMonth(held => !held)
           }}
         >
-          <Text style={styles.value}>{months[month]}</Text>
+          <FadingText style={styles.value}>{months[month]}</FadingText>
         </Pressable>
         <Button
           label="Next"
@@ -278,78 +331,93 @@ export function CalendarPicker({
         value={yearText}
         onChangeText={setYearText}
       />
-      {choosingMonth ? (
-        // Twelve choices in rows: a grid of plain cells, never pills.
-        <View style={styles.months}>
-          {months.map((name, index) => (
-            <Pressable
-              key={name}
-              accessibilityRole="button"
-              accessibilityLabel={name}
-              aria-selected={index === month}
-              onPress={() => {
-                setMonth(index)
-                setChoosingMonth(false)
-              }}
-              style={({ pressed }) => [
-                styles.monthCell,
-                index === month && styles.selected,
-                pressed && index !== month && styles.cellPressed
-              ]}
-            >
-              <Text
-                style={[
-                  styles.monthText,
-                  index === month && styles.selectedText
-                ]}
-              >
-                {name.slice(0, 3)}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : (
-        <View style={styles.grid}>
-          {WEEKDAY_LETTERS.map(name => (
-            <Text key={name} style={styles.weekday}>
-              {name}
-            </Text>
-          ))}
-          {Array.from({ length: blanks }, (_, index) => (
-            <View key={`blank-${index}`} style={styles.day} />
-          ))}
-          {Array.from({ length: days }, (_, index) => {
-            const date = `${year}-${String(month + 1).padStart(2, '0')}-${String(index + 1).padStart(2, '0')}`
-            return (
+      <FadingReveal
+        testID="calendar-days"
+        id={choosingMonth ? 'months' : `${year}-${month}`}
+      >
+        {choosingMonth ? (
+          // Twelve choices in rows: a grid of plain cells, never pills.
+          <View style={styles.months}>
+            {months.map((name, index) => (
               <Pressable
-                key={date}
+                key={name}
                 accessibilityRole="button"
-                accessibilityLabel={`Choose ${date}`}
-                accessibilityState={{ selected: date === selected }}
-                disabled={!validYear}
+                accessibilityLabel={name}
+                aria-selected={index === month}
                 onPress={() => {
-                  setSelected(date)
+                  setMonth(index)
+                  setChoosingMonth(false)
                 }}
-                style={[styles.day, date === selected && styles.selected]}
+                style={({ pressed }) => [
+                  styles.monthCell,
+                  index === month && styles.selected,
+                  pressed && index !== month && styles.cellPressed
+                ]}
               >
                 <Text
                   style={[
-                    styles.value,
-                    date === selected && styles.selectedText
+                    styles.monthText,
+                    index === month && styles.selectedText
                   ]}
                 >
-                  {index + 1}
+                  {name.slice(0, 3)}
                 </Text>
               </Pressable>
-            )
-          })}
-        </View>
-      )}
-      {!validYear && (
+            ))}
+          </View>
+        ) : (
+          <View style={styles.grid}>
+            {WEEKDAY_LETTERS.map(name => (
+              <Text key={name} style={styles.weekday}>
+                {name}
+              </Text>
+            ))}
+            {Array.from({ length: blanks }, (_, index) => (
+              <View key={`blank-${index}`} style={styles.day} />
+            ))}
+            {Array.from({ length: days }, (_, index) => {
+              const date = `${year}-${String(month + 1).padStart(2, '0')}-${String(index + 1).padStart(2, '0')}`
+              return (
+                <Pressable
+                  key={date}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Choose ${date}`}
+                  accessibilityState={{ selected: date === selected }}
+                  disabled={!validYear}
+                  onPress={() => {
+                    setSelected(date)
+                  }}
+                  style={styles.day}
+                >
+                  {/* Its highlight fades from the old day to the new. */}
+                  <Fading
+                    id={date === selected ? 'selected' : null}
+                    style={[styles.dayMark, styles.selected]}
+                  />
+                  <FadingText
+                    id={String(date === selected)}
+                    style={[
+                      styles.value,
+                      date === selected && styles.selectedText
+                    ]}
+                  >
+                    {index + 1}
+                  </FadingText>
+                </Pressable>
+              )
+            })}
+          </View>
+        )}
+      </FadingReveal>
+      <Reveal
+        testID="calendar-year-error"
+        shown={!validYear}
+        gapBefore={theme.rem(0.75)}
+      >
         <Text accessibilityRole="alert" style={styles.error}>
           Enter a year from 1900 to 9999.
         </Text>
-      )}
+      </Reveal>
       <Button
         label="Use date"
         disabled={!validYear}
@@ -651,6 +719,7 @@ export function TimezonePicker({
   const insets = useInsets()
   const [query, setQuery] = useState('')
   const [cities, setCities] = useState<CitySuggestion[]>([])
+  const cityRows = useLeaving(cities, cityKey)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [attribution, setAttribution] = useState('')
@@ -799,13 +868,15 @@ export function TimezonePicker({
         contentContainerStyle={styles.zoneListContent}
         keyboardShouldPersistTaps="handled"
       >
-        {loading && <Text style={styles.hint}>Looking up city…</Text>}
-        {error !== '' && (
+        <Reveal testID="zone-loading" shown={loading}>
+          <Text style={styles.hint}>Looking up city…</Text>
+        </Reveal>
+        <FadingReveal testID="zone-error" id={error} shown={error !== ''}>
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
-        )}
-        {error !== '' && cities.length === 0 && (
+        </FadingReveal>
+        <Reveal testID="zone-retry" shown={error !== '' && cities.length === 0}>
           <Button
             label="Retry city search"
             kind="text"
@@ -814,24 +885,39 @@ export function TimezonePicker({
               setRetry(n => n + 1)
             }}
           />
-        )}
-        {cities.map(city => (
-          <Pressable
-            key={city.id}
-            accessibilityRole="button"
-            accessibilityLabel={`Use city ${city.primary}, ${city.secondary}`}
-            style={styles.zoneRow}
-            onPress={async () => {
-              await chooseCity(city)
+        </Reveal>
+        {cityRows.entries.map(({ key, item: city, shown, fresh }) => (
+          <Reveal
+            key={key}
+            testID={`zone-city-${key}`}
+            shown={shown}
+            appear={fresh}
+            onGone={() => {
+              cityRows.gone(key)
             }}
           >
-            <View style={styles.zoneText}>
-              <Text style={styles.zoneName}>{city.primary}</Text>
-              <Text style={styles.hint}>{city.secondary}</Text>
-            </View>
-          </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Use city ${city.primary}, ${city.secondary}`}
+              style={styles.zoneRow}
+              onPress={async () => {
+                await chooseCity(city)
+              }}
+            >
+              <View style={styles.zoneText}>
+                <Text style={styles.zoneName}>{city.primary}</Text>
+                <Text style={styles.hint}>{city.secondary}</Text>
+              </View>
+            </Pressable>
+          </Reveal>
         ))}
-        {attribution !== '' && <Text style={styles.hint}>{attribution}</Text>}
+        <FadingReveal
+          testID="zone-attribution"
+          id={attribution}
+          shown={attribution !== ''}
+        >
+          <Text style={styles.hint}>{attribution}</Text>
+        </FadingReveal>
         {matches.map((zone, index) => (
           <Pressable
             key={zone}
@@ -858,12 +944,17 @@ export function TimezonePicker({
             <RadioMark on={zone === value} />
           </Pressable>
         ))}
-        {matches.length === 0 &&
-          cities.length === 0 &&
-          !loading &&
-          error === '' && (
-            <Text style={styles.hint}>No matching cities or time zones</Text>
-          )}
+        <Reveal
+          testID="zone-none"
+          shown={
+            matches.length === 0 &&
+            cities.length === 0 &&
+            !loading &&
+            error === ''
+          }
+        >
+          <Text style={styles.hint}>No matching cities or time zones</Text>
+        </Reveal>
       </ScrollView>
     </View>
   )
@@ -926,6 +1017,11 @@ const getStyles = cacheStyles((theme: Theme) => ({
     minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
+    borderRadius: theme.rem(0.5)
+  },
+  dayMark: {
+    position: 'absolute',
+    inset: 0,
     borderRadius: theme.rem(0.5)
   },
   selected: { backgroundColor: theme.activeColor },
