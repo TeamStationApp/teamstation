@@ -901,6 +901,9 @@ async function playbackReliability(
         for (const shot of judgedShots(shots, releaseAtMs)) {
           readings.push({
             atMs: shot.atMs,
+            askedMs: shot.askedMs,
+            returnedMs: shot.returnedMs,
+            capturedMs: shot.capturedMs,
             frame: await readCounter(
               shot.file,
               box,
