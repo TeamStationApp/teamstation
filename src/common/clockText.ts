@@ -46,6 +46,44 @@ export function parseClock(
   return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
 }
 
+/** A stored time range, or why typed text is not one. */
+export type TypedTimeRange =
+  { start: string; end: string } | 'notTime' | 'order'
+
+/** A typed side's hour, and its `am` or `pm` when it says one. */
+const SIDE = /^(\d{1,2}?)(?::?\d{2})?(am|pm|a|p)?$/
+
+/**
+ * A typed range of times ("4:30-7", "4 pm to 7 pm", or a line each) on
+ * 30-minute steps. An `am` or `pm` on one side alone is the other's too. With
+ * none on either, an hour from 1 to 9 is an afternoon's: practices are; 10 and
+ * 11 are morning and 12 is noon.
+ */
+export function parseTimeRange(text: string): TypedTimeRange {
+  const sides = text
+    .toLowerCase()
+    .split(/\n|-|–|—|to/)
+    .map(side => side.replace(/[\s.]/g, ''))
+    .filter(side => side !== '')
+  if (sides.length !== 2) return 'notTime'
+  const read = sides.map(side => SIDE.exec(side))
+  const marks = read.map(match => match?.[2])
+  const marked = (index: 0 | 1): string => {
+    const hour = Number(read[index]?.[1])
+    if (marks[index] != null || !(hour >= 1 && hour <= 12)) return sides[index]
+    return `${sides[index]}${marks[1 - index] ?? (hour <= 9 ? 'pm' : '')}`
+  }
+  const start = parseClock(marked(0), { role: 'start', minuteStep: 30 })
+  const end = parseClock(marked(1), { role: 'end', minuteStep: 30 })
+  if (start == null || end == null) return 'notTime'
+  return end > start ? { start, end } : 'order'
+}
+
+/** "16:30" to "19:00" as "4:30 PM - 7:00 PM", which `parseTimeRange` reads. */
+export function timeRangeText(start: string, end: string): string {
+  return `${clockLabel(start)} - ${clockLabel(end)}`
+}
+
 /** "17:00" as "5:00 PM"; "00:00" and "24:00" are both "12:00 AM". */
 export function clockLabel(time: string): string {
   const [hour, minute] = time.split(':').map(Number)

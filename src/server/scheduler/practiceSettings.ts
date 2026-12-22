@@ -4,8 +4,12 @@ import { badRequest } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
 import {
   asPracticeSettings,
+  asSubmittedPracticeSettings,
   checkPracticeHorizon,
-  type PracticeSettings
+  filledPracticeSettings,
+  type PracticeSettings,
+  type SubmittedPracticeSettings,
+  type TeamPreferences
 } from '../../common/practiceSettings'
 import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
@@ -27,12 +31,10 @@ export async function practiceSettingsOf(
     .selectFrom('division_practice_settings')
     .select([
       'field_ids',
-      'practice_minutes',
-      'same_slot',
-      'share_teams',
       'blocks',
       'blackouts',
-      'timed_blackouts'
+      'timed_blackouts',
+      'team_preferences'
     ])
     .where('division_id', '=', divisionId)
     .executeTakeFirst()
@@ -41,12 +43,10 @@ export async function practiceSettingsOf(
       ? {}
       : {
           fieldIds: row.field_ids,
-          practiceMinutes: row.practice_minutes,
-          sameSlot: row.same_slot,
-          shareTeams: row.share_teams,
           blocks: row.blocks,
           blackouts: datesOf(row.blackouts),
-          timedBlackouts: row.timed_blackouts ?? []
+          timedBlackouts: row.timed_blackouts ?? [],
+          teamPreferences: row.team_preferences ?? {}
         }
   )
 }
@@ -145,6 +145,48 @@ async function listFields(
   return stale
 }
 
+/** Whether a save leaves out what this app always sends, as an older app's does. */
+function leavesOut({
+  blocks,
+  teamPreferences
+}: SubmittedPracticeSettings): boolean {
+  return (
+    teamPreferences == null ||
+    blocks.some(
+      block =>
+        block.practiceMinutes == null ||
+        block.sameSlot == null ||
+        block.shareTeams == null
+    )
+  )
+}
+
+/** The preferences of the division's own teams: any other team's is dropped. */
+async function ownPreferences(
+  db: Db,
+  divisionId: string,
+  preferences: TeamPreferences
+): Promise<TeamPreferences> {
+  const teamIds = Object.keys(preferences)
+  if (teamIds.length === 0) return preferences
+  const rows = await db
+    .selectFrom('division_teams')
+    .select('team_id')
+    .where('division_id', '=', divisionId)
+    .where('active', '=', true)
+    .union(
+      db
+        .selectFrom('division_team_parents')
+        .select('team_id')
+        .where('division_id', '=', divisionId)
+    )
+    .execute()
+  const own = new Set(rows.map(row => row.team_id))
+  return Object.fromEntries(
+    Object.entries(preferences).filter(([teamId]) => own.has(teamId))
+  )
+}
+
 /** Store a whole practice configuration while sharing the league setup lock with other edits. */
 export async function savePracticeSettings(
   db: Db,
@@ -156,17 +198,29 @@ export async function savePracticeSettings(
   return await atomic(db, async trx => {
     const leagueId = await divisionLeagueId(trx, divisionId)
     await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
-    let settings: PracticeSettings
+    let sent: SubmittedPracticeSettings
     let addedFieldIds: string[] | undefined
     try {
-      settings = asPracticeSettings(raw)
+      sent = asSubmittedPracticeSettings(raw)
       addedFieldIds = addedFieldIdsOf(raw)
-      checkPracticeHorizon(settings.blocks)
+      checkPracticeHorizon(sent.blocks)
     } catch (error) {
       if (error instanceof TypeError) throw badRequest(error.message)
       throw error
     }
     await lockKeys(trx, [`schedule-setup:${leagueId}`])
+    let settings = filledPracticeSettings(
+      sent,
+      leavesOut(sent) ? await practiceSettingsOf(trx, divisionId) : undefined
+    )
+    settings = {
+      ...settings,
+      teamPreferences: await ownPreferences(
+        trx,
+        divisionId,
+        settings.teamPreferences
+      )
+    }
     if (settings.fieldIds.length > 0) {
       const fields = await trx
         .selectFrom('venue_fields')
@@ -194,12 +248,10 @@ export async function savePracticeSettings(
     }
     const values = {
       field_ids: settings.fieldIds,
-      practice_minutes: settings.practiceMinutes,
-      same_slot: settings.sameSlot,
-      share_teams: settings.shareTeams,
       blocks: JSON.stringify(settings.blocks),
       blackouts: settings.blackouts,
       timed_blackouts: JSON.stringify(settings.timedBlackouts),
+      team_preferences: JSON.stringify(settings.teamPreferences),
       updated_at: clock.now()
     }
     await trx

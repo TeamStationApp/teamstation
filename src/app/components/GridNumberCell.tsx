@@ -1,4 +1,10 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import {
   Keyboard,
   type LayoutChangeEvent,
@@ -189,6 +195,38 @@ interface Edit extends GridCell {
 }
 
 /**
+ * As tall as the row and no taller: a taller row changes the table's height,
+ * which is what sends Android's scroll view sideways.
+ */
+const OPEN_CELL = { alignSelf: 'stretch', paddingVertical: 4 } as const
+
+/**
+ * What a table cell that opens in place needs, so the table stays where it is
+ * as it opens: the cell takes `onLayout` open and closed, and `openStyle`
+ * while it is open. `column` is the place of the column it is in, for a cell
+ * that is only part of one.
+ */
+export function useHeldOpenCell(
+  open: boolean,
+  column?: React.RefObject<WideTableSpan | undefined>
+): {
+  onLayout: (event: LayoutChangeEvent) => void
+  openStyle: typeof OPEN_CELL
+} {
+  const hold = useWideTableHold()
+  const span = useRef<WideTableSpan | undefined>(undefined)
+  // Before the native focus and layout that follow the opening move the table.
+  useLayoutEffect(() => {
+    if (open) hold?.keep((column ?? span).current)
+  }, [open, hold, column])
+  const onLayout = useCallback((event: LayoutChangeEvent) => {
+    const { x, width } = event.nativeEvent.layout
+    span.current = { x, width }
+  }, [])
+  return { onLayout, openStyle: OPEN_CELL }
+}
+
+/**
  * One cell of the grid's number columns, like a spreadsheet's: a bare number
  * that turns into a text field with its whole number selected when tapped.
  */
@@ -216,25 +254,10 @@ export function GridNumberCell({
   disabled?: boolean
   onOpen: () => void
 }): React.ReactElement {
-  const hold = useWideTableHold()
-  const span = useRef<WideTableSpan | undefined>(undefined)
-  const open = editing != null
-  // Before the native focus and layout that follow the opening move the table.
-  useLayoutEffect(() => {
-    if (open) hold?.keep(span.current)
-  }, [open, hold])
-  const place = (event: LayoutChangeEvent): void => {
-    const { x, width } = event.nativeEvent.layout
-    span.current = { x, width }
-  }
+  const { onLayout, openStyle } = useHeldOpenCell(editing != null)
   if (editing != null)
     return (
-      // As tall as the row and no taller: a taller row changes the table's
-      // height, which is what sends Android's scroll view sideways.
-      <View
-        style={[style, { alignSelf: 'stretch', paddingVertical: 4 }]}
-        onLayout={place}
-      >
+      <View style={[style, openStyle]} onLayout={onLayout}>
         <TextInput
           accessibilityLabel={`Edit ${label}`}
           testID={testID.replace('grid-cell-', 'grid-cell-input-')}
@@ -261,7 +284,7 @@ export function GridNumberCell({
       disabled={disabled}
       accessibilityState={{ disabled }}
       style={({ pressed }) => [style, pressed && { opacity: 0.6 }]}
-      onLayout={place}
+      onLayout={onLayout}
       onPress={onOpen}
     >
       <Text style={textStyle}>{value}</Text>

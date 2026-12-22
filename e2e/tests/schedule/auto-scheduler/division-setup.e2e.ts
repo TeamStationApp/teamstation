@@ -13,6 +13,7 @@ import {
   DIVISION_ENDS_ON,
   element,
   gone,
+  pageApiOk,
   scrollTo,
   setDay,
   setNumber,
@@ -30,11 +31,11 @@ import {
 /**
  * The league admin sets a division up for the Auto-Scheduler: two divisions
  * chosen and their numbers set in the grid (# Total, no exhibition games),
- * two exhibition teams flagged, who still count among its teams,
- * and a second window period from June 1 on the division's own screen, and
+ * a second window period from June 1 on the division's own screen, and
  * Field 1 chosen; the early warnings change live as the numbers do, and
  * Build schedule waits until the division with no field of its size is
- * removed. The flagged teams list under the division's Exhibition Teams.
+ * removed. Two of its teams, flagged exhibition teams through the division,
+ * still count among its teams and list under its Exhibition Teams.
  */
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']
@@ -119,15 +120,21 @@ export default defineHarness({
       await setNumber(m, page, `${regular} Total games: 0`, '3')
       await tapLabel(m, `${regular} Doubleheaders: Only if necessary`)
       await tapLabel(m, 'Only if necessary')
-      // The division's detail: exhibition teams and windows.
+      // The division's detail: its fields and windows, and no exhibition
+      // teams, whose flag is the division admins' own.
       await tapLabel(m, `${regular}: Set constraints`)
       await at(page, /\/scheduler\/divisions\//)
-      await shown(page, 'Check the teams that play only exhibition games')
+      await shown(page, 'Step 3: Select fields to use')
+      await gone(page, 'exhibition')
       await tapLabel(m, `${named.park}/Field 1`)
-      for (const name of ['Otters', 'Herons']) {
-        await tapLabel(m, named.team(name))
-        await shown(page, `${named.team(name)} saved.`)
-      }
+      await shown(page, 'Fields saved.')
+      for (const name of ['Otters', 'Herons'])
+        await pageApiOk(
+          m,
+          'PUT',
+          `/divisions/${ids.gamesDivision}/memberships/${ids[`gamesTeam${name}`]}`,
+          { exhibition: true }
+        )
       await tapText(m, 'Add date window')
       await chooseRange(m, page, '2027-03-01', '2027-07-31')
       const march = 'Windows from Monday, March 1, 2027'

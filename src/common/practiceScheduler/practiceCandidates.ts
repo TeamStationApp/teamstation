@@ -152,30 +152,34 @@ export class SlotHolds {
   }
 }
 
-/** Whether a team of `division` may join a slot its division's teams hold. */
+/** A division, and the date window of its own that a slot falls in. */
+export type SlotWindow = Pick<PracticeWeek, 'division' | 'block'>
+
+/**
+ * Whether a team of the window's division may join a slot its division's
+ * teams hold: up to the window's share.
+ */
 export function joinable(
   slot: HeldSlot,
-  division: PracticeInput['divisions'][number]
+  { division, block }: SlotWindow
 ): boolean {
-  return (
-    slot.divisionId === division.id &&
-    slot.teams < 1 + division.settings.shareTeams
-  )
+  return slot.divisionId === division.id && slot.teams < 1 + block.shareTeams
 }
 
 /**
- * Whether a team of `division` may practice on this field at this time:
- * nothing holds it, or it is a slot of the division with room for one more.
+ * Whether a team of the window's division may practice on this field at this
+ * time: nothing holds it, or it is a slot of the division with room for one
+ * more.
  */
 export function fieldFree(
   fields: SlotHolds,
-  division: PracticeInput['divisions'][number],
+  window: SlotWindow,
   fieldId: string,
   start: number,
   end: number
 ): boolean {
   const slot = fields.meets(fieldId, start, end)
-  return slot === undefined || (slot !== null && joinable(slot, division))
+  return slot === undefined || (slot !== null && joinable(slot, window))
 }
 
 const STEP = 30 * 60_000
@@ -258,9 +262,9 @@ export function* practiceWeekSteps(
         const field = fields.get(id)
         return field === undefined ? [] : [field]
       })
-    const duration = division.settings.practiceMinutes * 60_000
     const closed = new Set(division.settings.blackouts)
     for (const block of division.settings.blocks) {
+      const duration = block.practiceMinutes * 60_000
       const hours = new Map(block.hours.map(h => [h.weekday, h]))
       const firstMonday = addDays(
         block.from,
@@ -396,7 +400,7 @@ export function* practiceWeekSteps(
                   near[index].some(
                     span => span.start <= start && end <= span.end
                   ) &&
-                  fieldFree(fieldsBusy, division, fieldId, start, end)
+                  fieldFree(fieldsBusy, week, fieldId, start, end)
                 ) {
                   week.slots.push({
                     fieldId,

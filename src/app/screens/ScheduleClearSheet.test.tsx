@@ -41,7 +41,6 @@ const SETUP: ScheduleSetup = {
       year: 2027,
       timezone: 'America/New_York',
       participants: 7,
-      exhibitionTeams: 0,
       teams: [],
       saved: true,
       settings: SETTINGS
