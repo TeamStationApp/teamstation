@@ -134,6 +134,21 @@ describe('keeping the field being typed in above the keyboard', function () {
     expect(scrolled, 'after one').deep.equals([])
   })
 
+  it('scrolls the field in focus again once the page has moved it under the keyboard', async function () {
+    await mount(<Page />)
+    const field = fieldAt(100)
+    focus(field)
+    await show(500)
+    page.revealField()
+    expect(scrolled, 'still in view').deep.equals([])
+    field.y = 480
+    page.revealField()
+    expect(scrolled.map(entry => entry.field)).deep.equals([field])
+    focused = null
+    page.revealField()
+    expect(scrolled, 'no longer in focus').to.have.length(1)
+  })
+
   it('listens on Android alone, and stops with the page', async function () {
     await mount(<Page />)
     expect(listeners).to.have.length(1)

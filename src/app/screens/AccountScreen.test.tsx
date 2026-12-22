@@ -1305,7 +1305,11 @@ describe('Account settings screen', () => {
         'New password',
         'Confirm new password'
       )
+      // Confirm new password keeps the focus as the code field comes in above.
+      scrolled.length = 0
       await press('Reset with an email code')
+      await settled('the scroll past the code', () => scrolled.length > 0)
+      expect(scrolled).deep.equals(['Confirm new password'])
       await reveals(
         'Name',
         'Password reset code',
