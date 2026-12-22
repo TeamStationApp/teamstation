@@ -27,9 +27,11 @@ import { at, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
  *
  * - `season-entry`: a season's page opens the Auto-Scheduler on that season,
  *   which its address keeps; the League page has no row for it, and with no
- *   season in the address it opens on the current one.
+ *   season in the address it opens on the current one. A league with no season
+ *   opens none.
  * - `search-and-remove`: the league search finds the administered leagues
  *   alone; the arrows and Enter, or a tap, add one, and Remove takes it out.
+ *   One with no season is listed, and neither adds it.
  * - `seasons-and-fields`: an added league's season and its own Field Manager,
  *   and the run read back after each reload.
  */
@@ -157,6 +159,34 @@ async function seasonEntry(ctx: HarnessContext): Promise<void> {
     nameOf(ids.westsideCurrentSeason),
     '2 divisions'
   )
+
+  // A league with no season has none to schedule, by any address.
+  const league = await seasonless(s, `Harborside ${nonce}`)
+  for (const rest of ['', '/fields', '/leagues']) {
+    await visit(s, schedulerOf(league) + rest)
+    await pageHolds(web, 'This league needs a season first.')
+  }
+  await ctx.checkpoint('needs-a-season', {
+    expect: [{ text: 'Step 1: .*', absent: true }]
+  })
+}
+
+/** Makes the signed-in person a league with no season. */
+async function seasonless(s: Session, name: string): Promise<string> {
+  return (
+    await api<{ id: string }>(s.web, 'POST', '/leagues', {
+      name,
+      idempotencyKey: name,
+      locality: {
+        city: 'Demo City',
+        region: 'Demo Region',
+        country: 'US',
+        placeId: null,
+        timezone: 'UTC'
+      },
+      timezone: 'UTC'
+    })
+  ).id
 }
 
 /** The names on the cards the search found, in order, and the lit one. */
@@ -215,10 +245,13 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
   const west = ids.westsideLeague
   const east = `Eastside ${nonce}`
   const north = `Northside ${nonce}`
+  // The admin's too, and with no season to schedule.
+  const lakeside = `Lakeside ${nonce}`
   const sessions: Session[] = []
   for (const reduced of [false, true]) {
     const s = await session(ctx, 'admin', SIZE, reduced)
     const { web } = s
+    if (!reduced) await seasonless(s, lakeside)
     const changes = async (): Promise<void> => {
       await emptyRun(s, west)
       await visit(s, schedulerOf(west))
@@ -229,7 +262,8 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
       expect(await cursorInField(s), 'the cursor as it opens').equals(true)
       // Every league is some "side": Southside is not the admin's.
       await search(s, `side ${nonce}`)
-      await finds(s, [`Add ${east}`, `Add ${north}`])
+      const cannot = `${lakeside}, Needs a season first`
+      await finds(s, [`Add ${east}`, cannot, `Add ${north}`])
       expect((await found(s)).lit).equals(`Add ${east}`)
       await motion(s, 'highlight moved', async () => {
         await web.page.keyboard.press('ArrowDown')
@@ -242,7 +276,17 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
           `Add ${north}`
         )
       })
-      // Past the last one it stays.
+      // It passed the league that cannot be added, which a tap does not add
+      // either. Past the last one it stays.
+      expect(
+        await web.page.evaluate((label: string) => {
+          const row = document.querySelector<HTMLElement>(
+            `[aria-label="${label}"]`
+          )!
+          row.click()
+          return row.getAttribute('aria-disabled')
+        }, cannot)
+      ).equals('true')
       await web.page.keyboard.press('ArrowDown')
       expect((await found(s)).lit).equals(`Add ${north}`)
       // Only what the card is called changes at once: its words cross-fade.

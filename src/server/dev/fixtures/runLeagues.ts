@@ -167,7 +167,13 @@ export async function grantRole(
 export async function insertSeason(
   db: Db,
   league: string,
-  made: { name: string; startsOn: string; endsOn: string }
+  made: {
+    name: string
+    startsOn: string
+    endsOn: string
+    /** `TIMEZONE` by default. */
+    timezone?: string
+  }
 ): Promise<string> {
   const id = makeId('season')
   await db
@@ -178,7 +184,7 @@ export async function insertSeason(
       name: made.name,
       starts_on: made.startsOn,
       ends_on: made.endsOn,
-      timezone: TIMEZONE
+      timezone: made.timezone ?? TIMEZONE
     })
     .execute()
   return id

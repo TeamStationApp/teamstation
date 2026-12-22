@@ -373,7 +373,8 @@ async function resultsOf(
             season: candidate.season,
             ...(candidate.endsOn == null ? {} : { endsOn: candidate.endsOn })
           }
-        : {})
+        : {}),
+      ...(candidate.hasSeason == null ? {} : { hasSeason: candidate.hasSeason })
     }
   })
   return { results, followed }

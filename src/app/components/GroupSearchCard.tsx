@@ -45,6 +45,7 @@ export function GroupSearchCard({
   accessibilityLabel,
   disabled,
   highlighted,
+  muted,
   detail,
   onPress,
   action
@@ -54,6 +55,8 @@ export function GroupSearchCard({
   disabled?: boolean
   /** The one the keyboard would choose; left out, it can never be. */
   highlighted?: boolean
+  /** One that cannot be chosen, in the muted words of such a row. */
+  muted?: boolean
   /** What stands under the name, in place of what the group tells. */
   detail?: string
   onPress: () => void
@@ -89,11 +92,14 @@ export function GroupSearchCard({
           subtitleNumberOfLines={0}
           accessibilityLabel={accessibilityLabel}
           disabled={disabled}
+          muted={muted}
           selected={highlighted}
           onPress={onPress}
         />
       </View>
-      {action != null && <View style={styles.action}>{action}</View>}
+      {action != null && action !== false && (
+        <View style={styles.action}>{action}</View>
+      )}
     </Card>
   )
 }

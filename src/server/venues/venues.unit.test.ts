@@ -936,6 +936,8 @@ describe('the list of venues for one league', () => {
         ).map(item => [item.id, item.league, item.group])
       }
     )
+    // Mocked again by the next call, a mock would outlive `restoreAll`.
+    mock.restoreAll()
     return { ...read, items }
   }
 

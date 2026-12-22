@@ -11,6 +11,7 @@ import {
   type WorldContext
 } from './accounts'
 import { practiceCalendar, practiceStartsOn } from './practiceCalendar'
+import { insertSeason } from './runLeagues'
 
 /*
  * The world `auto-scheduler-division` (`runAutoSchedulerDivision`): the Division
@@ -39,6 +40,7 @@ import { practiceCalendar, practiceStartsOn } from './practiceCalendar'
  *
  * - `practice`: + the North and South practice areas, six weeks of practice
  *             settings for both divisions and the interleague Visitors. The
+ *             Hawks compete in the Playoffs and report to the Regular. The
  *             Hawks, Owls and neighbouring Pelicans have the same head coach.
  *             The Pelicans practice March 2 at 5 PM in America/New_York.
  *
@@ -51,11 +53,14 @@ import { practiceCalendar, practiceStartsOn } from './practiceCalendar'
  * Neighbour League's admin), `outsideAdmin` (103, the Visitors' admin, in
  * every stage's division) and `siteAdmin` (105, a site administrator).
  *
- * Manifest ids: `<stage>League`, `<stage>Division` (Regular), `<stage>Playoffs`,
+ * Each league has one season, Spring, which its divisions are in: the
+ * Auto-Scheduler schedules a season.
+ *
+ * Manifest ids: `<stage>League`, `<stage>Season`, `<stage>Division` (Regular), `<stage>Playoffs`,
  * `<stage>G1`, `<stage>Team<Name>` for each of TEAM_NAMES; where the stage
  * has them `<stage>Venue`, `<stage>Field` (Field 1), `<stage>FieldTwo` (the
  * deleted Field 2), `<stage>Second` (the second game); and, shared,
- * `neighbourLeague`, `harborVenue` and `harborDiamond` (Harbor Field, which
+ * `neighbourLeague`, `neighbourSeason`, `harborVenue` and `harborDiamond` (Harbor Field, which
  * nobody has claimed, with its one field, as `seedHarborField` made it), and
  * `baysideVenue` and `baysideField` (Bayside Lot, which nobody has claimed,
  * with only its Main field).
@@ -94,6 +99,8 @@ export type Stage = (typeof STAGES)[number]
 
 // Copied from src/test/autoSchedulerFixture.ts.
 export const DIVISION_TIMEZONE = 'America/New_York'
+/** Each league's one season. */
+export const SEASON = 'Spring'
 export const DIVISION_STARTS_ON = '2027-03-01'
 export const DIVISION_ENDS_ON = '2027-07-31'
 export const G1_START = '2027-04-10T14:00:00.000Z'
@@ -262,6 +269,7 @@ async function insertDivision(
   db: Db,
   values: {
     league: string
+    season: string
     name: string
     timezone: string
     startsOn: string
@@ -275,6 +283,8 @@ async function insertDivision(
     .values({
       id,
       league_id: values.league,
+      season_id: values.season,
+      dates_overridden: true,
       name: values.name,
       timezone: values.timezone,
       year: Number(values.startsOn.slice(0, 4)),
@@ -466,10 +476,17 @@ async function seedStage(
   accounts[admin.role] = admin
   const league = await insertLeague(db, named.league(stage), now)
   await grantAdmin(db, admin.userId, 'league', league, now)
+  const season = await insertSeason(db, league, {
+    name: SEASON,
+    startsOn: on(DIVISION_STARTS_ON),
+    endsOn: on(DIVISION_ENDS_ON),
+    timezone: DIVISION_TIMEZONE
+  })
   const division = await insertDivision(
     db,
     {
       league,
+      season,
       name: named.regular,
       timezone: DIVISION_TIMEZONE,
       startsOn: on(DIVISION_STARTS_ON),
@@ -481,6 +498,7 @@ async function seedStage(
     db,
     {
       league,
+      season,
       name: named.playoffs,
       timezone: 'UTC',
       startsOn: on('2027-03-01'),
@@ -541,6 +559,7 @@ async function seedStage(
     })
     .execute()
   ids[`${stage}League`] = league
+  ids[`${stage}Season`] = season
   ids[`${stage}Division`] = division
   ids[`${stage}Playoffs`] = playoffs
   ids[`${stage}G1`] = g1
@@ -777,6 +796,7 @@ async function seedPracticeCalendar(
     db,
     {
       league: neighbour,
+      season: ids.neighbourSeason,
       name: `Neighbour Spring ${nonce}`,
       timezone: DIVISION_TIMEZONE,
       startsOn: on('2027-02-01'),
@@ -821,6 +841,13 @@ async function seedPracticeCalendar(
       .values({ team_id: team, division_id: playoffs, active: true })
       .execute()
   }
+  // A team competes in one division of a season: the Hawks in the Playoffs,
+  // still reporting to the Regular division, which schedules them too.
+  await db
+    .deleteFrom('division_teams')
+    .where('team_id', '=', ids.practiceTeamHawks)
+    .where('division_id', '=', regular)
+    .execute()
   await db
     .insertInto('division_teams')
     .values({
@@ -972,6 +999,12 @@ export async function runAutoSchedulerDivision(
   const neighbour = await insertLeague(db, names(nonce).neighbour, now)
   await grantAdmin(db, neighbourAdmin.userId, 'league', neighbour, now)
   ids.neighbourLeague = neighbour
+  ids.neighbourSeason = await insertSeason(db, neighbour, {
+    name: SEASON,
+    startsOn: on('2027-02-01'),
+    endsOn: on('2027-05-31'),
+    timezone: DIVISION_TIMEZONE
+  })
   const harbor = await insertHarbor(db, nonce)
   ids.harborVenue = harbor.venue
   ids.harborDiamond = harbor.diamond

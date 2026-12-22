@@ -185,8 +185,9 @@ const crossSchedule = {
         properties: {
           leagueId: { type: 'string' },
           seasonId: {
-            type: ['string', 'null'],
-            description: 'The season it is scheduled in; null for none.'
+            type: 'string',
+            description:
+              'The season it is scheduled in: a league with none has no place in a run.'
           }
         }
       }

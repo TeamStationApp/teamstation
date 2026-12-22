@@ -77,6 +77,8 @@ describe('a search for the leagues the reader administers', function () {
     expect(names).length(PER_KIND)
     expect(queries).length(1)
     expect(queries[0].sql).includes('from leagues l where l.id = any(')
+    // Whether each has a season comes in the same read.
+    expect(queries[0].sql).includes('z.league_id = f.id) as has_season')
     expect(queries[0].parameters).deep.include(['lea_a', 'lea_b'])
   })
 
@@ -115,6 +117,9 @@ describe('a search of everything, signed out', function () {
         expect(found.candidates).deep.equals([])
       }
     )
+    expect(
+      queries.some(({ sql }) => sql.includes('from seasons z where'))
+    ).equals(false)
     for (const table of ['from leagues l', 'from divisions s', 'from teams t'])
       expect(queries.filter(({ sql }) => sql.includes(table))).length(1)
     expect(told).deep.equals([0])

@@ -155,9 +155,10 @@ export default defineHarness({
       const admin = await signedIn(ctx, 'baseAdmin')
       await admin.m.grantPermissions({ permissions: ['geolocation'] })
       await admin.m.setLocation(NEAR)
-      // A season's page opens the Auto-Scheduler; this league has none, so
-      // it is opened by its address.
-      await visit(ctx, admin, `/groups/league/${league}/scheduler`)
+      // The Auto-Scheduler is on the page of the league's season.
+      await visit(ctx, admin, `/seasons/${world.ids.baseSeason}`)
+      await admin.m.tapOn({ text: 'Auto-Scheduler', timeout: STEP_MS })
+      await at(admin.page, /\/scheduler$/)
       await tapUncovered(admin.m, fieldsRowCss(league))
       await at(admin.page, /\/scheduler\/fields$/)
       // Another league's claimed venue is listed only for a search.

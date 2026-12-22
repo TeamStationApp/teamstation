@@ -55,7 +55,20 @@ function fake(
       if (control.fail) throw new Error('down')
       return { leagueId, divisions: [], fields: [], crossSchedule: run }
     },
-    seasons: async () => ({ seasons: [], more: false }),
+    seasons: async (leagueId: string) => ({
+      seasons: [
+        {
+          id: 'szn_e',
+          name: 'Spring',
+          startsOn: '2027-03-01',
+          endsOn: '2027-05-31',
+          timezone: 'UTC',
+          leagueId,
+          divisions: []
+        }
+      ],
+      more: false
+    }),
     group: async ({ id }: { id: string }) => ({
       group: {
         name: LEAGUES.find(item => item.id === id)!.name,
@@ -194,9 +207,49 @@ describe('the search for leagues to schedule with', () => {
     expect(document.activeElement).equals(input())
   })
 
+  it('lists a league with no season, which neither a tap nor the keyboard adds', async () => {
+    const { client } = fake()
+    server.answer = () => ({
+      results: [
+        { ...league('Lakeside'), hasSeason: false },
+        { ...league('Eastside'), hasSeason: true },
+        { ...league('Creekside'), hasSeason: false }
+      ]
+    })
+    await show(client)
+    await fill(FIELD, 'side')
+    await settle(30)
+    const lakeside = find('Lakeside, Needs a season first')!
+    expect(lakeside.getAttribute('aria-disabled')).equals('true')
+    expect(lakeside.textContent).includes('Demo City, OH')
+    expect(lakeside.textContent).includes('Needs a season first')
+    await act(async () => {
+      lakeside.click()
+    })
+    expect(added()).deep.equals([])
+    // The arrows pass it by.
+    for (const arrow of ['ArrowUp', 'ArrowDown', 'ArrowDown']) {
+      await key(arrow)
+      expect(cards()).deep.equals([
+        ['Lakeside', false],
+        ['Eastside', true],
+        ['Creekside', false]
+      ])
+    }
+    server.answer = () => ({
+      results: [{ ...league('Lakeside'), hasSeason: false }]
+    })
+    await fill(FIELD, 'lake')
+    await settle(30)
+    await key('ArrowDown')
+    // Enter is the list's still, and adds nothing.
+    expect(await key('Enter')).equals(true)
+    expect(added()).deep.equals([])
+  })
+
   it('opens an added league from its row, and Remove takes it out', async () => {
     const { client } = fake({
-      leagues: [{ leagueId: 'lea_eastside', seasonId: null }],
+      leagues: [{ leagueId: 'lea_eastside', seasonId: 'szn_e' }],
       groups: [],
       countInBoth: true
     })
@@ -206,7 +259,7 @@ describe('the search for leagues to schedule with', () => {
     expect(opened).deep.equals(['lea_eastside'])
     await press('Remove Eastside')
     expect(schedulerRun(client, 'lea_westside').leagues).deep.equals([])
-    expect(revealed('Eastside')).equals(false)
+    expect(revealed('Eastside')).not.equals(true)
   })
 
   it('says when nothing matches, when the only match is its own league, and what the server refused', async () => {

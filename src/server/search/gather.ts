@@ -94,6 +94,8 @@ export interface GroupCandidate extends Matchable {
   miles: number | null
   /** With no typed text, its most recent game or team event. */
   lastActivityAt: Date | null
+  /** In mode `adminLeagues`, whether the league has a season; else null. */
+  hasSeason: boolean | null
 }
 
 /** A person a search may answer, named as the reader is shown them. */
@@ -243,10 +245,15 @@ export function milesSql(
       * power(sin(radians(${rowLongitude} - ${longitude}::float8) / 2), 2)))))`
 }
 
-/** A kind's rows; of leagues, those of `leagueIds` alone when it is given. */
+/** The leagues a reader administers: these, or every one (null). */
+interface AdminLeagues {
+  leagueIds: readonly string[] | null
+}
+
+/** A kind's rows; of leagues, those of `admin` alone when it is given. */
 function sourceOf(
   kind: SearchGroupKind,
-  leagueIds?: readonly string[]
+  admin?: AdminLeagues
 ): RawBuilder<unknown> {
   if (kind === 'league')
     return sql`select l.id, l.name, l.locality, l.latitude, l.longitude,
@@ -254,9 +261,9 @@ function sourceOf(
         null::text as starts_on, null::text as ends_on,
         null::text as season_id, null::text as season_name
       from leagues l${
-        leagueIds == null
+        admin?.leagueIds == null
           ? sql``
-          : sql` where l.id = any(${[...leagueIds]}::text[])`
+          : sql` where l.id = any(${[...admin.leagueIds]}::text[])`
       }`
   if (kind === 'division')
     return sql`select s.id, s.name, l.locality, l.latitude, l.longitude,
@@ -288,6 +295,7 @@ interface GroupRow {
   inside: boolean
   miles: number | null
   last_activity: Date | null
+  has_season: boolean | null
 }
 
 /** One kind's organizations for this search: at most `PER_KIND`. */
@@ -296,7 +304,7 @@ async function gatherKind(
   kind: SearchGroupKind,
   ask: SearchAsk,
   typed: string[],
-  leagueIds?: readonly string[]
+  admin?: AdminLeagues
 ): Promise<Array<ScoredMatch<GroupCandidate>>> {
   const location = ask.location
   const fields = [sql`f.fname`, sql`f.fcity`, sql`f.fregion`, sql`f.fcountry`]
@@ -370,14 +378,19 @@ async function gatherKind(
   const columns = sql`f.id, f.name, f.locality->>'city' as city,
       f.locality->>'region' as region, f.locality->>'country' as country,
       f.logo_path, f.league_logo_path, f.league_id, f.starts_on, f.ends_on,
-      f.season_id, f.season_name, ${inside} as inside, ${miles} as miles`
+      f.season_id, f.season_name, ${inside} as inside, ${miles} as miles,
+      ${
+        admin == null
+          ? sql`null::boolean`
+          : sql`exists (select 1 from seasons z where z.league_id = f.id)`
+      } as has_season`
   // Typed text ranks by words found. With a pill and nothing typed, the
   // nearest `ACTIVITY_ROWS` (by ring, distance, then name) are kept first,
   // and only theirs read for recent activity, the order they are then
   // listed in: three aggregates a row over the whole pill would be a scan.
   const { rows } = text
     ? await sql<GroupRow>`
-    with src as (${sourceOf(kind, leagueIds)}), ${folded}
+    with src as (${sourceOf(kind, admin)}), ${folded}
     select ${columns}, null::timestamptz as last_activity
     from f
     where ${where} and (${sql.join(typed.map(hit), sql` or `)})
@@ -387,7 +400,7 @@ async function gatherKind(
     limit ${PREFILTER_ROWS}
   `.execute(db)
     : await sql<GroupRow>`
-    with src as (${sourceOf(kind, leagueIds)}), ${folded},
+    with src as (${sourceOf(kind, admin)}), ${folded},
     near as (
       select ${columns}
       from f
@@ -424,7 +437,8 @@ async function gatherKind(
           : { id: row.season_id, name: row.season_name },
       inside: row.inside,
       miles: row.miles == null ? null : Number(row.miles),
-      lastActivityAt: row.last_activity
+      lastActivityAt: row.last_activity,
+      hasSeason: row.has_season
     }
     const score = text
       ? matchScore(typed, {
@@ -941,13 +955,9 @@ export async function gather(
     const leagueIds = await (options.reader?.adminLeagueIds() ??
       adminLeagueIdsOf(db, actor))
     if (leagueIds?.size === 0) return []
-    return await gatherKind(
-      db,
-      'league',
-      ask,
-      typed,
-      leagueIds == null ? undefined : [...leagueIds]
-    )
+    return await gatherKind(db, 'league', ask, typed, {
+      leagueIds: leagueIds == null ? null : [...leagueIds]
+    })
   }
   const groups = async (): Promise<Array<ScoredMatch<GroupCandidate>>> => {
     if (ask.mode === 'adminLeagues') {

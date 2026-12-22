@@ -484,6 +484,29 @@ describe('search engine queries', function () {
       )
       return answer.results.map(row => (row.kind === 'league' ? row.id : ''))
     }
+    await f.h.db
+      .insertInto('seasons')
+      .values({
+        id: `szn_${other}`,
+        league_id: ids[0],
+        name: 'Spring',
+        starts_on: '2027-03-01',
+        ends_on: '2027-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
+    const told = await searchOnce(
+      f.h.db,
+      reader,
+      ask(`side ${other}`, { mode: 'adminLeagues' }),
+      { ...deps, reader: cache }
+    )
+    expect(
+      told.results.map(row => (row.kind === 'league' ? row.hasSeason : null))
+    ).deep.equals([true, false])
+    // Only this mode says it.
+    const all = await searchOnce(f.h.db, reader, ask(`side ${other}`), deps)
+    expect(all.results.some(row => 'hasSeason' in row)).equals(false)
     expect(await found()).deep.equals(ids.slice(0, 2))
     const read = cache.reads()
     await f.h.db

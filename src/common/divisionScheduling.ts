@@ -419,13 +419,13 @@ export interface CrossGroup {
 
 /**
  * What a league's next schedule takes in beside its own season: the leagues
- * added to it, each with its season (null for a league with none), its
- * division groups, and whether a game between divisions counts in both. It
+ * added to it, each with its season (a league with none has no place in a
+ * run), its division groups, and whether a game between divisions counts in both. It
  * never holds the season of the league itself, which the Auto-Scheduler was
  * opened on.
  */
 export interface CrossSchedule {
-  leagues: Array<{ leagueId: string; seasonId: string | null }>
+  leagues: Array<{ leagueId: string; seasonId: string }>
   groups: CrossGroup[]
   countInBoth: boolean
 }
@@ -515,10 +515,10 @@ export function asCrossSchedule(raw: unknown): CrossSchedule {
       `Choose at most ${MAX_RUN_LEAGUES - 1} other leagues, each once`,
       item => {
         if (!isRecord(item)) throw new TypeError('Choose a league')
-        return {
-          leagueId: asRunId(item.leagueId, 'league'),
-          seasonId: asRunSeason(item.seasonId)
-        }
+        const { seasonId } = item
+        if (!isSeasonId(seasonId))
+          throw new TypeError('Choose a season of each league')
+        return { leagueId: asRunId(item.leagueId, 'league'), seasonId }
       },
       league => league.leagueId
     ),

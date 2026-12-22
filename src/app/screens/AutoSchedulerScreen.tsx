@@ -51,11 +51,11 @@ import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { CrossFade } from '../components/CrossFade'
 import { FieldRowsCard } from '../components/FieldRowsCard'
-import { Moved, MoveScope } from '../components/Moved'
 import {
   type NumberColumn,
   scrollPageToKeyboard
 } from '../components/GridNumberCell'
+import { Moved, MoveScope } from '../components/Moved'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
@@ -67,7 +67,7 @@ import {
   readSchedulerRun,
   removeRunLeague,
   type RunLeague,
-  seasonToday,
+  seasonToRun,
   useSchedulerRun
 } from '../scheduling/schedulerRun'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -78,6 +78,7 @@ import {
   type GridColumn
 } from './DivisionScheduleGrid'
 import { fieldRanksSettled } from './fieldRankWrites'
+import { NeedsSeason } from './NeedsSeason'
 import { waitForPracticeSettings } from './practiceSettingsWrites'
 import { ScheduleClearSheet } from './ScheduleClearSheet'
 import { gameTimeLabel } from './SchedulePreviewScreen'
@@ -131,7 +132,7 @@ interface RunRow {
   id: string
   name: string
   imageUrl: string | null
-  /** "Spring 2027 · 3 divisions", or that it has no seasons. */
+  /** "Spring 2027 · 3 divisions"; empty until they are read. */
   season: string
   /** "4 fields"; empty until they are read. */
   fields: string
@@ -141,10 +142,9 @@ interface RunRow {
 
 function seasonLine(
   seasons: readonly SeasonSummary[] | undefined,
-  seasonId: string | null | undefined,
+  seasonId: string | undefined,
   setup: ScheduleSetup | undefined
 ): string {
-  if (seasonId === null) return 'No seasons'
   return [
     seasons?.find(season => season.id === seasonId)?.name,
     ...(setup == null ? [] : [divisionCount(setup.divisions.length)])
@@ -184,13 +184,15 @@ export function chosenDivisions(setup: ScheduleSetup): SetupDivision[] {
  * A league's Auto-Scheduler, on one of its seasons: the leagues its next
  * schedule takes in, each one's season, venues and fields, and the setup of
  * the schedule itself. Its admin chooses divisions, sets each one's numbers in
- * a grid, chooses the fields, reads the early warnings, and builds.
+ * a grid, chooses the fields, reads the early warnings, and builds. A league
+ * with no season has none to schedule, and is told so.
  */
 export function AutoSchedulerScreen({
   client,
   leagueId,
   seasonId,
   leagueName,
+  onBack,
   onOpenLeagueSearch,
   onOpenLeague,
   onOpenSeasons,
@@ -206,6 +208,7 @@ export function AutoSchedulerScreen({
   /** The season it schedules; the league's current one when left out. */
   seasonId?: string
   leagueName?: string
+  onBack: () => void
   /** Opens the search for leagues to add. Each opener gets the run's season. */
   onOpenLeagueSearch: (seasonId?: string) => void
   /** Opens a league's own page. */
@@ -290,8 +293,10 @@ export function AutoSchedulerScreen({
   const reveals = useSceneReveals()
   const shown = useSceneShown()
   const run = useSchedulerRun(client, leagueId)
-  /** The season it schedules: null for none, undefined until it is known. */
-  const [season, setSeason] = useState<string | null | undefined>(seasonId)
+  /** The season it schedules, once it is known. */
+  const [season, setSeason] = useState(seasonId)
+  /** The league has no season to schedule. */
+  const [needsSeason, setNeedsSeason] = useState(false)
   const [seasons, setSeasons] = useState<SeasonSummary[]>()
   const seasonsRead = useRef<Promise<SeasonSummary[]>>(undefined)
   // The other leagues are read as they join the run or change season, and
@@ -327,9 +332,23 @@ export function AutoSchedulerScreen({
     reading.current = Promise.all([
       // A number just typed on a priority table is in what this reads.
       fieldRanksSettled(client).then(async () => {
-        const scheduled = seasonId ?? seasonToday(await everySeason)
-        if (current()) setSeason(scheduled)
-        return await readSchedulerRun(client, leagueId, scheduled)
+        // One it was opened on is scheduled though its name can't be read.
+        const found = await everySeason.catch((failure: unknown) => {
+          if (seasonId == null) throw failure
+        })
+        const scheduled =
+          found == null || found.length > 0
+            ? (seasonId ?? seasonToRun(found ?? []))
+            : undefined
+        if (current()) {
+          setSeason(scheduled)
+          setNeedsSeason(scheduled == null)
+        }
+        // Made since, it is found as this is shown again.
+        if (scheduled == null) seasonsRead.current = undefined
+        return scheduled == null
+          ? null
+          : await readSchedulerRun(client, leagueId, scheduled)
       }),
       client.gamesToReschedule(leagueId),
       // Without it the screen still works; there is just no button.
@@ -342,6 +361,7 @@ export function AutoSchedulerScreen({
     ]).then(
       ([found, listed, last, page]) => {
         if (!current()) return true
+        if (found == null) return false
         const merged = {
           ...found,
           divisions: found.divisions.map(item => {
@@ -366,8 +386,6 @@ export function AutoSchedulerScreen({
       }
     )
   }, [client, leagueId, seasonId, revision, reveals, begin])
-  /** The run's season, for the address of a screen opened from here. */
-  const opened = season ?? undefined
   /**
    * Builds a preview in the modal and opens it. A first build of divisions
    * that already have upcoming games asks whether to replace them or work
@@ -411,8 +429,8 @@ export function AutoSchedulerScreen({
       setReadying(false)
       const preview = await run
       if (preview != null) {
-        if (request === 'practices') onOpenPracticePreview(preview.id, opened)
-        else onOpenPreview(preview.id, opened)
+        if (request === 'practices') onOpenPracticePreview(preview.id, season)
+        else onOpenPreview(preview.id, season)
       }
     } catch (failure) {
       const details =
@@ -580,6 +598,7 @@ export function AutoSchedulerScreen({
     run.leagues.length === 0
       ? 'Only your league is in this schedule'
       : `${run.leagues.length} league${run.leagues.length === 1 ? '' : 's'} added`
+  if (needsSeason) return <NeedsSeason onBack={onBack} />
   if (setup == null)
     return (
       // The same scroll view as the loaded screen's, which holds this ref
@@ -629,7 +648,7 @@ export function AutoSchedulerScreen({
   }
   const openDivision = (divisionId: string): void => {
     leave(() => {
-      onOpenDivision(leagueId, divisionId, opened)
+      onOpenDivision(leagueId, divisionId, season)
     })
   }
   const openDivisionPage = (divisionId: string): void => {
@@ -717,7 +736,7 @@ export function AutoSchedulerScreen({
                 emblemIcon="search"
                 onPress={() => {
                   leave(() => {
-                    onOpenLeagueSearch(opened)
+                    onOpenLeagueSearch(season)
                   })
                 }}
               />
@@ -750,7 +769,7 @@ export function AutoSchedulerScreen({
               row.added
                 ? () => {
                     leave(() => {
-                      onOpenSeasons(row.id, opened)
+                      onOpenSeasons(row.id, season)
                     })
                   }
                 : undefined
@@ -768,7 +787,7 @@ export function AutoSchedulerScreen({
             line={row => row.fields}
             onOpen={row => () => {
               leave(() => {
-                onFieldManager(row.id, opened)
+                onFieldManager(row.id, season)
               })
             }}
           />
@@ -801,11 +820,7 @@ export function AutoSchedulerScreen({
             title="Select division schedule constraints"
           />
           <Reveal shown={setup.divisions.length === 0} gapBefore={gap}>
-            <Text style={styles.meta}>
-              {season == null
-                ? 'This league has no divisions yet.'
-                : 'This season has no divisions yet.'}
-            </Text>
+            <Text style={styles.meta}>This season has no divisions yet.</Text>
           </Reveal>
           <Reveal shown={setup.divisions.length > 0} gapBefore={gap}>
             <DivisionScheduleGrid
@@ -880,7 +895,7 @@ export function AutoSchedulerScreen({
                     detailContent={<RowLine words={ranksLabel(setup, kind)} />}
                     onPress={() => {
                       leave(() => {
-                        onOpenRanks(leagueId, kind, opened)
+                        onOpenRanks(leagueId, kind, season)
                       })
                     }}
                   />
@@ -923,7 +938,7 @@ export function AutoSchedulerScreen({
                   label="Show previous schedule preview"
                   kind="secondary"
                   onPress={() => {
-                    onOpenPreview(latest.id, opened)
+                    onOpenPreview(latest.id, season)
                   }}
                 />
                 <Text style={styles.meta}>{latestLabel(latest)}</Text>

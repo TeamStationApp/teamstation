@@ -6520,16 +6520,16 @@ export class TeamStationClient {
 
   /**
    * The league's Auto-Scheduler setup: its divisions, fields and choices.
-   * With `seasonId`, only that season's divisions (null: those in no season).
+   * With `seasonId`, only that season's divisions.
    */
   async scheduleSetup(
     leagueId: string,
-    options: { seasonId?: string | null } = {}
+    options: { seasonId?: string } = {}
   ): Promise<ScheduleSetup> {
     const { seasonId } = options
     return await this.request(
       'GET',
-      `/leagues/${encodeURIComponent(leagueId)}/schedule-setup${seasonId === undefined ? '' : `?seasonId=${encodeURIComponent(seasonId ?? 'none')}`}`,
+      `/leagues/${encodeURIComponent(leagueId)}/schedule-setup${seasonId === undefined ? '' : `?seasonId=${encodeURIComponent(seasonId)}`}`,
       asScheduleSetup
     )
   }

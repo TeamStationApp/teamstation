@@ -60,7 +60,10 @@ export function SeasonPickScreen({
     ]).then(
       ([found, { leagues }]) => {
         if (!active) return
-        if (leagues.some(item => item.leagueId === seasonLeagueId)) {
+        if (
+          found.length > 0 &&
+          leagues.some(item => item.leagueId === seasonLeagueId)
+        ) {
           // Opened by its address, the league is not named yet.
           readRunLeagues(client, leagueId)
           setSeasons(found)
@@ -103,14 +106,7 @@ export function SeasonPickScreen({
         >
           <ActivityIndicator accessibilityLabel="Loading the seasons" />
         </Reveal>
-        <Reveal shown={seasons?.length === 0} gapBefore={gap}>
-          <Text style={styles.meta}>This league has no seasons yet.</Text>
-        </Reveal>
-        <Reveal
-          shown={seasons != null && seasons.length > 0}
-          gapBefore={gap}
-          testID="run-seasons"
-        >
+        <Reveal shown={seasons != null} gapBefore={gap} testID="run-seasons">
           <CardThemeScope>
             <ListCard>
               {seasons?.map(season => {

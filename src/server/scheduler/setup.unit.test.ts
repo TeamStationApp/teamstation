@@ -271,7 +271,7 @@ describe('what a run takes in', () => {
   const run: CrossSchedule = {
     leagues: [
       { leagueId: 'lg_b', seasonId: 'szn_b' },
-      { leagueId: 'lg_c', seasonId: null }
+      { leagueId: 'lg_c', seasonId: 'szn_c' }
     ],
     groups: [
       {
@@ -342,7 +342,7 @@ describe('what a run takes in', () => {
   const ALL: Array<[string, string, string | null]> = [
     ['div_a', 'lg_a', 'szn_a'],
     ['div_b', 'lg_b', 'szn_b'],
-    ['div_c', 'lg_c', null]
+    ['div_c', 'lg_c', 'szn_c']
   ]
   const members = (answer: CrossSchedule): string[][] =>
     answer.groups.map(group => group.divisionIds)

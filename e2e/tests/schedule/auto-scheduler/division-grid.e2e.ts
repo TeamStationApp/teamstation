@@ -21,8 +21,8 @@ import { revealCell } from '../../../rigs/schedule/gridOnPhone'
 
 /**
  * The Auto-Scheduler's division grid (legacy F1 and I3a,
- * `src/app/autoSchedulerFixes{,IOS}.e2e.ts`), and a league's Divisions tab,
- * which has no row for it. The grid's four number columns are spreadsheet
+ * `src/app/autoSchedulerFixes{,IOS}.e2e.ts`), and its row, the
+ * last card of a season's page and none of its league's. The grid's four number columns are spreadsheet
  * cells: a tap selects the whole number, typing replaces it, Tab and Enter
  * save, a number off the 5-minute step is refused and Escape restores the
  * saved one. On the iPhone the cell opens in place with a keyboard whose
@@ -38,13 +38,83 @@ async function webCells(ctx: HarnessContext): Promise<void> {
   const paths = stagePaths(ids)
   const regular = names.regular
   const cell = (column: string): string => `${regular} ${column}`
-  // The League page has no row for it: a season's page has. This league has
-  // no seasons, so its Auto-Scheduler is opened by its address.
+  // The League page has no row for it: the page of a season has.
   await visit(`${paths.league}?tab=divisions`)
   await pageHolds(web, names.playoffs)
   await labelled(web, AUTO_SCHEDULER, false)
   await web.m.takeScreenshot(ctx.artifact('league-divisions-after.png'))
-  await visit(paths.scheduler)
+  await visit(paths.season)
+  await pageHolds(web, names.playoffs)
+  await labelled(web, AUTO_SCHEDULER)
+  // Scrolled to the end, the row is the last card, under the divisions with a
+  // gap above it, and the hero card above holds none.
+  await web.m.scrollUntilVisible({
+    element: { css: labelCss(AUTO_SCHEDULER) },
+    timeout: 20000
+  })
+  await web.m.waitForAnimationToEnd()
+  await ctx.checkpoint('row-ends-divisions', {
+    expect: [{ text: literal(names.playoffs) }],
+    readBack: async () => {
+      const placement = await web.page.evaluate(
+        (label: string, divisions: string[]) => {
+          const row = document.querySelector(`[aria-label="${label}"]`)!
+          const cards = [...document.querySelectorAll('[aria-label]')].filter(
+            node => divisions.includes(String(node.getAttribute('aria-label')))
+          ) as HTMLElement[]
+          const last = cards[cards.length - 1]
+          // The hero card: the gear's largest ancestor that holds no
+          // division row.
+          let hero = document.querySelector('[aria-label="Season settings"]')!
+          while (
+            hero.parentElement !== null &&
+            !hero.parentElement.contains(last)
+          )
+            hero = hero.parentElement
+          let card = row
+          while (
+            card.parentElement !== null &&
+            !card.parentElement.contains(last)
+          )
+            card = card.parentElement
+          let list = last as Element
+          while (
+            list.parentElement !== null &&
+            !list.parentElement.contains(row)
+          )
+            list = list.parentElement
+          return {
+            after: Boolean(
+              last.compareDocumentPosition(row) &
+              Node.DOCUMENT_POSITION_FOLLOWING
+            ),
+            inHero: hero.contains(row),
+            lastChild: card.parentElement!.lastElementChild === card,
+            gap:
+              row.getBoundingClientRect().top -
+              list.getBoundingClientRect().bottom,
+            bottom: row.getBoundingClientRect().bottom,
+            height: innerHeight
+          }
+        },
+        AUTO_SCHEDULER,
+        [`Open ${names.regular}`, `Open ${names.playoffs}`]
+      )
+      expect(placement).deep.include({
+        after: true,
+        inHero: false,
+        lastChild: true
+      })
+      // The section's gap and the larger one added to it.
+      expect(placement.gap).greaterThan(24)
+      expect(placement.bottom).lessThan(placement.height)
+    }
+  })
+  await web.m.tapOn({ css: labelCss(AUTO_SCHEDULER), timeout: 15000 })
+  await web.page.waitForFunction(
+    () => location.pathname.endsWith('/scheduler'),
+    { timeout: 15000 }
+  )
   await pageHolds(web, SELECT_DIVISIONS)
   // Each tap selects the whole number; typing replaces it; Tab saves and
   // opens the next cell.

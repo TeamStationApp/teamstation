@@ -51,6 +51,12 @@ import { SEARCH_SIGNED_OUT_MESSAGE } from './SearchScreen'
 const TITLE = 'Pick other leagues'
 const idOf = (result: { id: string }): string => result.id
 
+/** Said under a league that has no season to schedule. */
+const NEEDS_SEASON = 'Needs a season first'
+/** Whether it can join a run; an older server does not say it cannot. */
+const canJoin = (result: SearchGroupResult): boolean =>
+  result.hasSeason !== false
+
 /** A league found, as the search card draws a group. */
 function cardGroup({ id, name, imageUrl }: SearchGroupResult): PublicGroup {
   return {
@@ -74,7 +80,8 @@ function cardGroup({ id, name, imageUrl }: SearchGroupResult): PublicGroup {
  * those the person administers, over the search socket. A tap on one adds it,
  * in its current season. In a browser the arrows move through what was found
  * while the cursor stays in the field, and Enter adds the one highlighted.
- * The leagues added stand under the results.
+ * The leagues added stand under the results. One with no season is listed, and
+ * cannot be added.
  */
 export function LeagueSearchScreen({
   client,
@@ -211,9 +218,11 @@ export function LeagueSearchScreen({
     [found, leagueId]
   )
   const { entries, gone } = useLeaving(results, idOf)
+  // Those the keyboard moves among.
+  const choices = results.filter(canJoin)
   const at = Math.max(
     0,
-    results.findIndex(result => result.id === picked)
+    choices.findIndex(result => result.id === picked)
   )
   const isAdded = (id: string): boolean =>
     run.leagues.some(league => league.leagueId === id)
@@ -233,11 +242,12 @@ export function LeagueSearchScreen({
     if (!top || results.length === 0) return false
     if (key === 'ArrowDown' || key === 'ArrowUp') {
       const next = at + (key === 'ArrowDown' ? 1 : -1)
-      setPicked(results[Math.min(results.length - 1, Math.max(0, next))].id)
+      setPicked(choices[Math.min(choices.length - 1, Math.max(0, next))]?.id)
       return true
     }
     if (key !== 'Enter') return false
-    if (run.loaded) add(results[at])
+    const choice = choices.at(at)
+    if (run.loaded && choice != null) add(choice)
     return true
   }
   const field = (
@@ -339,6 +349,7 @@ export function LeagueSearchScreen({
           </Reveal>
           {entries.map(({ key, item, shown: listed, fresh }) => {
             const added = isAdded(key)
+            const joins = canJoin(item)
             const alike =
               results.filter(other => other.name === item.name).length > 1
             const name = `${item.name}${alike && item.associations !== '' ? `, ${item.associations}` : ''}`
@@ -355,33 +366,40 @@ export function LeagueSearchScreen({
               >
                 <GroupSearchCard
                   group={cardGroup(item)}
-                  detail={item.associations}
-                  accessibilityLabel={added ? `${name}, added` : `Add ${name}`}
-                  highlighted={
-                    top ? listed && results[at]?.id === key : undefined
+                  detail={[item.associations, joins ? '' : NEEDS_SEASON]
+                    .filter(Boolean)
+                    .join('\n')}
+                  muted={!joins}
+                  accessibilityLabel={
+                    !joins
+                      ? `${name}, ${NEEDS_SEASON}`
+                      : added
+                        ? `${name}, added`
+                        : `Add ${name}`
                   }
-                  disabled={!listed || added || full || !run.loaded}
+                  highlighted={
+                    top ? listed && choices[at]?.id === key : undefined
+                  }
+                  disabled={!listed || !joins || added || full || !run.loaded}
                   onPress={() => {
                     add(item)
                   }}
                   action={
-                    <View style={styles.action}>
-                      <CrossFade id={added ? 'added' : 'add'} anchor="end">
-                        <Text style={added ? styles.added : styles.add}>
-                          {added ? 'Added' : 'Add'}
-                        </Text>
-                      </CrossFade>
-                    </View>
+                    joins && (
+                      <View style={styles.action}>
+                        <CrossFade id={added ? 'added' : 'add'} anchor="end">
+                          <Text style={added ? styles.added : styles.add}>
+                            {added ? 'Added' : 'Add'}
+                          </Text>
+                        </CrossFade>
+                      </View>
+                    )
                   }
                 />
               </Reveal>
             )
           })}
-          <Reveal
-            shown={run.leagues.length > 0}
-            gapBefore={gap}
-            layout={moved}
-          >
+          <Reveal shown={run.leagues.length > 0} gapBefore={gap} layout={moved}>
             <StepHeader
               title="In this schedule"
               note={String(run.leagues.length)}

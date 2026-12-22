@@ -1,5 +1,6 @@
 import {
   asArray,
+  asBoolean,
   asEither,
   asNull,
   asNumber,
@@ -229,6 +230,8 @@ export interface SearchGroupResult {
   season?: SeasonRef | null
   /** A division's end date, the one that applies to it; absent otherwise. */
   endsOn?: string
+  /** In mode `adminLeagues`: whether the league has a season to schedule. */
+  hasSeason?: boolean
 }
 
 /** How near a person found for Add Existing Player is, nearest first. */
@@ -292,19 +295,21 @@ const asSearchGroupShape = asObject({
   cityLine: asNullable(asText(TEXT_MAX)),
   associations: asText(1024),
   follow: asLiteral('follow', 'following', null),
-  endsOn: asOptional(asText(TEXT_MAX))
+  endsOn: asOptional(asText(TEXT_MAX)),
+  hasSeason: asOptional(asBoolean)
 })
 
 const asSearchSeason = asObject({ id: asWord(ID_MAX), name: asText(TEXT_MAX) })
 
 /** A group result, checked: a division's absent season and end stay absent. */
 export const asSearchGroupResult: Cleaner<SearchGroupResult> = raw => {
-  const { endsOn, ...shape } = asSearchGroupShape(raw)
+  const { endsOn, hasSeason, ...shape } = asSearchGroupShape(raw)
   const result: SearchGroupResult = { ...shape }
   const season: unknown = raw.season
   if (season !== undefined)
     result.season = season === null ? null : asSearchSeason(season)
   if (endsOn != null) result.endsOn = endsOn
+  if (hasSeason != null) result.hasSeason = hasSeason
   return result
 }
 

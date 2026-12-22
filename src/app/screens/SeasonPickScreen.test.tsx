@@ -133,7 +133,7 @@ describe('the season of an added league', () => {
     expect(reveals().list?.shown).equals(true)
   })
 
-  it('says when the seasons cannot be read, when the league has none, and when it is no longer in the schedule', async () => {
+  it('says when the seasons cannot be read, and when the league has none or is no longer in the schedule', async () => {
     await show(
       fake(async () => {
         throw new Error('down')
@@ -144,7 +144,7 @@ describe('the season of an added league', () => {
     expect(backs).equals(1)
     await unmount()
     await show(fake(async () => []))
-    expect(text()).includes('This league has no seasons yet.')
+    expect(text()).includes('This league is no longer in the schedule.')
     await unmount()
     await show(fake(async () => SEASONS, { ...RUN, leagues: [] }))
     expect(text()).includes('This league is no longer in the schedule.')

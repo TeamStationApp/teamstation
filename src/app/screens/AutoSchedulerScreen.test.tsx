@@ -131,6 +131,17 @@ const HARBOR: VenueSummary = {
   distanceKm: null
 }
 
+/** The league's one season, which its Auto-Scheduler opens on. */
+const SPRING: SeasonSummary = {
+  id: 'szn_a',
+  name: 'Spring',
+  startsOn: '2027-03-01',
+  endsOn: '2027-07-31',
+  timezone: 'UTC',
+  leagueId: 'lea_a',
+  divisions: []
+}
+
 function setupOf(overrides: Partial<ScheduleSetup> = {}): ScheduleSetup {
   return {
     leagueId: 'lea_a',
@@ -234,7 +245,7 @@ function fakeClient(
         )
       return { id: 'spv_one' }
     },
-    seasons: async () => ({ seasons: [], more: false }),
+    seasons: async () => ({ seasons: [SPRING], more: false }),
     group: async () => ({
       group: { name: 'Demo League A', imageUrl: null, locality: null }
     }),
@@ -311,6 +322,7 @@ async function show(
       client={client}
       leagueId="lea_a"
       leagueName="Demo League A"
+      onBack={() => undefined}
       onOpenLeagueSearch={() => undefined}
       onOpenLeague={() => undefined}
       onOpenSeasons={() => undefined}
@@ -348,6 +360,7 @@ async function showCoverable(client: TeamStationClient): Promise<void> {
         client={client}
         leagueId="lea_a"
         leagueName="Demo League A"
+        onBack={() => undefined}
         onOpenLeagueSearch={() => undefined}
         onOpenLeague={() => undefined}
         onOpenSeasons={() => undefined}
@@ -744,6 +757,7 @@ describe('the Auto-Scheduler setup', () => {
       <AutoSchedulerScreen
         client={fake.client}
         leagueId="lea_a"
+        onBack={() => undefined}
         onOpenLeagueSearch={() => undefined}
         onOpenLeague={() => undefined}
         onOpenSeasons={() => undefined}
@@ -832,8 +846,8 @@ describe('the Auto-Scheduler setup', () => {
     expect(above(leagues, drawn('Search leagues'))).equals(true)
     // Step 2 heads each league's season, and step 3 its Field Manager.
     expect(above(drawn('Search leagues'), seasons)).equals(true)
-    expect(above(seasons, drawn('No seasons'))).equals(true)
-    expect(above(drawn('No seasons'), fields)).equals(true)
+    expect(above(seasons, drawn('Spring · 2 divisions'))).equals(true)
+    expect(above(drawn('Spring · 2 divisions'), fields)).equals(true)
     expect(above(fields, find(FIELD_MANAGER)!)).equals(true)
     // Step 4 heads the division grid.
     expect(above(find(FIELD_MANAGER)!, divisions)).equals(true)
@@ -977,7 +991,7 @@ describe('the Auto-Scheduler setup', () => {
         },
         saveCrossSchedule: async (_id: string, value: CrossSchedule) => {
           if (control.failSave) throw new Error('down')
-          leagues = value.leagues as typeof leagues
+          leagues = value.leagues
           return value
         }
       })
@@ -1000,6 +1014,7 @@ describe('the Auto-Scheduler setup', () => {
             client={client}
             leagueId="lea_a"
             seasonId={seasonId}
+            onBack={to('back')}
             onOpenLeagueSearch={to('search')}
             onOpenLeague={to('league')}
             onOpenSeasons={to('seasons')}
@@ -1071,6 +1086,41 @@ describe('the Auto-Scheduler setup', () => {
       await tapLabel('Auto-schedule Demo Fall')
       await settle(20)
       expect(fake.choices.at(-1)?.seasonId).equals('szn_now')
+    })
+
+    it('opens on nothing for a league with no season, says so, and opens once it has one', async () => {
+      for (const seasonId of [undefined, 'szn_now']) {
+        const { fake, asked } = run([])
+        const seasons = fake.client.seasons.bind(fake.client)
+        fake.client.seasons = async () => ({ seasons: [], more: false })
+        await open(fake.client, seasonId)
+        expect(text()).includes('This league needs a season first.')
+        expect(text()).not.includes('Step 1')
+        expect(asked).deep.equals([])
+        await press('Back')
+        expect(opened.at(-1)?.[0]).equals('back')
+        // Made meanwhile, on the league's page.
+        await coverAndReveal(() => {
+          fake.client.seasons = seasons
+        })
+        await settle(50)
+        expect(asked).deep.equals(['lea_a szn_now'])
+        expect(text()).includes('Step 1')
+        await unmount()
+      }
+    })
+
+    it('opens on the season it was given though the seasons cannot be read', async () => {
+      const { fake, asked } = run([])
+      fake.client.seasons = async () => {
+        throw new Error('down')
+      }
+      await open(fake.client, 'szn_now')
+      expect(asked).deep.equals(['lea_a szn_now'])
+      expect(row('run-season', 'lea_a').textContent).includes('2 divisions')
+      await unmount()
+      await open(fake.client)
+      expect(text()).includes('The Auto-Scheduler could not load.')
     })
 
     it('reads an added league again only once another screen has saved its settings', async () => {
@@ -1166,7 +1216,7 @@ describe('the Auto-Scheduler setup', () => {
     expect(
       above(
         drawn('Step 4: Select division schedule constraints'),
-        drawn('This league has no divisions yet.')
+        drawn('This season has no divisions yet.')
       )
     ).equals(true)
     expect(
@@ -1182,6 +1232,7 @@ describe('the Auto-Scheduler setup', () => {
           client={fake.client}
           leagueId="lea_a"
           leagueName="Demo League A"
+          onBack={() => undefined}
           onOpenLeagueSearch={() => undefined}
           onOpenLeague={() => undefined}
           onOpenSeasons={() => undefined}
@@ -1240,7 +1291,7 @@ describe('the Auto-Scheduler setup', () => {
     })
     expect(fake.choices.at(-1)).deep.equals({
       avoidHeadCoachConflicts: false,
-      seasonId: null
+      seasonId: 'szn_a'
     })
   })
 
@@ -1321,7 +1372,7 @@ describe('the Auto-Scheduler setup', () => {
       // Choosing divisions adds and removes no field.
       addedFieldIds: [],
       removedFieldIds: [],
-      seasonId: null
+      seasonId: 'szn_a'
     })
     expect(text()).includes(
       'Must fix: Demo Fall has no chosen field that sets up as 55/80.'
@@ -1342,6 +1393,7 @@ describe('the Auto-Scheduler setup', () => {
           client={fake.client}
           leagueId="lea_a"
           leagueName="Demo League A"
+          onBack={() => undefined}
           onOpenLeagueSearch={() => undefined}
           onOpenLeague={() => undefined}
           onOpenSeasons={() => undefined}
@@ -1748,6 +1800,7 @@ describe('the Auto-Scheduler setup', () => {
           client={fake.client}
           leagueId="lea_a"
           leagueName="Demo League A"
+          onBack={() => undefined}
           onOpenLeagueSearch={() => undefined}
           onOpenLeague={() => undefined}
           onOpenSeasons={() => undefined}
@@ -1927,7 +1980,7 @@ describe('the Auto-Scheduler setup', () => {
       ).client,
       calls
     )
-    expect(text()).includes('This league has no divisions yet.')
+    expect(text()).includes('This season has no divisions yet.')
     expect(text()).not.includes('Fields for this run')
     expect(text()).not.includes('Your league has no fields yet.')
     expect(text()).includes('Must fix: Choose a division to schedule.')
@@ -2123,6 +2176,7 @@ describe('the Auto-Scheduler setup', () => {
         client={fakeClient(setupOf(), { latest }).client}
         leagueId="lea_a"
         leagueName="Demo League A"
+        onBack={() => undefined}
         onOpenLeagueSearch={() => undefined}
         onOpenLeague={() => undefined}
         onOpenSeasons={() => undefined}

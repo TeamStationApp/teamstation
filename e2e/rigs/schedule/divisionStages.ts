@@ -64,6 +64,8 @@ export function stageNames(nonce: string, stage: Stage): StageNames {
 /** The ids a stage's scenarios read off the manifest. */
 export interface StageIds {
   league: string
+  /** The league's one season, which its divisions are in. */
+  season: string
   division: string
   playoffs: string
   g1: string
@@ -102,6 +104,7 @@ export function stageWorld(
     admin: `${stage}Admin`,
     ids: {
       league: required('League'),
+      season: required('Season'),
       division: required('Division'),
       playoffs: required('Playoffs'),
       g1: required('G1'),
@@ -140,6 +143,8 @@ export function labelCss(label: string): string {
 /** The app's pages a stage visits. */
 export function stagePaths(ids: StageIds): {
   league: string
+  /** The league's one season, whose page opens its Auto-Scheduler. */
+  season: string
   scheduler: string
   division: (divisionId: string) => string
   fieldManager: string
@@ -150,6 +155,7 @@ export function stagePaths(ids: StageIds): {
   const league = `/groups/league/${encodeURIComponent(ids.league)}`
   return {
     league,
+    season: `/seasons/${encodeURIComponent(ids.season)}`,
     scheduler: `${league}/scheduler`,
     division: divisionId =>
       `${league}/scheduler/divisions/${encodeURIComponent(divisionId)}`,

@@ -210,7 +210,7 @@ describe('a league’s schedule setup by season', () => {
   })
   const path = '/leagues/league/schedule-setup'
   const run = {
-    leagues: [{ leagueId: 'other', seasonId: null }],
+    leagues: [{ leagueId: 'other', seasonId: 'szn_o' }],
     groups: [],
     countInBoth: true
   }

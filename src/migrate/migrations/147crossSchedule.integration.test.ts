@@ -58,7 +58,7 @@ describe('cross schedule migration', function () {
         .rows
     expect(await stored()).deep.equals([{ cross_schedule: {} }])
     const run = {
-      leagues: [{ leagueId: 'lea_b', seasonId: null }],
+      leagues: [{ leagueId: 'lea_b', seasonId: 'szn_b' }],
       groups: [],
       countInBoth: false
     }

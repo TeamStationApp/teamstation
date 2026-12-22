@@ -138,6 +138,10 @@ function fake(
       return leagueId === 'lea_w' ? { ...setup, crossSchedule: RUN } : setup
     },
     group: async () => ({ group: { name: 'Demo League A' } }),
+    seasons: async () => ({
+      seasons: ['szn_now', 'szn_last'].map(id => ({ id })),
+      more: false
+    }),
     saveScheduleSettings: async (id: string, settings: ScheduleSettings) => {
       await keep(id, settings.fieldRanks, item => ({ ...item, settings }))
       return { divisionId: id, saved: true, settings }

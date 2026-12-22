@@ -68,7 +68,8 @@ function server(stored?: CrossSchedule): {
   reads: string[]
   saved: CrossSchedule[]
   control: {
-    seasons: SeasonSummary[]
+    /** The league that has no season. */
+    none?: string
     failSave: boolean
     failSetup: boolean
     holdSave?: Promise<void>
@@ -78,7 +79,7 @@ function server(stored?: CrossSchedule): {
   const reads: string[] = []
   const saved: CrossSchedule[] = []
   const control = {
-    seasons: SEASONS,
+    none: undefined as string | undefined,
     failSave: false,
     failSetup: false,
     holdSave: undefined as Promise<void> | undefined,
@@ -109,7 +110,10 @@ function server(stored?: CrossSchedule): {
           : {})
       } as unknown as ScheduleSetup
     },
-    seasons: async () => ({ seasons: control.seasons, more: false }),
+    seasons: async (leagueId: string) => ({
+      seasons: leagueId === control.none ? [] : SEASONS,
+      more: false
+    }),
     group: async ({ id }: { id: string }) => ({
       group: {
         name: `Named ${id}`,
@@ -179,14 +183,36 @@ describe('the run of a league’s next schedule', () => {
     ])
   })
 
-  it('takes in a league with no seasons with none', async () => {
-    const { client, control, reads } = server()
-    control.seasons = []
-    await readSchedulerRun(client, WEST, null)
+  it('lets go of a league left with no season, and of its divisions, and saves that', async () => {
+    const { client, control, reads, saved } = server({
+      leagues: [EAST, NORTH].map(leagueId => ({
+        leagueId,
+        seasonId: 'szn_now'
+      })),
+      groups: [
+        group('gone', `${WEST}/szn_now/majors`, `${EAST}/szn_now/majors`)
+      ],
+      countInBoth: true
+    })
+    await readSchedulerRun(client, WEST, 'szn_now')
+    control.none = EAST
+    readRunLeagues(client, WEST)
+    await pause(20)
+    expect(seasonsOf(client)).deep.equals([[NORTH, 'szn_now']])
+    expect(schedulerRun(client, WEST).groups).deep.equals([])
+    // A screen of it opened by its address finds it gone too.
+    expect(await runSeasonOf(client, WEST, EAST, 'szn_now')).equals(undefined)
+    // Added when nobody said it has none, it leaves as well.
     addRunLeague(client, WEST, found(EAST))
     await pause(20)
-    expect(seasonsOf(client)).deep.equals([[EAST, null]])
-    expect(reads.at(-1)).equals(`${EAST} null`)
+    expect(seasonsOf(client)).deep.equals([[NORTH, 'szn_now']])
+    expect(reads).not.include(`${EAST} undefined`)
+    await pause(RUN_SAVE_MS + 30)
+    expect(saved.at(-1)).deep.equals({
+      leagues: [{ leagueId: NORTH, seasonId: 'szn_now' }],
+      groups: [],
+      countInBoth: true
+    })
   })
 
   it('saves one change at a time, the latest state after the one on its way', async () => {

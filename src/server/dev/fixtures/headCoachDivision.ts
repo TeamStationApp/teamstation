@@ -12,6 +12,7 @@ import {
   type FixtureManifest,
   type WorldContext
 } from './accounts'
+import { insertSeason } from './runLeagues'
 
 /**
  * The head coach's league division, as `src/test/autoSchedulerFixture.ts`
@@ -36,7 +37,7 @@ import {
  *   head coach: a scenario makes him that.
  * - `replacement` [106]: a non-playing member of Demo Hawks.
  *
- * Ids: `leagueA`, `divisionA`, `teamA` (Demo Hawks), the other participants
+ * Ids: `leagueA`, `seasonA` (its one season), `divisionA`, `teamA` (Demo Hawks), the other participants
  * `owls`, `foxes`, `comets`, `bears`, `rockets`, `visitors`, the exhibition
  * teams `otters`, `herons`; `leagueB`, `divisionB`, `teamB` (Demo Eagles),
  * `rivals`; `venue` (Example Park, claimed by Demo League A), `field` (its
@@ -214,6 +215,18 @@ export async function runHeadCoachDivision(
       id: leagueA
     }
   )
+  // The Auto-Scheduler schedules a season of the league.
+  ids.seasonA = await insertSeason(db, leagueA, {
+    name: 'Spring',
+    startsOn: DIVISION_STARTS_ON,
+    endsOn: DIVISION_ENDS_ON,
+    timezone: DIVISION_TIMEZONE
+  })
+  await db
+    .updateTable('divisions')
+    .set({ season_id: ids.seasonA })
+    .where('id', '=', divisionA)
+    .execute()
   const teams: string[] = []
   for (const name of [...LEAGUE_MANAGED, ...EXHIBITION])
     teams.push(

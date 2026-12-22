@@ -23,11 +23,8 @@ export interface RunLeague {
   imageUrl: string | null
   /** Its city, or empty. */
   detail: string
-  /**
-   * The season of it the run schedules: null for a league with none, and
-   * undefined until its current season is read.
-   */
-  seasonId: string | null | undefined
+  /** The season of it the run schedules; none until its current one is read. */
+  seasonId: string | undefined
   /** Newest-ending first; none until they are read. */
   seasons?: SeasonSummary[]
   /** Its setup in that season; none until it is read. */
@@ -40,8 +37,8 @@ export interface RunLeague {
 export interface RunState {
   /** Whether the run saved on the server has been read. */
   loaded: boolean
-  /** The run's own league's season: null for none, undefined for every one. */
-  seasonId: string | null | undefined
+  /** The run's own league's season; undefined for every one. */
+  seasonId: string | undefined
   /** The leagues added to it, in the order they were added. */
   leagues: readonly RunLeague[]
   groups: readonly CrossGroup[]
@@ -80,7 +77,7 @@ interface Entry {
   timer?: ReturnType<typeof setTimeout>
   writing?: Promise<void>
   /** A read of the run's own setup on its way, for one season. */
-  opening?: { seasonId: string | null | undefined; read: Promise<unknown> }
+  opening?: { seasonId: string | undefined; read: Promise<unknown> }
 }
 
 /** Every run read this session, by its client and its own league. */
@@ -238,7 +235,7 @@ function keepRunDivisions(
 function adopt(
   client: TeamStationClient,
   leagueId: string,
-  seasonId: string | null | undefined,
+  seasonId: string | undefined,
   setup: ScheduleSetup,
   since: number
 ): void {
@@ -286,7 +283,7 @@ function adopt(
 export async function readSchedulerRun(
   client: TeamStationClient,
   leagueId: string,
-  seasonId: string | null | undefined
+  seasonId: string | undefined
 ): Promise<ScheduleSetup> {
   const entry = entryOf(client, leagueId)
   if (entry.dirty || entry.writing != null) await write(client, leagueId, entry)
@@ -323,12 +320,20 @@ const today = (): string =>
     Intl.DateTimeFormat().resolvedOptions().timeZone
   )
 
-/** The season a league is in today: null when it has none. */
-export function seasonToday(seasons: readonly SeasonSummary[]): string | null {
-  return currentSeason(seasons, today())?.id ?? null
+/** The season of a league to schedule: the one held, else its current one. */
+export function seasonToRun(
+  seasons: readonly SeasonSummary[],
+  held?: string
+): string | undefined {
+  return seasons.some(season => season.id === held)
+    ? held
+    : currentSeason(seasons, today())?.id
 }
 
-/** Reads a league of the run: its name, its seasons and its season's setup. */
+/**
+ * Reads a league of the run: its name, its seasons and its season's setup. One
+ * left with no season leaves the run.
+ */
 async function readLeague(
   client: TeamStationClient,
   leagueId: string,
@@ -357,11 +362,11 @@ async function readLeague(
     ])
     if (!current()) return
     // One it no longer has gives way to its current one.
-    const seasonId =
-      asked === null
-        ? asked
-        : (seasons.find(season => season.id === asked)?.id ??
-          seasonToday(seasons))
+    const seasonId = seasonToRun(seasons, asked)
+    if (seasonId == null) {
+      removeRunLeague(client, leagueId, id)
+      return
+    }
     showLeague(entry, id, {
       seasons,
       ...(page == null
@@ -510,18 +515,19 @@ function withoutLeague(
 
 /**
  * The season of an added league the run schedules, for a screen of it opened
- * by its address: undefined when the league is not in the run.
+ * by its address: undefined when the league is not in the run, or has none.
  */
 export async function runSeasonOf(
   client: TeamStationClient,
   leagueId: string,
   addedId: string,
   runSeasonId: string | undefined
-): Promise<string | null | undefined> {
+): Promise<string | undefined> {
   const { leagues } = await openSchedulerRun(client, leagueId, runSeasonId)
   const league = leagues.find(item => item.leagueId === addedId)
   if (league == null) return undefined
-  return league.seasonId === undefined
-    ? seasonToday(league.seasons ?? (await readEverySeason(client, addedId)))
-    : league.seasonId
+  return seasonToRun(
+    league.seasons ?? (await readEverySeason(client, addedId)),
+    league.seasonId
+  )
 }

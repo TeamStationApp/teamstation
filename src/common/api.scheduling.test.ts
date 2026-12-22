@@ -134,28 +134,25 @@ describe('api client scheduling setup', () => {
     expect((await api.scheduleSetup('lea/a')).divisions).deep.equals(divisions)
   })
 
-  it('reads one season’s setup, or that of the divisions in none, and saves the run alone', async () => {
+  it('reads one season’s setup, and saves the run alone', async () => {
     const crossSchedule: CrossSchedule = {
-      leagues: [{ leagueId: 'lea_b', seasonId: null }],
+      leagues: [{ leagueId: 'lea_b', seasonId: 'szn_b' }],
       groups: [],
       countInBoth: false
     }
     const { api, calls } = client([
       { ...SETUP, crossSchedule },
-      SETUP,
       { crossSchedule }
     ])
     expect(
       (await api.scheduleSetup('lea/a', { seasonId: 'szn_a' })).crossSchedule
     ).deep.equals(crossSchedule)
-    await api.scheduleSetup('lea/a', { seasonId: null })
     expect(await api.saveCrossSchedule('lea/a', crossSchedule)).deep.equals(
       crossSchedule
     )
     const path = '/api/v1/leagues/lea%2Fa/schedule-setup'
     expect(calls).deep.equals([
       ['GET', `${path}?seasonId=szn_a`, undefined],
-      ['GET', `${path}?seasonId=none`, undefined],
       ['PUT', path, { crossSchedule }]
     ])
   })

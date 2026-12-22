@@ -1241,20 +1241,7 @@
       "name": "schedulerRanks",
       "path": "/groups/league/:leagueId/scheduler/ranks/games/:rankLeagueId",
       "title": "Scheduler ranks",
-      "tabs": [
-        {
-          "param": "kind",
-          "id": "games",
-          "label": "Rank fields for games",
-          "path": "/groups/league/:leagueId/scheduler/ranks/games/:rankLeagueId"
-        },
-        {
-          "param": "kind",
-          "id": "practices",
-          "label": "Rank fields for practices",
-          "path": "/groups/league/:leagueId/scheduler/ranks/practices/:rankLeagueId"
-        }
-      ],
+      "tabs": [],
       "settings": []
     },
     {

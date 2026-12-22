@@ -115,7 +115,7 @@ export function FieldRanksScreen({
   // gone back, is not saved after it.
   const failures = useRef(0)
   /** The season whose divisions are shown; undefined for every division. */
-  const season = useRef<string | null | undefined>(undefined)
+  const season = useRef<string | undefined>(undefined)
   const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const scrollToKeyboard = useMemo(() => scrollPageToKeyboard(page), [])
   useEffect(() => {

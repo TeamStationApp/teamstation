@@ -12217,7 +12217,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`forTeam` (and maybe `forGame`) a player would be added to. ' +
             'Mode `adminLeagues` answers only leagues the reader ' +
             'administers, at most 20 (any league for a site administrator, ' +
-            'none signed out), and no locations. Each is answered at once ' +
+            'none signed out), each with `hasSeason`, whether it has a ' +
+            'season to schedule, and no locations. Each is answered at once ' +
             "with `{ type: 'results', seq, stage: 'lexicographic', results, " +
             'locations }`. A second after the last frame, Jev\u2019s ranking ' +
             "of the same rows follows as `stage: 'jev'`, for the latest " +

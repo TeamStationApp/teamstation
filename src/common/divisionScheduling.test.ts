@@ -325,9 +325,9 @@ describe('what a run takes in beside its own season', () => {
     })
   })
 
-  it('is saved alone, its leagues with their seasons or none', () => {
+  it('is saved alone, its leagues with their seasons', () => {
     const crossSchedule = {
-      leagues: [league('lea_b'), league('lea_c', null)],
+      leagues: [league('lea_b'), league('lea_c', 'szn_c')],
       groups: [group()],
       countInBoth: false
     }
@@ -353,6 +353,8 @@ describe('what a run takes in beside its own season', () => {
       [{ leagues: [league('')] }, 'Choose a league'],
       [{ leagues: [{ leagueId: 'lea_b' }] }, 'Choose a season'],
       [{ leagues: [league('lea_b', 'sea_a')] }, 'Choose a season'],
+      // A league with no season has no place in a run.
+      [{ leagues: [league('lea_b', null)] }, 'Choose a season'],
       [{ groups: [7] }, 'Choose division groups'],
       [
         {

@@ -187,7 +187,7 @@ describe('one league’s Field Manager', () => {
         divisions: [],
         fields: [],
         crossSchedule: {
-          leagues: [{ leagueId: EAST, seasonId: null }],
+          leagues: [{ leagueId: EAST, seasonId: 'szn_e' }],
           groups: [],
           countInBoth: true
         }
@@ -267,7 +267,7 @@ describe('one league’s Field Manager', () => {
       'Unclaimed venues',
       'Free Park'
     ])
-      expect(revealed(gone), gone).equals(false)
+      expect(revealed(gone), gone).not.equals(true)
     expect(revealed('East Park')).equals(true)
   })
 

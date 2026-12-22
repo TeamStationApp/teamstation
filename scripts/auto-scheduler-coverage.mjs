@@ -346,6 +346,7 @@ const appSuites = [
   'src/app/screens/FieldRanksScreen.test.tsx',
   // The leagues, seasons and fields of a run.
   'src/app/screens/LeagueSearchScreen.test.tsx',
+  'src/app/screens/NeedsSeason.test.tsx',
   'src/app/screens/SeasonPickScreen.test.tsx',
   'src/app/screens/SeasonScreen.test.tsx',
   'src/app/components/GroupSearchCard.test.tsx'

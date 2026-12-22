@@ -546,6 +546,38 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     }
   })
 
+  it('opens no screen of the Auto-Scheduler by its address for a league with no season', async () => {
+    for (const rest of [
+      '',
+      '/fields',
+      '/leagues',
+      '/seasons/lea_b',
+      '/ranks/games/lea_a',
+      '/divisions/sea_a',
+      '/divisions/sea_a/practices',
+      '/previews/spv_a',
+      '/practice-previews/ppv_a'
+    ]) {
+      signedIn()
+      proto.seasons = async () => ({ seasons: [], more: false })
+      let setups = 0
+      proto.scheduleSetup = async () => {
+        setups++
+        throw new Error('read')
+      }
+      await open(`/groups/league/lea_a/scheduler${rest}`)
+      expect(document.body.textContent, rest).includes(
+        'This league needs a season first.'
+      )
+      expect(setups, rest).equals(0)
+      await act(async () => {
+        root?.unmount()
+      })
+      host?.remove()
+      root = undefined
+    }
+  })
+
   it('offers no Auto-Scheduler to someone who does not run the league', async () => {
     signedIn(false)
     await open('/groups/league/lea_a')
