@@ -6,9 +6,33 @@ import {
   Text,
   View
 } from 'react-native'
+import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
+import { useTick } from './useTick'
+
+/**
+ * The box itself. Ticked, it is covered to its outer edge by one of the
+ * button's colour with the mark in it, which fades in on a tick and out on an
+ * untick, so the fill, the border and the mark ease together.
+ */
+function TickBox({ checked }: { checked: boolean }): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const { progress, marked } = useTick(checked)
+  const fade = useAnimatedStyle(() => ({ opacity: progress.value }))
+  return (
+    <View style={styles.box}>
+      {marked && (
+        <Animated.View testID="tick" style={[styles.boxOn, fade]}>
+          <ButtonIcon name="check">
+            <Text style={styles.mark}>✓</Text>
+          </ButtonIcon>
+        </Animated.View>
+      )}
+    </View>
+  )
+}
 
 /**
  * A row that is checked or not: one of several that may each be chosen, or,
@@ -60,13 +84,7 @@ export function CheckRow({
         : {})}
       style={styles.row}
     >
-      <View style={[styles.box, checked && styles.boxOn]}>
-        {checked && (
-          <ButtonIcon name="check">
-            <Text style={styles.mark}>✓</Text>
-          </ButtonIcon>
-        )}
-      </View>
+      <TickBox checked={checked} />
       <View style={styles.text}>
         <Text style={styles.label}>{label}</Text>
         {detail != null && <Text style={styles.detail}>{detail}</Text>}
@@ -101,13 +119,7 @@ export function CheckBox({
       hitSlop={8}
       style={styles.boxTarget}
     >
-      <View style={[styles.box, checked && styles.boxOn]}>
-        {checked && (
-          <ButtonIcon name="check">
-            <Text style={styles.mark}>✓</Text>
-          </ButtonIcon>
-        )}
-      </View>
+      <TickBox checked={checked} />
     </Pressable>
   )
 }
@@ -129,13 +141,19 @@ const getStyles = cacheStyles((theme: Theme) => ({
     height: theme.rem(1.375),
     borderRadius: theme.rem(0.375),
     borderWidth: 2,
-    borderColor: theme.secondaryTextColor,
+    borderColor: theme.secondaryTextColor
+  },
+  // Over the box's own border, from its inner edge.
+  boxOn: {
+    position: 'absolute' as const,
+    top: -2,
+    left: -2,
+    width: theme.rem(1.375),
+    height: theme.rem(1.375),
+    borderRadius: theme.rem(0.375),
+    backgroundColor: theme.primaryButtonColor,
     alignItems: 'center' as const,
     justifyContent: 'center' as const
-  },
-  boxOn: {
-    borderColor: theme.primaryButtonColor,
-    backgroundColor: theme.primaryButtonColor
   },
   mark: {
     fontFamily: theme.boldTextFont,

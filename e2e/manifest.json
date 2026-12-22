@@ -52395,6 +52395,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/StepHeader.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/PlacePhoto.tsx",
         "src/app/components/EditBadge.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
@@ -52443,6 +52445,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/StepHeader.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/PlacePhoto.tsx",
         "src/app/components/EditBadge.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
@@ -52491,6 +52495,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/StepHeader.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/PlacePhoto.tsx",
         "src/app/components/EditBadge.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
@@ -52539,6 +52545,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/StepHeader.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/PlacePhoto.tsx",
         "src/app/components/EditBadge.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
@@ -52587,6 +52595,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/StepHeader.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/PlacePhoto.tsx",
         "src/app/components/EditBadge.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
@@ -52635,6 +52645,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/StepHeader.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/PlacePhoto.tsx",
         "src/app/components/EditBadge.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
@@ -55116,11 +55128,50 @@
       "file": "e2e/tests/schedule/practices/build.e2e.ts"
     },
     {
+      "id": "schedule/practices/preferred-times#cells",
+      "title": "Teams’ preferred practice times are ticked, typed, copied and pasted in one table, and kept",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PreferredTimesTable.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/app/components/Checkbox.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/common/clockText.ts",
+        "src/common/practiceSettings.ts",
+        "src/server/scheduler/practiceSettings.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/practices/preferred-times",
+      "file": "e2e/tests/schedule/practices/preferred-times.e2e.ts"
+    },
+    {
       "id": "schedule/practices/settings#blackouts-apart",
       "title": "Practice date windows and blackouts persist and overlapping dates are refused",
       "kind": "e2e",
       "covers": [
         "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/DateWindowsEditor.tsx",
         "src/app/components/BlackoutDatesEditor.tsx",
         "src/server/scheduler/practiceSettings.ts",
@@ -55166,6 +55217,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/DateWindowsEditor.tsx",
         "src/app/components/BlackoutDatesEditor.tsx",
         "src/server/scheduler/practiceSettings.ts",
@@ -55211,6 +55263,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/DateWindowsEditor.tsx",
         "src/app/components/BlackoutDatesEditor.tsx",
         "src/server/scheduler/practiceSettings.ts",
@@ -55256,6 +55309,53 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/FieldRowsCard.tsx",
+        "src/app/components/DateWindowsEditor.tsx",
+        "src/app/components/BlackoutDatesEditor.tsx",
+        "src/server/scheduler/practiceSettings.ts",
+        "src/common/practiceSettings.ts",
+        "src/common/practiceScheduler/practiceCandidates.ts",
+        "src/app/screens/ScheduleDivisionScreen.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/common/practicePreviews.ts",
+        "src/common/practiceScheduler/buildPractices.ts",
+        "src/server/autoScheduler/practiceInput.ts",
+        "src/server/autoScheduler/practices.ts",
+        "src/server/autoScheduler/send.ts",
+        "src/server/venues/occupancy.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/practices/settings",
+      "file": "e2e/tests/schedule/practices/settings.e2e.ts"
+    },
+    {
+      "id": "schedule/practices/settings#window-settings",
+      "title": "Practice date windows and blackouts persist and overlapping dates are refused",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/DateWindowsEditor.tsx",
         "src/app/components/BlackoutDatesEditor.tsx",
         "src/server/scheduler/practiceSettings.ts",

@@ -1,9 +1,9 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useState } from 'react'
 
-import { mount, unmount } from '../../test/gameFormDom'
-import { CheckRow } from './CheckRow'
+import { mount, settle, unmount } from '../../test/gameFormDom'
+import { CheckBox, CheckRow } from './CheckRow'
 
 describe('a check row', function () {
   afterEach(unmount)
@@ -79,6 +79,48 @@ describe('a check row', function () {
     await press('Field 2', ' ')
     expect(await press('Field 1', 'a')).equals(false)
     expect(toggled).deep.equals(['Field 1', '60/90'])
+  })
+
+  it('eases its fill, border and mark in on a tick and out on an untick, as the grid’s bare box does', async function () {
+    let check: (checked: boolean) => void = () => undefined
+    function Rows(): React.ReactElement {
+      const [checked, setChecked] = useState(false)
+      check = setChecked
+      const shared = { checked, onToggle: () => undefined }
+      return (
+        <>
+          <CheckRow label="Field 1" {...shared} />
+          <CheckBox label="Auto-schedule Majors" {...shared} />
+        </>
+      )
+    }
+    await mount(<Rows />)
+    /** How solid each box's covering layer is, which holds all three. */
+    const ticks = (): number[] =>
+      [...document.querySelectorAll<HTMLElement>('[data-testid="tick"]')].map(
+        node => Number(node.style.opacity)
+      )
+    expect(ticks()).deep.equals([])
+    await act(async () => {
+      check(true)
+    })
+    await settle(50)
+    expect(ticks()).length(2)
+    for (const tick of ticks()) expect(tick).greaterThan(0).and.lessThan(1)
+    await settle(250)
+    expect(ticks()).deep.equals([1, 1])
+    await act(async () => {
+      check(false)
+    })
+    expect(
+      document
+        .querySelector('[aria-label="Field 1"]')!
+        .getAttribute('aria-checked')
+    ).equals('false')
+    await settle(50)
+    for (const tick of ticks()) expect(tick).greaterThan(0).and.lessThan(1)
+    await settle(250)
+    expect(ticks()).deep.equals([])
   })
 
   it('is one choice of several, by the name it is given', async function () {

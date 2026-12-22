@@ -2,11 +2,28 @@ import assert from 'node:assert/strict'
 import { mock } from 'node:test'
 
 import { expect } from 'chai'
+import {
+  asArray,
+  asBoolean,
+  asEither,
+  asNull,
+  asNumber,
+  asObject,
+  asOptional,
+  asString
+} from 'cleaners'
 import type { Request, Response, Router } from 'express'
 import type { CompiledQuery } from 'kysely'
 import { afterEach, describe, it } from 'mocha'
 
+import { asTimedBlackouts } from '../../common/blackouts'
+import {
+  asDoubleheaders,
+  asGameWeekPart,
+  asScheduleSetup
+} from '../../common/divisionScheduling'
 import { conflict, forbidden } from '../../common/errors'
+import { asFieldSize } from '../../common/venues'
 import { withQueryReplies } from '../../test/queryReplies'
 import { type StoredRow, venueClaimsStore } from '../../test/venueClaimsStore'
 import * as rights from '../groups/rights'
@@ -48,6 +65,142 @@ async function request(
     )
   })
 }
+
+/**
+ * How an installed app reads a setup: the `asScheduleSetup` it was built
+ * with, which requires each division's `exhibitionTeams` and each team's
+ * `exhibition`.
+ */
+const asBaseScheduleStamp = (raw: unknown): string | null | undefined =>
+  raw === undefined ? undefined : asEither(asNull, asString)(raw)
+const asBaseWireSetupDivision = asObject({
+  changedAt: asBaseScheduleStamp,
+  sentAt: asBaseScheduleStamp,
+  id: asString,
+  name: asString,
+  year: asNumber,
+  timezone: asString,
+  participants: asNumber,
+  exhibitionTeams: asNumber,
+  teams: asArray(
+    asObject({ id: asString, name: asString, exhibition: asBoolean })
+  ),
+  saved: asBoolean,
+  settings: asObject({
+    fieldIds: asOptional(asArray(asString), []),
+    fieldSize: asFieldSize,
+    gameMinutes: asNumber,
+    bufferMinutes: asNumber,
+    regularGames: asNumber,
+    exhibitionGames: asNumber,
+    doubleheaders: asDoubleheaders,
+    maxGamesOnWeekdays: asOptional(asNumber, 1),
+    maxGamesOnWeekend: asOptional(asNumber, 1),
+    preferGameOn: asOptional(asGameWeekPart, 'weekend'),
+    startsOn: asString,
+    endsOn: asString,
+    blackouts: asArray(asString),
+    timedBlackouts: asOptional(asTimedBlackouts, []),
+    windows: asArray(
+      asObject({
+        from: asString,
+        until: asOptional(asString),
+        hours: asArray(
+          asObject({ weekday: asNumber, start: asString, end: asString })
+        )
+      })
+    )
+  }),
+  divisionDates: asOptional(asObject({ startsOn: asString, endsOn: asString }))
+})
+const asBaseScheduleSetup = asObject({
+  avoidHeadCoachConflicts: asOptional(asBoolean, true),
+  leagueId: asString,
+  divisionIds: asArray(asString),
+  fieldIds: asArray(asString),
+  addedFieldIds: asOptional(asArray(asString), []),
+  divisions: asArray(asBaseWireSetupDivision),
+  fields: asArray(
+    asObject({
+      id: asString,
+      name: asString,
+      venueId: asString,
+      venueName: asString,
+      sizes: asArray(asFieldSize),
+      startsOn: asEither(asNull, asString),
+      endsOn: asEither(asNull, asString),
+      deleted: asBoolean,
+      ours: asBoolean,
+      ownerNames: asArray(asString),
+      byVenue: asOptional(asBoolean, false)
+    })
+  )
+})
+
+describe('a league’s schedule setup, as installed apps read it', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  it('answers the flagged count and each team’s flag to a read and to the head-coach save, which this app leaves out', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    /** One division of three teams, one flagged. */
+    const rows = ({ sql }: CompiledQuery): unknown[] => {
+      if (sql.includes('from "divisions"'))
+        return [
+          {
+            id: 'div_a',
+            name: 'Majors',
+            year: 2027,
+            timezone: 'America/Los_Angeles',
+            league_id: 'league',
+            starts_on: '2027-03-01',
+            ends_on: '2027-06-30'
+          }
+        ]
+      const ids = ['tem_a', 'tem_b', 'tem_x']
+      if (sql.includes('from "division_teams"'))
+        return ids.map(id => ({ team_id: id }))
+      if (sql.includes('from "division_team_flags"'))
+        return [{ team_id: 'tem_x' }]
+      if (sql.includes('from "teams"'))
+        return ids.map(id => ({ id, name: `Demo ${id}`, kind: 'team' }))
+      return []
+    }
+    const path = '/leagues/league/schedule-setup'
+    await withQueryReplies(rows, async db => {
+      const router = schedulingSetupRoutes(db)
+      for (const [method, body] of [
+        ['GET', undefined],
+        [
+          'PUT',
+          { divisionIds: [], fieldIds: [], avoidHeadCoachConflicts: false }
+        ]
+      ] as const) {
+        // As it crosses the wire.
+        const sent: unknown = JSON.parse(
+          JSON.stringify(await request(router, method, body, true, path))
+        )
+        const [older] = asBaseScheduleSetup(sent).divisions
+        expect(older, method).deep.includes({
+          participants: 3,
+          exhibitionTeams: 1
+        })
+        expect(older.teams.map(team => team.exhibition)).deep.equals([
+          false,
+          false,
+          true
+        ])
+        const [current] = asScheduleSetup(sent).divisions
+        expect(current.participants).equals(3)
+        expect(current).not.have.property('exhibitionTeams')
+        expect(current.teams[2]).deep.equals({
+          id: 'tem_x',
+          name: 'Demo tem_x'
+        })
+      }
+    })
+  })
+})
 
 describe('league field hours HTTP routes', () => {
   afterEach(() => {
@@ -365,11 +518,10 @@ describe('division practice settings HTTP routes', () => {
     const path = '/divisions/division/practice-settings'
     const settings = {
       fieldIds: [],
-      practiceMinutes: 90,
-      sameSlot: true,
       blocks: [],
       blackouts: [],
-      timedBlackouts: []
+      timedBlackouts: [],
+      teamPreferences: {}
     }
     const check = mock.method(
       rights,

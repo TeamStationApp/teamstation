@@ -8,6 +8,12 @@ import {
   TextInput,
   View
 } from 'react-native'
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
 import { clockLabel, compactClockLabel } from '../../common/clockText'
 import type { WeekdayHours } from '../../common/weeklyHours'
@@ -15,6 +21,7 @@ import { pillPadding, pillShadow } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CardContent } from './Card'
 import { revealAboveKeyboard, selectAllAfterFocus } from './GridNumberCell'
+import { EASE_OUT } from './presenceMotion'
 import {
   WEEK_COLUMNS,
   type WeekColumnDay,
@@ -586,8 +593,9 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
 })
 
 /**
- * A day's button: `Mon` … `Sun` in `Button`'s compact pill shell, a switch
- * that turns the day on or off. On the web Space toggles it here, and Enter
+ * A day's button: `Mon` … `Sun` in `Button`'s compact pill shell, in the
+ * blocks' blue, a switch that turns the day on or off. Off, the pill is
+ * greyed as the day's column is. On the web Space toggles it here, and Enter
  * through react-native-web's press responder.
  */
 export interface WeekDayButtonProps {
@@ -608,6 +616,14 @@ export const WeekDayButton = React.memo(function WeekDayButton({
   onToggle
 }: WeekDayButtonProps): React.ReactElement {
   const styles = getStyles(useTheme())
+  // Its first draw stands; a toggle fades the pill to the day's new state.
+  const opacity = useSharedValue(on ? 1 : DAY_OFF_OPACITY)
+  useEffect(() => {
+    opacity.value = on
+      ? withTiming(1, DAY_ON)
+      : withTiming(DAY_OFF_OPACITY, DAY_OFF)
+  }, [on, opacity])
+  const fade = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return (
     <Pressable
       ref={buttonRef}
@@ -631,23 +647,31 @@ export const WeekDayButton = React.memo(function WeekDayButton({
             }
           }
         : {})}
-      style={({ pressed }) => [
-        styles.day,
-        on ? styles.dayOn : styles.dayOff,
-        pressed && !readOnly && styles.lowered,
-        readOnly && styles.inert
-      ]}
+      style={[styles.dayTarget, readOnly && styles.inert]}
     >
-      <Text
-        numberOfLines={1}
-        selectable={false}
-        style={[styles.dayLabel, on ? styles.dayLabelOn : styles.dayLabelOff]}
-      >
-        {day.short}
-      </Text>
+      {({ pressed }) => (
+        <Animated.View
+          testID={`week-pill-${day.key}`}
+          style={[styles.day, pressed && !readOnly && styles.lowered, fade]}
+        >
+          <Text numberOfLines={1} selectable={false} style={styles.dayLabel}>
+            {day.short}
+          </Text>
+        </Animated.View>
+      )}
     </Pressable>
   )
 })
+
+/** An off day's pill, as greyed as its column. */
+const DAY_OFF_OPACITY = 0.5
+/** Opacity only, so Reduce Motion keeps it. */
+const DAY_ON = {
+  duration: 160,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+const DAY_OFF = { ...DAY_ON, duration: 120 }
 
 /** A 48-point target around the 36-point pill. */
 const DAY_HIT_SLOP = { top: 6, bottom: 6 }
@@ -737,6 +761,8 @@ export const WeekTimeField = React.memo(function WeekTimeField({
 })
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  /** The pill's own shape, which a browser's focus ring follows. */
+  dayTarget: { borderRadius: 18 },
   day: {
     height: 36,
     minHeight: 36,
@@ -744,10 +770,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingHorizontal: pillPadding(36),
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
+    backgroundColor: theme.scoreActionColor,
     ...pillShadow(theme)
   },
-  dayOn: { backgroundColor: theme.inputBackgroundColor },
-  dayOff: { backgroundColor: theme.tertiaryTextColor },
   /** Pressed, it settles, as `Button`'s `lowered`. */
   lowered: {
     shadowRadius: 4,
@@ -759,10 +784,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
   dayLabel: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.875),
-    fontWeight: '600' as const
+    fontWeight: '600' as const,
+    color: theme.dayTextColor
   },
-  dayLabelOn: { color: theme.scoreActionColor },
-  dayLabelOff: { color: theme.dayOffTextColor },
   field: {
     minHeight: theme.rem(3),
     paddingHorizontal: theme.rem(theme.spaceXsRem),
