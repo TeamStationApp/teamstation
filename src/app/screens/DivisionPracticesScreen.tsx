@@ -24,6 +24,7 @@ import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
 import { BluePillButton } from '../components/BluePillButton'
 import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { CrossFade } from '../components/CrossFade'
 import {
   allDay,
   type DateWindowRange,
@@ -31,6 +32,13 @@ import {
   sameJson
 } from '../components/DateWindowsEditor'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
+import {
+  dateArrangement,
+  Moved,
+  MoveScope,
+  useErrorLine
+} from '../components/Moved'
+import { Reveal } from '../components/Reveal'
 import { SettingStepperRow } from '../components/settings/SettingStepperRow'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { useTitleHandoff } from '../components/useTitleHandoff'
@@ -139,12 +147,14 @@ export function DivisionPracticesScreen({
   leagueId: string
   divisionId: string
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const handoff = useTitleHandoff('Schedule Practices')
   const [settings, setSettings] = useState<PracticeSettings>()
   const [fields, setFields] = useState<Field[]>([])
   const [division, setDivision] = useState<{ name: string; start: string }>()
   const [error, setError] = useState('')
+  const errorLine = useErrorLine(error)
   const [retry, setRetry] = useState(0)
   const [picking, setPicking] = useState(false)
   const [length, setLength] = useState(false)
@@ -303,18 +313,28 @@ export function DivisionPracticesScreen({
   }
   return (
     <Screen scrollRef={page} onScroll={handoff.handleScroll}>
-      <View style={styles.page}>
+      <MoveScope
+        style={styles.page}
+        arrangement={dateArrangement({
+          error: errorLine,
+          windows: settings?.blocks ?? [],
+          blackouts: settings?.blackouts ?? [],
+          timedBlackouts: settings?.timedBlackouts
+        })}
+      >
         <View ref={handoff.ref}>
           <Text accessibilityRole="header" style={styles.title}>
             Schedule Practices
           </Text>
           {division != null && <Text style={styles.meta}>{division.name}</Text>}
         </View>
-        {error !== '' && (
-          <Text style={styles.error} accessibilityRole="alert">
-            {error}
-          </Text>
-        )}
+        <Reveal resizes shown={errorLine !== ''} gapBefore={theme.rem(1)}>
+          <CrossFade id={errorLine} hold>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {errorLine}
+            </Text>
+          </CrossFade>
+        </Reveal>
         {settings == null || division == null ? (
           error === '' ? (
             <ActivityIndicator accessibilityLabel="Loading practice settings" />
@@ -328,78 +348,80 @@ export function DivisionPracticesScreen({
           )
         ) : (
           <>
-            <StepHeader
-              step={STEPS.fields}
-              title="Select practice fields"
-              // With no row, the pill below adds the first field.
-              actions={
-                listed.length > 0
-                  ? [
-                      {
-                        label: 'Add field',
-                        accessibilityLabel: ADD_FIELD_NAME,
-                        onPress: pickField
-                      }
-                    ]
-                  : undefined
-              }
-            />
-            {listed.length > 0 ? (
+            <Moved style={styles.page}>
+              <StepHeader
+                step={STEPS.fields}
+                title="Select practice fields"
+                // With no row, the pill below adds the first field.
+                actions={
+                  listed.length > 0
+                    ? [
+                        {
+                          label: 'Add field',
+                          accessibilityLabel: ADD_FIELD_NAME,
+                          onPress: pickField
+                        }
+                      ]
+                    : undefined
+                }
+              />
+              {listed.length > 0 ? (
+                <CardThemeScope>
+                  <ListCard>
+                    {listed.map(field => (
+                      <CheckRow
+                        key={field.id}
+                        label={placeLabel(field)}
+                        // The label names the venue, so a live field needs no
+                        // detail.
+                        detail={field.deleted ? 'Unavailable' : undefined}
+                        checked={settings.fieldIds.includes(field.id)}
+                        onToggle={() => {
+                          toggle(field)
+                        }}
+                      />
+                    ))}
+                  </ListCard>
+                </CardThemeScope>
+              ) : (
+                <BluePillButton
+                  label="Add Field"
+                  accessibilityLabel={ADD_FIELD_NAME}
+                  onPress={pickField}
+                />
+              )}
+              <StepHeader step={STEPS.settings} title="Practice settings" />
               <CardThemeScope>
                 <ListCard>
-                  {listed.map(field => (
-                    <CheckRow
-                      key={field.id}
-                      label={placeLabel(field)}
-                      // The label names the venue, so a live field needs no
-                      // detail.
-                      detail={field.deleted ? 'Unavailable' : undefined}
-                      checked={settings.fieldIds.includes(field.id)}
-                      onToggle={() => {
-                        toggle(field)
-                      }}
-                    />
-                  ))}
+                  <PracticeLengthRow
+                    minutes={settings.practiceMinutes}
+                    onPress={() => {
+                      setLength(true)
+                    }}
+                  />
+                  <SettingToggleRow
+                    label="Prefer same day each week"
+                    value={settings.sameSlot}
+                    onChange={sameSlot => {
+                      persist(before => ({ ...before, sameSlot }))
+                    }}
+                  />
+                  <SettingStepperRow
+                    label="Number of other teams to share practice time and field"
+                    steps={shares}
+                    value={settings.shareTeams}
+                    onChange={shareTeams => {
+                      persist(before => ({ ...before, shareTeams }))
+                    }}
+                  />
                 </ListCard>
               </CardThemeScope>
-            ) : (
-              <BluePillButton
-                label="Add Field"
-                accessibilityLabel={ADD_FIELD_NAME}
-                onPress={pickField}
+              <StepHeader
+                step={STEPS.windows}
+                title="Date windows"
+                note={String(settings.blocks.length)}
               />
-            )}
-            <StepHeader step={STEPS.settings} title="Practice settings" />
-            <CardThemeScope>
-              <ListCard>
-                <PracticeLengthRow
-                  minutes={settings.practiceMinutes}
-                  onPress={() => {
-                    setLength(true)
-                  }}
-                />
-                <SettingToggleRow
-                  label="Prefer same day each week"
-                  value={settings.sameSlot}
-                  onChange={sameSlot => {
-                    persist(before => ({ ...before, sameSlot }))
-                  }}
-                />
-                <SettingStepperRow
-                  label="Number of other teams to share practice time and field"
-                  steps={shares}
-                  value={settings.shareTeams}
-                  onChange={shareTeams => {
-                    persist(before => ({ ...before, shareTeams }))
-                  }}
-                />
-              </ListCard>
-            </CardThemeScope>
-            <StepHeader
-              step={STEPS.windows}
-              title="Date windows"
-              note={String(settings.blocks.length)}
-            />
+            </Moved>
             <DateWindowsEditor
               label="Date window"
               today={division.start}
@@ -417,13 +439,15 @@ export function DivisionPracticesScreen({
                 persist(before => ({ ...before, blocks }))
               }}
             />
-            <StepHeader
-              step={STEPS.blackouts}
-              title="Blackout dates"
-              note={String(
-                settings.blackouts.length + settings.timedBlackouts.length
-              )}
-            />
+            <Moved>
+              <StepHeader
+                step={STEPS.blackouts}
+                title="Blackout dates"
+                note={String(
+                  settings.blackouts.length + settings.timedBlackouts.length
+                )}
+              />
+            </Moved>
             <BlackoutDatesEditor
               today={division.start}
               value={settings.blackouts}
@@ -437,7 +461,7 @@ export function DivisionPracticesScreen({
             />
           </>
         )}
-      </View>
+      </MoveScope>
       {picking && (
         <FieldPickerScene
           client={client}

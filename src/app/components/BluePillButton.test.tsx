@@ -95,4 +95,20 @@ describe('the blue pill', function () {
       await press('Add date window')
       expect(pressed).equals(0)
     })
+
+  for (const compact of [false, true])
+    it(`takes its host’s look${compact ? ', compact' : ''}, which holds its colour while disabled`, async function () {
+      await mount(
+        <BluePillButton
+          compact={compact}
+          label="Add date window"
+          testID="blue-pill"
+          disabled
+          style={{ opacity: 1 }}
+          onPress={() => undefined}
+        />
+      )
+      expect(getComputedStyle(pill()).opacity).equals('1')
+      expect(getComputedStyle(pill()).backgroundColor).equals(BLUE)
+    })
 })

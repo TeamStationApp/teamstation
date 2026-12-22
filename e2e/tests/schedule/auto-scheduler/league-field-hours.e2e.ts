@@ -4,19 +4,27 @@ import type { ScheduleSettings } from '../../../../src/common/divisionScheduling
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import { formatDateRange } from '../../../../src/common/seasonTimeFrames'
 import type { VenueDetail } from '../../../../src/common/venues'
+import { eventually } from '../../../core/readback'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
+import { withReduceMotion } from '../../../rigs/app/tabBarMotion'
 import {
   api,
+  centerOnPhone,
   labelCss,
   labelled,
+  literal,
   must,
+  nodesOf,
   openedPreview,
+  openStageApp,
   pageHolds,
   pageText,
+  sqlRows,
   stagePaths,
   tapLabel,
   tapText
@@ -229,6 +237,115 @@ async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
   })
 }
 
+/** The day `day` of the month after this one, as the calendar names it. */
+function nextMonth(day: number): string {
+  const now = new Date()
+  const month = new Date(now.getFullYear(), now.getMonth() + 1, 1)
+  return `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
+/**
+ * On a phone, a window added to a league's times and removed again, with the
+ * blackouts under it in view, recorded; then once more with Reduce Motion on.
+ */
+async function phoneWindowsMove(ctx: HarnessContext): Promise<void> {
+  const { m, ids, appId, visit } = await openStageApp(ctx, 'setup')
+  const field = must(ids.field, 'Field 1')
+  const first = {
+    from: nextMonth(1),
+    until: nextMonth(6),
+    hours: hours.slice(0, 1)
+  }
+  const added = { from: nextMonth(10), until: nextMonth(15) }
+  // The league's own times, written as its first save writes them: there is
+  // no browser here to ask the API through.
+  await sqlRows(
+    ctx,
+    `insert into league_field_windows (league_id, field_id, windows, blackouts)
+     values ($1, $2, $3, $4)
+     on conflict (league_id, field_id)
+     do update set windows = excluded.windows, blackouts = excluded.blackouts`,
+    [ids.league, field, JSON.stringify([first]), `{${nextMonth(20)}}`]
+  )
+  const stored = async (): Promise<Array<{ from: string; until?: string }>> => {
+    const [row] = await sqlRows(
+      ctx,
+      'select windows from league_field_windows where league_id = $1 and field_id = $2',
+      [ids.league, field]
+    )
+    const windows = (
+      typeof row.windows === 'string' ? JSON.parse(row.windows) : row.windows
+    ) as Array<{ from: string; until?: string }>
+    return windows.map(({ from, until }) => ({ from, until }))
+  }
+  const kept = [{ from: first.from, until: first.until }]
+  const remove = {
+    text: literal(`Remove League hours from ${longDay(added.from)}`)
+  }
+  const addAndRemove = async (motion: string): Promise<void> => {
+    await visit(`${stagePaths(ids).field}/leagues/${ids.league}`)
+    await m.assertVisible({
+      text: literal(`Remove League hours from ${longDay(first.from)}`),
+      timeout: 30000
+    })
+    // The pill mid-screen, the blackouts under it.
+    await centerOnPhone(
+      m,
+      node => node.text === 'Add date window',
+      'Add date window'
+    )
+    await recordScreen(
+      m,
+      ctx.runDir,
+      `league-windows-phone${motion}`,
+      async () => {
+        await m.tapOn({ text: 'Add date window', timeout: 20000 })
+        await m.assertVisible({ text: 'Use this range', timeout: 20000 })
+        await m.tapOn({ text: 'Next month' })
+        await m.tapOn({ text: added.from, timeout: 20000 })
+        await m.tapOn({ text: added.until, timeout: 20000 })
+        await m.tapOn({ text: 'Use this range' })
+        await m.assertVisible({ ...remove, timeout: 20000 })
+        await m.waitForAnimationToEnd()
+        await ctx.checkpoint(
+          `window-added${motion}`,
+          {
+            expect: [remove],
+            readBack: async () => {
+              await eventually(async () => {
+                expect(await stored()).deep.equals([...kept, added])
+              })
+            }
+          },
+          m
+        )
+        await m.tapOn({ ...remove, retryTapIfNoChange: false })
+        await m.waitForAnimationToEnd()
+        await ctx.checkpoint(
+          `window-removed${motion}`,
+          {
+            expect: [{ text: 'Add blackout dates' }],
+            readBack: async () => {
+              await eventually(async () => {
+                expect(await stored()).deep.equals(kept)
+              })
+              const all = await nodesOf(m)
+              expect(all.some(node => node.text === 'Add date window')).equals(
+                true
+              )
+            }
+          },
+          m
+        )
+      }
+    )
+  }
+  await addAndRemove('')
+  await withReduceMotion(m, appId, async () => {
+    await addAndRemove('-reduced')
+  })
+}
+
 export default defineHarness({
   id: 'schedule/auto-scheduler/league-field-hours',
   title:
@@ -238,6 +355,9 @@ export default defineHarness({
     'src/app/screens/FieldScreen.tsx',
     'src/app/screens/LeagueTimeWindowsList.tsx',
     'src/app/screens/LeagueFieldTimesScreen.tsx',
+    'src/app/components/DateWindowsEditor.tsx',
+    'src/app/components/BlackoutDatesEditor.tsx',
+    'src/app/components/Moved.tsx',
     'src/server/venues/leagueFieldWindows.ts',
     'src/common/leagueFieldWindows.ts',
     'src/server/autoScheduler/snapshot.ts'
@@ -246,15 +366,23 @@ export default defineHarness({
   fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
-    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },
+    'ios-app': {
+      devices: [{ role: 'admin', needs: ['ios-phone'], simulator: 'allowed' }]
+    }
   },
+  // The scenario that turns the phone's Reduce Motion on and back.
+  scenarioNeeds: { 'phone-windows-move': ['appearance'] },
   services: [],
-  apps: [],
+  apps: ['teamstation-ios'],
   secrets: [],
   costUsd: 0,
   minutes: 7,
   guards: [],
   faults: [],
   manual: false,
-  scenarios: { 'narrow-and-build': narrowAndBuild }
+  scenarios: {
+    'narrow-and-build': narrowAndBuild,
+    'phone-windows-move': phoneWindowsMove
+  }
 })

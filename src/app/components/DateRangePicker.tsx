@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
 import {
@@ -11,7 +11,10 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { blanksBefore, WEEKDAY_LETTERS } from './calendarWeek'
 import { CancelAction } from './CancelAction'
+import { CrossFade } from './CrossFade'
 import { PillButton } from './PillTabs'
+import { Reveal } from './Reveal'
+import { useMotionPreference } from './useMotionPreference'
 import { Wheel } from './Wheel'
 
 /** How far either side of the years in play the year wheel reaches. */
@@ -33,6 +36,12 @@ export interface DateRangePickerProps {
   initial?: { startsOn: string; endsOn: string }
   now?: Date
   singleDay?: boolean
+  /**
+   * Whether it is laid out for a single day: as `singleDay` when left out. A
+   * host that fades the calendar out to change its layout unseen, with Reduce
+   * Motion on, turns it after `singleDay`, which a tap goes by at once.
+   */
+  singleDayLayout?: boolean
   /**
    * Offers the year and its four seasons above the title. A season fills in
    * the same draft range two taps on the calendar do.
@@ -62,13 +71,16 @@ export function DateRangePicker({
   initial,
   now = new Date(),
   singleDay = false,
+  singleDayLayout = singleDay,
   seasons = false,
   children,
   other = [],
   onChoose,
   onCancel
 }: DateRangePickerProps): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const reduced = useMotionPreference(true)
   const anchor = initial == null ? now : noonOf(initial.startsOn)
   const [month, setMonth] = useState(() => monthOf(anchor))
   const [start, setStart] = useState<string | undefined>(initial?.startsOn)
@@ -78,6 +90,16 @@ export function DateRangePicker({
   /** The year on the wheel, while the year step is in the calendar's place. */
   const [wheelYear, setWheelYear] = useState<number | null>(null)
   const end = singleDay ? start : rangeEnd
+  const shownEnd = singleDayLayout ? start : rangeEnd
+  // The title's words cross-fade as the choice turns between a range and a
+  // day, but with Reduce Motion on they change in place: its host fades the
+  // whole calendar.
+  const titled = useRef({ single: singleDayLayout, swaps: 0 })
+  if (titled.current.single !== singleDayLayout)
+    titled.current = {
+      single: singleDayLayout,
+      swaps: titled.current.swaps + (reduced ? 0 : 1)
+    }
   const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate()
   const blanks = blanksBefore(month.getDay())
   const choose = (day: string): void => {
@@ -138,6 +160,9 @@ export function DateRangePicker({
         />
       </View>
     )
+  const lastDayLine = (
+    <Text style={styles.hint}>Both the first and last day are included.</Text>
+  )
   return (
     <View style={styles.calendar}>
       {children}
@@ -172,15 +197,17 @@ export function DateRangePicker({
           </View>
         </View>
       )}
-      <Text style={styles.title}>
-        {singleDay
-          ? 'Choose the day'
-          : end == null
-            ? start == null
-              ? 'Choose the first day'
-              : 'Choose the last day'
-            : formatDateRange(start!, end)}
-      </Text>
+      <CrossFade id={String(titled.current.swaps)}>
+        <Text style={styles.title}>
+          {singleDayLayout
+            ? 'Choose the day'
+            : shownEnd == null
+              ? start == null
+                ? 'Choose the first day'
+                : 'Choose the last day'
+              : formatDateRange(start!, shownEnd)}
+        </Text>
+      </CrossFade>
       <View style={styles.controls}>
         <Button
           label="Previous"
@@ -246,10 +273,12 @@ export function DateRangePicker({
           )
         })}
       </View>
-      {!singleDay && (
-        <Text style={styles.hint}>
-          Both the first and last day are included.
-        </Text>
+      {reduced ? (
+        !singleDayLayout && lastDayLine
+      ) : (
+        <Reveal shown={!singleDayLayout} gapBefore={theme.rem(1)}>
+          {lastDayLine}
+        </Reveal>
       )}
       <Button
         label="Use this range"

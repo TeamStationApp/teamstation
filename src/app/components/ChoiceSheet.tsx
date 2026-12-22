@@ -4,6 +4,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CancelAction } from './CancelAction'
 import { CrossFade } from './CrossFade'
+import { GoesWhole } from './Moved'
 import { RadioMark } from './RadioMark'
 import { Reveal, useLeaving } from './Reveal'
 import { Sheet } from './Sheet'
@@ -61,21 +62,26 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
   const styles = getStyles(theme)
   const gap = theme.rem(theme.spaceSmRem)
   const entries = useLeaving(choices, choiceKey)
-  const rows = entries.entries.map(({ key, item, shown, fresh }, index) => (
-    <Reveal
-      key={key}
-      shown={shown}
-      appear={fresh}
-      // In the sheet, the title comes before every choice; in the scroller,
-      // the first choice has nothing before it.
-      gapBefore={scrollable && index === 0 ? 0 : gap}
-      onGone={() => {
-        entries.gone(key)
-      }}
-    >
-      <ChoiceRow choice={item} onClose={onClose} />
-    </Reveal>
-  ))
+  const rows = (
+    // The choices go with the sheet as it closes, never after it.
+    <GoesWhole style={styles.choices}>
+      {entries.entries.map(({ key, item, shown, fresh }, index) => (
+        <Reveal
+          key={key}
+          shown={shown}
+          appear={fresh}
+          // In the sheet, the title comes before every choice; in the
+          // scroller, the first choice has nothing before it.
+          gapBefore={scrollable && index === 0 ? 0 : gap}
+          onGone={() => {
+            entries.gone(key)
+          }}
+        >
+          <ChoiceRow choice={item} onClose={onClose} />
+        </Reveal>
+      ))}
+    </GoesWhole>
+  )
   return (
     <Sheet
       visible={visible}
@@ -89,12 +95,7 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
         <Text style={styles.title}>{title}</Text>
       </CrossFade>
       {scrollable ? (
-        <ScrollView
-          style={styles.scroll}
-          contentContainerStyle={styles.choices}
-        >
-          {rows}
-        </ScrollView>
+        <ScrollView style={styles.scroll}>{rows}</ScrollView>
       ) : (
         rows
       )}
