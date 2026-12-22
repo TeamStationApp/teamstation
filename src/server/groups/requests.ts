@@ -1262,6 +1262,12 @@ export async function finishRelationshipRequest(
       .where('id', '=', terms.teamId)
       .where('kind', '=', 'external')
       .execute()
+    // The team is its own now. The season a TBD placeholder was scored in is
+    // no parent it chose (`games/openSides.ts`).
+    await db
+      .deleteFrom('season_team_parents')
+      .where('team_id', '=', terms.teamId)
+      .execute()
     await db
       .insertInto('scope_roles')
       .values({

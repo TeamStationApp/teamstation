@@ -144,4 +144,58 @@ describe('merging teams’ exhibition flags', function () {
         .execute()
     ).deep.equals([{ season_id: 'sea_three', team_id: 'tem_kept' }])
   })
+
+  it('leaves an exhibition team’s flag set when a TBD placeholder merges into it', async () => {
+    await db!
+      .insertInto('teams')
+      .values([
+        { id: 'tem_exhibition', name: 'Demo Exhibition', kind: 'full' },
+        {
+          id: 'tem_tbd',
+          name: 'TBD',
+          kind: 'external',
+          created_from: 'openSide'
+        }
+      ])
+      .execute()
+    await db!
+      .insertInto('season_teams')
+      .values({
+        season_id: 'sea_five',
+        team_id: 'tem_exhibition',
+        joined_at: new Date()
+      })
+      .execute()
+    await db!
+      .insertInto('season_team_flags')
+      .values({
+        season_id: 'sea_five',
+        team_id: 'tem_exhibition',
+        exhibition: true
+      })
+      .execute()
+    await db!
+      .insertInto('season_team_parents')
+      .values({ season_id: 'sea_five', team_id: 'tem_tbd' })
+      .execute()
+    await mergeTeams(db!, {
+      fromTeamId: 'tem_tbd',
+      intoTeamId: 'tem_exhibition',
+      apply: true
+    })
+    expect(
+      await db!
+        .selectFrom('season_team_flags')
+        .select(['season_id', 'exhibition'])
+        .where('team_id', '=', 'tem_exhibition')
+        .execute()
+    ).deep.equals([{ season_id: 'sea_five', exhibition: true }])
+    expect(
+      await db!
+        .selectFrom('season_team_parents')
+        .select('team_id')
+        .where('team_id', 'in', ['tem_tbd', 'tem_exhibition'])
+        .execute()
+    ).deep.equals([])
+  })
 })

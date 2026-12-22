@@ -1,6 +1,11 @@
+import type { AddressInfo } from 'node:net'
+
 import { expect } from 'chai'
+import express from 'express'
+import { CompiledQuery, Kysely, PostgresDialect, sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { tagTargets } from '../../common/eventTags'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import { makeId } from '../../common/ids'
 import { OPEN_SIDE_NAME } from '../../common/openSides'
@@ -9,12 +14,32 @@ import {
   SCORING_FEATURES
 } from '../../common/scoring/teamRecord'
 import { userIdOfGumbo } from '../../common/userId'
+import { testDatabaseUrlOf } from '../../migrate/testDatabase'
 import {
   actor,
   type GroupFixture,
   groupFixture
 } from '../../test/groupFixtures'
+import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { mergeTeams } from '../admin/mergeTeams'
+import { sendSchedules } from '../autoScheduler/send'
+import { leagueTeamIds } from '../autoScheduler/snapshot'
+import { type Database, makePool } from '../db/database'
+import { readPlays } from '../events/postPlays'
+import { jsonBody } from '../jsonBody'
+import type { MediaContext } from '../media/mediaContext'
+import { withActor } from '../middleware/withAuth'
+import { errorHandler } from '../middleware/withErrors'
+import { groupRoutes } from '../routes/groups'
+import { notificationRoutes } from '../routes/notifications'
+import { seasonRoutes } from '../routes/seasons'
+import { statsRoutes } from '../routes/stats'
+import { teamRoutes } from '../routes/teams'
+import { schedulingTeams } from '../scheduler/setup'
 import { offlineScoringManifest } from '../scoring/offlineManifest'
+import { searchOnce } from '../search/engine'
+import { seasonParticipantCounts } from '../stats/seasonTeams'
+import { userContext } from '../tess/userContext'
 import {
   fillOpenSides,
   OPEN_SIDES_FORBIDDEN,
@@ -309,7 +334,8 @@ describe('the first scoring write on a game with an open side', function () {
       expect(made).deep.include({
         name: OPEN_SIDE_NAME,
         kind: 'external',
-        created_from: 'manual',
+        created_from: 'openSide',
+        league_id: null,
         custodian_type: 'season',
         custodian_id: f.seasonA
       })
@@ -347,6 +373,7 @@ describe('the first scoring write on a game with an open side', function () {
     expect(await team(game.away_team_id)).deep.include({
       name: OPEN_SIDE_NAME,
       kind: 'external',
+      created_from: 'openSide',
       custodian_type: 'team',
       custodian_id: f.standaloneTeam,
       league_id: null
@@ -786,5 +813,622 @@ describe('the first scoring write on a game with an open side', function () {
     expect(await ids()).not.include(gameId)
     await fillOpenSides(f.h.db, gameId, scorer, undefined, OPEN_APP)
     expect(await ids()).include(gameId)
+  })
+
+  it('stores each write’s placeholder alike in a season of no league', async () => {
+    for (const [name, write] of Object.entries(writes)) {
+      const gameId = await insertGame(f.teamA, null, f.standaloneSeason)
+      const done = await write(gameId, 101)
+      expect(done.status, `${name}: ${JSON.stringify(done.body)}`).within(
+        200,
+        201
+      )
+      const game = await gameRow(gameId)
+      const filled = name === 'swap' ? game.home_team_id : game.away_team_id
+      expect(await team(filled), name).deep.include({
+        name: OPEN_SIDE_NAME,
+        kind: 'external',
+        created_from: 'openSide',
+        league_id: null,
+        custodian_type: 'season',
+        custodian_id: f.standaloneSeason
+      })
+      const under = await f.h.db
+        .selectFrom('season_team_parents')
+        .select('season_id')
+        .where('team_id', '=', filled)
+        .execute()
+      expect(under, name).deep.equals([{ season_id: f.standaloneSeason }])
+      const plays = await f.h.db
+        .selectFrom('season_teams')
+        .select('season_id')
+        .where('team_id', '=', filled)
+        .execute()
+      expect(plays, name).deep.equals([])
+    }
+  })
+
+  /** Where a set of reads is made: over HTTP and on a database. */
+  interface Reads {
+    db: Kysely<Database>
+    get: (path: string, user: number) => Promise<any>
+  }
+  const harnessReads = (): Reads => ({
+    db: f.h.db,
+    get: async (path, user) => {
+      const read = await send('GET', path, undefined, user)
+      expect(read.status, `${path}: ${JSON.stringify(read.body)}`).equals(200)
+      return read.body
+    }
+  })
+  /** The lists of teams of one season, as its administrator reads them. */
+  interface Lists {
+    season: string
+    league: string | null
+    team: string
+    admin: number
+  }
+  /** A group's page without its games, which name their sides. */
+  const withoutGames = (detail: any): unknown => ({ ...detail, games: null })
+  const listReaders = (
+    lists: Lists
+  ): Record<string, (reads: Reads) => Promise<unknown>> => {
+    const { season, league, team: named, admin } = lists
+    return {
+      'season page': async ({ get }) =>
+        withoutGames(await get(`/seasons/${season}`, admin)),
+      ...(league == null
+        ? {}
+        : {
+            'league page': async ({ get }: Reads) =>
+              withoutGames(await get(`/leagues/${league}`, admin))
+          }),
+      'season teams': async ({ get }) =>
+        await get(`/seasons/${season}/teams`, admin),
+      standings: async ({ get }) =>
+        await get(`/seasons/${season}/standings`, admin),
+      'season card count': async ({ db }) => [
+        ...(await seasonParticipantCounts(db, [season]))
+      ],
+      'teams of a season': async ({ get }) =>
+        await get(`/teams?season=${season}&kind=any`, admin),
+      'scheduler teams': async ({ db }) => await schedulingTeams(db, season),
+      'season suggestions': async ({ get }) =>
+        await get(`/teams?view=public&relatedSeason=${season}`, admin),
+      'team suggestions': async ({ get }) =>
+        await get(`/teams?view=public&relatedTeam=${named}`, admin),
+      'team search': async ({ get }) =>
+        await get('/teams?view=public&query=TBD', admin),
+      'own groups': async ({ get }) => await get('/me/groups', admin),
+      'administered groups': async ({ get }) =>
+        await get('/me/groups?role=admin', admin),
+      'Tess’s teams': async ({ db }) =>
+        await userContext(db, userIdOfGumbo(admin), false),
+      'people search': async ({ db }) =>
+        (
+          await searchOnce(
+            db,
+            actor(admin),
+            { text: 'Satchel', location: null, mode: 'all' },
+            { space: f.h.space, jevBaseUrl: '', log: () => undefined }
+          )
+        ).results
+    }
+  }
+  const readAll = async (
+    readers: ReturnType<typeof listReaders>,
+    reads: Reads
+  ): Promise<Record<string, unknown>> => {
+    const answers: Record<string, unknown> = {}
+    for (const [name, read] of Object.entries(readers))
+      answers[name] = await read(reads)
+    return answers
+  }
+  const PAIGE = 301
+  /** Satchel Paige, on no team yet. */
+  const insertPaige = async (): Promise<void> => {
+    await insertFixtureUsers(f.h.db, {
+      id: PAIGE,
+      legacyId: 'usr_open_sides_paige',
+      display_name: 'Satchel Paige',
+      first_name: 'Satchel',
+      last_name: 'Paige'
+    })
+  }
+  const rosterPaige = async (teamId: string): Promise<void> => {
+    await f.h.db
+      .insertInto('memberships')
+      .values({
+        id: makeId('membership'),
+        user_id: userIdOfGumbo(PAIGE),
+        team_id: teamId,
+        role: 'member',
+        is_player: true
+      })
+      .execute()
+  }
+  const fill = async (gameId: string, user: number): Promise<any> => {
+    const filled = await fillOpenSides(
+      f.h.db,
+      gameId,
+      actor(user),
+      undefined,
+      OPEN_APP
+    )
+    expect(filled, 'the game is filled').not.equals(undefined)
+    return await gameRow(gameId)
+  }
+
+  for (const inLeague of [true, false])
+    it(`leaves every list of teams as it was after a fill, in a season of ${inLeague ? 'a' : 'no'} league`, async () => {
+      const lists: Lists = inLeague
+        ? { season: f.seasonA, league: f.leagueA, team: f.teamA, admin: 101 }
+        : {
+            season: f.standaloneSeason,
+            league: null,
+            team: f.standaloneTeam,
+            admin: 103
+          }
+      const { season, admin, team: named } = lists
+      await insertPaige()
+      // A placeholder a person made, of the same name, which the season's
+      // named team plays: it is listed where it always was.
+      const manual = makeId('team')
+      await f.h.db
+        .insertInto('teams')
+        .values({
+          id: manual,
+          name: OPEN_SIDE_NAME,
+          kind: 'external',
+          created_from: 'manual',
+          custodian_type: 'season',
+          custodian_id: season
+        })
+        .execute()
+      // Both games have begun: an opponent played is suggested.
+      const begun = {
+        start_at: new Date(Date.now() - 3_600_000),
+        end_at: new Date(Date.now() + 3_600_000)
+      }
+      await insertGame(named, manual, season, begun)
+      const one = await insertGame(named, null, season, begun)
+      const both = await insertGame(null, null, season)
+      const readers = listReaders(lists)
+      const before = await readAll(readers, harnessReads())
+      for (const name of [
+        'season teams',
+        'standings',
+        'teams of a season',
+        'team suggestions',
+        'team search'
+      ])
+        expect(JSON.stringify(before[name]), name).includes(manual)
+      const oneFilled = await fill(one, admin)
+      await rosterPaige(oneFilled.away_team_id)
+      expect(await readAll(readers, harnessReads())).deep.equals(before)
+      const bothFilled = await fill(both, admin)
+      expect(await readAll(readers, harnessReads())).deep.equals(before)
+      const own = async (): Promise<Set<string>> =>
+        await leagueTeamIds(f.h.db, f.leagueA)
+      if (inLeague)
+        expect([...(await own())]).not.include(bothFilled.home_team_id)
+
+      // The named team's win over TBD is in its own row.
+      await f.h.db
+        .updateTable('games')
+        .set({ status: 'final', home_score: 5, away_score: 2 })
+        .where('id', '=', one)
+        .execute()
+      const standings = (await readers.standings(harnessReads())) as any[]
+      expect(standings.map(row => row.teamId)).not.include(
+        oneFilled.away_team_id
+      )
+      expect(standings.find(row => row.teamId === named)).deep.include({
+        w: 1,
+        l: 0,
+        runsFor: 5,
+        runsAgainst: 2
+      })
+
+      // Renamed, it is a team the season's games are played against.
+      await f.h.db
+        .updateTable('teams')
+        .set({ name: 'Hawks' })
+        .where('id', '=', oneFilled.away_team_id)
+        .execute()
+      const after = await readAll(readers, harnessReads())
+      for (const name of [
+        'season teams',
+        'standings',
+        'teams of a season',
+        'team suggestions'
+      ])
+        expect(JSON.stringify(after[name]), name).includes(
+          oneFilled.away_team_id
+        )
+      const count = (answers: Record<string, unknown>): number =>
+        (answers['season card count'] as Array<[string, number]>)[0][1]
+      expect(count(after)).equals(count(before) + 1)
+      expect(after['scheduler teams']).deep.equals(before['scheduler teams'])
+      expect([...(await own())]).not.include(oneFilled.away_team_id)
+    })
+
+  /** The routes on a database that logs each statement it runs. */
+  const loggedReads = async (): Promise<
+    Reads & {
+      statements: CompiledQuery[]
+      close: () => Promise<void>
+    }
+  > => {
+    const { rows } = await sql<{
+      name: string
+    }>`select current_database() as name`.execute(f.h.db)
+    const statements: CompiledQuery[] = []
+    const db = new Kysely<Database>({
+      dialect: new PostgresDialect({
+        pool: makePool(testDatabaseUrlOf(rows[0].name))
+      }),
+      log: event => {
+        if (event.level === 'query') statements.push(event.query)
+      }
+    })
+    const media = { space: f.h.space, publicUrl: '' } as unknown as MediaContext
+    const app = express()
+    app.use(jsonBody)
+    app.use(withActor(db))
+    for (const routes of [
+      groupRoutes(db, media),
+      notificationRoutes(db),
+      seasonRoutes(db, media),
+      statsRoutes(db, media),
+      teamRoutes(db, media)
+    ])
+      app.use('/api/v1', routes)
+    app.use(errorHandler)
+    const server = app.listen(0, '127.0.0.1')
+    await new Promise<void>(resolve => server.once('listening', resolve))
+    const { port } = server.address() as AddressInfo
+    return {
+      db,
+      statements,
+      get: async (path, user) => {
+        const response = await fetch(`http://127.0.0.1:${port}/api/v1${path}`, {
+          headers: { authorization: `Bearer ${f.h.tokens.get(user)!}` }
+        })
+        const text = await response.text()
+        expect(response.status, `${path}: ${text}`).equals(200)
+        return JSON.parse(text)
+      },
+      close: async () => {
+        server.closeAllConnections()
+        await new Promise(resolve => server.close(resolve))
+        await db.destroy()
+      }
+    }
+  }
+
+  it('reads the lists, sends the schedule and reads the bell in as many queries with 2 filled sides as with 40', async () => {
+    const lists: Lists = {
+      season: f.seasonA,
+      league: f.leagueA,
+      team: f.teamA,
+      admin: 101
+    }
+    const fillBoth = async (): Promise<void> => {
+      await fill(await insertGame(null, null, f.seasonA), 106)
+    }
+    const sides = async (): Promise<number> =>
+      (
+        await f.h.db
+          .selectFrom('teams')
+          .select('id')
+          .where('created_from', '=', 'openSide')
+          .execute()
+      ).length
+    const logged = await loggedReads()
+    try {
+      const readers: Record<string, (reads: Reads) => Promise<unknown>> = {
+        ...listReaders(lists),
+        // 102 administers another league.
+        ...Object.fromEntries(
+          [101, 102].flatMap(user => [
+            [
+              `bell of ${user}`,
+              async ({ get }: Reads) =>
+                await get('/me/notifications/summary', user)
+            ],
+            [
+              `inbox of ${user}`,
+              async ({ get }: Reads) => await get('/me/notifications', user)
+            ]
+          ])
+        )
+      }
+      /** The rows the inbox reads of every external team on the site. */
+      const externalTeams = async (
+        statements: CompiledQuery[]
+      ): Promise<unknown[]> => {
+        const found = statements.filter(
+          ({ sql: text }) =>
+            text.startsWith(
+              'select "id", "custodian_type", "custodian_id" from "teams"'
+            ) && text.includes('"kind" = ')
+        )
+        expect(found.length, 'the external teams read').equals(1)
+        return (
+          await f.h.db.executeQuery(
+            CompiledQuery.raw(found[0].sql, [...found[0].parameters])
+          )
+        ).rows
+      }
+      const notices = async (): Promise<Array<Record<string, unknown>>> =>
+        await f.h.db
+          .selectFrom('notification_events')
+          .select(['id', 'metadata', 'recorded_recipients'])
+          .where('source_type', '=', 'schedulePublished')
+          .execute()
+      const measure = async (): Promise<{
+        counts: Record<string, number>
+        external: Record<string, unknown[]>
+        sent: string[]
+      }> => {
+        const counts: Record<string, number> = {}
+        const external: Record<string, unknown[]> = {}
+        const counted = async (
+          name: string,
+          read: () => Promise<unknown>
+        ): Promise<void> => {
+          // Once first, so what a process keeps is kept for both sizes.
+          await read()
+          logged.statements.length = 0
+          await read()
+          counts[name] = logged.statements.length
+          expect(counts[name], name).greaterThan(0)
+          if (name.startsWith('inbox') || name.startsWith('bell'))
+            external[name] = await externalTeams([...logged.statements])
+        }
+        for (const [name, read] of Object.entries(readers))
+          await counted(name, async () => await read(logged))
+        const held = new Set((await notices()).map(row => row.id))
+        await counted(
+          'send',
+          async () =>
+            await sendSchedules(logged.db, actor(101), f.leagueA, [f.seasonA])
+        )
+        const sent = (await notices())
+          .filter(row => !held.has(row.id))
+          .map(row => JSON.stringify([row.metadata, row.recorded_recipients]))
+          .sort()
+        return { counts, external, sent }
+      }
+      await fillBoth()
+      expect(await sides()).equals(2)
+      const few = await measure()
+      for (let made = 1; made < 20; made++) await fillBoth()
+      expect(await sides()).equals(40)
+      const many = await measure()
+      expect(many).deep.equals(few)
+      // Demo Hawks' staff is told, twice as it was sent twice.
+      expect(few.sent.length).equals(2)
+      for (const notice of few.sent) expect(notice).includes(f.teamA)
+    } finally {
+      await logged.close()
+    }
+  })
+
+  it('leaves a proposal to move a filled game in the season administrator’s inbox', async () => {
+    // 102 runs Demo Eagles, whose game against TBD Demo Regular holds.
+    const gameId = await insertGame(f.teamB, null, f.seasonA)
+    const game = await fill(gameId, 102)
+    const state = await send(
+      'GET',
+      `/games/${gameId}/scheduling`,
+      undefined,
+      102
+    )
+    expect(state.status, JSON.stringify(state.body)).equals(200)
+    const proposed = await send(
+      'POST',
+      '/game-requests',
+      {
+        sender: { kind: 'team', id: f.teamB },
+        game: {
+          homeTeamId: f.teamB,
+          awayTeamId: game.away_team_id,
+          seasonId: f.seasonA,
+          startAt: '2027-04-10T19:00:00.000Z',
+          status: 'scheduled',
+          venue: null,
+          outsideTournament: null
+        },
+        gameId,
+        expected: state.body.version,
+        idempotencyKey: 'move-filled-game'
+      },
+      102
+    )
+    expect(proposed.status, JSON.stringify(proposed.body)).equals(201)
+    expect(proposed.body.status).equals('pending')
+    const inbox = await send('GET', '/me/notifications', undefined, 101)
+    expect(inbox.body.items.map((item: any) => item.requestId)).include(
+      proposed.body.id
+    )
+  })
+
+  it('brings a TBD side a team keeps to every administrator of that team', async () => {
+    // 104 administers Demo Visitors beside 103.
+    await f.h.db
+      .insertInto('scope_roles')
+      .values({
+        id: makeId('scopeRole'),
+        user_id: userIdOfGumbo(104),
+        scope_type: 'team',
+        scope_id: f.standaloneTeam,
+        role: 'admin'
+      })
+      .execute()
+    const game = await fill(await insertGame(f.standaloneTeam, null, null), 103)
+    const lit = async (user: number): Promise<boolean> =>
+      (await send('GET', '/me/notifications/summary', undefined, user)).body
+        .hasPending
+    for (const user of [103, 104])
+      expect(await lit(user), String(user)).equals(false)
+    // 102, of the TBD side himself, asks to be the guardian of a player on
+    // its roster who has none.
+    await insertPaige()
+    await rosterPaige(game.away_team_id)
+    await f.h.db
+      .insertInto('memberships')
+      .values({
+        id: makeId('membership'),
+        user_id: userIdOfGumbo(102),
+        team_id: game.away_team_id,
+        role: 'member',
+        is_player: false
+      })
+      .execute()
+    const asked = await send(
+      'POST',
+      '/relationship-requests',
+      {
+        kind: 'guardian',
+        playerUserId: userIdOfGumbo(PAIGE),
+        guardian: { userId: userIdOfGumbo(102) },
+        idempotencyKey: 'open-side-guardian'
+      },
+      102
+    )
+    expect(asked.status, JSON.stringify(asked.body)).equals(201)
+    for (const user of [103, 104])
+      expect(await lit(user), String(user)).equals(true)
+    // A promotion 103 sends is in 104's inbox too.
+    const promotion = await send(
+      'POST',
+      '/relationship-requests',
+      {
+        kind: 'promotion',
+        teamId: game.away_team_id,
+        recipientUserId: userIdOfGumbo(102),
+        sender: { kind: 'team', id: game.away_team_id },
+        idempotencyKey: 'open-side-promotion'
+      },
+      103
+    )
+    expect(promotion.status, JSON.stringify(promotion.body)).equals(201)
+    const sent = await send('GET', '/me/notifications?sent=1', undefined, 104)
+    expect(sent.body.items.map((item: any) => item.requestId)).include(
+      promotion.body.id
+    )
+  })
+
+  /** What a scorekeeper writes to a filled game, on its away side. */
+  const scoringWrites = async (
+    gameId: string,
+    user: number
+  ): Promise<Record<string, number>> => {
+    const { digest } = (
+      await send('GET', `/games/${gameId}/lineups`, undefined, 105)
+    ).body
+    const game = await gameRow(gameId)
+    const answers: Record<string, number> = {}
+    const note = (name: string, answer: { status: number }): void => {
+      answers[name] = answer.status
+    }
+    note(
+      'lineup',
+      await send(
+        'POST',
+        `/games/${gameId}/lineups`,
+        {
+          side: 'away',
+          base: digest,
+          players: [],
+          battingOrder: [],
+          defense: {}
+        },
+        user
+      )
+    )
+    note('guest', await writes['guest add'](gameId, user))
+    note('external guest', await writes['external guest'](gameId, user))
+    note(
+      'swap',
+      await send(
+        'POST',
+        `/games/${gameId}/swap-sides`,
+        { homeTeamId: game.home_team_id, awayTeamId: game.away_team_id },
+        user
+      )
+    )
+    note('play', await play(gameId, user))
+    // A refused scorer has made no play to tag: the site administrator does.
+    if (answers.play >= 400)
+      expect((await play(gameId, 105)).status).equals(200)
+    const [row] = await readPlays(f.h.db, gameId)
+    const [target] = tagTargets(row.gumbo as never)
+    note(
+      'tag',
+      await send(
+        'PUT',
+        `/games/${gameId}/tags/${target.id}`,
+        { tag: 'big moment' },
+        user
+      )
+    )
+    return answers
+  }
+
+  it('lets a season scorekeeper score a filled game by every write', async () => {
+    // Demo Eagles is a team of another league.
+    const games = [
+      await insertGame(null, null, f.seasonA),
+      await insertGame(f.teamB, null, f.seasonA)
+    ]
+    for (const gameId of games) {
+      const detail = async (): Promise<any> => {
+        const read = await send('GET', `/games/${gameId}`, undefined, 106)
+        expect(read.status, JSON.stringify(read.body)).equals(200)
+        return read.body
+      }
+      expect((await detail()).canScore, 'before the fill').equals(true)
+      const game = await fill(gameId, 106)
+      const filled = await detail()
+      expect(filled.canScore).equals(true)
+      expect(filled.assignedRoles.away).include('scorekeeper')
+      expect(
+        (await offlineScoringManifest(f.h.db, actor(106))).games.map(
+          held => held.id
+        )
+      ).include(gameId)
+      await f.h.db
+        .updateTable('teams')
+        .set({ name: 'Hawks' })
+        .where('id', '=', game.away_team_id)
+        .execute()
+      const renamed = await detail()
+      expect(renamed.canScore).equals(true)
+      expect(renamed.assignedRoles.away).include('scorekeeper')
+      for (const [name, status] of Object.entries(
+        await scoringWrites(gameId, 106)
+      ))
+        expect(status, name).within(200, 201)
+    }
+  })
+
+  it('gives a season scorekeeper nothing on a game of two teams outside the season, one a placeholder merged into included', async () => {
+    const outside = await insertGame(f.teamB, f.standaloneTeam, f.seasonA)
+    const merged = await insertGame(f.teamB, null, f.seasonA)
+    const game = await fill(merged, 106)
+    await mergeTeams(f.h.db, {
+      fromTeamId: game.away_team_id,
+      intoTeamId: f.standaloneTeam,
+      apply: true
+    })
+    expect((await gameRow(merged)).away_team_id).equals(f.standaloneTeam)
+    for (const gameId of [outside, merged])
+      for (const [name, status] of Object.entries(
+        await scoringWrites(gameId, 106)
+      ))
+        expect([403, 404], `${name}: ${status}`).include(status)
   })
 })
