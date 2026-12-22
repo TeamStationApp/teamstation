@@ -410,6 +410,28 @@ describe('stats by the game’s rules', function () {
       ).equals(undefined)
     })
 
+    it('leaves out a game he did not bat in', function () {
+      const pitchedOnly = { pa: 0, ab: 0, h: 0, pitchBf: 9, extra: null }
+      expect(
+        opponentSplits([
+          against('C', 'div_c', 'Division C'),
+          against('A', 'div_a', 'Division A', pitchedOnly)
+        ])
+      ).equals(undefined)
+      const splits = opponentSplits([
+        against('C', 'div_c', 'Division C'),
+        against('A', 'div_a', 'Division A'),
+        against('A', 'div_a', 'Division A', {
+          ...pitchedOnly,
+          startAt: '2026-07-01T17:00:00Z'
+        })
+      ])
+      expect(splits?.map(split => [split.class, split.startAt])).deep.equals([
+        ['A', '2026-05-01T17:00:00.000Z'],
+        ['C', '2026-05-01T17:00:00.000Z']
+      ])
+    })
+
     it('dates each entry by its latest game', function () {
       const splits = opponentSplits([
         against('C', 'div_c', 'Division C', {

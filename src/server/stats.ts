@@ -443,8 +443,9 @@ const isoOf = (value: Date | string | null | undefined): string | null =>
       : new Date(value).toISOString()
 
 /**
- * A player's batting split by the opponent's division class, over classed
- * games only: undefined unless the rows span more than one class. Ordered by
+ * A player's batting split by the opponent's division class, over the
+ * classed games he came to the plate in: undefined unless they span more
+ * than one class. Ordered by
  * class, then division name, then division id; MBA counted only over the
  * games that use it.
  */
@@ -458,7 +459,8 @@ export function opponentSplits(
   const classes = new Set<string>()
   for (const row of rows) {
     const cls = row.opponentDivisionClass
-    if (cls == null) continue
+    // A game he only pitched or ran in is no batting against its class.
+    if (cls == null || row.pa === 0) continue
     classes.add(cls)
     const divisionId = row.opponentDivisionId ?? null
     const key = JSON.stringify([cls, divisionId])
