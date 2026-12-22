@@ -7,6 +7,8 @@ import {
   type HarnessContext,
   type SurfaceNeeds
 } from '../../../core/spec'
+import { typeIntoField } from '../../../core/typeInto'
+import { PLAYER_ENTRY } from '../../../rigs/appFieldIds'
 import {
   type Bounds,
   centre,
@@ -56,9 +58,9 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
   const app: PhoneScorer = await openPhoneScorer(ctx, 'scorer')
   const { m, platform, browser } = app
   const prefix = browser ? 'safari' : platform
-  // iOS names a text field by its label alone ("First Name", no value), in
-  // Safari's tree and the app's alike: what the keyboard typed is judged
-  // from the roster row the form saves and on the screen, not the field.
+  // On iOS the tree this spec reads gives a text field no value, in Safari
+  // and the app alike: what the keyboard typed is judged from the roster
+  // row the form saves and on the screen, not the field.
   const valueless = platform === 'ios'
   const lines: string[] = []
   const log = (line: string): void => {
@@ -188,11 +190,12 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
     await sleep(500)
   }
   /**
-   * Types `text` into the focused field. On iOS WebDriverAgent drops keys
-   * when a controlled field redraws under a whole string ("Alex" saved as
-   * "Ax", "42" as "4" on an iPhone 15), and the tree gives the field no
-   * value to read back and retype: one key at a time, as e2e/core/typeInto
-   * types a miss.
+   * Types `text` into the field the keyboard or the reset just focused,
+   * which no tap may move. On iOS WebDriverAgent drops keys when a
+   * controlled field redraws under a whole string ("Alex" saved as "Ax",
+   * "42" as "4" on an iPhone 15), and the tree this spec reads gives the
+   * field no value to read back and retype: one key at a time, as
+   * e2e/core/typeInto types a miss.
    */
   const type = async (text: string): Promise<void> => {
     if (platform !== 'ios') {
@@ -457,8 +460,10 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
         await keyboardShown(m),
         'Creating a player does not open the keyboard automatically'
       ).to.equal(false)
-    await m.tapOn({ point: pointOf(centre(await bounds('First Name'))) })
-    await type('Alex')
+    // The tapped field is typed by its id and read back where the raw tree
+    // values it; the fields after it are the ones Next, Enter and the reset
+    // focus, which is this spec's subject, so they are typed raw.
+    await typeIntoField(m, PLAYER_ENTRY.firstName, 'Alex')
     if (platform === 'android') {
       await tapKey('Next')
       await showsKey('Next')

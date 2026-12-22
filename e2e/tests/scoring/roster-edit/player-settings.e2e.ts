@@ -8,6 +8,8 @@ import {
   type HarnessContext,
   type HarnessScenario
 } from '../../../core/spec'
+import { typeIntoField } from '../../../core/typeInto'
+import { fieldRef } from '../../../rigs/appFieldIds'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import { safeSwipe } from '../../../rigs/scoring/phoneScorer'
 import {
@@ -429,10 +431,14 @@ async function keyboardGone(run: Roster): Promise<void> {
 }
 
 /**
- * Types `value` into the field named `label`. A field with its own Clear is
- * emptied by it, as its text set from outside the page comes back on the
- * next render; and on iOS a whole string typed at once can lose letters
- * ("Jose" arrived as "Je" and "Jse"), so it is typed a key at a time.
+ * Types `value` into the field named `label`, through `typeIntoField`: the
+ * field is tapped by its testID where the tree has it (the app on iOS and
+ * Android), else by its label as the field node's id (Safari), never its
+ * label's text, and on iOS read back by id and retyped on a miss, as a
+ * whole string typed at once could lose letters ("Jose" arrived as "Je").
+ * A field with its own Clear is emptied by it first, as its text set from
+ * outside the page comes back on the next render; an empty value is only
+ * that, as a field without a Clear holds no text.
  */
 async function typeInto(
   run: Roster,
@@ -440,23 +446,12 @@ async function typeInto(
   value: string
 ): Promise<void> {
   const { s } = run
-  const nodes = await s.nodes()
-  const field = nodes
-    .filter(
-      node =>
-        (textOf(node) === label || node.id === label) &&
-        /TextField|EditText|textbox/i.test(node.type ?? 'TextField')
-    )
-    .at(-1)?.bounds
-  if (field == null) throw new Error(`No field ${label}`)
-  const clear = nodes.find(
+  const clear = (await s.nodes()).find(
     node => textOf(node) === `Clear ${label}` && node.bounds != null
   )?.bounds
   if (clear != null)
     await s.point(clear.x + clear.width / 2, clear.y + clear.height / 2)
-  await s.point(field.x + field.width / 2, field.y + field.height / 2)
-  if (clear == null) await s.m.eraseText({ characters: 200 })
-  for (const key of value) await s.m.inputText({ text: key })
+  if (value !== '') await typeIntoField(s.m, fieldRef(label), value)
 }
 
 /** Types into a settings field, then puts the keyboard away. */
