@@ -99,6 +99,19 @@ describe('practice preview screen', () => {
       page.indexOf('Sunday, March 7')
     )
   })
+  it('says a shortfall is one the build’s time limit left', async () => {
+    const [line] = open.shortfalls
+    await show({
+      practicePreview: async () => ({
+        ...open,
+        shortfalls: [{ ...line, timeLimit: true }]
+      })
+    })
+    expect(text()).includes(
+      '1 of 2 weekday practices (stopped at the build’s time limit)'
+    )
+    expect(text()).not.includes('no field time')
+  })
   it('names the other teams in each shared slot, and the published practices a practice joins', async () => {
     const at = (
       key: string,

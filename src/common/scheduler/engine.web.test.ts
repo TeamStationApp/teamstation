@@ -8,6 +8,7 @@ import {
   buildSchedule,
   CANCELED,
   engineStatus,
+  schedulerModule,
   webEngine,
   type WebEngineOptions,
   type WireRequest
@@ -472,6 +473,32 @@ describe('the web’s scheduler engine', function () {
     }
   })
 
+  it('hands the checked module to a practice build’s worker, fetched once with the page’s own', async function () {
+    let calls = 0
+    const { options, workers } = harness({
+      fetch: async () => {
+        calls++
+        return { ok: calls > 1, arrayBuffer: async () => MODULE.slice(0) }
+      }
+    })
+    const engine = webEngine(options)
+    expect(await engine.module()).deep.equals({
+      kind: 'failure',
+      failure: 'broken',
+      message: 'The scheduler module did not arrive. Try again.'
+    })
+    expect(await engine.module()).deep.equals(MODULE)
+    expect((await engine.build({ input: RUN })).kind).equals('options')
+    expect(await engine.module()).deep.equals(MODULE)
+    expect(calls).equals(2)
+    expect(workers).lengthOf(1)
+    const without = webEngine(harness({ hasWebAssembly: () => false }).options)
+    expect(await without.module()).include({
+      kind: 'failure',
+      failure: 'noSolver'
+    })
+  })
+
   it('is noSolver for a worker that fails, and tries a fresh worker next time', async function () {
     const said = {
       failed: ['scheduler worker failed: bad'],
@@ -557,6 +584,10 @@ describe('the web’s scheduler engine', function () {
         failure: 'noSolver'
       })
       expect(engineStatus()).equals('unavailable')
+      expect(await schedulerModule()).include({
+        kind: 'failure',
+        failure: 'noSolver'
+      })
       expect(warned).deep.equals(['scheduler unavailable: noModule'])
     } finally {
       console.warn = warn
