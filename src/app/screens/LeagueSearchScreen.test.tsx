@@ -206,10 +206,7 @@ describe('the search for leagues to schedule with', () => {
     expect(opened).deep.equals(['lea_eastside'])
     await press('Remove Eastside')
     expect(schedulerRun(client, 'lea_westside').leagues).deep.equals([])
-    const card = propsOf<RevealProps>(Reveal).find(
-      ({ testID }) => testID === 'added-leagues'
-    )
-    expect(card?.shown).equals(false)
+    expect(revealed('Eastside')).equals(false)
   })
 
   it('says when nothing matches, when the only match is its own league, and what the server refused', async () => {

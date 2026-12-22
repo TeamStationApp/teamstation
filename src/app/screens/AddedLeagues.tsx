@@ -30,7 +30,7 @@ export function AddedLeagues({
     [listed]
   )
   return (
-    <Reveal shown={leagues.length > 0} gapBefore={gap} testID="added-leagues">
+    <Reveal shown={leagues.length > 0} gapBefore={gap}>
       <FieldRowsCard
         fields={rows}
         row={({ id, league }) => (

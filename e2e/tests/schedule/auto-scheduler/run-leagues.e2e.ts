@@ -245,16 +245,27 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
       // Past the last one it stays.
       await web.page.keyboard.press('ArrowDown')
       expect((await found(s)).lit).equals(`Add ${north}`)
-      await motion(s, 'league added', async () => {
-        await web.page.keyboard.press('Enter')
-        await labelled(web, `Remove ${north}`)
-      })
+      // Only what the card is called changes at once: its words cross-fade.
+      await motion(
+        s,
+        'league added',
+        async () => {
+          await web.page.keyboard.press('Enter')
+          await labelled(web, `Remove ${north}`)
+        },
+        [`Add ${north}`, `${north}, added`]
+      )
       await labelled(web, `${north}, added`)
       expect(await cursorInField(s), 'the cursor after Enter').equals(true)
-      await motion(s, 'second league added', async () => {
-        await tapUncovered(web.m, labelCss(`Add ${east}`))
-        await labelled(web, `Remove ${east}`)
-      })
+      await motion(
+        s,
+        'second league added',
+        async () => {
+          await tapUncovered(web.m, labelCss(`Add ${east}`))
+          await labelled(web, `Remove ${east}`)
+        },
+        [`Add ${east}`, `${east}, added`]
+      )
       expect(await cursorInField(s), 'the cursor after a tap').equals(true)
       expect(
         (await savedRun(s, west, 2)).leagues.map(league => league.leagueId)
@@ -339,11 +350,17 @@ async function seasonsAndFields(ctx: HarnessContext): Promise<void> {
             String(id === ids.eastsideCurrentSeason)
           ])
       )
-      await motion(s, 'season chosen', async () => {
-        await tapUncovered(web.m, pastRow)
-        await at(web.page, /\/scheduler$/)
-        await rowSays(s, 'run-season', east, past.name, '2 divisions')
-      })
+      // The marks alone: the pages change with the navigator's own move.
+      await motion(
+        s,
+        'season chosen',
+        async () => {
+          await tapUncovered(web.m, pastRow)
+          await at(web.page, /\/scheduler$/)
+          await rowSays(s, 'run-season', east, past.name, '2 divisions')
+        },
+        [/^(?!season-mark)/]
+      )
       await rowSays(s, 'run-fields', east, '2 fields')
       await tapUncovered(web.m, fieldsRowCss(east))
       await at(web.page, /\/scheduler\/fields$/)
@@ -358,12 +375,18 @@ async function seasonsAndFields(ctx: HarnessContext): Promise<void> {
         await web.m.takeScreenshot(ctx.artifact('field-manager-after.png'))
       }
       const field = `input[aria-label="Search venues"]`
-      await motion(s, 'other venues found', async () => {
-        await tapUncovered(web.m, field)
-        await web.m.inputText({ text: `Park ${nonce}` })
-        await labelled(web, `Open Westside Park ${nonce}`)
-        await pageHolds(web, 'CLAIMED VENUES')
-      })
+      // The field's own clear button stands at once, as in every text field.
+      await motion(
+        s,
+        'other venues found',
+        async () => {
+          await tapUncovered(web.m, field)
+          await web.m.inputText({ text: `Park ${nonce}` })
+          await labelled(web, `Open Westside Park ${nonce}`)
+          await pageHolds(web, 'CLAIMED VENUES')
+        },
+        ['Clear Search venues', 'close']
+      )
       const order = await web.page.evaluate(() =>
         Array.from(
           document.querySelectorAll(

@@ -93,6 +93,34 @@ describe('a search for the leagues the reader administers', function () {
   })
 })
 
+describe('a search of everything, signed out', function () {
+  it('reads every kind of organization once each, and tells its caller', async function () {
+    const queries: CompiledQuery[] = []
+    const told: number[] = []
+    await withQueryReplies(
+      query => {
+        queries.push(query)
+        return []
+      },
+      async db => {
+        const found = await gather(
+          db,
+          null,
+          { text: 'side', location: null, mode: 'all' },
+          {
+            onGroups: groups => told.push(groups.length),
+            reader: { reach: async () => ({}) } as unknown as ReaderReads
+          }
+        )
+        expect(found.candidates).deep.equals([])
+      }
+    )
+    for (const table of ['from leagues l', 'from divisions s', 'from teams t'])
+      expect(queries.filter(({ sql }) => sql.includes(table))).length(1)
+    expect(told).deep.equals([0])
+  })
+})
+
 describe('keepsPerson', function () {
   it('keeps for Add Existing Player only somebody every typed word found', function () {
     // "Jose Ramirez": "jose" finds Jose Altuve, "ramirez" finds nobody.

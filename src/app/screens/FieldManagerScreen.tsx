@@ -137,15 +137,19 @@ export function FieldManagerScreen({
   }, [query, position, revision, reveals, load])
   const forLeague = leagueId != null
   const items = answer?.items
+  const searching = query.trim() !== ''
   const groups = useMemo(
     () =>
       GROUPS.map(group => ({
         group,
-        rows: (items ?? []).filter(item => groupOf(item, forLeague) === group)
+        rows:
+          // One league's list holds other venues only for a search.
+          forLeague && !searching && group !== 'yours'
+            ? []
+            : (items ?? []).filter(item => groupOf(item, forLeague) === group)
       })),
-    [items, forLeague]
+    [items, forLeague, searching]
   )
-  const searching = query.trim() !== ''
   const titleOf = (group: Group): string =>
     group === 'yours' && forLeague
       ? leagueName === ''
@@ -218,25 +222,25 @@ export function FieldManagerScreen({
             <Text style={styles.note}>{none}</Text>
           </CrossFade>
         </Reveal>
-        {groups.map(({ group, rows }) => (
-          <Reveal
-            key={group}
-            // One league's list holds other venues only for a search.
-            shown={
-              rows.length > 0 && (!forLeague || group === 'yours' || searching)
-            }
-            gapBefore={gap}
-            testID={`venues-${group}`}
-          >
-            <VenueGroup title={titleOf(group)} rows={rows} onOpen={open} />
-          </Reveal>
-        ))}
+        <View style={styles.groups}>
+          {groups.map(({ group, rows }) => (
+            <VenueGroup
+              key={group}
+              title={titleOf(group)}
+              rows={rows}
+              onOpen={open}
+            />
+          ))}
+        </View>
       </View>
     </Screen>
   )
 }
 
-/** A titled group of venues, each growing in and shrinking out of it. */
+/**
+ * A titled group of venues. Each grows in and shrinks out by itself, and the
+ * title with the first and the last of them.
+ */
 function VenueGroup({
   title,
   rows,
@@ -246,20 +250,21 @@ function VenueGroup({
   rows: VenueSummary[]
   onOpen: (item: VenueSummary) => void
 }): React.ReactElement {
-  const theme = useTheme()
-  const styles = getStyles(theme)
+  const styles = getStyles(useTheme())
   const { entries, gone } = useLeaving(rows, keyOf)
   return (
-    <View style={styles.group}>
-      <Text accessibilityRole="header" style={styles.groupTitle}>
-        {title}
-      </Text>
+    <>
+      <Reveal shown={rows.length > 0} style={styles.groupHead}>
+        <Text accessibilityRole="header" style={styles.groupTitle}>
+          {title}
+        </Text>
+      </Reveal>
       {entries.map(({ key, item, shown, fresh }) => (
         <Reveal
           key={key}
           shown={shown}
           appear={fresh}
-          gapBefore={theme.rem(0.75)}
+          style={styles.groupRow}
           onGone={() => {
             gone(key)
           }}
@@ -272,7 +277,7 @@ function VenueGroup({
           />
         </Reveal>
       ))}
-    </View>
+    </>
   )
 }
 
@@ -346,7 +351,11 @@ export const getStyles = cacheStyles((theme: Theme) => ({
     fontSize: theme.rem(0.9375),
     color: theme.dangerColor
   },
-  group: { gap: theme.rem(0.75) },
+  // Each part holds the gap above it, which comes and goes with it: the
+  // page's own is taken back.
+  groups: { marginTop: -theme.rem(1) },
+  groupHead: { paddingTop: theme.rem(1) },
+  groupRow: { paddingTop: theme.rem(0.75) },
   groupTitle: {
     fontFamily: theme.boldTextFont,
     fontSize: theme.rem(0.75),

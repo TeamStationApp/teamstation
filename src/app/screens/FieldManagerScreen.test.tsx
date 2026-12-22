@@ -214,10 +214,15 @@ describe('one league’s Field Manager', () => {
     )
     await settle(50)
   }
-  const groupOf = (name: string): RevealProps | undefined =>
-    propsOf<RevealProps>(Reveal).find(
-      ({ testID }) => testID === `venues-${name}`
+  /** Whether the words' own `Reveal` is on show; none when not drawn. */
+  const revealed = (words: string): boolean | undefined => {
+    const node = [...document.querySelectorAll('[dir="auto"]')].find(
+      item => item.textContent === words
     )
+    return node == null
+      ? undefined
+      : propsAbove<RevealProps>(node, Reveal)[0].shown
+  }
   /** The "none" note's `Reveal`: the one that eases a change of its height. */
   const note = (): RevealProps | undefined =>
     propsOf<RevealProps>(Reveal).find(({ resizes }) => resizes === true)
@@ -235,13 +240,15 @@ describe('one league’s Field Manager', () => {
     expect(text()).includes('Eastside venues')
     expect(text()).includes('East Park')
     expect(text()).not.includes('Allow location access')
-    expect(groupOf('claimed')?.shown).equals(false)
+    expect(revealed('Claimed venues')).equals(undefined)
     await fill('Search venues', 'Park')
     await settle(400)
-    expect(['yours', 'claimed', 'unclaimed'].map(groupOf)).satisfies(
-      (groups: Array<RevealProps | undefined>) =>
-        groups.every(group => group?.shown === true)
-    )
+    for (const title of [
+      'Eastside venues',
+      'Claimed venues',
+      'Unclaimed venues'
+    ])
+      expect(revealed(title), title).equals(true)
     const words = text()
     const order = [
       'Eastside venues',
@@ -254,9 +261,14 @@ describe('one league’s Field Manager', () => {
     expect(order).deep.equals([...order].sort((a, b) => a - b))
     // Cleared, the others go at once, before the next answer.
     await fill('Search venues', '')
-    expect(groupOf('claimed')?.shown).equals(false)
-    expect(groupOf('unclaimed')?.shown).equals(false)
-    expect(groupOf('yours')?.shown).equals(true)
+    for (const gone of [
+      'Claimed venues',
+      'West Park',
+      'Unclaimed venues',
+      'Free Park'
+    ])
+      expect(revealed(gone), gone).equals(false)
+    expect(revealed('East Park')).equals(true)
   })
 
   it('swaps what it says of an empty list where it stands', async () => {

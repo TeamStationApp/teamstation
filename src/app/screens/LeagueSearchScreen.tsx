@@ -19,6 +19,8 @@ import {
 } from '../components'
 import { CrossFade } from '../components/CrossFade'
 import { GroupSearchCard } from '../components/GroupSearchCard'
+import { MoveScope } from '../components/Moved'
+import { useMovedTransition } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useColumnSide } from '../components/Screen'
@@ -266,6 +268,18 @@ export function LeagueSearchScreen({
       found.length > 0
         ? 'Already in this schedule.'
         : 'No league you administer matches.'
+  // Whatever comes or goes above something else on the page.
+  const arrangement = [
+    empty,
+    alert,
+    error,
+    loadError,
+    none ? nothing.current : '',
+    full && results.length > 0,
+    results.map(idOf).join(' '),
+    run.leagues.map(league => league.leagueId).join(' ')
+  ].join('\n')
+  const moved = useMovedTransition(arrangement)
   const said = useRef({ alert, error })
   if (alert !== '') said.current.alert = alert
   if (error !== '') said.current.error = error
@@ -277,7 +291,7 @@ export function LeagueSearchScreen({
         // controller, which the dock follows.
         onScrollBeginDrag={top ? undefined : dismissKeyboard}
       >
-        <View style={styles.page}>
+        <MoveScope style={styles.page} arrangement={arrangement}>
           <View ref={handoff.ref} collapsable={false}>
             <Text accessibilityRole="header" style={styles.title}>
               {TITLE}
@@ -334,6 +348,7 @@ export function LeagueSearchScreen({
                 shown={listed}
                 appear={fresh}
                 gapBefore={gap}
+                layout={moved}
                 onGone={() => {
                   gone(key)
                 }}
@@ -362,7 +377,11 @@ export function LeagueSearchScreen({
               </Reveal>
             )
           })}
-          <Reveal shown={run.leagues.length > 0} gapBefore={gap}>
+          <Reveal
+            shown={run.leagues.length > 0}
+            gapBefore={gap}
+            layout={moved}
+          >
             <StepHeader
               title="In this schedule"
               note={String(run.leagues.length)}
@@ -382,7 +401,7 @@ export function LeagueSearchScreen({
               under={bottom - pageBottom}
             />
           )}
-        </View>
+        </MoveScope>
       </Screen>
       {!top && (
         <SearchFieldDock

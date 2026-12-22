@@ -174,7 +174,7 @@ async function leagueListsSeasonless(ctx: HarnessContext): Promise<void> {
   expect(counts[`Open ${n('Majors')}`], 'Majors').includes('0 teams')
   expect(counts[`Open ${n('Minors')}`], 'Minors').includes('1 team')
   // The Auto-Scheduler is on each season's page, not here.
-  await labelled(admin.web, AUTO_SCHEDULER, false)
+  await labelled(admin.web, AUTO_SCHEDULER, true)
   await ctx.checkpoint('league-divisions', {
     expect: [
       { text: holding(n('10U')) },

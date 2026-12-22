@@ -26,7 +26,6 @@ import {
  * admin comes back.
  */
 
-const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
 
 type Web = Parameters<typeof api>[0]
 
@@ -149,10 +148,8 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   await pageHolds(web, 'Step 3: Select fields to use')
   await tapLabel(web, harbor)
   await unchecked(web, harbor)
-  // The Auto-Scheduler row is on the league's League page, under its
-  // Divisions tab.
-  await visit(`${paths.league}?tab=divisions`)
-  await labelled(web, AUTO_SCHEDULER)
+  await visit(paths.scheduler)
+  await labelled(web, `${names.regular}: Set constraints`)
   await visit(paths.division(ids.division))
   await pageHolds(web, 'Step 3: Select fields to use')
   await pageHolds(web, '50/70 · unclaimed')

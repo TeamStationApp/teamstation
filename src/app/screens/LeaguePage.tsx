@@ -509,8 +509,7 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                     </Reveal>
                   ))
                 ))}
-              {/* See more collapses out once the last entries are on show,
-                  rather than leaving the Auto-Scheduler to jump up. */}
+              {/* See more collapses out once the last entries are on show. */}
               <Reveal
                 shown={
                   seasons.error === '' &&

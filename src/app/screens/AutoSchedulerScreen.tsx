@@ -51,6 +51,7 @@ import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { CrossFade } from '../components/CrossFade'
 import { FieldRowsCard } from '../components/FieldRowsCard'
+import { Moved, MoveScope } from '../components/Moved'
 import {
   type NumberColumn,
   scrollPageToKeyboard
@@ -691,7 +692,11 @@ export function AutoSchedulerScreen({
   const gap = theme.rem(1)
   return (
     <Screen scrollRef={page} wide contentStyle={tableSide}>
-      <View style={styles.page}>
+      <MoveScope
+        style={styles.page}
+        // What comes and goes above something else on the page.
+        arrangement={[inRun, failure, stale || unread].join('\n')}
+      >
         <View style={narrow}>
           <Text accessibilityRole="header" style={styles.title}>
             Auto-Scheduler
@@ -730,11 +735,13 @@ export function AutoSchedulerScreen({
               removeRunLeague(client, leagueId, id)
             }}
           />
-          <StepHeader step={STEPS.seasons} title="Select season" />
-          <Text style={styles.meta}>
-            Your league schedules the season you opened the Auto-Scheduler from.
-            Pick the season of each league you added.
-          </Text>
+          <Moved style={styles.section}>
+            <StepHeader step={STEPS.seasons} title="Select season" />
+            <Text style={styles.meta}>
+              Your league schedules the season you opened the Auto-Scheduler
+              from. Pick the season of each league you added.
+            </Text>
+          </Moved>
           <RunRows
             testID="run-season"
             rows={rows}
@@ -749,10 +756,12 @@ export function AutoSchedulerScreen({
                 : undefined
             }
           />
-          <StepHeader
-            step={STEPS.fields}
-            title="Select fields for your schedule"
-          />
+          <Moved>
+            <StepHeader
+              step={STEPS.fields}
+              title="Select fields for your schedule"
+            />
+          </Moved>
           <RunRows
             testID="run-fields"
             rows={rows}
@@ -780,7 +789,7 @@ export function AutoSchedulerScreen({
         {/* The division table alone grows past the column, to the margins a
             phone has, so its columns fit on a wide screen; narrower than
             that, it and its heading sit in the middle. */}
-        <View
+        <Moved
           style={
             setup.divisions.length === 0
               ? narrow
@@ -840,8 +849,8 @@ export function AutoSchedulerScreen({
               scrollToKeyboard={scrollPageToKeyboard(page)}
             />
           </Reveal>
-        </View>
-        <View style={narrow}>
+        </Moved>
+        <Moved style={narrow}>
           {[
             {
               step: STEPS.gameRanks,
@@ -1008,8 +1017,8 @@ export function AutoSchedulerScreen({
               }}
             />
           </Reveal>
-        </View>
-      </View>
+        </Moved>
+      </MoveScope>
       {scheduleBuild.modal}
       {clearing && (
         <ScheduleClearSheet

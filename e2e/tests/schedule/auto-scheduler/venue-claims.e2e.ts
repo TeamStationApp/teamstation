@@ -7,6 +7,7 @@ import {
   byLabel,
   element,
   fill,
+  gone,
   holds,
   lastSegment,
   pageApiOk,
@@ -173,6 +174,9 @@ export default defineHarness({
         },
         admin.m
       )
+      // The last search's cards go before the next one's come.
+      await fill(admin.m, admin.page, 'Search venues', '')
+      await gone(admin.page, named.harbor)
       await fill(admin.m, admin.page, 'Search venues', STUB_PLACE.name)
       await shown(admin.page, 'UNCLAIMED VENUES')
       await admin.m.takeScreenshot(ctx.artifact('field-manager-search.png'))

@@ -125,7 +125,7 @@ export function SeasonPickScreen({
                     emblemIcon="event"
                     end={
                       <CrossFade id={on ? 'on' : 'off'}>
-                        <RadioMark on={on} />
+                        <RadioMark on={on} testID="season-mark" />
                       </CrossFade>
                     }
                     onPress={() => {
