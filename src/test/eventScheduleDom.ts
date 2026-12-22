@@ -13,7 +13,9 @@ if (
       this: HTMLElement,
       options?: ScrollToOptions | number
     ): void {
-      if (typeof options !== 'number') this.scrollTop = options?.top ?? 0
+      if (typeof options === 'number') return
+      this.scrollTop = options?.top ?? 0
+      this.scrollLeft = options?.left ?? 0
     }
   })
 
