@@ -20,18 +20,6 @@ export default defineHarness({
   stack: 'isolated',
   fixtures: ['native-chat'],
   exclusive: true,
-  // Open app fixes: a reader restored a line low (#451); a hold cancelled by
-  // the list's own move on Android (#471).
-  quarantine: {
-    reason:
-      'position-and-draft-retained: a reader near the end of a chat is restored before the bottom clearance lands, TeamStationApp/teamstation#451; attachment-hold-opens-actions, attachment-pin-and-open: on Android an older page loading moves the list and cancels a hold, TeamStationApp/teamstation#471',
-    since: '2026-11-30',
-    scenarios: [
-      'position-and-draft-retained',
-      'attachment-hold-opens-actions',
-      'attachment-pin-and-open'
-    ]
-  },
   surfaces: {
     'ios-app': {
       devices: [{ role: 'phone', needs: ['ios-phone'], simulator: 'allowed' }]
