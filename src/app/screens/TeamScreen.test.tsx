@@ -711,6 +711,13 @@ describe('TeamScreen’s stat tables by the games’ rules', function () {
     expect(pitching).match(/ BK /)
     expect(pitching).not.includes('ILP')
   })
+
+  it('draws no LBFP, which does not add up over many games, in the table or the key', async function () {
+    const [, pitching] = await tablesUnder(BASEBALL_STAT_FLAGS)
+    expect(pitching).match(/ #P S/)
+    expect(text()).includes('#P - Number of pitches')
+    expect(text()).not.includes('LBFP')
+  })
 })
 
 describe('a team page before the age sheet is agreed to', function () {

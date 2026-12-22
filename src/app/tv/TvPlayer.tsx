@@ -34,8 +34,10 @@ import type {
 import type { ScoreboardOverlay } from '../../common/nodeSettings'
 import {
   battingTotals,
-  pitchingTotals
+  pitchingTotals,
+  type ReplayBoxScore
 } from '../../common/replay/replayBoxScore'
+import type { BoardLine } from '../../common/scoring/boardLineTypes'
 import { exitWipes, SCOREBOARD_BOARD_SIZE } from '../../common/scoreboard'
 import { wallAt, type WallTimeline } from '../../common/wallTimeline'
 import { useMotionPreference } from '../components/useMotionPreference'
@@ -94,6 +96,11 @@ const LAYOUT_DURATION = 240
 const STATS_SCROLL_SENSITIVITY = 0.5
 /** How long a reopened live camera plays on before its retries start over. */
 const RETRIES_RESET_AFTER_SEC = 10
+/** A name's width in the statistics' rows, and in pitching's ten columns'. */
+const STAT_NAME_WIDTH = 300
+const PITCHING_NAME_WIDTH = 240
+/** LBFP's share of the row, where every other figure has one. */
+const LBFP_SHARE = 1.4
 
 interface Angle {
   name: string
@@ -993,10 +1000,46 @@ export function TvPlayer({
   const staticScore =
     state.full === null &&
     (state.visible.length === 2 || state.visible.length === 3)
-  const innings = Math.max(
-    6,
-    line?.away.innings.length ?? 0,
-    line?.home.innings.length ?? 0
+  // What the statistics panel scrolls, as it is drawn: a message, the line
+  // score or the box that gives way to another fades out as it was, then in
+  // as it is. Closed, the panel changes unseen, at once.
+  const boxOpen = state.box !== 'closed'
+  const panelNow = {
+    box,
+    line,
+    message: statsMessage,
+    staticScore,
+    retry: stats.message !== null && stats.message !== 'Loading statistics…'
+  }
+  const panelKey = [
+    panelNow.retry,
+    staticScore,
+    line == null,
+    box == null,
+    line == null || box == null ? statsMessage : ''
+  ].join('|')
+  const panel = useFaded(
+    panelNow,
+    panelKey,
+    boxOpen ? 'open' : `closed ${panelKey}`
+  )
+  // A new inning is a new column of the line score.
+  const inningsNow = inningsOf(panel.drawn.line)
+  const score = useFaded(
+    panel.drawn.line,
+    String(inningsNow),
+    boxOpen ? panel.key : `closed ${inningsNow}`
+  )
+  const innings = inningsOf(score.drawn)
+  // A player's row that joins or leaves eases his side's height
+  // (`EasedHeight`), or with Reduce Motion on the sides and key fade.
+  const sidesDrawn =
+    boxOpen && (panel.drawn.staticScore || renderedBox === 'expanded')
+  const rows = rowsOf(panel.drawn.box)
+  const sides = useFaded(
+    panel.drawn.box,
+    reducedMotion ? rows : '',
+    sidesDrawn ? `${reducedMotion} ${panel.key}` : `hidden ${rows}`
   )
   const scoreWidth = Math.min(
     screen.width - 80,
@@ -1532,8 +1575,11 @@ export function TvPlayer({
             }}
             scrollEventThrottle={16}
           >
-            {stats.message !== null &&
-              stats.message !== 'Loading statistics…' && (
+            <Animated.View
+              testID="tv-stats-content"
+              style={{ opacity: panel.opacity }}
+            >
+              {panel.drawn.retry && (
                 <View style={{ alignSelf: 'flex-start' }}>
                   <Pressable
                     accessibilityRole="button"
@@ -1547,173 +1593,96 @@ export function TvPlayer({
                   </Pressable>
                 </View>
               )}
-            {!staticScore && (
-              <>
-                {line === undefined || line === null ? (
-                  <Text style={styles.statsNote}>{statsMessage}</Text>
-                ) : (
-                  <>
-                    <ScrollView
-                      ref={scoreScroll}
-                      onContentSizeChange={width => {
-                        scoreExtent.current.content = width
-                      }}
-                      onLayout={event => {
-                        scoreExtent.current.viewport =
-                          event.nativeEvent.layout.width
-                      }}
-                      onScroll={event => {
-                        scoreOffset.current = event.nativeEvent.contentOffset.x
-                      }}
-                      scrollEventThrottle={16}
-                      testID="tv-line-score"
-                      horizontal
-                      style={{ width: scoreWidth, alignSelf: 'center' }}
-                      contentContainerStyle={{
-                        width: 360 + (innings + 3) * 64
+              {panel.drawn.staticScore ? null : score.drawn == null ? (
+                <Text style={styles.statsNote}>{panel.drawn.message}</Text>
+              ) : (
+                <Animated.View
+                  testID="tv-line-score-fade"
+                  style={{ opacity: score.opacity }}
+                >
+                  <ScrollView
+                    ref={scoreScroll}
+                    onContentSizeChange={width => {
+                      scoreExtent.current.content = width
+                    }}
+                    onLayout={event => {
+                      scoreExtent.current.viewport =
+                        event.nativeEvent.layout.width
+                    }}
+                    onScroll={event => {
+                      scoreOffset.current = event.nativeEvent.contentOffset.x
+                    }}
+                    scrollEventThrottle={16}
+                    testID="tv-line-score"
+                    horizontal
+                    style={{ width: scoreWidth, alignSelf: 'center' }}
+                    contentContainerStyle={{
+                      width: 360 + (innings + 3) * 64
+                    }}
+                  >
+                    <View
+                      style={{
+                        flex: 1,
+                        minWidth: 360 + (innings + 3) * 64
                       }}
                     >
-                      <View
-                        style={{
-                          flex: 1,
-                          minWidth: 360 + (innings + 3) * 64
+                      <StatRow
+                        name="Team"
+                        onPress={() => {
+                          dispatch({ type: 'box' })
                         }}
-                      >
+                        values={[
+                          ...Array.from({ length: innings }, (_, i) => i + 1),
+                          'R',
+                          'H',
+                          'E'
+                        ]}
+                        heading
+                      />
+                      {(
+                        [
+                          ['away', score.drawn.away],
+                          ['home', score.drawn.home]
+                        ] as const
+                      ).map(([side, runs]) => (
                         <StatRow
-                          name="Team"
-                          onPress={() => {
-                            dispatch({ type: 'box' })
-                          }}
+                          key={side}
+                          singleLine
+                          name={
+                            stats.teams?.[side] ??
+                            (side === 'away'
+                              ? request.game.awayTeamName
+                              : request.game.homeTeamName)
+                          }
                           values={[
                             ...Array.from(
-                              {
-                                length: innings
-                              },
-                              (_, i) => i + 1
+                              { length: innings },
+                              (_, i) => runs.innings[i] ?? '–'
                             ),
-                            'R',
-                            'H',
-                            'E'
-                          ]}
-                          heading
-                        />
-                        {(['away', 'home'] as const).map(side => (
-                          <StatRow
-                            key={side}
-                            singleLine
-                            name={
-                              stats.teams?.[side] ??
-                              (side === 'away'
-                                ? request.game.awayTeamName
-                                : request.game.homeTeamName)
-                            }
-                            values={[
-                              ...Array.from(
-                                {
-                                  length: innings
-                                },
-                                (_, i) => line[side].innings[i] ?? '–'
-                              ),
-                              line[side].r,
-                              line[side].h ?? '–',
-                              line[side].e ?? '–'
-                            ]}
-                          />
-                        ))}
-                      </View>
-                    </ScrollView>
-                  </>
-                )}
-              </>
-            )}
-            {!staticScore && renderedBox !== 'expanded' ? null : box ===
-                undefined || box === null ? (
-              staticScore || line != null ? (
-                <Text style={styles.statsNote}>{statsMessage}</Text>
-              ) : null
-            ) : (
-              <>
-                {box.from !== null && (
-                  <Text style={styles.small}>
-                    Recorded statistics begin in inning {box.from.inning} (
-                    {box.from.half}).
-                  </Text>
-                )}
-                <View style={styles.statsColumns}>
-                  {(['away', 'home'] as const).map(side => (
-                    <View
-                      key={side}
-                      testID={`tv-stats-${side}`}
-                      style={styles.statsTeam}
-                    >
-                      <Text style={styles.statsHeading}>{box[side].name}</Text>
-                      <Text style={styles.statText}>
-                        Runs {box[side].runs} Hits {box[side].hits ?? '—'}{' '}
-                        Errors {box[side].errors ?? '—'}
-                      </Text>
-                      <StatRow
-                        name="Batting"
-                        values={replayBattingLabels}
-                        heading
-                      />
-                      {box[side].batting.map(player => (
-                        <StatRow
-                          key={player.id}
-                          name={player.name}
-                          values={[
-                            player.ab,
-                            player.r,
-                            player.h,
-                            player.rbi,
-                            player.bb,
-                            player.k
+                            runs.r,
+                            runs.h ?? '–',
+                            runs.e ?? '–'
                           ]}
                         />
                       ))}
-                      {box[side].batting.length > 0 && (
-                        <TvBattingTotal rows={box[side].batting} />
-                      )}
-                      <View
-                        testID="tv-batting-pitching-spacer"
-                        style={styles.statsSpacer}
-                        accessible={false}
-                      />
-                      <StatRow
-                        name="Pitching"
-                        values={replayPitchingLabels}
-                        heading
-                      />
-                      {box[side].pitching.map(player => (
-                        <StatRow
-                          key={player.id}
-                          name={player.name}
-                          values={[
-                            player.ip,
-                            player.h,
-                            player.r,
-                            player.er,
-                            player.bb,
-                            player.k,
-                            player.hbp ?? '—',
-                            player.pc ?? '—',
-                            player.strikes ?? '—'
-                          ]}
-                        />
-                      ))}
-                      {box[side].pitching.length > 0 && (
-                        <TvPitchingTotal rows={box[side].pitching} />
-                      )}
                     </View>
-                  ))}
-                </View>
-                <StatsKey
-                  kind="box"
-                  columns={replayBoxLabels}
-                  color="#fff"
-                  fontSize={28}
-                />
-              </>
-            )}
+                  </ScrollView>
+                </Animated.View>
+              )}
+              {!panel.drawn.staticScore &&
+              renderedBox !== 'expanded' ? null : sides.drawn == null ? (
+                panel.drawn.staticScore || panel.drawn.line != null ? (
+                  <Text style={styles.statsNote}>{panel.drawn.message}</Text>
+                ) : null
+              ) : (
+                <Animated.View
+                  testID="tv-stats-sides"
+                  style={{ opacity: sides.opacity }}
+                >
+                  <BoxSides box={sides.drawn} still={reducedMotion} />
+                </Animated.View>
+              )}
+            </Animated.View>
           </ScrollView>
         </TvFocusGuide>
       </Animated.View>
@@ -1730,6 +1699,220 @@ export function TvPlayer({
         </View>
       )}
     </PlaybackBoundary>
+  )
+}
+
+/** How many innings the line score draws: six, and each one after as it begins. */
+function inningsOf(line: BoardLine | null): number {
+  return Math.max(
+    6,
+    line?.away.innings.length ?? 0,
+    line?.home.innings.length ?? 0
+  )
+}
+
+/** Who a box draws a row for, as a key. */
+function rowsOf(box: ReplayBoxScore | undefined): string {
+  if (box === undefined) return ''
+  return [box.away, box.home]
+    .flatMap(side => [side.batting, side.pitching])
+    .map(lines => lines.map(line => line.id).join(','))
+    .join('|')
+}
+
+/**
+ * What to draw of `value`, and at what opacity, on React Native's `Animated`,
+ * since the TV app has no Reanimated. When `key` changes, the value as it was
+ * fades out, and the new one then fades in; until then it goes on answering
+ * the old one. A change that comes with one of `of`, which names where it is
+ * drawn, is answered at once.
+ */
+function useFaded<T>(
+  value: T,
+  key: string,
+  of: string
+): { drawn: T; key: string; opacity: Animated.Value } {
+  const opacity = useRef(new Animated.Value(1)).current
+  const [shown, setShown] = useState({ key, of })
+  const last = useRef(value)
+  const atOnce = shown.of !== of
+  if (atOnce) setShown({ key, of })
+  const current = atOnce || shown.key === key
+  if (current) last.current = value
+  const settled = useRef(true)
+  useEffect(() => {
+    // Nothing to fade in at the first draw.
+    if (current && settled.current) return
+    settled.current = false
+    const animation = Animated.timing(opacity, {
+      toValue: current ? 1 : 0,
+      duration: current ? 160 : 120,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== 'web',
+      isInteraction: false
+    })
+    animation.start(({ finished }) => {
+      if (!finished) return
+      if (current) settled.current = true
+      else setShown({ key, of })
+    })
+    return () => {
+      animation.stop()
+    }
+  }, [current, key, of, opacity])
+  return {
+    drawn: last.current,
+    key: current ? key : shown.key,
+    opacity
+  }
+}
+
+/** Both sides' tables, and the key under them. */
+function BoxSides({
+  box,
+  still
+}: {
+  box: ReplayBoxScore
+  /** With Reduce Motion on, no side's height eases. */
+  still: boolean
+}): React.ReactElement {
+  return (
+    <>
+      {box.from !== null && (
+        <Text style={styles.small}>
+          Recorded statistics begin in inning {box.from.inning} ({box.from.half}
+          ).
+        </Text>
+      )}
+      <View style={styles.statsColumns}>
+        {(['away', 'home'] as const).map(side => (
+          <EasedHeight key={side} testID={`tv-stats-${side}`} still={still}>
+            <Text style={styles.statsHeading}>{box[side].name}</Text>
+            <Text style={styles.statText}>
+              Runs {box[side].runs} Hits {box[side].hits ?? '—'} Errors{' '}
+              {box[side].errors ?? '—'}
+            </Text>
+            <StatRow name="Batting" values={replayBattingLabels} heading />
+            {box[side].batting.map(player => (
+              <StatRow
+                key={player.id}
+                name={player.name}
+                values={[
+                  player.ab,
+                  player.r,
+                  player.h,
+                  player.rbi,
+                  player.bb,
+                  player.k
+                ]}
+              />
+            ))}
+            {box[side].batting.length > 0 && (
+              <TvBattingTotal rows={box[side].batting} />
+            )}
+            <View
+              testID="tv-batting-pitching-spacer"
+              style={styles.statsSpacer}
+              accessible={false}
+            />
+            <StatRow
+              name="Pitching"
+              values={replayPitchingLabels}
+              heading
+              pitching
+            />
+            {box[side].pitching.map(player => (
+              <StatRow
+                key={player.id}
+                name={player.name}
+                values={[
+                  player.ip,
+                  player.h,
+                  player.r,
+                  player.er,
+                  player.bb,
+                  player.k,
+                  player.hbp ?? '—',
+                  player.pc ?? '—',
+                  player.lbfp ?? '—',
+                  player.strikes ?? '—'
+                ]}
+                pitching
+              />
+            ))}
+            {box[side].pitching.length > 0 && (
+              <TvPitchingTotal rows={box[side].pitching} />
+            )}
+          </EasedHeight>
+        ))}
+      </View>
+      <StatsKey
+        kind="box"
+        columns={replayBoxLabels}
+        color="#fff"
+        fontSize={28}
+      />
+    </>
+  )
+}
+
+/**
+ * A side of the box, as tall as its rows. One that joins or leaves eases it to
+ * its new height, the rows clipped to it meanwhile, and what is below moves
+ * with it.
+ */
+function EasedHeight({
+  still,
+  testID,
+  children
+}: {
+  still: boolean
+  testID: string
+  children: React.ReactNode
+}): React.ReactElement {
+  const height = useRef(new Animated.Value(0)).current
+  // As tall as its rows until they have been measured.
+  const measured = useRef<number | null>(null)
+  const [held, setHeld] = useState(false)
+  const easing = useRef<Animated.CompositeAnimation | null>(null)
+  useEffect(
+    () => () => {
+      easing.current?.stop()
+    },
+    []
+  )
+  return (
+    <Animated.View
+      testID={testID}
+      style={[styles.statsTeam, held && { height, overflow: 'hidden' }]}
+    >
+      <View
+        style={styles.statsRows}
+        onLayout={event => {
+          const next = event.nativeEvent.layout.height
+          // The panel closed is not laid out: its rows keep their height.
+          if (next === 0 || next === measured.current) return
+          const first = measured.current === null
+          measured.current = next
+          easing.current?.stop()
+          if (first || still) {
+            height.setValue(next)
+            setHeld(true)
+            return
+          }
+          easing.current = Animated.timing(height, {
+            toValue: next,
+            duration: 220,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: false,
+            isInteraction: false
+          })
+          easing.current.start()
+        }}
+      >
+        {children}
+      </View>
+    </Animated.View>
   )
 }
 
@@ -1765,8 +1948,11 @@ function TvPitchingTotal({
         total.k,
         total.hbp ?? '—',
         total.pc ?? '—',
+        // One pitcher's count at his last batter: it does not add up.
+        '—',
         total.strikes ?? '—'
       ]}
+      pitching
     />
   )
 }
@@ -1776,14 +1962,18 @@ function StatRow({
   values,
   heading = false,
   singleLine = false,
+  pitching = false,
   onPress
 }: {
   name: string
   values: Array<string | number>
   heading?: boolean
   singleLine?: boolean
+  /** Pitching's columns: a narrower name for its ten, LBFP wider than the rest. */
+  pitching?: boolean
   onPress?: () => void
 }): React.ReactElement {
+  const nameWidth = pitching ? PITCHING_NAME_WIDTH : STAT_NAME_WIDTH
   return (
     <View style={styles.statRow}>
       {onPress === undefined ? (
@@ -1791,7 +1981,8 @@ function StatRow({
           numberOfLines={singleLine ? 1 : 2}
           style={[
             heading ? styles.statLabel : styles.statText,
-            styles.statName
+            styles.statName,
+            { width: nameWidth }
           ]}
         >
           {name}
@@ -1802,7 +1993,7 @@ function StatRow({
           accessibilityRole="button"
           accessibilityLabel="Team and player statistics"
           onPress={onPress}
-          style={styles.statName}
+          style={[styles.statName, { width: nameWidth }]}
         >
           <Text style={styles.statLabel}>{name} ⌃</Text>
         </Pressable>
@@ -1810,12 +2001,15 @@ function StatRow({
       {values.map((value, index) => (
         <Text
           key={index}
+          numberOfLines={heading ? 1 : undefined}
           testID={
             heading && name === 'Team' ? `tv-score-column-${value}` : undefined
           }
           style={[
             heading ? styles.statLabel : styles.statText,
-            styles.statCell
+            styles.statCell,
+            pitching &&
+              replayPitchingLabels[index] === 'LBFP' && { flexGrow: LBFP_SHARE }
           ]}
         >
           {value}
@@ -1999,7 +2193,7 @@ const Scrubber = React.forwardRef<
 const styles = StyleSheet.create({
   statRow: { flexDirection: 'row', paddingVertical: 2, alignItems: 'center' },
   statsSpacer: { height: 44 },
-  statName: { width: 300, paddingRight: 20 },
+  statName: { paddingRight: 20 },
   statCell: { flex: 1, minWidth: 48, textAlign: 'center' },
   statText: {
     color: '#fff',
@@ -2115,7 +2309,8 @@ const styles = StyleSheet.create({
   },
   preview: { width: 300, height: 170, margin: 3, borderRadius: 6 },
   clipText: { alignSelf: 'stretch', fontSize: 31.25 },
-  statsTeam: { flex: 1, gap: 8, paddingVertical: 12 },
+  statsTeam: { flex: 1 },
+  statsRows: { gap: 8, paddingVertical: 12 },
   unavailable: {
     position: 'absolute',
     left: 0,

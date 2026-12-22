@@ -737,7 +737,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               await refreshGame(event.type === 'resync')
             })
             .catch(() => undefined)
-          setBox(undefined)
+          // The box is read again too, and stays on show meanwhile.
+          setBoxNews(count => count + 1)
         }
       })
     } catch {
@@ -803,6 +804,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [withheld, setWithheld] = useState<string | null>(null)
   const [dropped, setDropped] = useState(0)
   const [box, setBox] = useState<BoxScoreData | undefined>(undefined)
+  /** How many notices the box score has had to be read again for. */
+  const [boxNews, setBoxNews] = useState(0)
   // A coach of both teams, choosing which to coach.
   const [choosingCoach, setChoosingCoach] = useState(false)
   /**
@@ -1333,8 +1336,23 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   // tables are kept for members.
   const gameLoaded = game != null
   const reveals = useSceneReveals()
-  const boxRead = useRef(reveals)
+  /** The read whose answer is awaited; one is out at a time. */
+  const boxReading = useRef<object | null>(null)
+  /** What the last read had heard of when it went out: none before the first. */
+  const boxRead = useRef<{ news: number; reveals: number } | null>(null)
+  const [boxReads, setBoxReads] = useState(0)
+  // `refreshGame` is another with another game, which clears the box.
+  const boxGame = useRef(refreshGame)
   useEffect(() => {
+    if (boxGame.current !== refreshGame) {
+      // An answer still on its way is the last game's, and is dropped. This
+      // game's is read once the screen has let the last one go.
+      boxGame.current = refreshGame
+      boxReading.current = null
+      boxRead.current = null
+      setBoxReads(count => count + 1)
+      return
+    }
     if (
       tab !== 'boxScore' ||
       !gameLoaded ||
@@ -1342,23 +1360,38 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       props.signedIn !== true
     )
       return
-    // Kept, but for a name corrected on a screen pushed over this one.
-    if (box != null && boxRead.current === reveals) return
-    boxRead.current = reveals
-    let live = true
-    client
-      .boxScore(gameId)
-      .then(rows => {
-        if (live) setBox(rows)
-      })
-      .catch(() => {
-        if (live) setBox({ batting: [], pitching: [], stats: undefined })
-      })
-    return () => {
-      live = false
+    // However much is heard while a read is out, one more follows it.
+    if (boxReading.current != null) return
+    // Kept, but for a notice, or a name corrected on a screen pushed over
+    // this one.
+    const read = boxRead.current
+    if (read?.news === boxNews && read.reveals === reveals) return
+    boxRead.current = { news: boxNews, reveals }
+    const reading = {}
+    boxReading.current = reading
+    const answered = (
+      next: (shown: BoxScoreData | undefined) => BoxScoreData
+    ): void => {
+      if (boxReading.current !== reading) return
+      boxReading.current = null
+      setBox(next)
+      setBoxReads(count => count + 1)
     }
+    client.boxScore(gameId).then(
+      rows => {
+        answered(() => rows)
+      },
+      () => {
+        // A box on show stays until the next notice.
+        answered(
+          shown => shown ?? { batting: [], pitching: [], stats: undefined }
+        )
+      }
+    )
   }, [
-    box,
+    boxNews,
+    boxReads,
+    refreshGame,
     client,
     nonMemberView,
     gameId,
