@@ -356,6 +356,8 @@ describe('native pinned schedule anchoring', () => {
      * `followsEnd` from it, which a report of a move up stops.
      */
     tail?: boolean
+    /** All there was to read has gone. */
+    letsGo?: () => boolean
   }): Promise<{
     head: () => PinnedHead
     /** How often the screen has rendered. */
@@ -405,7 +407,8 @@ describe('native pinned schedule anchoring', () => {
           if (options.tail === true) tail.onPosition(at)
         },
         followEnd: options.tail === true ? tail.followEnd : followEnd,
-        followsEnd: options.tail === true ? tail.followsEnd : undefined
+        followsEnd: options.tail === true ? tail.followsEnd : undefined,
+        letsGo: options.letsGo
       })
       pinned.current = head
       return <div />
@@ -615,6 +618,27 @@ describe('native pinned schedule anchoring', () => {
       expect(page.sent.slice(sent).every(({ y }) => y === page.end())).equals(
         true
       )
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  it('lets a page go to its new end as all there was to read goes, and leaves one that is not past it', async () => {
+    const page = await landAtTop({ followEnd: false, letsGo: () => true })
+    try {
+      const at = page.end() - 100
+      await page.scroll(at)
+      const sent = page.sent.length
+      await page.resize(1450)
+      expect(page.sent.slice(sent)).deep.equals([])
+      await page.resize(900)
+      expect(page.end()).lessThan(at)
+      expect(page.room()).equals(0)
+      expect(page.sent.at(-1)).deep.equals({ y: page.end(), animated: false })
+      expect(page.positions.at(-1)).deep.equals({
+        y: page.end(),
+        end: page.end()
+      })
     } finally {
       await page.cleanup()
     }
