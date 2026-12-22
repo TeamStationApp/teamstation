@@ -88,6 +88,23 @@ export const READ_SCRIPT = `(() => {
   })
 })()`
 
+/**
+ * Runs in the page: the middle of the control with this label that a pointer
+ * there would reach, as `{ x, y }`, or null when none is on top. The game
+ * page's own player stays under the full-screen one with a Jump to present
+ * of its own, hidden, and a tap by label finds that one first.
+ */
+export const topControlScript = (label: string): string => `(() => {
+  for (const el of document.querySelectorAll('[aria-label]')) {
+    if (el.getAttribute('aria-label') !== ${JSON.stringify(label)}) continue
+    const r = el.getBoundingClientRect()
+    const x = r.left + r.width / 2, y = r.top + r.height / 2
+    const hit = document.elementFromPoint(x, y)
+    if (hit != null && el.contains(hit)) return JSON.stringify({ x, y })
+  }
+  return 'null'
+})()`
+
 /** The size each tile's video is drawn at for its clock: half the synthetic frame. */
 export const FRAME_W = 640
 export const FRAME_H = 360
@@ -356,7 +373,11 @@ export class ChromeSurface implements SoakSurfaceDriver {
     // answers by showing the bar and its controls whatever their state.
     for (let attempt = 0; ; attempt++) {
       try {
-        await this.device.tapOn({ text: label })
+        // Once the controls have been called up, the one on top: they stay up
+        // two seconds, as long as a tap by label waits on a hidden namesake.
+        const top = attempt === 0 ? null : await this.topControl(label)
+        if (top != null) await this.device.tapOnPoint(tapPoint(top))
+        else await this.device.tapOn({ text: label })
         return
       } catch (error) {
         if (
@@ -375,6 +396,18 @@ export class ChromeSurface implements SoakSurfaceDriver {
       }
       await this.sleep(300)
     }
+  }
+
+  /** Where a pointer reaches the control with this label, or null (`topControlScript`). */
+  private async topControl(
+    label: string
+  ): Promise<{ x: number; y: number } | null> {
+    const at = JSON.parse(
+      String(await this.options.page.evaluate(topControlScript(label)))
+    ) as { x?: unknown; y?: unknown } | null
+    return typeof at?.x === 'number' && typeof at.y === 'number'
+      ? { x: at.x, y: at.y }
+      : null
   }
 
   private async openAngles(): Promise<void> {

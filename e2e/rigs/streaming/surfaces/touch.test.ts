@@ -624,36 +624,39 @@ describe('the iPhone Safari surface', function () {
         name: 'iphone-safari',
         device,
         gameUrl: 'https://app.example.test/games/game_0000',
+        timing: { stepMs: 0, settleMs: 0 },
         sleep: noSleep
       }),
       calls
     }
   }
 
-  it('opens the game in a new tab through the address field', async function () {
+  it('types the game into the address bar of a Safari started afresh', async function () {
     const { surface, calls } = safariSurface()
     expect(surface.hasTab).equals(false)
     await surface.join()
     expect(surface.hasTab).equals(true)
     expect(calls[0]).deep.equals([
       'launchApp',
-      { appId: SAFARI, stopApp: false }
+      { appId: SAFARI, stopApp: true }
     ])
-    expect(calls.find(call => call[0] === 'inputText')![1]).equals(
-      'https://app.example.test/games/game_0000'
-    )
-    expect(calls.find(call => call[0] === 'pressKey')![1]).equals('Enter')
+    expect(calls.find(call => call[0] === 'inputText')![1]).deep.equals({
+      text: 'https://app.example.test/games/game_0000'
+    })
+    expect(calls.find(call => call[0] === 'pressKey')![1]).deep.equals({
+      key: 'Enter'
+    })
     expect(calls.some(call => call[0] === 'openLink')).equals(false)
     expect(calls.at(-1)).deep.equals(['tapOn', { text: 'Tap for sound' }])
   })
 
-  it('relaunches by closing the tab and opening the address again', async function () {
+  it('relaunches by starting Safari afresh and opening the address again', async function () {
     const { surface, calls } = safariSurface()
     await surface.relaunch()
-    const ids = calls
-      .map(call => (call[1] as { id?: string } | undefined)?.id)
-      .filter(id => id != null)
-    expect(ids).includes('Close')
+    expect(calls[0]).deep.equals([
+      'launchApp',
+      { appId: SAFARI, stopApp: true }
+    ])
     expect(calls.some(call => call[0] === 'inputText')).equals(true)
     calls.length = 0
     await surface.resume()
@@ -787,6 +790,7 @@ describe('Safari watching one angle in the game page’s player', function () {
         name: 'safari',
         device,
         gameUrl: 'https://app.example.test/games/game_0000',
+        timing: { stepMs: 0, settleMs: 0 },
         angle: 'SynthA',
         sleep: noSleep
       }),

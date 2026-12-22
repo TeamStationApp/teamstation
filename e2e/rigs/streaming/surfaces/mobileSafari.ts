@@ -1,16 +1,17 @@
+import { openInSafari, SAFARI, type SafariTiming } from '../../mobileWeb'
 import { findPicture, readClock, type TileClock } from '../clockReader'
 import { type HierarchyNode, readPagePlayer } from './hierarchy'
 import { decodePng, type Rect, regionAdvancing } from './regions'
 import { LABELS, type SurfaceProbe, tapIfShown } from './surface'
 import { type TouchOptions, TouchSurface } from './touch'
 
-export const SAFARI = 'com.apple.mobilesafari'
+export { SAFARI }
 
 /**
- * The web app in Safari on the iPhone. It opens the game's multi-angle address in a new
- * tab the first time, through Safari's address field so the installed app cannot claim
- * the link, and brings that tab back afterwards. A relaunch closes the tab and opens
- * the address again; the sign-in is Safari's and survives it.
+ * The web app in Safari on the iPhone. It opens the game's multi-angle address in
+ * Safari's front tab, typed into its own address bar so the installed app cannot claim
+ * the link, and brings that tab back afterwards. A relaunch starts Safari afresh and
+ * opens the address again; the sign-in is Safari's and survives it.
  */
 export interface MobileSafariOptions extends Omit<TouchOptions, 'appId'> {
   /** The game page on the web app. */
@@ -23,6 +24,8 @@ export interface MobileSafariOptions extends Omit<TouchOptions, 'appId'> {
    * burned-in ink (`findPicture`).
    */
   angle?: string
+  /** The pauses `openInSafari` takes: a test passes zeros. */
+  timing?: SafariTiming
 }
 
 /** How many times the page's player is looked at, and tapped if still, when it is joined. */
@@ -39,19 +42,9 @@ export class MobileSafariSurface extends TouchSurface {
     super({ ...safari, appId: safari.appId ?? SAFARI })
   }
 
-  private async typeAddress(): Promise<void> {
-    await tapIfShown(this.device, { id: 'TabBarItemTitle' }, 3000)
-    await tapIfShown(this.device, { id: 'URL' }, 3000)
-    await this.device.inputText(this.safari.gameUrl)
-    await this.device.pressKey('Enter')
-  }
-
-  /** A new tab with the game in it. */
+  /** The game in Safari's front tab, looked for in the address bar once typed. */
   protected async openGame(): Promise<void> {
-    await this.device.launchApp({ appId: this.options.appId, stopApp: false })
-    await tapIfShown(this.device, { id: 'TabOverviewButton' }, 3000)
-    await tapIfShown(this.device, { id: 'NewTabButton' }, 3000)
-    await this.typeAddress()
+    await openInSafari(this.device, this.safari.gameUrl, this.safari.timing)
     this.opened = true
   }
 
@@ -304,11 +297,7 @@ export class MobileSafariSurface extends TouchSurface {
   }
 
   async relaunch(): Promise<void> {
-    await this.device.launchApp({ appId: this.options.appId, stopApp: false })
-    await tapIfShown(this.device, { id: 'TabOverviewButton' }, 3000)
-    await tapIfShown(this.device, { id: 'Close' }, 3000)
-    await tapIfShown(this.device, { id: 'NewTabButton' }, 3000)
-    await this.typeAddress()
+    await this.openGame()
     await this.openAngles()
   }
 }
