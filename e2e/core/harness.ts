@@ -346,8 +346,8 @@ export function normalizedNeeds(
   }
 }
 
-/** The platform suffix an app kind may carry. */
-const KIND_SUFFIX = /-(ios|android)$/
+/** The platform suffix an app kind may carry: `tvos` for an Apple TV's build, as the devops runner reads it (`apps.mjs`). */
+const KIND_SUFFIX = /-(ios|android|tvos|tv)$/
 
 /**
  * The app kinds among `kinds` a run on `surface` needs ids for: those whose
@@ -383,9 +383,11 @@ export function handoffProblem(
       return `no device for role "${role.role}"`
     }
   }
-  const platforms = surface.devices.map(role =>
-    platformOf(handoff.devices[role.role].deviceClass)
-  )
+  // An Apple TV runs the build Mason makes for tvOS, as the runner reads its role.
+  const platforms = surface.devices.map(role => {
+    const deviceClass = handoff.devices[role.role].deviceClass
+    return deviceClass === 'apple-tv' ? 'tvos' : platformOf(deviceClass)
+  })
   for (const kind of appsFor(needs.apps, handoff.surface, platforms)) {
     if (handoff.apps[kind] == null) return `no app id for ${kind}`
   }

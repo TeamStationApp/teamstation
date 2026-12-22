@@ -7,6 +7,7 @@ import { describe, it } from 'mocha'
 
 import { buildManifest } from './manifest'
 import {
+  ownSurfacesProblems,
   scenarioFeatures,
   scenarioNeedsProblems,
   scenarioSurfaces
@@ -228,5 +229,90 @@ describe('scenarioNeeds', function () {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+
+  describe('ownSurfaces', function () {
+    const own = {
+      shaped: {
+        'ios-app': {
+          devices: [
+            {
+              role: 'parent',
+              needs: ['ios-phone'],
+              simulator: 'never' as const
+            }
+          ]
+        }
+      },
+      plain: {
+        'web-safari-ios': {
+          devices: [],
+          browser: { role: 'browser', needs: ['video'] }
+        }
+      }
+    }
+
+    it('runs a scenario on its own surfaces in place of the spec’s, with its features', function () {
+      const given = {
+        ...spec({ shaped: ['network-shaping'] }),
+        ownSurfaces: own
+      }
+      expect(scenarioSurfaces(given, 'shaped')).deep.equals({
+        'ios-app': {
+          devices: [
+            {
+              role: 'parent',
+              needs: ['ios-phone', 'network-shaping'],
+              simulator: 'never'
+            }
+          ]
+        }
+      })
+      expect(scenarioSurfaces(given, 'plain')).equals(own.plain)
+      // A scenario with no entry runs on the spec's surfaces.
+      const some = { ...spec(), ownSurfaces: { shaped: own.shaped } }
+      expect(scenarioSurfaces(some, 'plain')).equals(some.surfaces)
+    })
+
+    it('names an entry for no scenario, a surface that is none or not the spec’s, an empty entry and a bad need', function () {
+      expect(ownSurfacesProblems(spec())).deep.equals([])
+      expect(ownSurfacesProblems({ ...spec(), ownSurfaces: own })).deep.equals(
+        []
+      )
+      // A surface no spec can have, as a mistyped spec would name it.
+      const wrong: Record<string, Record<string, unknown>> = {
+        typo: { 'web-chromium': { devices: [] } },
+        shaped: {},
+        plain: {
+          'web-tv': { devices: [] },
+          'ios-app': {
+            devices: [{ role: 'x', needs: ['phone'], simulator: 'never' }]
+          }
+        }
+      }
+      expect(
+        ownSurfacesProblems({ ...spec(), ownSurfaces: wrong })
+      ).deep.equals([
+        'ownSurfaces: "typo" names no scenario',
+        'ownSurfaces "typo": "web-chromium" is not among the spec\'s surfaces',
+        'ownSurfaces "shaped": lists no surface',
+        'ownSurfaces "plain": unknown surface "web-tv"',
+        ...ownSurfacesProblems({
+          surfaces: {
+            'ios-app': {
+              devices: [{ role: 'x', needs: ['phone'], simulator: 'never' }]
+            }
+          },
+          scenarios: { plain: noop },
+          ownSurfaces: {
+            plain: {
+              'ios-app': {
+                devices: [{ role: 'x', needs: ['phone'], simulator: 'never' }]
+              }
+            }
+          }
+        })
+      ])
+    })
   })
 })

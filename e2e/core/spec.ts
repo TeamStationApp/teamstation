@@ -543,6 +543,14 @@ export interface E2eSpec {
    * the scenario's needs carry them (`e2e/core/scenarioNeeds.ts`).
    */
   scenarioNeeds?: Record<string, string[]>
+  /**
+   * Scenario name → the surfaces it runs on, in place of the spec's: the
+   * devices and the browser that scenario alone is given, so one spec can
+   * hold a scenario with no device beside one with a publishing phone or a
+   * TV. Each is one of the spec's `surfaces`, which the runner picks from. A
+   * scenario with no entry runs on the spec's `surfaces`.
+   */
+  ownSurfaces?: Record<string, Partial<Record<Surface, SurfaceNeeds>>>
 }
 
 const ID = /^[a-z0-9-]+\/[a-z0-9-]+\/[a-z0-9-]+$/

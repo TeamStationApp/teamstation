@@ -1,12 +1,25 @@
-import { DEVICE_CLASSES, FEATURES, REAL_ONLY } from './capabilities'
-import type { DeviceNeed, E2eSpec, SurfaceNeeds } from './spec'
+import {
+  capabilityProblems,
+  DEVICE_CLASSES,
+  FEATURES,
+  REAL_ONLY
+} from './capabilities'
+import {
+  type DeviceNeed,
+  type E2eSpec,
+  type SurfaceNeeds,
+  SURFACES
+} from './spec'
 
 /**
  * Per-scenario device needs: `E2eSpec.scenarioNeeds` names, for a scenario,
  * the features every device role of that scenario needs on top of the
- * spec's own, on every surface. The manifest folds them into the
- * scenario's row (`buildManifest`) and the harness into the scenario's
- * needs (`normalizedNeeds`), both through `scenarioSurfaces`.
+ * spec's own, on every surface, and `E2eSpec.ownSurfaces` the surfaces a
+ * scenario runs on in place of the spec's, so a device it never touches is
+ * not leased for it.
+ * The manifest folds them into the scenario's row (`buildManifest`) and the
+ * harness into the scenario's needs (`normalizedNeeds`), both through
+ * `scenarioSurfaces`.
  */
 
 /** The features `scenarioNeeds` adds to the roles of `scenario`, as declared. */
@@ -37,13 +50,15 @@ function withFeatures(need: DeviceNeed, features: string[]): DeviceNeed {
  * scenario with no entry answers the spec's own `surfaces`.
  */
 export function scenarioSurfaces(
-  spec: Pick<E2eSpec, 'surfaces' | 'scenarioNeeds'>,
+  spec: Pick<E2eSpec, 'surfaces' | 'scenarioNeeds' | 'ownSurfaces'>,
   scenario: string
 ): E2eSpec['surfaces'] {
   const features = scenarioFeatures(spec, scenario)
-  if (features.length === 0) return spec.surfaces
+  const own = spec.ownSurfaces ?? {}
+  const base = Object.hasOwn(own, scenario) ? own[scenario] : spec.surfaces
+  if (features.length === 0) return base
   const surfaces: Record<string, SurfaceNeeds | undefined> = {}
-  for (const [surface, needs] of Object.entries(spec.surfaces) as Array<
+  for (const [surface, needs] of Object.entries(base) as Array<
     [string, SurfaceNeeds | undefined]
   >) {
     surfaces[surface] =
@@ -55,6 +70,40 @@ export function scenarioSurfaces(
           }
   }
   return surfaces
+}
+
+/**
+ * Every problem of a spec's `ownSurfaces`: an entry naming no scenario, a
+ * surface that is none or that the spec's own `surfaces` do not list (the
+ * runner picks the surface from those), an entry with no surface, and each
+ * surface's device and browser needs as `capabilityProblems` reads them.
+ */
+export function ownSurfacesProblems(spec: {
+  surfaces: E2eSpec['surfaces']
+  scenarios?: Record<string, unknown>
+  ownSurfaces?: E2eSpec['ownSurfaces']
+}): string[] {
+  if (spec.ownSurfaces == null) return []
+  const problems: string[] = []
+  const names = Object.keys(spec.scenarios ?? {})
+  for (const [scenario, surfaces] of Object.entries(spec.ownSurfaces)) {
+    if (!names.includes(scenario))
+      problems.push(`ownSurfaces: "${scenario}" names no scenario`)
+    const listed = Object.keys(surfaces)
+    if (listed.length === 0)
+      problems.push(`ownSurfaces "${scenario}": lists no surface`)
+    for (const surface of listed) {
+      if (!(SURFACES as readonly string[]).includes(surface))
+        problems.push(`ownSurfaces "${scenario}": unknown surface "${surface}"`)
+      else if (!(surface in spec.surfaces))
+        problems.push(
+          `ownSurfaces "${scenario}": "${surface}" is not among the spec's surfaces`
+        )
+    }
+    for (const problem of capabilityProblems({ surfaces }))
+      problems.push(`ownSurfaces "${scenario}": ${problem}`)
+  }
+  return problems
 }
 
 /** Every problem of a spec's `scenarioNeeds`, so `validate` can name them all. */

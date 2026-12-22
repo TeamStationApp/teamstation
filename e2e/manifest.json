@@ -44572,6 +44572,375 @@
       "file": "e2e/tests/playback/board-overlay/web-players.e2e.ts"
     },
     {
+      "id": "playback/game-clock/angles-and-dropouts#android-app",
+      "title": "One game clock across angles that start late, drop out and come back, with every pitch, play and reading at its known time on every angle and platform",
+      "kind": "e2e",
+      "covers": [
+        "src/app/player/**",
+        "src/app/tv/**",
+        "src/app/screens/GameScreen.tsx",
+        "src/server/media/wallTimeline.ts",
+        "src/server/highlights.ts",
+        "src/server/import/v1/**",
+        "src/server/events/radarSpeeds.ts",
+        "src/server/live/**",
+        "e2e/rigs/scoring/pitchSchedule.ts",
+        "e2e/rigs/scoring/importV1.ts",
+        "e2e/rigs/playback/gameClockReader.ts",
+        "e2e/rigs/streaming/phonePublisher.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "publisherB",
+              "needs": [
+                "android-phone",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            },
+            {
+              "role": "viewer",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [
+        "rtmp-bench"
+      ],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android",
+        "teamstation-tvos"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/game-clock/angles-and-dropouts",
+      "file": "e2e/tests/playback/game-clock/angles-and-dropouts.e2e.ts"
+    },
+    {
+      "id": "playback/game-clock/angles-and-dropouts#import-parity",
+      "title": "One game clock across angles that start late, drop out and come back, with every pitch, play and reading at its known time on every angle and platform",
+      "kind": "e2e",
+      "covers": [
+        "src/app/player/**",
+        "src/app/tv/**",
+        "src/app/screens/GameScreen.tsx",
+        "src/server/media/wallTimeline.ts",
+        "src/server/highlights.ts",
+        "src/server/import/v1/**",
+        "src/server/events/radarSpeeds.ts",
+        "src/server/live/**",
+        "e2e/rigs/scoring/pitchSchedule.ts",
+        "e2e/rigs/scoring/importV1.ts",
+        "e2e/rigs/playback/gameClockReader.ts",
+        "e2e/rigs/streaming/phonePublisher.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "hevc"
+            ]
+          }
+        }
+      },
+      "services": [
+        "rtmp-bench"
+      ],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android",
+        "teamstation-tvos"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/game-clock/angles-and-dropouts",
+      "file": "e2e/tests/playback/game-clock/angles-and-dropouts.e2e.ts"
+    },
+    {
+      "id": "playback/game-clock/angles-and-dropouts#ios-app",
+      "title": "One game clock across angles that start late, drop out and come back, with every pitch, play and reading at its known time on every angle and platform",
+      "kind": "e2e",
+      "covers": [
+        "src/app/player/**",
+        "src/app/tv/**",
+        "src/app/screens/GameScreen.tsx",
+        "src/server/media/wallTimeline.ts",
+        "src/server/highlights.ts",
+        "src/server/import/v1/**",
+        "src/server/events/radarSpeeds.ts",
+        "src/server/live/**",
+        "e2e/rigs/scoring/pitchSchedule.ts",
+        "e2e/rigs/scoring/importV1.ts",
+        "e2e/rigs/playback/gameClockReader.ts",
+        "e2e/rigs/streaming/phonePublisher.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "publisherB",
+              "needs": [
+                "android-phone",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            },
+            {
+              "role": "viewer",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [
+        "rtmp-bench"
+      ],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android",
+        "teamstation-tvos"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/game-clock/angles-and-dropouts",
+      "file": "e2e/tests/playback/game-clock/angles-and-dropouts.e2e.ts"
+    },
+    {
+      "id": "playback/game-clock/angles-and-dropouts#synthetic-web",
+      "title": "One game clock across angles that start late, drop out and come back, with every pitch, play and reading at its known time on every angle and platform",
+      "kind": "e2e",
+      "covers": [
+        "src/app/player/**",
+        "src/app/tv/**",
+        "src/app/screens/GameScreen.tsx",
+        "src/server/media/wallTimeline.ts",
+        "src/server/highlights.ts",
+        "src/server/import/v1/**",
+        "src/server/events/radarSpeeds.ts",
+        "src/server/live/**",
+        "e2e/rigs/scoring/pitchSchedule.ts",
+        "e2e/rigs/scoring/importV1.ts",
+        "e2e/rigs/playback/gameClockReader.ts",
+        "e2e/rigs/streaming/phonePublisher.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "hevc"
+            ]
+          }
+        }
+      },
+      "services": [
+        "rtmp-bench"
+      ],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android",
+        "teamstation-tvos"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/game-clock/angles-and-dropouts",
+      "file": "e2e/tests/playback/game-clock/angles-and-dropouts.e2e.ts"
+    },
+    {
+      "id": "playback/game-clock/angles-and-dropouts#tvos",
+      "title": "One game clock across angles that start late, drop out and come back, with every pitch, play and reading at its known time on every angle and platform",
+      "kind": "e2e",
+      "covers": [
+        "src/app/player/**",
+        "src/app/tv/**",
+        "src/app/screens/GameScreen.tsx",
+        "src/server/media/wallTimeline.ts",
+        "src/server/highlights.ts",
+        "src/server/import/v1/**",
+        "src/server/events/radarSpeeds.ts",
+        "src/server/live/**",
+        "e2e/rigs/scoring/pitchSchedule.ts",
+        "e2e/rigs/scoring/importV1.ts",
+        "e2e/rigs/playback/gameClockReader.ts",
+        "e2e/rigs/streaming/phonePublisher.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [
+            {
+              "role": "publisherB",
+              "needs": [
+                "android-phone",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            },
+            {
+              "role": "tv",
+              "needs": [
+                "apple-tv"
+              ],
+              "simulator": "never"
+            }
+          ],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "hevc"
+            ]
+          }
+        }
+      },
+      "services": [
+        "rtmp-bench"
+      ],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android",
+        "teamstation-tvos"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/game-clock/angles-and-dropouts",
+      "file": "e2e/tests/playback/game-clock/angles-and-dropouts.e2e.ts"
+    },
+    {
+      "id": "playback/game-clock/angles-and-dropouts#web",
+      "title": "One game clock across angles that start late, drop out and come back, with every pitch, play and reading at its known time on every angle and platform",
+      "kind": "e2e",
+      "covers": [
+        "src/app/player/**",
+        "src/app/tv/**",
+        "src/app/screens/GameScreen.tsx",
+        "src/server/media/wallTimeline.ts",
+        "src/server/highlights.ts",
+        "src/server/import/v1/**",
+        "src/server/events/radarSpeeds.ts",
+        "src/server/live/**",
+        "e2e/rigs/scoring/pitchSchedule.ts",
+        "e2e/rigs/scoring/importV1.ts",
+        "e2e/rigs/playback/gameClockReader.ts",
+        "e2e/rigs/streaming/phonePublisher.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [
+            {
+              "role": "publisherB",
+              "needs": [
+                "android-phone",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "hevc"
+            ]
+          }
+        }
+      },
+      "services": [
+        "rtmp-bench"
+      ],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android",
+        "teamstation-tvos"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/game-clock/angles-and-dropouts",
+      "file": "e2e/tests/playback/game-clock/angles-and-dropouts.e2e.ts"
+    },
+    {
       "id": "playback/live-angles/multi-angle#angle-switch",
       "title": "Live angles switch on one wall clock, play 45 s behind in step, and wait out a camera that stops without seeking",
       "kind": "e2e",

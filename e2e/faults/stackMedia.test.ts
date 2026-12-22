@@ -205,6 +205,81 @@ const ASK = {
 }
 
 describe('the stack’s catalogue media', function () {
+  it('copies a video’s objects to another video’s secret path, pieces first, and says when either is missing', async function () {
+    const from = `videos/vid_src-${'a'.repeat(32)}/`
+    const f = fakes({
+      rows: [
+        { id: 'vid_src', space_secret: 'a'.repeat(32) },
+        { id: 'vid_copy', space_secret: 'c'.repeat(32) }
+      ]
+    })
+    for (const [name, bytes] of [
+      ['master.m3u8', 5],
+      ['init.mp4', 10],
+      ['seg000000.m4s', 30],
+      ['video.m3u8', 15]
+    ] as const)
+      f.space.set(`${from}${name}`, bytes)
+    f.space.set('videos/vid_src/stills/1.jpg', 3)
+    const actions = stackMediaActions(f.deps)
+    expect(
+      await actions['copy-video']({ videoId: 'vid_src', toVideoId: 'vid_copy' })
+    ).deep.equals({ videoId: 'vid_copy', copied: 4 })
+    const to = `videos/vid_copy-${'c'.repeat(32)}/`
+    expect(f.copiedWithin).deep.equals([
+      {
+        sourceKey: `${from}init.mp4`,
+        key: `${to}init.mp4`,
+        acl: 'public-read'
+      },
+      {
+        sourceKey: `${from}seg000000.m4s`,
+        key: `${to}seg000000.m4s`,
+        acl: 'public-read'
+      },
+      { sourceKey: `${from}master.m3u8`, key: `${to}master.m3u8` },
+      { sourceKey: `${from}video.m3u8`, key: `${to}video.m3u8` }
+    ])
+    expect(f.space.get(`${to}seg000000.m4s`)).equals(30)
+    expect(f.queries[0].values).deep.equals([['vid_src', 'vid_copy']])
+
+    // Without waiting: a job to follow.
+    const asked = (await actions['copy-video']({
+      videoId: 'vid_src',
+      toVideoId: 'vid_copy',
+      wait: false
+    })) as { job: string }
+    const followed = async (): Promise<Record<string, unknown>> => {
+      for (;;) {
+        const job = (await actions['media-job']({ id: asked.job })) as Record<
+          string,
+          unknown
+        >
+        if (job.state !== 'running') return job
+        await new Promise(resolve => setTimeout(resolve, 1))
+      }
+    }
+    expect(await followed()).deep.include({
+      state: 'done',
+      result: { videoId: 'vid_copy', copied: 4 }
+    })
+
+    const missing = stackMediaActions(
+      fakes({ rows: [{ id: 'vid_src', space_secret: null }] }).deps
+    )
+    const refused = await missing['copy-video']({
+      videoId: 'vid_src',
+      toVideoId: 'vid_copy'
+    }).catch((error: unknown) => error)
+    expect(messageOf(refused)).equals('no video vid_copy')
+    expect(statusOf(refused)).equals(404)
+    const same = await actions['copy-video']({
+      videoId: 'vid_src',
+      toVideoId: 'vid_src'
+    }).catch((error: unknown) => error)
+    expect(statusOf(same)).equals(400)
+  })
+
   it('copies an angle into the Space once, then into the video’s secret path, and writes its row', async function () {
     const f = fakes()
     const actions = stackMediaActions(f.deps)
