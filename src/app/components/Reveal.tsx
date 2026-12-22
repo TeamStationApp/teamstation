@@ -315,8 +315,11 @@ export function Reveal({
     ended.current?.()
   }, [])
   const ease = useCallback(
-    (to: number, timing: typeof SIZE = SIZE) => {
+    (to: number) => {
       target.current = to
+      // On the phones one that comes keeps its slow start when its children
+      // are measured anew on its way, as a week's columns are.
+      const timing = Platform.OS === 'web' || sizing.current ? SIZE : PHONE_SIZE
       height.value = withTiming(to, timing, done => {
         if (done === true && autoAtRest) height.value = AUTO
       })
@@ -357,7 +360,7 @@ export function Reveal({
       sizing.current = false
       natural.current = to
       opacity.value = withTiming(1, SHOW)
-      ease(to, Platform.OS === 'web' ? SIZE : PHONE_SIZE)
+      ease(to)
     },
     [ease, opacity]
   )
