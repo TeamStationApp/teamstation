@@ -407,6 +407,33 @@ describe('the membership wall’s motion', function () {
       )
     })
 
+  it('with Reduce Motion on, stands as tall as it was while what went fades out', async () => {
+    restore()
+    restore = preferMotion(true)
+    await draw(
+      <MembershipAccess
+        client={requests()}
+        signedIn
+        teams={teams}
+        resource="recap"
+        onSignIn={() => undefined}
+      />
+    )
+    await press('Request membership')
+    await press('Demo Hawks')
+    await settle(300)
+    const wall = document.querySelector<HTMLElement>(
+      '[data-testid="statsMembershipAccess"]'
+    )!
+    expect(wall.style.minHeight).equals('')
+    await layOutAll(312)
+    await press('Send request')
+    expect(text()).includes('Membership request sent')
+    expect(wall.style.minHeight).equals('312px')
+    await settle(300)
+    expect(wall.style.minHeight).equals('')
+  })
+
   it('eases an error in where its hint was, and cross-fades the two', async () => {
     await draw(
       <MembershipAccess

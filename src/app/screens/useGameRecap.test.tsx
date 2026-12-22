@@ -170,13 +170,12 @@ describe('reading a recap', function () {
     expect(headline()).equals('Owls hold on')
   })
 
-  it('reads again when the recap changes, after a resync or a refusal that ends, and on nothing else', async () => {
+  it('reads again when the recap changes, once the socket hears the game and after a resync, and on nothing else', async () => {
     await draw()
     await asked[0].answer(ready('One'))
     for (const event of [
       { type: 'change', gameId: 'g1', kind: 'playEdits' },
-      { type: 'change', gameId: 'g1', kind: 'game' },
-      { type: 'subscribed' }
+      { type: 'change', gameId: 'g1', kind: 'game' }
     ] satisfies SentEvent[]) {
       await send(event)
       expect(asked, JSON.stringify(event)).length(1)
@@ -201,6 +200,15 @@ describe('reading a recap', function () {
     await asked[2].fail()
     expect(headline()).equals('Five')
     expect(waits).length(0)
+  })
+
+  it('finds a recap written between its first read and the socket hearing the game', async () => {
+    await draw()
+    await asked[0].answer(without('pending'))
+    await send({ type: 'subscribed' })
+    expect(now()).deep.equals({ state: 'pending' })
+    await asked[1].answer(ready('Written meanwhile'))
+    expect(headline()).equals('Written meanwhile')
   })
 
   it('reads again when a video of the game is added, turns ready, is cut anew, hidden or removed, and on no other change', async () => {

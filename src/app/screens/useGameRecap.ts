@@ -57,9 +57,9 @@ function clipSources(videos: readonly RecapVideo[]): string {
 
 /**
  * A final game's written recap (`GET /games/:gameId/recap`), read when it is
- * opened and again when the game socket says that it changed, after a
- * `resync` or a `subscribed` that ends a refusal, and when the game's ready
- * videos change, which its clips are cut from. Each read overtakes the one
+ * opened and again when the game socket says that it changed, once the socket
+ * hears the game (`subscribed`) and after a `resync`, and when the game's
+ * ready videos change, which its clips are cut from. Each read overtakes the one
  * before it. One that fails with an answer already held keeps that and tries
  * again, waiting longer each time, since what asked for it may be the last
  * news of the game. `retry` starts over after a first read has failed.
@@ -132,19 +132,11 @@ export function useGameRecap(options: UseGameRecapOptions): {
 
   useEffect(() => {
     if (!enabled || socket == null) return
-    let refused = false
     const hear = (event: GameSocketEvent): void => {
-      if (event.type === 'error' || event.type === 'updateRequired') {
-        refused = true
-        return
-      }
-      if (event.type === 'subscribed') {
-        // Changes sent while it was refused never came.
-        if (refused) again.current()
-        refused = false
-        return
-      }
+      // A change sent before the server had this game on the socket never
+      // came: a recap can be written between its first read and that.
       if (
+        event.type === 'subscribed' ||
         event.type === 'resync' ||
         (event.type === 'change' && event.kind === 'recap')
       )

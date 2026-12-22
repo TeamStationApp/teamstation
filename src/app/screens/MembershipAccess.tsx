@@ -7,6 +7,7 @@ import { ChangingMessage } from '../components/ChangingMessage'
 import { useMovedTransition } from '../components/presenceMotion'
 import { RadioMark } from '../components/RadioMark'
 import { Reveal } from '../components/Reveal'
+import { useHeldHeight } from '../components/useHeldHeight'
 import { WarningSheet } from '../components/WarningSheet'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
@@ -143,9 +144,9 @@ export function MembershipAccess({
   }
   const choosing = choices != null && !sent
   // What is below something that came or went, for Reduce Motion.
-  const moved = useMovedTransition(
-    `${message}\n${detail ?? ''}\n${choosing}\n${sent}`
-  )
+  const arrangement = `${message}\n${detail ?? ''}\n${choosing}\n${sent}`
+  const moved = useMovedTransition(arrangement)
+  const { onLayout, style: held } = useHeldHeight(arrangement)
   const rows = choices?.map(team => (
     <Pressable
       key={team.id}
@@ -202,7 +203,11 @@ export function MembershipAccess({
       </WarningSheet>
     )
   return (
-    <View testID="statsMembershipAccess" style={{ gap, padding: gap }}>
+    <View
+      testID="statsMembershipAccess"
+      onLayout={onLayout}
+      style={[{ gap, padding: gap }, held]}
+    >
       <ChangingMessage
         message={message}
         detail={detail}
