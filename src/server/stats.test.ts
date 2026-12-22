@@ -1,18 +1,23 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { emptyAdvancedStats } from '../common/advancedStats'
 import { emptyStatExtras } from '../common/statExtras'
 import { BASEBALL_STAT_FLAGS } from '../common/statFlags'
 import { userIdOfGumbo } from '../common/userId'
 import {
+  advancedTotals,
   battingLines,
   battingRates,
+  lastBatterPitches,
   mbaCounts,
   opponentSplits,
   opponentSplitsByUser,
   pitchingLines,
   pitchingRates,
   type StatRow,
+  withAdvancedBatting,
+  withAdvancedPitching,
   withGameRules
 } from './stats'
 
@@ -266,6 +271,82 @@ describe('expanded totals', function () {
     expect(
       battingLines([game({ extra: { ...emptyStatExtras(), pik: 1 } })])
     ).has.length(1)
+  })
+})
+
+describe('advanced totals', function () {
+  /** A game's row with one quality at-bat of `pitchedPa`, and its pitches. */
+  const counted = (pitchedPa: number, over: Partial<StatRow> = {}): StatRow => {
+    const advanced = emptyAdvancedStats()
+    Object.assign(advanced.batting, { qab: 1, pitchedQab: 1, pitchedPa })
+    Object.assign(advanced.pitching, { fps: 1, firstPitchKnown: pitchedPa })
+    return game({
+      pa: pitchedPa,
+      pitchBf: pitchedPa,
+      extra: { ...emptyStatExtras(), advanced },
+      ...over
+    })
+  }
+
+  it('sums the counts, then rates them, rather than averaging rates', function () {
+    const rows = [counted(1, { ci: 1 }), counted(3, { ci: 1 })]
+    const totals = advancedTotals(rows)
+    const { advanced } = withAdvancedBatting(battingLines(rows)[0], totals)
+    expect(advanced).deep.include({ qab: 2, pitchedPa: 4, ci: 2 })
+    expect(advanced?.rates.qabPct).equals(0.5)
+    expect(
+      withAdvancedPitching(pitchingLines(rows)[0], totals).advanced?.rates
+        .fpsPct
+    ).equals(0.5)
+  })
+
+  it('keeps players apart, and says nothing where none of the games is counted', function () {
+    const sam = userIdOfGumbo(SAM)
+    const rows = [
+      counted(2),
+      // Built before the counts, and before any detail at all.
+      game({ pa: 4, pitchBf: 2, extra: emptyStatExtras() }),
+      game({ userId: sam, pa: 3, pitchBf: 3 })
+    ]
+    const totals = advancedTotals(rows)
+    const [robin, other] = battingLines(rows)
+    expect(robin.pa).equals(6)
+    expect(withAdvancedBatting(robin, totals).advanced?.rates.qabPct).equals(
+      0.5
+    )
+    expect(withAdvancedBatting(other, totals)).deep.equals({ advanced: null })
+    const pitcher = pitchingLines(rows).find(line => line.userId === sam)!
+    expect(withAdvancedPitching(pitcher, totals)).deep.equals({
+      advanced: null
+    })
+  })
+
+  it('adds nothing to a line it was not asked for', function () {
+    const rows = [counted(2)]
+    expect(withAdvancedBatting(battingLines(rows)[0], undefined)).deep.equals(
+      {}
+    )
+    expect(withAdvancedPitching(pitchingLines(rows)[0], undefined)).deep.equals(
+      {}
+    )
+  })
+
+  it('gives LBFP to a line one pitching row makes, and to no other', function () {
+    const robin = userIdOfGumbo(ROBIN)
+    const pitched = (lbfp: number | null): StatRow =>
+      game({ pitchBf: 3, extra: { ...emptyStatExtras(), pitches: 20, lbfp } })
+    const batted = game({ pa: 2, extra: emptyStatExtras() })
+    const of = (...rows: StatRow[]): unknown =>
+      lastBatterPitches(rows).get(robin)
+    expect(of(pitched(17))).equals(17)
+    expect(of(pitched(null))).equals(null)
+    expect(of(game({ pitchBf: 3 }))).equals(null)
+    // Merged from two ids: he batted under the other, or pitched under both.
+    expect(of(pitched(17), batted)).equals(17)
+    expect(of(batted, pitched(17))).equals(17)
+    expect(of(pitched(17), pitched(9))).equals(null)
+    expect(of(batted)).equals(undefined)
+    expect(pitchingLines([pitched(17), pitched(9)])[0].pitches).equals(40)
   })
 })
 
