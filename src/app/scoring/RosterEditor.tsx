@@ -994,7 +994,13 @@ export function RosterEditor({
     const there = team.battingOrder[index]
     if (old !== index)
       moved(
-        { kind: 'fill', slot: lineupSlot(index) },
+        {
+          kind: 'fill',
+          slot: lineupSlot(index),
+          // A batter brings his own slot, which may be shorter.
+          room:
+            old < 0 ? 0 : roomOf(lineupSlot(index)) - roomOf(lineupSlot(old))
+        },
         ...(old >= 0
           ? [{ kind: 'open' as const, slot: lineupSlot(old) }]
           : isEmptySpot(there)

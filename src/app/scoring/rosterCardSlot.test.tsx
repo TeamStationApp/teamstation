@@ -209,7 +209,7 @@ describe('roster card slot', function () {
     const change: RosterChange = {
       moves: [
         { kind: 'swap', slot: 'lineup-1' },
-        { kind: 'fill', slot: 'lineup-2' },
+        { kind: 'fill', slot: 'lineup-2', room: 4 },
         { kind: 'open', slot: 'bench-5' },
         { kind: 'close', slot: 'bench-end', room: 74 }
       ],
@@ -221,7 +221,7 @@ describe('roster card slot', function () {
     ): ReturnType<typeof rosterSlotStart> =>
       rosterSlotStart(change, id, reduced, 64)
     expect(start('lineup-1')).deep.equals({ opacity: 0 })
-    expect(start('lineup-2')).deep.equals({ marginBottom: 64 })
+    expect(start('lineup-2')).deep.equals({ marginBottom: 68 })
     expect(start('bench-5')).deep.equals({ opacity: 0, height: 0 })
     expect(start('bench-end')).deep.equals({ marginTop: 74 })
     expect(start('lineup-3')).equals(null)

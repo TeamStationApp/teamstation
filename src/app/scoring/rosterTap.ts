@@ -10,7 +10,10 @@ export interface RosterMove {
   kind: 'swap' | 'open' | 'close' | 'fill'
   /** `rosterSlotId` of the slot, once the change is drawn. */
   slot: string
-  /** The height a `close` takes back, gaps included. */
+  /**
+   * The height a `close` takes back, gaps included; how much taller than its
+   * own the place is that a `fill` takes.
+   */
   room?: number
   /** What stood in the place before, fading out where it was. */
   was?: ReactNode

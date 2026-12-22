@@ -159,7 +159,7 @@ export function rosterSlotStart(
     case 'close':
       return { marginTop: move.room ?? 0 }
     case 'fill':
-      return { marginBottom: opened }
+      return { marginBottom: opened + (move.room ?? 0) }
     default:
       return null
   }
@@ -242,8 +242,8 @@ export function RosterCardSlot({
     was: React.ReactNode
   } | null>(null)
   const played = useRef<RosterChange | null>(null)
-  /** Moved by a tap, its card not measured since. */
-  const tapped = useRef(false)
+  /** When a tap's move ends, its card not measured since; 0 for no move. */
+  const tapped = useRef(0)
   useEffect(() => {
     engine.listeners.add(setPreview)
     return () => {
@@ -267,17 +267,18 @@ export function RosterCardSlot({
   // A drag settles its slots itself.
   const dragging = preview != null
   useLayoutEffect(() => {
-    if (dragging) tapped.current = false
+    if (dragging) tapped.current = 0
   }, [dragging])
   // Before the commit is shown, so a dropped card's new place and its slot's
   // height arrive in the same frame.
   useLayoutEffect(() => {
     // A tapped slot's own card may be a line taller than the one it guessed
-    // from: it goes on to that height, its tap still moving.
-    if (tapped.current) {
-      tapped.current = false
+    // from: it goes on to that height, to be there when the others are.
+    if (tapped.current !== 0) {
+      const left = tapped.current - Date.now()
+      tapped.current = 0
       slotHeight.value = withTiming(layout.height, {
-        duration: ROSTER_MOVE_MS,
+        duration: Math.min(ROSTER_MOVE_MS, Math.max(0, left)),
         reduceMotion: ReduceMotion.Never
       })
       return
@@ -308,7 +309,7 @@ export function RosterCardSlot({
     if (from == null) return
     played.current = change
     const move = change.moves.find(each => each.slot === id)
-    tapped.current = move != null && !reduced
+    tapped.current = move != null && !reduced ? Date.now() + ROSTER_MOVE_MS : 0
     const run = (
       value: typeof fade,
       start: number | undefined,
