@@ -257,7 +257,7 @@ interface Moves {
   settings: string[]
   creates: Array<[GroupRef, string]>
   links: GroupLinkChoice[]
-  schedulers: GroupRef[]
+  schedulers: Array<[GroupRef, string]>
 }
 function screen(
   f: Fake,
@@ -277,7 +277,9 @@ function screen(
           onCreateDivision={(ref, id) => moves.creates.push([ref, id])}
           onLink={choice => moves.links.push(choice)}
           onAutoScheduler={
-            scheduler ? ref => moves.schedulers.push(ref) : undefined
+            scheduler
+              ? (ref, id) => moves.schedulers.push([ref, id])
+              : undefined
           }
         />
       </SceneShownProvider>
@@ -371,7 +373,10 @@ describe('the Season screen', () => {
         window.Node.DOCUMENT_POSITION_FOLLOWING
     ).not.equals(0)
     await press(AUTO_SCHEDULER)
-    expect(moves.schedulers).deep.equals([{ kind: 'league', id: league.id }])
+    // On the season it was opened from.
+    expect(moves.schedulers).deep.equals([
+      [{ kind: 'league', id: league.id }, 'szn_spring']
+    ])
   })
 
   it('offers a visitor no gear, no menu, no Sort and no Auto-Scheduler', async () => {

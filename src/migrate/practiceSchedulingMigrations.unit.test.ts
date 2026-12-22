@@ -146,12 +146,13 @@ it('keeps migration 136 applied when a practice-only field prevents restoring th
   expect(statements).deep.equals(['begin', migration.down, 'rollback'])
 })
 
-it('undoes 146, 145, 144 and 143 newest first around SQL written for the season tables, and applies them again though it throws', async () => {
-  const [seasons, thin, windows, ranks] = [
+it('undoes 147, 146, 145, 144 and 143 newest first around SQL written for the season tables, and applies them again though it throws', async () => {
+  const [seasons, thin, windows, ranks, cross] = [
     '143seasonsToDivisions',
     '144thinSeasons',
     '145practiceWindows',
-    '146fieldRanks'
+    '146fieldRanks',
+    '147crossSchedule'
   ].map(name => migrations.find(step => step.name === name)!)
   const ran: string[] = []
   const run = async (sql: string): Promise<void> => {
@@ -165,6 +166,7 @@ it('undoes 146, 145, 144 and 143 newest first around SQL written for the season 
     /refused/
   )
   expect(ran).deep.equals([
+    cross.down,
     ranks.down,
     windows.down,
     thin.down,
@@ -173,6 +175,7 @@ it('undoes 146, 145, 144 and 143 newest first around SQL written for the season 
     seasons.up,
     thin.up,
     windows.up,
-    ranks.up
+    ranks.up,
+    cross.up
   ])
 })
