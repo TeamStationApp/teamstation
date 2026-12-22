@@ -5500,17 +5500,19 @@ ${text}`
     }
   })
 
-  it("merges real-model's tess over the stand-in's, keeping its other settings, and a section it does not merge still replaces", () => {
+  it("merges real-model's tess and recap over the stand-in's, keeping its other settings, and a section it does not merge still replaces", () => {
     const sections = serviceSections([REAL_MODEL, GOOGLE_MAPS], {
       anthropic: ANTHROPIC_KEY,
       googleMaps: MAPS_KEY
     })
     assert.deepEqual(sections, {
       tess: { apiKey: ANTHROPIC_KEY, baseUrl: ANTHROPIC_API },
+      recap: { apiKey: ANTHROPIC_KEY, baseUrl: ANTHROPIC_API },
       googleMaps: { webApiKey: MAPS_KEY }
     })
     assert.deepEqual(mergedSections([REAL_MODEL, GOOGLE_MAPS, STACK_BUILDS]), [
-      'tess'
+      'tess',
+      'recap'
     ])
     assert.deepEqual(serviceSections([STACK_BUILDS, LOG_COLLECTOR]), {})
     const script = deployScript({
@@ -5526,7 +5528,7 @@ ${text}`
       services: [REAL_MODEL, GOOGLE_MAPS],
       caddyfiles: { direct: '', faults: '' }
     })
-    assert.ok(script.includes(serviceSectionsStep(sections, ['tess'])))
+    assert.ok(script.includes(serviceSectionsStep(sections, ['tess', 'recap'])))
     const dir = mkdtempSync(join(tmpdir(), 'stack-real-model-'))
     try {
       writeFileSync(
@@ -5537,6 +5539,7 @@ ${text}`
             baseUrl: 'http://127.0.0.1:9301/v1',
             model: 'claude-test'
           },
+          recap: { apiKey: 'stub', baseUrl: 'http://127.0.0.1:9301/v1' },
           googleMaps: { webApiKey: 'stub', extra: 1 },
           speech: null
         })
@@ -5547,7 +5550,7 @@ ${text}`
           '-euo',
           'pipefail',
           '-c',
-          `step() { :; }\n${serviceSectionsStep({ ...sections, speech: { apiKey: 's' } }, ['tess', 'speech'])}`
+          `step() { :; }\n${serviceSectionsStep({ ...sections, speech: { apiKey: 's' } }, ['tess', 'recap', 'speech'])}`
         ],
         { cwd: dir }
       )
@@ -5558,6 +5561,10 @@ ${text}`
         apiKey: ANTHROPIC_KEY,
         baseUrl: ANTHROPIC_API,
         model: 'claude-test'
+      })
+      assert.deepEqual(config.recap, {
+        apiKey: ANTHROPIC_KEY,
+        baseUrl: ANTHROPIC_API
       })
       assert.deepEqual(config.googleMaps, { webApiKey: MAPS_KEY })
       assert.deepEqual(config.speech, { apiKey: 's' })
@@ -5680,7 +5687,11 @@ ${text}`
     const sections = serviceSections([REAL_PUSH], keys)
     assert.deepEqual(sections, { push: { apns: fields, logOnly: false } })
     assert.equal(typeof sections.push.apns, 'object')
-    assert.deepEqual(mergedSections([REAL_PUSH, REAL_MODEL]), ['push', 'tess'])
+    assert.deepEqual(mergedSections([REAL_PUSH, REAL_MODEL]), [
+      'push',
+      'tess',
+      'recap'
+    ])
     const dir = mkdtempSync(join(tmpdir(), 'stack-real-push-'))
     try {
       writeFileSync(
