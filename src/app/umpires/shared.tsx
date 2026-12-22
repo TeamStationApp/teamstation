@@ -3,8 +3,14 @@ import { Text, TextInput, type TextInputProps, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
-/** Invalidates both reads and mutations when a screen changes identity. */
-export function useUmpireWork(identity: string): {
+/**
+ * Invalidates both reads and mutations when a screen changes identity.
+ * `onMoves` is called in the update in which the error comes or goes.
+ */
+export function useUmpireWork(
+  identity: string,
+  onMoves?: () => void
+): {
   error: string
   busy: boolean
   run: (work: () => Promise<void>, concurrent?: boolean) => void
@@ -12,6 +18,15 @@ export function useUmpireWork(identity: string): {
 } {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const said = useRef('')
+  const moves = useRef(onMoves)
+  moves.current = onMoves
+  const say = useCallback((next: string): void => {
+    if (said.current === next) return
+    said.current = next
+    setError(next)
+    moves.current?.()
+  }, [])
   const active = useRef(identity)
   const mounted = useRef(true)
   active.current = identity
@@ -33,11 +48,10 @@ export function useUmpireWork(identity: string): {
       if (!concurrent) held.current = true
       pending.current++
       setBusy(true)
-      setError('')
+      say('')
       work()
         .catch((e: unknown) => {
-          if (live())
-            setError(e instanceof Error ? e.message : 'Please try again.')
+          if (live()) say(e instanceof Error ? e.message : 'Please try again.')
         })
         .finally(() => {
           if (!concurrent) held.current = false
@@ -45,7 +59,7 @@ export function useUmpireWork(identity: string): {
           if (live() && pending.current === 0) setBusy(false)
         })
     },
-    [live]
+    [live, say]
   )
   return { error, busy, run, live }
 }

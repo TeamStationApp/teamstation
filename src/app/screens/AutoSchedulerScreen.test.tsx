@@ -24,15 +24,19 @@ import type {
 import { EngineFailureError } from '../../common/scheduler/wire'
 import type { VenueSummary } from '../../common/venues'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { propsAbove } from '../../test/fiberProps'
 import {
   fill,
   find,
+  layOutAll,
   mount,
+  preferMotion,
   press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
 import {
   hasLabel,
   tapLabel,
@@ -40,6 +44,7 @@ import {
   venueDetail,
   venueField
 } from '../../test/venueDom'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
 import {
@@ -986,6 +991,37 @@ describe('the Auto-Scheduler setup', () => {
       expect(disabled(row)).equals(false)
     })
   }
+
+  it(
+    'grows a refused choice’s line in, and collapses it as the next starts',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      try {
+        const controls: Parameters<typeof fakeClient>[1] = { failChoice: true }
+        const fake = fakeClient(setupOf(), controls)
+        await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
+        const flip = async (): Promise<void> => {
+          await press('Avoid manager/head coach double bookings')
+          await settle(10)
+        }
+        await flip()
+        const line = document.querySelector('[role="alert"]')!
+        const held = (): RevealProps => propsAbove<RevealProps>(line, Reveal)[0]
+        expect(held().shown).equals(true)
+        await layOutAll()
+        await settle(300)
+        // The next one stays out.
+        controls.holdChoice = new Promise(() => undefined)
+        await flip()
+        expect(held().shown).equals(false)
+        expect(line.textContent).not.equals('')
+        await settle(500)
+        expect(document.querySelector('[role="alert"]')).equals(null)
+      } finally {
+        putBack()
+      }
+    })
+  )
 
   it('chooses divisions and fields, and blocks building without a field of the size', async () => {
     const fake = fakeClient(setupOf())

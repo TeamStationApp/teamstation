@@ -4,10 +4,15 @@ import { Switch, View } from 'react-native'
 import type { TeamStationClient } from '../../common/api'
 import type { UmpireSettings } from '../../common/umpires'
 import { ListCard, ListRow, SectionHeader } from '../components'
+import { Reveal } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireError, useUmpireWork } from './shared'
+
+/** Between the card and the lines around it. */
+const CARD_GAP_REM = 0.75
+
 export type UmpireSettingsDestination =
   | 'leagueUmpires'
   | 'umpireTypes'
@@ -20,17 +25,20 @@ export function UmpireSettingsCard({
   client,
   league,
   onOpen,
-  onChanged
+  onChanged,
+  onMoves
 }: {
   client: TeamStationClient
   league: string
   onOpen: (screen: UmpireSettingsDestination) => void
   onChanged?: () => void
+  /** Its error line comes or goes, in the same update: what is below moves. */
+  onMoves?: () => void
 }): React.ReactElement {
   const theme = useTheme()
   const [hasLevels, setHasLevels] = useState(false)
   const [settings, setSettings] = useState<UmpireSettings>()
-  const { error, busy, run, live } = useUmpireWork(league)
+  const { error, busy, run, live } = useUmpireWork(league, onMoves)
   // Levels and types, added on the screens pushed over this one, enable the
   // division requirements below.
   const reveals = useSceneReveals()
@@ -58,7 +66,7 @@ export function UmpireSettingsCard({
   }
   const disabled = busy || settings?.management !== true
   return (
-    <View style={{ gap: theme.rem(0.75) }}>
+    <View style={{ gap: theme.rem(CARD_GAP_REM) }}>
       <SectionHeader title="Umpire Management" />
       <ListCard>
         <ListRow
@@ -78,6 +86,7 @@ export function UmpireSettingsCard({
         />
         <ListRow
           title="Manage Umpire Types"
+          fadeMuted
           muted={disabled}
           disabled={disabled}
           onPress={() => {
@@ -86,6 +95,7 @@ export function UmpireSettingsCard({
         />
         <ListRow
           title="Manage Umpire Levels"
+          fadeMuted
           muted={disabled}
           disabled={disabled}
           onPress={() => {
@@ -94,6 +104,7 @@ export function UmpireSettingsCard({
         />
         <ListRow
           title="Set Division Requirements"
+          fadeMuted
           muted={disabled || !hasLevels}
           disabled={disabled || !hasLevels}
           onPress={() => {
@@ -102,6 +113,7 @@ export function UmpireSettingsCard({
         />
         <ListRow
           title="Manage Umpires"
+          fadeMuted
           muted={disabled}
           disabled={disabled}
           onPress={() => {
@@ -110,6 +122,7 @@ export function UmpireSettingsCard({
         />
         <ListRow
           title="Umpire schedule"
+          fadeMuted
           muted={disabled}
           disabled={disabled}
           onPress={() => {
@@ -118,6 +131,7 @@ export function UmpireSettingsCard({
         />
         <ListRow
           title="Manage Umpire Game Notes"
+          fadeMuted
           muted={disabled}
           disabled={disabled}
           onPress={() => {
@@ -128,6 +142,7 @@ export function UmpireSettingsCard({
           title="Enable Team Credits"
           subtitle="Allow umpires to credit teams that they are a member of."
           subtitleNumberOfLines={0}
+          fadeMuted
           muted={disabled}
           disabled={disabled}
           toggle
@@ -150,7 +165,9 @@ export function UmpireSettingsCard({
           }}
         />
       </ListCard>
-      <UmpireError error={error} />
+      <Reveal shown={error !== ''} gapBefore={theme.rem(CARD_GAP_REM)}>
+        <UmpireError error={error} />
+      </Reveal>
     </View>
   )
 }

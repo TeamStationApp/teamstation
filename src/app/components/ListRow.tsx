@@ -8,6 +8,7 @@ import { ButtonIcon } from './ButtonIcon'
 import { Emblem } from './Emblem'
 import { GroupEmblem, type GroupEmblemProps } from './GroupEmblem'
 import type { IconName } from './Icon'
+import { MutedMark, MutedText } from './MutedText'
 import { PersonEmblem, type PersonEmblemProps } from './PersonEmblem'
 import { spacePress } from './spacePress'
 
@@ -46,6 +47,8 @@ export interface ListRowProps {
   disabled?: boolean
   /** Opt-in muted text and navigation marks for unavailable rows. */
   muted?: boolean
+  /** `muted` changes with a fade, for a row that stays drawn as it does. */
+  fadeMuted?: boolean
   title: string
   /** Defaults to one line; zero allows a setting label to wrap. */
   titleNumberOfLines?: number
@@ -79,7 +82,10 @@ export interface ListRowProps {
   trailing?: string
   /** Sits where a badge would, ahead of the chevron. */
   end?: React.ReactNode
-  /** The chevron's `layout`, for a row that changes height in place. */
+  /**
+   * The chevron's `layout`, for a row that changes height in place. Given at
+   * all, even as `undefined`, the chevron has a view of its own to move.
+   */
   chevronLayout?: BaseAnimationBuilder
   onPress?: () => void
   /** False for a row that opens on a tap but draws no chevron. */
@@ -124,6 +130,20 @@ export function ListRow(props: ListRowProps): React.ReactElement {
   const toggle = props.toggle === true && onPress != null
   const ownID = useId()
   const subtitleID = props.subtitleID ?? (toggle ? ownID : undefined)
+  const muted = props.muted === true
+  const fades = props.fadeMuted === true
+  const mark = (
+    <MutedMark
+      muted={muted}
+      fades={fades}
+      draw={faint => (
+        <ButtonIcon
+          name="chevron_right"
+          color={faint ? theme.tertiaryTextColor : theme.secondaryTextColor}
+        />
+      )}
+    />
+  )
 
   const content = (
     <>
@@ -143,33 +163,38 @@ export function ListRow(props: ListRowProps): React.ReactElement {
           )
         ))}
       <View style={props.keepTitle === true ? styles.keptText : styles.text}>
-        <Text
-          style={[
-            styles.title,
-            props.keepTitle === true && styles.keptTitle,
-            props.muted === true && styles.muted
-          ]}
+        <MutedText
+          muted={muted}
+          fades={fades}
+          color={theme.primaryTextColor}
+          style={[styles.title, props.keepTitle === true && styles.keptTitle]}
           numberOfLines={props.titleNumberOfLines ?? 1}
         >
           {title}
-        </Text>
+        </MutedText>
         {subtitle != null && (
-          <Text
+          <MutedText
+            muted={muted}
+            fades={fades}
+            color={theme.secondaryTextColor}
             id={subtitleID}
-            style={[styles.subtitle, props.muted === true && styles.muted]}
+            style={styles.subtitle}
             numberOfLines={subtitleNumberOfLines}
           >
             {subtitle}
-          </Text>
+          </MutedText>
         )}
         {props.detail != null && (
-          <Text
-            style={[styles.subtitle, props.muted === true && styles.muted]}
+          <MutedText
+            muted={muted}
+            fades={fades}
+            color={theme.secondaryTextColor}
+            style={styles.subtitle}
             numberOfLines={1}
             testID={props.detailTestID}
           >
             {props.detail}
-          </Text>
+          </MutedText>
         )}
         {props.detailContent}
       </View>
@@ -191,18 +216,14 @@ export function ListRow(props: ListRowProps): React.ReactElement {
       ) : (
         end
       )}
-      {onPress != null && !toggle && props.chevron !== false && (
-        <Animated.View layout={props.chevronLayout}>
-          <ButtonIcon
-            name="chevron_right"
-            color={
-              props.muted === true
-                ? theme.tertiaryTextColor
-                : theme.secondaryTextColor
-            }
-          />
-        </Animated.View>
-      )}
+      {onPress != null &&
+        !toggle &&
+        props.chevron !== false &&
+        ('chevronLayout' in props ? (
+          <Animated.View layout={props.chevronLayout}>{mark}</Animated.View>
+        ) : (
+          mark
+        ))}
     </>
   )
 
@@ -272,7 +293,6 @@ export const getListRowStyles = cacheStyles((theme: Theme) => ({
     gap: theme.rem(theme.spaceMdRem),
     padding: theme.rem(theme.cardContentInsetRem)
   },
-  muted: { color: theme.tertiaryTextColor },
   // A press on the switch is a press on its row.
   passive: { pointerEvents: 'none' as const },
   pressed: {
