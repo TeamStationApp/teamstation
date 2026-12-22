@@ -45,6 +45,7 @@ struct Period {
 };
 
 struct Division {
+  int league = -1;  // -1: not sent
   std::string id = "sea_demo";
   std::vector<std::string> participants{"tem_hawks", "tem_owls", "tem_foxes", "tem_bears"};
   std::vector<std::string> fieldIds{"fld_one"};
@@ -73,6 +74,15 @@ struct Field {
   std::vector<std::string> blackouts;
   int switchMinutes = 30;
   std::string timezone = "America/Chicago";
+  // Each league's hours on it, by league; an empty list for a league that does
+  // not use it. Not sent when there are none.
+  std::vector<std::vector<Hours>> leagues;
+};
+
+struct Group {
+  std::string id = "grp_majors";
+  std::vector<std::string> divisions;
+  int interleague = 0;
 };
 
 struct Game {
@@ -116,6 +126,8 @@ struct Required {
 };
 
 struct Run {
+  std::vector<std::string> leagues;  // not sent when empty
+  std::vector<Group> groups;         // not sent when empty
   std::vector<Division> divisions{Division{}};
   std::vector<Field> fields{Field{}};
   std::vector<Game> fixed;
@@ -165,15 +177,51 @@ inline void nullable(Writer& out, const std::string& value) {
     out.string(value);
 }
 
+inline void availability(Writer& out, const Field& field, const std::vector<Hours>& open) {
+  out.beginObject();
+  out.key("startsOn").string("2026-10-01");
+  out.key("endsOn").string("2027-09-30");
+  out.key("hours");
+  hours(out, open);
+  if (field.windows) {
+    out.key("windows").beginArray().beginObject();
+    out.key("from").string("0001-01-01");
+    out.key("hours");
+    hours(out, open);
+    out.endObject().endArray();
+  }
+  out.key("blackouts");
+  strings(out, field.blackouts);
+  out.key("timezone").string(field.timezone);
+  out.endObject();
+}
+
 inline std::string request(const Run& run) {
   Writer out;
   out.beginObject();
   out.key("input").beginObject();
+  if (!run.leagues.empty()) {
+    out.key("leagues");
+    strings(out, run.leagues);
+  }
+  if (!run.groups.empty()) {
+    out.key("groups").beginArray();
+    for (const Group& group : run.groups) {
+      out.beginObject();
+      out.key("id").string(group.id);
+      out.key("divisionIds");
+      strings(out, group.divisions);
+      out.key("interleagueGames").integer(group.interleague);
+      out.endObject();
+    }
+    out.endArray();
+  }
   out.key("divisions").beginArray();
   for (const Division& division : run.divisions) {
     out.beginObject();
     out.key("id").string(division.id);
     out.key("name").string(division.id);
+    if (division.league >= 0) out.key("league").integer(division.league);
     out.key("participants");
     strings(out, division.participants);
     if (division.olderKeys) {
@@ -218,22 +266,18 @@ inline std::string request(const Run& run) {
     out.key("venueName").string("Demo Park");
     out.key("sizes");
     strings(out, field.sizes);
-    out.key("availability").beginObject();
-    out.key("startsOn").string("2026-10-01");
-    out.key("endsOn").string("2027-09-30");
-    out.key("hours");
-    hours(out, field.hours);
-    if (field.windows) {
-      out.key("windows").beginArray().beginObject();
-      out.key("from").string("0001-01-01");
-      out.key("hours");
-      hours(out, field.hours);
-      out.endObject().endArray();
+    out.key("availability");
+    availability(out, field, field.hours);
+    if (!field.leagues.empty()) {
+      out.key("availabilityByLeague").beginArray();
+      for (const std::vector<Hours>& open : field.leagues) {
+        if (open.empty())
+          out.null();
+        else
+          availability(out, field, open);
+      }
+      out.endArray();
     }
-    out.key("blackouts");
-    strings(out, field.blackouts);
-    out.key("timezone").string(field.timezone);
-    out.endObject();
     out.key("switchMinutes").integer(field.switchMinutes);
     out.endObject();
   }
@@ -361,6 +405,99 @@ inline int regular(const teamstation::scheduler::json::Value& built, size_t divi
   REQUIRE(targets != nullptr);
   REQUIRE(targets->array.size() > division);
   return static_cast<int>(targets->array[division].find("regular")->number);
+}
+
+// A league's division of `count` teams, `tem_<prefix>_1` on, on its own field
+// `fld_<prefix>` of the league.
+inline Division leagueDivision(const std::string& prefix, int league, int count, int games) {
+  Division division;
+  division.id = "sea_" + prefix;
+  division.league = league;
+  division.participants.clear();
+  for (int i = 1; i <= count; ++i)
+    division.participants.push_back("tem_" + prefix + "_" + std::to_string(i));
+  division.fieldIds = {"fld_" + prefix};
+  division.regularGames = games;
+  division.maxWeekdays = 1;
+  division.maxWeekend = 1;
+  division.startsOn = "2027-03-01";
+  division.endsOn = "2027-06-13";
+  division.windows = {
+      {"2027-03-01", "2027-06-13", {{{1, 2, 3, 4, 5}, "17:00", "21:00"}, {{6}, "08:00", "18:00"}}}};
+  return division;
+}
+
+inline Field leagueField(const std::string& prefix, int league, int leagues,
+                         const std::vector<Hours>& open) {
+  Field field;
+  field.id = "fld_" + prefix;
+  field.hours = open;
+  field.leagues.resize(static_cast<size_t>(leagues));
+  field.leagues[static_cast<size_t>(league)] = open;
+  return field;
+}
+
+// Westside and Eastside, each with Majors and Minors on fields of their own;
+// the two Majors in one group. Westside plays weekday evenings and Saturdays,
+// Eastside a little later on weekdays and Saturday mornings only.
+inline Run twoLeagues(int teams = 4, int games = 12, int interleague = 3) {
+  Run run;
+  run.leagues = {"lea_west", "lea_east"};
+  const std::vector<Hours> west{{{1, 2, 3, 4, 5}, "17:30", "19:10"}, {{6}, "08:00", "18:00"}};
+  const std::vector<Hours> east{{{1, 2, 3, 4, 5}, "18:00", "19:45"}, {{6}, "08:30", "13:00"}};
+  run.divisions = {leagueDivision("westmajors", 0, teams, games),
+                   leagueDivision("westminors", 0, 4, 4),
+                   leagueDivision("eastmajors", 1, teams, games),
+                   leagueDivision("eastminors", 1, 4, 4)};
+  run.fields = {leagueField("westmajors", 0, 2, west), leagueField("westminors", 0, 2, west),
+                leagueField("eastmajors", 1, 2, east), leagueField("eastminors", 1, 2, east)};
+  run.groups = {{"grp_majors", {"sea_westmajors", "sea_eastmajors"}, interleague}};
+  return run;
+}
+
+// Three leagues' 10U divisions, of these sizes, in one group.
+inline Run threeLeagues(const std::vector<int>& sizes, int games, int interleague) {
+  Run run;
+  run.leagues = {"lea_west", "lea_east", "lea_north"};
+  run.divisions.clear();
+  run.fields.clear();
+  Group group{"grp_10u", {}, interleague};
+  const char* names[] = {"west", "east", "north"};
+  for (int league = 0; league < 3; ++league) {
+    const std::string name = names[league];
+    run.divisions.push_back(
+        leagueDivision(name, league, sizes[static_cast<size_t>(league)], games));
+    run.fields.push_back(leagueField(
+        name, league, 3, {{{1, 2, 3, 4, 5}, "17:30", "19:10"}, {{6}, "08:00", "18:00"}}));
+    group.divisions.push_back(run.divisions.back().id);
+  }
+  run.groups = {group};
+  return run;
+}
+
+// The largest run one build supports, or a league more: each league a 10-team
+// 10U, all in one group of 4 interleague games, and an 8-team Minors, on 300
+// slots each (75 days of four).
+inline Run largestRun(int leagues) {
+  Run run;
+  run.divisions.clear();
+  run.fields.clear();
+  Group group{"grp_10u", {}, 4};
+  const std::vector<int> everyDay{0, 1, 2, 3, 4, 5, 6};
+  for (int league = 0; league < leagues; ++league) {
+    run.leagues.push_back("lea_" + std::to_string(league));
+    for (const auto& [prefix, teams] : {std::pair<std::string, int>{"tens", 10}, {"minors", 8}}) {
+      const std::string name = prefix + std::to_string(league);
+      Division division = leagueDivision(name, league, teams, 12);
+      division.endsOn = "2027-05-14";
+      division.windows = {{"2027-03-01", "2027-05-14", {{everyDay, "08:00", "14:30"}}}};
+      run.divisions.push_back(division);
+      run.fields.push_back(leagueField(name, league, leagues, {{everyDay, "08:00", "14:30"}}));
+      if (teams == 10) group.divisions.push_back(division.id);
+    }
+  }
+  run.groups = {group};
+  return run;
 }
 
 }  // namespace fixtures
