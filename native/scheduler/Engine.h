@@ -1,8 +1,10 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <memory>
@@ -68,8 +70,21 @@ struct Field {
   int id = 0;
   std::string name;
   std::vector<int> sizes;
+  // The driving league's times, and the zone the field keeps for every league.
   Availability availability;
+  // Each run league's times, by league; none for a league that does not use
+  // the field. Empty in a one-league run, which reads `availability`.
+  std::vector<std::optional<Availability>> availabilities;
   int switchMinutes = 0;
+
+  // The times a league has on the field; nullptr when it has none.
+  const Availability* availabilityOf(int league) const {
+    if (availabilities.empty()) return &availability;
+    if (league < 0 || league >= static_cast<int>(availabilities.size()) ||
+        !availabilities[league])
+      return nullptr;
+    return &*availabilities[league];
+  }
 };
 
 enum class Doubleheaders { Never, IfNecessary, Allowed };
@@ -96,6 +111,21 @@ struct Division {
   Settings settings;
   // Every active team of the division.
   std::vector<int> participants;
+  // Its league, an index into the run's.
+  int league = 0;
+  // Its division group, an index into `Input::groups`; -1 for none.
+  int group = -1;
+  // Its group's crossovers for each team, out of `regularGames`.
+  int interleague = 0;
+};
+
+// Divisions, of one league or several, whose teams also play each other:
+// crossovers, each on the home team's division's fields at its times.
+struct Group {
+  std::string id;
+  std::vector<int> divisions;  // indexes into the run's divisions
+  // The crossovers each team plays, out of its division's `regularGames`.
+  int interleague = 0;
 };
 
 struct Booking {
@@ -131,12 +161,23 @@ struct WeeklyGame {
   Instant start = 0;
 };
 
+// A crossover's group and its teams' own divisions; `group` -1 for a game of
+// one division.
+struct Crossing {
+  int group = -1;
+  int home = -1;
+  int away = -1;
+  explicit operator bool() const { return group >= 0; }
+};
+
 struct Matchup {
   std::string key;
+  // The division whose slots it takes: a crossover's home team's.
   std::string divisionId;
   int home = 0;
   int away = 0;
   bool exhibition = false;
+  Crossing crossing{};
 };
 
 struct Input {
@@ -146,6 +187,7 @@ struct Input {
   Names sizes;
   std::vector<int> headCoaches;  // manager per team, -1 for none
   std::vector<Division> divisions;
+  std::vector<Group> groups;
   std::vector<Field> fields;
   std::vector<Booking> bookings;
   std::vector<FixedGame> fixed;
@@ -243,6 +285,12 @@ struct FixedPoint {
   GamePoint point;
 };
 
+// A fixed game between two divisions of a group.
+struct FixedCrossover {
+  FixedPoint fixed;
+  Crossing crossing;
+};
+
 struct WeeklyPoint {
   std::vector<int> teams;
   GamePoint point;
@@ -261,15 +309,16 @@ struct DivisionContext {
   Supply supply;
   int firstDay = 0;
   int lastDay = 0;
+  // Its own fixed games; crossovers are the run's (`RunContext::crossovers`).
   std::vector<FixedPoint> fixed;
-  std::vector<WeeklyPoint> weeklyGames;
   // Per slot: 1 where its field is free of hard holds.
   std::vector<uint8_t> fieldFree;
   // Per slot: 1 where it runs into a soft booking's field hold.
   std::vector<uint8_t> fieldSoft;
   // Whether any slot does.
   bool hasSoft = false;
-  // Per team id; empty for a team the division does not know.
+  // Per team id; empty for a team the division does not know. The teams of
+  // its group's other divisions are known: they visit in crossovers.
   std::vector<std::vector<uint8_t>> teamFree;
 
   const Settings& settings() const { return division->settings; }
@@ -281,11 +330,30 @@ struct DivisionContext {
   }
 };
 
+// A team's day and week limits. They count every game it plays in the run,
+// crossovers and other divisions' included; a team in several divisions keeps
+// the tightest of theirs.
+struct TeamLimits {
+  bool oneADay = false;
+  int64_t weekdays = 1;
+  int64_t weekend = 1;
+
+  int64_t most(bool onWeekend) const { return onWeekend ? weekend : weekdays; }
+};
+TeamLimits limitsOf(const Settings& settings);
+
 struct RunContext {
   std::shared_ptr<Input> input;
   std::shared_ptr<LocalClock> clock;
   std::vector<DivisionContext> divisions;
   std::unordered_map<std::string, int> divisionById;
+  // Per team: the run's divisions it plays in, and its limits (none for a
+  // team of no division, which keeps those of the division it is asked in).
+  std::vector<std::vector<int>> divisionsOf;
+  std::vector<std::optional<TeamLimits>> limits;
+  std::vector<FixedCrossover> crossovers;
+  // Every game the weekly maximums count, whichever division it is filed in.
+  std::vector<WeeklyPoint> weeklyGames;
   std::vector<bool> active;  // per team, in a partial run
   bool hasRequired = false;
   std::vector<Matchup> required;  // those of the run's divisions
@@ -295,6 +363,13 @@ struct RunContext {
            (team >= 0 && team < static_cast<int>(active.size()) && active[team]);
   }
   const DivisionContext* divisionOf(const std::string& id) const;
+  bool playsIn(int team, int division) const;
+  // The division of the same group a team visits `division` from; -1 when it
+  // plays in `division` itself, or in none of the group's.
+  int visitsFrom(int team, int division) const;
+  // Whether a game filed in a division is a crossover, and of what.
+  Crossing crossingOf(const std::string& divisionId, int home, int away) const;
+  TeamLimits limitsFor(const DivisionContext& division, int team) const;
   const std::string& zoneOf(const DivisionContext& division, int field) const;
   const Field* fieldById(int field) const;
 };
@@ -347,23 +422,23 @@ class Occupancy {
              const Slot& slot);
   void unplace(int64_t id, const DivisionContext& division, int home, int away,
                const Slot& slot);
-  int gamesOn(const DivisionContext& division, int team, int day) const;
+  // The team's games that day, in any division of the run.
+  int gamesOn(int team, int day) const;
 
  private:
   void managerHolds(const std::vector<int>& teams, const Hold& hold, bool add);
   DayBuckets& bucketsOf(std::unordered_map<int, DayBuckets>& map, int key);
   bool runsInto(const std::unordered_map<int, DayBuckets>& holds,
                 const DivisionContext& division, const Slot& slot) const;
-  void count(std::unordered_map<int, std::unordered_map<int64_t, int>>& counts,
-             const DivisionContext& division, int team, int day, int by);
 
   const RunContext& context_;
   std::unordered_map<int, DayBuckets> fields_;
   std::unordered_map<int, DayBuckets> softFields_;
   std::unordered_map<int, DayBuckets> managers_;
   std::unordered_map<int, DayBuckets> teams_;
-  std::unordered_map<int, std::unordered_map<int64_t, int>> dayCounts_;
-  std::unordered_map<int, std::unordered_map<int64_t, int>> weeklyCounts_;
+  // Per team and day.
+  std::unordered_map<int, std::unordered_map<int, int>> dayCounts_;
+  std::unordered_map<int, std::unordered_map<int, int>> weeklyCounts_;
 };
 
 // gameWeekPart in src/common/gameWeekPart.ts.
@@ -406,15 +481,40 @@ std::vector<std::pair<int, int>> regularPairs(
     std::map<std::pair<int, int>, int>& met, int cap);
 std::vector<std::pair<int, int>> orient(
     const std::vector<std::pair<int, int>>& pairs,
-    const std::vector<const FixedGame*>& fixed);
+    const std::vector<const FixedGame*>& fixed,
+    // What a team has hosted beyond what it visited outside `fixed`.
+    const std::vector<std::pair<int, int>>& leans = {});
 std::vector<Matchup> keyMatchups(const Input& input, const std::string& divisionId,
                                  const std::vector<std::pair<int, int>>& oriented);
 std::vector<Matchup> divisionMatchups(const RunContext& context,
                                     const DivisionContext& division,
                                     const Targets& targets, uint32_t seed);
 
+// A team of a division group, under one of the group's divisions.
+struct GroupTeam {
+  int team = 0;
+  int division = 0;
+};
+// The group's teams playing in this run, each once, in the run's order.
+std::vector<GroupTeam> groupTeams(const RunContext& context, int group);
+
+// A team's crossovers, at home and away.
+struct Hosting {
+  int home = 0;
+  int away = 0;
+  int games() const { return home + away; }
+  // How far its home and away games are more than one apart.
+  int uneven() const { return std::max(0, std::abs(home - away) - 1); }
+};
+// Each team's fixed crossovers; exhibitions count, as every crossover does.
+std::unordered_map<int, Hosting> fixedHosting(const RunContext& context, int group);
+// Whether a team of the group may play a crossover hosted by the division.
+bool canVisit(const RunContext& context, const GroupTeam& away, int division);
+
 // -------------------------------------------------------------- counts
 
+// The games each team plays inside its division: all it is asked for, less its
+// group's crossovers.
 Targets requestedTargets(const DivisionContext& division);
 Targets floorTargets(const RunContext& context, const DivisionContext& division);
 bool oddTotal(const RunContext& context, const DivisionContext& division,
@@ -454,7 +554,8 @@ Cause fieldTimeCause(const DivisionContext& division, GameKind kind, int request
 Cause managerCause(const DivisionContext& division, GameKind kind, int requested,
                    int team);
 int fieldCapacity(const RunContext& context, const DivisionContext& division);
-int teamCapacity(const DivisionContext& division, int team, bool ownTime);
+int teamCapacity(const RunContext& context, const DivisionContext& division, int team,
+                 bool ownTime);
 std::optional<int> blockedByManager(const RunContext& context,
                                     const DivisionContext& division,
                                     const std::vector<Matchup>& matchups,
@@ -463,6 +564,8 @@ bool weekPartCause(const RunContext& context, const DivisionContext& division,
                    const std::vector<Matchup>& matchups);
 Cause capacityCause(const RunContext& context, const DivisionContext& division,
                     GameKind kind, int requested);
+// Whether a crossover of the group (of `team`, when given) has an open slot.
+bool crossoverOpen(const RunContext& context, int group, int team = -1);
 std::optional<Cause> blockingCause(const RunContext& context);
 Cause requiredCause(const RunContext& context, const DivisionContext& division,
                     const std::vector<Matchup>& unplaced);
@@ -478,7 +581,9 @@ constexpr int kScarcity = 5;
 constexpr int kPreference = 6;
 // Games on another league's soft bookings: only an unplaced game is worse.
 constexpr int kBookedOver = 7;
-constexpr int kTerms = 8;
+// Crossovers beyond a team's first in a week.
+constexpr int kCrossSpread = 8;
+constexpr int kTerms = 9;
 using Score = std::array<double, kTerms>;
 using Order = std::vector<int>;
 extern const Order kTrueOrder;
@@ -495,8 +600,8 @@ class TeamTally {
  public:
   TeamTally(int planned, int firstDay, int lastDay)
       : planned(planned), firstDay(firstDay), lastDay(lastDay) {}
-  void add(const GamePoint& point);
-  void remove(const GamePoint& point);
+  void add(const GamePoint& point, bool crossover = false);
+  void remove(const GamePoint& point, bool crossover = false);
   std::vector<int> spanDays() const;
   int backToBack(const std::vector<int>& days) const;
   int backToBack() const { return backToBack(spanDays()); }
@@ -510,6 +615,9 @@ class TeamTally {
   std::array<int, 7> weekdays{};
   std::vector<int> days;
   int doubleheaders = 0;
+  // Crossovers per week, by its Monday, and those beyond the first of one.
+  std::map<int, int> crossWeeks;
+  int crowdedCrossovers = 0;
   int planned;
   int firstDay;
   int lastDay;
@@ -523,8 +631,12 @@ class DivisionLedger {
  public:
   DivisionLedger(const RunContext& context, const DivisionContext& division,
                int games, const std::unordered_map<int, int>& planned);
-  void add(int home, int away, const Slot& slot);
-  void remove(int home, int away, const Slot& slot);
+  // A game takes, or leaves, one of the division's slots.
+  void take(const Slot& slot);
+  void leave(const Slot& slot);
+  // One of the division's teams plays, or no longer plays, a game.
+  void play(int team, const GamePoint& point, bool crossover);
+  void unplay(int team, const GamePoint& point, bool crossover);
   Score score();
   TeamTally* tally(int team);
 
@@ -563,7 +675,7 @@ std::vector<const Placement*> chooseOptions(const std::vector<Placement>& candid
 
 // The exact settlement: the counts and the slots that reach them.
 struct Settlement {
-  std::vector<Targets> targets;  // per division
+  std::vector<Targets> targets;  // per division, without its crossovers
   std::vector<Matchup> matchups;
   std::vector<const Slot*> slots;
   // The exact cause of each short count, by division and kind.

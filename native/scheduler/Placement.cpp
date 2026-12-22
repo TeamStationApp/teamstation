@@ -2,19 +2,21 @@
 // (`placeFromSteps`, `polishSteps`).
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 
 #include "Engine.h"
 
 namespace teamstation::scheduler {
 
 const Order kTrueOrder{kUnplaced,  kBookedOver, kDoubleheaders, kPreference,
-                       kTimeOfDay, kSpacing,    kWeekday,       kScarcity};
+                       kTimeOfDay, kSpacing,    kWeekday,       kScarcity,
+                       kCrossSpread};
 const std::vector<Order> kWeightings{
     kTrueOrder,
     {kUnplaced, kBookedOver, kDoubleheaders, kPreference, kTimeOfDay, kSpacing,
-     kScarcity, kWeekday},
+     kScarcity, kWeekday, kCrossSpread},
     {kUnplaced, kBookedOver, kDoubleheaders, kPreference, kSpacing, kWeekday,
-     kScarcity, kTimeOfDay}};
+     kScarcity, kTimeOfDay, kCrossSpread}};
 
 namespace {
 constexpr double kEpsilon = 1e-9;
@@ -41,7 +43,13 @@ double mixDeviation(const int* counts, int length, int games, const int* supply,
 
 // ------------------------------------------------------------- the tally
 
-void TeamTally::add(const GamePoint& point) {
+namespace {
+// The Monday of a day's week.
+int mondayOf(int day) { return static_cast<int>(floorDiv(gameWeekPart(day).key, 2)); }
+}  // namespace
+
+void TeamTally::add(const GamePoint& point, bool crossover) {
+  if (crossover && ++crossWeeks[mondayOf(point.day)] > 1) ++crowdedCrossovers;
   const auto at = std::lower_bound(days.begin(), days.end(), point.day);
   if (at != days.end() && *at == point.day) ++doubleheaders;
   days.insert(at, point.day);
@@ -51,7 +59,8 @@ void TeamTally::add(const GamePoint& point) {
   cached_ = false;
 }
 
-void TeamTally::remove(const GamePoint& point) {
+void TeamTally::remove(const GamePoint& point, bool crossover) {
+  if (crossover && --crossWeeks[mondayOf(point.day)] > 0) --crowdedCrossovers;
   const auto at = std::lower_bound(days.begin(), days.end(), point.day);
   const auto next = days.erase(at);
   if (next != days.end() && *next == point.day) --doubleheaders;
@@ -144,8 +153,13 @@ DivisionLedger::DivisionLedger(const RunContext& context, const DivisionContext&
   }
   for (const FixedPoint& fixed : division.fixed) {
     const FixedGame& game = context.input->fixed[fixed.game];
-    if (TeamTally* home = tally(game.home)) home->add(fixed.point);
-    if (TeamTally* away = tally(game.away)) away->add(fixed.point);
+    play(game.home, fixed.point, false);
+    play(game.away, fixed.point, false);
+  }
+  for (const auto& [fixed, crossing] : context.crossovers) {
+    const FixedGame& game = context.input->fixed[fixed.game];
+    if (crossing.home == division.index) play(game.home, fixed.point, true);
+    if (crossing.away == division.index) play(game.away, fixed.point, true);
   }
 }
 
@@ -154,17 +168,21 @@ TeamTally* DivisionLedger::tally(int team) {
   return found == at_.end() ? nullptr : &tallies[found->second].second;
 }
 
-void DivisionLedger::add(int home, int away, const Slot& slot) {
-  if (TeamTally* tally = this->tally(home)) tally->add(slot.point);
-  if (TeamTally* tally = this->tally(away)) tally->add(slot.point);
+void DivisionLedger::play(int team, const GamePoint& point, bool crossover) {
+  if (TeamTally* tally = this->tally(team)) tally->add(point, crossover);
+}
+
+void DivisionLedger::unplay(int team, const GamePoint& point, bool crossover) {
+  if (TeamTally* tally = this->tally(team)) tally->remove(point, crossover);
+}
+
+void DivisionLedger::take(const Slot& slot) {
   ++placed;
   scarcity += slot.scarcity;
   bookedOver += division->fieldSoft[slot.index];
 }
 
-void DivisionLedger::remove(int home, int away, const Slot& slot) {
-  if (TeamTally* tally = this->tally(home)) tally->remove(slot.point);
-  if (TeamTally* tally = this->tally(away)) tally->remove(slot.point);
+void DivisionLedger::leave(const Slot& slot) {
   --placed;
   scarcity -= slot.scarcity;
   bookedOver -= division->fieldSoft[slot.index];
@@ -178,6 +196,7 @@ Score DivisionLedger::score() {
   double spacing = 0;
   double weekday = 0;
   double nonpreferred = 0;
+  double crowded = 0;
   for (auto& [team, tally] : tallies) {
     const int weekend = tally.weekdays[0] + tally.weekdays[6];
     nonpreferred += settings.preferWeekdays ? weekend : tally.games - weekend;
@@ -186,10 +205,11 @@ Score DivisionLedger::score() {
     timeOfDay += terms[1];
     spacing += terms[2];
     weekday += terms[3];
+    crowded += tally.crowdedCrossovers;
   }
   return {static_cast<double>(games - placed), doubleheaders, timeOfDay, spacing,
           weekday, static_cast<double>(scarcity), nonpreferred,
-          static_cast<double>(bookedOver)};
+          static_cast<double>(bookedOver), crowded};
 }
 
 int searchBudget(int games) { return std::min(20'000, 400 * games); }
@@ -228,52 +248,79 @@ class Search {
  public:
   struct Game {
     const Matchup* matchup;
+    // Whose slots it takes: its ledger and its pool are this division's.
     const DivisionContext* division;
-    int ledger;
-    int placed;  // the division's pool
+    // Its teams' own divisions, whose ledgers tally them.
+    int home;
+    int away;
     const Slot* slot = nullptr;
   };
 
   Search(const RunContext& context, const std::vector<Matchup>& matchups,
          const Order& order)
       : context(context), order(order), occupancy(context) {
-    std::unordered_map<std::string, int> byDivision;
-    for (const DivisionContext& division : context.divisions) {
-      std::unordered_map<int, int> planned;
-      for (const FixedPoint& fixed : division.fixed)
-        if (fixed.point.day >= division.firstDay && fixed.point.day <= division.lastDay) {
-          const FixedGame& game = context.input->fixed[fixed.game];
-          planned[game.home]++;
-          planned[game.away]++;
-        }
-      int count = 0;
-      for (const Matchup& matchup : matchups)
-        if (matchup.divisionId == division.division->id) {
-          planned[matchup.home]++;
-          planned[matchup.away]++;
-          ++count;
-        }
-      byDivision[division.division->id] = static_cast<int>(ledgers.size());
-      ledgers.emplace_back(context, division, count, planned);
-      pools.emplace_back();
+    // Each division's games and its teams' planned games, by its index.
+    std::vector<int> counts(context.divisions.size(), 0);
+    std::vector<std::unordered_map<int, int>> planned(context.divisions.size());
+    auto plan = [&](int index, int team, const GamePoint& point) {
+      const DivisionContext& division = context.divisions[index];
+      if (point.day >= division.firstDay && point.day <= division.lastDay)
+        planned[index][team]++;
+    };
+    for (const DivisionContext& division : context.divisions)
+      for (const FixedPoint& fixed : division.fixed) {
+        const FixedGame& game = context.input->fixed[fixed.game];
+        plan(division.index, game.home, fixed.point);
+        plan(division.index, game.away, fixed.point);
+      }
+    for (const auto& [fixed, crossing] : context.crossovers) {
+      const FixedGame& game = context.input->fixed[fixed.game];
+      plan(crossing.home, game.home, fixed.point);
+      plan(crossing.away, game.away, fixed.point);
     }
     for (size_t i = 0; i < matchups.size(); ++i) {
-      const auto found = byDivision.find(matchups[i].divisionId);
-      if (found == byDivision.end())
-        throw Failure("broken", "No division " + matchups[i].divisionId + " in the run");
-      games.push_back({&matchups[i], &context.divisions[found->second], found->second,
-                       found->second});
+      const Matchup& matchup = matchups[i];
+      const DivisionContext* division = context.divisionOf(matchup.divisionId);
+      if (division == nullptr)
+        throw Failure("broken", "No division " + matchup.divisionId + " in the run");
+      const bool crossover = static_cast<bool>(matchup.crossing);
+      games.push_back({&matchup, division, crossover ? matchup.crossing.home : division->index,
+                       crossover ? matchup.crossing.away : division->index});
+      counts[division->index]++;
+      planned[games.back().home][matchup.home]++;
+      planned[games.back().away][matchup.away]++;
       unplaced.add(static_cast<int>(i));
     }
+    for (const DivisionContext& division : context.divisions)
+      ledgers.emplace_back(context, division, counts[division.index], planned[division.index]);
+    pools.resize(context.divisions.size());
+  }
+
+  // The score of the divisions a change to these games touches.
+  Score scoreOf(std::initializer_list<int> changed) {
+    std::vector<int> touched;
+    for (const int i : changed)
+      for (const int index : {games[i].division->index, games[i].home, games[i].away})
+        if (std::find(touched.begin(), touched.end(), index) == touched.end())
+          touched.push_back(index);
+    Score out{};
+    for (const int index : touched) {
+      const Score score = ledgers[index].score();
+      for (int t = 0; t < kTerms; ++t) out[t] += score[t];
+    }
+    return out;
   }
 
   void put(int i, const Slot* slot) {
     Game& game = games[i];
     occupancy.place(i, *game.division, game.matchup->home, game.matchup->away, *slot);
-    ledgers[game.ledger].add(game.matchup->home, game.matchup->away, *slot);
+    const bool crossover = static_cast<bool>(game.matchup->crossing);
+    ledgers[game.division->index].take(*slot);
+    ledgers[game.home].play(game.matchup->home, slot->point, crossover);
+    ledgers[game.away].play(game.matchup->away, slot->point, crossover);
     game.slot = slot;
     unplaced.remove(i);
-    pools[game.placed].add(i);
+    pools[game.division->index].add(i);
     anyPlaced.add(i);
   }
 
@@ -281,9 +328,12 @@ class Search {
     Game& game = games[i];
     const Slot* slot = game.slot;
     occupancy.unplace(i, *game.division, game.matchup->home, game.matchup->away, *slot);
-    ledgers[game.ledger].remove(game.matchup->home, game.matchup->away, *slot);
+    const bool crossover = static_cast<bool>(game.matchup->crossing);
+    ledgers[game.division->index].leave(*slot);
+    ledgers[game.home].unplay(game.matchup->home, slot->point, crossover);
+    ledgers[game.away].unplay(game.matchup->away, slot->point, crossover);
     game.slot = nullptr;
-    pools[game.placed].remove(i);
+    pools[game.division->index].remove(i);
     anyPlaced.remove(i);
     unplaced.add(i);
     return slot;
@@ -320,32 +370,30 @@ class Search {
   }
 
   void tryMoving(const Random& random, int i) {
-    DivisionLedger& ledger = ledgers[games[i].ledger];
-    const Score before = ledger.score();
+    const Score before = scoreOf({i});
     const Slot* from = take(i);
     const auto& groups = games[i].division->groups;
     const Slot* slot =
         earliestIn(i, groups[randomIndex(random, static_cast<int>(groups.size()))]);
     if (slot != nullptr && slot != from) {
       put(i, slot);
-      if (compareScores(ledger.score(), before, order) <= 0) return;
+      if (compareScores(scoreOf({i}), before, order) <= 0) return;
       take(i);
     }
     put(i, from);
   }
 
   void trySwapping(const Random& random, int i) {
-    const int j = pools[games[i].placed].pick(random);
+    const int j = pools[games[i].division->index].pick(random);
     if (j == i) return;
-    DivisionLedger& ledger = ledgers[games[i].ledger];
-    const Score before = ledger.score();
+    const Score before = scoreOf({i, j});
     const Slot* mine = take(i);
     const Slot* theirs = take(j);
     if (fits(i, *theirs)) {
       put(i, theirs);
       if (fits(j, *mine)) {
         put(j, mine);
-        if (compareScores(ledger.score(), before, order) <= 0) return;
+        if (compareScores(scoreOf({i, j}), before, order) <= 0) return;
         take(j);
       }
       take(i);
