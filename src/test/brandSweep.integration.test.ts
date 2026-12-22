@@ -45,6 +45,10 @@ const KEEP: Array<{ path: RegExp; line?: RegExp }> = [
   { path: /^src\/app\/screens\/statColumns\.ts$/, line: /label: 'GS'/ },
   { path: /^src\/app\/screens\/statColumns\.test\.ts$/, line: /'IP GP GS BF/ },
   {
+    path: /^e2e\/tests\/scoring\/softball-rules\/stats-columns\.e2e\.ts$/,
+    line: /^ {2}'GS',$/
+  },
+  {
     path: /^src\/app\/screens\/StatsKey\.tsx$/,
     line: /^ {2}GS: 'Games started',$/
   },
