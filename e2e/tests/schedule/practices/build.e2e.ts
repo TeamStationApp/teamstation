@@ -1009,6 +1009,46 @@ async function weekPast(web: WebSession, after: number): Promise<number> {
   return week
 }
 
+/**
+ * A picture of the build at a week past `after`, its line fully drawn: one
+ * taken as the line crosses to the next week is taken again.
+ */
+async function weekShot(
+  web: WebSession,
+  path: string,
+  after: number
+): Promise<number> {
+  const standing = async (): Promise<number> =>
+    await web.page.evaluate(() => {
+      const box = document.querySelector('[data-testid="schedule-build-log"]')
+      const line = Array.from(
+        box == null ? [] : box.querySelectorAll<HTMLElement>('[dir="auto"]')
+      ).filter(each => each.innerText.includes('Placing practices'))
+      if (line.length !== 1) return 0
+      for (
+        let at: HTMLElement | null = line[0];
+        at != null;
+        at = at.parentElement
+      )
+        if (getComputedStyle(at).opacity !== '1') return 0
+      const week = /week (\d+) of 12…/.exec(line[0].innerText)
+      return week == null ? 0 : Number(week[1])
+    })
+  let week = 0
+  await eventually(
+    async () => {
+      const before = await standing()
+      if (before <= after) throw new Error(`Week ${before} stands`)
+      await web.m.takeScreenshot(path)
+      week = await standing()
+      expect(week, 'the week after its picture').equals(before)
+    },
+    30_000,
+    20
+  )
+  return week
+}
+
 const previewOpen = async (web: WebSession): Promise<PracticePreview> => {
   await web.page.waitForFunction(
     () => location.pathname.includes('/practice-previews/'),
@@ -1040,9 +1080,9 @@ async function weekProgress(ctx: HarnessContext): Promise<void> {
     const { web } = world
     sessions.push(world)
     await tapText(web, 'Build practices')
-    const first = await weekPast(web, 0)
-    if (!reduced)
-      await web.m.takeScreenshot(ctx.artifact('practice-week-progress-1.png'))
+    const first = reduced
+      ? await weekPast(web, 0)
+      : await weekShot(web, ctx.artifact('practice-week-progress-1.png'), 0)
     let second = 0
     await motion(
       world,
@@ -1055,7 +1095,7 @@ async function weekProgress(ctx: HarnessContext): Promise<void> {
       { settleMs: 500 }
     )
     if (!reduced)
-      await web.m.takeScreenshot(ctx.artifact('practice-week-progress-2.png'))
+      await weekShot(web, ctx.artifact('practice-week-progress-2.png'), first)
     expect(second).greaterThan(first)
     const preview = await previewOpen(web)
     await ctx.checkpoint(reduced ? 'built-reduced' : 'built', {
@@ -1098,20 +1138,30 @@ interface Reached {
   week: number
 }
 
-/** What the window says at a time limit: practices through a week of 12. */
+/**
+ * What the window says at a time limit: practices through a week of 12. Read
+ * from the question's own sentence: the log keeps a line of each limit.
+ */
 async function limitShown(web: WebSession): Promise<Reached> {
-  await web.m.assertVisible({ text: LIMIT_REACHED, timeout: 120_000 })
-  const said = await web.page.evaluate(
-    () =>
-      document.querySelector<HTMLElement>(
+  let reached: Reached | undefined
+  await eventually(async () => {
+    const said = await web.page.evaluate(() => {
+      const modal = document.querySelector<HTMLElement>(
         '[data-testid="schedule-build-modal"]'
-      )!.innerText
-  )
-  const found = /Placed ([\d,]+) practices through week (\d+) of 12\./.exec(
-    said
-  )
-  if (found === null) throw new Error(`The window says: ${said}`)
-  return { placed: Number(found[1].replace(',', '')), week: Number(found[2]) }
+      )
+      return modal == null ? '' : modal.innerText
+    })
+    const found = /Placed ([\d,]+) practices through week (\d+) of 12\./.exec(
+      said
+    )
+    if (found === null || !said.startsWith(LIMIT_REACHED))
+      throw new Error(`The window says: ${said}`)
+    reached = {
+      placed: Number(found[1].replace(',', '')),
+      week: Number(found[2])
+    }
+  }, 120_000)
+  return reached!
 }
 
 /**
