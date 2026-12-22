@@ -24,6 +24,8 @@ describe('warming the location pills', () => {
   it('builds in short stretches, leaving the event loop free, and answers the first search at once', function () {
     this.timeout(60000)
     const timed = fresh<{
+      baselineMaxMs: number
+      baselineTurnMs: number
       longestMs: number
       firstMs: number
       pills: number
@@ -38,6 +40,27 @@ describe('warming the location pills', () => {
         warmLocations
       } = require('./src/server/search/locations')
       ;(async () => {
+        // The baseline: this process with nothing to do, for as long as the
+        // warm takes, measured the same two ways as the warm below.
+        const BASELINE_MS = 1000
+        const idle = monitorEventLoopDelay({ resolution: 5 })
+        idle.enable()
+        let baselineTurnMs = 0
+        await new Promise(resolve => {
+          const began = performance.now()
+          let last = began
+          const turn = () => {
+            const now = performance.now()
+            baselineTurnMs = Math.max(baselineTurnMs, now - last)
+            last = now
+            if (now - began < BASELINE_MS) setImmediate(turn)
+            else resolve()
+          }
+          setImmediate(turn)
+        })
+        idle.disable()
+        const baselineMaxMs = idle.max / 1e6
+
         const delay = monitorEventLoopDelay({ resolution: 5 })
         delay.enable()
         const warmed = warmLocations()
@@ -52,18 +75,31 @@ describe('warming the location pills', () => {
         const places = findPlaces('bos').length
         const firstMs = performance.now() - started
         console.log(JSON.stringify({
-          longestMs: delay.max / 1e6, firstMs, pills, places, waited
+          baselineMaxMs,
+          baselineTurnMs,
+          longestMs: delay.max / 1e6,
+          firstMs,
+          pills,
+          places,
+          waited
         }))
       })()
     `)
     expect(timed.waited).equals(true)
     expect(timed.pills).greaterThan(0)
     expect(timed.places).greaterThan(0)
-    // Fixed budgets, scaled on a loaded gate droplet (TS_TEST_TIME_SCALE).
-    expect(timed.firstMs).lessThan(scaledBudgetMs(20))
+    // Each budget sits on top of what the same process shows idle, so a
+    // loaded machine's own stalls are not charged to the warm.
+    const figures = JSON.stringify(timed)
+    // The first search costs no more than an idle turn and a few ms.
+    expect(timed.firstMs, figures).lessThan(
+      timed.baselineTurnMs + scaledBudgetMs(20)
+    )
     // The whole build takes several hundred milliseconds; no stretch of it
-    // holds the loop for more than a few tens.
-    expect(timed.longestMs).lessThan(scaledBudgetMs(100))
+    // holds the loop for more than a few tens beyond the idle worst.
+    expect(timed.longestMs, figures).lessThan(
+      timed.baselineMaxMs + scaledBudgetMs(100)
+    )
   })
 
   it('answers as a build made at once does, and a search during the warm answers the same', function () {
