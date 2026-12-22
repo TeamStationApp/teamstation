@@ -34,6 +34,7 @@ import type {
   NotificationEventsTable
 } from '../db/database'
 import { withRolesRead } from '../db/readOnce'
+import { isTbdPlaceholder } from '../games/namedSides'
 import { type Clock, realClock, type StoredRequest } from '../groups/requests'
 import { currentActor } from '../groups/rights'
 import { heldAt } from '../invites/grants'
@@ -554,6 +555,11 @@ export async function candidateRequests(
     .selectFrom('teams')
     .select(['id', 'custodian_type', 'custodian_id'])
     .where('kind', '=', 'external')
+    // A season's administrators hold its TBD placeholders already, as teams
+    // under it. One a team keeps is under nothing, and is found here.
+    .where(eb =>
+      eb.not(eb.and([isTbdPlaceholder(), eb('custodian_type', '=', 'season')]))
+    )
     .execute()
   for (const team of external)
     if (
