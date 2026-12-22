@@ -23,6 +23,8 @@ import {
 import type { Database } from '../db/database'
 import { computeBoardTimeline } from '../scoreboard/boardTimeline'
 import { logScoreboard } from '../scoreboard/scoreboardLog'
+import { statRows } from '../stats/rows'
+import { drain } from '../statsBuilder/builder'
 import { postGamePlays, readPlays } from './postPlays'
 import {
   radarReadings,
@@ -489,6 +491,69 @@ describe('persisted radar speeds', function () {
     expect(pitches((await f.load()).currentPlay)).length(0)
     expect((await f.load()).plays).length(0)
     await refreshRadarSpeeds(db, 'missing-game')
+  })
+  it('asks for the stats again when a stored ball’s exit velocity changes, and for nothing else', async () => {
+    const f = await fixture()
+    // Past the gap after each build, as a live game waits it out.
+    let minutes = 0
+    const build = async (): Promise<void> => {
+      const at = new Date(Date.now() + ++minutes * 60000)
+      await drain(db, () => at)
+    }
+    const asked = async (): Promise<number> =>
+      Number(
+        (
+          await db
+            .selectFrom('game_stats_state')
+            .select('requested_generation')
+            .where('game_id', '=', f.id)
+            .executeTakeFirstOrThrow()
+        ).requested_generation
+      )
+    const hardHit = async (): Promise<number> =>
+      (await statRows(db, { gameId: f.id, advanced: true })).reduce(
+        (sum, row) => sum + (row.extra?.advanced?.batting.hhb ?? 0),
+        0
+      )
+    const hit: ScoringAction[] = [
+      { type: 'ballInPlay', contact: 'swing', launchAngle: 40 },
+      { type: 'result', eventType: 'single' }
+    ]
+    await f.score(...hit, { type: 'gameFlow', kind: 'closePlay' })
+    await build()
+    const built = await asked()
+    // A fly ball with no reading is not hard hit.
+    expect(await hardHit()).equals(0)
+
+    await f.packet({ pitchSpeed: 61, exitVelocity: 72 }, -500)
+    await refreshRadarSpeeds(db, f.id)
+    expect(
+      pitches((await f.load()).plays[0]).at(-1).hitData.launchSpeed
+    ).equals(72)
+    expect(await asked()).equals(built + 1)
+    await build()
+    expect(await hardHit()).equals(1)
+
+    // Nothing new, then the pitch's own speed alone.
+    await refreshRadarSpeeds(db, f.id)
+    expect(await asked()).equals(built + 1)
+    await f.packet({ pitchSpeed: 64 }, -300)
+    await refreshRadarSpeeds(db, f.id)
+    expect(
+      pitches((await f.load()).plays[0]).at(-1).pitchData.startSpeed
+    ).equals(64)
+    expect(await asked()).equals(built + 1)
+
+    // A ball in the at-bat still open: its own post asks for the game.
+    f.tick(60000)
+    await f.score(...hit)
+    const posted = await asked()
+    await f.packet({ exitVelocity: 81 }, -500)
+    await refreshRadarSpeeds(db, f.id)
+    expect(
+      pitches((await f.load()).currentPlay).at(-1).hitData.launchSpeed
+    ).equals(81)
+    expect(await asked()).equals(posted)
   })
   it('does not enrich imports, manual scoring or records with no times', async () => {
     const f = await fixture()

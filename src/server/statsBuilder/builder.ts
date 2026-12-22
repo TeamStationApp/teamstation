@@ -1,10 +1,13 @@
-import { type Kysely, sql } from 'kysely'
+import { type Kysely, type RawBuilder, sql } from 'kysely'
 
+import { hasExitVelocity } from '../../common/battedBall'
 import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
+import { DEFAULT_HARD_HIT_MPH } from '../../common/hardHit'
 import { makeId } from '../../common/ids'
 import { type Database, isConnectionUnavailable } from '../db/database'
 import { lockedRulesOf } from '../gameRules/lockedRules'
+import { resolvedFenceDistance } from '../games/fenceDistance'
 import { expandedGameStatLines } from '../stats/expandedStats'
 import type { ChargedPlay } from '../stats/gumboStats'
 import { type PlateAppearance, rowsOf } from '../stats/plateAppearances'
@@ -17,6 +20,22 @@ export type Clock = () => Date
  * final game builds at once.
  */
 export const BUILD_GAP_MS = 3000
+
+/**
+ * The version of this builder's counting. A stored game counted by an older
+ * one is counted again (`requestOutdated`), so raise it when a change to the
+ * counting has to reach the games already stored.
+ */
+export const COUNTING = 1
+
+/**
+ * How many stored games are asked to count again at a time. A play posted
+ * meanwhile waits for what is left of its batch, so this bounds that wait.
+ */
+export const RECOUNT_BATCH = 25
+
+/** The speed a division's games count a hard hit ball from, as they are now. */
+const hardHitMphOf = sql<number>`coalesce(divisions.hard_hit_mph, ${DEFAULT_HARD_HIT_MPH}::integer)`
 
 /** The owed game's own status, read by its key only where it is asked for. */
 const statusOfGame = sql<string>`(select games.status from games
@@ -79,6 +98,11 @@ export function namedPlayerIds(plays: unknown[]): number[] {
  * retry comparison. Those writes do not call Postgres `now()`. `isStopped`
  * ends the drain after the game in hand so a shutdown does not wait out the
  * whole queue.
+ *
+ * Once no owed game may build now, stored games whose counting is out of date
+ * are asked for a batch at a time, until none is left: a game somebody posts
+ * to never waits behind the whole history, and the history needs no second
+ * poke. Each batch gives a game another process held one more try.
  */
 export async function drain(
   db: Kysely<Database>,
@@ -88,16 +112,82 @@ export async function drain(
 ): Promise<void> {
   await requestRecounts(db, clock)
   const skipped = new Set<string>()
+  let recounted = 0
   for (;;) {
     if (isStopped()) return
     const result = await buildNext(db, clock, skipped, afterRead)
-    if (result === 'empty') return
+    if (result === 'empty') {
+      const asked = await requestOutdated(db, clock)
+      if (asked === 0) break
+      recounted += asked
+      console.log(`stats builder: counting ${asked} stored games again`)
+      skipped.clear()
+      continue
+    }
     if (result.kind === 'skipped') {
       skipped.add(result.gameId)
       continue
     }
     if (isStopped()) return
   }
+  if (recounted > 0)
+    console.log(`stats builder: counted ${recounted} stored games again`)
+}
+
+/**
+ * Ask for stored games to be counted again, at most `RECOUNT_BATCH`, and
+ * answer how many were asked for. None already owed is asked for: one that
+ * keeps failing has its own retry, and holds up nobody else.
+ *
+ * First the games whose last build was not by `COUNTING`: an older one's, an
+ * older builder's during a deploy (it leaves `counted_generation` behind), or
+ * none. Then, for what is left of the batch, those with a radar's exit
+ * velocity counted by a speed that is no longer their division's. Each reads
+ * its own index, so once history is counted a drain pays for two probes.
+ */
+export async function requestOutdated(
+  db: Kysely<Database>,
+  clock: Clock
+): Promise<number> {
+  const now = clock()
+  const ask = async (outdated: RawBuilder<unknown>): Promise<number> => {
+    const { rows } = await sql`
+      update game_stats_state
+      set requested_generation = game_stats_state.requested_generation + 1,
+          status = 'pending',
+          attempts = 0,
+          retry_at = null,
+          requested_at = ${now}
+      from (${outdated}) outdated
+      where game_stats_state.game_id = outdated.game_id
+      returning game_stats_state.game_id
+    `.execute(db)
+    return rows.length
+  }
+  // `skip locked`: a game whose state another process is writing is about to
+  // be current, or is found next time.
+  const recounted = await ask(sql`
+    select game_id from game_stats_state
+    where (case when counted_generation = built_generation then counting else 0 end)
+        < ${COUNTING}::integer
+      and requested_generation <= built_generation
+    limit ${RECOUNT_BATCH}
+    for update skip locked
+  `)
+  if (recounted >= RECOUNT_BATCH) return recounted
+  return (
+    recounted +
+    (await ask(sql`
+      select state.game_id from game_stats_state state
+      join games on games.id = state.game_id
+      left join divisions on divisions.id = games.division_id
+      where state.hard_hit_mph is not null
+        and state.hard_hit_mph <> ${hardHitMphOf}
+        and state.requested_generation <= state.built_generation
+      limit ${RECOUNT_BATCH - recounted}
+      for update of state skip locked
+    `))
+  )
 }
 
 /**
@@ -214,14 +304,17 @@ export async function buildNext(
 
       const game = await trx
         .selectFrom('games')
+        .leftJoin('divisions', 'divisions.id', 'games.division_id')
         .select([
-          'home_team_id',
-          'away_team_id',
-          'currentPlay',
-          'locked_rules',
-          'locked_at'
+          'games.home_team_id',
+          'games.away_team_id',
+          'games.currentPlay',
+          'games.locked_rules',
+          'games.locked_at',
+          resolvedFenceDistance.as('fenceDistanceFt'),
+          hardHitMphOf.as('hardHitMph')
         ])
-        .where('id', '=', gameId)
+        .where('games.id', '=', gameId)
         .executeTakeFirst()
       if (game == null) {
         throw new Error(`game ${gameId} not found`)
@@ -243,6 +336,14 @@ export async function buildNext(
       const plays = eventRows
         .filter(row => row.atBatIndex !== openIndex)
         .map(row => row.gumbo as GumboPlay)
+
+      const counting = {
+        fenceDistanceFt: Number(game.fenceDistanceFt),
+        hardHitMph: Number(game.hardHitMph)
+      }
+      // Kept only where it decided something: a game with no reading counts
+      // the same at any speed.
+      const hardHitMph = hasExitVelocity(plays) ? counting.hardHitMph : null
 
       const named = namedPlayerIds(plays)
       const knownUsers = new Set<number>()
@@ -279,7 +380,8 @@ export async function buildNext(
         await updateState(trx, gameId, gen, {
           status: 'built',
           detail: null,
-          builtAt: now
+          builtAt: now,
+          hardHitMph
         })
         console.log(
           `stats builder: game ${gameId} gen ${gen} built 0 rows in ${Date.now() - started} ms`
@@ -295,7 +397,8 @@ export async function buildNext(
         play => {
           charges.push(play)
         },
-        rules
+        rules,
+        counting
       )
       if (result.kind === 'incomplete') {
         // Still this counting's answer: a later post asks for the game again.
@@ -303,7 +406,8 @@ export async function buildNext(
         await updateState(trx, gameId, gen, {
           status: 'incomplete',
           detail: result.detail,
-          builtAt: now
+          builtAt: now,
+          hardHitMph
         })
         console.log(
           `stats builder: game ${gameId} gen ${gen} incomplete: ${result.detail}`
@@ -378,7 +482,8 @@ export async function buildNext(
       await updateState(trx, gameId, gen, {
         status: 'built',
         detail: null,
-        builtAt: now
+        builtAt: now,
+        hardHitMph
       })
       console.log(
         `stats builder: game ${gameId} gen ${gen} built ${result.lines.length} rows and ${teamLines.length} Team lines in ${Date.now() - started} ms`
@@ -469,6 +574,7 @@ async function updateState(
     status: 'built' | 'incomplete'
     detail: string | null
     builtAt: Date
+    hardHitMph: number | null
   }
 ): Promise<void> {
   // One statement, so a poke that commits during the update cannot be
@@ -485,7 +591,10 @@ async function updateState(
           when requested_generation = ${gen} then ${next.detail}
           else null
         end,
-        built_at = ${next.builtAt}
+        built_at = ${next.builtAt},
+        counting = ${COUNTING},
+        counted_generation = ${gen},
+        hard_hit_mph = ${next.hardHitMph}
     where game_id = ${gameId}
       and built_generation < ${gen}
   `.execute(db)
