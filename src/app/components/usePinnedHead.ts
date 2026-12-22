@@ -31,6 +31,12 @@ type Node = HTMLElement | null
 const NO_STYLE = {}
 
 /**
+ * A scroll told this soon before the card is measured, as far as the card
+ * changed, was the browser's own for that change.
+ */
+const MOVED_MS = 50
+
+/**
  * A card that scrolls away under the header and pills that stay pinned under
  * it, with a selected tab scrolled to where it should start without moving
  * either: the browser's half (`usePinnedHead.native.ts` is the phone's).
@@ -285,10 +291,12 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
    * The page sent to its end with only the room the anchor needs after the
    * content: none kept for where the page was. The end is recorded as the
    * head's, so the browser pulling the page back as that room goes is not
-   * taken for a shrink to undo.
+   * taken for a shrink to undo. `within` leaves a page that is not past the
+   * end where it is, or, moved up by the browser as what was above it went,
+   * no further up than where the pills pin.
    */
   const release = useCallback(
-    (animated: boolean, light = false): void => {
+    (animated: boolean, light = false, within = false): void => {
       const page = scroller()
       if (page == null || lastOffset.current == null) return
       const { pinAt: pin, contentBottom, viewport } = measure(light)
@@ -309,8 +317,14 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         state.current = scrolled(state.current, Math.min(page.scrollTop, end))
         page.scroll({ top: end, behavior: 'smooth' })
       } else {
-        page.scrollTop = end
-        state.current = scrolled(state.current, end)
+        const to = within
+          ? Math.max(
+              Math.min(page.scrollTop, end),
+              Math.min(state.current.y, reach)
+            )
+          : end
+        page.scrollTop = to
+        state.current = scrolled(state.current, to)
       }
       paint()
       latest.current.onScroll()
@@ -371,8 +385,39 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         releaseRef.current(false, light)
         return
       }
+      if (latest.current.letsGo?.() === true) {
+        releaseRef.current(false, light, true)
+        return
+      }
+      // Read before the room after the content is sized again.
+      const pulledTo = page == null ? 0 : page.scrollHeight - page.clientHeight
       const { pinAt: pin, contentBottom, viewport } = measure(light)
+      const grew = pin - pinAt.current
+      // The card changed out of sight above the page. The browser may not
+      // have moved the page with it (Safari never does), so that the line
+      // being read stays: then it is moved here.
+      const { by, when } = moved.current
+      if (
+        page != null &&
+        Math.abs(grew) >= 1 &&
+        state.current.collapse >= pinAt.current &&
+        Math.abs(page.scrollTop - state.current.y) < 1 &&
+        !(Date.now() - when < MOVED_MS && Math.abs(by - grew) <= 8)
+      ) {
+        page.scrollTop = state.current.y + grew
+        state.current = scrolled(state.current, page.scrollTop)
+      }
       pinAt.current = pin
+      // What is above the line being read shrank (the card, or a line of the
+      // tab), and the browser moved the page up as far to keep that line
+      // where it is: that is where the page is. A page pulled back stands at
+      // its end.
+      if (
+        page != null &&
+        page.scrollTop < state.current.y - 1 &&
+        page.scrollTop < pulledTo - 1
+      )
+        state.current = scrolled(state.current, page.scrollTop)
       const at = state.current.y
       const bottom = contentBottom + latest.current.tail
       contentEnd.current = Math.max(lastOffset.current + pin, bottom - viewport)
@@ -430,6 +475,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     []
   )
 
+  /** How far the last scroll moved the page, and when it was told. */
+  const moved = useRef({ by: 0, when: 0 })
   /** Where the page could scroll to at the last scroll: its end. */
   const pageEnd = useRef<number | undefined>(undefined)
   const onScroll = useCallback((): void => {
@@ -466,6 +513,10 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         releaseRef.current(false)
         return
       }
+      if (latest.current.letsGo?.() === true) {
+        releaseRef.current(false, false, true)
+        return
+      }
       if (spacer.current != null) {
         const now = spacer.current.getBoundingClientRect().height
         spacer.current.style.height = `${now + (at - y)}px`
@@ -481,6 +532,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       Math.abs(y - rowHold.current.at) > 1
     )
       rowHold.current = undefined
+    moved.current = { by: y - at, when: Date.now() }
     // While a tab is being anchored the head holds still: the page can move
     // under it as the new content lands, and must not take the head along.
     state.current =

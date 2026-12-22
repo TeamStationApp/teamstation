@@ -4,6 +4,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -11,10 +12,12 @@ import React, {
 import {
   ActivityIndicator,
   type LayoutChangeEvent,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
-  View
+  View,
+  type ViewStyle
 } from 'react-native'
 import Animated, {
   cancelAnimation,
@@ -35,8 +38,11 @@ import type { GameSocket } from '../../common/gameSocket'
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { ContentEase } from '../components/contentEase'
+import { CrossFade } from '../components/CrossFade'
 import { Emblem } from '../components/Emblem'
 import { PersonEmblem } from '../components/PersonEmblem'
+import { EASE_OUT, useMovedTransition } from '../components/presenceMotion'
+import { type LeavingEntry, Reveal, useLeaving } from '../components/Reveal'
 import { lstrings, plural, sprintf } from '../locales/strings'
 import { MembershipAccess } from '../screens/MembershipAccess'
 import { pillPadding } from '../theme/pill'
@@ -72,13 +78,17 @@ export interface PlaysTabProps {
   onToggleLine?: (atBatIndex: number) => void
   /** The game socket, to follow the plays as they are scored. */
   socket?: Pick<GameSocket, 'subscribe'>
+  /** The stream has nothing to show, or has something again. */
+  onEmpty?: (empty: boolean) => void
 }
 
 /**
  * A game's Plays tab: one column of its at-bats, oldest first, grouped by
  * half-inning with a summary line closing each half that has ended. Each line
  * opens into the pitches of its at-bat; the at-bat in progress is always
- * open. On a game being scored the plays follow the game socket.
+ * open. On a game being scored the plays follow the game socket. What an Undo,
+ * a reopen or an End Game takes out shrinks away where it stood, and words
+ * that change cross-fade.
  *
  * A viewer who may not read the plays — signed out, or a member of neither
  * team — is shown how to become a member instead, and nothing is asked for.
@@ -134,6 +144,12 @@ export function PlaysTab(props: PlaysTabProps): React.ReactElement {
     [read, game.awayTeamName, game.homeTeamName, game.status]
   )
 
+  const { onEmpty } = props
+  const empty = drawn && halves.length === 0
+  useLayoutEffect(() => {
+    onEmpty?.(empty)
+  }, [empty, onEmpty])
+
   if (signedIn === null)
     return (
       <View style={styles.centre}>
@@ -183,21 +199,135 @@ export function PlaysTab(props: PlaysTabProps): React.ReactElement {
     )
 
   return (
-    <View style={styles.column} testID="plays-stream" onLayout={props.onLayout}>
+    <View style={styles.stream} testID="plays-stream" onLayout={props.onLayout}>
       <Settled.Provider value={settled}>
-        {halves.map(half => (
-          <Half
-            key={half.key}
-            half={half}
-            open={open}
-            photos={photos}
-            onToggle={toggle}
-            styles={styles}
-            theme={theme}
-          />
-        ))}
+        <Halves
+          halves={halves}
+          open={open}
+          photos={photos}
+          onToggle={toggle}
+          styles={styles}
+          theme={theme}
+        />
       </Settled.Provider>
     </View>
+  )
+}
+
+type StreamLook = Pick<
+  HalfProps,
+  'open' | 'photos' | 'onToggle' | 'styles' | 'theme'
+>
+
+const keyOfHalf = (half: HalfInning): string => half.key
+
+/**
+ * The halves, and a word when there is none. When the last of them go
+ * together the stream stands as it was and fades out, and only then gives
+ * way: shrinking, it would carry the page under a reader of it up and down.
+ */
+function Halves(
+  props: StreamLook & { halves: readonly HalfInning[] }
+): React.ReactElement {
+  const { halves, ...look } = props
+  const none = halves.length === 0
+  const last = useRef(halves)
+  /** The stream has gone, or was never there. */
+  const [out, setOut] = useState(none)
+  if (!none && out) setOut(false)
+  const going = none && !out
+  useLayoutEffect(() => {
+    if (!none) last.current = halves
+  })
+  const opacity = useSharedValue(1)
+  useEffect(() => {
+    if (out) return
+    opacity.value = withTiming(going ? 0 : 1, FADE_AWAY, done => {
+      if (done === true && going) scheduleOnRN(setOut, true)
+    })
+  }, [going, opacity, out])
+  const fading = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  return (
+    <>
+      {!out && (
+        <Animated.View
+          testID="plays-halves"
+          aria-hidden={going}
+          style={[going && { pointerEvents: 'none' }, fading]}
+        >
+          <Stream halves={going ? last.current : halves} {...look} />
+        </Animated.View>
+      )}
+      <Reveal still shown={out} testID="plays-none">
+        <Text style={look.styles.none}>{lstrings.scoring_no_plays}</Text>
+      </Reveal>
+    </>
+  )
+}
+
+/** The halves, one that goes shrinking away in its place. */
+function Stream(
+  props: StreamLook & { halves: readonly HalfInning[] }
+): React.ReactElement {
+  const { halves, ...look } = props
+  const { entries, gone } = useLeaving(halves, keyOfHalf)
+  let above = ''
+  return (
+    <>
+      {entries.map(({ key, item, shown }) => {
+        const half = (
+          <Half
+            key={key}
+            {...look}
+            half={item}
+            shown={shown}
+            above={above}
+            onGone={gone}
+          />
+        )
+        if (shown)
+          above += `${key}:${item.lines.map(keyOfLine).join()}${item.summary == null ? '' : '.'} `
+        return half
+      })}
+    </>
+  )
+}
+
+/** As `FADE_OUT`. */
+const FADE_AWAY = {
+  duration: 120,
+  easing: EASE_OUT,
+  // It is the motion Reduce Motion asks for.
+  reduceMotion: ReduceMotion.Never
+}
+
+/**
+ * One piece of the stream in its place. It arrives by its own motion, and one
+ * no longer in the stream shrinks to nothing as it fades, moving what is
+ * below. The pinned head is told of the shrink as it starts.
+ */
+function Place(props: {
+  shown: boolean
+  /** What is above it in the stream, whose changes move it. */
+  above: string
+  onGone: () => void
+  style?: ViewStyle
+  children: React.ReactNode
+}): React.ReactElement {
+  const ease = useContext(ContentEase)
+  const layout = useMovedTransition(props.above)
+  return (
+    <Reveal
+      shown={props.shown}
+      layout={layout}
+      style={props.style}
+      onGone={props.onGone}
+      onShrink={(height, ms) => {
+        if (ms > 0) ease?.(-height, ms)
+      }}
+    >
+      {props.children}
+    </Reveal>
   )
 }
 
@@ -455,60 +585,124 @@ function useRosterPhotos(
 
 type Styles = ReturnType<typeof getStyles>
 
-function Half(props: {
+interface HalfProps {
   half: HalfInning
   open: ReadonlySet<number>
   photos: ReadonlyMap<number, RosterFace>
   onToggle: (atBatIndex: number) => void
   styles: Styles
   theme: Theme
-}): React.ReactElement {
-  const { half, styles } = props
+  /** Still in the stream. */
+  shown: boolean
+  above: string
+  onGone: (key: string) => void
+}
+
+/** A line of a half, or the figures that close it. */
+type HalfPiece = PlayLine | { kind: 'summary'; key: string; text: string }
+
+const keyOfLine = (line: HalfPiece): string => `${line.kind}-${line.key}`
+
+/** Drawn again only when what it shows changed, as `Line` is. */
+const Half = memo(function Half(props: HalfProps): React.ReactElement {
+  const { half, styles, onGone } = props
   const motion = useStreamMotion()
   const arrived = useArrivedLive()
   const { View: HalfView } = pieces(arrived)
   // The half being played, whose lines can still change in place.
   const playing = half.summary == null
+  const items = useMemo<HalfPiece[]>(
+    () =>
+      half.summary == null
+        ? half.lines
+        : [
+            ...half.lines,
+            { kind: 'summary', key: half.key, text: summaryText(half.summary) }
+          ],
+    [half]
+  )
+  const { entries, gone } = useLeaving(items, keyOfLine)
+  let above = ''
+  const piece = ({
+    key,
+    item,
+    shown
+  }: LeavingEntry<HalfPiece>): React.ReactElement => {
+    const place = (
+      <Place
+        key={key}
+        shown={shown}
+        above={above}
+        onGone={() => {
+          gone(key)
+        }}
+      >
+        {item.kind === 'summary' ? (
+          <Summary halfKey={item.key} text={item.text} styles={styles} />
+        ) : (
+          <Line
+            line={item}
+            // The at-bat in progress shows its pitches as they come; once
+            // stored it is an ordinary line, shut unless the viewer opened it.
+            open={
+              item.inProgress ||
+              (item.expandable && props.open.has(item.atBatIndex))
+            }
+            face={
+              item.batter.gumboId == null
+                ? undefined
+                : props.photos.get(item.batter.gumboId)
+            }
+            playing={playing}
+            onToggle={props.onToggle}
+            styles={styles}
+            theme={props.theme}
+          />
+        )}
+      </Place>
+    )
+    if (shown) above += `${key} `
+    return place
+  }
   return (
-    <HalfView
-      style={styles.half}
-      testID={`plays-half-${half.key}`}
-      entering={arrived ? motion.entering : undefined}
+    <Place
+      shown={props.shown}
+      above={props.above}
+      onGone={() => {
+        onGone(half.key)
+      }}
+      style={styles.halfPlace}
     >
-      <HalfHeader
-        label={half.label}
-        battingTeam={half.battingTeam}
-        styles={styles}
-      />
-      {half.lines.map(line => (
-        <Line
-          key={line.key}
-          line={line}
-          // The at-bat in progress shows its pitches as they come; once
-          // stored it is an ordinary line, shut unless the viewer opened it.
-          open={
-            line.inProgress ||
-            (line.expandable && props.open.has(line.atBatIndex))
-          }
-          face={
-            line.batter.gumboId == null
-              ? undefined
-              : props.photos.get(line.batter.gumboId)
-          }
-          playing={playing}
-          onToggle={props.onToggle}
-          styles={styles}
-          theme={props.theme}
-        />
-      ))}
-      {half.summary != null && (
-        <Summary
-          halfKey={half.key}
-          text={summaryText(half.summary)}
+      <HalfView
+        style={styles.half}
+        testID={`plays-half-${half.key}`}
+        entering={arrived ? motion.entering : undefined}
+      >
+        <HalfHeader
+          label={half.label}
+          battingTeam={half.battingTeam}
           styles={styles}
         />
-      )}
-    </HalfView>
+        {entries.map(piece)}
+      </HalfView>
+    </Place>
+  )
+}, sameHalfProps)
+
+function sameHalfProps(a: HalfProps, b: HalfProps): boolean {
+  return (
+    a.shown === b.shown &&
+    a.above === b.above &&
+    a.photos === b.photos &&
+    a.onToggle === b.onToggle &&
+    a.onGone === b.onGone &&
+    a.styles === b.styles &&
+    a.theme === b.theme &&
+    samePlain(a.half, b.half) &&
+    (a.open === b.open ||
+      b.half.lines.every(
+        ({ atBatIndex }) => a.open.has(atBatIndex) === b.open.has(atBatIndex)
+      ))
   )
 }
 
@@ -545,16 +739,18 @@ const Summary = memo(function Summary(props: {
 }): React.ReactElement {
   const motion = useStreamMotion()
   const arrived = useArrivedLive()
-  const { Text: SummaryText } = pieces(arrived)
+  const { View: SummaryView } = pieces(arrived)
   return (
     <Live live={arrived} still>
-      <SummaryText
+      <SummaryView
         style={props.styles.summary}
         testID={`plays-summary-${props.halfKey}`}
         entering={arrived ? motion.entering : undefined}
       >
-        {props.text}
-      </SummaryText>
+        <CrossFade id={props.text}>
+          <Text style={props.styles.summaryText}>{props.text}</Text>
+        </CrossFade>
+      </SummaryView>
     </Live>
   )
 })
@@ -722,7 +918,7 @@ function Chevron(props: {
   color: string
 }): React.ReactElement {
   const icon = (
-    <ButtonIcon name="chevron_right" size={1.25} color={props.color} />
+    <ButtonIcon name="chevron_right" size={CHEVRON_REM} color={props.color} />
   )
   return props.moving && props.progress != null ? (
     <TurningChevron progress={props.progress}>{icon}</TurningChevron>
@@ -746,31 +942,45 @@ function TurningChevron(props: {
 function ScoreLine(props: {
   line: PlayLine
   styles: Styles
-  live: boolean
-  entering: StreamMotion['entering'] | undefined
-}): React.ReactElement | null {
+}): React.ReactElement {
   const { line, styles } = props
-  if (line.score == null) return null
   const sides = line.scoreSides
-  const { Text: ScoreText } = pieces(props.live)
   return (
-    <ScoreText
-      entering={props.entering}
-      style={styles.score}
-      testID="plays-scoring"
-      accessibilityLabel={`${lstrings.plays_scoring}: ${line.score}`}
-    >
-      {sides == null
-        ? line.score
-        : sides.map((side, index) => (
-            <Text
-              key={index}
-              style={side.scored ? styles.scoreScored : undefined}
-            >
-              {`${index === 0 ? '' : ', '}${side.name} ${side.runs}`}
-            </Text>
-          ))}
-    </ScoreText>
+    <CrossFade id={line.score ?? null}>
+      <Text
+        style={styles.score}
+        testID="plays-scoring"
+        accessibilityLabel={`${lstrings.plays_scoring}: ${line.score}`}
+      >
+        {sides == null
+          ? line.score
+          : sides.map((side, index) => (
+              <Text
+                key={index}
+                style={side.scored ? styles.scoreScored : undefined}
+              >
+                {`${index === 0 ? '' : ', '}${side.name} ${side.runs}`}
+              </Text>
+            ))}
+      </Text>
+    </CrossFade>
+  )
+}
+
+/**
+ * What a line says, whose words can change on any line: a reopened game's
+ * plays are written again. A line that is not `Live` eases the height they
+ * then take by its `Place` in a browser, and by a box of its own here on the
+ * phones.
+ */
+function Words(props: {
+  live: boolean
+  children: React.ReactNode
+}): React.ReactElement {
+  return props.live || Platform.OS === 'web' ? (
+    <>{props.children}</>
+  ) : (
+    <Reveal resizes>{props.children}</Reveal>
   )
 }
 
@@ -837,6 +1047,7 @@ function ChangeLine(
   props: Pick<LineProps, 'line' | 'playing' | 'styles'>
 ): React.ReactElement {
   const { line, styles } = props
+  const icon = line.icon ?? 'sports_baseball'
   const motion = useStreamMotion()
   const arrived = useArrivedLive()
   const [live] = useState(() => arrived || props.playing)
@@ -848,18 +1059,28 @@ function ChangeLine(
       entering={arrived ? motion.entering : undefined}
     >
       <Live live={live} still={!props.playing}>
-        <View style={styles.lineRow}>
-          <Emblem
-            icon={line.icon ?? 'sports_baseball'}
-            fallback=""
-            shape="circle"
-            size={EMBLEM_REM}
-          />
-          <View style={styles.lineText}>
-            <Text style={styles.changeLabel}>{line.label}</Text>
-            <Text style={styles.sentence}>{line.sentence}</Text>
+        <Words live={live}>
+          <View style={styles.lineRow}>
+            <CrossFade id={icon} style={styles.lineFace}>
+              <Emblem
+                icon={icon}
+                fallback=""
+                shape="circle"
+                size={EMBLEM_REM}
+              />
+            </CrossFade>
+            <View style={styles.lineText}>
+              <CrossFade id={line.label ?? ''}>
+                <Text style={styles.changeLabel}>{line.label}</Text>
+              </CrossFade>
+              <CrossFade id={line.sentence}>
+                <Text style={[styles.sentence, styles.below]}>
+                  {line.sentence}
+                </Text>
+              </CrossFade>
+            </View>
           </View>
-        </View>
+        </Words>
       </Live>
     </LineView>
   )
@@ -871,84 +1092,92 @@ function AtBatLine(props: LineProps): React.ReactElement {
   const motion = useStreamMotion()
   const arrived = useArrivedLive()
   // Can still change in place: arrived live, in the half being played, or
-  // the at-bat in progress. Its pieces then fade in as they come (a pill
-  // when it is stored, an out, a score); a line that cannot change draws
-  // plain views.
+  // the at-bat in progress. Its height then eases as its pieces come (a pill
+  // when it is stored, an out, a score), each fading in.
   const [live] = useState(() => arrived || props.playing || line.inProgress)
-  const { View: PieceView, Text: PieceText } = pieces(live)
   const { View: LineView } = pieces(arrived)
-  // A piece fades in only when it comes after its line was drawn: what the
-  // line is drawn with is simply there (or comes with the line's own fade).
-  const drawn = useRef(false)
-  useEffect(() => {
-    drawn.current = true
-  }, [])
-  const entering = live && drawn.current ? motion.entering : undefined
   const outs =
     line.newOuts == null
       ? null
       : plural(line.newOuts, lstrings.plays_outs_one, lstrings.plays_outs_other)
   const toggles = line.expandable && !line.inProgress
+  const lead =
+    line.lead != null && line.sentence.startsWith(line.lead) ? line.lead : ''
+  const sentence = (
+    <Text style={styles.sentence}>
+      {lead === '' ? (
+        line.sentence
+      ) : (
+        <>
+          <Text style={styles.lead}>{lead}</Text>
+          {line.sentence.slice(lead.length)}
+        </>
+      )}
+    </Text>
+  )
+  const chevron = (
+    <View style={styles.chevron}>
+      <Chevron
+        progress={progress}
+        moving={open || shown}
+        color={theme.secondaryTextColor}
+      />
+    </View>
+  )
+  // They stay while the last of them goes.
+  const pitches = useLingering(line.rows.length > 0, OPEN_MS)
   const body = (
     <View style={styles.lineRow}>
-      <PersonEmblem
-        // A batter the rosters do not know is the theme's untinted tile.
-        userId={props.face?.userId ?? ''}
-        name={line.batter.name}
-        size={EMBLEM_REM}
-        uri={props.face?.avatarUrl}
-      />
-      <View style={styles.lineText}>
-        {line.outcome != null && (
-          <PieceView
-            style={styles.outcome}
-            testID="plays-outcome"
-            entering={entering}
-          >
-            <Text style={styles.outcomeText}>{line.outcome}</Text>
-          </PieceView>
-        )}
-        <Text style={styles.sentence}>
-          {line.lead != null && line.sentence.startsWith(line.lead) ? (
-            <>
-              <Text style={styles.lead}>{line.lead}</Text>
-              {line.sentence.slice(line.lead.length)}
-            </>
-          ) : (
-            line.sentence
-          )}
-        </Text>
-        {outs != null && (
-          <PieceText
-            style={styles.outs}
-            testID="plays-outs"
-            entering={entering}
-          >
-            {outs}
-          </PieceText>
-        )}
-        {line.detail != null && (
-          <PieceText
-            style={styles.detail}
-            testID="plays-detail"
-            entering={entering}
-          >
-            {line.detail}
-          </PieceText>
-        )}
-        <ScoreLine
-          line={line}
-          styles={styles}
-          live={live}
-          entering={entering}
+      <View style={styles.lineFace}>
+        <PersonEmblem
+          // A batter the rosters do not know is the theme's untinted tile.
+          userId={props.face?.userId ?? ''}
+          name={line.batter.name}
+          size={EMBLEM_REM}
+          uri={props.face?.avatarUrl}
         />
       </View>
-      {toggles && (
-        <Chevron
-          progress={progress}
-          moving={open || shown}
-          color={theme.secondaryTextColor}
-        />
+      <View style={styles.lineText}>
+        {/* Who is batting stands where the result will, and fades there. */}
+        <CrossFade id={line.inProgress ? line.sentence : line.outcome}>
+          {line.inProgress ? (
+            sentence
+          ) : (
+            <View style={styles.outcome} testID="plays-outcome">
+              <Text style={styles.outcomeText}>{line.outcome}</Text>
+            </View>
+          )}
+        </CrossFade>
+        <CrossFade id={line.inProgress ? null : `${lead}|${line.sentence}`}>
+          {sentence}
+        </CrossFade>
+        <CrossFade id={outs}>
+          <Text style={[styles.outs, styles.below]} testID="plays-outs">
+            {outs}
+          </Text>
+        </CrossFade>
+        <CrossFade id={line.detail}>
+          <Text style={[styles.detail, styles.below]} testID="plays-detail">
+            {line.detail}
+          </Text>
+        </CrossFade>
+        <ScoreLine line={line} styles={styles} />
+      </View>
+      {live ? (
+        // Its room opens as the at-bat is stored, and can then be opened.
+        <CrossFade
+          id={toggles ? 'chevron' : null}
+          pinned="end"
+          room={CHEVRON_ROOM_REM}
+          size={{
+            width: theme.rem(CHEVRON_REM + theme.cardContentInsetRem),
+            height: theme.rem(CHEVRON_REM)
+          }}
+        >
+          {chevron}
+        </CrossFade>
+      ) : (
+        toggles && chevron
       )}
     </View>
   )
@@ -959,22 +1188,27 @@ function AtBatLine(props: LineProps): React.ReactElement {
       entering={arrived ? motion.entering : undefined}
     >
       <Live live={live} still={!(props.playing || line.inProgress)}>
-        {toggles ? (
+        <Words live={live}>
+          {/* One parent, whether it opens or not: storing an at-bat keeps it. */}
           <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: open }}
-            aria-expanded={open}
+            accessible={toggles}
+            focusable={toggles}
+            disabled={!toggles}
+            // The browser draws a button as another element, which would drop
+            // what fades in it as the at-bat is stored: one that will open is
+            // a button from the first, disabled until it can.
+            accessibilityRole={toggles || live ? 'button' : undefined}
+            accessibilityState={toggles ? { expanded: open } : undefined}
+            aria-expanded={toggles ? open : undefined}
             onPress={() => {
               props.onToggle(line.atBatIndex)
             }}
           >
             {body}
           </Pressable>
-        ) : (
-          body
-        )}
+        </Words>
       </Live>
-      {line.rows.length > 0 && shown && progress != null && (
+      {pitches && shown && progress != null && (
         // The at-bat in progress is open in the same disclosure it keeps
         // once stored, so storing it never redraws its pitches.
         <Disclosure
@@ -998,9 +1232,32 @@ function AtBatLine(props: LineProps): React.ReactElement {
   )
 }
 
+/** On, and for `ms` after it turns off. */
+function useLingering(on: boolean, ms: number): boolean {
+  const [lingers, setLingers] = useState(on)
+  if (on && !lingers) setLingers(true)
+  useEffect(() => {
+    if (on) return
+    const timer = setTimeout(() => {
+      setLingers(false)
+    }, ms)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [on, ms])
+  return lingers
+}
+
+interface PlacedRow {
+  key: string
+  row: PlayRow
+}
+const keyOfRow = (placed: PlacedRow): string => placed.key
+
 /**
  * A line's pitches. Those it opens with are simply there (the disclosure
- * moves them as a whole); only a pitch added while open gets `entering`.
+ * moves them as a whole); only a pitch added while open gets `entering`. One
+ * taken back fades out while the disclosure takes its room.
  */
 function Rows(props: {
   rows: readonly PlayRow[]
@@ -1010,15 +1267,33 @@ function Rows(props: {
 }): React.ReactElement {
   const { rows, styles } = props
   const [first] = useState(rows.length)
+  const items = useMemo(
+    () => rows.map((row, index) => ({ key: `${row.kind}-${index}`, row })),
+    [rows]
+  )
+  const { entries, gone } = useLeaving(items, keyOfRow)
   return (
-    <View style={styles.rows} testID={`plays-rows-${props.atBatIndex}`}>
-      {rows.map((row, index) => (
-        <Row
-          key={index}
-          row={row}
-          styles={styles}
-          entering={index >= first ? props.entering : undefined}
-        />
+    <View
+      style={rows.length > 0 && styles.rows}
+      testID={`plays-rows-${props.atBatIndex}`}
+    >
+      {entries.map(({ key, item, shown }, index) => (
+        <Reveal
+          key={key}
+          still
+          shown={shown}
+          onGone={() => {
+            gone(key)
+          }}
+        >
+          <View style={index > 0 && styles.rowBelow}>
+            <Row
+              row={item.row}
+              styles={styles}
+              entering={index >= first ? props.entering : undefined}
+            />
+          </View>
+        </Reveal>
       ))}
     </View>
   )
@@ -1030,12 +1305,14 @@ function Row(props: {
   entering?: StreamMotion['entering']
 }): React.ReactElement {
   const { row, styles, entering } = props
-  const { View: RowView, Text: RowText } = pieces(entering != null)
+  const { View: RowView } = pieces(entering != null)
   if (row.kind === 'event')
     return (
-      <RowText style={styles.eventRow} entering={entering}>
-        {row.description}
-      </RowText>
+      <RowView entering={entering}>
+        <CrossFade id={row.description}>
+          <Text style={styles.eventRow}>{row.description}</Text>
+        </CrossFade>
+      </RowView>
     )
   const details = [
     row.balls == null || row.strikes == null
@@ -1055,8 +1332,12 @@ function Row(props: {
     <RowView style={styles.pitchRow} testID="plays-pitch" entering={entering}>
       <Text style={styles.pitchNumber}>{row.pitchNumber}</Text>
       <View style={styles.pitchText}>
-        <Text style={styles.pitchCall}>{row.call}</Text>
-        <Text style={styles.meta}>{details}</Text>
+        <CrossFade id={row.call}>
+          <Text style={styles.pitchCall}>{row.call}</Text>
+        </CrossFade>
+        <CrossFade id={details}>
+          <Text style={styles.meta}>{details}</Text>
+        </CrossFade>
       </View>
     </RowView>
   )
@@ -1064,6 +1345,10 @@ function Row(props: {
 
 /** The batter's tile and a change line's icon tile, in rem. */
 const EMBLEM_REM = 2.75
+
+/** A line's chevron, and the width its room has to draw it in. */
+const CHEVRON_REM = 1.25
+const CHEVRON_ROOM_REM = 3
 
 /** The height of a play's result pill, its outline included. */
 const OUTCOME_PILL_REM = 1.5
@@ -1092,6 +1377,25 @@ const getStyles = cacheStyles((theme: Theme) =>
       alignSelf: 'center',
       gap: theme.rem(theme.spaceMdRem),
       paddingBottom: theme.rem(1)
+    },
+    // Each half brings the gap under it (`halfPlace`), so that it goes with
+    // one that goes.
+    stream: {
+      width: '100%',
+      maxWidth: theme.rem(theme.maxContentWidthRem),
+      alignSelf: 'center',
+      paddingBottom: theme.rem(1 - theme.spaceMdRem)
+    },
+    halfPlace: { paddingBottom: theme.rem(theme.spaceMdRem) },
+    // As the page's other empty sections say it.
+    none: {
+      alignSelf: 'center',
+      color: theme.secondaryTextColor,
+      fontFamily: theme.regularTextFont,
+      fontSize: theme.rem(1),
+      maxWidth: theme.rem(22),
+      padding: theme.rem(0.75),
+      textAlign: 'center'
     },
     failed: { padding: theme.rem(1), alignItems: 'center' },
     failedText: {
@@ -1132,14 +1436,19 @@ const getStyles = cacheStyles((theme: Theme) =>
     lineRow: {
       flexDirection: 'row',
       alignItems: 'flex-start',
-      gap: theme.rem(theme.cardContentInsetRem),
       paddingHorizontal: theme.rem(theme.cardContentInsetRem),
       paddingVertical: theme.rem(theme.spaceMdRem),
       minHeight: 48
     },
-    lineText: { flex: 1, minWidth: 0, gap: theme.rem(theme.spaceSmRem) },
+    lineFace: { paddingRight: theme.rem(theme.cardContentInsetRem) },
+    // Each of its pieces, and the chevron beside it, brings its own gap, so
+    // that the gap comes and goes with it.
+    lineText: { flex: 1, minWidth: 0 },
+    below: { marginTop: theme.rem(theme.spaceSmRem) },
+    chevron: { paddingLeft: theme.rem(theme.cardContentInsetRem) },
     outcome: {
       alignSelf: 'flex-start',
+      marginBottom: theme.rem(theme.spaceSmRem),
       // As thick as the bold words inside it: Space Grotesk Bold's stem,
       // in whole points, since a browser floors a fractional border.
       borderWidth: Math.max(
@@ -1189,7 +1498,7 @@ const getStyles = cacheStyles((theme: Theme) =>
       fontFamily: theme.boldTextFont,
       fontWeight: '700',
       fontSize: theme.rem(1.2),
-      marginTop: theme.rem(theme.spaceXsRem)
+      marginTop: theme.rem(theme.spaceSmRem + theme.spaceXsRem)
     },
     scoreScored: { color: theme.playsScoredColor },
     changeLabel: {
@@ -1201,9 +1510,9 @@ const getStyles = cacheStyles((theme: Theme) =>
       // Under the headline: past the inset, the batter's tile and the gap.
       paddingLeft: theme.rem(2 * theme.cardContentInsetRem + EMBLEM_REM),
       paddingRight: theme.rem(theme.cardContentInsetRem),
-      paddingBottom: theme.rem(theme.spaceSmRem),
-      gap: theme.rem(theme.spaceXsRem)
+      paddingBottom: theme.rem(theme.spaceSmRem)
     },
+    rowBelow: { paddingTop: theme.rem(theme.spaceXsRem) },
     pitchRow: {
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -1229,10 +1538,12 @@ const getStyles = cacheStyles((theme: Theme) =>
       fontSize: theme.rem(0.8),
       paddingLeft: theme.rem(1.75)
     },
-    summary: {
+    summaryText: {
       color: theme.secondaryTextColor,
       fontFamily: theme.semiBoldTextFont,
-      fontSize: theme.rem(0.8),
+      fontSize: theme.rem(0.8)
+    },
+    summary: {
       paddingHorizontal: theme.rem(theme.cardContentInsetRem),
       paddingVertical: theme.rem(theme.spaceSmRem),
       borderTopWidth: 1,
