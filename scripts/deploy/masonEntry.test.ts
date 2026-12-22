@@ -53,6 +53,7 @@ import {
   playAssertion,
   PRODUCTION_WEB_HOST,
   provenanceEnvironment,
+  RELEASE_CERTIFICATE,
   RELEASE_KEYSTORE_SECRET,
   RELEASE_PASSWORD_SECRET,
   releaseIos,
@@ -1041,6 +1042,31 @@ describe('TeamStation pipeline Masonfile', () => {
       )
     } finally {
       rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('registers the release certificate for the stable and develop apps', () => {
+    const { apps } = JSON.parse(
+      readFileSync('e2e/runner/appLinks.json', 'utf8')
+    ) as {
+      apps: Array<{
+        id: string
+        android?: { sha256CertFingerprints: string[] }
+      }>
+    }
+    for (const id of ['app', 'develop']) {
+      const registered =
+        apps.find(entry => entry.id === id)?.android?.sha256CertFingerprints ??
+        []
+      assert.ok(
+        registered.some(fingerprint =>
+          fingerprint
+            .replace(/:/g, '')
+            .toLowerCase()
+            .startsWith(RELEASE_CERTIFICATE)
+        ),
+        `${id} registers no release certificate`
+      )
     }
   })
 

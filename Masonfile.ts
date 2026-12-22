@@ -1137,8 +1137,13 @@ export const RELEASE_SIGNING_SECRETS = [
   RELEASE_PASSWORD_SECRET
 ]
 const RELEASE_ALIAS = 'teamstation'
-// The start of the release certificate's SHA-256 fingerprint.
-const RELEASE_CERTIFICATE = 'b6107f04'
+/**
+ * The start of the release certificate's SHA-256 fingerprint. The app links
+ * data registers the whole fingerprint for each TeamStation phone app
+ * (e2e/runner/appLinks.json), or Android trusts neither its links nor its
+ * shared credentials.
+ */
+export const RELEASE_CERTIFICATE = 'b6107f04'
 
 const SIGNING_PRELUDE = [
   'fail() { echo "$1" >&2; exit 1; }',
