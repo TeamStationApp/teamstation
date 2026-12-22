@@ -609,6 +609,9 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
     tab: shownTab,
     anchorOnRow: false
   })
+  // Told as a stats box starts to ease its height: the phone's head then
+  // sizes its room once, not on every frame (none on the web).
+  const handleContentEase = pinned.content.ease
 
   if (denied)
     return (
@@ -967,10 +970,12 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                     shrinks it out or grows it in, its gap with it, moving
                     what is below (`Reveal`). Each card that can come first
                     carries the gap after it; the pitching card, never first,
-                    the gap before it.
+                    the gap before it. Each ease is told to the pinned head
+                    (`onEase`), which sizes its room once, not every frame.
                   */}
                   <Reveal
                     growsOnceDrawn
+                    onEase={handleContentEase}
                     shown={stats.batting == null && stats.pitching == null}
                     gapAfter={gap}
                   >
@@ -1003,6 +1008,7 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
 
                   <Reveal
                     growsOnceDrawn
+                    onEase={handleContentEase}
                     shown={stats.batting != null}
                     gapAfter={gap}
                   >
@@ -1010,7 +1016,11 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                       <Text style={styles.cardTitle}>
                         {lstrings.player_batting}
                       </Text>
-                      <PlayerStatsTable stats={stats} kind="batting" />
+                      <PlayerStatsTable
+                        stats={stats}
+                        kind="batting"
+                        onEase={handleContentEase}
+                      />
                     </Card>
                   </Reveal>
 
@@ -1022,6 +1032,7 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                 */}
                   <Reveal
                     growsOnceDrawn
+                    onEase={handleContentEase}
                     shown={stats.batting == null && stats.pitching != null}
                     gapAfter={gap}
                   >
@@ -1037,6 +1048,7 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
 
                   <Reveal
                     growsOnceDrawn
+                    onEase={handleContentEase}
                     shown={stats.pitching != null}
                     gapBefore={gap}
                   >
@@ -1044,7 +1056,11 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                       <Text style={styles.cardTitle}>
                         {lstrings.player_pitching}
                       </Text>
-                      <PlayerStatsTable stats={stats} kind="pitching" />
+                      <PlayerStatsTable
+                        stats={stats}
+                        kind="pitching"
+                        onEase={handleContentEase}
+                      />
                     </Card>
                   </Reveal>
                 </ReducedCrossFade>

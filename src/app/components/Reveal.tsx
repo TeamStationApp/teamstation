@@ -24,6 +24,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
+import type { EaseContent } from './contentEase'
 import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -173,6 +174,14 @@ export interface RevealProps {
    * without it.
    */
   growsOnceDrawn?: boolean
+  /**
+   * Told as each of its height eases starts, by how far it grows (or
+   * shrinks, below 0) by the end and over how long: for a box under a pinned
+   * head, given the head's content `ease` (`ContentEase`, which the phones'
+   * head has), so the head follows the content's end on the UI thread and
+   * sizes its room once, rather than on every frame of the ease.
+   */
+  onEase?: EaseContent
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
   /** The children's own look: padding and gaps. */
@@ -202,6 +211,7 @@ export function Reveal({
   still = false,
   resizes = false,
   growsOnceDrawn = false,
+  onEase,
   gapBefore = 0,
   gapAfter = 0,
   layout,
@@ -238,6 +248,8 @@ export function Reveal({
   showing.current = shown
   const ended = useRef(onGone)
   ended.current = onGone
+  const told = useRef(onEase)
+  told.current = onEase
   // How it was at its last commit: none before its first.
   const last = useRef<{ drawn: boolean; shown: boolean } | null>(null)
   // Whether the view it draws now comes in, rather than standing there:
@@ -286,8 +298,11 @@ export function Reveal({
     setOut(true)
     ended.current?.()
   }, [])
+  // Easing from `from` (where it was easing to, unless given) to `to`.
   const ease = useCallback(
-    (to: number) => {
+    (to: number, from: number | undefined = target.current) => {
+      if (from != null && Math.abs(to - from) >= 1)
+        told.current?.(to - from, SIZE.duration)
       target.current = to
       height.value = withTiming(to, SIZE, done => {
         if (done === true && autoAtRest) height.value = AUTO
@@ -316,7 +331,7 @@ export function Reveal({
         const at = height.value + next - was
         pin(inner.current, at)
         height.value = at
-        ease(next)
+        ease(next, was)
         return
       }
       if (Math.abs((target.current ?? next) - next) >= 1) ease(next)
@@ -339,7 +354,7 @@ export function Reveal({
         return
       }
       opacity.value = withTiming(1, SHOW)
-      ease(to)
+      ease(to, 0)
     },
     [ease, height, opacity, keyframed]
   )
@@ -425,7 +440,8 @@ export function Reveal({
         // On again while it was going: back to its height.
         sizing.current = false
         opacity.value = withTiming(1, SHOW)
-        ease(now ?? natural.current!)
+        // It was shrinking to nothing.
+        ease(now ?? natural.current!, 0)
         return
       }
       if (now == null) return
@@ -472,6 +488,7 @@ export function Reveal({
     // Going as it grew in CSS keyframes: it shrinks from where it stands.
     if (growthNow.current != null) unkeyframe()
     natural.current = from
+    told.current?.(-from, SIZE.duration)
     height.value = from
     height.value = withTiming(0, SIZE, done => {
       if (done === true) scheduleOnRN(gone)

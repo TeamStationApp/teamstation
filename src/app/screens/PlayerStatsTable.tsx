@@ -10,6 +10,7 @@ import type {
 } from '../../common/api'
 import { splitLabels, type StatSplit } from '../../common/playerStatSplits'
 import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
+import type { EaseContent } from '../components/contentEase'
 import { FrozenNameTable } from '../components/FrozenNameTable'
 import { FADE_IN } from '../components/presenceMotion'
 import { useFadeOut } from '../components/ReducedCrossFade'
@@ -103,13 +104,15 @@ interface SplitRow<T> {
  * A filter change redraws it in place, with the tab showing: the old table
  * fades out as the new one fades in, whether its columns, its rows or only
  * its figures changed, and the table, the "Opponent division" table and the
- * key each ease to their new height, moving what is below them (`Reveal`).
+ * key each ease to their new height, moving what is below them (`Reveal`,
+ * each ease told to the pinned head through `onEase`).
  */
 export function PlayerStatsTable(props: {
   stats: PlayerStats
   kind: 'batting' | 'pitching'
+  onEase?: EaseContent
 }): React.ReactElement | null {
-  const { stats, kind } = props
+  const { stats, kind, onEase } = props
   const theme = useTheme()
   const total = stats[kind]
   if (total == null) return null
@@ -132,7 +135,7 @@ export function PlayerStatsTable(props: {
     <>
       {/* The gap the "Opponent division" table comes and goes with. */}
       <View style={{ gap: theme.rem(theme.spaceMdRem) }}>
-        <Reveal resizes testID={`${kind}-stats-table`}>
+        <Reveal resizes onEase={onEase} testID={`${kind}-stats-table`}>
           <Redrawn shows={shownKey(stats, kind)}>
             <FrozenNameTable<SplitRow<BattingRow | PitchingRow>>
               compact
@@ -175,9 +178,11 @@ export function PlayerStatsTable(props: {
             />
           </Redrawn>
         </Reveal>
-        {kind === 'batting' && <OpponentDivisionTable stats={stats} />}
+        {kind === 'batting' && (
+          <OpponentDivisionTable stats={stats} onEase={onEase} />
+        )}
       </View>
-      <Reveal resizes testID={`${kind}-stats-key-reveal`}>
+      <Reveal resizes onEase={onEase} testID={`${kind}-stats-key-reveal`}>
         {/* Its labels and AVG's meaning follow the flags alone. */}
         <Redrawn shows={JSON.stringify(flags)}>
           <StatsKey kind={kind} flags={flags} />
@@ -195,9 +200,11 @@ export function PlayerStatsTable(props: {
  * shrinks it out, its gap with it (`Reveal`).
  */
 function OpponentDivisionTable({
-  stats
+  stats,
+  onEase
 }: {
   stats: PlayerStats
+  onEase?: EaseContent
 }): React.ReactElement {
   const theme = useTheme()
   const entries = stats.byOpponentDivision ?? []
@@ -228,6 +235,7 @@ function OpponentDivisionTable({
         gapBefore={theme.rem(theme.spaceMdRem)}
         resizes
         growsOnceDrawn
+        onEase={onEase}
         testID="opponent-division"
       >
         <Redrawn
