@@ -6,6 +6,7 @@ import {
   decodeRaster,
   encodePng,
   GLASS_SHIMMER_LEVELS,
+  maxChannelDelta,
   pngFromJpeg,
   roundHalfEven,
   stillApartFromGlass
@@ -91,5 +92,37 @@ describe('rasterImage', function () {
         decodeRaster(encodePng(1, 1, pixels.subarray(0, 4)))
       )
     ).equals(false)
+  })
+
+  it('measures the largest colour channel move between two frames', function () {
+    const still = decodeRaster(encodePng(2, 1, pixels))
+    expect(maxChannelDelta(still, still)).equals(0)
+    const one = Buffer.from(pixels)
+    one[0] -= 3
+    expect(maxChannelDelta(still, decodeRaster(encodePng(2, 1, one)))).equals(3)
+    const many = Buffer.from(pixels)
+    many[1] += 2
+    many[2] += 17
+    many[5] -= 2
+    many[6] += 2
+    expect(maxChannelDelta(still, decodeRaster(encodePng(2, 1, many)))).equals(
+      17
+    )
+  })
+
+  it('refuses frames whose alpha or size differ', function () {
+    const still = decodeRaster(encodePng(2, 1, pixels))
+    const faded = Buffer.from(pixels)
+    faded[7] = 127
+    expect(maxChannelDelta(still, decodeRaster(encodePng(2, 1, faded)))).equals(
+      undefined
+    )
+    const tall = Buffer.concat([pixels, pixels])
+    expect(maxChannelDelta(still, decodeRaster(encodePng(4, 1, tall)))).equals(
+      undefined
+    )
+    expect(maxChannelDelta(still, decodeRaster(encodePng(2, 2, tall)))).equals(
+      undefined
+    )
   })
 })
