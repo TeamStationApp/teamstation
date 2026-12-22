@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { WebSocket } from 'ws'
 
 import type { ScoreboardState } from '../../../../src/common/scoreboard'
+import { WORKER_HEADER } from '../../../../src/server/scoreboard/scoreboardHub'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
@@ -127,7 +128,7 @@ async function viewersAcrossWorkers(ctx: HarnessContext): Promise<void> {
     for (const one of viewers) {
       if (one.worker == null) {
         throw new Error(
-          `${url}: the socket names no worker (no x-teamstation-worker header: is the stack's API started with TS_E2E_WORKER_HEADER=1?)`
+          `${url}: the socket names no worker (no ${WORKER_HEADER} header: is the stack's API started with TS_E2E_WORKER_HEADER=1?)`
         )
       }
       spread[one.worker] = (spread[one.worker] ?? 0) + 1
