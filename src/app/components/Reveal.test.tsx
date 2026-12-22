@@ -34,7 +34,8 @@ import {
   fromFirstFrame,
   useMovedTransition,
   useMovedTransitions,
-  useReorderedRows
+  useReorderedRows,
+  withPacedTiming
 } from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 import { Swapped } from './Swapped'
@@ -2796,5 +2797,37 @@ describe('useReorderedRows', () => {
       await pass(20)
       expect(drawn).deep.equals([['b a', true]])
     })
+  })
+})
+
+describe('withPacedTiming', () => {
+  it('plays a short step a frame however late the frame, so that a page held up shows the ease and not its end', () => {
+    let ended: boolean | undefined
+    const ease = withPacedTiming(
+      1,
+      {
+        duration: 100,
+        easing: progress => progress,
+        reduceMotion: ReduceMotion.Never
+      },
+      finished => {
+        ended = finished
+      }
+    ) as unknown as AnimationObject<number>
+    ease.onStart(ease, 0, 1000, undefined)
+    const drawn = [1010, 1500, 2000, 2500, 3000, 3500].map(now => {
+      const done = ease.onFrame(ease, now)
+      return [Math.round(ease.current! * 100), done]
+    })
+    expect(drawn).deep.equals([
+      [10, false],
+      [34, false],
+      [58, false],
+      [82, false],
+      [100, true],
+      [100, true]
+    ])
+    ease.callback?.(true)
+    expect(ended).equals(true)
   })
 })

@@ -1,3 +1,4 @@
+import { asFieldRanks, type FieldRanks } from './autoScheduler/fieldRanks'
 import { asTimedBlackouts, type TimedBlackout } from './blackouts'
 import { daysBetween } from './calendarDates'
 import { asCalendarDate, isRecord } from './groupCreation'
@@ -41,6 +42,11 @@ export interface PracticeSettings {
   blackouts: string[]
   timedBlackouts: TimedBlackout[]
   teamPreferences: TeamPreferences
+  /**
+   * The division's priority on each field for practices, by field id; a field
+   * left out has 1. A save without them keeps the stored ones.
+   */
+  fieldRanks?: FieldRanks
 }
 
 /**
@@ -213,7 +219,8 @@ export function asSubmittedPracticeSettings(
     blocks: supplied = [],
     blackouts = [],
     timedBlackouts = [],
-    teamPreferences
+    teamPreferences,
+    fieldRanks
   } = raw
   if (
     !Array.isArray(fieldIds) ||
@@ -240,7 +247,8 @@ export function asSubmittedPracticeSettings(
     timedBlackouts: asTimedBlackouts(timedBlackouts),
     ...(teamPreferences !== undefined && {
       teamPreferences: asTeamPreferences(teamPreferences)
-    })
+    }),
+    ...(fieldRanks !== undefined && { fieldRanks: asFieldRanks(fieldRanks) })
   }
 }
 
@@ -248,7 +256,7 @@ export function asSubmittedPracticeSettings(
  * Sent settings with everything they left out: a window's value is that of
  * the stored window with the same first day, so an older app's save never
  * resets one this app set, else the one sent for the whole division, else the
- * default. Preferences left out stay as stored.
+ * default. Preferences and field priorities left out stay as stored.
  */
 export function filledPracticeSettings(
   sent: SubmittedPracticeSettings,
@@ -260,6 +268,7 @@ export function filledPracticeSettings(
     shareTeams = WINDOW_PRACTICE.shareTeams,
     blocks,
     teamPreferences = stored?.teamPreferences ?? {},
+    fieldRanks = stored?.fieldRanks,
     ...rest
   } = sent
   const kept = new Map(stored?.blocks.map(block => [block.from, block]))
@@ -275,7 +284,8 @@ export function filledPracticeSettings(
         shareTeams: block.shareTeams ?? before?.shareTeams ?? shareTeams
       }
     }),
-    teamPreferences
+    teamPreferences,
+    ...(fieldRanks !== undefined && { fieldRanks })
   }
 }
 

@@ -212,6 +212,7 @@ import { DivisionPracticesScreen } from './screens/DivisionPracticesScreen'
 import { DivisionScreen } from './screens/DivisionScreen'
 import { EventSettingsScreen } from './screens/EventSettingsScreen'
 import { FieldManagerScreen } from './screens/FieldManagerScreen'
+import { FieldRanksScreen } from './screens/FieldRanksScreen'
 import { FieldScreen } from './screens/FieldScreen'
 import {
   GameFormScreen,
@@ -3279,6 +3280,23 @@ function Shell(props: AppProps): React.ReactElement {
         onOpenPreview={previewId => {
           push({ name: 'schedulePreview', leagueId: top.leagueId, previewId })
         }}
+        onOpenRanks={(rankLeagueId, kind) => {
+          push({
+            name: 'schedulerRanks',
+            leagueId: top.leagueId,
+            rankLeagueId,
+            kind
+          })
+        }}
+      />
+    ) : top.name === 'schedulerRanks' ? (
+      <FieldRanksScreen
+        key={`${top.rankLeagueId}:${top.kind}`}
+        client={client}
+        leagueId={top.rankLeagueId}
+        kind={top.kind}
+        onBack={pop}
+        onNotice={notify}
       />
     ) : top.name === 'practicePreview' ? (
       <PracticePreviewScreen
@@ -5186,6 +5204,7 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
   if (
     route.name === 'autoScheduler' ||
     route.name === 'fieldManager' ||
+    route.name === 'schedulerRanks' ||
     route.name === 'divisionPractices' ||
     route.name === 'scheduleDivision' ||
     route.name === 'practicePreview' ||
