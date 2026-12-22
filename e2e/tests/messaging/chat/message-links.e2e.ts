@@ -30,7 +30,7 @@ async function openExternal(
   platform: string,
   url: string,
   keyboard = false,
-  activeBrowser?: (marker: string) => Promise<void>
+  activeBrowser?: (url: string, marker: string) => Promise<void>
 ): Promise<void> {
   const original = web?.page.url()
   const path = new URL(url)
@@ -65,15 +65,15 @@ async function openExternal(
     await m.switchTab({ url })
     await m.closeTab()
     await m.switchTab({ url: original })
-  } else {
+  } else if (platform === 'ios') {
     await m.assertVisible({ text: exact(marker), timeout: 20000 })
-    if (platform === 'ios') {
-      // Done dismisses the app's Safari sheet.
-      await m.tapOn({ text: '^(Done|Close|Close Browser)$' })
-    } else {
-      await activeBrowser?.(marker)
-      await m.pressKey({ key: 'BACK' })
-    }
+    // Done dismisses the app's Safari sheet.
+    await m.tapOn({ text: '^(Done|Close|Close Browser)$' })
+  } else {
+    // Android's browser decides from page text when its hierarchy has it,
+    // else from its URL bar against the opened URL.
+    await activeBrowser?.(url, marker)
+    await m.pressKey({ key: 'BACK' })
   }
   await m.assertVisible({ ...composer, timeout: 10000 })
 }
@@ -584,11 +584,26 @@ async function open(ctx: HarnessContext): Promise<void> {
             ['example.technology', 'https://example.technology/']
           ])
         }
-        // The phone's own browser is in front: the page shows its address,
-        // and none of the app's own views is on screen.
-        const activeBrowser = async (marker: string): Promise<void> => {
+        // The phone's own browser is in front with the opened page, and none
+        // of the app's own views is on screen.
+        let opened = 0
+        const activeBrowser = async (
+          url: string,
+          marker: string
+        ): Promise<void> => {
           assert(platform === 'android')
-          await awayFromApp(m, ctx.app(chatAppKind(platform)), exact(marker))
+          opened += 1
+          await awayFromApp(
+            m,
+            ctx.app(chatAppKind(platform)),
+            { url, shows: exact(marker) },
+            {
+              evidence: ctx.artifact(
+                'android-browser-hierarchy-link-' + opened + '.json'
+              ),
+              timeoutMs: 20000
+            }
+          )
         }
         await openExternal(m, web, platform, first, false, activeBrowser)
         await openExternal(m, web, platform, second, true, activeBrowser)
@@ -728,13 +743,6 @@ export default defineHarness({
   stack: 'isolated',
   fixtures: ['messaging'],
   exclusive: true,
-  // A web reader who wheels up is pulled back to the next mention.
-  quarantine: {
-    reason:
-      'A web reader who wheels up from the newest message keeps following it, so a new mention is marked seen: TeamStationApp/teamstation#455',
-    since: '2026-11-30',
-    scenarios: ['open']
-  },
   surfaces: {
     'web-chromium': {
       devices: [],
