@@ -104,6 +104,37 @@ describe('direct action relationship consent', function () {
       )
     }
   })
+  it('names an open side of a saved game TBD, and a team it cannot read by its side', async () => {
+    const saved = async (
+      homeTeamId: string | null,
+      awayTeamId: string | null
+    ): Promise<string> =>
+      await completionNotice(f.h.db, {
+        kind: 'game',
+        game: {
+          homeTeamId,
+          awayTeamId,
+          seasonId: null,
+          status: 'scheduled',
+          startAt: '2027-04-10T19:00:00Z',
+          venue: null,
+          outsideTournament: null
+        },
+        affectedTeamIds: [],
+        hostSeasonIds: [],
+        gameId: null,
+        expected: null,
+        previous: null
+      })
+    expect(await saved(f.teamA, null)).equals('Game saved: Demo Hawks vs TBD')
+    expect(await saved(null, null)).equals('Game saved: TBD vs TBD')
+    expect(await saved('tem_unread', f.teamA)).equals(
+      'Game saved: Home vs Demo Hawks'
+    )
+    expect(await saved(f.teamA, 'tem_unread')).equals(
+      'Game saved: Demo Hawks vs Away'
+    )
+  })
   it('distinguishes an imported unverified alias from a verified self address', async () => {
     const api = new TeamStationClient({
       baseUrl: f.h.origin + '/api/v1',
