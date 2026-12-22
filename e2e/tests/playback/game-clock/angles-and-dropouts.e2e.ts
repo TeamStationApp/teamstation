@@ -306,37 +306,41 @@ async function streamOf(
     one => one.label === name
   )
   if (found == null) throw new Error(`no camera "${name}" on ${gameId}`)
-  const videoId = found.videoId
+  // The video the game plays for it: a phone's own recording once uploaded
+  // takes its live video's place.
+  const videoId = found.playableVideoId ?? found.videoId
   if (videoId == null) throw new Error(`camera "${name}" has no video`)
   return { id: found.id, videoId }
 }
 
 /**
  * Waits for a camera's recording to be packed up, saying how it stands
- * every minute: a phone's, with its holes filled, takes longer than a
- * synthetic camera's.
+ * every minute, and answers its id: `videoOf` is asked each time, since a
+ * phone's own recording, once uploaded, takes its live video's place (and
+ * a phone's, with its holes filled, takes longer than a synthetic camera's).
  */
 async function packedUp(
   stack: BoardStack,
   gameId: string,
-  videoId: string,
+  videoOf: () => Promise<string>,
   checks: Checks,
   minutes = 15
-): Promise<void> {
+): Promise<string> {
   const deadline = Date.now() + minutes * 60_000
   let said = 0
   for (;;) {
+    const videoId = await videoOf()
     const video = (await stack.client.game(gameId)).videos.find(
       one => one.id === videoId
     )
-    if (video?.status === 'ready' && video.width != null) return
+    if (video?.status === 'ready' && video.width != null) return videoId
     if (Date.now() > deadline)
       throw new Error(
-        `${videoId} was never packed up: ${video?.status ?? 'gone'} after ${minutes} minutes`
+        `${videoId} was never packed up: ${video?.status ?? 'not listed'} after ${minutes} minutes`
       )
     if (Date.now() - said >= 60_000) {
       said = Date.now()
-      checks.note(`${videoId} is ${video?.status ?? 'gone'}`)
+      checks.note(`${videoId} is ${video?.status ?? 'not listed'}`)
     }
     await pause(2000)
   }
@@ -519,8 +523,19 @@ async function record(
     )
     checks.note('the phone’s camera ended', { status: ended.status })
   }
-  await packedUp(stack, gameId, camA.videoId, checks)
-  await packedUp(stack, gameId, bStream.videoId, checks)
+  await packedUp(stack, gameId, async () => camA.videoId, checks)
+  bStream = {
+    ...bStream,
+    videoId: await packedUp(
+      stack,
+      gameId,
+      async () =>
+        camB == null
+          ? (await streamOf(stack, gameId, ANGLE_B)).videoId
+          : camB.videoId,
+      checks
+    )
+  }
   const timelineA = await videoTimeline(stack, camA.videoId)
   const timelineB = await videoTimeline(stack, bStream.videoId)
   const firstWall = (timeline: VideoTimeline): number =>
