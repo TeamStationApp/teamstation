@@ -209,6 +209,10 @@ describe('roster card slot', function () {
     expect(rosterTapStart('close', 58, false)).deep.equals({
       marginTop: 58 + ROSTER_CARD_GAP
     })
+    expect(rosterTapStart('fill', 58, false)).deep.equals({
+      marginBottom: 58 + ROSTER_CARD_GAP
+    })
+    expect(rosterTapStart('fill', 58, true)).deep.equals({})
     expect(rosterTapStart('open', 58, true)).deep.equals({ opacity: 0 })
     expect(rosterTapStart('close', 58, true)).deep.equals({})
   })
@@ -230,7 +234,11 @@ describe('roster card slot', function () {
         root!.render(
           <RosterContext.Provider value={engine}>
             <RosterTapContext.Provider
-              value={{ tap: last, cardHeight: { current: 58 } }}
+              value={{
+                tap: last,
+                cardHeight: { current: 58 },
+                heights: new Map()
+              }}
             >
               <RosterCardSlot source="a" target="lineup-0" player={1}>
                 <span>One</span>
@@ -257,7 +265,7 @@ describe('roster card slot', function () {
       ): React.ReactElement => (
         <RosterContext.Provider value={engine}>
           <RosterTapContext.Provider
-            value={{ tap, cardHeight: { current: 58 } }}
+            value={{ tap, cardHeight: { current: 58 }, heights: new Map() }}
           >
             {cards.map((name, index) => (
               <div key={name} data-slot={name}>
@@ -299,6 +307,39 @@ describe('roster card slot', function () {
     }
   })
 
+  it('starts a card that takes another’s place at the height that one had', async function () {
+    const engine = new RosterGesture(() => undefined)
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const taps = {
+      tap: null,
+      cardHeight: { current: 58 },
+      heights: new Map([['lineup-0', 54]])
+    }
+    await act(async () => {
+      root!.render(
+        <RosterContext.Provider value={engine}>
+          <RosterTapContext.Provider value={taps}>
+            <RosterCardSlot source="new" target="lineup-0" player={1}>
+              <span>One</span>
+            </RosterCardSlot>
+            <RosterCardSlot source="added" target="lineup-1" player={2}>
+              <span>Two</span>
+            </RosterCardSlot>
+          </RosterTapContext.Provider>
+        </RosterContext.Provider>
+      )
+    })
+    expect(
+      [...host.children].map(slot => (slot as HTMLElement).style.height)
+    ).deep.equals(['54px', '58px'])
+    expect([...taps.heights]).deep.equals([
+      ['lineup-0', 54],
+      ['lineup-1', 58]
+    ])
+  })
+
   it('leaves the card’s fade alone while a drag moves over it', async function () {
     const engine = new RosterGesture(() => undefined)
     const host = document.createElement('div')
@@ -309,7 +350,11 @@ describe('roster card slot', function () {
       root!.render(
         <RosterContext.Provider value={engine}>
           <RosterTapContext.Provider
-            value={{ tap: null, cardHeight: { current: 58 } }}
+            value={{
+              tap: null,
+              cardHeight: { current: 58 },
+              heights: new Map()
+            }}
           >
             <RosterCardSlot source="a" target="lineup-0" player={1}>
               {shown}

@@ -119,14 +119,22 @@ const TAP_MS = 160
 /**
  * Where a slot starts from for a tap (`RosterTap`), to end where it is laid
  * out: a card that took the place of another fades in, a new slot opens too,
- * and the slot after one that closed takes back its room. With Reduce Motion
- * on only the fade is left.
+ * and the slot after one that closed takes back its room. A card dropped into a
+ * place already there gives back the room the drag opened, below it. With
+ * Reduce Motion on only the fade is left.
  */
 export function rosterTapStart(
   kind: RosterTap['kind'],
   height: number,
   reduced: boolean
-): { opacity?: number; height?: number; marginTop?: number } {
+): {
+  opacity?: number
+  height?: number
+  marginTop?: number
+  marginBottom?: number
+} {
+  if (kind === 'fill')
+    return reduced ? {} : { marginBottom: height + ROSTER_CARD_GAP }
   if (kind === 'close')
     return reduced ? {} : { marginTop: height + ROSTER_CARD_GAP }
   return kind === 'swap' || reduced ? { opacity: 0 } : { opacity: 0, height: 0 }
@@ -149,7 +157,10 @@ export function RosterCardSlot({
   const taps = useContext(RosterTapContext)
   const lineup = target?.startsWith('lineup') === true
   const [height, setHeight] = useState(
-    (lineup ? taps?.cardHeight.current : undefined) ?? 48
+    // As tall as the card it takes the place of, to go on from there.
+    (lineup
+      ? (taps?.heights.get(target ?? '') ?? taps?.cardHeight.current)
+      : undefined) ?? 48
   )
   // A tap mounts a new slot, which moves on its first frame.
   const reduced = useMotionPreference(true)
@@ -173,6 +184,10 @@ export function RosterCardSlot({
       engine.listeners.delete(setPreview)
     }
   }, [engine])
+  const heights = taps?.heights
+  useLayoutEffect(() => {
+    if (lineup && target != null) heights?.set(target, height)
+  }, [heights, lineup, target, height])
   // A drag settles its slots itself.
   const dragging = preview != null
   useLayoutEffect(() => {
@@ -232,7 +247,8 @@ export function RosterCardSlot({
     run(fade, start.opacity, 1)
     run(slotHeight, start.height, layout.height)
     run(top, start.marginTop, 0)
-  }, [tap, target, layout.height, reduced, fade, slotHeight, top])
+    run(bottom, start.marginBottom, 0)
+  }, [tap, target, layout.height, reduced, fade, slotHeight, top, bottom])
   const faded = useAnimatedStyle(() => ({ opacity: fade.value }))
   const style = useAnimatedStyle(() => ({
     height: slotHeight.value,

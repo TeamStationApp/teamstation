@@ -818,6 +818,7 @@ export function RosterEditor({
       )
       // The empty spot he takes up closes where it stood.
       if (spot != null) tapped('close', spot < order.length ? spot : 'end')
+      else if (isEmptySpot(team.battingOrder[index])) tapped('fill', index)
       edit(next => {
         next.liveData.boxscore.teams[side].battingOrder = order
       })
@@ -843,7 +844,8 @@ export function RosterEditor({
   // What the last tap did to the order, for the one slot that moves for it.
   const [tap, setTap] = useState<RosterTap | null>(null)
   const cardHeight = useRef(48)
-  const taps = useMemo(() => ({ tap, cardHeight }), [tap])
+  const heights = useRef(new Map<string, number>()).current
+  const taps = useMemo(() => ({ tap, cardHeight, heights }), [tap, heights])
   const tapped = (kind: RosterTap['kind'], slot: number | 'end'): void => {
     setTap({ kind, target: `lineup-${slot}`, played: false })
   }
@@ -912,6 +914,11 @@ export function RosterEditor({
       if (old >= 0) order[old] = order[index]
       order[index] = id
     })
+  }
+  /** `replace` by a drop: a bench player needs none of the room it opened. */
+  const dropOn = (id: number, index: number): void => {
+    if (!team.battingOrder.includes(id)) tapped('fill', index)
+    replace(id, index)
   }
   /** Clear: the side bats nobody; every player stays on the roster. */
   const clearLineup = (): void => {
@@ -1172,7 +1179,7 @@ export function RosterEditor({
                 // The plan has no row for an empty spot.
                 const slot = team.battingOrder.indexOf(planBatters[index]?.id)
                 const at = slot < 0 ? index : slot
-                if (locked) replace(player, at)
+                if (locked) dropOn(player, at)
                 else place(player, at + (edge === 'after' ? 1 : 0), true)
               }}
               onReorder={(id, delta) => {
@@ -1505,7 +1512,7 @@ export function RosterEditor({
                           key={`empty-${index}`}
                           targetId={`lineup-${index}`}
                           onDropPlayer={player => {
-                            replace(player, index)
+                            dropOn(player, index)
                           }}
                         >
                           <View style={row}>
@@ -1552,7 +1559,7 @@ export function RosterEditor({
                           targetId={`lineup-${index}`}
                           insertion={locked ? undefined : 'row'}
                           onDropPlayer={(player, edge) => {
-                            if (locked) replace(player, index)
+                            if (locked) dropOn(player, index)
                             else
                               place(
                                 player,
