@@ -1,0 +1,156 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act } from 'react'
+import { Switch } from 'react-native'
+
+import { byLabel, click, render, unmount } from '../../test/tessTestKit'
+import { ListRow, type ListRowProps } from './ListRow'
+
+/** How many chevrons are drawn: each is its icon font's own word. */
+const chevrons = (): number =>
+  document.body.textContent!.split('chevron_right').length - 1
+
+/** A key pressed on a row; whether the row took it. */
+async function key(
+  row: HTMLElement,
+  name: string,
+  repeat = false
+): Promise<boolean> {
+  const event = new window.KeyboardEvent('keydown', {
+    key: name,
+    repeat,
+    bubbles: true,
+    cancelable: true
+  })
+  await act(async () => row.dispatchEvent(event))
+  return event.defaultPrevented
+}
+
+describe('ListRow', () => {
+  afterEach(async () => {
+    await unmount()
+    document.body.replaceChildren()
+  })
+
+  const toggleRow = (
+    props: Partial<ListRowProps>,
+    on = false
+  ): React.ReactElement => (
+    <ListRow
+      title="Team credits"
+      toggle
+      checked={on}
+      end={<Switch value={on} disabled={props.disabled} />}
+      {...props}
+    />
+  )
+
+  it('is a button with a chevron when it opens something', async () => {
+    let opened = 0
+    await render(
+      <ListRow
+        title="Umpires"
+        subtitle="Everyone who can be assigned"
+        onPress={() => {
+          opened++
+        }}
+      />
+    )
+    const row = byLabel('Umpires, Everyone who can be assigned')
+    expect(row.getAttribute('role')).equals('button')
+    expect(row.hasAttribute('aria-checked')).equals(false)
+    expect(row.hasAttribute('aria-describedby')).equals(false)
+    expect(row.querySelector('[inert]')).equals(null)
+    expect(chevrons()).equals(1)
+    await click(row)
+    expect(opened).equals(1)
+  })
+
+  it('goes nowhere, with no chevron, without a press', async () => {
+    await render(<ListRow title="Umpires" toggle checked end="On" />)
+    expect(document.querySelector('[role]')).equals(null)
+    expect(chevrons()).equals(0)
+  })
+
+  it('is one switch with its state and no chevron when it toggles', async () => {
+    for (const on of [false, true]) {
+      await render(toggleRow({ onPress: () => undefined }, on))
+      const row = byLabel('Team credits')
+      expect(row.getAttribute('role')).equals('switch')
+      expect(row.getAttribute('aria-checked')).equals(String(on))
+      expect(chevrons()).equals(0)
+      // The switch drawn in it only shows the state.
+      const input = row.querySelector<HTMLInputElement>('input')!
+      expect(input.checked).equals(on)
+      const passive = input.closest<HTMLElement>('[inert]')!
+      expect(row.contains(passive)).equals(true)
+      expect(getComputedStyle(passive).pointerEvents).equals('none')
+      await unmount()
+      document.body.replaceChildren()
+    }
+  })
+
+  it('reads as off when its state is not given', async () => {
+    await render(toggleRow({ checked: undefined, onPress: () => undefined }))
+    expect(byLabel('Team credits').getAttribute('aria-checked')).equals('false')
+  })
+
+  it('presses once on a click or Space, and takes a held Space', async () => {
+    let pressed = 0
+    await render(
+      toggleRow({
+        onPress: () => {
+          pressed++
+        }
+      })
+    )
+    const row = byLabel('Team credits')
+    await click(row)
+    expect(pressed).equals(1)
+    expect(await key(row, ' ')).equals(true)
+    expect(pressed).equals(2)
+    expect(await key(row, ' ', true)).equals(true)
+    expect(await key(row, 'a')).equals(false)
+    expect(pressed).equals(2)
+  })
+
+  it('presses nothing while disabled', async () => {
+    let pressed = 0
+    await render(
+      toggleRow({
+        disabled: true,
+        onPress: () => {
+          pressed++
+        }
+      })
+    )
+    const row = byLabel('Team credits')
+    expect(row.getAttribute('aria-disabled')).equals('true')
+    await click(row)
+    expect(await key(row, ' ')).equals(true)
+    expect(pressed).equals(0)
+  })
+
+  it('is named by its title and described by its subtitle', async () => {
+    await render(
+      toggleRow({
+        subtitle: 'Umpires can credit their teams',
+        onPress: () => undefined
+      })
+    )
+    const described = byLabel('Team credits').getAttribute('aria-describedby')!
+    expect(document.getElementById(described)?.textContent).equals(
+      'Umpires can credit their teams'
+    )
+    await unmount()
+    document.body.replaceChildren()
+    await render(
+      toggleRow({
+        accessibilityLabel: 'Credits for teams',
+        onPress: () => undefined
+      })
+    )
+    const row = byLabel('Credits for teams')
+    expect(row.hasAttribute('aria-describedby')).equals(false)
+  })
+})
