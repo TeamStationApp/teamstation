@@ -19,8 +19,9 @@ import { FEED_APPLICATION_NAME, PostgresFeed } from '../changeFeed/postgresFeed'
 import type { Database } from '../db/database'
 import { attachInt8Parser } from '../db/int8'
 import { replaceGameEvents } from '../events/eventWrite'
+import { type AfterReadHook, drain } from './builder'
 import { runMain, runStatsBuilder } from './main'
-import { requestGameStats } from './request'
+import { requestGameStats, wakeGameStats } from './request'
 
 const adminUrl = testDatabaseUrl
 const scratchName = `teamstation_stats_main_${Date.now()}`
@@ -108,6 +109,152 @@ describe('statsBuilder main', function () {
       ]
     }
   }
+
+  /**
+   * A final game in a division of its own, with a ground ball a radar read
+   * at 55 mph, and the speed it was last counted by.
+   */
+  async function radarGame(): Promise<{
+    gameId: string
+    speed: (mph: number) => Promise<void>
+    countedBy: () => Promise<number | null>
+  }> {
+    const divisionId = makeId('division')
+    await db
+      .insertInto('divisions')
+      .values({
+        id: divisionId,
+        name: 'Demo Division',
+        year: 2026,
+        starts_on: '2026-03-01',
+        ends_on: '2026-05-31'
+      })
+      .execute()
+    const gameId = makeId('game')
+    await db
+      .insertInto('games')
+      .values({
+        id: gameId,
+        home_team_id: home,
+        away_team_id: away,
+        division_id: divisionId,
+        start_at: new Date(),
+        status: 'final'
+      })
+      .execute()
+    await replaceGameEvents(db, {
+      gameId,
+      homeTeamId: home,
+      awayTeamId: away,
+      plays: [
+        {
+          gumbo: {
+            ...play(),
+            playEvents: [
+              {
+                index: 0,
+                isPitch: true,
+                details: { code: 'D' },
+                hitData: { trajectory: 'ground_ball', launchSpeed: 55 }
+              }
+            ]
+          },
+          source: 'manual'
+        }
+      ]
+    })
+    return {
+      gameId,
+      speed: async mph => {
+        await db
+          .updateTable('divisions')
+          .set({ hard_hit_mph: mph })
+          .where('id', '=', divisionId)
+          .execute()
+      },
+      countedBy: async () =>
+        (
+          await db
+            .selectFrom('game_stats_state')
+            .select('hard_hit_mph')
+            .where('game_id', '=', gameId)
+            .executeTakeFirstOrThrow()
+        ).hard_hit_mph
+    }
+  }
+
+  it('looks for games counted by an old hard-hit speed at the start and when one changed, not on every drain', async function () {
+    const originalLog = console.log
+    console.log = () => undefined
+    const game = await radarGame()
+    const other = await radarGame()
+    const start = async (
+      afterRead?: AfterReadHook
+    ): ReturnType<typeof runStatsBuilder> =>
+      await runStatsBuilder({
+        databaseUrl: scratchUrl,
+        signals: new EventEmitter(),
+        afterRead
+      })
+    const builtOf = async (gameId: string): Promise<number> =>
+      Number(
+        (
+          await db
+            .selectFrom('game_stats_state')
+            .select('built_generation')
+            .where('game_id', '=', gameId)
+            .executeTakeFirstOrThrow()
+        ).built_generation
+      )
+    let onRead: AfterReadHook = async () => undefined
+    let handle = await start()
+    try {
+      expect(await game.countedBy()).equals(50)
+      await handle.stop('SIGTERM')
+      // Changed while no builder ran: the next one finds it as it starts.
+      await game.speed(60)
+      handle = await start(async read => {
+        await onRead(read)
+      })
+      expect(await game.countedBy()).equals(60)
+
+      // Changed with no notice: a drain for another game does not look.
+      await game.speed(65)
+      const before = await builtOf(other.gameId)
+      await requestGameStats(db, other.gameId)
+      await until(
+        'the other game',
+        async () => (await builtOf(other.gameId)) > before,
+        5000
+      )
+      await new Promise(resolve => setTimeout(resolve, 100))
+      expect(await game.countedBy()).equals(60)
+
+      await wakeGameStats(db)
+      await until(
+        'the recount',
+        async () => (await game.countedBy()) === 65,
+        5000
+      )
+
+      // Changed, with its notice, once a build in hand has read the old one.
+      onRead = async ({ gameId }) => {
+        if (gameId !== game.gameId) return
+        onRead = async () => undefined
+        await game.speed(70)
+        await wakeGameStats(db)
+      }
+      await requestGameStats(db, game.gameId)
+      await until(
+        'the second recount',
+        async () => (await game.countedBy()) === 70,
+        5000
+      )
+    } finally {
+      await handle.stop('SIGTERM')
+      console.log = originalLog
+    }
+  })
 
   it('drains on start, on notify, schedules retry_at, and stops cleanly', async function () {
     const gameId = makeId('game')
@@ -370,6 +517,7 @@ describe('statsBuilder main', function () {
       retryMs: 300,
       log: line => lines.push(line)
     })
+    const radar = await radarGame()
     const handle = await runStatsBuilder({
       databaseUrl: scratchUrl,
       feed,
@@ -414,12 +562,20 @@ describe('statsBuilder main', function () {
         awayTeamId: away,
         plays: [{ gumbo: play(), source: 'manual' }]
       })
+      // And a division's speed changed, whose notice nobody heard either.
+      expect(await radar.countedBy()).equals(50)
+      await radar.speed(60)
       expect(await statusOf()).not.equals('built')
       for (const deadline = Date.now() + 5000; Date.now() < deadline;) {
         if ((await statusOf()) === 'built') break
         await new Promise(resolve => setTimeout(resolve, 50))
       }
       expect(await statusOf()).equals('built')
+      await until(
+        'the recount',
+        async () => (await radar.countedBy()) === 60,
+        5000
+      )
       expect(reported).deep.equals([])
       expect(process.exitCode).equals(exitCode)
     } finally {
@@ -481,6 +637,16 @@ describe('statsBuilder main', function () {
           .where('game_id', '=', gameId)
           .executeTakeFirst()
       )?.status
+    // Counted by a speed since changed: the first drain, which fails, is the
+    // one that would have looked for it.
+    const radar = await radarGame()
+    await drain(db, () => new Date())
+    await db
+      .updateTable('game_stats_state')
+      .set({ built_generation: 0, built_at: null, status: 'pending' })
+      .where('game_id', '=', gameId)
+      .execute()
+    await radar.speed(60)
     const handle = await runStatsBuilder({
       databaseUrl: scratchUrl,
       requestUrl: throughPort(address.port),
@@ -505,6 +671,11 @@ describe('statsBuilder main', function () {
         'the build',
         async () => (await statusOf()) === 'built',
         20000
+      )
+      await until(
+        'the recount',
+        async () => (await radar.countedBy()) === 60,
+        5000
       )
       expect(reported).deep.equals([])
       expect(process.exitCode).equals(exitCode)
