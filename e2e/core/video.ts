@@ -214,9 +214,13 @@ function recordingOf(result: unknown, name: string): string {
 /**
  * Records the device's screen through maestro-d around `action`, and keeps
  * the recording as `<runDir>/<name>.mp4`, which it answers with the time
- * the recording had started by (ms since 1970), to place moments in it. The
- * recording is stopped whatever the action does; a failed action keeps its
- * recording as evidence and still fails.
+ * its start was answered (`startedAtMs`) and the time its stop was answered
+ * (`stoppedAtMs`), both ms since 1970, to place moments in it. A device may
+ * begin drawing its recording a moment after its start is answered, so a
+ * frame placed from `startedAtMs` can read early; its last frame is drawn
+ * before the stop is answered, so a frame placed back from `stoppedAtMs`
+ * never reads early. The recording is stopped whatever the action does; a
+ * failed action keeps its recording as evidence and still fails.
  */
 export async function recordScreen(
   device: RecordableDevice,
@@ -224,7 +228,7 @@ export async function recordScreen(
   name: string,
   action: () => Promise<void>,
   now: () => number = Date.now
-): Promise<{ file: string; startedAtMs: number }> {
+): Promise<{ file: string; startedAtMs: number; stoppedAtMs: number }> {
   await device.startRecording({ path: name })
   const startedAtMs = now()
   let failure: Error | undefined
@@ -234,11 +238,12 @@ export async function recordScreen(
     failure = error instanceof Error ? error : new Error(JSON.stringify(error))
   }
   const stopped = await device.stopRecording({ path: name })
+  const stoppedAtMs = now()
   mkdirSync(runDir, { recursive: true })
   const file = join(runDir, `${name}.mp4`)
   writeFileSync(file, await device.artifact(recordingOf(stopped, name)))
   if (failure !== undefined) throw failure
-  return { file, startedAtMs }
+  return { file, startedAtMs, stoppedAtMs }
 }
 
 /** The reason's prefix for a phone whose screen Mason does not stream at the rate asked. */

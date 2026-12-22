@@ -50,6 +50,12 @@ async function worldOf(ctx: HarnessContext): Promise<World> {
   }
 }
 
+/**
+ * The phone's request deadline: the held Ball's request is still in flight
+ * until then, so scoring must be open again before it.
+ */
+const REQUEST_DEADLINE_MS = 10000
+
 const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
@@ -223,14 +229,17 @@ export default defineHarness({
         seen.find(entry => entry.step === step)
       // The native board draws its count on the field, with no label to
       // read: its screenshots (`reopened.png`, `strike-while-held.png`) show
-      // it. What is read: scoring opened at once on the phone's copy, inside
-      // the deadline, rather than waiting on the server.
-      const opening = seen.find(entry => entry.step === 'reopening-after-ms')
-      const opened = seen.find(entry => entry.step === 'reopened-after-ms')
+      // it. What is read: the board was up again, its step recorded, while
+      // the held request was still in flight, timed from just before the
+      // device's own run that taps Ball. How fast it opened is a comparison
+      // with develop on the same phone (`observations.json` keeps the
+      // timings), not a fixed limit.
+      const opened = at('reopened-after-ms')
+      expect(at('reopened'), 'the board was up again').not.equals(undefined)
       expect(
-        Number(opened?.ms) - Number(opening?.ms),
-        'scoring opened without waiting on the server (ms)'
-      ).lessThan(5000)
+        Number(opened?.ms),
+        `the board was up before the held request's ${REQUEST_DEADLINE_MS} ms deadline (ms from the tap)`
+      ).lessThan(REQUEST_DEADLINE_MS)
       expect(
         await callsOnServer(ctx, world),
         'every pitch, in order, on the server'

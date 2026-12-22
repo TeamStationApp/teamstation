@@ -1,3 +1,4 @@
+import { HarnessError } from '../../core/result'
 import {
   eachGrayFrame,
   frameTimes,
@@ -13,17 +14,22 @@ import {
 import {
   type FrameRegion,
   frameTimesMs,
+  provenBefore,
+  SETTLED_MS,
   type SwapFrame,
   swapFrame
 } from './timing'
 
 /**
- * One Confirm Swap, recorded: maestro-d records the phone's screen from the
+ * One Confirm Swap, recorded: Mason records the phone's screen from the
  * open sheet to three seconds after the tap, the recording is kept in the
  * run directory, and its frames are read for when the swap is drawn
- * (`timing.ts`). A frame is timed on the runner's clock from when the
- * recording was asked for, which is no later than it began, so a frame is
- * never timed before it was drawn; the tap is timed before it is sent.
+ * (`timing.ts`). A frame after the tap is timed on the runner's clock from
+ * when the recording's start was answered; the frame before the tap that
+ * the swap is compared with must be proven drawn before it, timed back from
+ * when the recording's stop was answered (`provenBefore`). A recording that
+ * began so late that no frame is proven before the tap is the harness's
+ * fault: `recordedSwap` throws a `HarnessError`, never a failure.
  */
 
 export interface SwapRead {
@@ -38,6 +44,13 @@ export interface SwapRead {
   /** Two seconds after the tap, with `midway`: the sheet still open, or not. */
   sheetOpenMidway?: boolean
 }
+
+/**
+ * How long the recording runs before the tap. A phone may begin drawing its
+ * recording well after its start is answered: the lead gives it time to
+ * draw frames that are proven before the tap.
+ */
+export const LEAD_MS = 1500
 
 const pause = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -110,13 +123,13 @@ export async function recordedSwap(
   }
   let tappedAt = 0
   let sheetOpenMidway: boolean | undefined
-  const { file, startedAtMs } = await recordScreen(
+  const { file, startedAtMs, stoppedAtMs } = await recordScreen(
     phone.m,
     phone.ctx.runDir,
     name,
     async () => {
       // The recording's first frames come a moment after it is asked for.
-      await pause(500)
+      await pause(LEAD_MS)
       tappedAt = Date.now()
       await phone.tapNode(confirm)
       if (midway != null) {
@@ -134,20 +147,27 @@ export async function recordedSwap(
   const after = phone.fielders(settled)
   let timing: SwapFrame
   try {
-    timing = await readSwap(file, startedAtMs, tappedAt, phone.screen.width, [
-      { what: 'the sheet area', rect: sheet, mustChange: true },
-      { what: 'the scoreboard', rect: scoreboard, mustChange: true },
-      ...[...plates, ...phone.fielderNodes(settled)].map((p: Node, i) => ({
-        what: `nameplate ${i + 1}`,
-        rect: p.bounds!,
-        mustChange: false
-      }))
-    ])
+    timing = await readSwap(
+      file,
+      { startedAtMs, stoppedAtMs },
+      tappedAt,
+      phone.screen.width,
+      [
+        { what: 'the sheet area', rect: sheet, mustChange: true },
+        { what: 'the scoreboard', rect: scoreboard, mustChange: true },
+        ...[...plates, ...phone.fielderNodes(settled)].map((p: Node, i) => ({
+          what: `nameplate ${i + 1}`,
+          rect: p.bounds!,
+          mustChange: false
+        }))
+      ]
+    )
   } catch (error) {
     timing = {
       detail: `the recording could not be read: ${(error as Error).message}`
     }
   }
+  if (timing.lateStart === true) throw new HarnessError(timing.detail)
   return {
     timing,
     painted: phone.scorerPainted(settled),
@@ -164,12 +184,14 @@ export async function recordedSwap(
 /** The recording's frames, cropped to each area, against the tap. */
 async function readSwap(
   file: string,
-  startedAtMs: number,
+  recorded: { startedAtMs: number; stoppedAtMs: number },
   tapAt: number,
   screenWidth: number,
   areas: Array<{ what: string; rect: Rect; mustChange: boolean }>
 ): Promise<SwapFrame> {
-  const times = frameTimesMs(startedAtMs, frameTimes(file))
+  const pts = frameTimes(file)
+  const times = frameTimesMs(recorded.startedAtMs, pts)
+  const proven = provenBefore(times, pts, recorded.stoppedAtMs, tapAt)
   const size = videoSize(file)
   const scale = size.width / screenWidth
   const regions: FrameRegion[] = areas.map(area => ({
@@ -181,6 +203,6 @@ async function readSwap(
   await eachGrayFrame(file, size, frame => {
     regions.forEach((region, i) => region.crops.push(crop(frame, rects[i])))
   })
-  const found = swapFrame(times, tapAt, regions)
+  const found = swapFrame(times, tapAt, regions, SETTLED_MS, proven)
   return { ...found, detail: `${found.detail}; ${file}` }
 }

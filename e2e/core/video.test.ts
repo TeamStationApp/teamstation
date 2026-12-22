@@ -109,6 +109,7 @@ describe('the video layer', function () {
     const dir = scratch()
     try {
       const steps: string[] = []
+      let clock = 0
       const device = {
         startRecording: async (options: { path: string }) => {
           steps.push(`start ${options.path}`)
@@ -129,17 +130,26 @@ describe('the video layer', function () {
         async () => {
           steps.push('action')
         },
-        () => 42
+        () => {
+          // Each stamp notes the steps it follows.
+          steps.push(`now ${clock}`)
+          return (clock += 1000)
+        }
       )
       expect(steps).deep.equals([
         'start motion',
+        'now 0',
         'action',
         'stop motion',
+        'now 1000',
         'fetch recordings/motion-2.mp4'
       ])
+      // The start is stamped once the start is answered, the stop once the
+      // stop is answered, after the action, and before the file is fetched.
       expect(kept).deep.equals({
         file: join(dir, 'motion.mp4'),
-        startedAtMs: 42
+        startedAtMs: 1000,
+        stoppedAtMs: 2000
       })
       expect(readFileSync(kept.file, 'utf8')).equals('movie')
       // A failed action is still recorded, kept as evidence, and still fails;
