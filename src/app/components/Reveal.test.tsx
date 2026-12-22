@@ -333,6 +333,8 @@ describe('Reveal, on a page laid out as it is drawn', () => {
     // as it fades in, from the frame that first draws it, however long that
     // frame takes to lay out.
     expect(drawnFade(outer())).deep.include({ from: 0, to: 1, duration: 220 })
+    // The height it stands at is written with the next frame.
+    await wait(20)
     expect(heightOf()).equals('52px')
     expect(opacityOf()).equals(1)
     await drawnFade(outer())!.end()

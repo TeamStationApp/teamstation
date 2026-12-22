@@ -86,3 +86,12 @@ export function motionAbove(node: Element): {
   }
   return first ?? { key: null, props: {} }
 }
+
+/** The `layout` of the nearest view above `node` that is given one or none. */
+export function layoutAbove(node: Element): unknown {
+  for (const at of pathOf(node)) {
+    const props = at.memoizedProps as { layout?: unknown } | null
+    if (props != null && 'layout' in props) return props.layout
+  }
+  return undefined
+}
