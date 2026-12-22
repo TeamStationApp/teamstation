@@ -4,7 +4,11 @@ import { describe, it } from 'mocha'
 import { practiceDeviceFixture } from '../test/practiceDeviceFixture'
 import { TeamStationClient } from './api'
 import { division, input } from './autoScheduler/fixtures.test'
-import type { ScheduleSettings, ScheduleSetup } from './divisionScheduling'
+import type {
+  CrossSchedule,
+  ScheduleSettings,
+  ScheduleSetup
+} from './divisionScheduling'
 import { HttpError } from './errors'
 import type { PracticeInput, PracticeResult } from './practiceScheduler/types'
 import type {
@@ -128,6 +132,29 @@ describe('api client scheduling setup', () => {
     }))
     const { api } = client([{ ...SETUP, divisions }])
     expect((await api.scheduleSetup('lea/a')).divisions).deep.equals(divisions)
+  })
+
+  it('reads one season’s setup, and saves the run alone', async () => {
+    const crossSchedule: CrossSchedule = {
+      leagues: [{ leagueId: 'lea_b', seasonId: 'szn_b' }],
+      groups: [],
+      countInBoth: false
+    }
+    const { api, calls } = client([
+      { ...SETUP, crossSchedule },
+      { crossSchedule }
+    ])
+    expect(
+      (await api.scheduleSetup('lea/a', { seasonId: 'szn_a' })).crossSchedule
+    ).deep.equals(crossSchedule)
+    expect(await api.saveCrossSchedule('lea/a', crossSchedule)).deep.equals(
+      crossSchedule
+    )
+    const path = '/api/v1/leagues/lea%2Fa/schedule-setup'
+    expect(calls).deep.equals([
+      ['GET', `${path}?seasonId=szn_a`, undefined],
+      ['PUT', path, { crossSchedule }]
+    ])
   })
 
   it('sends the selected divisions and reads the team and released approval counts', async () => {

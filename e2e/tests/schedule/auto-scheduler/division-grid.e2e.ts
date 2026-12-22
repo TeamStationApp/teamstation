@@ -20,9 +20,9 @@ import {
 import { revealCell } from '../../../rigs/schedule/gridOnPhone'
 
 /**
- * The Auto-Scheduler's Divisions row and its division grid (legacy F1 and I3a,
- * `src/app/autoSchedulerFixes{,IOS}.e2e.ts`). The row is the last card of a
- * league's Divisions tab; the grid's four number columns are spreadsheet
+ * The Auto-Scheduler's division grid (legacy F1 and I3a,
+ * `src/app/autoSchedulerFixes{,IOS}.e2e.ts`), and its row, the
+ * last card of a season's page and none of its league's. The grid's four number columns are spreadsheet
  * cells: a tap selects the whole number, typing replaces it, Tab and Enter
  * save, a number off the 5-minute step is refused and Escape restores the
  * saved one. On the iPhone the cell opens in place with a keyboard whose
@@ -30,7 +30,7 @@ import { revealCell } from '../../../rigs/schedule/gridOnPhone'
  */
 
 const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
-const SELECT_DIVISIONS = 'Step 2: Select division schedule constraints'
+const SELECT_DIVISIONS = 'Step 4: Select division schedule constraints'
 
 /** F1 on the web, from the `setup` stage (the legacy E7). */
 async function webCells(ctx: HarnessContext): Promise<void> {
@@ -38,12 +38,14 @@ async function webCells(ctx: HarnessContext): Promise<void> {
   const paths = stagePaths(ids)
   const regular = names.regular
   const cell = (column: string): string => `${regular} ${column}`
-  // The row is on the league's League page, under its Divisions tab, where
-  // the Regular and Playoffs divisions report to the league with no season.
+  // The League page has no row for it: the page of a season has.
   await visit(`${paths.league}?tab=divisions`)
   await pageHolds(web, names.playoffs)
-  await labelled(web, AUTO_SCHEDULER)
+  await labelled(web, AUTO_SCHEDULER, false)
   await web.m.takeScreenshot(ctx.artifact('league-divisions-after.png'))
+  await visit(paths.season)
+  await pageHolds(web, names.playoffs)
+  await labelled(web, AUTO_SCHEDULER)
   // Scrolled to the end, the row is the last card, under the divisions with a
   // gap above it, and the hero card above holds none.
   await web.m.scrollUntilVisible({
@@ -63,7 +65,7 @@ async function webCells(ctx: HarnessContext): Promise<void> {
           const last = cards[cards.length - 1]
           // The hero card: the gear's largest ancestor that holds no
           // division row.
-          let hero = document.querySelector('[aria-label="League settings"]')!
+          let hero = document.querySelector('[aria-label="Season settings"]')!
           while (
             hero.parentElement !== null &&
             !hero.parentElement.contains(last)

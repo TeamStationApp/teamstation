@@ -285,6 +285,75 @@ describe('venue routes', function () {
       )
   })
 
+  it('lists one league’s venues, those it claims and those it uses, alone or leading a search', async () => {
+    const claimed = await claim()
+    for (const [id, name] of [
+      ['ven_used', 'Used Park'],
+      ['ven_other', 'Other Park'],
+      ['ven_free', 'Free Park']
+    ])
+      await f.h.db
+        .insertInto('venues')
+        .values({
+          id,
+          google_place_id: `place-${id}`,
+          name,
+          latitude: 40,
+          longitude: -75,
+          timezone: 'America/New_York'
+        })
+        .execute()
+    await f.h.db
+      .insertInto('venue_fields')
+      .values({
+        id: 'fld_used',
+        venue_id: 'ven_used',
+        name: 'Field 1',
+        sizes: ['46/60']
+      })
+      .execute()
+    const now = f.clock.now()
+    await f.h.db
+      .insertInto('venue_claims')
+      .values({
+        id: 'vcl_other',
+        venue_id: 'ven_other',
+        league_id: f.leagueB,
+        kind: 'claim',
+        requested_by: userIdOfGumbo(102),
+        status: 'approved',
+        requested_at: now,
+        approves_at: new Date(now.getTime() + WEEK),
+        decided_at: now
+      })
+      .execute()
+    await f.h.db
+      .insertInto('league_schedule_setups')
+      .values({ league_id: f.leagueA, added_field_ids: ['fld_used'] })
+      .execute()
+    const told = async (
+      query: string,
+      user = 101
+    ): Promise<Array<[string, boolean, string]>> =>
+      (await list(`?league=${f.leagueA}${query}`, user))
+        .filter(item => item.id != null)
+        .map(item => [item.name, item.league, item.group])
+    expect(await told('')).deep.equals([
+      [claimed.name, true, 'yours'],
+      ['Used Park', true, 'unclaimed']
+    ])
+    expect(await told('&query=Park')).deep.equals([
+      [claimed.name, true, 'yours'],
+      ['Used Park', true, 'unclaimed'],
+      ['Other Park', false, 'claimed'],
+      ['Free Park', false, 'unclaimed']
+    ])
+    // What a league uses is its administrators' to know.
+    expect(await told('', 102)).deep.equals([[claimed.name, true, 'unclaimed']])
+    // With no league asked for, no venue is one's.
+    expect((await list('?query=Park')).some(item => item.league)).equals(false)
+  })
+
   it('runs a claim through co-ownership, decisions, leaving and removal', async () => {
     const venue = await claim()
     const id = venue.id!

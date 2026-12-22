@@ -47,6 +47,7 @@ const summary: VenueSummary = {
   pendingClaim: false,
   claimed: false,
   group: 'unclaimed',
+  league: false,
   distanceKm: null
 }
 
@@ -254,3 +255,15 @@ async function assertRejects(promise: Promise<unknown>): Promise<void> {
   })
   expect(failed, 'a malformed answer is refused').equals(true)
 }
+
+describe('a league’s venues in the list', () => {
+  it('are asked for by the league, and told from the rest; an older server tells none', async () => {
+    const { league: _league, ...older } = summary
+    const { api, calls } = client({
+      items: [{ ...summary, league: true }, older]
+    })
+    const items = await api.venues({ query: ' Park ', leagueIds: ['lea a'] })
+    expect(items.map(item => item.league)).deep.equals([true, false])
+    expect(calls[0].url).equals('/api/v1/venues?query=Park&league=lea+a')
+  })
+})
