@@ -79,6 +79,10 @@ export default defineHarness({
         await ctx.signIn('sender', device)
         await device.tapOn({ id: navTabId('chat') })
         await device.tapOn({ id: 'chat-conversation-.*' })
+        // On iOS the conversation renders its composer a beat after the tap;
+        // measuring before then finds no composer at rest.
+        if (ios)
+          await device.assertVisible({ id: 'chat-composer', timeout: 20000 })
         let composer: ReturnType<typeof boxOf>
         let above: Awaited<ReturnType<typeof aboveKeyboard>> = null
         const motion = await measure(
