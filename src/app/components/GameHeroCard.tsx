@@ -1,16 +1,20 @@
-import React from 'react'
+import React, { useContext } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
 import { elevationFor } from '../theme/elevation'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { ContentEase } from './contentEase'
+import { CrossFade } from './CrossFade'
 import {
   HeroReplayButton,
   type HeroReplayButtonProps
 } from './HeroReplayButton'
 import { LivePill } from './LivePill'
+import { Reveal } from './Reveal'
 import { SettingsGear } from './SettingsGear'
 import { TeamEmblem } from './TeamEmblem'
 import { useBreakpoint } from './useBreakpoint'
+import { useMotionPreference } from './useMotionPreference'
 import { VideoPoster } from './VideoPoster'
 
 export interface GameHeroCardProps {
@@ -108,6 +112,13 @@ export interface GameHeroCardProps {
    * `actions`, as the card's last row. The home screen leaves this out.
    */
   replay?: HeroReplayButtonProps
+  /**
+   * For a card on a page that stays on show as its game changes: the status,
+   * the stats line, `actions` and `replay` come and go eased, moving what is
+   * under the card. With Reduce Motion on they stand at once, and the page
+   * draws the change while it is faded out (`useFadedChange`).
+   */
+  eases?: boolean
 }
 
 /**
@@ -161,7 +172,8 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
     onOpenAwayTeam,
     onOpenHomeTeam,
     actions,
-    replay
+    replay,
+    eases = false
   } = props
   const awayScore = pendingApproval ? null : providedAwayScore
   const homeScore = pendingApproval ? null : providedHomeScore
@@ -185,6 +197,40 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
       </View>
     )
 
+  // With Reduce Motion on, a new one for each change, which stands at once.
+  const reduced = useMotionPreference(true)
+  const anew = (state: string): string => (reduced ? state : 'moving')
+  const ease = useContext(ContentEase)
+  const part = (name: string, content: React.ReactNode): React.ReactNode =>
+    eases ? (
+      <Reveal
+        key={`${name} ${anew(String(content != null))}`}
+        resizes
+        onEase={ease}
+        shown={content != null}
+      >
+        {content}
+      </Reveal>
+    ) : (
+      content
+    )
+
+  const chipId = live
+    ? liveLabel
+      ? 'live'
+      : 'none'
+    : status === ''
+      ? 'none'
+      : `status ${status}`
+  const statusChip =
+    chipId === 'none' ? null : live ? (
+      <LivePill inline />
+    ) : (
+      <View style={styles.statusChip}>
+        <Text style={styles.statusChipText}>{status}</Text>
+      </View>
+    )
+
   const plain = compact || posterUrl == null || posterUrl === ''
   // The score rows, the stats line and the actions row each end in the card's
   // inset, so the row takes one above only straight under the poster.
@@ -197,7 +243,13 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
           !plain && line == null && actions == null && styles.replayRowAlone
         ]}
       >
-        <HeroReplayButton {...replay} />
+        {eases ? (
+          <CrossFade key={anew(replay.kind)} id={replay.kind}>
+            <HeroReplayButton {...replay} />
+          </CrossFade>
+        ) : (
+          <HeroReplayButton {...replay} />
+        )}
       </View>
     )
 
@@ -243,15 +295,21 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
               )}
             </View>
             <View style={styles.actions}>
-              {live ? (
-                liveLabel ? (
-                  <LivePill inline />
-                ) : null
-              ) : status !== '' ? (
-                <View style={styles.statusChip}>
-                  <Text style={styles.statusChipText}>{status}</Text>
-                </View>
-              ) : null}
+              {eases ? (
+                <CrossFade
+                  key={anew(chipId)}
+                  id={chipId}
+                  anchor="end"
+                  // An empty one gives back the gap its row leaves for it.
+                  style={
+                    statusChip == null && { marginRight: -styles.actions.gap }
+                  }
+                >
+                  {statusChip}
+                </CrossFade>
+              ) : (
+                statusChip
+              )}
               {props.onSettings != null && (
                 <SettingsGear
                   label="Event settings"
@@ -287,9 +345,9 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
             onPress={onOpenHomeTeam}
           />
         </View>
-        {line}
-        {actions}
-        {replayRow}
+        {part('line', line)}
+        {part('actions', actions)}
+        {part('replay', replayRow)}
       </View>
     )
   }
@@ -317,9 +375,9 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
           <Text style={styles.statusChipText}>{status}</Text>
         </View>
       )}
-      {line}
-      {actions}
-      {replayRow}
+      {part('line', line)}
+      {part('actions', actions)}
+      {part('replay', replayRow)}
     </View>
   )
 }
