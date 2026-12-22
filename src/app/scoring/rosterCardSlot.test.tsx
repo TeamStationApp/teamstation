@@ -387,6 +387,44 @@ describe('roster card slot', function () {
   )
 
   it(
+    'goes on closing while a phone reports the card’s height a hair apart',
+    moving(async () => {
+      const { draw, slot } = await drawn()
+      const report = async (height: number): Promise<void> => {
+        const card = slot('lineup-0').firstElementChild as HTMLElement & {
+          __reactLayoutHandler: (event: unknown) => void
+        }
+        await act(async () => {
+          card.__reactLayoutHandler({
+            nativeEvent: { layout: { x: 0, y: 0, width: 160, height } }
+          })
+          await new Promise(resolve => setTimeout(resolve, 20))
+        })
+      }
+      draw(null, 'lineup-0')
+      await report(73.33334)
+      draw(
+        {
+          moves: [{ kind: 'close', slot: 'lineup-0', room: 740 }],
+          done: false
+        },
+        'lineup-0'
+      )
+      const room = (): number => parseFloat(slot('lineup-0').style.marginTop)
+      // As the phone rounds the moving card's edges, then a line taller.
+      for (const height of [73.33331, 73.33334, 73.33331, 90, 73.33334]) {
+        await report(height)
+        expect(room(), `after ${height}`).greaterThan(0)
+      }
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 300))
+      })
+      expect(room()).equals(0)
+      expect(parseFloat(slot('lineup-0').style.height)).closeTo(73.33, 0.5)
+    })
+  )
+
+  it(
     'fades out what stood there, where it stood',
     moving(async () => {
       const { draw, slot } = await drawn()

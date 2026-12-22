@@ -9,6 +9,7 @@ import React, {
 import { View, type ViewStyle } from 'react-native'
 import Animated, {
   ReduceMotion,
+  type SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withTiming
@@ -120,6 +121,15 @@ export function rosterSlotLayout({
   }
 }
 
+/**
+ * A card's height once measured. A phone rounds a moving card's edges to its
+ * own pixels and reports the same height a hair apart from frame to frame:
+ * that is no new height, to settle the slot for in the middle of its move.
+ */
+export function rosterCardHeight(held: number, measured: number): number {
+  return Math.abs(measured - held) < 0.5 ? held : measured
+}
+
 /** How long a tap's and a drop's moves take. */
 export const ROSTER_MOVE_MS = 160
 
@@ -192,6 +202,18 @@ export function useRosterOpening(id: string | undefined): boolean {
   return opening != null
 }
 
+/** Moves a slot's value to its layout, or puts it there at once. */
+function settle(
+  value: SharedValue<number>,
+  to: number,
+  duration: number
+): void {
+  value.value =
+    duration === 0
+      ? to
+      : withTiming(to, { duration, reduceMotion: ReduceMotion.Never })
+}
+
 /** Animate layout slots while the source responder and target registrations stay mounted. */
 export function RosterCardSlot({
   source,
@@ -242,7 +264,7 @@ export function RosterCardSlot({
     was: React.ReactNode
   } | null>(null)
   const played = useRef<RosterChange | null>(null)
-  /** When a tap's move ends, its card not measured since; 0 for no move. */
+  /** When the slot's last move for a change ends; 0 for none. */
   const tapped = useRef(0)
   useEffect(() => {
     engine.listeners.add(setPreview)
@@ -274,34 +296,14 @@ export function RosterCardSlot({
   useLayoutEffect(() => {
     // A tapped slot's own card may be a line taller than the one it guessed
     // from: it goes on to that height, to be there when the others are.
-    if (tapped.current !== 0) {
-      const left = tapped.current - Date.now()
-      tapped.current = 0
-      slotHeight.value = withTiming(layout.height, {
-        duration: Math.min(ROSTER_MOVE_MS, Math.max(0, left)),
-        reduceMotion: ReduceMotion.Never
-      })
-      return
-    }
-    const move = (value: number): number =>
-      layout.duration === 0
-        ? value
-        : withTiming(value, {
-            duration: layout.duration,
-            reduceMotion: ReduceMotion.Never
-          })
-    slotHeight.value = move(layout.height)
-    top.value = move(layout.marginTop)
-    bottom.value = move(layout.marginBottom)
-  }, [
-    layout.height,
-    layout.marginTop,
-    layout.marginBottom,
-    layout.duration,
-    slotHeight,
-    top,
-    bottom
-  ])
+    const left = Math.min(ROSTER_MOVE_MS, tapped.current - Date.now())
+    settle(slotHeight, layout.height, left > 0 ? left : layout.duration)
+  }, [layout.height, layout.duration, slotHeight])
+  // Apart from the height, whose change leaves a closing room to close.
+  useLayoutEffect(() => {
+    settle(top, layout.marginTop, layout.duration)
+    settle(bottom, layout.marginBottom, layout.duration)
+  }, [layout.marginTop, layout.marginBottom, layout.duration, top, bottom])
   // After the layout above is settled, so a change's start stands over it.
   useLayoutEffect(() => {
     if (change == null || played.current === change) return
@@ -357,7 +359,7 @@ export function RosterCardSlot({
       <View
         onLayout={event => {
           const measured = event.nativeEvent.layout.height
-          setHeight(measured)
+          setHeight(held => rosterCardHeight(held, measured))
           if (taps != null && lineup && player != null && measured > 0)
             taps.cardHeight.current = measured
         }}
