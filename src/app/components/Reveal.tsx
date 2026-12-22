@@ -52,14 +52,15 @@ const HIDE = {
 // steepest at its start: that one frame would show most of the way. So there
 // the height starts slowly, coming as well as going, for one that takes
 // another's place to grow just as the other shrinks, and what goes fades
-// evenly.
+// evenly. No longer than `SIZE`: some 210 ms in, a page that redraws for the
+// answer to a save can hold a frame, with the rest of the way still to go.
 const PHONE_SIZE = {
-  duration: 280,
+  duration: 220,
   easing: Easing.inOut(Easing.sin),
   reduceMotion: ReduceMotion.Never
 }
 const PHONE_HIDE = {
-  duration: 200,
+  duration: 160,
   easing: Easing.linear,
   reduceMotion: ReduceMotion.Never
 }

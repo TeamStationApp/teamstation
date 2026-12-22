@@ -512,13 +512,13 @@ describe('Reveal, on the phones', () => {
       const start = performance.now()
       const seen: Array<{ after: number; height: number; opacity: number }> = []
       await render(view(shown))
-      while (performance.now() - start < 140) {
+      while (performance.now() - start < 110) {
         await wait(5)
         const height = parseFloat(heightOf())
         const opacity = opacityOf()
         const after = performance.now() - start
         // Until Reanimated draws its first frame it has no height in pixels.
-        if (after < 140 && !Number.isNaN(height))
+        if (after < 110 && !Number.isNaN(height))
           seen.push({ after, height, opacity })
       }
       await wait(300)
@@ -531,13 +531,13 @@ describe('Reveal, on the phones', () => {
     expect(outer()).equals(null)
     expect(coming.some(({ height }) => height > 0)).equals(true)
     expect(going.some(({ height }) => height < 100)).equals(true)
-    // Its height takes 280 ms either way, one shrinking just as another
-    // grows; its fade 200 ms.
+    // Its height takes 220 ms either way, one shrinking just as another
+    // grows; its fade 160 ms.
     for (const { after, height } of coming)
-      expect(height).lessThanOrEqual((after / 280) * 100 + 1)
+      expect(height).lessThanOrEqual((after / 220) * 100 + 1)
     for (const { after, height, opacity } of going) {
-      expect(100 - height).lessThanOrEqual((after / 280) * 100 + 1)
-      expect(1 - opacity).lessThanOrEqual(after / 200 + 0.01)
+      expect(100 - height).lessThanOrEqual((after / 220) * 100 + 1)
+      expect(1 - opacity).lessThanOrEqual(after / 160 + 0.01)
     }
   })
 
