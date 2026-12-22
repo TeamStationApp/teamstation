@@ -156,6 +156,7 @@ describe('what an API key may call', function () {
     )
     // The scoring log and the calendar share a name, not a family.
     expect(keyNeeds('POST', '/games/gam_1/events')).equals('gameEvents:write')
+    expect(keyNeeds('POST', '/games/gam_1/reopen')).equals('gameEvents:write')
     expect(keyNeeds('POST', '/events')).equals('schedule:write')
     expect(keyNeeds('GET', '/players/usr_1/name')).equals('gameEvents:read')
     expect(keyNeeds('GET', '/players/usr_1/highlights')).equals(null)

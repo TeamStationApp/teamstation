@@ -172,8 +172,30 @@ Game status uses the same activity check: roster changes, substitutions,
 initialized at-bats, runner placement and game-flow overrides cannot start a
 game. A pitch or ball-in-play action (or a corresponding Gumbo play event)
 must remain in a stored play or the current play. Undoing the last one returns
-an unfinished game to `scheduled`. Final and cancelled games retain their
-existing finalization rules.
+an unfinished game to `scheduled`. A score put right (`score_correction`) counts
+too, for the status and for `isGameLive`, so a reopened game that carries its
+score is under way before anything more is scored. Final and cancelled games
+retain their existing finalization rules.
+
+## Reopening a finished game
+
+`POST /games/{gameId}/reopen` puts a final game back into scoring, for an
+account that may score either team. `GET /games/{gameId}/scheduling` offers it to
+that account as `reopen: { effect, atBats, innings }`, and only for a final game
+that was not withdrawn. `effect` says what the call does:
+
+- `undo`: TeamStation scored the game. End Game is taken off its plays.
+- `scoreOnly`: the game holds a score and no play. The score carries into
+  scoring as one `score_correction` for each half-inning of its line score.
+- `deletePlays`: every play came from an outside scorer. The plays and tags are
+  archived and deleted, and the score carries as above.
+
+The body names that `effect` with the `playsDigest` and `generation` of the same
+answer's `plays`. A game that no longer matches is refused with 409. The answer
+is `{ status, generation, reopened }`; `reopened` is false for a game that was
+not final, which the call leaves as it was. Carrying a score raises the
+generation, so a post made on the old plays is refused. The game leaves the
+standings until it is final again. Send an `Idempotency-Key` to retry safely.
 
 Clients display this flag directly and refresh it through their normal visible
 screen refresh. They must not derive it from `status`, scoring fields or the

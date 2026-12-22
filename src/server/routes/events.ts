@@ -2,6 +2,7 @@ import { asNumber, asObject, asOptional, asString } from 'cleaners'
 import { type Request, Router } from 'express'
 import type { Kysely } from 'kysely'
 
+import { asLiteral } from '../../common/asLiteral'
 import {
   badRequest,
   conflict,
@@ -66,8 +67,10 @@ import { requireVisibleGame } from '../events/requireVisibleGame'
 import { namedScoringAuthorship } from '../events/scoringAuthorship'
 import { storedLineupsDigest } from '../events/teamLineups'
 import { playForWire } from '../events/wireRecords'
-import { swapOrReset } from '../games/resetSwap'
+import { reopenGame } from '../games/reopenGame'
+import { PLAYS_CHANGED, swapOrReset } from '../games/resetSwap'
 import { gameSwapEffect } from '../games/swapEffect'
+import { auditInTransaction } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import { namedScoringGame, type ReaderNames } from '../scoring/openRow'
@@ -670,8 +673,62 @@ export function eventRoutes(
     })
   )
 
+  /**
+   * Reopens a finished game so it can be scored again, for whoever may score
+   * either team (`reopenGame`). The body names what the caller was shown the
+   * reopen does, and the plays it was shown them for; a game that no longer
+   * does that is refused with 409, as is a cancelled or withdrawn one. A game
+   * that is not final is answered as it stands, with `reopened: false`: of
+   * two scorers at once, the second finds it reopened.
+   */
+  router.post(
+    '/games/:gameId/reopen',
+    requireActor,
+    withAsync(async (req, res) => {
+      const actor = req.actor
+      if (actor == null) throw unauthorized()
+      const gameId = pathParam(req.params.gameId)
+      const confirmed = cleanBody(asReopenBody, req.body)
+      await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
+      const answer = await answerOnce(db, idempotentCallOf(req, actor.userId), {
+        write: async claim => {
+          const { status, body } = await atomic(db, async trx => {
+            const { answer: body, audit } = await reopenGame(
+              trx,
+              actor,
+              gameId,
+              confirmed,
+              options.cache
+            )
+            if (audit != null)
+              await auditInTransaction(trx, req, res.locals, audit)
+            // The key is claimed with the answer, in the reopen's own
+            // transaction, so a resend is told what this one did.
+            const answer = { status: 200, body }
+            await claim?.(trx, { answer })
+            return answer
+          })
+          if (body.reopened) tellGameWritten(options.onGameWritten, gameId)
+          return { status, body }
+        },
+        // Every claim here keeps its answer.
+        rebuild: async () => {
+          throw conflict(PLAYS_CHANGED)
+        }
+      })
+      res.status(answer.status).json(answer.body)
+    })
+  )
+
   return router
 }
+
+/** What a reopen's caller was shown it does, and the plays it was shown. */
+const asReopenBody = asObject({
+  effect: asLiteral('undo', 'scoreOnly', 'deletePlays'),
+  playsDigest: asString,
+  generation: asNumber
+})
 
 /**
  * The sides a swap was asked from, and the sides it makes. A reset names

@@ -1157,6 +1157,44 @@ describe('gameStatLines', function () {
     expect(gameStatLines(corrected, teams, known).kind).equals('lines')
   })
 
+  it('counts on from the score a game was reopened with', function () {
+    const carried = [
+      { awayScore: 4, homeScore: 0, halfOuts: 3 },
+      { awayScore: 4, homeScore: 2, halfOuts: 0 }
+    ].map(({ halfOuts, ...score }, index) => ({
+      about: {
+        atBatIndex: index,
+        inning: 1,
+        halfInning: index === 0 ? ('top' as const) : ('bottom' as const),
+        halfOuts
+      },
+      result: { eventType: 'score_correction', ...score }
+    })) as GumboPlay[]
+    expect(gameStatLines(carried, teams, known)).deep.equals({
+      kind: 'lines',
+      lines: []
+    })
+    const homer = (awayScore: number, homeScore: number): GumboPlay =>
+      paPlay('home_run', { end: 'score', awayScore, homeScore, atBatIndex: 2 })
+    expect(gameStatLines([...carried, homer(5, 2)], teams, known)).deep.equals(
+      gameStatLines([homer(1, 0)], teams, known)
+    )
+    expect(gameStatLines([...carried, homer(6, 2)], teams, known).kind).equals(
+      'incomplete'
+    )
+    // One after the first counted play explains no run that is missing.
+    expect(
+      gameStatLines(
+        [
+          homer(1, 0),
+          { ...carried[1], about: { ...carried[1].about, atBatIndex: 3 } }
+        ],
+        teams,
+        known
+      ).kind
+    ).equals('incomplete')
+  })
+
   it('returns no lines for no plays', function () {
     expect(gameStatLines([], teams, known)).deep.equals({
       kind: 'lines',

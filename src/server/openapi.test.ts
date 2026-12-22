@@ -929,6 +929,21 @@ describe('the API document', function () {
     expect(eventsDescription).includes('game_player_stats')
   })
 
+  it('describes reopening a finished game, and where it is offered', function () {
+    const paths = openApiDocument('0.0.0').paths as Record<
+      string,
+      Record<string, { description?: string; requestBody?: unknown }>
+    >
+    const reopen = paths['/games/{gameId}/reopen'].post
+    for (const effect of ['undo', 'scoreOnly', 'deletePlays']) {
+      expect(reopen.description).includes(`\`${effect}\``)
+      expect(JSON.stringify(reopen.requestBody)).includes(effect)
+    }
+    expect(paths['/games/{gameId}/scheduling'].get.description).includes(
+      '`reopen: { effect, atBats, innings }`'
+    )
+  })
+
   it('publishes the replay capabilities for reading and saving scoring records', function () {
     const document = openApiDocument('0.0.0')
     const path = (document.paths as Record<string, any>)[

@@ -7191,6 +7191,83 @@ export function openApiDocument(version: string): OpenApiDocument {
           }
         }
       },
+      '/games/{gameId}/reopen': {
+        post: {
+          summary: 'Reopen a finished game to score it again',
+          description:
+            'For a scorekeeper of either team. What the call does is the ' +
+            '`reopen.effect` `GET /games/{gameId}/scheduling` answers, and ' +
+            'the body must name it. `undo`: TeamStation scored the game, and ' +
+            'End Game is taken off its plays. `scoreOnly`: the game holds a ' +
+            'score and no play, and the score carries into scoring, one ' +
+            '`score_correction` for each half-inning of its line score. ' +
+            '`deletePlays`: every play came from an outside scorer. The plays ' +
+            'and tags are archived and deleted, and the score carries in the ' +
+            'same way. A carried score puts the game on a new play ' +
+            'generation, so a post made on the old plays is refused. A game ' +
+            'that no longer matches the body is refused with 409 "This ' +
+            'game\'s plays changed. Open it again.", and a cancelled or ' +
+            'withdrawn game with 409. A game that is not final is answered ' +
+            'as it stands, `reopened` false, and nothing is written. The ' +
+            'same `Idempotency-Key` sent again is answered as it was first.',
+          security: [{ bearer: [] }],
+          parameters: [gameIdParam],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['effect', 'playsDigest', 'generation'],
+                  properties: {
+                    effect: {
+                      type: 'string',
+                      enum: ['undo', 'scoreOnly', 'deletePlays']
+                    },
+                    playsDigest: {
+                      type: 'string',
+                      description:
+                        'The plays the caller was shown; must match for ' +
+                        '`deletePlays`.'
+                    },
+                    generation: {
+                      type: 'integer',
+                      description:
+                        'The play generation the caller was shown; must ' +
+                        'match for `deletePlays`.'
+                    }
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            200: {
+              description:
+                'The game’s status and play generation now, and whether this ' +
+                'call reopened it',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['status', 'generation', 'reopened'],
+                    properties: {
+                      status: { type: 'string' },
+                      generation: { type: 'integer' },
+                      reopened: { type: 'boolean' }
+                    }
+                  }
+                }
+              }
+            },
+            400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse,
+            409: errorResponse
+          }
+        }
+      },
       '/games/{gameId}/swap-sides': {
         post: {
           summary: 'Swap home and away, resetting a begun game',
