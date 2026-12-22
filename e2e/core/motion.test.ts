@@ -16,7 +16,7 @@ import {
   type MotionFrame,
   type MotionPage,
   type MotionSamples,
-  SAMPLER,
+  samplerOf,
   seriesOf,
   stripFrames
 } from './motion'
@@ -887,7 +887,7 @@ describe('checkMotion', () => {
 function samplerDom(body: string): {
   window: JSDOM['window']
   frames: Array<() => void>
-  install: () => {
+  install: (painted?: boolean) => {
     sample: () => void
     stop: () => MotionSamples
   }
@@ -932,8 +932,10 @@ function samplerDom(body: string): {
     }
     return rect
   }
-  const install = (): { sample: () => void; stop: () => MotionSamples } => {
-    window.eval(SAMPLER)
+  const install = (
+    painted = false
+  ): { sample: () => void; stop: () => MotionSamples } => {
+    window.eval(samplerOf(painted))
     return (
       window as unknown as {
         __motion: { sample: () => void; stop: () => MotionSamples }
@@ -943,7 +945,56 @@ function samplerDom(body: string): {
   return { window, frames, install }
 }
 
-describe('SAMPLER', () => {
+describe('samplerOf', () => {
+  it('reads a painted frame after the page has put right what a resize moved', () => {
+    const { window, frames, install } = samplerDom(
+      '<span id="pills" data-testid="pills" data-rect="0,48,300,40"></span>'
+    )
+    const pills = window.document.getElementById('pills')!
+    const observers: Array<{ call: () => void; on: boolean }> = []
+    Object.assign(window, {
+      ResizeObserver: class {
+        entry: { call: () => void; on: boolean }
+        constructor(call: () => void) {
+          this.entry = { call, on: true }
+          observers.push(this.entry)
+        }
+
+        observe(): void {}
+        disconnect(): void {
+          this.entry.on = false
+        }
+      }
+    })
+    /** One frame of the browser: callbacks, layout, then resize observers. */
+    const frame = (): void => {
+      for (const callback of frames.splice(0)) callback()
+      for (const { call, on } of [...observers]) if (on) call()
+    }
+    // The page's own: it puts the pills back where they were.
+    const page = window as unknown as {
+      ResizeObserver: new (call: () => void) => unknown
+    }
+    // eslint-disable-next-line no-new
+    new page.ResizeObserver(() => {
+      pills.setAttribute('data-rect', '0,48,300,40')
+    })
+    const shifted = (painted: boolean): string[] => {
+      const motion = install(painted)
+      frame()
+      pills.setAttribute('data-rect', '0,90,300,40')
+      frame()
+      frame()
+      return analyzeMotion(motion.stop()).map(({ kind }) => kind)
+    }
+    // Out and back.
+    expect(shifted(false)).to.deep.equal(['snap', 'snap'])
+    expect(shifted(true)).to.deep.equal([])
+    // Stopped, it leaves nothing on the page and hears nothing more.
+    expect(window.document.documentElement.children).to.have.length(2)
+    expect(observers.map(({ on }) => on)).to.deep.equal([true, false])
+  })
+
   it('flags text that changes in one frame, and text that appears where there was none', () => {
     const { window, install } = samplerDom(
       '<div><span id="msg" data-rect="10,100,100,20">Saved</span><span id="err" data-rect="10,200,100,20"></span></div>'

@@ -85,14 +85,14 @@ export interface AnalyzeOptions {
   ignore?: Array<string | RegExp>
 }
 
-const OPAQUE = 0.95
+export const OPAQUE = 0.95
 /** Unchanged frames a slide may hold between two moves (one drawn at a quarter of the sampler's rate). */
-const HOLD = 3
-const GONE = 0.02
+export const HOLD = 3
+export const GONE = 0.02
 const EDGES = ['left', 'top', 'right', 'bottom'] as const
 type Edge = (typeof EDGES)[number]
 
-function edgeOf(b: Box, e: Edge): number {
+export function edgeOf(b: Box, e: Edge): number {
   if (e === 'left') return b[0]
   if (e === 'top') return b[1]
   if (e === 'right') return b[0] + b[2]
@@ -104,7 +104,10 @@ function inViewport(b: Box, v: MotionSamples['viewport']): boolean {
 }
 
 /** Drawn and in the viewport, whatever its opacity. */
-function seen(b: Box | undefined, v: MotionSamples['viewport']): b is Box {
+export function seen(
+  b: Box | undefined,
+  v: MotionSamples['viewport']
+): b is Box {
   return (
     b !== undefined &&
     b[4] > GONE &&
@@ -122,7 +125,10 @@ function inViewShare(b: Box, v: MotionSamples['viewport']): number {
 }
 
 /** Drawn whole, at full strength, in the viewport. */
-function full(b: Box | undefined, v: MotionSamples['viewport']): b is Box {
+export function full(
+  b: Box | undefined,
+  v: MotionSamples['viewport']
+): b is Box {
   return (
     seen(b, v) && b[4] >= OPAQUE && Math.min(b[5], inViewShare(b, v)) >= 0.9
   )
@@ -497,8 +503,14 @@ function groupFlags(flags: MotionFlag[]): MotionFlag[] {
  * animation frame until `__motion.stop()`. Each frame holds only the boxes
  * that changed since the frame before, and the tracks that left. An element
  * whose text or name changes starts a new track that replaces its old one.
+ *
+ * With `painted` it reads each frame after
+ * the page's own resize observers have run, which is where a page puts right
+ * what a resize moved before the browser paints it; without, it reads in the
+ * frame's callback, before them, and takes such a move for one that was drawn.
  */
-export const SAMPLER = `(() => {
+export function samplerOf(painted = false): string {
+  return `(() => {
   // A sampler left running by an earlier check (one whose action threw) stops first.
   if (window.__motion && window.__motion.halt) window.__motion.halt()
   const ROLES = new Set(['button', 'switch', 'checkbox', 'heading', 'dialog', 'link', 'progressbar', 'img', 'alert', 'tab'])
@@ -642,8 +654,28 @@ export const SAMPLER = `(() => {
     // The viewport is read last so a resize during the frame still counts.
     window.__motion.viewport = { width: vw, height: vh }
   }
-  const loop = () => { if (!running) return; sample(); requestAnimationFrame(loop) }
-  const halt = () => { running = false; observer.disconnect() }
+  // Resized in every frame's callback, so that its observer, the page's
+  // newest, is called in that same frame after the page's own.
+  let probe, late
+  if (${painted}) {
+    probe = document.createElement('div')
+    probe.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none'
+    document.documentElement.append(probe)
+    late = new ResizeObserver(() => { if (running) sample() })
+    late.observe(probe)
+  }
+  const loop = () => {
+    if (!running) return
+    if (probe) probe.style.height = probe.style.height === '1px' ? '2px' : '1px'
+    else sample()
+    requestAnimationFrame(loop)
+  }
+  const halt = () => {
+    running = false
+    observer.disconnect()
+    if (late) late.disconnect()
+    if (probe) probe.remove()
+  }
   window.__motion = {
     tracks, viewport: { width: innerWidth, height: innerHeight },
     sample,
@@ -655,6 +687,7 @@ export const SAMPLER = `(() => {
   }
   requestAnimationFrame(loop)
 })()`
+}
 
 /**
  * What `checkMotion` needs of a puppeteer page, so a unit test can stand in
@@ -717,6 +750,8 @@ export interface CheckOptions extends AnalyzeOptions {
   strip?: boolean
   /** Throw a MotionError when anything is flagged (default false). */
   strict?: boolean
+  /** Read each frame as it is painted: see `samplerOf` (default false). */
+  painted?: boolean
 }
 
 export interface MotionReport {
@@ -804,7 +839,8 @@ async function record(
   act: () => Promise<unknown>,
   quietMs: number,
   maxMs: number,
-  cdp: CdpLike | undefined
+  cdp: CdpLike | undefined,
+  sampler: string
 ): Promise<{
   raw: MotionSamples
   at: number
@@ -818,7 +854,7 @@ async function record(
       maxWidth: 480,
       everyNthFrame: 1
     })
-    await page.evaluate(SAMPLER)
+    await page.evaluate(sampler)
     // What the page load, setup or prepare set moving settles first, so the
     // first sampled frame is where everything rests before the action.
     const before = await settle(page, quietMs, maxMs, Date.now())
@@ -873,7 +909,8 @@ export async function checkMotion(
     act,
     quietMs,
     maxMs,
-    cdp
+    cdp,
+    samplerOf(opts.painted)
   )
   const samples: MotionSamples = {
     ...raw,

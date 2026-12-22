@@ -113,6 +113,7 @@ describe('the guardians pages’ logic', function () {
         '/api/v1/teams/tem_1/stats',
         '/api/v1/games/gam_1',
         '/api/v1/games/gam_1/box-score',
+        '/api/v1/games/gam_1/recap',
         '/api/v1/videos/vid_1/highlights',
         '/api/v1/videos/vid_1/playback',
         '/api/v1/videos/vid_1/still?t=150',
@@ -121,6 +122,7 @@ describe('the guardians pages’ logic', function () {
     ).deep.equals([
       '/api/v1/teams/tem_1/stats',
       '/api/v1/games/gam_1/box-score',
+      '/api/v1/games/gam_1/recap',
       '/api/v1/videos/vid_1/playback',
       '/api/v1/videos/vid_1/still?t=150',
       '/api/v1/players/usr_1'

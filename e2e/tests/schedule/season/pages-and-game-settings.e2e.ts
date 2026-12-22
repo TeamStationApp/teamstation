@@ -253,7 +253,7 @@ async function publicGame(
   guest.page.on('request', (request: HTTPRequest) => {
     const path = new URL(request.url()).pathname
     if (
-      /\/api\/v1\/(videos\/[^/]+\/playback|games\/[^/]+\/(box-score|scheduling)|events\/[^/]+\/info|teams$|seasons\/[^/]+\/teams$)/.test(
+      /\/api\/v1\/(videos\/[^/]+\/playback|games\/[^/]+\/(box-score|recap|scheduling)|events\/[^/]+\/info|teams$|seasons\/[^/]+\/teams$)/.test(
         path
       )
     )

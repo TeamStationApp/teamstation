@@ -1,16 +1,25 @@
 /* eslint-disable @typescript-eslint/unbound-method -- Retain accessibility functions for restoration. */
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useLayoutEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, Platform, Text } from 'react-native'
-import {
-  type BaseAnimationBuilder,
-  LinearTransition
+import { AccessibilityInfo, Platform, Text, View } from 'react-native'
+import Animated, {
+  type LayoutAnimationsValues,
+  LinearTransition,
+  type SharedValue,
+  useSharedValue
 } from 'react-native-reanimated'
 
-import { useMovedTransition } from './presenceMotion'
-import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
+import { drawExits } from '../../test/gameFormDom'
+import {
+  ENDS_EARLY,
+  type MovedTransition,
+  PHONE_CROSS_FADE,
+  useMovedFade,
+  useMovedTransition
+} from './presenceMotion'
+import { AUTO, type LeavingEntry, Reveal, useLeaving } from './Reveal'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
 const subscribe = AccessibilityInfo.addEventListener
@@ -108,9 +117,9 @@ function laidOutAsDrawn(heights: Record<string, number>): () => void {
 }
 
 /** Has Reveal run as on a phone; the function returned puts the web back. */
-function onPhone(): () => void {
+function onPhone(value: 'ios' | 'android' = 'ios'): () => void {
   const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
-  Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+  Object.defineProperty(Platform, 'OS', { ...os, value })
   return () => {
     Object.defineProperty(Platform, 'OS', os)
   }
@@ -462,6 +471,135 @@ describe('Reveal, on the phones', () => {
     expect(heightOf()).equals('160px')
   })
 
+  it('is first drawn at nothing on a phone, before what its commit gives it, however it came to be out', async () => {
+    await prefer(false)
+    const web = onPhone('android')
+    restore = web
+    const first: Array<[string, number]> = []
+    // Its children's effects run before its own, as the commit left it.
+    function Child(): React.ReactElement {
+      useLayoutEffect(() => {
+        first.push([heightOf(), opacityOf()])
+      }, [])
+      return <Text>Saved.</Text>
+    }
+    const view = (shown: boolean, still = false): React.ReactElement => (
+      <Reveal testID="r" shown={shown} still={still} resizes>
+        <Child />
+      </Reveal>
+    )
+    await render(view(false))
+    await render(view(true))
+    await layOut(40)
+    await wait(300)
+    await render(view(false))
+    await wait(300)
+    expect(outer()).equals(null)
+    await render(view(true))
+    await layOut(40)
+    await wait(300)
+    // Gone at once while it only faded, then moving again while it was out.
+    await render(view(true, true))
+    await wait(60)
+    await render(view(false, true))
+    await wait(60)
+    await render(view(false))
+    await wait(60)
+    await render(view(true))
+    // As tall as the room around its children, which its margins take off
+    // again: what is below it stays where it was.
+    expect(first).deep.equals([
+      ['16px', 0],
+      ['16px', 0],
+      ['16px', 0]
+    ])
+    expect(outer()!.style.marginTop).equals('-8px')
+    expect(outer()!.style.marginBottom).equals('-8px')
+  })
+
+  it('pulls what is below it no higher as it goes than where that ends', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 58 }
+    const web = onPhone()
+    const lay = laidOutAsDrawn(heights)
+    restore = () => {
+      lay()
+      web()
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown} resizes>
+        <Text>Saved.</Text>
+      </Reveal>
+    )
+    await render(view(true))
+    await render(view(false))
+    let least = Infinity
+    for (let tries = 0; tries < 60 && outer() != null; tries++) {
+      const height = parseFloat(heightOf())
+      if (!Number.isNaN(height)) least = Math.min(least, height)
+      await wait(10)
+    }
+    expect(outer()).equals(null)
+    expect(least).at.least(16).and.lessThan(58)
+  })
+
+  for (const os of ['ios', 'android'] as const)
+    it(`with Reduce Motion on, comes unseen in its first frame and fades in: ${os}`, async () => {
+      await prefer(true)
+      restore = onPhone(os)
+      const first: number[] = []
+      function Child(): React.ReactElement {
+        useLayoutEffect(() => {
+          first.push(seen())
+        }, [])
+        return <Text>Saved.</Text>
+      }
+      const seen = (): number =>
+        Number((outer()!.firstElementChild as HTMLElement).style.opacity)
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown} resizes>
+          <Child />
+        </Reveal>
+      )
+      await render(view(false))
+      for (let turn = 0; turn < 2; turn++) {
+        await render(view(true))
+        await wait(40)
+        expect(seen()).greaterThan(0).and.lessThan(1)
+        await wait(300)
+        expect(seen()).equals(1)
+        await render(view(false))
+        await wait(60)
+        expect(outer()).equals(null)
+      }
+      expect(first).deep.equals([0, 0])
+    })
+
+  it('as it grows, holds nothing to its own height, so that the height it is told is its children’s whole one', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 58 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown} resizes>
+        <Text>A message of two lines</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await render(view(true))
+    await wait(60)
+    const growing = outer()!.style
+    expect(parseFloat(growing.height)).greaterThan(0).lessThan(58)
+    // Yoga squashes a column into the height of its box unless the box scrolls.
+    expect(growing.overflowY).equals('scroll')
+    await wait(300)
+    expect(heightOf()).equals('58px')
+  })
+
   it('not asked to resize, stays as tall as its children through a render that changes them, as it grows and shrinks', async () => {
     await prefer(false)
     const heights: Record<string, number> = { r: 40 }
@@ -518,7 +656,8 @@ describe('Reveal, on the phones', () => {
     await render(view('One line'))
     await wait(40)
     expect(heightOf()).equals('40px')
-    expect(outer()!.style.overflowY).equals('hidden')
+    // It cuts what is taller, and Yoga lays its children out past its height.
+    expect(outer()!.style.overflowY).equals('scroll')
     reduced = true
     await act(async () => {
       for (const hear of heard) hear(true)
@@ -531,6 +670,15 @@ describe('Reveal, on the phones', () => {
     await render(view('Three lines'))
     await wait(40)
     expect(heightOf()).equals('auto')
+  })
+})
+
+describe('a fade out on the phones', () => {
+  it('has nothing left to see before its time ends, and never goes past it', () => {
+    expect(ENDS_EARLY(0)).equals(0)
+    expect(ENDS_EARLY(0.5)).equals(0.75)
+    for (const progress of [0.67, 0.8, 1])
+      expect(ENDS_EARLY(progress)).equals(1)
   })
 })
 
@@ -621,6 +769,117 @@ describe('Reveal, with Reduce Motion on', () => {
   })
 })
 
+describe('Reveal, taken away with what it is in', () => {
+  it('leaves nothing over the page, though it only fades, and still fades as it goes itself', async () => {
+    for (const reduced of [false, true]) {
+      await prefer(reduced)
+      const view = (there: boolean, shown = true): React.ReactElement => (
+        <View>
+          {there ? (
+            <Reveal still>
+              <Reveal testID="r" still shown={shown}>
+                <Text>Field 1</Text>
+              </Reveal>
+            </Reveal>
+          ) : (
+            <Text>The next page</Text>
+          )}
+        </View>
+      )
+      const drawn = drawExits()
+      try {
+        await render(view(true))
+        await render(view(true, false))
+        // Reanimated's copy of it, on its way out.
+        expect(host.textContent).equals('Field 1')
+        await render(<Text key="between">Between</Text>)
+        await wait(0)
+        await render(view(true))
+        await render(view(false))
+        await wait(0)
+        expect(host.textContent).equals('The next page')
+      } finally {
+        drawn()
+      }
+    }
+  })
+})
+
+describe('Reveal, telling how tall it is drawn', () => {
+  let drawn: SharedValue<number>
+  function Told(props: {
+    shown: boolean
+    there?: boolean
+  }): React.ReactElement {
+    drawn = useSharedValue(0)
+    return (
+      <>
+        {props.there === false ? null : (
+          <Reveal testID="r" shown={props.shown} drawn={drawn}>
+            <Text>Field 1</Text>
+          </Reveal>
+        )}
+      </>
+    )
+  }
+  let restore: () => void = () => undefined
+  afterEach(() => {
+    restore()
+    restore = () => undefined
+  })
+
+  it('gives each frame’s height as it grows and shrinks, and nothing once it is gone or taken away', async () => {
+    await prefer(false)
+    await render(<Told shown={false} />)
+    expect(drawn.value).equals(0)
+    await render(<Told shown />)
+    await layOut(60)
+    await wait(60)
+    expect(drawn.value).greaterThan(0).and.lessThan(60)
+    expect(parseFloat(heightOf())).closeTo(drawn.value, 12)
+    await wait(300)
+    // At rest its layout knows, on the web.
+    expect(drawn.value).equals(AUTO)
+    await render(<Told shown={false} />)
+    await wait(60)
+    expect(drawn.value).greaterThan(0).and.lessThan(60)
+    await wait(300)
+    expect(outer()).equals(null)
+    expect(drawn.value).equals(0)
+    await render(<Told shown />)
+    await layOut(60)
+    await wait(300)
+    await render(<Told shown there={false} />)
+    expect(drawn.value).equals(0)
+  })
+
+  it('stands in pixels on the phones, with no room around its children', async () => {
+    await prefer(false)
+    const laid = laidOutAsDrawn({ r: 60 })
+    const web = onPhone()
+    restore = () => {
+      web()
+      laid()
+    }
+    await render(<Told shown={false} />)
+    await render(<Told shown />)
+    await wait(400)
+    expect(drawn.value).equals(60)
+    expect(heightOf()).equals('60px')
+    const inner = getComputedStyle(outer()!.firstElementChild!)
+    expect(['', '0px']).includes(inner.paddingLeft)
+  })
+
+  it('leaves its height to its layout with Reduce Motion on, and says it is gone at once', async () => {
+    await prefer(true)
+    await render(<Told shown={false} />)
+    await render(<Told shown />)
+    expect(drawn.value).equals(AUTO)
+    await render(<Told shown={false} />)
+    expect(drawn.value).equals(0)
+  })
+})
+
 describe('useLeaving', () => {
   function List({
     items,
@@ -688,18 +947,20 @@ describe('useLeaving', () => {
 describe('useMovedTransition', () => {
   function Moved({
     arrangement,
+    swaps,
     seen
   }: {
     arrangement: string
-    seen: (moved: BaseAnimationBuilder | undefined) => void
+    swaps?: boolean
+    seen: (moved: MovedTransition | undefined) => void
   }): React.ReactElement {
-    seen(useMovedTransition(arrangement))
+    seen(useMovedTransition(arrangement, swaps))
     return <Text>{arrangement}</Text>
   }
 
   it('gives a view moved by what came or went none while moving, and on the web a cross-fade only as it moves with Reduce Motion on', async () => {
-    const seen: Array<BaseAnimationBuilder | undefined> = []
-    const record = (moved: BaseAnimationBuilder | undefined): void => {
+    const seen: Array<MovedTransition | undefined> = []
+    const record = (moved: MovedTransition | undefined): void => {
       seen.push(moved)
     }
     await prefer(false)
@@ -716,5 +977,108 @@ describe('useMovedTransition', () => {
     seen.length = 0
     await render(<Moved arrangement="b" seen={record} />)
     expect(seen.at(-1)).equals(undefined)
+  })
+
+  it('cross-fades with motion on too while what is above swaps, through the render that ends it', async () => {
+    const seen: Array<MovedTransition | undefined> = []
+    const draw = async (arrangement: string, swaps: boolean): Promise<void> => {
+      seen.length = 0
+      await render(
+        <Moved
+          arrangement={arrangement}
+          swaps={swaps}
+          seen={moved => {
+            seen.push(moved)
+          }}
+        />
+      )
+    }
+    await prefer(false)
+    await draw('loading', true)
+    expect(seen.at(-1)).equals(undefined)
+    await draw('failed', true)
+    expect(seen.at(-1)).not.equals(undefined)
+    await draw('loaded', false)
+    expect(seen.at(-1)).not.equals(undefined)
+    await draw('saved', false)
+    expect(seen.at(-1)).equals(undefined)
+  })
+})
+
+describe('the cross-fade of a moved view on the phones', () => {
+  it('names every part of it as motion the app chose, so that the phone’s own setting skips none', () => {
+    const { initialValues, animations } = PHONE_CROSS_FADE({
+      currentOriginX: 0,
+      currentOriginY: 10,
+      currentWidth: 300,
+      currentHeight: 40,
+      targetOriginX: 0,
+      targetOriginY: 90,
+      targetWidth: 300,
+      targetHeight: 40
+    } as unknown as LayoutAnimationsValues)
+    expect(initialValues).deep.equals({
+      opacity: 1,
+      originX: 0,
+      originY: 10,
+      width: 300,
+      height: 40
+    })
+    expect(Object.keys(animations)).deep.equals([
+      'opacity',
+      'originX',
+      'originY',
+      'width',
+      'height'
+    ])
+  })
+})
+
+describe('useMovedFade', () => {
+  let restore: () => void = () => undefined
+  afterEach(() => {
+    restore()
+  })
+
+  function Moved(props: { arrangement: string }): React.ReactElement {
+    return (
+      <Animated.View testID="r" style={useMovedFade(props.arrangement)}>
+        <Text>Save</Text>
+      </Animated.View>
+    )
+  }
+  const placed = (): string => outer()!.style.transform
+
+  it('on Android draws the render that moves it out of sight, then fades it in where it now stands', async () => {
+    await prefer(true)
+    restore = onPhone('android')
+    await render(<Moved arrangement="a" />)
+    expect(placed()).equals('')
+    expect(opacityOf()).equals(1)
+    await render(<Moved arrangement="b" />)
+    expect(placed()).includes('100000px')
+    for (let tries = 0; tries < 20 && placed() !== ''; tries++) await wait(10)
+    expect(placed()).equals('')
+    expect(opacityOf()).lessThan(1)
+    await wait(300)
+    expect(opacityOf()).equals(1)
+  })
+
+  it('on an iPhone fades it in at once, and moves it nowhere with motion on', async () => {
+    await prefer(true)
+    restore = onPhone('ios')
+    await render(<Moved arrangement="a" />)
+    await render(<Moved arrangement="b" />)
+    expect(placed()).equals('')
+    await wait(20)
+    expect(opacityOf()).lessThan(1)
+    await wait(300)
+    expect(opacityOf()).equals(1)
+    await prefer(false)
+    await render(<Moved arrangement="c" />)
+    await wait(0)
+    await render(<Moved arrangement="d" />)
+    await wait(20)
+    expect(opacityOf()).equals(1)
   })
 })

@@ -17,12 +17,14 @@ import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import ts from 'typescript'
 
@@ -57,7 +59,33 @@ const tsSuites = [
   'src/server/socket/fanout.integration.test.ts',
   'src/common/gameSocket.test.ts',
   'src/common/api.test.ts',
-  'e2e/faults/standIns.test.ts'
+  'e2e/faults/standIns.test.ts',
+  // The Recap pill and article (M3).
+  'src/app/navigation/routes.test.ts',
+  'src/app/screens/eventTabPolicy.test.ts',
+  'src/app/screens/gameTabs.test.ts',
+  'src/server/tess/sitemap.integration.test.ts',
+  'src/server/dev/fixtures/fixtures.integration.test.ts'
+]
+
+/** The `.test.tsx` suites, bundled together as `npm test` bundles them. */
+const appSuites = [
+  // The Recap pill and article (M3).
+  'src/app/App.gameReturn.test.tsx',
+  'src/app/App.membershipAccess.test.tsx',
+  'src/app/components/Button.test.tsx',
+  'src/app/components/CrossFade.test.tsx',
+  'src/app/components/GlassTabs.test.tsx',
+  'src/app/components/Reveal.test.tsx',
+  'src/app/components/Sheet.test.tsx',
+  'src/app/components/TabPages.test.tsx',
+  'src/app/components/WarningSheet.test.tsx',
+  'src/app/screens/GameRecapSection.test.tsx',
+  'src/app/screens/GameScreen.plays.test.tsx',
+  'src/app/screens/GameScreen.recap.test.tsx',
+  'src/app/screens/GameScreen.replayButton.test.tsx',
+  'src/app/screens/MembershipAccess.test.tsx',
+  'src/app/screens/useGameRecap.test.tsx'
 ]
 
 const base = process.env.TS_COVERAGE_BASE
@@ -134,6 +162,26 @@ run(
   ],
   { NODE_V8_COVERAGE: temp }
 )
+const bundle = 'lib/game-recap-tests.cjs'
+run('node', [
+  'scripts/build-scoring-tests.mjs',
+  `--output=${bundle}`,
+  ...appSuites.map(suite => `--spec=${suite}`)
+])
+run(mocha, [...setup, '--timeout', '60000', '--exit', bundle], {
+  NODE_V8_COVERAGE: temp
+})
+// The bundle's map names its sources by path; c8 matches those by their own.
+for (const name of readdirSync(temp)) {
+  const file = resolve(temp, name)
+  const value = JSON.parse(readFileSync(file, 'utf8'))
+  for (const map of Object.values(value['source-map-cache'] ?? {}))
+    if (map.data?.sources != null)
+      map.data.sources = map.data.sources.map(source =>
+        source.startsWith('file://') ? fileURLToPath(source) : source
+      )
+  writeFileSync(file, JSON.stringify(value))
+}
 
 const require = createRequire(import.meta.url)
 const { createCoverageMap } = require('istanbul-lib-coverage')
@@ -169,7 +217,8 @@ writeFileSync(
 const {
   changedLines,
   istanbulCounts,
-  lineReportFromCounts
+  lineReportFromCounts,
+  withoutTypeOnlyLines
 } = require('./changed-line-coverage.cjs')
 let diff =
   paths.length > 0 ? git(['diff', '--unified=0', base, '--', ...paths]) : ''
@@ -186,7 +235,11 @@ for (const path of untracked.filter(path => paths.includes(path))) {
 const counts = {}
 for (const path of paths)
   if (map.files().includes(resolve(path)))
-    counts[path] = istanbulCounts(map.fileCoverageFor(resolve(path)).toJSON())
+    counts[path] = withoutTypeOnlyLines(
+      path,
+      readFileSync(path, 'utf8'),
+      istanbulCounts(map.fileCoverageFor(resolve(path)).toJSON())
+    )
 const result = lineReportFromCounts(
   changedLines(diff),
   counts,

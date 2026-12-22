@@ -1,9 +1,22 @@
-import React from 'react'
-import { Pressable, type StyleProp, View, type ViewStyle } from 'react-native'
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import {
+  Platform,
+  Pressable,
+  type StyleProp,
+  View,
+  type ViewStyle
+} from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Modal } from './Modal'
+import { HIDE_MOTION, SHOW_MOTION } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 export interface SheetProps {
@@ -57,19 +70,25 @@ export function Sheet(props: SheetProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const insets = useInsets()
-  const close = closable ? onClose : undefined
+  // Going, it answers no more taps and no Back: its choices are made.
+  const close = closable && visible ? onClose : undefined
   const reduced = useMotionPreference(true)
+  // Android's own setting turns its windows' animations off, so its fade is
+  // this sheet's.
+  const fades = reduced && Platform.OS === 'android'
+  const { drawn, onShow, style: faded } = useFade(visible, fades)
   return (
     <Modal
       transparent
-      animationType={reduced ? 'fade' : 'slide'}
-      visible={visible}
+      animationType={fades ? 'none' : reduced ? 'fade' : 'slide'}
+      visible={drawn}
+      onShow={onShow}
       claims={claims}
       onRequestClose={() => {
         close?.()
       }}
     >
-      <View style={styles.scrim}>
+      <Animated.View style={[styles.scrim, !visible && styles.going, faded]}>
         <Pressable
           accessibilityLabel={closeLabel}
           accessibilityRole={closeRole}
@@ -87,13 +106,64 @@ export function Sheet(props: SheetProps): React.ReactElement {
         >
           {children}
         </View>
-      </View>
+      </Animated.View>
     </Modal>
   )
 }
 
+/**
+ * With `fades` on, fades a modal's content in as it turns `visible`, and out
+ * before the modal itself goes: `drawn` says whether it is still up. It starts
+ * in once the modal is on the screen (`onShow`), which may have to wait for
+ * another. Off, the modal comes and goes by its own animation.
+ */
+function useFade(
+  visible: boolean,
+  fades: boolean
+): {
+  drawn: boolean
+  onShow: () => void
+  style: ReturnType<typeof useAnimatedStyle>
+} {
+  const [up, setUp] = useState(visible)
+  if (visible && !up) setUp(true)
+  const opacity = useSharedValue(fades ? 0 : 1)
+  const onScreen = useRef(false)
+  const gone = useCallback(() => {
+    onScreen.current = false
+    setUp(false)
+  }, [])
+  useLayoutEffect(() => {
+    if (!fades) {
+      opacity.value = 1
+      if (!visible) gone()
+      return
+    }
+    if (visible) {
+      if (onScreen.current) opacity.value = withTiming(1, SHOW_MOTION)
+      else opacity.value = 0
+      return
+    }
+    if (!onScreen.current) {
+      opacity.value = 0
+      gone()
+      return
+    }
+    opacity.value = withTiming(0, HIDE_MOTION, done => {
+      if (done === true) scheduleOnRN(gone)
+    })
+  }, [visible, fades, gone, opacity])
+  const onShow = useCallback(() => {
+    onScreen.current = true
+    if (fades) opacity.value = withTiming(1, SHOW_MOTION)
+  }, [fades, opacity])
+  const style = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  return { drawn: fades ? visible || up : visible, onShow, style }
+}
+
 const getStyles = cacheStyles((theme: Theme) => ({
   scrim: { flex: 1, justifyContent: 'flex-end' },
+  going: { pointerEvents: 'none' },
   behind: {
     position: 'absolute',
     top: 0,

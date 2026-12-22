@@ -64,6 +64,7 @@ import { runPlayerNames } from './playerNames'
 import { runPlaysGame } from './playsGame'
 import { runProductionShape } from './productionShape'
 import { runPushTeam } from './pushTeam'
+import { runRecapGame } from './recapGame'
 import { runRefreshNotices } from './refreshNotices'
 import { runReplayGames } from './replayGames'
 import { runReplayLeague } from './replayLeague'
@@ -139,6 +140,7 @@ export const WORLDS: Record<
   'age-gate': runAgeGate,
   conversation: runConversation,
   'plays-game': runPlaysGame,
+  'recap-game': runRecapGame,
   'packed-league': runPackedLeague,
   'packed-league-limit': runPackedLeagueLimit,
   'refresh-notices': runRefreshNotices,
