@@ -41,7 +41,7 @@ describe('practice builds on the device', () => {
   it('runs the JavaScript engine, giving a queued cancellation a turn first', async () => {
     expect(await buildDevicePractices(input)).deep.equals(result)
     const stop = new AbortController()
-    const reply = buildDevicePractices(input, stop.signal)
+    const reply = buildDevicePractices(input, { signal: stop.signal })
     stop.abort()
     await assert.rejects(reply, /canceled/)
   })
@@ -63,7 +63,7 @@ describe('practice builds on the device', () => {
       end: index + 1
     }))
     await assert.rejects(
-      buildDevicePractices({ ...input, fieldBusy }, stop.signal),
+      buildDevicePractices({ ...input, fieldBusy }, { signal: stop.signal }),
       /canceled/
     )
     expect(started).equals(true)
@@ -88,12 +88,12 @@ describe('practice builds on the device', () => {
       stop.abort()
     })
     await assert.rejects(
-      buildOnWeb(input, stop.signal, () => working.worker),
+      buildOnWeb(input, { signal: stop.signal }, () => working.worker),
       /canceled/
     )
     expect(working.closed()).equals(1)
     await assert.rejects(
-      buildOnWeb(input, stop.signal, () => {
+      buildOnWeb(input, { signal: stop.signal }, () => {
         throw new Error('should not start')
       }),
       /canceled/

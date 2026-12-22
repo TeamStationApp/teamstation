@@ -319,8 +319,10 @@ namespace {
 struct SoftBuild {
   Heard heard;
   int fewest = 0;
-  // The time limit the solve for the fewest was given, in seconds.
+  // The time limit the solve for the fewest was given, and the session's
+  // time left as it began, in seconds.
   double fewestSeconds = 0;
+  double leftSeconds = 0;
   // The placement reaches the limit holding its schedule. HiGHS finds this
   // league's only as it proves it, so the solve is let finish, then pauses
   // as one stopped just before that does.
@@ -350,6 +352,7 @@ struct SoftBuild {
       }
       ++fewest;
       fewestSeconds = limits.seconds;
+      leftSeconds = session.remainingMs() / 1000;
       return highs(model, kCauseMinimumMs / 1000);
     };
     ExactOptions options;
@@ -370,19 +373,20 @@ TEST_CASE("the packed league with soft bookings: every game placed, then one mor
   CHECK(built.result.find("options")->array[0].find("games")->array.size() == 338);
   CHECK(built.result.find("provenOptimal")->boolean);
   CHECK(built.fewest == 1);
-  // A third of the 300 s session would be most of 100 s: it gets its most,
-  // less the moments the clock moved before the solve began.
-  CHECK(built.fewestSeconds <= kSoftTimeMaximumMs / 1000);
-  CHECK(built.fewestSeconds == doctest::Approx(kSoftTimeMaximumMs / 1000).epsilon(0.01));
+  // A third of what is left of the 300 s session, beside two causes, less the
+  // moments the clock moved before the solve began: never past the deadline.
+  CHECK(built.fewestSeconds > 5);
+  CHECK(built.fewestSeconds < built.leftSeconds);
+  CHECK(built.fewestSeconds == doctest::Approx(built.leftSeconds / 3).epsilon(0.01));
   const std::vector<int> over = bookedOver(built.result);
   CHECK(over.front() > 0);
   for (const int games : over) CHECK(games == over.front());
-  // The second solve is part of the placement's step, and asks nothing.
+  // The second solve is a step of its own, and asks nothing.
   CHECK(built.heard.asked == 0);
   CHECK(built.heard.steps() ==
         std::vector<std::string>{"+model", "-model", "+targets", "-targets", "+placement",
-                                 "-placement", "+cause S5", "-cause S5", "+cause S6",
-                                 "-cause S6"});
+                                 "-placement", "+bookedOver", "-bookedOver", "+cause S5",
+                                 "-cause S5", "+cause S6", "-cause S6"});
 }
 
 TEST_CASE("the packed league with soft bookings: use at the placement's pause keeps its answer, with no second solve") {

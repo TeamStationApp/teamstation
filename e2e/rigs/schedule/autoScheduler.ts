@@ -232,7 +232,10 @@ export async function logBox(web: WebSession): Promise<{
       '[data-testid="schedule-build-log"]'
     )
     if (box == null) return null
-    const rows = Array.from(box.querySelectorAll<HTMLElement>('[dir="auto"]'))
+    // A line's old words fading out over its new ones are hidden from readers.
+    const rows = Array.from(
+      box.querySelectorAll<HTMLElement>('[dir="auto"]')
+    ).filter(row => row.closest('[aria-hidden="true"]') == null)
     const first = rows.at(0)
     const heading = document.querySelector<HTMLElement>(
       '[data-testid="schedule-build-modal"] [role="heading"]'
