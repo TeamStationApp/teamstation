@@ -31,9 +31,8 @@ import {
   blackoutRangeLabel,
   BlackoutRangeList
 } from './BlackoutDatesEditor'
-import { CrossFade } from './CrossFade'
 import { Modal } from './Modal'
-import { MoveScope } from './Moved'
+import { CarriedFade, MoveScope } from './Moved'
 import { PickerDialog } from './PickerDialog'
 import { CROSS_FADE } from './presenceMotion'
 import { RadioMark } from './RadioMark'
@@ -656,7 +655,7 @@ describe('the blackout dates editor, as its blackouts come and go', () => {
       document.querySelector('[data-testid="relationship-action-row"]')!
     const words = (): Array<{ id: string }> =>
       [row().querySelector('[dir="auto"]')!].flatMap(node =>
-        propsAbove<{ id: string }>(node, CrossFade)
+        propsAbove<{ id: string }>(node, CarriedFade)
       )
     const before = boxOf('Apr 2')
     expect(words()[0].id).equals('Apr 2\n2027')

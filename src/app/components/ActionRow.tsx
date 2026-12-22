@@ -12,6 +12,7 @@ import { ButtonIcon } from './ButtonIcon'
 import { CardDivider } from './Card'
 import { CrossFade } from './CrossFade'
 import { ListCard } from './ListCard'
+import { CarriedFade } from './Moved'
 import { Reveal } from './Reveal'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -154,9 +155,9 @@ function Fading({
   children: React.ReactElement
 }): React.ReactElement {
   return on ? (
-    <CrossFade id={id} hold>
+    <CarriedFade id={id} hold>
       {children}
-    </CrossFade>
+    </CarriedFade>
   ) : (
     children
   )
