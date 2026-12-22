@@ -18,6 +18,49 @@ export interface PublisherDevice {
     duration?: number
   }) => Promise<unknown>
   hierarchy: () => Promise<HierarchyNode>
+  /** For `kill`: stops the app as the system would. */
+  stopApp?: (options: { appId: string }) => Promise<unknown>
+  /** For `dropNetwork` and `slowLink`: Mason's traffic shaping of the phone. */
+  setTrafficShape?: (shape: UploadShape) => Promise<unknown>
+  resetTrafficShape?: () => Promise<unknown>
+}
+
+/** A shape of the phone's link, as Mason's `setTrafficShape` takes it (`TrafficShape` in `phoneNetwork.ts`). */
+export interface UploadShape {
+  mbit?: number
+  lossPct?: number
+  latencyMs?: number
+  jitterMs?: number
+  direction?: 'upload' | 'download' | 'both'
+}
+
+/** The phone's shaping commands, as `rigs/platform/phoneNetwork.ts` runs them. */
+export interface ShapedPhone {
+  setTrafficShape: (shape: UploadShape) => Promise<unknown>
+  resetTrafficShape: () => Promise<unknown>
+}
+
+/**
+ * `rigs/platform/phoneNetwork.ts`'s helpers, handed in by a spec that
+ * shapes the phone: such a spec imports them and so declares
+ * `network-shaping` (`validate --strict`), while a spec that only films
+ * reaches no shaping at all.
+ */
+export interface PhoneShaping {
+  shapeLink: (m: ShapedPhone, shape: UploadShape) => Promise<void>
+  whileShaped: <T>(m: ShapedPhone, action: () => Promise<T>) => Promise<T>
+  clear: (m: ShapedPhone) => Promise<void>
+}
+
+/** The phone's upload cut on Bern's UDM conditioner: the app stays open. */
+export const UPLOAD_CUT: UploadShape = { lossPct: 100, direction: 'upload' }
+
+/** The phone's upload held to a weak link: 1.5 Mbit/s, 150 ms, 30 ms jitter. */
+export const SLOW_UPLOAD: UploadShape = {
+  mbit: 1.5,
+  latencyMs: 150,
+  jitterMs: 30,
+  direction: 'upload'
 }
 
 export interface PhonePublisherOptions {
@@ -29,6 +72,14 @@ export interface PhonePublisherOptions {
   angle: string
   /** Hands a link to this app alone (`NativeAppOptions.openIn`). */
   openIn?: (link: string) => Promise<void>
+  /**
+   * The phone's camera row on the game's Cameras section, by its stream's
+   * id (`angle-row-<id>`), for reopening the camera after a kill. Without
+   * it the row is found by the angle's name.
+   */
+  cameraRowId?: () => Promise<string>
+  /** For `dropNetwork`, `slowLink` and `clearShape`: the shaping helpers. */
+  shaping?: PhoneShaping
   sleep?: Sleep
 }
 
@@ -41,7 +92,9 @@ export function flatten(node: HierarchyNode | undefined): HierarchyNode[] {
 /**
  * A phone filming the bench clock in TeamStation Develop, started and stopped
  * as a person would: the game's Record Video, the camera named for its angle,
- * the broadcast button, and Slide to Stop. Real publishers are never cut.
+ * the broadcast button, and Slide to Stop. Its dropouts are a real phone's:
+ * the app killed and the stream started again by hand (`kill`), and its
+ * upload cut or slowed on the UDM conditioner (`dropNetwork`, `slowLink`).
  */
 export class PhonePublisher implements SoakPublisher {
   private readonly sleep: Sleep
@@ -100,14 +153,108 @@ export class PhonePublisher implements SoakPublisher {
     )
   }
 
-  async start(): Promise<void> {
-    const { device, appId, gameLink, angle } = this.options
-    if (this.options.openIn != null) {
-      await this.options.openIn(gameLink)
-    } else {
-      await device.launchApp({ appId, stopApp: true })
-      await device.openLink({ link: gameLink })
+  /** Opens the game, as a link from `gameLink`, in this app. */
+  private async openGame(): Promise<void> {
+    const { device, gameLink } = this.options
+    if (this.options.openIn != null) await this.options.openIn(gameLink)
+    else await device.openLink({ link: gameLink })
+  }
+
+  /** The broadcast button tapped on an open camera screen, and the stream checked live. */
+  private async broadcast(): Promise<void> {
+    const { device, angle } = this.options
+    await this.sleep(1000)
+    await device.tapOn({ id: 'broadcast-button' })
+    if (await this.visible({ text: 'Press record to start stream' }, 3000)) {
+      throw new Error(`${angle}: the broadcast button did not start the stream`)
     }
+  }
+
+  /**
+   * The app killed for `seconds`, as when a phone drops it: stopped, then
+   * launched again, the game opened, the phone's own row in its Cameras
+   * section tapped, which reopens the camera, and the stream started again
+   * as the operator starts it. A killed app never resumes its stream by
+   * itself. Throws unless the camera screen is back and live.
+   */
+  async kill(seconds: number): Promise<void> {
+    const { device, appId, angle } = this.options
+    if (device.stopApp == null)
+      throw new Error(`${angle}: this phone cannot stop its app`)
+    await device.stopApp({ appId })
+    await this.sleep(seconds * 1000)
+    await device.launchApp({ appId, stopApp: false })
+    await this.openGame()
+    await this.sleep(2500)
+    if (!(await this.visible({ text: 'Cameras' }, 20_000))) {
+      throw new Error(`${angle}: the game's Cameras section did not show`)
+    }
+    const rowId = await this.options.cameraRowId?.()
+    await device.tapOn(
+      rowId == null ? { text: `^${angle}$` } : { id: `angle-row-${rowId}` }
+    )
+    if (!(await this.visible({ id: 'broadcast-button' }, 20_000))) {
+      throw new Error(`${angle}: the camera screen did not reopen`)
+    }
+    if (
+      !(await this.visible({ id: 'camera-name', text: `^${angle}$` }, 5000))
+    ) {
+      throw new Error(`${angle}: the camera reopened on a different angle`)
+    }
+    await this.broadcast()
+  }
+
+  /** The phone's shaping commands and the helpers that run them, or why it has none. */
+  private shaped(): { m: ShapedPhone; shaping: PhoneShaping } {
+    const { device, angle, shaping } = this.options
+    if (shaping == null)
+      throw new Error(`${angle}: this publisher was given no shaping helpers`)
+    const { setTrafficShape, resetTrafficShape } = device
+    if (setTrafficShape == null || resetTrafficShape == null)
+      throw new Error(`${angle}: this phone has no traffic shaping commands`)
+    return {
+      shaping,
+      m: {
+        setTrafficShape: async shape => await setTrafficShape(shape),
+        resetTrafficShape: async () => await resetTrafficShape()
+      }
+    }
+  }
+
+  /** Holds the phone's upload at `shape` for `seconds`, cleared before and after. */
+  private async shapedFor(shape: UploadShape, seconds: number): Promise<void> {
+    const { m, shaping } = this.shaped()
+    await shaping.whileShaped(m, async () => {
+      await shaping.shapeLink(m, shape)
+      await this.sleep(seconds * 1000)
+    })
+  }
+
+  /**
+   * The phone's upload cut for `seconds` on Bern's UDM conditioner, the app
+   * left open: its stream reconnects by itself when the link is back. A
+   * phone Mason cannot shape blocks the run (`SHAPING_GAP`).
+   */
+  async dropNetwork(seconds: number): Promise<void> {
+    await this.shapedFor(UPLOAD_CUT, seconds)
+  }
+
+  /** The phone's upload held at 1.5 Mbit/s, 150 ms and 30 ms jitter for `seconds`. */
+  async slowLink(seconds: number): Promise<void> {
+    await this.shapedFor(SLOW_UPLOAD, seconds)
+  }
+
+  /** Clears any shape a run left on the phone. */
+  async clearShape(): Promise<void> {
+    const { m, shaping } = this.shaped()
+    await shaping.clear(m)
+  }
+
+  async start(): Promise<void> {
+    const { device, appId, angle } = this.options
+    if (this.options.openIn == null)
+      await device.launchApp({ appId, stopApp: true })
+    await this.openGame()
     await this.sleep(2500)
     await device.tapOn({ text: 'Record Video' })
     if (await this.visible({ text: 'Name this camera angle' }, 15_000)) {
@@ -122,11 +269,7 @@ export class PhonePublisher implements SoakPublisher {
     ) {
       throw new Error(`${angle}: the camera preview showed a different angle`)
     }
-    await this.sleep(1000)
-    await device.tapOn({ id: 'broadcast-button' })
-    if (await this.visible({ text: 'Press record to start stream' }, 3000)) {
-      throw new Error(`${angle}: the broadcast button did not start the stream`)
-    }
+    await this.broadcast()
   }
 
   async stop(): Promise<void> {
