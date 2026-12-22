@@ -6,13 +6,16 @@ import { Platform, Pressable } from 'react-native'
 import { formatDateRange } from '../../common/seasonTimeFrames'
 import { propsOf } from '../../test/fiberProps'
 import {
+  endLeavingDialogs,
   find,
   mount,
-  press,
+  preferMotion,
+  press as pressed,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import { layOutEach, visibleOf } from '../../test/revealDom'
 import { getTheme } from '../theme/ThemeContext'
 import {
   DateRangeDialog,
@@ -78,6 +81,12 @@ async function open(
 ): Promise<void> {
   saved = []
   await mount(<Host {...props} />)
+}
+
+/** Presses a control; a calendar that closes with it has gone. */
+async function press(label: string): Promise<void> {
+  await pressed(label)
+  await endLeavingDialogs()
 }
 
 const one = (day: string): string => formatDateRange(day, day)
@@ -412,12 +421,15 @@ describe('a Dates row', function () {
         </>
       )
     }
+    // The row's value, which only eases its height, is in one too.
+    const notes = (): RevealProps[] =>
+      propsOf<RevealProps>(Reveal).filter(props => props.eases !== true)
     const reveals = (): Array<{
       key: string
       shown?: boolean
       appear?: boolean
     }> =>
-      propsOf<RevealProps>(Reveal).map(props => ({
+      notes().map(props => ({
         key: String(
           (props.children as React.ReactElement<{ children: string }>).props
             .children
@@ -456,6 +468,118 @@ describe('a Dates row', function () {
     expect(row().getAttribute('aria-label')).equals(
       `Dates: ${formatDateRange('2027-03-02', '2027-03-05')}`
     )
+  })
+
+  it('fades its own calendar out after a choice or a Cancel, and opens a fresh one', async function () {
+    await open(MARCH)
+    await pressed(`Dates: ${marchText}`)
+    expect(visibleOf(DateRangeDialog)).deep.equals([true])
+    await pressed('2027-03-02')
+    await pressed('2027-03-05')
+    await pressed('Use this range')
+    expect(saved).length(1)
+    // Still drawn, on its way out.
+    expect(visibleOf(DateRangeDialog)).deep.equals([false])
+    expect(find('Use this range')).not.equals(undefined)
+    await endLeavingDialogs()
+    expect(find('Use this range')).equals(undefined)
+    const now = formatDateRange('2027-03-02', '2027-03-05')
+    await pressed(`Dates: ${now}`)
+    await pressed('2027-03-20')
+    expect(text()).includes('Choose the last day')
+    await pressed('Cancel')
+    expect(visibleOf(DateRangeDialog)).deep.equals([false])
+    // Opened again before it has gone, on the row's own dates.
+    await pressed(`Dates: ${now}`)
+    expect(visibleOf(DateRangeDialog)).deep.equals([true])
+    expect(text()).not.includes('Choose the last day')
+    expect(saved).length(1)
+  })
+
+  it('leaves its closing calendar as it was when the first range brings a way to clear it', async function () {
+    function First(): React.ReactElement {
+      const [range, setRange] = useState<StoredDateRange>({
+        startsOn: null,
+        endsOn: null
+      })
+      return (
+        <DateRangeRow
+          title="Dates"
+          emptyText="Open all year"
+          now={new Date(2027, 2, 10)}
+          {...range}
+          onChoose={setRange}
+          onClear={range.startsOn == null ? undefined : () => undefined}
+        />
+      )
+    }
+    await mount(<First />)
+    await pressed('Dates: Open all year')
+    await pressed('2027-03-01')
+    await pressed('2027-03-20')
+    const buttons = (): number =>
+      document.querySelectorAll('[aria-modal] [role="button"]').length
+    const before = buttons()
+    await pressed('Use this range')
+    expect(visibleOf(DateRangeDialog)).deep.equals([false])
+    expect(buttons()).equals(before)
+    await endLeavingDialogs()
+    await pressed(`Dates: ${marchText}`)
+    expect(buttons()).equals(before + 1)
+  })
+
+  it('keeps its closing calendar when the choice locks the row', async function () {
+    function Locks(): React.ReactElement {
+      const [locked, setLocked] = useState(false)
+      return (
+        <DateRangeRow
+          title="Dates"
+          emptyText="Not set"
+          {...MARCH}
+          disabled={locked}
+          onChoose={() => {
+            setLocked(true)
+          }}
+        />
+      )
+    }
+    await mount(<Locks />)
+    await pressed(`Dates: ${marchText}`)
+    await pressed('Use this range')
+    expect(row().getAttribute('aria-disabled')).equals('true')
+    expect(visibleOf(DateRangeDialog)).deep.equals([false])
+  })
+
+  it('eases to its height when its value takes another number of lines, with Reduce Motion on too', async function () {
+    for (const reduced of [false, true]) {
+      // A range on two lines, one date on one.
+      const undo = [
+        preferMotion(reduced),
+        layOutEach(node => (node.textContent!.includes('From') ? 21 : 42))
+      ]
+      try {
+        await open({ ...MARCH, openEnded: true })
+        const box = (): HTMLElement => {
+          let at = leaf('Dates').parentElement!.nextElementSibling!
+          while ((at as HTMLElement).style.height === '')
+            at = at.firstElementChild!
+          return at as HTMLElement
+        }
+        expect(box().style.height).equals('auto')
+        await pressed(`Dates: ${marchText}`)
+        await pressed('2027-03-02')
+        await act(async () => {
+          find('No end date')!.click()
+        })
+        const height = parseFloat(box().style.height)
+        expect(height, String(reduced)).within(22, 42)
+        await settle(400)
+        expect(box().style.height).equals('auto')
+      } finally {
+        for (const one of undo.reverse()) one()
+        await unmount()
+      }
+    }
   })
 
   it('is on show unless its host closes it, and gives nothing once closed', async function () {

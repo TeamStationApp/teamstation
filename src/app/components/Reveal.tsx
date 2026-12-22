@@ -164,6 +164,11 @@ export interface RevealProps {
    */
   still?: boolean
   /**
+   * With Reduce Motion on too, eases a change of its children's height, by a
+   * line or so: for one that is always on show.
+   */
+  eases?: boolean
+  /**
    * The gap its parent leaves before it (the parent's `gap`), which comes
    * and goes with it. Not for its parent's first child.
    */
@@ -212,6 +217,7 @@ export function Reveal({
   shown = true,
   appear = false,
   still = false,
+  eases = false,
   resizes = false,
   gapBefore = 0,
   gapAfter = 0,
@@ -223,7 +229,7 @@ export function Reveal({
   children
 }: RevealProps): React.ReactElement | null {
   const reduced = useMotionPreference(true)
-  const moving = !reduced && !still
+  const moving = (!reduced || eases) && !still
   const movingNow = useRef(moving)
   movingNow.current = moving
   // Standing, on the web it is as tall as its children, which an observer

@@ -23,7 +23,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { errorComesAndGoes, stackAround } from '../../test/revealDom'
+import { errorComesAndGoes, stackAround, visibleOf } from '../../test/revealDom'
 import {
   before,
   dividedRows,
@@ -56,7 +56,7 @@ import {
   weekField,
   weekProps
 } from '../../test/weekDom'
-import { dateRangeText } from '../components/DateRangeRow'
+import { DateRangeDialog, dateRangeText } from '../components/DateRangeRow'
 import { CarriedFade } from '../components/Moved'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
@@ -355,6 +355,30 @@ describe('the field screen', () => {
       },
       foreignTiles: false
     })
+  })
+
+  it('fades its dates’ calendar out after a Cancel and after a choice', async () => {
+    await mount(
+      <FieldScreen
+        client={fakeClient(owned()).client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+      />
+    )
+    for (const leave of [
+      async () => {
+        await press('Cancel')
+      },
+      async () => {
+        await chooseDateRange('2027-03-01', '2027-03-20')
+      }
+    ]) {
+      await press('Dates: Open all year')
+      expect(visibleOf(DateRangeDialog)).deep.equals([true])
+      await leave()
+      expect(visibleOf(DateRangeDialog)).deep.equals([false])
+    }
+    expect(find('Dates: Mar 1, 2027 – Mar 20, 2027')).not.equals(undefined)
   })
 
   it('lets a venue editor opened for a league edit the field, saying nothing is dimmed', async () => {

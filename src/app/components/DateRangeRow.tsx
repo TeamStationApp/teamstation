@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useMemo, useRef } from 'react'
 import {
   Platform,
   type StyleProp,
@@ -16,7 +16,7 @@ import { DateRangePicker, type DateRangePickerProps } from './DateRangePicker'
 import { webStyle } from './glass'
 import { getListRowStyles, ListRow } from './ListRow'
 import { CarriedFade } from './Moved'
-import { PickerDialog } from './PickerDialog'
+import { PickerDialog, useKeptDialog } from './PickerDialog'
 import { Reveal, useLeaving } from './Reveal'
 
 /** A range as it is stored, which may have only one of its dates, or neither. */
@@ -168,18 +168,19 @@ export function DateRangeCalendar({
 /** A range's calendar in a dialog of its own. */
 export function DateRangeDialog({
   visible = true,
-  onChoose,
-  onNoEnd,
-  onClear,
-  ...props
+  ...given
 }: DateRangeChoice & {
   /**
-   * On show (the default). Kept drawn with this off, it fades out on close,
-   * and a choice made in it meanwhile does nothing.
+   * On show (the default). Kept drawn with this off, it fades out on close
+   * as it last was, whatever its choice changed (a first range brings a way
+   * to clear it), and a choice made in it meanwhile does nothing.
    */
   visible?: boolean
   onClose: () => void
 }): React.ReactElement {
+  const shown = useRef(given)
+  if (visible) shown.current = given
+  const { onChoose, onNoEnd, onClear, ...props } = shown.current
   return (
     <PickerDialog visible={visible} onClose={props.onClose}>
       <DateRangeCalendar
@@ -265,55 +266,54 @@ export function DateRangeRow({
         ))}
       </View>
     )
-  const [open, setOpen] = useState(false)
+  const dialog = useKeptDialog()
   const value = dateRangeText(range, emptyText, range.seasons)
   const name = accessibilityLabel ?? `${title}: ${value}`
   // A new range cross-fades with the old; the first one drawn just stands.
   // The row's own exit is its caller's: a fade of the range's own would play
-  // over whatever took the row's place.
+  // over whatever took the row's place. One that takes another number of
+  // lines eases the row to its new height, with Reduce Motion on too.
   const end = (
-    <CarriedFade id={value} anchor="end" style={styles.fading}>
-      <RangeValue
-        value={value}
-        style={[styles.value, disabled && styles.locked]}
-      />
-    </CarriedFade>
+    <Reveal resizes eases boxStyle={styles.fading} style={styles.valueBox}>
+      <CarriedFade id={value} anchor="end">
+        <RangeValue
+          value={value}
+          style={[styles.value, disabled && styles.locked]}
+        />
+      </CarriedFade>
+    </Reveal>
   )
-  if (disabled)
+  const row = disabled ? (
     // A row with nothing to press has no name or role of its own.
-    return (
-      <View
-        accessible
-        accessibilityRole="button"
-        accessibilityLabel={name}
-        accessibilityState={{ disabled: true }}
-        aria-disabled
-      >
-        <ListRow title={title} end={end} keepTitle detailContent={subtitle} />
-      </View>
-    )
+    <View
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={name}
+      accessibilityState={{ disabled: true }}
+      aria-disabled
+    >
+      <ListRow title={title} end={end} keepTitle detailContent={subtitle} />
+    </View>
+  ) : (
+    <ListRow
+      title={title}
+      keepTitle
+      accessibilityLabel={name}
+      end={end}
+      detailContent={subtitle}
+      disabled={busy}
+      onPress={onOpen ?? dialog.handleOpen}
+    />
+  )
   return (
     <>
-      <ListRow
-        title={title}
-        keepTitle
-        accessibilityLabel={name}
-        end={end}
-        detailContent={subtitle}
-        disabled={busy}
-        onPress={
-          onOpen ??
-          (() => {
-            setOpen(true)
-          })
-        }
-      />
-      {open && (
+      {row}
+      {dialog.opening > 0 && (
         <DateRangeDialog
+          key={dialog.opening}
           {...range}
-          onClose={() => {
-            setOpen(false)
-          }}
+          visible={dialog.visible}
+          onClose={dialog.handleClose}
         />
       )}
     </>
@@ -344,9 +344,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
   fading: {
     marginLeft: 'auto' as const,
     flexShrink: 1,
-    minWidth: 0,
-    alignItems: 'flex-end' as const
+    minWidth: 0
   },
+  // Its left edge is the row's own, with none of the room a `Reveal` leaves.
+  valueBox: { paddingLeft: 0, alignItems: 'flex-end' as const },
   // In the apps: the halves side by side where they fit, else one above the
   // other, each at the right.
   halves: {

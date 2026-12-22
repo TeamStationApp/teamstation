@@ -638,6 +638,28 @@ describe('Reveal, with Reduce Motion on', () => {
     }
   })
 
+  it('eases a new height all the same for a view that asks to', async () => {
+    await prefer(true)
+    const heights: Record<string, number> = { r: 21 }
+    const restore = laidOutAsDrawn(heights)
+    try {
+      const view = (label: string): React.ReactElement => (
+        <Reveal testID="r" eases>
+          <Text>{label}</Text>
+        </Reveal>
+      )
+      await render(view('One line'))
+      expect(heightOf()).equals('auto')
+      heights.r = 42
+      await render(view('Two lines'))
+      expect(parseFloat(heightOf())).within(21, 36)
+      await wait(400)
+      expect(heightOf()).equals('auto')
+    } finally {
+      restore()
+    }
+  })
+
   it('tells an item drawn first already gone that it has gone', async () => {
     await prefer(true)
     let gone = 0

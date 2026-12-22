@@ -419,17 +419,23 @@ const DateWindowCard = React.memo(function DateWindowCard<
             }
           />
           <Animated.View layout={layout}>
-            <CarriedFade id={lockId(locked)}>
-              <DateRangeRow
-                title="Dates"
-                {...dates}
-                emptyText={LEGACY_NAME}
-                accessibilityLabel={`Dates of ${name}: ${dateRangeText(range, LEGACY_NAME)}`}
-                disabled={locked}
-                busy={busy}
-                onOpen={dating.handleOpen}
-              />
-            </CarriedFade>
+            {/* Locked, the row has room for more of a range on one line, and is
+                another row: only a box around both can ease between them.
+                Where the range alone wraps anew, this one follows the value's
+                own, on the phones a frame behind. */}
+            <Reveal resizes eases>
+              <CarriedFade id={lockId(locked)}>
+                <DateRangeRow
+                  title="Dates"
+                  {...dates}
+                  emptyText={LEGACY_NAME}
+                  accessibilityLabel={`Dates of ${name}: ${dateRangeText(range, LEGACY_NAME)}`}
+                  disabled={locked}
+                  busy={busy}
+                  onOpen={dating.handleOpen}
+                />
+              </CarriedFade>
+            </Reveal>
           </Animated.View>
           {rows?.(window, update).map(row => (
             <Animated.View key={row.key} layout={layout}>

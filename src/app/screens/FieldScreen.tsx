@@ -43,6 +43,7 @@ import {
   MoveScope,
   useErrorLine
 } from '../components/Moved'
+import { useKeptDialog } from '../components/PickerDialog'
 import { PinMap } from '../components/PinMap'
 import { PlacePhoto } from '../components/PlacePhoto'
 import { Reveal } from '../components/Reveal'
@@ -109,7 +110,7 @@ function FieldDates({
   range: Omit<React.ComponentProps<typeof DateRangeDialog>, 'onClose'>
   disabled: boolean
 }): React.ReactElement {
-  const [dating, setDating] = useState(false)
+  const dating = useKeptDialog()
   return (
     <>
       <CardThemeScope>
@@ -119,18 +120,16 @@ function FieldDates({
             {...range}
             emptyText="Open all year"
             disabled={disabled}
-            onOpen={() => {
-              setDating(true)
-            }}
+            onOpen={dating.handleOpen}
           />
         </ListCard>
       </CardThemeScope>
-      {dating && (
+      {dating.opening > 0 && (
         <DateRangeDialog
+          key={dating.opening}
           {...range}
-          onClose={() => {
-            setDating(false)
-          }}
+          visible={dating.visible}
+          onClose={dating.handleClose}
         />
       )}
     </>
