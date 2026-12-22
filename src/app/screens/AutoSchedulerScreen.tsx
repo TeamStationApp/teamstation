@@ -35,6 +35,7 @@ import {
   type SchedulingCheck,
   schedulingChecks
 } from '../../common/schedulingChecks'
+import { readEverySeason, type SeasonSummary } from '../../common/seasons'
 import { FIELD_SIZES, fieldSizeLabel } from '../../common/venues'
 import {
   Button,
@@ -49,27 +50,42 @@ import {
 import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { CrossFade } from '../components/CrossFade'
+import { FieldRowsCard } from '../components/FieldRowsCard'
 import {
   type NumberColumn,
   scrollPageToKeyboard
 } from '../components/GridNumberCell'
+import { Moved, MoveScope } from '../components/Moved'
+import { MovedReveal } from '../components/MovedReveal'
 import { Reveal, useLeaving } from '../components/Reveal'
-import { useSceneReveals } from '../components/sceneShown'
+import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { edgeMarginRem } from '../layout/margins'
 import { useInsets } from '../platform/safeArea'
+import {
+  clearRunLeft,
+  readRunLeagues,
+  readSchedulerRun,
+  removeRunLeague,
+  type RunLeague,
+  seasonToRun,
+  useSchedulerRun
+} from '../scheduling/schedulerRun'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { AddedLeagues } from './AddedLeagues'
 import {
   DivisionScheduleGrid,
   type DivisionScheduleGridHandle,
   type GridColumn
 } from './DivisionScheduleGrid'
 import { fieldRanksSettled } from './fieldRankWrites'
+import { NeedsSeason } from './NeedsSeason'
 import { waitForPracticeSettings } from './practiceSettingsWrites'
 import { ScheduleClearSheet } from './ScheduleClearSheet'
 import { gameTimeLabel } from './SchedulePreviewScreen'
 import { ScheduleSendSheet } from './ScheduleSendSheet'
+import { divisionCount } from './SeasonPickScreen'
 
 const BUILT_AT = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -94,6 +110,8 @@ export function latestLabel(latest: LatestPreview): string {
 
 /** The screen's steps, which it always shows. */
 const STEPS = stepNumbers([
+  'leagues',
+  'seasons',
   'fields',
   'divisions',
   'gameRanks',
@@ -111,6 +129,52 @@ export function ranksLabel(
   return `${count(divisions.length, 'division')} · ${count(rankedFields(divisions, fields, kind).length, 'field')}`
 }
 
+/** One league of the run, as steps 2 and 3 list it. */
+interface RunRow {
+  id: string
+  name: string
+  imageUrl: string | null
+  /** "Spring 2027 · 3 divisions"; empty until they are read. */
+  season: string
+  /** "4 fields"; empty until they are read. */
+  fields: string
+  /** Whether its season is the run's to choose. */
+  added: boolean
+}
+
+function seasonLine(
+  seasons: readonly SeasonSummary[] | undefined,
+  seasonId: string | undefined,
+  setup: ScheduleSetup | undefined
+): string {
+  return [
+    seasons?.find(season => season.id === seasonId)?.name,
+    ...(setup == null ? [] : [divisionCount(setup.divisions.length)])
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+function fieldLine(setup: ScheduleSetup | undefined): string {
+  if (setup == null) return ''
+  const count = setup.fields.filter(field => !field.deleted).length
+  return `${count} field${count === 1 ? '' : 's'}`
+}
+
+function addedRow(league: RunLeague): RunRow {
+  return {
+    id: league.leagueId,
+    name: league.name,
+    imageUrl: league.imageUrl,
+    season:
+      league.error === ''
+        ? seasonLine(league.seasons, league.seasonId, league.setup)
+        : league.error,
+    fields: fieldLine(league.setup),
+    added: true
+  }
+}
+
 /** The run's chosen divisions, in the league's order. */
 export function chosenDivisions(setup: ScheduleSetup): SetupDivision[] {
   return setup.divisions.filter(division =>
@@ -119,34 +183,57 @@ export function chosenDivisions(setup: ScheduleSetup): SetupDivision[] {
 }
 
 /**
- * A league's Auto-Scheduler: the venues and fields the league plays on, and
- * the setup of its next schedule. Its admin chooses divisions, sets each one's
- * numbers in a grid, chooses the fields, reads the early warnings, and
- * builds.
+ * A league's Auto-Scheduler, on one of its seasons: the leagues its next
+ * schedule takes in, each one's season, venues and fields, and the setup of
+ * the schedule itself. Its admin chooses divisions, sets each one's numbers in
+ * a grid, chooses the fields, reads the early warnings, and builds. A league
+ * with no season has none to schedule, and is told so.
  */
 export function AutoSchedulerScreen({
   client,
   leagueId,
+  seasonId,
   leagueName,
+  onBack,
+  onOpenLeagueSearch,
+  onOpenLeague,
+  onOpenSeasons,
   onFieldManager,
   onOpenDivision,
   onOpenDivisionPage,
   onOpenPracticePreview,
   onOpenPreview,
-  onOpenRanks
+  onOpenRanks,
+  onNotice
 }: {
   client: TeamStationClient
   leagueId: string
+  /** The season it schedules; the league's current one when left out. */
+  seasonId?: string
   leagueName?: string
-  onFieldManager: () => void
-  /** Opens a division's scheduling constraints. */
-  onOpenDivision: (divisionId: string) => void
+  onBack: () => void
+  /** Opens the search for leagues to add. Each opener gets the run's season. */
+  onOpenLeagueSearch: (seasonId?: string) => void
+  /** Opens a league's own page. */
+  onOpenLeague: (leagueId: string) => void
+  /** Opens the seasons of an added league, to choose one. */
+  onOpenSeasons: (leagueId: string, seasonId?: string) => void
+  /** Opens the venues and fields of a league of the run. */
+  onFieldManager: (leagueId: string, seasonId?: string) => void
+  /** Opens a division's scheduling constraints, in its league. */
+  onOpenDivision: (
+    leagueId: string,
+    divisionId: string,
+    seasonId?: string
+  ) => void
   /** Opens a division's own page. */
   onOpenDivisionPage: (divisionId: string) => void
-  onOpenPracticePreview: (previewId: string) => void
-  onOpenPreview: (previewId: string) => void
+  onOpenPracticePreview: (previewId: string, seasonId?: string) => void
+  onOpenPreview: (previewId: string, seasonId?: string) => void
   /** Opens a league's field priorities, for games or for practices. */
-  onOpenRanks: (leagueId: string, kind: RankKind) => void
+  onOpenRanks: (leagueId: string, kind: RankKind, seasonId?: string) => void
+  /** Says something in the app's own notice, over the page. */
+  onNotice?: (message: string, tone?: 'error') => void
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -209,6 +296,33 @@ export function AutoSchedulerScreen({
   // A division's or a field's screen, pushed over this one, saves what this
   // holds a copy of, and a save here sends back the whole of it.
   const reveals = useSceneReveals()
+  const shown = useSceneShown()
+  const run = useSchedulerRun(client, leagueId)
+  /** The season it schedules, once it is known. */
+  const [season, setSeason] = useState(seasonId)
+  /** The league has no season to schedule. */
+  const [needsSeason, setNeedsSeason] = useState(false)
+  const [seasons, setSeasons] = useState<SeasonSummary[]>()
+  const seasonsRead = useRef<Promise<SeasonSummary[]>>(undefined)
+  // The other leagues are read as they join the run or change season, and
+  // again only once another screen has saved their settings, or on Retry.
+  const { loaded, marks } = run
+  const inRun = run.leagues.map(league => league.leagueId).join(' ')
+  const readFresh = useRef<number>(undefined)
+  useEffect(() => {
+    if (!loaded || !shown) return
+    readRunLeagues(client, leagueId, { fresh: readFresh.current !== revision })
+    readFresh.current = revision
+  }, [client, leagueId, loaded, shown, marks, inRun, revision])
+  // A league that left the run by itself is said to have, once the screen shows.
+  const notice = useRef(onNotice)
+  notice.current = onNotice
+  const { left } = run
+  useEffect(() => {
+    if (left === '' || !shown) return
+    clearRunLeft(client, leagueId)
+    notice.current?.(left)
+  }, [client, leagueId, left, shown])
   useEffect(() => {
     const current = begin()
     setError('')
@@ -216,22 +330,75 @@ export function AutoSchedulerScreen({
     // after it began is not, and is kept over that answer.
     setStale(false)
     stored.current.clear()
+    const everySeason = (seasonsRead.current ??= readEverySeason(
+      client,
+      leagueId
+    ))
+    everySeason.then(
+      found => {
+        if (current()) setSeasons(found)
+      },
+      () => {
+        // Named by the next read; one it was opened on needs no name.
+        if (seasonsRead.current === everySeason) seasonsRead.current = undefined
+      }
+    )
+    // Nothing waits for it: without it the league is still scheduled, unnamed.
+    client.leagueBrief(leagueId).then(
+      ({ group: { name, imageUrl } }) => {
+        if (current())
+          setLeague(was =>
+            was.name === name && was.imageUrl === imageUrl
+              ? was
+              : { name, imageUrl }
+          )
+      },
+      () => undefined
+    )
+    /** The season to schedule, once the league is known to have one. */
+    const toSchedule = async (): Promise<string | undefined> => {
+      // One it was opened on is scheduled though its name can't be read.
+      const found = await everySeason.catch((failure: unknown) => {
+        if (seasonId == null) throw failure
+      })
+      const scheduled =
+        found == null || found.length > 0
+          ? (seasonId ?? seasonToRun(found ?? []))
+          : undefined
+      if (current()) {
+        setSeason(scheduled)
+        setNeedsSeason(scheduled == null)
+      }
+      // Made since, it is found as this is shown again.
+      if (scheduled == null) seasonsRead.current = undefined
+      return scheduled
+    }
     reading.current = Promise.all([
       // A number just typed on a priority table is in what this reads.
-      fieldRanksSettled(client).then(
-        async () => await client.scheduleSetup(leagueId)
-      ),
+      fieldRanksSettled(client).then(async () => {
+        const scheduled = toSchedule()
+        // One it was opened on is read beside the seasons.
+        if (seasonId != null)
+          return await readSchedulerRun(
+            client,
+            leagueId,
+            seasonId,
+            scheduled.then(id => id != null)
+          )
+        const id = await scheduled
+        return id == null
+          ? undefined
+          : await readSchedulerRun(client, leagueId, id)
+      }),
       client.gamesToReschedule(leagueId),
       // Without it the screen still works; there is just no button.
       Promise.resolve()
         .then(async () => await client.latestSchedulePreview(leagueId))
-        .catch(() => null),
-      Promise.resolve()
-        .then(async () => await client.group({ kind: 'league', id: leagueId }))
         .catch(() => null)
     ]).then(
-      ([found, listed, last, page]) => {
+      ([found, listed, last]) => {
         if (!current()) return true
+        if (found == null) return false
         const merged = {
           ...found,
           divisions: found.divisions.map(item => {
@@ -243,8 +410,6 @@ export function AutoSchedulerScreen({
         setSetup(merged)
         setToReschedule(listed)
         setLatest(last)
-        if (page != null)
-          setLeague({ name: page.group.name, imageUrl: page.group.imageUrl })
         return true
       },
       () => {
@@ -255,7 +420,7 @@ export function AutoSchedulerScreen({
         return false
       }
     )
-  }, [client, leagueId, revision, reveals, begin])
+  }, [client, leagueId, seasonId, revision, reveals, begin])
   /**
    * Builds a preview in the modal and opens it. A first build of divisions
    * that already have upcoming games asks whether to replace them or work
@@ -299,8 +464,8 @@ export function AutoSchedulerScreen({
       setReadying(false)
       const preview = await run
       if (preview != null) {
-        if (request === 'practices') onOpenPracticePreview(preview.id)
-        else onOpenPreview(preview.id)
+        if (request === 'practices') onOpenPracticePreview(preview.id, season)
+        else onOpenPreview(preview.id, season)
       }
     } catch (failure) {
       const details =
@@ -334,7 +499,10 @@ export function AutoSchedulerScreen({
       setBusy(true)
       setError('')
       try {
-        const answer = await client.saveScheduleSetup(leagueId, choice)
+        const answer = await client.saveScheduleSetup(leagueId, {
+          ...choice,
+          seasonId: season
+        })
         // A cell's save that answered while this choice was on its way
         // stored newer settings than this answer read: keep them.
         setSetup({
@@ -356,7 +524,7 @@ export function AutoSchedulerScreen({
         setBusy(false)
       }
     },
-    [client, leagueId]
+    [client, leagueId, season]
   )
   /**
    * Saves a division's settings and merges the answer into the setup. It
@@ -441,33 +609,99 @@ export function AutoSchedulerScreen({
       setBusy(false)
     }
   }
-  if (setup == null)
-    return (
-      // The same scroll view as the loaded screen's, which holds this ref
-      // from its first render: a ref handed to it later never reaches it.
-      <Screen scrollRef={page}>
-        <View style={styles.page}>
+  // Between renders the same rows are the same list, for `useLeaving`.
+  const rows = useMemo<RunRow[]>(
+    () => [
+      {
+        id: leagueId,
+        name: league.name,
+        imageUrl: league.imageUrl,
+        season: seasonLine(seasons, season, setup),
+        fields: fieldLine(setup),
+        added: false
+      },
+      ...run.leagues.map(addedRow)
+    ],
+    [leagueId, league, seasons, season, setup, run.leagues]
+  )
+  const unread = run.error !== '' || run.leagues.some(item => item.error !== '')
+  const failure = error === '' ? run.error : error
+  // The alert says what it last said while it goes.
+  const lastFailure = useRef(failure)
+  if (failure !== '') lastFailure.current = failure
+  const leaguesLine =
+    run.leagues.length === 0
+      ? 'Only your league is in this schedule'
+      : `${run.leagues.length} league${run.leagues.length === 1 ? '' : 's'} added`
+  // The screen is wide for the division table; the rest keeps the column's
+  // width and margins, as on every other screen. Until the column reaches its
+  // most width, the table keeps the column's margins and lines up with it;
+  // past that, its margins narrow to a phone's as the pane grows.
+  const phoneMargin = theme.rem(edgeMarginRem(theme, 'phone'))
+  const columnMargin = theme.rem(edgeMarginRem(theme, breakpoint))
+  const columnWidth = theme.rem(theme.maxContentWidthRem)
+  const tableMargin = Math.max(
+    phoneMargin,
+    columnMargin - Math.max(0, paneWidth - columnWidth) / 2
+  )
+  const tableSide = {
+    paddingLeft: Math.max(tableMargin, insets.left),
+    paddingRight: Math.max(tableMargin, insets.right)
+  }
+  const narrow = [
+    styles.section,
+    styles.narrow,
+    { maxWidth: columnWidth - 2 * columnMargin }
+  ]
+  /**
+   * The screen in one of its states, which fade into each other under the
+   * title. One scroll view for them all, which holds its ref from its first
+   * render: a ref handed to it later never reaches it.
+   */
+  const screen = (
+    state: string,
+    body: React.ReactNode,
+    sheets?: React.ReactNode
+  ): React.ReactElement => (
+    <Screen scrollRef={page} wide contentStyle={tableSide}>
+      <View style={styles.page}>
+        <View style={narrow}>
           <Text accessibilityRole="header" style={styles.title}>
             Auto-Scheduler
           </Text>
-          {error === '' ? (
-            <ActivityIndicator accessibilityLabel="Loading the Auto-Scheduler" />
-          ) : (
-            <>
-              <Text accessibilityRole="alert" style={styles.error}>
-                {error}
-              </Text>
-              <Button
-                label="Retry"
-                onPress={() => {
-                  setRevision(value => value + 1)
-                }}
-              />
-            </>
-          )}
         </View>
-      </Screen>
+        <CrossFade id={state}>{body}</CrossFade>
+      </View>
+      {sheets}
+    </Screen>
+  )
+  if (needsSeason)
+    return screen(
+      'needsSeason',
+      <View style={narrow}>
+        <NeedsSeason onBack={onBack} />
+      </View>
     )
+  if (setup == null)
+    return error === ''
+      ? screen(
+          'loading',
+          <ActivityIndicator accessibilityLabel="Loading the Auto-Scheduler" />
+        )
+      : screen(
+          'error',
+          <View style={narrow}>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {error}
+            </Text>
+            <Button
+              label="Retry"
+              onPress={() => {
+                setRevision(value => value + 1)
+              }}
+            />
+          </View>
+        )
   const divisions = chosenDivisions(setup)
   const fields = selectedFields(setup.fields, divisions)
   const checks = schedulingChecks(divisions, fields)
@@ -490,11 +724,8 @@ export function AutoSchedulerScreen({
   }
   const openDivision = (divisionId: string): void => {
     leave(() => {
-      onOpenDivision(divisionId)
+      onOpenDivision(leagueId, divisionId, season)
     })
-  }
-  const openFieldManager = (): void => {
-    leave(onFieldManager)
   }
   const openDivisionPage = (divisionId: string): void => {
     leave(() => {
@@ -532,82 +763,123 @@ export function AutoSchedulerScreen({
   const close = (): void => {
     setEditing(undefined)
   }
-  // The screen is wide for the division table; the rest keeps the column's
-  // width and margins, as on every other screen. Until the column reaches its
-  // most width, the table keeps the column's margins and lines up with it;
-  // past that, its margins narrow to a phone's as the pane grows.
-  const phoneMargin = theme.rem(edgeMarginRem(theme, 'phone'))
-  const columnMargin = theme.rem(edgeMarginRem(theme, breakpoint))
-  const columnWidth = theme.rem(theme.maxContentWidthRem)
-  const tableMargin = Math.max(
-    phoneMargin,
-    columnMargin - Math.max(0, paneWidth - columnWidth) / 2
-  )
-  const tableSide = {
-    paddingLeft: Math.max(tableMargin, insets.left),
-    paddingRight: Math.max(tableMargin, insets.right)
-  }
-  const narrow = [
-    styles.section,
-    styles.narrow,
-    { maxWidth: columnWidth - 2 * columnMargin }
-  ]
   // What a section leaves between its parts, which comes and goes with each.
   const gap = theme.rem(1)
-  return (
-    <Screen scrollRef={page} wide contentStyle={tableSide}>
-      <View style={styles.page}>
-        <View style={narrow}>
-          <Text accessibilityRole="header" style={styles.title}>
-            Auto-Scheduler
-          </Text>
-          {leagueName != null && <Text style={styles.meta}>{leagueName}</Text>}
-          <StepHeader
-            step={STEPS.fields}
-            title="Select fields to use in your schedule"
-          />
-          <CardThemeScope>
-            <ListCard>
-              <ListRow
-                title="Field Manager"
-                subtitle="Find, claim and set up the venues and fields your league plays on"
-                emblemIcon="stadium"
-                onPress={openFieldManager}
-              />
-            </ListCard>
-          </CardThemeScope>
-          <Reveal shown={error !== ''} gapBefore={gap}>
-            <Text accessibilityRole="alert" style={styles.error}>
-              {error}
-            </Text>
-          </Reveal>
-          <Reveal shown={stale} gapBefore={gap}>
-            <Button
-              label="Retry"
+  return screen(
+    'loaded',
+    <MoveScope
+      style={styles.section}
+      // What comes and goes above something else on the page.
+        arrangement={[inRun, failure, stale || unread].join('\n')}
+    >
+      <View style={narrow}>
+        {leagueName != null && <Text style={styles.meta}>{leagueName}</Text>}
+        <StepHeader
+          step={STEPS.leagues}
+          title="Pick other leagues to cross-schedule with (optional)"
+          titleLines={2}
+        />
+        <CardThemeScope>
+          <ListCard>
+            <ListRow
+              testID="search-leagues"
+              title="Search leagues"
+              accessibilityLabel={`Search leagues, ${leaguesLine}`}
+              detailContent={<RowLine words={leaguesLine} />}
+              emblemIcon="search"
               onPress={() => {
-                setRevision(value => value + 1)
+                leave(() => {
+                  onOpenLeagueSearch(season)
+                })
               }}
             />
-          </Reveal>
-        </View>
+          </ListCard>
+        </CardThemeScope>
+        <AddedLeagues
+          leagues={run.leagues}
+          gap={gap}
+          onOpen={id => {
+            leave(() => {
+              onOpenLeague(id)
+            })
+          }}
+          onRemove={id => {
+            removeRunLeague(client, leagueId, id)
+          }}
+        />
+        <Moved style={styles.section}>
+          <StepHeader step={STEPS.seasons} title="Select season" />
+          <Text style={styles.meta}>
+            Your league schedules the season you opened the Auto-Scheduler from.
+            Pick the season of each league you added.
+          </Text>
+        </Moved>
+        <RunRows
+          testID="run-season"
+          rows={rows}
+          line={row => row.season}
+          onOpen={row =>
+            row.added
+              ? () => {
+                  leave(() => {
+                    onOpenSeasons(row.id, season)
+                  })
+                }
+              : undefined
+          }
+        />
+        <Moved>
+          <StepHeader
+            step={STEPS.fields}
+            title="Select fields for your schedule"
+            titleLines={2}
+          />
+        </Moved>
+        <RunRows
+          testID="run-fields"
+          rows={rows}
+          line={row => row.fields}
+          onOpen={row => () => {
+            leave(() => {
+              onFieldManager(row.id, season)
+            })
+          }}
+        />
+        <Reveal shown={failure !== ''} gapBefore={gap}>
+          <Text accessibilityRole="alert" style={styles.error}>
+            {lastFailure.current}
+          </Text>
+        </Reveal>
+        <Reveal shown={stale || unread} gapBefore={gap}>
+          <Button
+            label="Retry"
+            onPress={() => {
+              setRevision(value => value + 1)
+            }}
+          />
+        </Reveal>
+      </View>
         {/* The division table alone grows past the column, to the margins a
             phone has, so its columns fit on a wide screen; narrower than
             that, it and its heading sit in the middle. */}
-        <View
-          style={
+      <View
+        style={
             setup.divisions.length === 0
-              ? narrow
-              : [styles.section, styles.tableSection]
-          }
-        >
+            ? narrow
+            : [styles.section, styles.tableSection]
+        }
+      >
+        <Moved>
           <StepHeader
             step={STEPS.divisions}
             title="Select division schedule constraints"
+            titleLines={2}
           />
           <Reveal shown={setup.divisions.length === 0} gapBefore={gap}>
-            <Text style={styles.meta}>This league has no divisions yet.</Text>
+            <Text style={styles.meta}>This season has no divisions yet.</Text>
           </Reveal>
           <Reveal shown={setup.divisions.length > 0} gapBefore={gap}>
+        </Moved>
             <DivisionScheduleGrid
               ref={grid}
               divisions={setup.divisions}
@@ -649,8 +921,9 @@ export function AutoSchedulerScreen({
               scrollToKeyboard={scrollPageToKeyboard(page)}
             />
           </Reveal>
-        </View>
+      </View>
         <View style={narrow}>
+          <Moved style={styles.section}>
           {[
             {
               step: STEPS.gameRanks,
@@ -664,7 +937,7 @@ export function AutoSchedulerScreen({
             }
           ].map(({ step, kind, title }) => (
             <React.Fragment key={kind}>
-              <StepHeader step={step} title={title} titleLines={2} />
+            <StepHeader step={step} title={title} titleLines={2} />
               <CardThemeScope>
                 <ListCard>
                   <ListRow
@@ -677,16 +950,10 @@ export function AutoSchedulerScreen({
                     }}
                     title={league.name}
                     accessibilityLabel={`${league.name}, ${ranksLabel(setup, kind)}`}
-                    detailContent={
-                      <CrossFade id={ranksLabel(setup, kind)}>
-                        <Text style={styles.rowDetail} numberOfLines={1}>
-                          {ranksLabel(setup, kind)}
-                        </Text>
-                      </CrossFade>
-                    }
+                    detailContent={<RowLine words={ranksLabel(setup, kind)} />}
                     onPress={() => {
                       leave(() => {
-                        onOpenRanks(leagueId, kind)
+                        onOpenRanks(leagueId, kind, season)
                       })
                     }}
                   />
@@ -719,25 +986,27 @@ export function AutoSchedulerScreen({
             </ListCard>
           </CardThemeScope>
           <StepHeader title="Early warnings" note={String(checks.length)} />
-          <EarlyWarnings checks={checks} gap={gap} />
-          <Reveal
-            shown={latest != null}
-            gapBefore={gap}
-            style={styles.previous}
-          >
-            {latest != null && (
-              <>
-                <Button
-                  label="Show previous schedule preview"
-                  kind="secondary"
-                  onPress={() => {
-                    onOpenPreview(latest.id)
-                  }}
-                />
-                <Text style={styles.meta}>{latestLabel(latest)}</Text>
-              </>
-            )}
-          </Reveal>
+        </Moved>
+        <EarlyWarnings checks={checks} gap={gap} />
+        <MovedReveal
+          shown={latest != null}
+          gapBefore={gap}
+          style={styles.previous}
+        >
+          {latest != null && (
+            <>
+              <Button
+                label="Show previous schedule preview"
+                kind="secondary"
+                onPress={() => {
+                  onOpenPreview(latest.id, season)
+                }}
+              />
+              <Text style={styles.meta}>{latestLabel(latest)}</Text>
+            </>
+          )}
+        </MovedReveal>
+        <Moved style={styles.section}>
           <Button
             label="Build schedule"
             disabled={busy || building || !buildable(checks)}
@@ -770,63 +1039,66 @@ export function AutoSchedulerScreen({
               setSending(true)
             }}
           />
-          <Reveal shown={sentForLeague === leagueId} gapBefore={gap}>
-            <Text accessibilityLiveRegion="polite" style={styles.meta}>
-              Schedule notifications sent.
-            </Text>
-          </Reveal>
-          <Reveal
-            shown={toReschedule.length > 0}
-            gapBefore={gap}
-            style={styles.section}
-          >
-            <StepHeader
-              title="Needs rescheduling"
-              note={String(toReschedule.length)}
-            />
-            <View testID="needs-rescheduling">
-              <CardThemeScope>
-                <ListCard>
-                  {toReschedule.map(game => (
-                    <ListRow
-                      key={`${game.previewId}:${game.gameKey}`}
-                      title={`${game.awayTeamName} at ${game.homeTeamName}`}
-                      subtitle={`${rescheduleReasonLabel(game.reason)}\n${gameTimeLabel(game, game.timezone)}`}
-                      subtitleNumberOfLines={3}
-                    />
-                  ))}
-                </ListCard>
-              </CardThemeScope>
-            </View>
-            <Button
-              label="Recalculate just these teams"
+        </Moved>
+        <MovedReveal shown={sentForLeague === leagueId} gapBefore={gap}>
+          <Text accessibilityLiveRegion="polite" style={styles.meta}>
+            Schedule notifications sent.
+          </Text>
+        </MovedReveal>
+        <MovedReveal
+          shown={toReschedule.length > 0}
+          size={String(toReschedule.length)}
+          gapBefore={gap}
+          style={styles.section}
+        >
+          <StepHeader
+            title="Needs rescheduling"
+            note={String(toReschedule.length)}
+          />
+          <View testID="needs-rescheduling">
+            <CardThemeScope>
+              <ListCard>
+                {toReschedule.map(game => (
+                  <ListRow
+                    key={`${game.previewId}:${game.gameKey}`}
+                    title={`${game.awayTeamName} at ${game.homeTeamName}`}
+                    subtitle={`${rescheduleReasonLabel(game.reason)}\n${gameTimeLabel(game, game.timezone)}`}
+                    subtitleNumberOfLines={3}
+                  />
+                ))}
+              </ListCard>
+            </CardThemeScope>
+          </View>
+          <Button
+            label="Recalculate just these teams"
               disabled={busy || building}
-              onPress={() => {
-                build({
-                  mode: 'partial',
-                  existing: 'replace',
-                  teamIds: [
-                    ...new Set(
-                      toReschedule.flatMap(game => [
-                        game.homeTeamId,
-                        game.awayTeamId
-                      ])
-                    )
-                  ]
-                }).catch(() => undefined)
-              }}
-            />
-            <Button
-              label="Recalculate everything"
-              kind="secondary"
+            onPress={() => {
+              build({
+                mode: 'partial',
+                existing: 'replace',
+                teamIds: [
+                  ...new Set(
+                    toReschedule.flatMap(game => [
+                      game.homeTeamId,
+                      game.awayTeamId
+                    ])
+                  )
+                ]
+              }).catch(() => undefined)
+            }}
+          />
+          <Button
+            label="Recalculate everything"
+            kind="secondary"
               disabled={busy || building || !buildable(checks)}
-              onPress={() => {
-                build({ mode: 'full' }).catch(() => undefined)
-              }}
-            />
-          </Reveal>
-        </View>
+            onPress={() => {
+              build({ mode: 'full' }).catch(() => undefined)
+            }}
+          />
+        </MovedReveal>
       </View>
+    </MoveScope>,
+    <>
       {scheduleBuild.modal}
       {clearing && (
         <ScheduleClearSheet
@@ -924,7 +1196,71 @@ export function AutoSchedulerScreen({
           onClose={close}
         />
       )}
-    </Screen>
+    </>
+  )
+}
+
+/**
+ * A row's second line, in the colours of the card it is on: new words fade in
+ * in the old ones' place. With none to say yet it is still a line high, so the
+ * title above it stands where it will once they come.
+ */
+function RowLine({ words }: { words: string }): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const empty = words === ''
+  return (
+    <CrossFade id={words}>
+      <Text
+        style={styles.rowDetail}
+        numberOfLines={1}
+        aria-hidden={empty ? true : undefined}
+      >
+        {empty ? '\u00a0' : words}
+      </Text>
+    </CrossFade>
+  )
+}
+
+/**
+ * A row for each league of the run, opening what `onOpen` answers for it: a
+ * league added grows in, and one taken out shrinks away.
+ */
+function RunRows({
+  rows,
+  line,
+  onOpen,
+  testID
+}: {
+  rows: readonly RunRow[]
+  /** What stands under the league's name. */
+  line: (row: RunRow) => string
+  onOpen: (row: RunRow) => (() => void) | undefined
+  /** Each row's, with its league's id after it. */
+  testID: string
+}): React.ReactElement {
+  return (
+    <FieldRowsCard
+      fields={rows}
+      row={row => {
+        const said = line(row)
+        return (
+          <View testID={`${testID}-${row.id}`}>
+            <ListRow
+              group={{
+                kind: 'league',
+                id: row.id,
+                name: row.name,
+                uri: row.imageUrl
+              }}
+              title={row.name}
+              accessibilityLabel={[row.name, said].filter(Boolean).join(', ')}
+              detailContent={<RowLine words={said} />}
+              onPress={onOpen(row)}
+            />
+          </View>
+        )
+      }}
+    />
   )
 }
 

@@ -32,9 +32,11 @@ import { asChatBoxCursor } from './chatHistory'
 import { CHAT_KINDS_HEADER, NEWER_CHAT_KINDS } from './chatKinds'
 import { type Approval, asApproval, asBuildsLink } from './distribution'
 import {
+  asCrossSchedule,
   asDivisionScheduleSettings,
   asScheduleSetup,
   asSetupField,
+  type CrossSchedule,
   type DivisionScheduleSettings,
   type ScheduleSettings,
   type ScheduleSetup,
@@ -5943,6 +5945,19 @@ export class TeamStationClient {
     )
   }
 
+  /**
+   * A league alone, for its name and picture: `group`'s whole detail reads
+   * each of its divisions and teams, of every year, and all their games. A
+   * server that does not know the view answers that, which holds the same.
+   */
+  async leagueBrief(id: string): Promise<GroupBrief> {
+    return await this.request(
+      'GET',
+      `${groupPath({ kind: 'league', id })}?view=brief`,
+      asGroupBrief
+    )
+  }
+
   async createGroup(body: CreateGroup): Promise<{
     id: string
     kind: GroupKind
@@ -6365,8 +6380,8 @@ export class TeamStationClient {
   }
 
   /**
-   * Venues for the Field Manager: a search, a list near a point, or the
-   * venues some leagues own. See `GET /venues`.
+   * Venues for the Field Manager: a search or a list near a point, with some
+   * leagues' own venues first (alone, without a search). See `GET /venues`.
    */
   async venues(
     options: {
@@ -6524,11 +6539,18 @@ export class TeamStationClient {
     )
   }
 
-  /** The league's Auto-Scheduler setup: its divisions, fields and choices. */
-  async scheduleSetup(leagueId: string): Promise<ScheduleSetup> {
+  /**
+   * The league's Auto-Scheduler setup: its divisions, fields and choices.
+   * With `seasonId`, only that season's divisions.
+   */
+  async scheduleSetup(
+    leagueId: string,
+    options: { seasonId?: string } = {}
+  ): Promise<ScheduleSetup> {
+    const { seasonId } = options
     return await this.request(
       'GET',
-      `/leagues/${encodeURIComponent(leagueId)}/schedule-setup`,
+      `/leagues/${encodeURIComponent(leagueId)}/schedule-setup${seasonId === undefined ? '' : `?seasonId=${encodeURIComponent(seasonId)}`}`,
       asScheduleSetup
     )
   }
@@ -6750,6 +6772,26 @@ export class TeamStationClient {
       asScheduleSetup,
       choice
     )
+  }
+
+  /**
+   * Saves what the league's next schedule takes in beside its own season.
+   * `seasonId` is the one its setup was read for: the server keeps what that
+   * read did not show.
+   */
+  async saveCrossSchedule(
+    leagueId: string,
+    crossSchedule: CrossSchedule,
+    seasonId?: string
+  ): Promise<CrossSchedule> {
+    return (
+      await this.request(
+        'PUT',
+        `/leagues/${encodeURIComponent(leagueId)}/schedule-setup`,
+        asObject({ crossSchedule: asCrossSchedule }),
+        { crossSchedule, ...(seasonId !== undefined && { seasonId }) }
+      )
+    ).crossSchedule
   }
 
   /**

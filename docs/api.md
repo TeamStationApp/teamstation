@@ -38,7 +38,11 @@ member's Division page, which reads its teams and games elsewhere, asks it each
 time it is shown. A phone keeps one copy of a division for offline, the whole
 answer: a brief one is written into it, and the whole one is read behind that
 page only while the phone has none. It is the same route, so it has the same
-readers and spends from the same allowance.
+readers and spends from the same allowance. `GET /leagues/:id?view=brief`
+answers the same three of a league, with no `parents`: the Auto-Scheduler, its
+Field Manager and Rank fields name and picture a league with it, where the whole
+answer reads each of the league's divisions and teams, of every year, and every
+game of them. A phone keeps no copy of a league's brief answer.
 
 So the teams a division holds are `GET /teams?division=…`, not
 `/divisions/:divisionId/opponents`, and a search is `GET /teams?…`, not

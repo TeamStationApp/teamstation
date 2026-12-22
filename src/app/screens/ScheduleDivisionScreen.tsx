@@ -51,6 +51,7 @@ import { Reveal } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useLatestSave } from '../hooks/useLatestSave'
+import { markLeagueChanged } from '../scheduling/schedulerRun'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { FieldPickerScene } from './FieldPickerScene'
 import { practiceSettingsSettled } from './practiceSettingsWrites'
@@ -186,12 +187,18 @@ function failureText(failure: unknown): string {
 export function ScheduleDivisionScreen({
   client,
   leagueId,
+  runLeagueId,
   divisionId,
   onOpenPractices,
   onNotice
 }: {
   client: TeamStationClient
   leagueId: string
+  /**
+   * The league whose Auto-Scheduler opened this, when it is another one: a
+   * save here has it read this league's setup again.
+   */
+  runLeagueId?: string
   divisionId: string
   onOpenPractices?: () => void
   /** A save went through: the shell's notice over the page. */
@@ -242,6 +249,10 @@ export function ScheduleDivisionScreen({
   // before the copy is drawn is dropped.
   const copies = useRef(0)
   const [copied, setCopied] = useState(0)
+  /** A save of this league's settings went through. */
+  const changed = (): void => {
+    if (runLeagueId != null) markLeagueChanged(client, leagueId)
+  }
   // Sent one at a time, each built as it goes from the latest answered
   // settings, whether the screen is still mounted or not: a save asked as
   // it closes still goes. Only showing the answer waits on it being open.
@@ -257,6 +268,7 @@ export function ScheduleDivisionScreen({
         ...settings,
         ...(typeof changes === 'function' ? changes(before.settings) : changes)
       })
+      changed()
       if (currentKey.current === screenKey) {
         // The answered settings, windows included, over the latest division,
         // so its teams stay as they are now.
@@ -691,6 +703,7 @@ export function ScheduleDivisionScreen({
                               removedFieldIds: [field.id]
                             }
                           )
+                          changed()
                           if (
                             active.current &&
                             currentKey.current === screenKey
@@ -744,6 +757,7 @@ export function ScheduleDivisionScreen({
                 addedFieldIds: [chosen.id],
                 removedFieldIds: []
               })
+              changed()
               if (active.current && currentKey.current === screenKey)
                 setSetup(next)
               await persist(current =>

@@ -371,7 +371,7 @@ describe('a league’s seasons', function () {
     expect(every.some(one => one.leagueId === f.leagueB)).equals(true)
   })
 
-  it('answers a division alone with view=brief, as the whole read has it, in as many queries however many teams it holds', async function () {
+  it('answers a division or a league alone with view=brief, as the whole read has it, in as many queries however many teams it holds', async function () {
     const divisionId = await addDivision(
       await makeSeason('Demo Brief', '2029-03-01', '2029-05-31'),
       'Demo Brief Division'
@@ -385,11 +385,12 @@ describe('a league’s seasons', function () {
       expect(answer.status, `${path} ${user}`).equals(200)
       return (await answer.json()) as Record<string, unknown>
     }
-    const cost = async (user: number | null): Promise<number> => {
+    const cost = async (user: number | null, path = asked): Promise<number> => {
       counted = 0
-      await answered(`/counted${asked}`, user)
+      await answered(`/counted${path}`, user)
       return counted
     }
+    const league = `/leagues/${f.leagueA}`
     // Its league's administrator, somebody of another league, and a guest.
     const readers = [101, 102, null]
     const empty: number[] = []
@@ -409,6 +410,8 @@ describe('a league’s seasons', function () {
     expect(full).deep.equals(empty)
     // A guest's: the division, its league and season, its place, the league.
     expect(full[2]).equals(4)
+    // A league's is the league.
+    expect(await cost(null, `${league}?view=brief`)).equals(1)
     // The same words the whole answer has, and no more.
     for (const user of readers) {
       const brief = await answered(asked, user)
@@ -435,6 +438,24 @@ describe('a league’s seasons', function () {
     expect(brief.group.season?.name).equals('Demo Brief')
     expect(brief.parents.map(parent => parent.id)).deep.equals([f.leagueA])
     expect(brief.canSeePeople).equals(true)
+    // A league answers the same three, with no parents, and as the whole
+    // answer has them, for a reader who may not read its people too.
+    for (const user of readers) {
+      const whole = await answered(league, user)
+      const { group, canSeePeople } = whole
+      expect(
+        await answered(`${league}?view=brief`, user),
+        String(user)
+      ).deep.equals({ group, parents: [], canSeePeople })
+      expect(whole.parents).deep.equals([])
+    }
+    expect((await client.leagueBrief(f.leagueA)).group.id).equals(f.leagueA)
+    expect(
+      await status('GET', '/leagues/lea_missing?view=brief', undefined, null)
+    ).equals(404)
+    expect(
+      await status('GET', `${league}?view=public`, undefined, null)
+    ).equals(400)
     // One there is not, and any other view.
     expect(
       await status('GET', '/divisions/sea_missing?view=brief', undefined, null)

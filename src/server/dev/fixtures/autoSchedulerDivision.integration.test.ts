@@ -228,12 +228,20 @@ describe('auto-scheduler-division world', function () {
       )
       const division = await the()
         .selectFrom('divisions')
-        .select(['name', 'timezone', 'starts_on', 'ends_on', 'league_id'])
+        .select([
+          'name',
+          'timezone',
+          'starts_on',
+          'ends_on',
+          'league_id',
+          'season_id'
+        ])
         .where('id', '=', world.ids[`${stage}Division`])
         .executeTakeFirstOrThrow()
       expect(division.name).equals(named.regular)
       expect(division.timezone).equals('America/New_York')
       expect(division.league_id).equals(league)
+      expect(division.season_id).equals(world.ids[`${stage}Season`])
       const participants = await the()
         .selectFrom('division_teams')
         .innerJoin('teams', 'teams.id', 'division_teams.team_id')
@@ -241,9 +249,13 @@ describe('auto-scheduler-division world', function () {
         .where('division_teams.division_id', '=', world.ids[`${stage}Division`])
         .execute()
       expect(participants.map(team => team.name).sort()).deep.equals(
-        TEAM_NAMES.map(named.team).sort()
+        // The practice stage's Hawks compete in its Playoffs instead.
+        TEAM_NAMES.filter(name => stage !== 'practice' || name !== 'Hawks')
+          .map(named.team)
+          .sort()
       )
       for (const name of TEAM_NAMES) {
+        if (stage === 'practice' && name === 'Hawks') continue
         const team = participants.find(
           row => row.id === world.ids[`${stage}Team${name}`]
         )
@@ -593,7 +605,7 @@ describe('auto-scheduler-division world', function () {
         clock
       )
     const first = await prepare()
-    expect(first.input.divisions[0].teamIds).includes(ids.practiceTeamHawks)
+    expect(first.input.divisions[0].teamIds).includes(ids.practiceTeamOwls)
     expect(first.input.divisions[0].teamIds).not.includes(teamId)
 
     const grant = makeId('scopeRole')
@@ -743,7 +755,7 @@ describe('auto-scheduler-division world', function () {
     const clock = { now: () => new Date(on('2027-02-25T12:00:00Z')) }
     const selected = world.ids.practiceDivision
     const other = world.ids.practicePlayoffs
-    const team = world.ids.practiceTeamHawks
+    const team = world.ids.practiceTeamOwls
     const outside = world.ids.baseTeamOwls
     const choice = {
       divisionIds: [selected],

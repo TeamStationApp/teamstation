@@ -591,13 +591,13 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
           'Public minimal group profile with optional current management capability',
         parameters: [
           parameter('id'),
-          ...(collection === 'divisions'
+          ...(collection !== 'teams'
             ? [
                 {
                   name: 'view',
                   in: 'query',
                   description:
-                    '`brief` answers the division alone, `{ group, parents, canSeePeople }`, each as the whole answer has it, and reads none of its teams or games: for a page that has those already. Any other value is a 400. Left out, the whole answer.',
+                    '`brief` answers the division or the league alone, `{ group, parents, canSeePeople }`, each as the whole answer has it, and reads none of its divisions, teams or games: for a page that has those already or needs none. Any other value is a 400. Left out, the whole answer.',
                   schema: { type: 'string', enum: ['brief'] }
                 }
               ]

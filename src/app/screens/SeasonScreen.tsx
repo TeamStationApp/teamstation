@@ -46,8 +46,8 @@ export interface SeasonScreenProps {
   onCreateDivision: (league: GroupRef, seasonId: string) => void
   /** A division with no league, linked into the league and this season. */
   onLink: (choice: GroupLinkChoice) => void
-  /** The league's Auto-Scheduler, for its admins. */
-  onAutoScheduler?: (league: GroupRef) => void
+  /** The league's Auto-Scheduler on this season, for its admins. */
+  onAutoScheduler?: (league: GroupRef, seasonId: string) => void
 }
 
 const NO_DIVISIONS: SeasonDivision[] = []
@@ -454,7 +454,7 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
                   subtitle="Fields, division settings and schedules"
                   emblemIcon="event"
                   onPress={() => {
-                    props.onAutoScheduler?.(league)
+                    props.onAutoScheduler?.(league, seasonId)
                   }}
                 />
               </ListCard>
