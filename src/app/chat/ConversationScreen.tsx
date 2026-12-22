@@ -594,7 +594,8 @@ export function ConversationScreen(
   >(undefined)
   const [reacting, setReacting] = useState<MessageView | undefined>(undefined)
   // Scenes with their own fields (mention search, emoji search) take the
-  // keyboard back, so Android resizes the window for them as it did before.
+  // keyboard back: Android's window does not shrink for it, and their page
+  // layouts make the room (`usePageKeyboard`).
   const useKeyboard = useRef(
     props.historyKeyboard ?? useChatHistoryKeyboard
   ).current
