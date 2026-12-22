@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readlink, rm, writeFile } from 'node:fs/promises'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
+import { freemem, tmpdir, totalmem } from 'node:os'
 import { join, resolve as resolvePath } from 'node:path'
 
 import { expect } from 'chai'
@@ -48,6 +48,112 @@ const event = (
   R: 1,
   P
 })
+/** Where the last app process ran, and how its stop went, for `slowStep`. */
+const appRun: {
+  root?: string
+  forced: boolean
+  exitMs?: number
+  code?: number | null
+} = { forced: false }
+
+/** At most `ms` of `work`; its own failure is only logged. */
+async function within(
+  ms: number,
+  work: () => Promise<string>
+): Promise<string> {
+  let timer: NodeJS.Timeout | undefined
+  try {
+    return await Promise.race([
+      work().catch((error: unknown) => `unavailable (${String(error)})`),
+      new Promise<string>(resolve => {
+        timer = setTimeout(() => {
+          resolve(`no answer in ${ms} ms`)
+        }, ms)
+        timer.unref()
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** The processes still running in the app's working directory (Linux only). */
+async function appProcesses(root: string | undefined): Promise<string> {
+  if (root == null) return 'no app run'
+  const left: string[] = []
+  for (const pid of await readdir('/proc')) {
+    if (!/^\d+$/.test(pid)) continue
+    const cwd = await readlink(`/proc/${pid}/cwd`).catch(() => '')
+    if (cwd === root) left.push(pid)
+  }
+  return left.length === 0 ? 'none' : left.join(' ')
+}
+
+/** The test database's sessions and the locks they wait for. */
+async function databaseState(database: string): Promise<string> {
+  const pool = new Pool({
+    connectionString: testDatabaseUrl,
+    max: 1,
+    connectionTimeoutMillis: 2000,
+    statement_timeout: 2000
+  })
+  try {
+    const sessions = await pool.query(
+      `SELECT pid, usename, state, wait_event_type, wait_event,
+         extract(epoch from now() - query_start)::int AS seconds,
+         left(query, 80) AS query
+       FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`,
+      [database]
+    )
+    const waiting = await pool.query(
+      `SELECT l.pid, l.locktype, l.mode, l.relation::regclass::text AS relation
+       FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+       WHERE NOT l.granted AND a.datname = $1`,
+      [database]
+    )
+    return JSON.stringify({ sessions: sessions.rows, waiting: waiting.rows })
+  } finally {
+    await pool.end().catch(() => undefined)
+  }
+}
+
+/**
+ * Runs one cleanup step as before. Only when it takes over 10 s does it log
+ * what it is waiting for: the database's sessions and locks, the app's
+ * processes left running, how the app's stop went and the machine's free
+ * memory. The log can neither fail the step nor hold it open.
+ */
+async function slowStep(
+  name: string,
+  database: string,
+  step: () => Promise<unknown>
+): Promise<void> {
+  const started = Date.now()
+  const report = (): void => {
+    Promise.all([
+      within(3000, async () => await databaseState(database)),
+      within(3000, async () => await appProcesses(appRun.root))
+    ])
+      .then(([db, processes]) => {
+        console.error(
+          `analytics after(): ${name} has taken ${Date.now() - started} ms; ` +
+            `free memory ${Math.round(freemem() / 2 ** 20)} of ${Math.round(totalmem() / 2 ** 20)} MB; ` +
+            `app stop ${appRun.forced ? 'took the 10 s force path' : 'was not forced'}, ` +
+            `exit ${String(appRun.code)} after ${String(appRun.exitMs)} ms; ` +
+            `app processes left: ${processes}; database ${database}: ${db}`
+        )
+      })
+      .catch(() => undefined)
+  }
+  const timer = setInterval(report, 10_000)
+  timer.unref()
+  try {
+    await step()
+  } finally {
+    clearInterval(timer)
+  }
+}
+
 async function fails(run: () => Promise<unknown>): Promise<void> {
   let failed = false
   try {
@@ -127,19 +233,30 @@ describe('analytics PostgreSQL and HTTP isolation', function () {
       .execute()
   })
   after(async () => {
-    if (server != null)
-      await new Promise<void>(resolve =>
-        server.close(() => {
-          resolve()
-        })
-      )
-    await reader?.close()
-    await readerPool?.end()
-    await owner?.end()
-    await h?.close()
-    const cleanup = new Pool({ connectionString: testDatabaseUrl })
-    await cleanup.query(`DROP ROLE IF EXISTS ${role}`)
-    await cleanup.end()
+    // Each step logs what holds it only if it takes over 10 s: this hook has
+    // timed out in a few gate runs, and a run that passes says nothing.
+    const database = dbUrl == null ? '' : new URL(dbUrl).pathname.slice(1)
+    await slowStep('closing the test server', database, async () => {
+      if (server != null)
+        await new Promise<void>(resolve =>
+          server.close(() => {
+            resolve()
+          })
+        )
+    })
+    await slowStep('closing the reader', database, async () => {
+      await reader?.close()
+      await readerPool?.end()
+      await owner?.end()
+    })
+    await slowStep('closing the harness', database, async () => {
+      await h?.close()
+    })
+    await slowStep('dropping the role', database, async () => {
+      const cleanup = new Pool({ connectionString: testDatabaseUrl })
+      await cleanup.query(`DROP ROLE IF EXISTS ${role}`)
+      await cleanup.end()
+    })
   })
   async function post(
     path: string,
@@ -639,6 +756,8 @@ describe('analytics PostgreSQL and HTTP isolation', function () {
       ],
       { cwd: root, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] }
     )
+    appRun.root = root
+    appRun.forced = false
     const exited = new Promise<number | null>(resolve =>
       child.once('exit', resolve)
     )
@@ -659,7 +778,11 @@ describe('analytics PostgreSQL and HTTP isolation', function () {
             resolve()
           }
         })
-        child.stderr.resume()
+        // The primary says so when its workers did not stop in time.
+        child.stderr.on('data', data => {
+          if (String(data).includes('did not stop in time'))
+            appRun.forced = true
+        })
       })
       const response = await fetch(
         'http://127.0.0.1:' + port + '/api/v1/analytics/events',
@@ -684,8 +807,10 @@ describe('analytics PostgreSQL and HTTP isolation', function () {
       )
       expect(query.status).equals(503)
     } finally {
+      const stopping = Date.now()
       child.kill('SIGTERM')
-      await exited
+      appRun.code = await exited
+      appRun.exitMs = Date.now() - stopping
       await rm(root, { recursive: true, force: true })
     }
     await owner.query(
