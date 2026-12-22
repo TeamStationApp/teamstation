@@ -63,7 +63,7 @@ import {
   type Status,
   writeResult
 } from './result'
-import { inRun } from './runScope'
+import { currentRun, inRun } from './runScope'
 import { scenarioSurfaces } from './scenarioNeeds'
 import { loadSettings } from './settings'
 import { takeShortfalls } from './shortfalls'
@@ -1006,6 +1006,11 @@ async function runScenarioInRun(
   const started = Date.now()
   const runDir = handoff.runDir
   mkdirSync(runDir, { recursive: true })
+  // This scenario's tools write their output here (cappedText.ts toolOutputDir): the run's, not the process's.
+  const toolOutput = join(runDir, 'tool-output')
+  mkdirSync(toolOutput, { recursive: true })
+  const scope = currentRun()
+  if (scope != null) scope.toolOutputDir = toolOutput
   const degradations: string[] = []
   const budget = new Budget(Math.max(0, handoff.aiBudgetUsd ?? 0))
   let checkpoints: Checkpoints | undefined

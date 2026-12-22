@@ -14,6 +14,7 @@ import { after, before, describe, it } from 'mocha'
 
 import { defineSplash, targetFor } from '../rigs/app/splash'
 import { DEVELOP_APP, deviceKit } from '../rigs/streaming/streamingSession'
+import { toolOutputDir } from './cappedText'
 import { Checkpoints } from './checkpoint'
 import { onCloudPhone } from './cloudPhone'
 import { caughtByLayer, detectRow } from './detectRow'
@@ -265,6 +266,24 @@ describe('the harness entry', function () {
       readFileSync(join(given.runDir, 'result.json'), 'utf8')
     ) as RunResult
     expect(written.status).equals('passed')
+  })
+
+  it("makes the run's tool-output directory, where a tool read inside the scenario writes", async function () {
+    const given = handoff()
+    let inside = ''
+    const result = await runScenario(
+      specWith(async () => {
+        inside = toolOutputDir()
+      }),
+      'go',
+      given,
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(result.status).equals('passed')
+    expect(inside).equals(join(given.runDir, 'tool-output'))
+    expect(existsSync(inside)).equals(true)
+    expect(toolOutputDir()).not.equals(inside)
   })
 
   it('never runs a disabled scenario: warns naming its issue and reports it blocked as disabled', async function () {

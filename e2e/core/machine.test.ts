@@ -375,6 +375,31 @@ describe("a stack's Mason machine", function () {
     })
   })
 
+  it('holds each stream to its cap: today’s text under it, head, marker and tail over it', async function () {
+    const under = fakes(answering('twelve bytes', 0, 'four'))
+    expect(
+      await machineRemote(MACHINE, { ...under.deps, cap: 16 }).ssh('ls')
+    ).deep.equals({ code: 0, stdout: 'twelve bytes', stderr: 'four' })
+    const chunks = 2000
+    const loud = fakes(child => {
+      setImmediate(() => {
+        for (let n = 0; n < chunks; n++) {
+          child.stdout.write(String(n % 10).repeat(4))
+        }
+        child.stdout.end()
+        child.stderr.end('err')
+        exit(child, 0)
+      })
+    })
+    const ran = await machineRemote(MACHINE, { ...loud.deps, cap: 16 }).ssh(
+      'journalctl'
+    )
+    expect(ran.stdout).equals(
+      `00001111\n[… ${chunks * 4 - 16} bytes in dropped …]\n88889999`
+    )
+    expect(ran.stderr).equals('err')
+  })
+
   it('answers what run printed, and names the command and its last line when it fails', async function () {
     const ok = fakes(answering('up\n'))
     expect(await machineRemote(MACHINE, ok.deps).run('uptime')).equals('up\n')
