@@ -9,8 +9,9 @@
 //
 // A milestone that adds a suite, or whose edit reaches an existing one, adds
 // it to `tsSuites`. Test tooling (`scripts/**`, `src/test/**`), tests,
-// end-to-end files, real-model cases, type declarations, migrations and
-// development scripts are not measured.
+// end-to-end files, real-model cases, type declarations, migrations,
+// development scripts and the server's entry point (`src/server/index.ts`,
+// which starts a server on loading) are not measured.
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -40,7 +41,21 @@ const tsSuites = [
   'src/common/scoring/storedNames.test.ts',
   'src/common/observability/errors.test.ts',
   'src/server/tess/directoryMap.integration.test.ts',
-  'scripts/testModels.test.ts'
+  'scripts/testModels.test.ts',
+  // The stored recap, its queue and its route (M2).
+  'src/server/recap/clips.test.ts',
+  'src/server/recap/queue.integration.test.ts',
+  'src/server/recap/worker.integration.test.ts',
+  'src/server/routes/recap.integration.test.ts',
+  'src/migrate/migrations/143gameRecaps.integration.test.ts',
+  'src/server/backgroundJobs.test.ts',
+  'src/server/openapi.test.ts',
+  'src/server/auth/apiKeyFamilies.test.ts',
+  'src/server/middleware/apiRateInventory.test.ts',
+  'src/server/socket/fanout.integration.test.ts',
+  'src/common/gameSocket.test.ts',
+  'src/common/api.test.ts',
+  'e2e/faults/standIns.test.ts'
 ]
 
 const base = process.env.TS_COVERAGE_BASE
@@ -96,6 +111,7 @@ const eligible = path =>
   !path.startsWith('src/migrate/') &&
   !path.startsWith('src/server/dev/') &&
   path !== 'src/server/db/database.ts' &&
+  path !== 'src/server/index.ts' &&
   hasExecutableSource(path)
 
 const changed = lines(git(['diff', '--name-only', '--diff-filter=d', base]))

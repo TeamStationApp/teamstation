@@ -8,6 +8,7 @@ import {
   type FakeAnswer,
   type FakeAnthropic,
   fakeAnthropic,
+  type FakeRecapScript,
   type ScriptEntry
 } from '../../src/test/fakeAnthropic'
 import type { PlacesOverride } from '../core/placesStub'
@@ -16,14 +17,14 @@ import { ScoringOutage } from './scoringOutage'
 import type { MapProfile, readLivePlacesProfile } from './stackConfig'
 
 /**
- * The services a stack's server calls that a test scripts: Tess's model and
- * dictation's recogniser, each on a loopback port of its own, and what the
- * fault server does on the way to the API for them, a read delay and a log
- * of the requests it forwarded. The fault server hosts them; `stackConfig.ts`
- * points the server at their ports.
+ * The services a stack's server calls that a test scripts: Tess's model, which
+ * writes the recaps too, and dictation's recogniser, each on a loopback port
+ * of its own, and what the fault server does on the way to the API for them, a
+ * read delay and a log of the requests it forwarded. The fault server hosts
+ * them; `stackConfig.ts` points the server at their ports.
  */
 
-/** Where the scripted model listens: Tess's and dictation's Anthropic. */
+/** Where the scripted model listens: Tess's, dictation's and recaps' Anthropic. */
 export const MODEL_PORT = 9301
 /** Where the speech recogniser listens: dictation's xAI STT socket. */
 export const SPEECH_PORT = 9302
@@ -497,12 +498,40 @@ async function bodyOf(req: IncomingMessage): Promise<unknown> {
 }
 
 /**
+ * How a test asks for recaps to be answered: held until the next word on
+ * them, failed with a status or a stop reason, or with this document.
+ */
+function recapScript(body: unknown): FakeRecapScript {
+  const keys = ['hold', 'fail', 'document']
+  const { hold, fail, document } = (body ?? {}) as Record<string, unknown>
+  if (
+    body == null ||
+    typeof body !== 'object' ||
+    Object.keys(body).some(key => !keys.includes(key)) ||
+    (hold !== undefined && typeof hold !== 'boolean') ||
+    (fail !== undefined &&
+      typeof fail !== 'string' &&
+      !(Number.isInteger(fail) && Number(fail) >= 400 && Number(fail) <= 599))
+  )
+    throw new Error(
+      'the recap script is { hold?: boolean, fail?: a status from 400 to 599 or a stop reason, document? }'
+    )
+  return {
+    ...(hold === undefined ? {} : { hold }),
+    ...(fail === undefined ? {} : { fail: fail as number | string }),
+    ...(document === undefined ? {} : { document })
+  }
+}
+
+/**
  * The stand-ins' routes. `/__tess/beacon` is public, as the scripted HTML
  * reaches it; the rest are under `/__e2e/` and the caller has checked the
  * token:
  *
  *   PUT /__e2e/model/script  [{ match: { source, flags }, rounds }]
  *   GET /__e2e/model/calls   { calls, totals }
+ *   PUT /__e2e/model/recap   { hold?, fail?, document? }
+ *   DELETE /__e2e/model/recap  releases what is held, and resets
  *   PUT /__e2e/speech        { heard }
  *   GET /__e2e/speech        { heard, begun, said }
  *   PUT /__e2e/delay         { prefix, ms } | null
@@ -572,6 +601,15 @@ export function standInRoute(
       standIns.model.setScript(fromWire(body))
       return { entries: (body as unknown[]).length }
     })
+  } else if (route === 'model/recap' && req.method === 'PUT') {
+    put(body => {
+      const script = recapScript(body)
+      standIns.model.setRecap(script)
+      return script
+    })
+  } else if (route === 'model/recap' && req.method === 'DELETE') {
+    standIns.model.setRecap()
+    json(res, 200, { released: true })
   } else if (route === 'model/calls' && req.method === 'GET') {
     json(res, 200, {
       calls: standIns.model.calls,

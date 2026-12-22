@@ -1888,6 +1888,30 @@ export interface SponsorRowsTable {
   deleted_at: Timestamp | null
 }
 
+/** A finished game's written recap, and what is left to do on it. */
+export interface GameRecapsTable {
+  game_id: string
+  /** The writing asked for: a new one each time the recap is to be redone. */
+  request_id: string
+  /** The digest of the plays it is written from (`playsDigest`). */
+  plays_digest: string
+  /** What else it was written from (`recapVersion`). Set while `ready`. */
+  context_version: string | null
+  /** Whose names it was given, as ids: people and teams (`StoredScope`). */
+  names_scope: Json | null
+  status: 'pending' | 'ready' | 'failed'
+  attempts: Generated<number>
+  /** When a `pending` row is due, or a visit may ask for a `failed` one. */
+  available_at: Generated<Date>
+  /** The attempt under way, which alone may write its result. */
+  lease_id: string | null
+  document: Json | null
+  /** Set only while `failed` (`RecapCause`). */
+  failure: 'game' | 'outside' | null
+  created_at: Generated<Date>
+  updated_at: Generated<Date>
+}
+
 export interface Database {
   umpire_note_types: UmpireLevelsTable
   game_umpire_notes: { game_id: string; note_type_id: string; value: string }
@@ -1982,6 +2006,7 @@ export interface Database {
   external_ids: ExternalIdsTable
   games: GamesTable
   game_half_ends: GameHalfEndsTable
+  game_recaps: GameRecapsTable
   game_reel_placements: GameReelPlacementsTable
   game_sponsor_logos: GameSponsorLogosTable
   game_field_warnings: GameFieldWarningsTable

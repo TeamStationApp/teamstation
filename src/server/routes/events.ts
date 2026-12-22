@@ -409,7 +409,11 @@ export function eventRoutes(
               answer: edits ? 'edits' : 'all',
               listFullNamesFor: readerOf(actor),
               cache: options.cache,
-              replaceFinal: body.replaceFinal === true
+              replaceFinal: body.replaceFinal === true,
+              recap:
+                body.mode === 'live' && body.source?.system === 'teamstation'
+                  ? 'queue'
+                  : 'forget'
             }
           )
           wrote = response.superseded !== true

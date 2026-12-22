@@ -23,11 +23,12 @@ import { MODEL_PORT, SPEECH_PATH, SPEECH_PORT } from './standIns'
  *     --places 127.0.0.1:9300
  *
  * The runner's stack (`e2e/runner/stacks/pool.mjs`) runs it when the ref
- * ships it. Places goes to the Places stand-in on the port the stack names; Tess's model and dictation's model and
- * recogniser go to the stand-ins on their own loopback ports. The keys are
- * placeholders the stand-ins never check. Mail goes to the fault server's
- * mail capture and pushes to its push capture (`rewriteConfigFile`). Every
- * other setting is left as it was written.
+ * ships it. Places goes to the Places stand-in on the port the stack names;
+ * Tess's model, the recaps' and dictation's model and recogniser go to the
+ * stand-ins on their own loopback ports. The keys are placeholders the
+ * stand-ins never check. Mail goes to the fault server's mail capture and
+ * pushes to its push capture (`rewriteConfigFile`). Every other setting is
+ * left as it was written.
  *
  * Narration is off: no stand-in speaks, and `speechSettings` would otherwise
  * take dictation's placeholder key to xAI's real text to speech, which fails
@@ -63,6 +64,11 @@ export function standInConfig(
     eventGeocoderUrl: `http://${places}/photon/api`,
     tess: {
       ...((config.tess ?? {}) as Record<string, unknown>),
+      apiKey: 'stub',
+      baseUrl: model
+    },
+    recap: {
+      ...((config.recap ?? {}) as Record<string, unknown>),
       apiKey: 'stub',
       baseUrl: model
     },

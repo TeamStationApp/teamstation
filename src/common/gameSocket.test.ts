@@ -403,6 +403,24 @@ describe('GameSocket (U16)', function () {
       socket.close()
     })
 
+    it('keeps a recap’s change, which says nothing of it, and drops a kind it does not know', function () {
+      const { socket } = makeSocket()
+      const heard: GameSocketEvent[] = []
+      socket.subscribe('g1', event => heard.push(event))
+      last().open()
+      const change = {
+        type: 'change',
+        gameId: 'g1',
+        kind: 'recap',
+        at: '2027-04-10T17:00:00.000Z',
+        data: {}
+      }
+      last().receive({ ...change, kind: 'somethingNewer' })
+      last().receive(change)
+      expect(heard).deep.equals([change])
+      socket.close()
+    })
+
     it('passes on an older worker’s whole list of plays as the re-read form, with its digest', function () {
       const { socket } = makeSocket()
       const heard: GameSocketEvent[] = []

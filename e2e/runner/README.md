@@ -275,7 +275,7 @@ The runner reads no vault, keychain, 1Password item or settings file.
   | Runner             | Mason                | What it is                                                                                                                                  |
   | ------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
   | `testingSpace`     | `TESTING_SPACE`      | the testing Space's key, `<access key>:<secret key>` (goldens, fixtures, the AI corpus); every run needs it                                 |
-  | `anthropic`        | `ANTHROPIC`          | an Anthropic key: the local browser's AI checks, a `real-dictation` stack's dictation, a `real-model` stack's Tess, a test that declares it |
+  | `anthropic`        | `ANTHROPIC`          | an Anthropic key: the local browser's AI checks, a `real-dictation` stack's dictation, a `real-model` stack's text, a test that declares it |
   | `jev`              | `JEV`                | TypeSafe's Jev key: the local browser's AI checks, a test that declares it                                                                  |
   | `speech`           | `SPEECH`             | an xAI key: a `real-dictation` stack's dictation and narration                                                                              |
   | `googleMaps`       | `GOOGLE_MAPS`        | a Google Maps web key: a `google-maps` stack's map                                                                                          |
@@ -711,11 +711,13 @@ Leaflet's; its services line reports `google-maps` when
 `googleMaps.webApiKey` is a key other than `stub`, and `up` fails when it
 does not. Every other stack has no `googleMaps`.
 
-`real-model` needs `anthropic`. That stack's serverConfig.json `tess` gets
+`real-model` needs `anthropic`. That stack's serverConfig.json `tess` and
+`recap` each get
 `{ apiKey: <the caller's anthropic>, baseUrl: 'https://api.anthropic.com/v1' }`
-merged key by key over the stand-in's (its other settings stay), so Tess
-answers from Anthropic's real model; its services line reports `real-model`
-when `tess.apiKey` is a key and `tess.baseUrl` is not the loopback's.
+merged key by key over the stand-in's (their other settings stay), so Tess
+answers, and recaps are written, by Anthropic's real models; its services
+line reports `real-model` when `tess.apiKey` is a key and `tess.baseUrl` is
+not the loopback's.
 
 `real-push` needs `apns`, one testing secret holding JSON text (a Mason
 testing secret is one text value): `apnsOf` parses it before anything is

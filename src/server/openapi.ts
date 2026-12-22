@@ -2548,6 +2548,59 @@ export function openApiDocument(version: string): OpenApiDocument {
             }
           }
         },
+        GameRecap: {
+          type: 'object',
+          required: ['status', 'document', 'clips'],
+          properties: {
+            status: {
+              type: 'string',
+              enum: ['absent', 'pending', 'failed', 'ready']
+            },
+            document: {
+              oneOf: [
+                { type: 'null' },
+                {
+                  type: 'object',
+                  required: ['headline', 'dateLine', 'paragraphs'],
+                  properties: {
+                    headline: { type: 'string' },
+                    dateLine: { type: 'string' },
+                    paragraphs: {
+                      type: 'array',
+                      items: {
+                        type: 'array',
+                        items: {
+                          type: 'object',
+                          required: ['text', 'kind', 'plays'],
+                          properties: {
+                            text: { type: 'string' },
+                            kind: {
+                              type: 'string',
+                              enum: ['play', 'summary', 'totals']
+                            },
+                            plays: { type: 'array', items: { type: 'integer' } }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            clips: {
+              type: 'object',
+              additionalProperties: {
+                type: 'object',
+                required: ['videoId', 'start', 'end'],
+                properties: {
+                  videoId: { type: 'string' },
+                  start: { type: 'number' },
+                  end: { type: 'number' }
+                }
+              }
+            }
+          }
+        },
         GameStatistics: {
           type: 'object',
           required: ['version', 'board', 'line', 'initial', 'boxes', 'source'],
@@ -7448,6 +7501,43 @@ export function openApiDocument(version: string): OpenApiDocument {
             403: errorResponse,
             404: errorResponse,
             503: errorResponse
+          }
+        }
+      },
+      '/games/{gameId}/recap': {
+        get: {
+          summary: "A finished game's written recap",
+          description:
+            'A short newspaper-style text written by a language model from ' +
+            "the game's plays, the same for every reader. `status` is " +
+            '`absent` for a game that is not final or holds no play to tell ' +
+            'of, `pending` while it is being written, `failed` when it could ' +
+            'not be, or `ready`; `document` is null unless `ready`. Reading ' +
+            'one that is missing, whose names, teams, venue or date have ' +
+            'changed since it was written, or that failed ten minutes ago or ' +
+            'more for a reason outside the game, asks for it to be written ' +
+            'and answers `pending`. The game socket sends a `recap` change ' +
+            'when the answer may differ, so a client need not poll. Players ' +
+            'are named by first name and last initial, or by less where their ' +
+            "team's privacy setting shows less. Each sentence lists the " +
+            'plays it tells of by number (`atBatIndex`), and `clips` says ' +
+            'where each play on video is, by the same number: `start` and ' +
+            '`end` are seconds into the video `videoId`. Anybody signed in ' +
+            'who cannot see the game is answered 403 `membersOnly`.',
+          security: [{ bearer: [] }],
+          parameters: [gameIdParam],
+          responses: {
+            200: {
+              description: 'The recap, or why there is none to read',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/GameRecap' }
+                }
+              }
+            },
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse
           }
         }
       },

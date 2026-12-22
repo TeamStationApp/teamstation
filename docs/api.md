@@ -180,6 +180,23 @@ screen refresh. They must not derive it from `status`, scoring fields or the
 device clock. Missing flags from older servers are treated as false. The existing
 `isLive` field describes a video stream, not game scoring.
 
+## Written recaps
+
+`GET /games/:gameId/recap` answers a finished game's written recap to anybody
+who may see the game, and 403 `membersOnly` to anybody else. `status` is
+`absent` (not final, or no play to tell of), `pending`, `failed` or `ready`;
+`document` is null unless it is `ready`. `clips` maps a play's number to
+`{ videoId, start, end }`, in seconds, for the plays that are on video.
+
+A read is also what asks for a recap: one that is missing, whose names, teams,
+venue or date have changed since, or that failed for a reason outside the game
+at least ten minutes ago. Each of these is answered `pending`. A client doesn't
+poll: the game socket sends a `recap` change, with no data, whenever the answer
+may differ, and the client reads again. An app from before recaps drops it.
+
+Game detail returns `hasRecap`, whether there is one to open. A missing flag
+from an older server is treated as false.
+
 ## Public video previews and membership requests
 
 Game metadata and `/videos/:videoId/highlights` expose posters and signed stills

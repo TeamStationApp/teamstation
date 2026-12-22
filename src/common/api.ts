@@ -64,6 +64,7 @@ import {
   type GamePlan,
   type PlanColumnCell
 } from './gamePlan'
+import { asGameRecap, type GameRecap } from './gameRecap'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from './gameSocket'
 import type { GameStatistics, StatisticsQuery } from './gameStatistics'
 import {
@@ -1261,6 +1262,11 @@ export const asGameDetail = withEventMetadata(
     status: asString,
     homeScore: asNullable(asNumber),
     awayScore: asNullable(asNumber),
+    /**
+     * Whether the game has a written recap to open (`gameRecap`): it is final
+     * and holds a play to tell of. An older server sends none.
+     */
+    hasRecap: asOptional(asBoolean, false),
     ingestStatus: asString,
     ingestMessage: asNullable(asString),
     /** `teamstation` once TeamStation scores the game, and nothing else may. */
@@ -7412,6 +7418,17 @@ export class TeamStationClient {
       'GET',
       `/games/${encodeURIComponent(gameId)}/box-score`,
       asBoxScore,
+      undefined,
+      readOptions(options)
+    )
+  }
+
+  /** A finished game's written recap, and where its plays are on video. */
+  async gameRecap(gameId: string, options?: ReadOptions): Promise<GameRecap> {
+    return await this.request(
+      'GET',
+      `/games/${encodeURIComponent(gameId)}/recap`,
+      asGameRecap,
       undefined,
       readOptions(options)
     )

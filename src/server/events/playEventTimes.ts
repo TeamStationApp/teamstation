@@ -13,6 +13,7 @@ import { lockPlayerEdits } from '../admin/people'
 import { lockGameTeams } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
+import { forgetRecap } from '../recap/queue'
 import { assertStoredScoringRoles } from '../scoring/mergeConflicts'
 import { notifyPlaysChanged } from '../socket/gameChanges'
 import { noteScopeChange } from '../socket/syncRevision'
@@ -237,6 +238,7 @@ export async function addPlayEvents(
       .where('id', '=', gameId)
       .execute()
     await notifyPlaysChanged(trx, gameId)
+    await forgetRecap(trx, gameId)
     noteScopeChange(trx, { gameId })
     return {
       plays: writes.length,

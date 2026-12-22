@@ -31,6 +31,7 @@ import {
   playEditsKey,
   type PlayEditsNotice
 } from './gameChanges'
+import { SCREEN_NOTICE_SPREAD_MS, spread } from './spread'
 
 /** Somebody subscribed to a game in this worker: one socket. */
 export interface FanoutSubscriber {
@@ -86,6 +87,12 @@ export interface GameFanoutOptions {
    * live post's edits (`fromDigest`), which are each sent, in order.
    */
   coalesceMs?: number
+  /**
+   * How long one recap notice's frames are spread over, since every socket
+   * told reads the recap: `SCREEN_NOTICE_SPREAD_MS` unless given; 0 sends at
+   * once.
+   */
+  recapSpreadMs?: number
   readSong?: SongReader
   /**
    * Where a live post leaves the frame of its edits (`playEditsKey`), asked
@@ -124,6 +131,7 @@ export class GameFanout {
   private readonly db: Kysely<Database>
   private readonly authorize: FanoutAuthorize
   private readonly coalesceMs: number
+  private readonly recapSpreadMs: number
   private readonly readSong: SongReader
   private readonly cache: ValkeyCache | undefined
   private readonly now: () => Date
@@ -131,6 +139,8 @@ export class GameFanout {
   private readonly stopListening: () => void
   private readonly watched = new Map<string, Watched>()
   private readonly waiting = new Map<string, ReturnType<typeof setTimeout>>()
+  /** Recap frames still to come. */
+  private readonly spreading = new Set<ReturnType<typeof setTimeout>>()
   /** Counts the edits notices waiting, each under a key of its own. */
   private heard = 0
   /** Each game's last delivery under way (`inTurn`). */
@@ -141,6 +151,7 @@ export class GameFanout {
     this.db = options.db
     this.authorize = options.authorize
     this.coalesceMs = options.coalesceMs ?? 100
+    this.recapSpreadMs = options.recapSpreadMs ?? SCREEN_NOTICE_SPREAD_MS
     this.readSong = options.readSong ?? readWalkUpSong
     this.cache = options.cache
     this.now = options.now ?? (() => new Date())
@@ -188,6 +199,8 @@ export class GameFanout {
     this.stopListening()
     for (const timer of this.waiting.values()) clearTimeout(timer)
     this.waiting.clear()
+    for (const timer of this.spreading) clearTimeout(timer)
+    this.spreading.clear()
     this.watched.clear()
   }
 
@@ -368,6 +381,20 @@ export class GameFanout {
         data: { teamId: change.team }
       }
       for (const subscriber of held.recipients) subscriber.send(named)
+      return
+    }
+    if (change.kind === 'recap') {
+      const told: GameChange = { ...head, kind: 'recap', data: {} }
+      spread(
+        'recap notice',
+        held.recipients,
+        this.recapSpreadMs,
+        subscriber => {
+          if (this.watched.get(gameId)?.subscribers.has(subscriber) === true)
+            subscriber.send(told)
+        },
+        this.spreading
+      )
       return
     }
     const message: GameChange =

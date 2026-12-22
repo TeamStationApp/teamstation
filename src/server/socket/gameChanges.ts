@@ -24,7 +24,8 @@ import type { Database } from '../db/database'
 export const GAME_CHANGES_CHANNEL = 'game_changes'
 
 /** What a game's own writes announce. */
-export type GameNotifyKind = 'playEdits' | 'game' | 'lineups' | 'plans'
+export type GameNotifyKind =
+  'playEdits' | 'game' | 'lineups' | 'plans' | 'recap'
 
 /**
  * A change to a game's stored plays. A live post that leaves stored plays
@@ -59,6 +60,8 @@ export interface PlayEditsNotice {
 export type GameChangePayload =
   | { game: string; kind: 'game' }
   | { game: string; kind: 'lineups' }
+  /** The game's written recap changed state, or went. */
+  | { game: string; kind: 'recap' }
   | { game: string; kind: 'plans'; teamId: string; inning: number }
   | PlayEditsNotice
   | { team: string; kind: 'walkUpSong'; userId: string }
@@ -96,7 +99,7 @@ export const asGameChangePayload = asEither(
   }),
   asObject({
     game: asString,
-    kind: asLiteral('game', 'lineups')
+    kind: asLiteral('game', 'lineups', 'recap')
   }),
   asObject({
     game: asString,

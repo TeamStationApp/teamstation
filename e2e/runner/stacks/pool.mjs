@@ -381,9 +381,10 @@ export const BROUGHT_UP = {
   // Tess's key and Anthropic's URL over the stand-in's tess section, whose other settings stay.
   [REAL_MODEL]: {
     secrets: ['anthropic'],
-    merge: ['tess'],
+    merge: ['tess', 'recap'],
     sections: keys => ({
-      tess: { apiKey: keys.anthropic, baseUrl: ANTHROPIC_API }
+      tess: { apiKey: keys.anthropic, baseUrl: ANTHROPIC_API },
+      recap: { apiKey: keys.anthropic, baseUrl: ANTHROPIC_API }
     })
   },
   // push.apns as the object TeamStation's schema takes, never its text; merged, so the stand-ins' capture logFile stays and every send is still recorded.
@@ -1184,7 +1185,7 @@ cat >/etc/systemd/system/${COLLECTOR.unit}.service ${heredoc(
  * pointed it at the stand-ins, so real-dictation's dictation is back on xAI.
  * The sections go in on node's stdin through a quoted heredoc, never as an
  * argument, and nothing prints them. No sections, no step. A section `merge`
- * names (mergedSections: real-model's tess) is merged key by key over the
+ * names (mergedSections: real-model's tess and recap) is merged key by key over the
  * one there, so the stand-in's other settings stay.
  */
 export function serviceSectionsStep(sections = {}, merge = []) {

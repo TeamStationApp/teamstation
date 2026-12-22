@@ -2,6 +2,7 @@ import { type Kysely, sql } from 'kysely'
 
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
+import { forgetRecap } from '../recap/queue'
 import { notifyPlaysChanged } from '../socket/gameChanges'
 import { noteScopeChange } from '../socket/syncRevision'
 import { requestGameStats } from '../statsBuilder/request'
@@ -119,8 +120,12 @@ export async function convertImportedGames(
           .where('id', '=', gameId)
           .execute()
         await notifyPlaysChanged(trx, gameId)
-        // A migration runs before the server starts: there is nobody to tell.
-        if (options.inTransaction !== true) noteScopeChange(trx, { gameId })
+        // A migration runs before the server starts: there is nobody to tell,
+        // and before recaps are stored: there is none to drop.
+        if (options.inTransaction !== true) {
+          noteScopeChange(trx, { gameId })
+          await forgetRecap(trx, gameId)
+        }
       }
       if (written.counts.unconvertible === 'unnamedPlayers')
         out.unnamedPlayers.push(gameId)

@@ -30,7 +30,8 @@ const practiceMigrations = [
   '139scheduleSends',
   '140scheduleSummaryTeams',
   '141venueMainFields',
-  '142openByDefault'
+  '142openByDefault',
+  '143gameRecaps'
 ]
 
 /**

@@ -10,6 +10,7 @@ import {
 } from '../../common/scoring/playsLost'
 import type { Database, GamesTable } from '../db/database'
 import { gamePlaysDigest, lineupsBefore } from '../events/postPlays'
+import { forgetRecap } from '../recap/queue'
 import { notifyGameChange, notifyPlaysChanged } from '../socket/gameChanges'
 import { requestGameStats } from '../statsBuilder/request'
 import { gameSwapEffect } from './swapEffect'
@@ -51,8 +52,8 @@ async function lockedGame(
  *   cancelled game stays cancelled), no scores, line score, fence or at-bat,
  *   and one more play generation, so every device still on the old plays
  *   is refused;
- * - swaps the sides (`swapGameSides`), queues the game's stats, tells every
- *   screen, and writes the audit row.
+ * - swaps the sides (`swapGameSides`), queues the game's stats, drops its
+ *   recap, tells every screen, and writes the audit row.
  *
  * Refused for a withdrawn game. A reset is refused to an app not yet
  * updated, which confirms no plays (`SWAP_REFUSED`, as it always was), for
@@ -164,6 +165,7 @@ export async function swapOrReset(
     .execute()
   const lineupsDigest = await swapGameSides(trx, gameId)
   await requestGameStats(trx, gameId)
+  await forgetRecap(trx, gameId)
   // Sent even when no lineups move: every screen holding the plays reads
   // them again. A notice the swap sent too is delivered once.
   await notifyPlaysChanged(trx, gameId)

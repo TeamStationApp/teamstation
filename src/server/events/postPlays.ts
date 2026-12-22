@@ -51,6 +51,7 @@ import type { Database, EventsTable } from '../db/database'
 import { resolvedFenceDistance } from '../games/fenceDistance'
 import { scoringActivitySql } from '../games/scoringActivity'
 import { radarSettings } from '../nodeSettings'
+import { recapAfterPost } from '../recap/queue'
 import { assertStoredScoringRoles } from '../scoring/mergeConflicts'
 import {
   type NamedPlays,
@@ -227,6 +228,13 @@ export interface PostOptions {
    * route sets it for a body asking `replaceFinal`, and nothing else does.
    */
   replaceFinal?: boolean
+  /**
+   * What a changed final game's written recap comes to (`recapAfterPost`):
+   * `queue` has it written again, for a scorer's own post; `forget`, when
+   * absent, leaves that to the next person who opens it, so that writing
+   * many games asks for none.
+   */
+  recap?: 'queue' | 'forget'
 }
 
 /** The refusal of a post made against the game before its last reset. */
@@ -1099,6 +1107,13 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
         ? {}
         : { imported: imported.counts })
     }
+    if (finalBefore || finalNow)
+      await recapAfterPost(
+        trx,
+        gameId,
+        digests.playsDigest,
+        options.recap ?? 'forget'
+      )
     const senderHalves = (await options.halves?.(trx, game)) ?? []
     // Every viewer of the game may be sent what this post wrote, named as
     // they read it: never with the sender's halves. Not when the game's book

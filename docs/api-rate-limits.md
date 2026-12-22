@@ -218,6 +218,7 @@ The following table groups the published API contract by path and method. A cell
 | `/games/{gameId}/plans` | — | GET | — |
 | `/games/{gameId}/plans/{teamId}` | — | PUT | — |
 | `/games/{gameId}/plans/{teamId}/innings/{inning}` | — | GET | — |
+| `/games/{gameId}/recap` | GET | — | — |
 | `/games/{gameId}/scheduling` | GET | — | — |
 | `/games/{gameId}/scoreboard-overlay` | GET | — | — |
 | `/games/{gameId}/scoreboard-timeline` | — | GET | — |

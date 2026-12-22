@@ -30,6 +30,11 @@ export interface BackgroundJobs<Child extends Stoppable> {
    * stop their timers and close their own scoreboard store's connection.
    */
   startSponsorSweeps: () => Stoppable
+  /**
+   * Writes the recaps that are due (`recap/worker.ts`), once a node; answers
+   * how to end the calls under way and give their attempts back.
+   */
+  startRecapWorker: () => Stoppable
   /** Forks and supervises the push sender (`push/sender/start.ts`). */
   startPushSender: () => Child
   startStatsBuilder: () => Child
@@ -38,9 +43,9 @@ export interface BackgroundJobs<Child extends Stoppable> {
 /**
  * Starts this path's jobs where `backgroundJobs` is on, and none of them where
  * it is off. Answers what to stop on the way down, the reminder sweep, the
- * umpire digest sweep, the sponsor sweeps, the push sender and the stats
- * builder at once, or `off` in its place. Each job drains on start, so
- * whatever a node missed while it was away waits for it to return.
+ * umpire digest sweep, the sponsor sweeps, the recap worker, the push sender
+ * and the stats builder at once, or `off` in its place. Each job drains on
+ * start, so whatever a node missed while it was away waits for it to return.
  */
 export function startBackgroundJobs<Child extends Stoppable>(
   enabled: boolean,
@@ -66,6 +71,7 @@ export function startBackgroundJobs<Child extends Stoppable>(
     reminders,
     digests,
     jobs.startSponsorSweeps(),
+    jobs.startRecapWorker(),
     jobs.startPushSender(),
     jobs.startStatsBuilder()
   ]

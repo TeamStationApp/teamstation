@@ -56,6 +56,7 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'PATCH /games/{gameId}/events',
     'GET /games/{gameId}/box-score',
     'GET /games/{gameId}/line-score',
+    'GET /games/{gameId}/recap',
     'GET /scoreboard/{gameId}',
     'GET /scoreboard/{gameId}/dashboard',
     'GET /games/{gameId}/scoreboard-overlay',

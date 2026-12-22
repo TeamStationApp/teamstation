@@ -21,6 +21,12 @@ import { sseOf, streamEvents } from './anthropicStream'
  * slow enough to stop); summaries and descriptions are not streamed and are
  * answered at once. A stream the server gives up is written no further.
  *
+ * A request for a structured answer (`output_config.format`) asks for a game's
+ * recap, and is answered with a document of its own, by default one made from
+ * the game it was given (`fakeRecap`). A test can hold it, fail it, or say
+ * what it answers (`setRecap`). It is kept with the game it was given, and
+ * with no usage, which is Tess's to add up.
+ *
  * Every request is kept, without the system prompt and the tool
  * definitions, which are the same each time, and served at
  * `GET /__tess/requests`.
@@ -70,12 +76,26 @@ export interface FakeCall {
   stopReason?: string
   /** It was asked for as a stream. */
   stream?: boolean
+  /** The game a recap was asked of, listed as the request arrives. */
+  recap?: Record<string, any>
   usage?: {
     input_tokens: number
     output_tokens: number
     cache_creation_input_tokens: number
     cache_read_input_tokens: number
   }
+}
+
+/** How the recap requests that arrive from now on are answered. */
+export interface FakeRecapScript {
+  /** Answers none of them until the next `setRecap`. */
+  hold?: boolean
+  /** A refused status, or the reason a whole answer stopped short. */
+  fail?: number | string
+  /** The `retry-after` a refused status carries, in seconds. */
+  retryAfterSec?: number
+  /** The recap written; one made from the game when absent. */
+  document?: unknown
 }
 
 export interface FakeAnthropic {
@@ -94,6 +114,12 @@ export interface FakeAnthropic {
     requests: number
   }
   setScript: (entries: ScriptEntry[]) => void
+  /**
+   * Scripts the recap requests from now on, or with nothing puts them back
+   * to the default answer. Requests held until now are answered as the
+   * script they arrived under says, unless this one holds too.
+   */
+  setRecap: (script?: FakeRecapScript) => void
   close: () => Promise<void>
 }
 
@@ -196,6 +222,31 @@ export function answerFor(
   return typeof answer === 'function' ? answer(request) : answer
 }
 
+/** The most plays a made recap tells of, and the most words of each. */
+const RECAP_PLAYS = 12
+const RECAP_PLAY_WORDS = 25
+
+/** A valid recap of the game a request gives, one sentence to a play. */
+export function fakeRecap(game: Record<string, any>): unknown {
+  const side = (one: any): string => `${one?.name} ${one?.score ?? 0}`
+  const score = `${side(game.away)}, ${side(game.home)}`
+  const plays = ((game.plays ?? []) as Array<{ play: number; text: string }>)
+    .slice(0, RECAP_PLAYS)
+    .map(({ play, text }) => ({
+      text: text.split(/\s+/).slice(0, RECAP_PLAY_WORDS).join(' '),
+      kind: 'play',
+      plays: [play]
+    }))
+  return {
+    headline: score,
+    dateLine: game.date,
+    paragraphs: [
+      [{ text: `The game ended ${score}.`, kind: 'summary', plays: [] }],
+      ...(plays.length === 0 ? [] : [plays])
+    ]
+  }
+}
+
 async function bodyOf(req: IncomingMessage): Promise<Record<string, any>> {
   const chunks: Buffer[] = []
   for await (const chunk of req) chunks.push(Buffer.from(chunk as Buffer))
@@ -219,6 +270,8 @@ export async function fakeAnthropic(
   } = {}
 ): Promise<FakeAnthropic> {
   let script = options.script ?? []
+  let recap: FakeRecapScript = {}
+  const held = new Set<() => void>()
   const delayMs = options.streamDelayMs ?? STREAM_DELAY_MS
   const calls: FakeCall[] = []
   const server: Server = createServer((req, res) => {
@@ -240,6 +293,37 @@ export async function fakeAnthropic(
         if (path === '/v1/messages/count_tokens') {
           calls.push({ path, model: body.model })
           send(200, { input_tokens: 2000 })
+          return
+        }
+        if (body.output_config?.format != null) {
+          const { hold, fail, retryAfterSec, document } = recap
+          const game = JSON.parse(String(body.messages?.[0]?.content))
+          calls.push({ path, model: body.model, recap: game })
+          if (hold === true)
+            await new Promise<void>(resolve => held.add(resolve))
+          if (typeof fail === 'number') {
+            if (retryAfterSec != null)
+              res.setHeader('retry-after', String(retryAfterSec))
+            send(fail, { type: 'error', error: { type: 'fake_error' } })
+            return
+          }
+          send(200, {
+            id: `msg_fake_${calls.length}`,
+            type: 'message',
+            role: 'assistant',
+            model: body.model,
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify(document ?? fakeRecap(game))
+              }
+            ],
+            stop_reason: fail ?? 'end_turn',
+            usage: {
+              input_tokens: FAKE_INPUT_TOKENS,
+              output_tokens: FAKE_OUTPUT_TOKENS
+            }
+          })
           return
         }
         const messages = (body.messages ?? []) as FakeMessage[]
@@ -333,6 +417,12 @@ export async function fakeAnthropic(
     },
     setScript: entries => {
       script = entries
+    },
+    setRecap: (next = {}) => {
+      recap = next
+      if (next.hold === true) return
+      for (const answer of held) answer()
+      held.clear()
     },
     close: async () => {
       await new Promise<void>((resolve, reject) => {
