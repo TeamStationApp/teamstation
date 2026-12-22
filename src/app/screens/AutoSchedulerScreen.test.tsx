@@ -1364,7 +1364,9 @@ describe('the Auto-Scheduler setup', () => {
         )
         await settle(5)
       })
-      expect(fake.choices).deep.equals([{ avoidHeadCoachConflicts: false }])
+      expect(fake.choices).deep.equals([
+        { avoidHeadCoachConflicts: false, seasonId: 'szn_a' }
+      ])
       await act(async () => {
         release()
         await settle(10)
