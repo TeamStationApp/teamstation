@@ -13,123 +13,17 @@ import {
 } from '../../common/gameRules/forGame'
 import { PRESETS } from '../../common/gameRules/presets'
 import type { GumboPlay } from '../../common/gumboPlay'
+import {
+  type EventType,
+  game,
+  type Move,
+  type Pa
+} from '../../test/advancedGames'
 import { type ExpandedGameLine, expandedGameStatLines } from './expandedStats'
 
-/**
- * Made-up games, written as their plate appearances. The visitors bat first,
- * 1 to 9 in turn, against pitcher 11 unless a line names another; the home
- * side is 11 to 19 against pitcher 1.
- */
 const teams = { homeTeamId: 'home', awayTeamId: 'away' }
 const known = new Set(Array.from({ length: 30 }, (_, i) => i + 1))
 const HARD: HardHitRule = { fenceDistanceFt: 300, hardHitMph: 50 }
-
-type EventType = GumboPlay['result']['eventType']
-/** Who moved, from and to where, and the event it was on when not the last. */
-type Move = [
-  runner: number,
-  from: '1B' | '2B' | '3B' | null,
-  to: '1B' | '2B' | '3B' | 'score' | 'out',
-  at?: number
-]
-interface Pa {
-  type: EventType
-  batter?: number
-  pitcher?: number
-  /**
-   * The pitch codes in order, one a letter or listed; `|` is where `pitcher`
-   * came in. Null when no pitch was recorded.
-   */
-  pitches: string | string[] | null
-  /** The strikes each pitch left, where the record has them. */
-  strikes?: number[]
-  hit?: Record<string, unknown>
-  /** Where the batter went, when his result does not say; null for no entry. */
-  to?: Move[2] | null
-  moves?: Move[]
-}
-
-const REACHES: Partial<Record<EventType, Move[2]>> = {
-  single: '1B',
-  double: '2B',
-  triple: '3B',
-  home_run: 'score',
-  walk: '1B',
-  intent_walk: '1B',
-  hit_by_pitch: '1B',
-  catcher_interf: '1B',
-  field_error: '1B',
-  fielders_choice: '1B'
-}
-
-/** The plays of a game's half-innings in order, from the top of the first. */
-function game(halves: Pa[][], firstAtBat = 0): GumboPlay[] {
-  let atBatIndex = firstAtBat
-  const next = [1, 11]
-  return halves.flatMap((half, at) => {
-    const side = at % 2
-    const first = [1, 11][side]
-    let outs = 0
-    return half.map(pa => {
-      const batter = pa.batter ?? next[side]
-      if (pa.batter == null)
-        next[side] = next[side] === first + 8 ? first : next[side] + 1
-      const pitcher = pa.pitcher ?? [11, 1][side]
-      const own = pa.to === undefined ? (REACHES[pa.type] ?? 'out') : pa.to
-      const moves: Move[] = [
-        ...(own == null ? [] : [[batter, null, own] satisfies Move]),
-        ...(pa.moves ?? [])
-      ]
-      outs += moves.filter(([, , to]) => to === 'out').length
-      const codes = pa.pitches == null ? null : Array.from(pa.pitches)
-      const playEvents = codes?.map((code, index) =>
-        code === '|'
-          ? {
-              index,
-              isPitch: false,
-              details: { eventType: 'pitching_substitution' },
-              player: { id: pitcher }
-            }
-          : {
-              index,
-              isPitch: true,
-              details: { call: { code } },
-              ...(pa.strikes == null
-                ? {}
-                : { count: { strikes: pa.strikes[index] } }),
-              ...(index === codes.length - 1 ? { hitData: pa.hit } : {})
-            }
-      )
-      const last = Math.max(0, (codes?.length ?? 0) - 1)
-      return {
-        about: {
-          atBatIndex: atBatIndex++,
-          inning: 1 + Math.floor(at / 2),
-          halfInning: side === 0 ? 'top' : 'bottom'
-        },
-        result: { eventType: pa.type },
-        count: { outs },
-        matchup: { batter: { id: batter }, pitcher: { id: pitcher } },
-        ...(playEvents == null ? {} : { playEvents }),
-        runners: moves.map(([id, start, to, playIndex]) => ({
-          movement: {
-            start,
-            end: to === 'out' ? null : to,
-            isOut: to === 'out'
-          },
-          details: {
-            runner: { id },
-            eventType: pa.type,
-            playIndex: playIndex ?? last,
-            ...(to === 'score'
-              ? { responsiblePitcher: { id: pitcher }, earned: true, rbi: true }
-              : {})
-          }
-        }))
-      } satisfies GumboPlay
-    })
-  })
-}
 
 function linesOf(
   plays: GumboPlay[],
