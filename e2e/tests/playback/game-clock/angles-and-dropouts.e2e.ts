@@ -329,18 +329,22 @@ async function packedUp(
   const deadline = Date.now() + minutes * 60_000
   let said = 0
   for (;;) {
-    const videoId = await videoOf()
-    const video = (await stack.client.game(gameId)).videos.find(
-      one => one.id === videoId
-    )
-    if (video?.status === 'ready' && video.width != null) return videoId
+    // Between its live video and its upload a phone's camera may name none.
+    const videoId = await videoOf().catch(() => null)
+    const video =
+      videoId == null
+        ? undefined
+        : (await stack.client.game(gameId)).videos.find(
+            one => one.id === videoId
+          )
+    if (videoId != null && video?.status === 'ready' && video.width != null)
+      return videoId
+    const state = `${videoId ?? 'no video'} is ${video?.status ?? 'not listed'}`
     if (Date.now() > deadline)
-      throw new Error(
-        `${videoId} was never packed up: ${video?.status ?? 'not listed'} after ${minutes} minutes`
-      )
+      throw new Error(`never packed up: ${state} after ${minutes} minutes`)
     if (Date.now() - said >= 60_000) {
       said = Date.now()
-      checks.note(`${videoId} is ${video?.status ?? 'not listed'}`)
+      checks.note(state)
     }
     await pause(2000)
   }
