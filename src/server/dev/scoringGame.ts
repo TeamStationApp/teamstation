@@ -7,6 +7,7 @@ import { type Database, makeDatabase } from '../db/database'
 import { serverConfig } from '../serverConfig'
 import { insertUser } from '../users/insertUser'
 import { mintUserId } from '../users/mintUserId'
+import { POSITIONS } from './positions'
 
 /**
  * A fresh game to score while developing: a league, a season, two teams in it
@@ -23,7 +24,7 @@ import { mintUserId } from '../users/mintUserId'
  * Other development fixtures build on the same pieces: `userMinter`,
  * `createScoringGame` and `loginUser`.
  */
-const POSITIONS = ['P', 'C', '1B', '2B', 'SS', '3B', 'LF', 'CF', 'RF']
+export { POSITIONS }
 
 export type Mint = () => string
 

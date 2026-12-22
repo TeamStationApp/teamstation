@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
 
-import { PerspectiveCamera, Vector3 } from 'three'
-
+import { signedOutUnlessAs } from '../../../e2e/core/accountSession'
+import {
+  type FieldGeometry,
+  fieldGeometry
+} from '../../../e2e/rigs/scoring/phoneWebScorer'
 import { tapPoint } from '../../../e2e/rigs/tapPoint'
-import { applyFieldCamera } from '../../app/field/cameraModel'
-import { BASES } from '../../app/field/fieldModel'
+import { BASES, createPlayers } from '../../app/field/fieldModel'
 import { initialHitTarget } from '../../app/field/trajectoryGuide'
+import { POSITIONS } from '../../server/dev/positions'
 import { ConcurrentScoringRig, type ScoringClient } from './concurrentScoring'
 
 interface Bounds {
@@ -26,6 +29,16 @@ const flatten = (node: Node): Node[] => [
   node,
   ...(node.children ?? []).flatMap(flatten)
 ]
+
+/** Where each position stands before a play, from the field's own model. */
+const SPOTS = new Map(
+  createPlayers().map(player => [player.id, player.position])
+)
+/** The height a fielder's nameplate floats at, which a press picks him by. */
+const NAMEPLATE_Y = 5
+/** Safari's accessibility tree names the field; it never exposes a "#8" plate. */
+const FIELD = '^Baseball field\\..*'
+const FIELDED = '^Tap or drag a player to where the ball was fielded\\.$'
 
 /** Two separately leased physical Safari sessions and an owned coach browser. */
 export class ConcurrentScoringSafariRig extends ConcurrentScoringRig {
@@ -73,19 +86,9 @@ export class ConcurrentScoringSafariRig extends ConcurrentScoringRig {
       signed = await isFixtureAccount()
       if (!signed) {
         // Repeated fixtures deliberately reuse labels, never identities.
-        // Center the action clear of Safari and the app's bottom navigation.
-        await m.scrollUntilVisible({
-          element: { text: '^Sign out$' },
-          direction: 'DOWN',
-          centerElement: true,
-          visibilityPercentage: 100
-        })
-        await m.tapOn({ text: '^Sign out$' })
-        // Signing out awaits chat cleanup; navigation must not abort it.
-        await m.assertVisible({
-          text: '^Use a password instead$',
-          timeout: 30000
-        })
+        // The account page's own Sign out, re-opened when a sliding screen
+        // lost the tap; it throws when the session survives.
+        await signedOutUnlessAs(m, undefined)
         await m.openLink({
           link: `${this.ctx.stack.origin}/sign-in`,
           browser: true
@@ -228,33 +231,13 @@ export class ConcurrentScoringSafariRig extends ConcurrentScoringRig {
     throw new Error('Undo did not restore the pitch controls')
   }
 
-  private async geometry(index: number): Promise<{
-    field: Bounds
-    project: (x: number, z: number, y?: number) => { x: number; y: number }
-  }> {
+  private async geometry(index: number): Promise<FieldGeometry> {
     const field = (await this.nodes(index)).find(
       node => node.text?.startsWith('Baseball field.') === true
     )?.bounds
     assert(field != null, 'The visible Safari baseball field has bounds')
-    const camera = new PerspectiveCamera()
-    applyFieldCamera(camera, {
-      ...field,
-      view: 'home',
-      zoom: 1.25,
-      tilt: (-11 * Math.PI) / 180,
-      heightOffset: 33,
-      bottomExtension: 112
-    })
-    return {
-      field,
-      project: (x, z, y = 0.7) => {
-        const p = new Vector3(x, y, z).project(camera)
-        return {
-          x: field.x + ((p.x + 1) * field.width) / 2,
-          y: field.y + ((1 - p.y) * field.height) / 2
-        }
-      }
-    }
+    // The scoring frame's camera, as the scoring screen fits it.
+    return fieldGeometry(field)
   }
 
   private async drag(
@@ -277,23 +260,19 @@ export class ConcurrentScoringSafariRig extends ConcurrentScoringRig {
     jersey: number,
     base?: number
   ): Promise<void> {
-    await this.clients[index].m.assertVisible({
-      text: `^#${jersey}$`,
-      timeout: 15000
-    })
-    const bounds = (await this.nodes(index)).find(
-      node => node.text === `#${jersey}`
-    )?.bounds
-    assert(bounds != null, `Visible defender jersey ${jersey}`)
-    const from = {
-      x: bounds.x + bounds.width / 2,
-      y: bounds.y + bounds.height / 2
-    }
-    if (base == null) await this.clients[index].m.tapOnPoint(tapPoint(from))
-    else {
-      const g = await this.geometry(index)
+    const { m } = this.clients[index]
+    // A ball in play waits for the fielder prompt; a throw after another
+    // decision (fielder's choice, a dropped third strike) for the field.
+    await m.assertVisible({ text: FIELD, timeout: 15000 })
+    if (base == null) await m.assertVisible({ text: FIELDED, timeout: 15000 })
+    // The concurrent-scoring world fields jersey n at POSITIONS[n - 1].
+    const spot = SPOTS.get(POSITIONS[jersey - 1])
+    assert(spot != null, `No fielder wears jersey ${jersey}`)
+    const g = await this.geometry(index)
+    const from = g.project(spot.x, spot.z, NAMEPLATE_Y)
+    if (base == null) await m.tapOnPoint(tapPoint(from))
+    else
       await this.drag(index, from, g.project(BASES[base].x, BASES[base].z, 0))
-    }
   }
 
   override async trajectory(index: number): Promise<void> {
