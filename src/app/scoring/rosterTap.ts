@@ -15,13 +15,14 @@ export interface RosterTap {
 }
 
 /**
- * The editor's last tap, the height of the lineup card last measured, and the
- * height of each slot by its drop target.
+ * The editor's last tap, the height of the lineup card last measured, the
+ * height of each slot by its drop target, and the room a drag last opened.
  */
 export interface RosterTaps {
   tap: RosterTap | null
   cardHeight: { current: number }
   heights: Map<string, number>
+  room: { current: number }
 }
 
 export const RosterTapContext = createContext<RosterTaps | null>(null)

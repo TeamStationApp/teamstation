@@ -209,10 +209,10 @@ describe('roster card slot', function () {
     expect(rosterTapStart('close', 58, false)).deep.equals({
       marginTop: 58 + ROSTER_CARD_GAP
     })
-    expect(rosterTapStart('fill', 58, false)).deep.equals({
-      marginBottom: 58 + ROSTER_CARD_GAP
+    expect(rosterTapStart('fill', 58, false, 64)).deep.equals({
+      marginBottom: 64
     })
-    expect(rosterTapStart('fill', 58, true)).deep.equals({})
+    expect(rosterTapStart('fill', 58, true, 64)).deep.equals({})
     expect(rosterTapStart('open', 58, true)).deep.equals({ opacity: 0 })
     expect(rosterTapStart('close', 58, true)).deep.equals({})
   })
@@ -237,7 +237,8 @@ describe('roster card slot', function () {
               value={{
                 tap: last,
                 cardHeight: { current: 58 },
-                heights: new Map()
+                heights: new Map(),
+                room: { current: 0 }
               }}
             >
               <RosterCardSlot source="a" target="lineup-0" player={1}>
@@ -265,7 +266,12 @@ describe('roster card slot', function () {
       ): React.ReactElement => (
         <RosterContext.Provider value={engine}>
           <RosterTapContext.Provider
-            value={{ tap, cardHeight: { current: 58 }, heights: new Map() }}
+            value={{
+              tap,
+              cardHeight: { current: 58 },
+              heights: new Map(),
+              room: { current: 64 }
+            }}
           >
             {cards.map((name, index) => (
               <div key={name} data-slot={name}>
@@ -320,7 +326,12 @@ describe('roster card slot', function () {
       ): React.ReactElement => (
         <RosterContext.Provider value={engine}>
           <RosterTapContext.Provider
-            value={{ tap, cardHeight: { current: 58 }, heights: new Map() }}
+            value={{
+              tap,
+              cardHeight: { current: 58 },
+              heights: new Map(),
+              room: { current: 64 }
+            }}
           >
             <RosterCardSlot
               key={source}
@@ -350,13 +361,46 @@ describe('roster card slot', function () {
           await new Promise(resolve => setTimeout(resolve, 10))
         }
       })
-      expect(margins[0]).equals(58 + ROSTER_CARD_GAP)
+      expect(margins[0]).equals(64)
       for (let i = 1; i < margins.length; i++)
         expect(margins[i], 'it only closes').to.be.at.most(margins[i - 1])
       expect(margins.at(-1)).equals(0)
     } finally {
       restoreMotion()
     }
+  })
+
+  it('remembers the room a drag opened, by the height of the card dragged', async function () {
+    const engine = new RosterGesture(() => undefined)
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const taps = {
+      tap: null,
+      cardHeight: { current: 58 },
+      heights: new Map<string, number>(),
+      room: { current: 0 }
+    }
+    await act(async () => {
+      root!.render(
+        <RosterContext.Provider value={engine}>
+          <RosterTapContext.Provider value={taps}>
+            <RosterCardSlot source="one" target="lineup-0" player={1}>
+              <span>One</span>
+            </RosterCardSlot>
+          </RosterTapContext.Provider>
+        </RosterContext.Provider>
+      )
+    })
+    const preview = lifted({ target: 'lineup-0', edge: 'before' })
+    act(() => {
+      for (const listener of engine.listeners) listener(preview)
+    })
+    expect(taps.room.current).equals(48 + ROSTER_CARD_GAP)
+    act(() => {
+      for (const listener of engine.listeners) listener(null)
+    })
+    expect(taps.room.current, 'kept for the drop').equals(48 + ROSTER_CARD_GAP)
   })
 
   it('starts a card that takes another’s place at the height that one had', async function () {
@@ -367,7 +411,8 @@ describe('roster card slot', function () {
     const taps = {
       tap: null,
       cardHeight: { current: 58 },
-      heights: new Map([['lineup-0', 54]])
+      heights: new Map([['lineup-0', 54]]),
+      room: { current: 0 }
     }
     await act(async () => {
       root!.render(
@@ -405,7 +450,8 @@ describe('roster card slot', function () {
             value={{
               tap: null,
               cardHeight: { current: 58 },
-              heights: new Map()
+              heights: new Map(),
+              room: { current: 0 }
             }}
           >
             <RosterCardSlot source="a" target="lineup-0" player={1}>

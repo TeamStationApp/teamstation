@@ -120,21 +120,21 @@ const TAP_MS = 160
  * Where a slot starts from for a tap (`RosterTap`), to end where it is laid
  * out: a card that took the place of another fades in, a new slot opens too,
  * and the slot after one that closed takes back its room. A card dropped into a
- * place already there gives back the room the drag opened, below it. With
+ * place already there gives back `room`, what the drag opened, below it. With
  * Reduce Motion on only the fade is left.
  */
 export function rosterTapStart(
   kind: RosterTap['kind'],
   height: number,
-  reduced: boolean
+  reduced: boolean,
+  room = 0
 ): {
   opacity?: number
   height?: number
   marginTop?: number
   marginBottom?: number
 } {
-  if (kind === 'fill')
-    return reduced ? {} : { marginBottom: height + ROSTER_CARD_GAP }
+  if (kind === 'fill') return reduced ? {} : { marginBottom: room }
   if (kind === 'close')
     return reduced ? {} : { marginTop: height + ROSTER_CARD_GAP }
   return kind === 'swap' || reduced ? { opacity: 0 } : { opacity: 0, height: 0 }
@@ -177,7 +177,7 @@ export function RosterCardSlot({
   // frame at rest.
   const [start] = useState(() =>
     tap != null && !tap.played && tap.target === target
-      ? rosterTapStart(tap.kind, layout.height, reduced)
+      ? rosterTapStart(tap.kind, layout.height, reduced, taps?.room.current)
       : {}
   )
   const slotHeight = useSharedValue(start.height ?? layout.height)
@@ -196,6 +196,13 @@ export function RosterCardSlot({
   useLayoutEffect(() => {
     if (lineup && target != null) heights?.set(target, height)
   }, [heights, lineup, target, height])
+  // The dragged card's own height and gap: a bench card is shorter than the
+  // lineup card it takes the place of.
+  const room = taps?.room
+  const opened = layout.marginTop + layout.marginBottom
+  useLayoutEffect(() => {
+    if (lineup && room != null && opened > 0) room.current = opened
+  }, [lineup, room, opened])
   // A drag settles its slots itself.
   const dragging = preview != null
   useLayoutEffect(() => {
@@ -238,7 +245,12 @@ export function RosterCardSlot({
     if (tap == null || tap.played || tap.target !== target) return
     tap.played = true
     tapped.current = !reduced
-    const start = rosterTapStart(tap.kind, layout.height, reduced)
+    const start = rosterTapStart(
+      tap.kind,
+      layout.height,
+      reduced,
+      room?.current
+    )
     const run = (
       value: typeof fade,
       from: number | undefined,
@@ -255,7 +267,7 @@ export function RosterCardSlot({
     run(slotHeight, start.height, layout.height)
     run(top, start.marginTop, 0)
     run(bottom, start.marginBottom, 0)
-  }, [tap, target, layout.height, reduced, fade, slotHeight, top, bottom])
+  }, [tap, target, layout.height, reduced, room, fade, slotHeight, top, bottom])
   const faded = useAnimatedStyle(() => ({ opacity: fade.value }))
   const style = useAnimatedStyle(() => ({
     height: slotHeight.value,

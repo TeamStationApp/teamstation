@@ -845,7 +845,11 @@ export function RosterEditor({
   const [tap, setTap] = useState<RosterTap | null>(null)
   const cardHeight = useRef(48)
   const heights = useRef(new Map<string, number>()).current
-  const taps = useMemo(() => ({ tap, cardHeight, heights }), [tap, heights])
+  const room = useRef(0)
+  const taps = useMemo(
+    () => ({ tap, cardHeight, heights, room }),
+    [tap, heights]
+  )
   const tapped = (kind: RosterTap['kind'], slot: number | 'end'): void => {
     setTap({ kind, target: `lineup-${slot}`, played: false })
   }
