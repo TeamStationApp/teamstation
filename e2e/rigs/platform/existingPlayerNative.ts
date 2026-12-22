@@ -7,6 +7,9 @@ import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
 import { readJson } from '../../core/readback'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
+import { headerBottom, tabBarTop } from '../app/clearView'
+
+export { headerBottom, tabBarTop }
 
 /**
  * The existing-player specs' navigation on the TeamStation app, as
@@ -95,17 +98,6 @@ export async function settle(m: any, ms = 1500): Promise<void> {
 export async function tap(m: any, text: string): Promise<void> {
   await m.tapOn({ text, retryTapIfNoChange: false })
   await settle(m)
-}
-
-/** The top of the floating tab bar, or Infinity where none is drawn. */
-function tabBarTop(nodes: Node[]): number {
-  return Math.min(
-    ...nodes
-      .filter(
-        node => node.text === 'Tab Bar' || (node.id ?? '').startsWith('tab-')
-      )
-      .map(node => node.bounds?.y ?? Infinity)
-  )
 }
 
 /** The bounds of the first node whose text or label `pattern` matches. */
@@ -221,33 +213,6 @@ export async function pinUnderHeader(
     await settle(m, 3000)
     last = { y: row.y, way, length }
   }
-}
-
-/**
- * The lowest bottom edge of a node `heads` names in the screen's top third,
- * or 0. Every match counts, not the first: a phone with three-button
- * navigation lists its bar's own Back, at the foot of the screen, before
- * the app's.
- */
-export function headerBottom(
-  nodes: Node[],
-  heads: RegExp[],
-  screen: { height: number }
-): number {
-  return Math.max(
-    0,
-    ...nodes
-      .filter(
-        node =>
-          node.bounds != null &&
-          node.bounds.height > 0 &&
-          node.bounds.y + node.bounds.height <= screen.height / 3 &&
-          [node.text, node.accessibilityText].some(
-            said => said != null && heads.some(pattern => pattern.test(said))
-          )
-      )
-      .map(node => node.bounds!.y + node.bounds!.height)
-  )
 }
 
 /**
