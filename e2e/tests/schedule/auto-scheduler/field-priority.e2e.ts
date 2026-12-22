@@ -284,7 +284,7 @@ async function typing(ctx: HarnessContext): Promise<void> {
   await stored(world, ids.f1, { [ids.AA]: 5, [ids.Juniors]: 4.9 })
   // A second decimal is no number a field has: the key is refused, and the
   // border flashes.
-  await type(world, ids.Juniors, ids.f2, '2.5')
+  await type(world, ids.Juniors, ids.mor2, '2.5')
   await web.page.evaluate((css: string) => {
     const border = document.querySelector(css)!.parentElement!
     const page = window as unknown as { __borders: string[] }
@@ -296,7 +296,7 @@ async function typing(ctx: HarnessContext): Promise<void> {
       if (performance.now() < until) requestAnimationFrame(note)
     }
     note()
-  }, `[data-testid="rank-${ids.Juniors}-${ids.f2}-input"]`)
+  }, `[data-testid="rank-${ids.Juniors}-${ids.mor2}-input"]`)
   await web.m.inputText({ text: '5' })
   await web.page.waitForFunction(
     () => (window as unknown as { __borders: string[] }).__borders.length > 2,
@@ -304,16 +304,16 @@ async function typing(ctx: HarnessContext): Promise<void> {
   )
   expect(await draft(world)).equals('2.5')
   await web.page.keyboard.press('Tab')
-  await opened(world, ids.Juniors, ids.mor1)
+  await opened(world, ids.Juniors, ids.f1)
   await web.page.keyboard.down('Shift')
   await web.page.keyboard.press('Tab')
   await web.page.keyboard.up('Shift')
-  await opened(world, ids.Juniors, ids.f2)
+  await opened(world, ids.Juniors, ids.mor2)
   await web.m.inputText({ text: '9' })
   await web.page.keyboard.press('Escape')
-  await reads(world, ids.f2, { [ids.Juniors]: '2.5' })
+  await reads(world, ids.mor2, { [ids.Juniors]: '2.5' })
   expect(await draft(world)).equals(null)
-  await stored(world, ids.f2, { [ids.Juniors]: 2.5 })
+  await stored(world, ids.mor2, { [ids.Juniors]: 2.5 })
   await web.page.reload({ waitUntil: 'domcontentloaded' })
   await web.page.waitForSelector(cellCss(ids.Juniors, ids.f1), {
     timeout: 30000
@@ -321,7 +321,7 @@ async function typing(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('numbers-survive-reload', {
     readBack: async () => {
       await reads(world, ids.f1, { [ids.AA]: '5', [ids.Juniors]: '4.9' })
-      await reads(world, ids.f2, { [ids.Juniors]: '2.5' })
+      await reads(world, ids.mor2, { [ids.Juniors]: '2.5' })
     }
   })
   await web.m.takeScreenshot(ctx.artifact('field-ranks.png'))
