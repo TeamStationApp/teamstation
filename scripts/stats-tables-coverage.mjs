@@ -41,6 +41,7 @@ import ts from 'typescript'
 
 import { ASSET_LOADER } from '../src/esbuildLoaders.mjs'
 import { pagedListStandInPlugin } from './pagedListStandInPlugin.mjs'
+import { tvRemoteRuntimePlugin } from './tvRemoteRuntimePlugin.mjs'
 import { webSettings } from './web-build-settings.mjs'
 
 const unitOnly = process.argv.includes('--unit')
@@ -103,7 +104,13 @@ const appSuites = [
   'src/app/replay/ReplayBoxScore.test.tsx',
   'src/app/replay/GameReplayScreen.test.tsx',
   // A player's stats tables (M6).
-  'src/app/screens/PlayerScreen.test.tsx'
+  'src/app/screens/PlayerScreen.test.tsx',
+  // LBFP, and the boxes that stay on show as a game is played.
+  'src/app/screens/StatsKey.test.tsx',
+  'src/app/screens/GameScreen.eventInfo.test.tsx',
+  'src/app/screens/DivisionPresentation.test.tsx',
+  'src/app/scoring/ScoringSidePanel.test.tsx',
+  'src/app/tv/TvPlayer.test.tsx'
 ]
 
 const base = process.env.TS_COVERAGE_BASE
@@ -208,7 +215,11 @@ for (const [index, suite] of appSuites.entries()) {
       'process.env.TS_SENTRY_DSN': JSON.stringify(''),
       'process.env.NODE_ENV': JSON.stringify('test')
     },
-    plugins: [...webSettings.plugins, pagedListStandInPlugin()],
+    plugins: [
+      ...webSettings.plugins,
+      pagedListStandInPlugin(),
+      tvRemoteRuntimePlugin()
+    ],
     loader: ASSET_LOADER
   })
 }

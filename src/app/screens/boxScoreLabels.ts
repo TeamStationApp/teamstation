@@ -9,6 +9,7 @@ export const replayPitchingLabels = [
   'SO',
   'HBP',
   '#P',
+  'LBFP',
   'S'
 ]
 export const replayBoxLabels = [

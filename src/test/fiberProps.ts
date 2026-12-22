@@ -34,7 +34,9 @@ function fibers(parents?: Map<Fiber, Fiber | null>): Fiber[] {
       name.startsWith('__reactContainer')
     )
     if (key == null) continue
-    const root = (host as unknown as Record<string, Fiber>)[key]
+    // None once its root has been unmounted.
+    const root = (host as unknown as Record<string, Fiber | null>)[key]
+    if (root == null) continue
     const top = (root.stateNode as { current: Fiber } | null)?.current ?? root
     const stack: Array<[Fiber, Fiber | null]> = [[top, null]]
     while (stack.length > 0) {
