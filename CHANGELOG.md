@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- fixed: Tests: the screen notice tests wait for each expected frame, and for earlier writes' notices to be sent before they subscribe, instead of pausing a fixed 400 ms
+- fixed: Tests: the dictation route tests wait for the server to take each hold and release instead of pausing a fixed 30 ms, and fail with what arrived rather than hang
+- fixed: Server: closing the database while a query waits for a new connection no longer hangs the close for ever; the query runs first
+- fixed: Server: a worker whose port another process holds says it cannot listen and stops, instead of saying it is listening and answering nothing
+- fixed: Tests: the Valkey enqueue budget test turns its timers by hand and holds the budget to the millisecond, instead of failing on a busy test machine
 - added: A game's Plays tab lists its at-bats half-inning by half-inning under a green heading for each half, closing each half with its runs, hits, errors and runners left. Each at-bat says what the batter did first, in bold, then what the runners did, with the result in a blue pill, the fielders who made the play, the outs it added in red and the score it made with the side that scored in green; lineup changes and notes have lines of their own. Tap an at-bat to open its pitches; a finished at-bat's last pitch shows no count. Members of either team can read it
 - added: On a game being scored, a new line on the Plays tab opens into place and fades in, pushing the lines below it down; with Reduce Motion on it only fades
 - added: On a game being scored, the Plays tab follows each new pitch and play down the page; after scrolling up, a Latest play button takes you back
