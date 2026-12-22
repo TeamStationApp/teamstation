@@ -1,4 +1,5 @@
 const { JSDOM } = require('jsdom')
+const { performance: nodePerformance } = require('node:perf_hooks')
 const dom = new JSDOM(
   '<!doctype html><html><head></head><body></body></html>',
   { url: 'http://localhost/', pretendToBeVisual: true }
@@ -172,6 +173,12 @@ exports.mochaHooks = {
     installAnimationFrames()
   },
   afterEach() {
+    // React's development build writes a timing entry for every component it
+    // renders, and nothing else clears them: in a process of many tests they
+    // pile up until it runs out of memory. Node's own performance object, so
+    // a test that fakes timers or replaces window.performance still clears it.
+    nodePerformance.clearMeasures()
+    nodePerformance.clearMarks()
     document.body.replaceChildren()
     globalThis.localStorage.clear()
     window.history.replaceState(null, '', '/')

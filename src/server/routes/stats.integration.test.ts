@@ -1,10 +1,17 @@
 import { expect } from 'chai'
 import express from 'express'
-import { Kysely, PostgresDialect } from 'kysely'
+import { Kysely, type KyselyPlugin, PostgresDialect } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import {
+  BASEBALL_GAME_RULES,
+  rulesForGame
+} from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import { makeId } from '../../common/ids'
+import { emptyStatExtras } from '../../common/statExtras'
+import { BASEBALL_STAT_FLAGS, statFlagsOf } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
@@ -1002,5 +1009,353 @@ describe('one player’s figures', function () {
         ])
       }
     })
+  })
+})
+
+describe('one player’s figures by the games’ rules', function () {
+  this.timeout(60000)
+  const name = `teamstation_statsrules_${Date.now()}`
+  const url = adminUrl.replace(/\/[^/]*$/, `/${name}`)
+  const IPRIDE = rulesForGame({
+    homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
+    awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
+  })
+  const IPRIDE_FLAGS = statFlagsOf(IPRIDE.rules, IPRIDE.homeRunLimit)
+  const divC = makeId('division')
+  const divA = makeId('division')
+  const majors = makeId('division')
+  const minors = makeId('division')
+  const hosts = makeId('team')
+  const visitorsC = makeId('team')
+  const visitorsA = makeId('team')
+  const kim = mintUser()
+  const lee = mintUser()
+  /** The admin the division pages are read as: `visibleScopes` reads the row. */
+  const boss = mintUser()
+  /** iPride against C, iPride against A, then two Baseball games. */
+  const vsC = makeId('game')
+  const vsA = makeId('game')
+  const majorsGame = makeId('game')
+  const minorsGame = makeId('game')
+
+  let admin: Pool | undefined
+  let pool: Pool | undefined
+  let db: Kysely<Database> | undefined
+  let base = ''
+  let server: ReturnType<express.Express['listen']> | undefined
+  const statements: string[] = []
+
+  const ask = async (path: string, actor: number | 'admin'): Promise<any> => {
+    const res = await fetch(`${base}${path}`, {
+      headers:
+        actor === 'admin'
+          ? { 'x-test-actor': String(boss), 'x-test-admin': 'true' }
+          : { 'x-test-actor': String(actor) }
+    })
+    expect(res.status, path).equals(200)
+    return await res.json()
+  }
+  /** The statements `gameStatRules` ran: the only reads of the locked rules. */
+  const rulesReads = (): string[] =>
+    statements.filter(statement => statement.includes('locked_rules'))
+
+  before(async function () {
+    attachInt8Parser()
+    admin = new Pool({ connectionString: adminUrl })
+    try {
+      await admin.query('select 1')
+    } catch {
+      await admin.end()
+      admin = undefined
+      this.skip()
+      return
+    }
+    await admin.query(`create database ${name}`)
+    pool = new Pool({ connectionString: url })
+    await migrateUp(pool, migrations)
+    db = new Kysely<Database>({ dialect: new PostgresDialect({ pool }) })
+    const division = (
+      id: string,
+      divisionName: string
+    ): {
+      id: string
+      name: string
+      year: number
+      starts_on: string
+      ends_on: string
+    } => ({
+      id,
+      name: divisionName,
+      year: 2026,
+      starts_on: '2026-03-01',
+      ends_on: '2026-05-31'
+    })
+    await db
+      .insertInto('divisions')
+      .values([
+        division(divC, 'Demo C'),
+        division(divA, 'Demo A'),
+        division(majors, 'Majors'),
+        division(minors, 'Minors')
+      ])
+      .execute()
+    await db
+      .insertInto('teams')
+      .values([
+        { id: hosts, name: 'Demo Hosts' },
+        { id: visitorsC, name: 'Demo Visitors C' },
+        { id: visitorsA, name: 'Demo Visitors A' }
+      ])
+      .execute()
+    await insertFixtureUsers(db, [
+      {
+        id: userIdOfGumbo(kim),
+        legacyId: legacyId(kim),
+        display_name: 'Kim Demo'
+      },
+      {
+        id: userIdOfGumbo(lee),
+        legacyId: legacyId(lee),
+        display_name: 'Lee Demo'
+      },
+      {
+        id: userIdOfGumbo(boss),
+        legacyId: legacyId(boss),
+        display_name: 'Demo Admin',
+        is_admin: true
+      }
+    ])
+    const game = (
+      id: string,
+      divisionId: string,
+      away: string,
+      rules: unknown,
+      classes: [string, string, string, string],
+      startAt: string
+    ): Record<string, unknown> => ({
+      id,
+      home_team_id: hosts,
+      away_team_id: away,
+      division_id: divisionId,
+      start_at: new Date(startAt),
+      status: 'final',
+      locked_rules: JSON.stringify(rules),
+      locked_at: new Date(startAt),
+      home_division_id: classes[0],
+      home_division_class: classes[1],
+      away_division_id: classes[2],
+      away_division_class: classes[3]
+    })
+    await db
+      .insertInto('games')
+      .values([
+        game(
+          vsC,
+          divC,
+          visitorsC,
+          IPRIDE,
+          [divC, 'C', divC, 'C'],
+          '2026-04-04T18:00:00Z'
+        ),
+        game(
+          vsA,
+          divC,
+          visitorsA,
+          IPRIDE,
+          [divC, 'C', divA, 'A'],
+          '2026-04-11T18:00:00Z'
+        ),
+        // Baseball locks write each side's division name as its class.
+        game(
+          majorsGame,
+          majors,
+          visitorsC,
+          BASEBALL_GAME_RULES,
+          [majors, 'Majors', minors, 'Minors'],
+          '2026-04-18T18:00:00Z'
+        ),
+        game(
+          minorsGame,
+          majors,
+          visitorsA,
+          BASEBALL_GAME_RULES,
+          [majors, 'Majors', majors, 'Majors'],
+          '2026-04-25T18:00:00Z'
+        )
+      ] as never)
+      .execute()
+    const line = (
+      gameId: string,
+      user: number,
+      ab: number,
+      h: number,
+      roe: number
+    ): {
+      id: string
+      game_id: string
+      gumbo_id: number
+      team_id: string
+      pa: number
+      ab: number
+      h: number
+      singles: number
+      extra: string
+    } => ({
+      id: makeId('gamePlayerStats'),
+      game_id: gameId,
+      gumbo_id: user,
+      team_id: hosts,
+      pa: ab,
+      ab,
+      h,
+      singles: h,
+      extra: JSON.stringify({ ...emptyStatExtras(), roe })
+    })
+    await db
+      .insertInto('game_player_stats')
+      .values([
+        line(vsC, kim, 4, 2, 1),
+        line(vsA, kim, 3, 1, 0),
+        line(majorsGame, kim, 3, 1, 1),
+        line(majorsGame, lee, 4, 1, 1),
+        line(minorsGame, lee, 4, 2, 0)
+      ])
+      .execute()
+
+    const spy: KyselyPlugin = {
+      transformQuery: args => {
+        statements.push(
+          db!.getExecutor().compileQuery(args.node, args.queryId).sql
+        )
+        return args.node
+      },
+      transformResult: async args => args.result
+    }
+    const app = express()
+    app.use((req, _res, next) => {
+      const id = req.header('x-test-actor')
+      if (id != null)
+        req.actor = {
+          userId: userIdOfGumbo(asUserId(id)),
+          isAdmin: req.header('x-test-admin') === 'true',
+          scopes: []
+        }
+      next()
+    })
+    app.use('/api/v1', statsRoutes(db.withPlugin(spy)))
+    server = app.listen(0)
+    const address = server.address()
+    base =
+      typeof address === 'object' && address != null
+        ? `http://127.0.0.1:${address.port}/api/v1`
+        : ''
+  })
+
+  after(async function () {
+    server?.close()
+    if (db != null) await db.destroy()
+    else if (pool != null) await pool.end()
+    if (admin != null) {
+      await admin.query(`drop database if exists ${name}`)
+      await admin.end()
+    }
+  })
+
+  it('answers the union of the flags, MBA over the MBA games, and a split by class', async function () {
+    const body = await ask(`/players/${userIdOfGumbo(kim)}/stats`, kim)
+    // Baseball's stealing and iPride's MBA, from games under both.
+    expect(body.statFlags).deep.include({ stealing: true, mba: true })
+    expect(body.statFlags.illegalPitch).equals(true)
+    // (2 + 1 + 1 + 0) / 7, over the two iPride games only.
+    expect(body.batting.rates.mba).equals(0.571)
+    expect(body.byOpponentDivision).deep.equals([
+      {
+        class: 'A',
+        divisionId: divA,
+        divisionName: 'Demo A',
+        startAt: '2026-04-11T18:00:00.000Z',
+        ab: 3,
+        h: 1,
+        roe: 0,
+        mba: 0.333
+      },
+      {
+        class: 'C',
+        divisionId: divC,
+        divisionName: 'Demo C',
+        startAt: '2026-04-04T18:00:00.000Z',
+        ab: 4,
+        h: 2,
+        roe: 1,
+        mba: 0.75
+      }
+    ])
+    for (const key of ['mbaAb', 'mbaH', 'mbaRoe'])
+      expect(body.batting).not.has.property(key)
+    const keys = Object.keys(body)
+    expect(keys.indexOf('statFlags')).lessThan(keys.indexOf('splits'))
+    expect(keys.indexOf('byOpponentDivision')).lessThan(keys.indexOf('splits'))
+    expect(keys.at(-1)).equals('splits')
+  })
+
+  it('answers iPride’s flags for the iPride games alone, and narrows by class', async function () {
+    const body = await ask(
+      `/players/${userIdOfGumbo(kim)}/stats?divisionId=${divC}`,
+      kim
+    )
+    expect(body.statFlags).deep.equals(IPRIDE_FLAGS)
+    const narrowed = await ask(
+      `/players/${userIdOfGumbo(kim)}/stats?opponentDivisionClass=A`,
+      kim
+    )
+    expect(narrowed.batting).deep.include({ ab: 3, h: 1 })
+    expect(narrowed.byOpponentDivision).equals(undefined)
+    const byId = await ask(
+      `/players/${userIdOfGumbo(kim)}/stats?opponentDivisionId=${divC}`,
+      kim
+    )
+    expect(byId.batting).deep.include({ ab: 4, h: 2 })
+  })
+
+  it('answers Baseball’s flags for the narrowed Baseball games, reading the rules in two queries', async function () {
+    statements.length = 0
+    const body = await ask(
+      `/players/${userIdOfGumbo(kim)}/stats?divisionId=${majors}`,
+      kim
+    )
+    expect(body.statFlags).deep.equals(BASEBALL_STAT_FLAGS)
+    expect(body.batting.rates).not.has.property('mba')
+    expect(rulesReads()).has.length(2)
+  })
+
+  it('splits no Baseball games, whatever their divisions are called', async function () {
+    const player = await ask(`/players/${userIdOfGumbo(lee)}/stats`, lee)
+    expect(player.statFlags).deep.equals(BASEBALL_STAT_FLAGS)
+    expect(player).not.has.property('byOpponentDivision')
+    expect(player.batting.rates).not.has.property('mba')
+    const division = await ask(`/divisions/${majors}/stats`, 'admin')
+    expect(division.statFlags).deep.equals(BASEBALL_STAT_FLAGS)
+    for (const line of division.batting) {
+      expect(line).not.has.property('byOpponentDivision')
+      expect(line.rates).not.has.property('mba')
+    }
+  })
+
+  it('answers a division’s flags after its id, and a split batting line’s classes', async function () {
+    const body = await ask(`/divisions/${divC}/stats`, 'admin')
+    expect(Object.keys(body).slice(0, 2)).deep.equals([
+      'divisionId',
+      'statFlags'
+    ])
+    expect(body.statFlags).deep.equals(IPRIDE_FLAGS)
+    const line = body.batting.find(
+      (each: { userId: string }) => each.userId === userIdOfGumbo(kim)
+    )
+    expect(line.rates.mba).equals(0.571)
+    expect(
+      line.byOpponentDivision.map((entry: { class: string }) => entry.class)
+    ).deep.equals(['A', 'C'])
+    for (const key of ['mbaAb', 'mbaH', 'mbaRoe'])
+      expect(line).not.has.property(key)
   })
 })

@@ -2,10 +2,13 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { asBattingRow, asPitchingRow } from '../../common/api'
+import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   battingColumns,
+  battingColumnsFor,
   pitchingColumns,
+  pitchingColumnsFor,
   type StatColumn,
   statColumnWidths
 } from './statColumns'
@@ -166,6 +169,78 @@ describe('expanded statistics columns', function () {
     )
     for (const label of ['#P', 'ERA', 'WHIP', 'BAA', 'SB%'])
       expect(pitching.find(c => c.label === label)?.value).equals('—')
+  })
+})
+
+describe('statistics columns by the games’ rules', function () {
+  const IPRIDE: StatFlags = {
+    stealing: false,
+    hitBatter: false,
+    bunting: false,
+    balk: false,
+    wildPitch: false,
+    illegalPitch: true,
+    homeRunLimit: true,
+    sacrificeSlap: true,
+    mba: true
+  }
+  const labels = <T>(columns: Array<StatColumn<T>>): string =>
+    columns.map(column => column.label).join(' ')
+
+  it('draws Baseball’s columns as they always were', function () {
+    expect(battingColumnsFor(BASEBALL_STAT_FLAGS)).deep.equals(battingColumns)
+    expect(pitchingColumnsFor(BASEBALL_STAT_FLAGS)).deep.equals(pitchingColumns)
+  })
+
+  it('draws iPride’s columns: MBA, HRX, SAC-SL and ILP, without the rules it lacks', function () {
+    expect(labels(battingColumnsFor(IPRIDE))).equals(
+      'GP PA AB AVG MBA OBP OPS SLG H 1B 2B 3B HR HRX RBI R BB SO K-L SF SAC-SL ROE FC'
+    )
+    expect(labels(pitchingColumnsFor(IPRIDE))).equals(
+      'IP GP GS BF #P S W L SV SVO BS SV% H R ER BB SO K-L ERA WHIP LOB ILP BAA'
+    )
+  })
+
+  it('formats the new figures, and an unknown one as a dash', function () {
+    const row = asBattingRow({
+      ...battingFixture,
+      hrx: 2,
+      sacSlap: 1,
+      rates: { ...battingFixture.rates, mba: 0.75 }
+    })
+    const batting = formatted(row, battingColumnsFor(IPRIDE))
+    const value = (label: string): string | undefined =>
+      batting.find(c => c.label === label)?.value
+    expect([value('MBA'), value('HRX'), value('SAC-SL')]).deep.equals([
+      '.750',
+      '2',
+      '1'
+    ])
+    expect(
+      formatted(asBattingRow(battingFixture), battingColumnsFor(IPRIDE)).find(
+        c => c.label === 'MBA'
+      )?.value
+    ).equals('—')
+    const pitching = (ilp: number | null): string | undefined =>
+      formatted(
+        asPitchingRow({ ...pitchingFixture, ilp }),
+        pitchingColumnsFor(IPRIDE)
+      ).find(c => c.label === 'ILP')?.value
+    expect(pitching(3)).equals('3')
+    expect(pitching(null)).equals('—')
+  })
+
+  it('shows each rule’s column on its own', function () {
+    const only = (change: Partial<StatFlags>): string =>
+      labels(battingColumnsFor({ ...BASEBALL_STAT_FLAGS, ...change })) +
+      ' / ' +
+      labels(pitchingColumnsFor({ ...BASEBALL_STAT_FLAGS, ...change }))
+    expect(only({ balk: false })).not.includes(' BK ')
+    expect(only({ wildPitch: false })).not.includes(' WP ')
+    expect(only({ bunting: false }).split(' / ')[0]).not.includes(' SAC ')
+    expect(only({ hitBatter: false })).not.includes('HBP')
+    expect(only({ sacrificeSlap: true })).includes(' SF SAC-SL ')
+    expect(only({ homeRunLimit: true })).includes(' HR HRX ')
   })
 })
 

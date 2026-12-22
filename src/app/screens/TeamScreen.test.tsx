@@ -18,6 +18,7 @@ import {
 import { HttpError } from '../../common/errors'
 import type { GroupDetail } from '../../common/publicGroups'
 import type { SponsoredRow } from '../../common/sponsors/types'
+import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   chatAgeSheet,
@@ -224,6 +225,14 @@ function fakeClient(patch: Record<string, unknown> = {}): {
       await asked('teamGamesPage', pageOfGames(gamesOnList, query))(),
     teamStats: asked('teamStats', []),
     teamPitchingStats: asked('teamPitchingStats', []),
+    teamStatsTable: asked('teamStatsTable', {
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    }),
+    teamPitchingStatsTable: asked('teamPitchingStatsTable', {
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    }),
     standings: asked('standings', []),
     follows: asked('follows', [{ kind: 'team', id: hawks.id }]),
     follow: async (group: { kind: string; id: string }) => {
@@ -483,18 +492,24 @@ describe('TeamScreen batting and pitching tables', function () {
       rates: { avg: 0.667 }
     }
     const { client } = fakeClient({
-      teamStats: async () => [asBattingRow(line)],
-      teamPitchingStats: async () => [
-        asPitchingRow({
-          ...line,
-          shortName: 'Tyler G',
-          ip: '2.0',
-          outs: 6,
-          bf: 8,
-          r: 1,
-          rates: {}
-        })
-      ]
+      teamStatsTable: async () => ({
+        lines: [asBattingRow(line)],
+        statFlags: BASEBALL_STAT_FLAGS
+      }),
+      teamPitchingStatsTable: async () => ({
+        lines: [
+          asPitchingRow({
+            ...line,
+            shortName: 'Tyler G',
+            ip: '2.0',
+            outs: 6,
+            bf: 8,
+            r: 1,
+            rates: {}
+          })
+        ],
+        statFlags: BASEBALL_STAT_FLAGS
+      })
     })
     await render(
       <TeamScreen
@@ -564,7 +579,10 @@ describe('TeamScreen’s stat tables for a member', function () {
       rates: { avg: 0.667 }
     }
     const { client } = fakeClient({
-      teamStats: async () => [asBattingRow(line)]
+      teamStatsTable: async () => ({
+        lines: [asBattingRow(line)],
+        statFlags: BASEBALL_STAT_FLAGS
+      })
     })
     const opened: unknown[] = []
     await render(
@@ -584,6 +602,114 @@ describe('TeamScreen’s stat tables for a member', function () {
     expect(opened).deep.equals([
       [line.userId, 'Mookie B', { teamId: hawks.id }]
     ])
+  })
+})
+
+describe('TeamScreen’s stat tables by the games’ rules', function () {
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+  })
+
+  const IPRIDE: StatFlags = {
+    stealing: false,
+    hitBatter: false,
+    bunting: false,
+    balk: false,
+    wildPitch: false,
+    illegalPitch: true,
+    homeRunLimit: true,
+    sacrificeSlap: true,
+    mba: true
+  }
+  const line = {
+    userId: userIdOfGumbo(31),
+    shortName: 'Mookie B',
+    teamId: hawks.id,
+    pa: 4,
+    ab: 3,
+    h: 2,
+    singles: 2,
+    doubles: 0,
+    triples: 0,
+    hr: 0,
+    bb: 1,
+    k: 0,
+    hbp: 0,
+    rbi: 1,
+    rates: { avg: 0.667, mba: 0.75 }
+  }
+  /** The header labels the tables draw, each table's joined by a space. */
+  const headers = (): string[] =>
+    [...document.querySelectorAll('[data-testid="frozen-figures"]')].map(
+      figures =>
+        [...figures.querySelectorAll<HTMLElement>('*')]
+          .filter(node => node.children.length === 0)
+          .map(node => node.textContent ?? '')
+          .join(' ')
+    )
+
+  async function tablesUnder(flags: StatFlags): Promise<string[]> {
+    const { client, calls } = fakeClient({
+      teamStatsTable: async () => {
+        calls.asked.push('teamStatsTable')
+        return { lines: [asBattingRow(line)], statFlags: flags }
+      },
+      teamPitchingStatsTable: async () => {
+        calls.asked.push('teamPitchingStatsTable')
+        return {
+          lines: [
+            asPitchingRow({
+              ...line,
+              shortName: 'Tyler G',
+              ip: '2.0',
+              outs: 6,
+              bf: 8,
+              r: 1,
+              ilp: 1,
+              rates: {}
+            })
+          ],
+          statFlags: flags
+        }
+      }
+    })
+    await render(
+      <TeamScreen
+        client={client}
+        team={{ ...hawks, access: 'member' as const, onTeam: true }}
+        initialTab="stats"
+        onOpenGame={() => undefined}
+      />
+    )
+    expect(calls.asked)
+      .includes('teamStatsTable')
+      .and.includes('teamPitchingStatsTable')
+    expect(calls.asked)
+      .not.includes('teamStats')
+      .and.not.includes('teamPitchingStats')
+    return headers()
+  }
+
+  it('draws MBA and ILP, and not SB or BK, for iPride’s games', async function () {
+    const [batting, pitching] = await tablesUnder(IPRIDE)
+    expect(batting).match(/ AVG MBA /)
+    expect(batting).not.match(/ SB /)
+    expect(batting).includes('.750')
+    expect(pitching).match(/ ILP /)
+    expect(pitching).not.match(/ BK /)
+    expect(text()).includes('MBA - ')
+  })
+
+  it('draws today’s columns for Baseball’s', async function () {
+    const [batting, pitching] = await tablesUnder(BASEBALL_STAT_FLAGS)
+    expect(batting).match(/ AVG OBP /)
+    expect(batting).match(/ SB /)
+    expect(batting).not.includes('MBA')
+    expect(pitching).match(/ BK /)
+    expect(pitching).not.includes('ILP')
   })
 })
 
@@ -733,11 +859,14 @@ describe('a team’s page, from the first page of its lists', function () {
           counts
         }
       },
-      teamStats: async (_id: string, divisionId?: string) => {
+      teamStatsTable: async (_id: string, divisionId?: string) => {
         stats.push(divisionId)
-        return []
+        return { lines: [], statFlags: BASEBALL_STAT_FLAGS }
       },
-      teamPitchingStats: async () => [],
+      teamPitchingStatsTable: async () => ({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      }),
       standings: async () => []
     })
     await render(
@@ -818,8 +947,14 @@ describe('a team’s page, from the first page of its lists', function () {
           counts
         }
       },
-      teamStats: async () => [],
-      teamPitchingStats: async () => [],
+      teamStatsTable: async () => ({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      }),
+      teamPitchingStatsTable: async () => ({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      }),
       standings: async () => []
     })
     await render(

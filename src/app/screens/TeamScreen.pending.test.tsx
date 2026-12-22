@@ -10,6 +10,7 @@ import {
   type GameSummary,
   type TeamStationClient
 } from '../../common/api'
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { pageOfGames } from '../../test/pageOf'
 import { ThemeProvider } from '../theme/ThemeContext'
 import type { GameListOpenOptions } from './gameListOptions'
@@ -56,8 +57,14 @@ async function render(
     teamGamesPage: async (_id: string, query?: GamesPageQuery) =>
       pageOfGames([row], query),
     roster: async () => [],
-    teamStats: async () => [],
-    teamPitchingStats: async () => [],
+    teamStatsTable: async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    }),
+    teamPitchingStatsTable: async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    }),
     standings: async () => []
   } as unknown as TeamStationClient
   host = document.createElement('div')
