@@ -258,14 +258,24 @@ async function motionSteps(
 
   await audit.step('02-stage-two-photos', async () => {
     await chat.open(s.main)
-    await audit.change('first-chip', 1, async () => {
-      await chat.pick(photo('landscape.jpg', 900, 600, 90))
-      await chat.stagedCount(1)
-    })
-    await audit.change('second-chip', 1, async () => {
-      await chat.pick(photo('tall.jpg', 600, 900, 140))
-      await chat.stagedCount(2)
-    })
+    await audit.change(
+      'first-chip',
+      1,
+      async () => {
+        await chat.pick(photo('landscape.jpg', 900, 600, 90))
+        await chat.stagedCount(1)
+      },
+      { pickerOnPhone: true }
+    )
+    await audit.change(
+      'second-chip',
+      1,
+      async () => {
+        await chat.pick(photo('tall.jpg', 600, 900, 140))
+        await chat.stagedCount(2)
+      },
+      { pickerOnPhone: true }
+    )
   })
   await audit.step('03-remove-one', async () => {
     await audit.change('chip-removed', 1, async () => {

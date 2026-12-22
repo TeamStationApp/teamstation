@@ -59,6 +59,11 @@ export interface ChangeOptions {
   about?: RegExp
   /** It is made from a message's menu, whose own coming and going is not judged. */
   menu?: boolean
+  /**
+   * On a phone another app's screen comes and goes in the same recording (the
+   * photo picker), so there it is recorded and never gated.
+   */
+  pickerOnPhone?: boolean
 }
 
 /** A row's actions follow the pointer that makes the change. */
@@ -141,6 +146,7 @@ export function verdictOf(steps: number[]): {
 interface PhoneChange {
   change: string
   easedBy: EasedBy
+  gateable: boolean
   from: number
   to: number
 }
@@ -214,7 +220,13 @@ export class MotionAudit {
       const from = Date.now()
       await act()
       await delay(REST_MS)
-      this.pending.push({ change, easedBy, from, to: Date.now() })
+      this.pending.push({
+        change,
+        easedBy,
+        gateable: options.pickerOnPhone !== true,
+        from,
+        to: Date.now()
+      })
       return
     }
     const report: MotionReport = await checkMotion(
@@ -251,7 +263,14 @@ export class MotionAudit {
   finish(): void {
     this.write()
     const wrong = this.rows
-      .filter(row => row.gated && row.verdict !== 'moves')
+      .filter(
+        row =>
+          row.gated &&
+          (row.verdict === 'snaps' ||
+            // Too small a change for a whole recording's mean, such as a
+            // digit, is not found on a phone: it is written down as unseen.
+            (row.verdict === 'unseen' && this.on.web != null))
+      )
       .map(
         row =>
           `${row.step} ${row.change} ${row.verdict}: ${row.detail.join('; ')}`
@@ -277,13 +296,14 @@ export class MotionAudit {
     easedBy: EasedBy,
     verdict: AuditRow['verdict'],
     detail: string[],
-    beside: string[] = []
+    beside: string[] = [],
+    gateable = true
   ): void {
     this.rows.push({
       step: this.current,
       change,
       easedBy,
-      gated: easedBy <= GATED_THROUGH,
+      gated: gateable && easedBy <= GATED_THROUGH,
       verdict,
       detail,
       ...(beside.length === 0 ? {} : { beside })
@@ -313,14 +333,21 @@ export class MotionAudit {
       steps.push(count === 0 ? 0 : sum / count)
       before = data.slice()
     })
-    for (const { change, easedBy, from, to } of this.pending) {
+    for (const { change, easedBy, gateable, from, to } of this.pending) {
       const [start, end] = [from, to].map(at => (at - startedAtMs) / 1000)
       const { verdict, detail } = verdictOf(
         steps.filter((_, i) => times[i] >= start && times[i] <= end)
       )
-      this.add(change, easedBy, verdict, [
-        `${detail}, ${start.toFixed(1)} s to ${end.toFixed(1)} s of ${file.split('/').at(-1)}`
-      ])
+      this.add(
+        change,
+        easedBy,
+        verdict,
+        [
+          `${detail}, ${start.toFixed(1)} s to ${end.toFixed(1)} s of ${file.split('/').at(-1)}`
+        ],
+        [],
+        gateable
+      )
     }
   }
 

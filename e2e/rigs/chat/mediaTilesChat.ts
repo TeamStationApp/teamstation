@@ -76,9 +76,10 @@ export class MediaTilesChat {
     // Attach is 44 points wide everywhere.
     chat.unit = toggle.width / 44
     if (ui.web == null) {
-      const screen = flattenPublicHierarchy(await ui.m.hierarchy()).find(
-        node => node.bounds != null && node.bounds.width > 0
-      )?.bounds
+      // The window is the largest frame in the tree, whatever comes first.
+      const screen = flattenPublicHierarchy(await ui.m.hierarchy())
+        .flatMap(node => (node.bounds == null ? [] : [node.bounds]))
+        .sort((a, b) => b.width * b.height - a.width * a.height)[0]
       assert(screen != null, 'The app’s window must have a frame')
       chat.window = screen
     }
@@ -208,9 +209,11 @@ export class MediaTilesChat {
     while (left > this.points(3)) {
       const move = Math.min(span, left)
       const from = by > 0 ? top : top + span
+      // A finger moves a few points before the list goes with it.
+      const drag = Math.sign(by) * (move + this.points(8))
       await this.m.dragAndDrop({
         from: { point: `${x},${Math.round(from)}` },
-        to: { point: `${x},${Math.round(from + Math.sign(by) * move)}` },
+        to: { point: `${x},${Math.round(from + drag)}` },
         holdDuration: 10,
         duration: 400
       })
@@ -244,7 +247,7 @@ export class MediaTilesChat {
         await this.scrollUp(this.points(400))
         continue
       }
-      if (Math.abs(box.y - y) <= this.points(6)) return
+      if (Math.abs(box.y - y) <= this.points(this.phone ? 10 : 6)) return
       await this.scrollUp(y - box.y)
     }
     assert.fail('The message must reach its place under the header')
