@@ -1,13 +1,9 @@
-import { asBoolean, asNumber, asObject, asOptional } from 'cleaners'
+import { asBoolean, asObject, asOptional } from 'cleaners'
 
-/** Missing source detail is unknown, including rows awaiting a rebuild. */
-export function asStatCount(raw: unknown): number | null {
-  if (raw == null) return null
-  const value = asNumber(raw)
-  if (!Number.isSafeInteger(value) || value < 0)
-    throw new TypeError('Expected a nonnegative statistic')
-  return value
-}
+import { type AdvancedStats, asAdvancedStats } from './advancedStats'
+import { asStatCount } from './statCount'
+
+export { asStatCount }
 
 /**
  * A count added after rows were first stored. A row without it was built
@@ -41,7 +37,18 @@ export const asStatExtras = asObject({
   /** Home runs over the limit: each an at-bat and an out. */
   hrx: asOptional(asAddedCount, 0),
   /** Sacrifice slaps: plate appearances that are no at-bat. */
-  sacSlap: asOptional(asAddedCount, 0)
+  sacSlap: asOptional(asAddedCount, 0),
+  /**
+   * His pitch count at the first pitch to the last batter he threw to: one
+   * pitcher's in one game, never summed.
+   */
+  lbfp: asStatCount,
+  /**
+   * The counts behind the advanced stats. Null on a row not yet built with
+   * them, and on every row read without asking for them (`statRows`).
+   */
+  advanced: (raw: unknown): AdvancedStats | null =>
+    raw == null ? null : asAdvancedStats(raw)
 })
 export type StatExtras = ReturnType<typeof asStatExtras>
 
@@ -66,7 +73,9 @@ export function emptyStatExtras(): StatExtras {
     wp: 0,
     ilp: 0,
     hrx: 0,
-    sacSlap: 0
+    sacSlap: 0,
+    lbfp: null,
+    advanced: null
   }
 }
 

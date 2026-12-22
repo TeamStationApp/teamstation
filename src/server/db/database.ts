@@ -173,6 +173,11 @@ export interface DivisionsTable {
   era_innings: number | null
   /** Feet from home plate to the fence. Null takes the league's. */
   fence_distance_ft: number | null
+  /**
+   * The exit velocity, in mph, its games count a hard hit ball from, or null
+   * for `DEFAULT_HARD_HIT_MPH` (152advancedStats).
+   */
+  hard_hit_mph: number | null
   spectator_access: Generated<'team' | 'division'>
   /** Its stored Game Rules `{preset?, overrides?}`, or null for none (149gameRules). */
   game_rules: Json | null
@@ -987,6 +992,12 @@ export interface GameStatsStateTable {
   retry_at: Timestamp | null
   requested_at: Timestamp
   built_at: Timestamp | null
+  /** The version of the builder's counting the last build used (152advancedStats). */
+  counting: Generated<number>
+  /** The generation that build was of: behind `built_generation` after an older builder's. */
+  counted_generation: Generated<number>
+  /** The hard-hit speed it counted by, or null when no ball has an exit velocity. */
+  hard_hit_mph: number | null
 }
 
 /**
