@@ -38,6 +38,7 @@ import {
 import { exitWipes, SCOREBOARD_BOARD_SIZE } from '../../common/scoreboard'
 import { wallAt, type WallTimeline } from '../../common/wallTimeline'
 import { useMotionPreference } from '../components/useMotionPreference'
+import { useGameClock } from '../player/gameClock'
 import { livePlaybackRetryDelay } from '../player/liveRejoin'
 import type { Rect as TileRect } from '../player/multiCam/layout'
 import type { PlayerLayout, ReelInput } from '../player/multiCam/playerLayout'
@@ -414,6 +415,16 @@ export function TvPlayer({
       afterSeek.current()
     }, SEEK_SETTLE_MS)
   }
+  // The game's one clock: the scrubber's window and its label's zero. Set
+  // on the held clock as it renders, so the scrubber drawn in the same
+  // render reads it; the clock made for a new game is given it again. A
+  // live camera has no window to scrub ('LIVE'), so a live game is not
+  // polled for it.
+  const recorded = angles !== null && !live
+  const gameClock = useGameClock(client, recorded ? request.game.id : null)
+  clock.current.game = gameClock
+  clock.current.startAt = wallOfStart(request.game.startAt)
+  const label = useCallback((at: number): string => clock.current.label(at), [])
   useLayoutEffect(() => {
     boardClock.sample(clock.current.wall)
   }, [boardClock, wall])
@@ -1054,11 +1065,7 @@ export function TvPlayer({
   const chooseClip = (clip: TvHighlight, sourceIndex = 0): void => {
     const timeline = clock.current.ports[sourceIndex]?.timeline
     if (timeline === undefined) return
-    const start = wallAt(timeline.anchors, clip.startOffsetSec * 1000)
-    const end =
-      clip.endOffsetSec === undefined
-        ? null
-        : wallAt(timeline.anchors, clip.endOffsetSec * 1000)
+    const { start, end } = clipMoments(clip, timeline)
     if (start === null) {
       setError('This highlight has no video timeline.')
       return
@@ -1134,17 +1141,14 @@ export function TvPlayer({
       const capturedGeneration = generation.current
       const clip = pendingClip.current
       const source = angles?.findIndex(a => a.video.id === clip.videoId) ?? -1
-      if (source >= 0) chooseClip(clip, source)
+      if (source >= 0 || clip.startWallMs != null)
+        chooseClip(clip, Math.max(0, source))
       else
         client
           .wallTimeline(clip.videoId)
           .then(timeline => {
             if (capturedGeneration !== generation.current) return
-            const start = wallAt(timeline.anchors, clip.startOffsetSec * 1000)
-            const end =
-              clip.endOffsetSec === undefined
-                ? null
-                : wallAt(timeline.anchors, clip.endOffsetSec * 1000)
+            const { start, end } = clipMoments(clip, timeline)
             if (start !== null) {
               clock.current.seek(start)
               dispatch({ type: 'clip', id: clip.eventId, end })
@@ -1507,6 +1511,7 @@ export function TvPlayer({
           ref={scrubber}
           wall={wall}
           extent={extent}
+          label={label}
           width={scrubWidth}
         />
       )}
@@ -2223,6 +2228,31 @@ function PanelGradient({
     </View>
   )
 }
+/** The game's start time in ms, or null with none. */
+function wallOfStart(startAt: string | null | undefined): number | null {
+  const ms = Date.parse(startAt ?? '')
+  return Number.isFinite(ms) ? ms : null
+}
+
+/**
+ * A highlight's lead-in and tail on the wall clock: the play's own moments
+ * (`startWallMs`, `endWallMs`), the same on every angle, where the server
+ * sent them; else its offsets in its recording, placed through `timeline`.
+ */
+function clipMoments(
+  clip: TvHighlight,
+  timeline: WallTimeline
+): { start: number | null; end: number | null } {
+  const start =
+    clip.startWallMs ?? wallAt(timeline.anchors, clip.startOffsetSec * 1000)
+  const end =
+    clip.endWallMs ??
+    (clip.endOffsetSec === undefined
+      ? null
+      : wallAt(timeline.anchors, clip.endOffsetSec * 1000))
+  return { start, end }
+}
+
 interface ScrubberHandle {
   preview: (wall: number | null) => void
 }
@@ -2233,9 +2263,11 @@ const Scrubber = React.forwardRef<
   {
     wall: number | null
     extent: { start: number; end: number } | null
+    /** The game-clock label of a wall time (`PlaybackClock.label`). */
+    label: (wall: number) => string
     width: React.RefObject<number>
   }
->(function Scrubber({ wall, extent, width }, ref) {
+>(function Scrubber({ wall, extent, label, width }, ref) {
   const [preview, setPreview] = useState<number | null>(null)
   React.useImperativeHandle(ref, () => ({ preview: setPreview }), [])
   const position = preview ?? wall
@@ -2244,14 +2276,10 @@ const Scrubber = React.forwardRef<
       ? 0
       : Math.max(0, (position - extent.start) / 1000)
   const duration = extent === null ? 0 : (extent.end - extent.start) / 1000
-  const timeLabel = (seconds: number): string => {
-    const total = Math.floor(seconds)
-    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
-  }
   return (
     <View testID="tv-scrubber" pointerEvents="none" style={styles.scrubber}>
-      <Text testID="tv-current-time" style={styles.copy}>
-        {extent === null ? 'LIVE' : timeLabel(elapsed)}
+      <Text testID="tv-current-time" style={styles.time}>
+        {extent === null ? 'LIVE' : label(position ?? extent.start)}
       </Text>
       <View
         testID="tv-scrub-track"
@@ -2270,8 +2298,8 @@ const Scrubber = React.forwardRef<
           ]}
         />
       </View>
-      <Text testID="tv-total-time" style={styles.copy}>
-        {extent === null ? 'Seeking unavailable' : timeLabel(duration)}
+      <Text testID="tv-total-time" style={styles.time}>
+        {extent === null ? 'Seeking unavailable' : label(extent.end)}
       </Text>
     </View>
   )
@@ -2301,6 +2329,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center'
   },
   copy: { color: '#fff', fontSize: 25 },
+  // The scrub line's labels hold one width for every reading up to
+  // `0:00:00` (about 104 wide at this size), so the track beside them stays
+  // put as the game clock grows: the web and phone bar's 3.5 rem at its
+  // 0.75 rem type (`barParts.tsx` `time`), at the TV's 25.
+  time: { color: '#fff', fontSize: 25, minWidth: 117, textAlign: 'center' },
   small: { color: '#ddd', fontSize: 16.5 },
   statsNote: { color: '#fff', fontSize: 18.75 },
   heading: { color: '#fff', fontSize: 30, fontWeight: '700', marginBottom: 16 },
