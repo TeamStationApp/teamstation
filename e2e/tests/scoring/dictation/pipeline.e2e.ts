@@ -30,13 +30,17 @@ import {
 import type { Page } from '../../../core/web'
 import { clearSignInLimits, stackSql } from '../../../rigs/coach/coachApp'
 import { fakeMicrophone } from '../../../rigs/fakeMicrophone'
+import { placeFielder, setTrajectory } from '../../../rigs/fieldPointer'
+import { pause } from '../../../rigs/platform/scoringRunner'
+import { withReader } from '../../../rigs/readerSession'
 import {
-  maestroDriver,
-  placeFielder,
-  setTrajectory
-} from '../../../rigs/fieldPointer'
-import { scriptLiteral } from '../../../rigs/pageScript'
+  installRequestWatch,
+  openLines,
+  requestsNow
+} from '../../../rigs/requestWatch'
 import { maestroPage, playClip } from '../../../rigs/scoring/maestroPage'
+import { startFilm } from '../../../rigs/scoring/motionSteps'
+import { fieldDriver } from '../../../rigs/scoring/scoringPage'
 
 /**
  * Dictation end to end: a faked microphone plays a clip into the scoring
@@ -46,9 +50,8 @@ import { maestroPage, playClip } from '../../../rigs/scoring/maestroPage'
  * at 1200×900, signs in through the password form as its scorer. A scenario
  * that renames players writes to the stack's database (`stackSql`).
  *
- * The microphone is `fakeMicrophone`, installed before the page loads
- * (`emulation.beforeLoad`), which the test plays each clip into once the
- * button is held. Everything after it — the AudioWorklet, the PCM, the
+ * The microphone is `fakeMicrophone`, put in the game's page before it opens
+ * scoring, which the test plays each clip into once the button is held. Everything after it — the AudioWorklet, the PCM, the
  * socket, the server, the model — is the real path.
  *
  * E5 needs the API started with its dictation provider unreachable, and E8
@@ -59,20 +62,6 @@ import { maestroPage, playClip } from '../../../rigs/scoring/maestroPage'
  * around it: `pipeline(ctx)` builds the suite on the scenario's own context.
  */
 const ROOT = join(__dirname, '../../../..')
-
-/** Keeps React's fiber roots on `window.qaRoots`, for reading the field's scene. */
-const SCENE_PROBE = `(() => {
-  window.qaRoots = []
-  window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
-    supportsFiber: true,
-    renderers: new Map(),
-    inject() { return 1 },
-    onCommitFiberRoot(_id, root) {
-      if (!window.qaRoots.includes(root)) window.qaRoots.push(root)
-    },
-    onCommitFiberUnmount() {}
-  }
-})();`
 
 /** Keeps every dictation frame, both ways, on `window.__dictation`. Page code. */
 function watchDictation(): void {
@@ -120,72 +109,6 @@ function watchDictation(): void {
  * utterance. No stack route reads it, so that check is not made here.
  */
 const API_LOG: { read: () => string } | undefined = undefined
-
-/** A page's requests that have no answer yet, each as "POST /api/v1/… for 3 s". */
-interface OpenRequests {
-  /** The writes to the API (saves), or with `false` everything else. */
-  open: (writes: boolean) => string[]
-}
-
-/** Whether a request is a write to the API: not a read, and not an analytics beacon. */
-function isApiWrite(method: string, url: string): boolean {
-  const path = new URL(url).pathname
-  return (
-    method !== 'GET' &&
-    method !== 'HEAD' &&
-    method !== 'OPTIONS' &&
-    path.startsWith('/api/') &&
-    !path.startsWith('/api/v1/analytics/')
-  )
-}
-
-/** The events a page tells of its requests, as `watchRequests` hears them. */
-interface RequestEvents {
-  on: (
-    event: 'request' | 'response' | 'requestfinished' | 'requestfailed',
-    listener: (arg: any) => void
-  ) => unknown
-}
-interface WatchedRequest {
-  method: () => string
-  url: () => string
-}
-
-/**
- * Watches `page`'s requests from now on. A response answers a request:
- * puppeteer can hold back `requestfinished` for one whose extra-info event
- * never comes, while its response has arrived.
- */
-function watchRequests(
-  page: RequestEvents,
-  now: () => number = Date.now
-): OpenRequests {
-  const open = new Map<WatchedRequest, number>()
-  const done = (request: WatchedRequest): void => {
-    open.delete(request)
-  }
-  page.on('request', (request: WatchedRequest) => {
-    open.set(request, now())
-  })
-  page.on('response', (response: { request: () => WatchedRequest }) => {
-    done(response.request())
-  })
-  page.on('requestfinished', done)
-  page.on('requestfailed', done)
-  return {
-    open: writes =>
-      [...open.entries()]
-        .filter(
-          ([request]) => isApiWrite(request.method(), request.url()) === writes
-        )
-        .sort((a, b) => a[1] - b[1])
-        .map(([request, sent]) => {
-          const url = new URL(request.url())
-          const age = Math.floor((now() - sent) / 1000)
-          return `${request.method()} ${url.origin}${url.pathname} for ${age} s`
-        })
-  }
-}
 
 /** The first line of `stack` past its own function's: where a helper was called from. */
 function callerOf(stack: string | undefined): string {
@@ -245,18 +168,12 @@ function pipeline(ctx: HarnessContext): Suite {
   }
   /** The browser page each session opened, and the maestro-d device that acts on it. */
   const devices = new WeakMap<Page>()
+  /** The session each page is read through, for its request watch. */
+  const webs = new WeakMap<Page, WebSession['web']>()
   const mOf = (page: Page): any => {
     const m = devices.get(page)
     if (m == null) throw new HarnessError('this page has no maestro-d device')
     return m
-  }
-  /** Each opened page's requests still unanswered (`watchRequests`). */
-  const pageRequests = new WeakMap<Page, OpenRequests>()
-  const requestsOf = (page: Page): OpenRequests => {
-    const requests = pageRequests.get(page)
-    if (requests == null)
-      throw new HarnessError('this page has no request watch')
-    return requests
   }
   /** The world the scorer signed in from, and its accounts by API session. */
   let first: FixtureManifest | undefined
@@ -443,34 +360,17 @@ function pipeline(ctx: HarnessContext): Suite {
     browser: Browser,
     token: string,
     gameId: string,
-    clip?: string
+    clip?: string,
+    size = { width: 1200, height: 900 }
   ): Promise<Page> {
     const account = accounts.get(token)
     if (account == null) throw new HarnessError('no account for this session')
-    // Before the page's own scripts: the scene probe, the clip's microphone,
-    // and every dictation frame, both ways, for the assertions below. The
-    // scoring screen's game socket is not watched: only the dictation socket.
-    const session = await ctx.browser(
-      { width: 1200, height: 900 },
-      {
-        observeNetwork: true,
-        beforeLoad: [
-          SCENE_PROBE,
-          clip == null
-            ? ''
-            : `(${fakeMicrophone.toString()})(${scriptLiteral(readFileSync(clip).toString('base64'))});`,
-          `(${watchDictation.toString()})();`
-        ].join('\n')
-      }
-    )
+    const session = withReader(await ctx.browser(size))
     browser.sessions.push(session)
     const page = maestroPage(session.page, session.m)
     devices.set(page, session.m)
-    pageRequests.set(page, watchRequests(session.page))
+    webs.set(page, session.web)
     page.setDefaultTimeout(30000)
-    session.page.on('pageerror', error => {
-      log(`Browser error: ${String(error)}`)
-    })
     await clearSignInLimits(ctx)
     await session.m.openLink({ link: `${APP}/` })
     await signInWithPassword(session.m, account)
@@ -491,6 +391,14 @@ function pipeline(ctx: HarnessContext): Suite {
         )
         throw error
       })
+    // In the page the rest of the row stays on, before it opens scoring: the
+    // clip's microphone, every dictation frame, both ways, for the assertions
+    // below, and the watch `waitSaved` counts writes by. The scoring screen's
+    // game socket is not watched: only the dictation socket.
+    if (clip != null)
+      await page.evaluate(fakeMicrophone, readFileSync(clip).toString('base64'))
+    await page.evaluate(watchDictation)
+    await page.evaluate(installRequestWatch)
     await page.locator('[aria-label="Score"]').click()
     await page.waitForFunction(() => location.pathname.endsWith('/score-game'))
     trace('open: score-game')
@@ -584,22 +492,33 @@ function pipeline(ctx: HarnessContext): Suite {
    */
   async function waitSaved(page: Page): Promise<void> {
     const at = callerOf(new Error().stack)
-    const requests = requestsOf(page)
+    const web = webs.get(page)
+    if (web == null) throw new HarnessError('this page has no request watch')
     const end = Date.now() + 30000
+    let last = await requestsNow(web)
     for (let quiet = 0; quiet < 5;) {
       if (Date.now() > end) {
-        const others = requests.open(false)
+        const others = openLines(last, false)
         throw new Error(
-          `waitSaved (${at}): saves outstanding after 30 s: ${requests.open(true).join(', ')}; other requests open: ${others.length === 0 ? 'none' : others.join(', ')}`
+          `waitSaved (${at}): saves outstanding after 30 s: ${openLines(last, true).join(', ')}; other requests open: ${others.length === 0 ? 'none' : others.join(', ')}`
         )
       }
       await new Promise(resolve => setTimeout(resolve, 100))
-      quiet = requests.open(true).length === 0 ? quiet + 1 : 0
+      const next = await requestsNow(web)
+      quiet =
+        openLines(next, true).length === 0 && next.writes === last.writes
+          ? quiet + 1
+          : 0
+      last = next
     }
+    if (last.unseen.length > 0)
+      throw new HarnessError(
+        `waitSaved (${at}): the page's request watch missed ${last.unseen.join(', ')}`
+      )
     // What kept the page from going idle, for the trace.
-    const lingering = requests
-      .open(false)
-      .filter(line => !line.endsWith(' for 0 s'))
+    const lingering = openLines(last, false).filter(
+      line => !line.endsWith(' for 0 s')
+    )
     if (lingering.length > 0)
       trace(`waitSaved (${at}): open, not saves: ${lingering.join(', ')}`)
     await page
@@ -1394,19 +1313,70 @@ function pipeline(ctx: HarnessContext): Suite {
     it('E16: a fielder’s choice with two runners asks which were out', async function () {
       const gameId = (await scoringGame()).games[0]
       await walks(scorer, gameId, 2)
-      const { reply, page, browser } = await dictate(
-        scorer,
-        gameId,
-        'fieldersChoice',
-        false
-      )
+      const browser = await launch()
       try {
+        const page = await open(
+          browser,
+          scorer,
+          gameId,
+          clipFile('fieldersChoice').path,
+          // A phone's window, as a scorer has it.
+          { width: 390, height: 844 }
+        )
+        await switchOn(page)
+        const stop = await startFilm(
+          ctx,
+          mOf(page),
+          'dictation-question-motion.mp4'
+        )
+        await hold(page)
+        const reply = await answered(page)
         // The LLM sends the play; the screen asks, in a modal, which runners
         // were out.
         expect(reply.kind, JSON.stringify(reply)).equals('actions')
-        await page.waitForSelector('[aria-label="Dictation question"]')
+        const question = '[aria-label="Dictation question"]'
+        await page.waitForSelector(question)
         const box = '[aria-label="Visitor 01 out at third"]'
         await page.waitForSelector(box)
+        await pause(600)
+        await mOf(page).takeScreenshot({
+          path: ctx.artifact('dictation-question.png')
+        })
+        const buttons = (await page.$$eval(
+          `${question} [role="button"]`,
+          nodes =>
+            nodes.map(node => {
+              const { top, bottom } = node.getBoundingClientRect()
+              return {
+                label: String(node.getAttribute('aria-label')),
+                fill: getComputedStyle(node).backgroundColor,
+                top,
+                bottom
+              }
+            })
+        )) as Array<{
+          label: string
+          fill: string
+          top: number
+          bottom: number
+        }>
+        expect(buttons.map(button => button.label)).deep.equals([
+          'Record',
+          'Dismiss question'
+        ])
+        expect(buttons[1].top - buttons[0].bottom).at.least(15.5)
+        expect(buttons[1].fill).equals('rgb(102, 102, 102)')
+        // A pick on and off again: Record says what it would record.
+        const records = async (): Promise<string> =>
+          await page.$eval('[aria-label="Record"]', node =>
+            String(node.textContent)
+          )
+        await page.locator(box).click()
+        await pause(600)
+        expect(await records()).equals('Record')
+        await page.locator(box).click()
+        await pause(600)
+        expect(await records()).equals('Record — nobody out')
         expect(
           await page.$('[aria-label="Visitor 02 out at second"]')
         ).not.equal(null)
@@ -1426,6 +1396,13 @@ function pipeline(ctx: HarnessContext): Suite {
         )
         await page.locator(box).click()
         await page.locator('[aria-label="Record"]').click()
+        await page.waitForFunction(
+          css => document.querySelector(css) == null,
+          {},
+          question
+        )
+        await pause(600)
+        await stop()
         await finishAtBat(page)
         await nothingToTap(page)
         await waitSaved(page)
@@ -1444,6 +1421,93 @@ function pipeline(ctx: HarnessContext): Suite {
         await page.locator(`[aria-label="${undo}"]`).click()
         await waitSaved(page)
         expect(await summary(page)).includes('0 outs')
+      } finally {
+        await browser.close()
+      }
+    })
+
+    it('E24: a ball in play with no result asks what happened, and a press answers', async function () {
+      const gameId = (await scoringGame()).games[0]
+      const browser = await launch()
+      try {
+        const page = await open(
+          browser,
+          scorer,
+          gameId,
+          clipFile('groundBallShortstop').path,
+          // A phone's window, as a scorer has it.
+          { width: 390, height: 844 }
+        )
+        await switchOn(page)
+        await hold(page)
+        const reply = await answered(page)
+        // The LLM sends the ball in play; the screen asks how it ended.
+        expect(reply.kind, JSON.stringify(reply)).equals('actions')
+        const question = '[aria-label="Dictation question"]'
+        await page.waitForSelector(question)
+        await page.waitForSelector('[aria-label="Dismiss question"]')
+        await pause(600)
+        await mOf(page).takeScreenshot({
+          path: ctx.artifact('dictation-options.png')
+        })
+        expect(
+          await page.$eval(question, node => String(node.textContent))
+        ).includes('What happened on the play?')
+        const options = (await page.$$eval(
+          `${question} [role="button"]`,
+          nodes =>
+            nodes.map(node => {
+              const { top, bottom } = node.getBoundingClientRect()
+              const { backgroundColor, borderTopLeftRadius } =
+                getComputedStyle(node)
+              return {
+                label: String(node.getAttribute('aria-label')),
+                fill: backgroundColor,
+                round: parseFloat(borderTopLeftRadius) >= (bottom - top) / 2,
+                top,
+                bottom
+              }
+            })
+        )) as Array<{
+          label: string
+          fill: string
+          round: boolean
+          top: number
+          bottom: number
+        }>
+        // Every answer and Dismiss, and no End Game.
+        expect(options.map(option => option.label)).deep.equals([
+          'Caught for an out',
+          'Thrown out',
+          "Fielder's choice",
+          'Single',
+          'Double',
+          'Triple',
+          'Home run',
+          'Reached on an error',
+          'Dismiss question'
+        ])
+        for (const [at, option] of options.entries()) {
+          expect(option.fill, option.label).equals('rgb(102, 102, 102)')
+          expect(option.round, `${option.label} is a pill`).equals(true)
+          if (at > 0)
+            expect(
+              option.top - options[at - 1].bottom,
+              `above ${option.label}`
+            ).closeTo(16, 0.5)
+        }
+        await page.locator('[aria-label="Thrown out"]').click()
+        await page.waitForFunction(
+          css => document.querySelector(css) == null,
+          {},
+          question
+        )
+        await finishAtBat(page)
+        await nothingToTap(page)
+        await waitSaved(page)
+        expect(await summary(page)).includes('1 outs')
+        const play = await playOf(scorer, gameId, 'field_out')
+        expect(endsOf(play).batter).includes('out')
       } finally {
         await browser.close()
       }
@@ -2073,7 +2137,7 @@ function pipeline(ctx: HarnessContext): Suite {
       const setup = await launch()
       try {
         const page = await open(setup, scorer, tapped)
-        const field = maestroDriver(mOf(page))
+        const field = fieldDriver(mOf(page))
         const hitTo = async (
           outcome: string,
           position: string,
@@ -2291,6 +2355,7 @@ const TITLES = [
   'E19: the log has what was said on the right, what was done on the left, and Undo by voice',
   'E20: where the ball went, a caught foul, a foul tip, and a throw home',
   'E21: a steal whose runner scored, and a caught foul with a runner tagging up',
+  'E24: a ball in play with no result asks what happened, and a press answers',
   'E3: a play the rules engine refuses is shown and nothing changes',
   'E3c: a sentence while a play is being drawn is refused whole, with the reason',
   'E3b: "whiffed, K" is one pitch; "beaned" is a hit by pitch; a dropped third strike is the only result strikeout',

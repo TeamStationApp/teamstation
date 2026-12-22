@@ -11,6 +11,7 @@ import {
   overrideBases,
   present,
   press,
+  pressUncovered,
   ready,
   shown,
   withGame
@@ -74,7 +75,8 @@ export default defineHarness({
         for (const how of ['Cancel', 'Dismiss sheet', 'Escape']) {
           await propose(desk)
           if (how === 'Escape') await key(desk, 'escape')
-          else await press(desk, how)
+          else if (how === 'Cancel') await press(desk, how)
+          else await pressUncovered(desk, labelled(how))
           await gone(desk, STEAL)
           await draftGone(
             desk,

@@ -30,6 +30,15 @@ row dividers; their identity layout is still a row, never a pill.
 A grid of plain cells is a row picker too: the calendar's days and the
 month grid. Its cells are text, the chosen one shaded, with no pill shell.
 
+**Exception: a scoring decision's options.** The sheet that asks about a
+play (why a runner moved, who made the error) and the question dictation asks
+draw each answer as its own gray pill, `DecisionOption` in
+`ScoringDecisionSheet`: one tap answers, nothing stays selected, and a row's
+hairline is too easy to miss with an eye on the game. The pills stand 1 rem
+apart, in one column, or in two for players. The sheet fits them, up to 80% of
+the screen, past which they scroll. Their gray is not the green of a primary
+action, so none reads as the one to choose.
+
 ### Pills are for one row of a few choices
 
 Pills (`SegmentedPill`, `PillTabs`) are for two to four mutually exclusive

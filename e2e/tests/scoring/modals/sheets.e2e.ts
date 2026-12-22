@@ -243,7 +243,7 @@ export async function openErrorDecision(run: Sheets): Promise<void> {
   await s.shown('Who committed the error')
 }
 
-/** End Game from an at-bat, a ball in play, an error's credit and the tiebreaker. */
+/** End Game, from the menu: of an open at-bat, a ball in play and a game with no at-bat. */
 export async function endGameBehavior(run: Sheets): Promise<void> {
   const { s } = run
   await open(run)
@@ -316,20 +316,6 @@ export async function endGameBehavior(run: Sheets): Promise<void> {
     'Undo brings the ball in play back as it was'
   )
 
-  await openErrorDecision(run)
-  await s.tap('End Game')
-  await s.shown('What is still undecided is left undecided')
-  await s.tap('Cancel')
-  await s.shown('Who committed the error')
-  await s.tap('End Game')
-  await s.tap('Confirm End Game')
-  const filed = await waitForBook(
-    run,
-    game => game.currentPlay == null && game.plays.length === 2,
-    'the chosen result and the final score'
-  )
-  assert.equal(filed.plays[0].result?.eventType, 'field_error')
-
   await open(run)
   await s.menu('Set Team Rosters')
   await s.shown('Roster')
@@ -343,13 +329,6 @@ export async function endGameBehavior(run: Sheets): Promise<void> {
     await s.shown('Undo takes it back')
     await s.shown('Owls 0 · Hawks 0')
   }
-  await s.tap('Cancel')
-  await s.tap('More')
-  await s.tap('Place a Runner (Tiebreaker)')
-  await s.tap('End Game')
-  await s.tap('Cancel')
-  await s.shown('Place runner on base')
-  await s.tap('End Game')
   await s.tap('Confirm End Game')
   await s.shown('Game over')
 }

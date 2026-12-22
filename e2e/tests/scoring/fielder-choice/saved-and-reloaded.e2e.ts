@@ -8,6 +8,7 @@ import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { placeOffered } from '../../../rigs/fieldPointer'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { SAVED_PLAY } from '../../../rigs/scoring/gameWrites'
 import {
   apiRead,
   basesOf,
@@ -176,6 +177,7 @@ async function layoutHolds(s: Scoring): Promise<void> {
       }
     }
   })
+  await resize(s, { width: 1200, height: 900 })
 }
 
 /**
@@ -191,7 +193,7 @@ async function completes(
   mask: number,
   outIds: number[]
 ): Promise<void> {
-  await withScoring(ctx, { observeNetwork: true }, async s => {
+  await withScoring(ctx, { watchWrites: 'bodies' }, async s => {
     const press = async (label: string): Promise<void> => {
       await s.scorer.press(
         `${labelled(label)}:not([aria-disabled="true"])`,
@@ -244,7 +246,9 @@ async function completes(
       )) as string[]
       await press(choices[mask === 3 ? 1 : choices.length - 1])
     }
-    await resize(s, { width: 1200, height: 900 })
+    expect(await s.page.evaluate('[innerWidth, innerHeight]')).deep.equals([
+      1200, 900
+    ])
     await shown(s, labelled('Time to edit play'), 30000)
     const homeDecision = await count(s, labelStarts('Home plate decision'))
     await tap(s, 'Finish at-bat')
@@ -252,7 +256,27 @@ async function completes(
     const expectedRuns = (mask & 4) !== 0 && !outIds.includes(8) ? 1 : 0
     const score = `Owls ${expectedRuns} · Hawks 0`
     await shown(s, labelHolds(score))
-    const bodies = await Promise.all(s.saves)
+    const { game } = s.scorer
+    const writes = await game.settle({
+      // Each runner put on, the swing, the choice, its fielding and Finish.
+      writes: [game.saves(ids.length + 4)],
+      changes: {
+        ...SAVED_PLAY,
+        'events.plays': after => {
+          expect(after).length(1)
+        },
+        'events.currentPlay': after => {
+          expect(after.about.atBatIndex).equals(1)
+        },
+        'game.awayScore': after => {
+          expect(after).equals(expectedRuns)
+        },
+        'game.homeScore': after => {
+          expect(after).equals(0)
+        }
+      }
+    })
+    const bodies = writes.map(({ body }) => JSON.parse(body!))
     const play = bodies.flatMap(body => body.plays ?? []).at(-1) as
       SavedPlay | undefined
     await ctx.checkpoint('choice-saved', {
@@ -288,7 +312,6 @@ async function completes(
     await ctx.checkpoint('choice-reloaded', {
       readBack: async () => {
         expect(await count(s, labelStarts('Home plate decision'))).equals(0)
-        expect(s.unexpected).deep.equals([])
         let stored: any
         // Until the save has landed: an early read holds no plays yet.
         await eventually(
@@ -310,6 +333,7 @@ async function completes(
         ).deep.equals(play!.teamStation.detail.fieldingRoute)
       }
     })
+    await game.settle({ writes: [] })
   })
 }
 

@@ -169,6 +169,9 @@
 - fixed: Safari on iPhone: a live game's angle grid starts playing soon after going full screen or a scrub, instead of seconds late or not at all
 - changed: TeamStation and TS Cameraman for Android build their releases with R8 in full mode, so their code is optimized and obfuscated
 - fixed: On iPhone and Android, Build works again as soon as a schedule build is canceled, instead of a few seconds later
+- changed: The scoring sheets that ask about a play (why a runner moved, who made the error, who put a runner out, the tiebreaker) and dictation's questions show their options as gray pills with space between them, in a sheet no taller than 80% of the screen
+- changed: Those sheets slide away as they came and ease from one question to the next, and with Reduce Motion on every scoring sheet fades instead of sliding
+- changed: End Game is only in the scoring menu, no longer on each question about a play
 - fixed: Scoring: opening a player's settings while the server is busy no longer moves to Videos
 - fixed: A player's settings ask again when the server is busy or the signal drops, and offer Try again when they still cannot load
 - fixed: On iPhone and Android, a message that comes onto a page moves what is below it smoothly, instead of all at once

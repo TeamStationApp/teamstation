@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   type NativeSyntheticEvent,
   Platform,
@@ -6,9 +6,19 @@ import {
   Text,
   View
 } from 'react-native'
+import Animated, {
+  interpolateColor,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
+import { EASE_OUT } from './presenceMotion'
+import { useMotionPreference } from './useMotionPreference'
 
 export interface CheckboxModifiers {
   shiftKey?: boolean
@@ -31,7 +41,8 @@ export function Checkbox({
   disabled = false,
   hideLabel = false
 }: CheckboxProps): React.ReactElement {
-  const s = getStyles(useTheme())
+  const theme = useTheme()
+  const s = getStyles(theme)
   return (
     <Pressable
       accessibilityRole="checkbox"
@@ -60,18 +71,73 @@ export function Checkbox({
       style={[s.target, disabled && s.disabled]}
     >
       <View style={s.hitArea}>
-        <View testID="checkbox-square" style={[s.box, checked && s.checked]}>
-          {checked && (
-            <ButtonIcon name="check">
-              <Text style={s.mark}>✓</Text>
-            </ButtonIcon>
-          )}
-        </View>
+        <Square checked={checked} />
       </View>
       {!hideLabel && <Text style={s.label}>{label}</Text>}
     </Pressable>
   )
 }
+
+const FILL = '#1565C0'
+/** The same fill, not there: a box that is off shows what is behind it. */
+const NO_FILL = 'rgba(21, 101, 192, 0)'
+
+// The box picks its motion from the viewer's setting (`useMotionPreference`),
+// so Reanimated's own reading of it must not skip it as well.
+const ON = { duration: 160, easing: EASE_OUT, reduceMotion: ReduceMotion.Never }
+const OFF = {
+  duration: 120,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+
+/**
+ * The box and its mark. As it is checked the fill and border ease to blue
+ * and the mark fades and grows in; unchecked, the same way back, quicker.
+ * With Reduce Motion on the mark only fades. First drawn, it stands as it is.
+ */
+function Square({ checked }: { checked: boolean }): React.ReactElement {
+  const theme = useTheme()
+  const s = getStyles(theme)
+  const reduced = useMotionPreference(true)
+  const still = useSharedValue(reduced)
+  const on = useSharedValue(checked ? 1 : 0)
+  // The mark is drawn while it is there, and until it has faded out.
+  const [marked, setMarked] = useState(checked)
+  if (checked && !marked) setMarked(true)
+  const was = useRef(checked)
+  useEffect(() => {
+    still.value = reduced
+  }, [reduced, still])
+  useEffect(() => {
+    if (was.current === checked) return
+    was.current = checked
+    on.value = withTiming(checked ? 1 : 0, checked ? ON : OFF, done => {
+      if (done === true && !checked) scheduleOnRN(setMarked, false)
+    })
+  }, [checked, on])
+  const off = theme.secondaryTextColor
+  const box = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(on.value, [0, 1], [NO_FILL, FILL]),
+    borderColor: interpolateColor(on.value, [0, 1], [off, FILL])
+  }))
+  const mark = useAnimatedStyle(() => ({
+    opacity: on.value,
+    transform: [{ scale: still.value ? 1 : 0.6 + 0.4 * on.value }]
+  }))
+  return (
+    <Animated.View testID="checkbox-square" style={[s.box, box]}>
+      {marked && (
+        <Animated.View style={mark}>
+          <ButtonIcon name="check">
+            <Text style={s.mark}>✓</Text>
+          </ButtonIcon>
+        </Animated.View>
+      )}
+    </Animated.View>
+  )
+}
+
 const getStyles = cacheStyles((t: Theme) => ({
   target: {
     flexDirection: 'row',
@@ -90,11 +156,9 @@ const getStyles = cacheStyles((t: Theme) => ({
     height: 24,
     borderWidth: 2,
     borderRadius: 3,
-    borderColor: t.secondaryTextColor,
     alignItems: 'center',
     justifyContent: 'center'
   },
-  checked: { backgroundColor: '#1565C0', borderColor: '#1565C0' },
   mark: { color: '#FFFFFF', fontSize: 18, lineHeight: 20 },
   label: {
     flexShrink: 1,
