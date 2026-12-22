@@ -55,20 +55,90 @@ const meanings: Record<string, string> = {
   ILP: 'Illegal pitches',
   HRX: 'Home runs over the limit (each an at-bat and an out)',
   'SAC-SL': 'Sacrifice slaps',
-  MBA: 'Modified batting average: hits plus times reached on error, per at-bat'
+  MBA: 'Modified batting average: hits plus times reached on error, per at-bat',
+  QAB: 'Quality at bats: 3 or more pitches after 2 strikes, 6 or more pitches, an extra-base hit, a hard hit ball, a walk, a sacrifice bunt or a sacrifice fly',
+  'QAB%': 'Quality at bats per plate appearance',
+  'PA/BB': 'Plate appearances per walk',
+  'BB/K': 'Walks per strikeout',
+  'C%': 'Contact percentage: at bats without a strikeout',
+  HHB: "Hard hit balls: line drives, ground balls that reach the outfield, and balls a radar read at the division's hard-hit speed or faster",
+  'LD%': 'Line drive percentage',
+  'FB%': 'Fly ball percentage',
+  'GB%': 'Ground ball percentage',
+  BABIP: 'Batting average on balls in play',
+  'BA/RISP': 'Batting average with runners in scoring position',
+  '2OUTRBI': '2-out runs batted in',
+  XBH: 'Extra-base hits',
+  TB: 'Total bases',
+  PS: 'Pitches seen',
+  'PS/PA': 'Pitches seen per plate appearance',
+  '2S+3': 'Plate appearances with 3 or more pitches after 2 strikes',
+  '2S+3%':
+    'Percentage of plate appearances with 3 or more pitches after 2 strikes',
+  '6+': 'Plate appearances of 6 or more pitches',
+  '6+%': 'Percentage of plate appearances of 6 or more pitches',
+  'AB/HR': 'At bats per home run',
+  GIDP: 'Hit into ground ball double plays',
+  GITP: 'Hit into ground ball triple plays',
+  CI: "Reached on catcher's interference",
+  'P/IP': 'Pitches per inning',
+  'P/BF': 'Pitches per batter faced',
+  '<3%': 'Percentage of batters on or out in 3 pitches or fewer',
+  LOO: 'Lead-off batters put out',
+  '1ST2OUT': 'Innings with the first 2 batters put out',
+  '123INN': '1-2-3 innings',
+  '<13': 'Innings of 13 pitches or fewer',
+  'S%': 'Strike percentage',
+  'FPS%': 'First-pitch strike percentage',
+  'FPSO%': 'Percentage of first-pitch strikes that ended in an out',
+  'FPSW%': 'Percentage of first-pitch strikes that ended in a walk',
+  'FPSH%': 'Percentage of first-pitch strikes that ended in a hit',
+  'BB/INN': 'Walks per inning',
+  '0BBINN': 'Innings without a walk',
+  BBS: 'Walks that scored',
+  LOBB: 'Lead-off walks',
+  LOBBS: 'Lead-off walks that scored',
+  'SM%': 'Swing and miss percentage of pitches',
+  'K/BF': 'Strikeouts per batter faced',
+  'K/BB': 'Strikeouts per walk',
+  'WEAK%': 'Percentage of batted balls that were not hard hit',
+  'HHB%':
+    "Percentage of batted balls that were hard hit: line drives, ground balls that reach the outfield, and balls a radar read at the division's hard-hit speed or faster",
+  'GO/AO': 'Ground outs per air out',
+  SW: 'Pitches swung at',
+  SM: 'Swings and misses',
+  FPS: 'First-pitch strikes'
 }
 
+/** Labels that mean another thing for a batter than for a pitcher. */
+const battingMeanings: Record<string, string> = {
+  LOB: 'Runners left on base after making an out'
+}
+const pitchingMeanings: Record<string, string> = {
+  BABIP: 'Opponent batting average on balls in play',
+  'BA/RISP': 'Opponent batting average with runners in scoring position'
+}
+
+type StatsKind = 'batting' | 'pitching' | 'box'
+
 /**
- * What a label means under these flags: AVG names the slowpitch at-bat rule
- * where a home run over the limit is one.
+ * What a label means in this kind of table under these flags: AVG names the
+ * slowpitch at-bat rule where a home run over the limit is one.
  */
 export function meaningOf(
   label: string,
-  flags: StatFlags = BASEBALL_STAT_FLAGS
+  flags: StatFlags = BASEBALL_STAT_FLAGS,
+  kind: StatsKind = 'box'
 ): string | undefined {
   if (label === 'AVG' && flags.homeRunLimit)
     return `${meanings.AVG}; a home run over the limit is an at-bat and an out`
-  return meanings[label]
+  const own =
+    kind === 'batting'
+      ? battingMeanings
+      : kind === 'pitching'
+        ? pitchingMeanings
+        : undefined
+  return own?.[label] ?? meanings[label]
 }
 
 /**
@@ -76,10 +146,13 @@ export function meaningOf(
  * its stats key when this changes.
  */
 export function statsKeyId(
+  kind: StatsKind,
   labels: readonly string[],
   flags: StatFlags
 ): string {
-  return labels.map(label => `${label} ${meaningOf(label, flags)}`).join('|')
+  return labels
+    .map(label => `${label} ${meaningOf(label, flags, kind)}`)
+    .join('|')
 }
 
 /**
@@ -160,7 +233,7 @@ export function StatsKey({
                   fontSize: fontSize ?? theme.rem(0.75)
                 }}
               >
-                {meaningOf(label, flags)}
+                {meaningOf(label, flags, kind)}
               </Text>
             </View>
           ))}
