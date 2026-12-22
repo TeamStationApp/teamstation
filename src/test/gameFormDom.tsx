@@ -104,6 +104,20 @@ export function preferMotion(reduced: boolean): () => void {
   }
 }
 
+/**
+ * Lets what is closing go: a sheet or dialog that times its own way out has
+ * the time it takes, and one its modal moves is told of its end by hand, as
+ * jsdom runs no CSS animation.
+ */
+export async function animationsEnd(): Promise<void> {
+  await act(async () => {
+    for (const node of document.body.querySelectorAll('div'))
+      for (const name of ['animationend', 'webkitAnimationEnd'])
+        node.dispatchEvent(new window.Event(name, { bubbles: true }))
+  })
+  await settle(EXIT_MS + 120)
+}
+
 export function buttons(): HTMLElement[] {
   return [
     ...document.querySelectorAll<HTMLElement>(

@@ -46,6 +46,8 @@ export interface PickerDialogProps {
    * `onClose` closes it; the dialog stays under it as it was.
    */
   cover?: React.ReactNode
+  /** The dialog's own scroll view, for a host that scrolls it to a place. */
+  scrollRef?: React.Ref<React.ComponentRef<typeof ScrollView>>
   children: React.ReactNode
 }
 
@@ -120,6 +122,7 @@ function FadingPickerDialog(props: DrawnDialogProps): React.ReactElement {
     maxWidthRem = 28,
     scrollable = true,
     panelStyle,
+    scrollRef,
     children
   } = props
   const theme = useTheme()
@@ -145,6 +148,7 @@ function FadingPickerDialog(props: DrawnDialogProps): React.ReactElement {
         >
           {scrollable ? (
             <ScrollView
+              ref={scrollRef}
               style={styles.scroll}
               keyboardShouldPersistTaps="handled"
             >
@@ -171,6 +175,7 @@ function ScalingPickerDialog(props: DrawnDialogProps): React.ReactElement {
     maxWidthRem = 28,
     scrollable = true,
     cover,
+    scrollRef,
     children
   } = props
   const theme = useTheme()
@@ -217,6 +222,7 @@ function ScalingPickerDialog(props: DrawnDialogProps): React.ReactElement {
           >
             {scrollable ? (
               <ScrollView
+                ref={scrollRef}
                 style={styles.scroll}
                 keyboardShouldPersistTaps="handled"
               >

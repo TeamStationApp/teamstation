@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Text } from 'react-native'
+import { Platform, Text } from 'react-native'
 
 import {
   asRosterEntry,
@@ -11,8 +11,13 @@ import {
 } from '../../common/api'
 import { asPublicGroup, type PublicGroup } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
+import { crossed } from '../../test/crossFadeDom'
+import { propsAbove } from '../../test/fiberProps'
 import {
+  animationsEnd,
   find,
+  layOutAll,
+  preferMotion,
   press,
   rowLeaf,
   rowTextColor,
@@ -31,6 +36,8 @@ import { ActionList, ActionRow } from './ActionRow'
 import { AppHeader } from './AppHeader'
 import { Button } from './Button'
 import { DangerText } from './DangerText'
+import { type AppModalProps, Modal } from './Modal'
+import { createModalPresence, ModalPresenceProvider } from './modalPresence'
 import { PeopleList, peopleSubtitle, PersonRow } from './PeopleList'
 import { leagueTint, personTint, teamTint } from './teamTile'
 import { useConfirmedAction } from './useConfirmedAction'
@@ -425,6 +432,8 @@ describe('relationship list presentation and confirmation', () => {
     await act(async () => {
       finish()
     })
+    // It goes on a timer, once closed.
+    await settle(0)
     expect(find('Remove')).equals(undefined)
     fail = true
     await press('Open')
@@ -432,6 +441,308 @@ describe('relationship list presentation and confirmation', () => {
     expect(text()).includes('Retry removal')
     await press('Cancel')
     expect(find('Remove')).equals(undefined)
+  })
+})
+
+describe('a confirmation’s way out', () => {
+  afterEach(async () => {
+    await act(async () => root?.unmount())
+    root = undefined
+    document.body.replaceChildren()
+  })
+
+  /** The last render's sheet: null while there is none. */
+  let sheet: React.ReactNode
+  /** Every confirmed write, answered or refused when the test says. */
+  let writes: Array<{
+    name: string
+    answer: (failure?: Error) => Promise<void>
+  }>
+  function Asking({ owner }: { owner: string }): React.ReactElement {
+    const confirm = useConfirmedAction(owner, 'fixture')
+    sheet = confirm.sheet
+    return (
+      <>
+        {['Hawks', 'Owls'].map(name => (
+          <Button
+            key={name}
+            label={`Ask ${name}`}
+            onPress={() => {
+              confirm.open({
+                title: `Remove ${name}?`,
+                detail: `${name} can come back.`,
+                label: 'Remove',
+                accessibilityLabel: 'Confirm removal',
+                run: async () => {
+                  await new Promise<void>((resolve, reject) => {
+                    writes.push({
+                      name,
+                      answer: async failure => {
+                        await act(async () => {
+                          if (failure == null) resolve()
+                          else reject(failure)
+                        })
+                      }
+                    })
+                  })
+                }
+              })
+            }}
+          />
+        ))}
+        {confirm.sheet}
+      </>
+    )
+  }
+  /** Draws it where a modal's way out is given `dismissMs` to be reported. */
+  const ask = async (owner = 'first', dismissMs = 60000): Promise<void> => {
+    writes = []
+    presence = createModalPresence(dismissMs)
+    await draw(owner)
+  }
+  let presence = createModalPresence()
+  const draw = async (owner: string): Promise<void> => {
+    await render(
+      <ModalPresenceProvider presence={presence}>
+        <Asking owner={owner} />
+      </ModalPresenceProvider>
+    )
+  }
+  const modal = (): AppModalProps =>
+    propsAbove<AppModalProps>(find('Confirm removal')!, Modal)[0]
+  /** Drawn still, on its way out, with these words. */
+  const leavesWith = (words: string): void => {
+    expect(sheet).not.equals(null)
+    expect(find('Confirm removal')).not.equals(undefined)
+    expect(modal().visible).equals(false)
+    expect(text()).includes(words)
+  }
+
+  it('leaves with its last words, by Cancel, by the backdrop, by success and by a new owner', async () => {
+    const ways: Record<string, () => Promise<void>> = {
+      Cancel: async () => {
+        await press('Cancel')
+      },
+      backdrop: async () => {
+        await press('Cancel confirmation')
+      },
+      success: async () => {
+        await press('Confirm removal')
+        await writes[0].answer()
+      },
+      owner: async () => {
+        await draw('second')
+      }
+    }
+    for (const [way, leave] of Object.entries(ways)) {
+      await ask()
+      expect(sheet, way).equals(null)
+      await press('Ask Hawks')
+      expect(modal().visible, way).equals(true)
+      await leave()
+      leavesWith('Remove Hawks?Hawks can come back.')
+      // Pressed as it leaves, it asks nothing.
+      const asked = writes.length
+      await press('Confirm removal')
+      await press('Cancel')
+      expect(writes.length, way).equals(asked)
+      leavesWith('Remove Hawks?')
+      await animationsEnd()
+      expect(sheet, way).equals(null)
+      expect(find('Confirm removal'), way).equals(undefined)
+      await act(async () => root?.unmount())
+      root = undefined
+      document.body.replaceChildren()
+    }
+  })
+
+  it('sends one write for a press and one more of the button’s old copy, while the write is out or just answered, and again after a refusal', async () => {
+    await ask()
+    await press('Ask Hawks')
+    const pressOld = async (old: HTMLElement): Promise<void> => {
+      expect(old.isConnected).equals(true)
+      expect(old.closest('[aria-hidden="true"]')).not.equals(null)
+      await act(async () => {
+        old.click()
+      })
+    }
+    const refused = find('Confirm removal')!
+    await press('Confirm removal')
+    await pressOld(refused)
+    expect(writes).length(1)
+    await writes[0].answer(new Error('Not now'))
+    await settle()
+    const old = find('Confirm removal')!
+    await press('Confirm removal')
+    expect(writes).length(2)
+    // Answered before the old copy has gone.
+    await writes[1].answer()
+    await pressOld(old)
+    expect(writes).length(2)
+    leavesWith('Remove Hawks?')
+  })
+
+  it('crosses its button to the busy one', async () => {
+    await ask()
+    await press('Ask Hawks')
+    const button =
+      (busy: boolean) =>
+      (node: Element): boolean =>
+        node.getAttribute('aria-label') === 'Confirm removal' &&
+        (node.getAttribute('aria-busy') === 'true') === busy
+    expect(
+      await crossed(
+        async () => {
+          await press('Confirm removal')
+        },
+        button(false),
+        button(true)
+      )
+    ).equals(true)
+  })
+
+  it('eases Cancel to faint and back while its write is out', async () => {
+    await ask()
+    await press('Ask Hawks')
+    const cancel = (): HTMLElement => find('Cancel')!
+    const opacity = (): number => Number(getComputedStyle(cancel()).opacity)
+    await press('Confirm removal')
+    expect(cancel().getAttribute('aria-disabled')).equals('true')
+    await settle(50)
+    expect(opacity()).within(0.51, 0.99)
+    await settle(250)
+    expect(opacity()).closeTo(0.5, 0.001)
+    await writes[0].answer(new Error('Not now'))
+    expect(cancel().getAttribute('aria-disabled')).not.equals('true')
+    expect(opacity()).lessThan(0.6)
+    await settle(250)
+    expect(opacity()).closeTo(1, 0.001)
+  })
+
+  it('with Reduce Motion, fades in what its panel grows by for an error, and out again', async () => {
+    const restore = preferMotion(true)
+    try {
+      await ask()
+      await press('Ask Hawks')
+      const panel = (name = ''): HTMLElement =>
+        document.querySelector<HTMLElement>(
+          `[data-testid="confirm-panel${name}"]`
+        )!
+      const height = (node: HTMLElement): string =>
+        getComputedStyle(node).height
+      const raised = (): number =>
+        Number(getComputedStyle(panel('-raised')).opacity)
+      await layOutAll(250)
+      expect(raised()).equals(0)
+      await press('Confirm removal')
+      await writes[0].answer(new Error('Not now'))
+      // As tall as it was, under one as tall as it is.
+      expect(height(panel())).equals('250px')
+      expect(getComputedStyle(panel('-raised')).top).equals('0px')
+      expect(raised()).lessThan(0.1)
+      await settle(50)
+      expect(raised()).within(0.01, 0.99)
+      await settle(250)
+      expect(raised()).closeTo(1, 0.001)
+      await layOutAll(278)
+      await press('Confirm removal')
+      expect(getComputedStyle(panel()).top).equals('0px')
+      expect(height(panel('-raised'))).equals('278px')
+      expect(raised()).greaterThan(0.9)
+      await settle(250)
+      expect(raised()).closeTo(0, 0.001)
+    } finally {
+      restore()
+    }
+  })
+
+  it('leaves with the error it showed, and opens again with none', async () => {
+    await ask()
+    await press('Ask Hawks')
+    await press('Confirm removal')
+    await writes[0].answer(new Error('Not now'))
+    const alert = (): string | undefined =>
+      document.querySelector('[role="alert"]')?.textContent ?? undefined
+    expect(alert()).equals('Not now')
+    await press('Cancel')
+    leavesWith('Not now')
+    // Asked again before it had gone: the new words, and nothing old.
+    await press('Ask Owls')
+    expect(modal().visible).equals(true)
+    expect(text()).includes('Remove Owls?').and.not.includes('Remove Hawks?')
+    expect(alert()).equals(undefined)
+    await animationsEnd()
+    expect(find('Confirm removal')).not.equals(undefined)
+  })
+
+  it('has gone in time where nothing reports it, unless another was asked since', async () => {
+    await ask('first', 20)
+    await press('Ask Hawks')
+    await press('Cancel')
+    leavesWith('Remove Hawks?')
+    await settle(150)
+    expect(sheet).equals(null)
+    await press('Ask Hawks')
+    await press('Cancel')
+    await press('Ask Owls')
+    await settle(150)
+    expect(sheet).not.equals(null)
+    expect(modal().visible).equals(true)
+    expect(text()).includes('Remove Owls?')
+  })
+
+  it('keeps an action asked before the last one’s dismissal ended', async () => {
+    await ask()
+    await press('Ask Hawks')
+    const late = modal().onDismiss
+    await press('Cancel')
+    await press('Ask Owls')
+    await act(async () => {
+      late?.()
+    })
+    expect(modal().visible).equals(true)
+    expect(text()).includes('Remove Owls?')
+  })
+
+  it('is gone at once on Android, which takes a hidden modal away', async () => {
+    const os = Platform.OS
+    await ask()
+    await press('Ask Hawks')
+    Platform.OS = 'android'
+    try {
+      await press('Cancel')
+      expect(sheet).equals(null)
+    } finally {
+      Platform.OS = os
+    }
+  })
+
+  it('slides, its error growing in, and fades with Reduce Motion', async () => {
+    for (const reduced of [false, true]) {
+      const restore = preferMotion(reduced)
+      try {
+        await ask()
+        await press('Ask Hawks')
+        await settle(0)
+        expect(modal().animationType).equals(reduced ? 'fade' : 'slide')
+        await press('Confirm removal')
+        await writes[0].answer(new Error('Not now'))
+        const line = document.querySelector('[role="alert"]')!
+        const box = line.parentElement!.parentElement!
+        if (!reduced) {
+          expect(getComputedStyle(box).height).equals('0px')
+          await layOutAll()
+          await settle(400)
+          expect(getComputedStyle(box).opacity).equals('1')
+        }
+        expect(line.textContent).equals('Not now')
+      } finally {
+        restore()
+      }
+      await act(async () => root?.unmount())
+      root = undefined
+      document.body.replaceChildren()
+    }
   })
 })
 
