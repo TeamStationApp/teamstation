@@ -246,6 +246,64 @@ describe('U18 useGameSponsors', function () {
     expect(server.asked).deep.equals(['g1', 'g1'])
   })
 
+  it('reads once at a random moment after the notices of a spread, and after its socket opens', async function () {
+    const { server, client, clock, sockets, out, options } = setup()
+    const held = Math.random
+    Math.random = () => 0.5
+    const pass = async (ms: number): Promise<void> => {
+      await act(async () => {
+        clock.advance(ms)
+      })
+      await flush()
+    }
+    try {
+      await render(
+        <Probe
+          client={client}
+          gameId="g1"
+          live
+          options={{ ...options, spreadMs: 2000 }}
+          out={out}
+        />
+      )
+      await flush()
+      const wait = NOTICE_DEBOUNCE_MS + 1000
+      await act(async () => {
+        sockets.latest().open()
+      })
+      await pass(wait - 1)
+      expect(server.asked).to.have.length(1)
+      await pass(1)
+      expect(server.asked).to.have.length(2)
+      // The first notice sets the moment, and the next ones are read with it.
+      for (let i = 0; i < 2; i++) {
+        await act(async () => {
+          sockets.latest().receive({ type: 'changed' })
+        })
+        await pass(wait / 2)
+      }
+      expect(server.asked).to.have.length(3)
+      await pass(BOARD_POLL_MS)
+      expect(server.asked).to.have.length(3)
+      // A socket that closes first leaves the read to the poll, or to the
+      // one that opens next.
+      await act(async () => {
+        sockets.latest().receive({ type: 'changed' })
+        sockets.latest().drop(1006)
+      })
+      await pass(wait)
+      expect(server.asked).to.have.length(3)
+      await pass(3000 - wait)
+      await act(async () => {
+        sockets.latest().open()
+      })
+      await pass(wait)
+      expect(server.asked).to.have.length(4)
+    } finally {
+      Math.random = held
+    }
+  })
+
   it('polls every 10 s while its socket is down, and for the rest of the game after a 4403', async function () {
     const { server, client, clock, sockets, out, options } = setup()
     await render(
@@ -309,7 +367,7 @@ describe('U18 useGameSponsors', function () {
     expect(out.current?.sponsors).deep.equals(SPONSORED)
   })
 
-  it('opens no socket and no poll for the TV, which asks again with its own refresh', async function () {
+  it('opens no socket and no poll for a caller that asks again by itself', async function () {
     const { server, client, clock, sockets, out, options } = setup()
     await render(
       <Probe

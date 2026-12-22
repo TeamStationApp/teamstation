@@ -50,6 +50,31 @@ function realSocket(): SocketConstructor {
 
 const OPEN = 1
 
+/**
+ * How a caller looks after its socket, where a try every `RECONNECT_MS` and
+ * nothing sent will not do: a TV, which is left on for a whole game with
+ * nobody to reload it.
+ */
+export interface SocketUpkeep {
+  /**
+   * How long to wait before the next try, after `tries` of them since a
+   * socket last stayed open for `steadyMs`. Opening alone counts for nothing:
+   * a server without its Redis accepts every try, and then closes it.
+   */
+  retryMs: (tries: number) => number
+  steadyMs: number
+  /**
+   * How often `ALIVE` is sent over an open socket. A connection that a router
+   * has forgotten is closed by nobody, and a client that only listens never
+   * learns of it. One that sends gets a reset, or no answer at all, and
+   * either way its system closes the socket.
+   */
+  aliveMs: number
+}
+
+/** The server ignores whatever a viewer's socket sends. */
+export const ALIVE = '{"type":"alive"}'
+
 export interface ReconnectingSocket {
   /** Sends now when the socket is open; reports whether it went. */
   send: (data: string) => boolean
@@ -59,7 +84,8 @@ export interface ReconnectingSocket {
 
 /**
  * Opens `url` and reopens it 3 s after any close whose code is not in
- * `stopOn`. A socket that could not even be constructed counts as a close.
+ * `stopOn`, or when `upkeep` says. A socket that could not even be constructed
+ * counts as a close.
  */
 export function openReconnecting(options: {
   url: string
@@ -79,20 +105,46 @@ export function openReconnecting(options: {
    * by itself and ignores the header.
    */
   token?: string
+  upkeep?: SocketUpkeep
   WebSocketImpl?: SocketConstructor
   schedule?: Schedule
 }): ReconnectingSocket {
   const Impl = options.WebSocketImpl ?? realSocket()
   const schedule = options.schedule ?? realSchedule
+  const { upkeep } = options
   let socket: SocketLike | undefined
   let cancel: (() => void) | undefined
   let done = false
+  let tries = 0
+  let steady: (() => void) | undefined
+  let beat: (() => void) | undefined
 
   const retry = (): void => {
-    cancel = schedule(() => {
-      cancel = undefined
-      connect()
-    }, RECONNECT_MS)
+    cancel = schedule(
+      () => {
+        cancel = undefined
+        connect()
+      },
+      upkeep == null ? RECONNECT_MS : upkeep.retryMs(tries++)
+    )
+  }
+  const lookAfter = (held: SocketLike, by: SocketUpkeep): void => {
+    steady = schedule(() => {
+      tries = 0
+    }, by.steadyMs)
+    const beatLater = (): void => {
+      beat = schedule(() => {
+        beatLater()
+        if (held.readyState === OPEN) held.send(ALIVE)
+      }, by.aliveMs)
+    }
+    beatLater()
+  }
+  const letBe = (): void => {
+    steady?.()
+    beat?.()
+    steady = undefined
+    beat = undefined
   }
   const connect = (): void => {
     if (done) return
@@ -110,7 +162,9 @@ export function openReconnecting(options: {
     }
     socket = next
     next.onopen = () => {
-      if (!done) options.onOpen?.()
+      if (done) return
+      if (upkeep != null) lookAfter(next, upkeep)
+      options.onOpen?.()
     }
     next.onmessage = event => {
       if (!done) options.onMessage(event.data)
@@ -119,6 +173,7 @@ export function openReconnecting(options: {
     next.onclose = event => {
       if (done || socket !== next) return
       socket = undefined
+      letBe()
       options.onClose?.(event.code)
       if (options.stopOn.includes(event.code)) {
         done = true
@@ -140,6 +195,7 @@ export function openReconnecting(options: {
       done = true
       cancel?.()
       cancel = undefined
+      letBe()
       const held = socket
       socket = undefined
       held?.close(1000)

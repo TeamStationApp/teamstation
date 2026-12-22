@@ -7,6 +7,7 @@ import {
 } from '../../common/scoreboard'
 import { fakeClock, fakeSockets } from '../../test/fakeScoreboardSocket'
 import {
+  ALIVE,
   connectScoreboard,
   openReconnecting,
   realSchedule,
@@ -114,6 +115,88 @@ describe('openReconnecting', function () {
     clock.advance(RECONNECT_MS)
     expect(made).equals(2)
     socket.close()
+  })
+
+  it('waits as its upkeep says, from the start again only after a socket that stayed open', function () {
+    const sockets = fakeSockets()
+    const clock = fakeClock()
+    const asked: number[] = []
+    const socket = openReconnecting({
+      url: 'ws://host/x',
+      stopOn: [4404],
+      onMessage: () => undefined,
+      onStop: () => undefined,
+      upkeep: {
+        retryMs: tries => {
+          asked.push(tries)
+          return 1000 * (tries + 1)
+        },
+        steadyMs: 5000,
+        aliveMs: 60_000
+      },
+      WebSocketImpl: sockets.Impl,
+      schedule: clock.schedule
+    })
+    // Accepted and closed again, each try waits longer than the one before.
+    for (let i = 0; i < 3; i++) {
+      sockets.latest().open()
+      clock.advance(4999)
+      sockets.latest().drop(1011)
+      clock.advance(1000 * (i + 1) - 1)
+      expect(sockets.sockets).length(i + 1)
+      clock.advance(1)
+      expect(sockets.sockets).length(i + 2)
+    }
+    sockets.latest().open()
+    clock.advance(5000)
+    sockets.latest().drop(1006)
+    expect(asked).deep.equals([0, 1, 2, 0])
+    clock.advance(1000)
+    sockets.latest().open()
+    sockets.latest().drop(4404)
+    expect(clock.pending()).equals(0)
+    socket.close()
+  })
+
+  it('sends over an open socket as often as its upkeep says, and reopens one that this ends', function () {
+    const sockets = fakeSockets()
+    const clock = fakeClock()
+    const socket = openReconnecting({
+      url: 'ws://host/x',
+      stopOn: [],
+      onMessage: () => undefined,
+      onStop: () => undefined,
+      upkeep: { retryMs: () => 1000, steadyMs: 5000, aliveMs: 30_000 },
+      WebSocketImpl: sockets.Impl,
+      schedule: clock.schedule
+    })
+    clock.advance(30_000)
+    const first = sockets.latest()
+    expect(first.sent).length(0)
+    first.open()
+    clock.advance(29_999)
+    expect(first.sent).length(0)
+    clock.advance(1)
+    clock.advance(30_000)
+    expect(first.sent).deep.equals([ALIVE, ALIVE])
+    // The connection was gone, and sending is what showed it.
+    first.drop(1006)
+    clock.advance(1000)
+    expect(sockets.sockets).length(2)
+    sockets.latest().open()
+    clock.advance(30_000)
+    expect(first.sent).length(2)
+    expect(sockets.latest().sent).deep.equals([ALIVE])
+    socket.close()
+    expect(clock.pending()).equals(0)
+  })
+
+  it('sends nothing by itself without an upkeep', function () {
+    const { sockets, clock } = viewer()
+    sockets.latest().open()
+    expect(clock.pending()).equals(0)
+    clock.advance(600_000)
+    expect(sockets.latest().sent).length(0)
   })
 
   it('sends only while open, and reports opening', function () {

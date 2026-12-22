@@ -1,8 +1,4 @@
-import type {
-  BoardTimelineWindow,
-  LineScoreStep,
-  TeamStationClient
-} from '../../common/api'
+import type { TeamStationClient } from '../../common/api'
 import type { ReplayBoxScore } from '../../common/replay/replayBoxScore'
 import type { BoardLine } from '../../common/scoring/boardLineTypes'
 import { boardAt } from '../player/scoreboardOverlay/boardAt'
@@ -15,15 +11,14 @@ export interface ReplayStatistics {
     box: ReplayBoxScore | null
     message?: string | null
   }>
-  teams?: { away: string; home: string }
-  lines?: LineScoreStep[]
-  board?: BoardTimelineWindow | null
   message: string | null
+  /** The read did not arrive, and asking again may help: not a 401 or 403. */
+  failed: boolean
 }
 
 /** Missing early records are a playhead state, not a failed data request. */
 export function statisticsAt(
-  statistics: ReplayStatistics,
+  statistics: Pick<ReplayStatistics, 'boxes' | 'message'>,
   wall: number | null
 ): { box: ReplayBoxScore | undefined; message: string | null } {
   const step = boardAt(statistics.boxes, wall)
@@ -41,6 +36,16 @@ export function statisticsAt(
   }
 }
 
+/** The server refused this viewer: the same question gets the same answer. */
+export function isDenied(error: unknown): boolean {
+  const status = (error as { status?: number } | null)?.status
+  return status === 401 || status === 403
+}
+
+/**
+ * The box score at every moment of a game. The board, the line score and the
+ * teams' names are the player's own hooks' to read.
+ */
 export async function readTvStatistics(
   client: TeamStationClient,
   gameId: string
@@ -54,24 +59,20 @@ export async function readTvStatistics(
           : [{ at: -Infinity, box: data.initial }]),
         ...data.boxes
       ],
-      teams: data.line.teams,
-      lines: data.line.steps,
-      board: data.board,
       message:
         data.boxes.length === 0 && data.initial === null
           ? 'Statistics are not available in the recorded plays.'
-          : null
+          : null,
+      failed: false
     }
   } catch (error) {
-    const status = (error as { status?: number }).status
+    const denied = isDenied(error)
     return {
       boxes: [],
-      lines: [],
-      board: null,
-      message:
-        status === 401 || status === 403
-          ? 'You do not have access to these statistics.'
-          : 'Statistics could not load. Retry statistics.'
+      message: denied
+        ? 'You do not have access to these statistics.'
+        : 'Statistics could not load. Retry statistics.',
+      failed: !denied
     }
   }
 }

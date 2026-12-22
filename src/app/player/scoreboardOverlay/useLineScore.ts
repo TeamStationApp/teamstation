@@ -6,7 +6,8 @@ import {
   openReconnecting,
   realSchedule,
   type Schedule,
-  type SocketConstructor
+  type SocketConstructor,
+  type SocketUpkeep
 } from '../../scoreboard/scoreboardSocket'
 import { latestQueue } from './latestQueue'
 import {
@@ -27,6 +28,8 @@ export interface LineScoreOptions {
    * so one socket and one poll serve both.
    */
   live: boolean
+  /** How the socket is looked after; a try every 3 s without it. */
+  upkeep?: SocketUpkeep
   WebSocketImpl?: SocketConstructor
   schedule?: Schedule
   origin?: PageOrigin
@@ -39,6 +42,11 @@ export interface LineScoreHandle {
   teams: { away: string; home: string } | null
   /** Ask again: the viewer moved, or the game may have been corrected. */
   refetch: () => void
+  /**
+   * What the last read failed with, which nothing here repeats; undefined
+   * once a read has not. For a caller with a timer of its own.
+   */
+  failure: () => unknown
 }
 
 /**
@@ -57,6 +65,7 @@ export function useLineScore(options: LineScoreOptions): LineScoreHandle {
     client,
     gameId,
     live,
+    upkeep,
     WebSocketImpl,
     schedule = realSchedule
   } = options
@@ -68,6 +77,7 @@ export function useLineScore(options: LineScoreOptions): LineScoreHandle {
   const origin = useRef(options.origin)
   origin.current = options.origin
   const refetch = useRef<() => void>(() => undefined)
+  const failure = useRef<() => unknown>(() => undefined)
 
   useEffect(() => {
     if (gameId == null) {
@@ -75,17 +85,21 @@ export function useLineScore(options: LineScoreOptions): LineScoreHandle {
       return
     }
     let done = false
+    let failed: unknown
+    failure.current = () => failed
     // One request at a time, and only the newest of those asked for while one
     // is out: a scrub asks on every frame (`latestQueue`).
     const queue = latestQueue()
     const load = (): void => {
       queue(async () => {
         if (done) return
+        failed = undefined
         try {
           const fetched = await client.lineScore(gameId)
           if (done) return
           setAnswer({ gameId, steps: fetched.steps, teams: fetched.teams })
-        } catch {
+        } catch (error) {
+          failed = error
           // The next notice, poll or seek asks again.
         }
       })
@@ -101,6 +115,7 @@ export function useLineScore(options: LineScoreOptions): LineScoreHandle {
           url: `${socketUrlFor(pageOrigin(origin.current), client.baseUrl, gameId)}?timeline=1`,
           stopOn: BOARD_SOCKET_STOP,
           token: client.token,
+          upkeep,
           WebSocketImpl,
           schedule,
           onOpen: () => {
@@ -133,10 +148,11 @@ export function useLineScore(options: LineScoreOptions): LineScoreHandle {
     return () => {
       done = true
       refetch.current = () => undefined
+      failure.current = () => undefined
       gathering?.()
       socket?.close()
     }
-  }, [client, gameId, live, schedule, WebSocketImpl])
+  }, [client, gameId, live, upkeep, schedule, WebSocketImpl])
 
   const mine = answer != null && answer.gameId === gameId ? answer : null
   return {
@@ -144,6 +160,7 @@ export function useLineScore(options: LineScoreOptions): LineScoreHandle {
     teams: mine?.teams ?? null,
     refetch: () => {
       refetch.current()
-    }
+    },
+    failure: () => failure.current()
   }
 }

@@ -190,8 +190,13 @@ describe('unified box-score HTTP resource', function () {
       readTvStatistics(reader, id),
       readReplaySource(reader, id)
     ])
-    expect(tv.lines).deep.equals(first.line.steps)
-    expect(tv.board).deep.equals(first.board)
+    // The TV reads its board and line score on their own: the same steps.
+    const [board, line] = await Promise.all([
+      reader.scoreboardTimeline(id),
+      reader.lineScore(id)
+    ])
+    expect(board).deep.equals(first.board)
+    expect(line).deep.equals(first.line)
     expect(statisticsAt(tv, Infinity).box).deep.equals(first.boxes.at(-1)?.box)
     const source = replaySourceOf(replay.game, replay.stored)!
     expect(
