@@ -80,7 +80,9 @@ describe('notification inbox indexes on existing rows', function () {
     expect(await indexes()).deep.equals(names)
     // On a two-row fixture a sequential scan is legitimately cheaper. Force
     // its alternative only to prove both production predicates can use these
-    // indexes; the large inbox fixtures enforce real planner/time budgets.
+    // indexes; the 10000-row inbox page tests hold the rows the page's cursor
+    // and information selects read to a fixed multiple of the fixture
+    // (`inboxPages.integration.test.ts`, `scanRead`).
     const client = await pool.connect()
     try {
       await client.query('begin')
