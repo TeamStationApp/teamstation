@@ -12,15 +12,26 @@ import {
   Platform,
   Pressable,
   type ScrollView,
+  type StyleProp,
+  StyleSheet,
   Switch,
   Text,
-  View
+  View,
+  type ViewStyle
 } from 'react-native'
-import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
+import Animated, {
+  type BaseAnimationBuilder,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import type { AccountPicture } from '../../common/accountSettings'
 import type { TeamStationClient } from '../../common/api'
 import type { TimedBlackout } from '../../common/blackouts'
+import { HttpError } from '../../common/errors'
 import {
   actingUse,
   byLeagueName,
@@ -28,6 +39,8 @@ import {
   type FieldSize,
   fieldSizeLabel,
   keptUses,
+  MAX_SIZE_SWITCH_MINUTES,
+  SIZE_SWITCH_RANGE,
   sizesLabel,
   type VenueClaim,
   type VenueDetail,
@@ -49,11 +62,13 @@ import {
 } from '../components'
 import { ActionList, ActionRow, CardThemeScope } from '../components/ActionRow'
 import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
+import { CachedPicture } from '../components/CachedPicture'
 import { CancelAction } from '../components/CancelAction'
 import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DangerText } from '../components/DangerText'
 import { DateWindowsEditor } from '../components/DateWindowsEditor'
+import { EasedHolds } from '../components/EasedHolds'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { InPlaceFade } from '../components/InPlaceFade'
 import {
@@ -67,6 +82,13 @@ import {
 import { PickerDialog } from '../components/PickerDialog'
 import { PinMap } from '../components/PinMap'
 import { PlacePhoto } from '../components/PlacePhoto'
+import {
+  FADE_EASE,
+  FADE_IN,
+  FADE_OUT,
+  useMovedTransition,
+  useReorderedRows
+} from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
 import { SettingChoiceRow } from '../components/settings/SettingChoiceRow'
@@ -79,16 +101,18 @@ import { openEventDirections } from '../platform/eventDirections'
 import { pickAccountPhoto } from '../platform/pickAccountPhoto'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
+const APPROVAL_DATE = new Intl.DateTimeFormat('en', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric'
+})
+
 /**
  * When a pending claim is approved by itself: its date, which reads the same
  * whatever the viewer's clock says.
  */
 export function approvalLabel(approvesAt: string): string {
-  return `approved automatically on ${new Intl.DateTimeFormat('en', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric'
-  }).format(new Date(approvesAt))}`
+  return `approved automatically on ${APPROVAL_DATE.format(new Date(approvesAt))}`
 }
 
 /** A change of the venue's own settings, as `updateVenue` takes it. */
@@ -119,6 +143,27 @@ function withSettings(venue: VenueDetail, change: VenueChange): VenueDetail {
   const { photo, ...shown } = change
   return { ...venue, ...shown }
 }
+
+/** What the page calls each part of a change of the venue's settings. */
+const CHANGE_NAMES: Record<keyof VenueChange, string> = {
+  defaultWindows: 'default hours',
+  defaultBlackouts: 'blackout dates',
+  defaultTimedBlackouts: 'blackout dates',
+  photo: 'photo',
+  sizeSwitchMinutes: 'size switch time'
+}
+
+/** Those names, for the parts a change holds, but for the minutes a dialog waits on. */
+function changeNames(change: VenueChange | null, waitedOn: boolean): string[] {
+  const keys = Object.keys(change ?? {}) as Array<keyof VenueChange>
+  return keys
+    .filter(key => !waitedOn || key !== 'sizeSwitchMinutes')
+    .map(key => CHANGE_NAMES[key])
+}
+
+/** What Size switch time says when its minutes waited behind a refused change. */
+const SWITCH_DROPPED =
+  'The size switch time was not saved, as another change was refused. Save it again.'
 
 /** What a failed write says. */
 function failureText(failure: unknown): string {
@@ -195,18 +240,18 @@ function Part({ children }: { children: React.ReactNode }): React.ReactElement {
 const itself = (key: string): string => key
 
 /**
- * A `Section` most of which changes with `version`. With Reduce Motion on, on
- * the web, each version is a section of its own: the old one fades out where
- * it stood as the new one fades in.
+ * A `Section` whose own height changes with `version`, in a render that may
+ * move it as well. With Reduce Motion on, the web would fade it out squashed
+ * to its new height, and cut the rows a shorter card no longer holds, so there
+ * each version is a section of its own: the old one fades out where it stood
+ * as the new one fades in. A phone moves its parts instead (`Section`).
  */
-function VersionedSection({
+function ResizedSection({
   shown,
-  size,
   version,
   children
 }: {
   shown: boolean
-  size: string
   version: string
   children: React.ReactNode
 }): React.ReactElement {
@@ -220,7 +265,7 @@ function VersionedSection({
         <Section
           key={entry.key}
           shown={shown && entry.shown}
-          size={size}
+          size={version}
           appear={entry.fresh}
           onGone={() => {
             nextFrame(() => {
@@ -235,20 +280,46 @@ function VersionedSection({
   )
 }
 
-/** The rows of a section's card, each growing in as it joins and collapsing out. */
+/** A part of a dialog always in it, moved by what comes and goes above it. */
+function StandingSection({
+  above,
+  style,
+  children
+}: {
+  above: string
+  style?: StyleProp<ViewStyle>
+  children: React.ReactNode
+}): React.ReactElement {
+  return (
+    <Animated.View layout={useMovedTransition(above)} style={style}>
+      {children}
+    </Animated.View>
+  )
+}
+
+/**
+ * The rows of a section's card, each growing in as it joins, collapsing out as
+ * it goes, and sliding to its place as the rows that stay change theirs.
+ */
 function useCardRows<Row>(
   items: readonly Row[],
   keyOf: (item: Row) => string,
-  draw: (item: Row) => React.ReactElement | null
+  draw: (item: Row) => React.ReactElement | null,
+  /** The rows hold no `Reveal`, so each eases a change of its own height. */
+  resizes = false
 ): React.ReactElement[] {
   const { entries, gone } = useLeaving(items, keyOf)
   const moved = useContext(PartsMove)
+  // Nothing is dragged here: every new order is the venue's own.
+  const dropped = useRef(false)
+  const { rows, layout: reordered } = useReorderedRows(entries, dropped)
   return rows.map(({ key, item, shown, fresh }) => (
     <Reveal
       key={key}
       shown={shown}
       appear={fresh}
-      layout={shown ? moved : undefined}
+      resizes={resizes}
+      layout={shown ? (moved ?? reordered) : reordered}
       onGone={() => {
         nextFrame(() => {
           gone(key)
@@ -291,6 +362,83 @@ function UseCard({
   )
 }
 
+/**
+ * A card of the venue's rows. A row whose words or end change, by `look`,
+ * crosses to the new ones where it stands.
+ */
+function RowsCard<Row>({
+  items,
+  keyOf,
+  look,
+  draw
+}: {
+  /** The same array while the rows are the same. */
+  items: readonly Row[]
+  keyOf: (item: Row) => string
+  look: (item: Row) => string
+  draw: (item: Row) => React.ReactElement | null
+}): React.ReactElement {
+  const rows = useCardRows(
+    items,
+    keyOf,
+    item => <InPlaceFade id={look(item)}>{draw(item)}</InPlaceFade>,
+    true
+  )
+  return <ActionList bounded>{rows}</ActionList>
+}
+
+/** A row's `look`: its title, its detail and what its end is. */
+const rowLook = (title: string, detail: string, end = ''): string =>
+  [title, detail, end].join('\n')
+
+/** One of the Owners card's rows: an owner, or a claim still pending. */
+interface OwnerRow {
+  claimId: string
+  name: string
+  detail: string
+  owner: boolean
+}
+const ownerKey = (row: OwnerRow): string => row.claimId
+const claimKey = (item: VenueClaim): string => item.id
+const claimDetail = (item: VenueClaim): string =>
+  `${item.kind === 'claim' ? 'Claim' : 'Request to co-own'} · ${approvalLabel(item.approvesAt)}`
+
+/** The claims the person may decide, and the rows of the Owners card. */
+function claimRows(detail: VenueDetail | undefined): {
+  decidable: VenueClaim[]
+  pendingMine: VenueClaim[]
+  owners: OwnerRow[]
+} {
+  if (detail == null) return { decidable: [], pendingMine: [], owners: [] }
+  const { claims, rights } = detail
+  const decides = (item: VenueClaim): boolean =>
+    rights.decidableClaimIds.includes(item.id)
+  const pendingMine = claims.filter(
+    item =>
+      item.status === 'pending' &&
+      rights.leaveClaimIds.includes(item.id) &&
+      !decides(item)
+  )
+  return {
+    decidable: claims.filter(decides),
+    pendingMine,
+    owners: [
+      ...detail.owners.map(owner => ({
+        claimId: owner.claimId,
+        name: owner.name,
+        detail: 'Owner',
+        owner: true
+      })),
+      ...pendingMine.map(item => ({
+        claimId: item.id,
+        name: item.leagueName,
+        detail: `${item.kind === 'claim' ? 'Claim' : 'Request'} pending · ${approvalLabel(item.approvesAt)}`,
+        owner: false
+      }))
+    ]
+  }
+}
+
 /** The Fields card's last row, for an editor. */
 const ADD = 'add'
 const fieldKey = (item: VenueField | typeof ADD): string =>
@@ -299,10 +447,13 @@ const fieldKey = (item: VenueField | typeof ADD): string =>
 /** The venue's fields, and for an editor the row that adds one. */
 function FieldsCard({
   fields,
+  end,
   row,
   add
 }: {
   fields: VenueField[]
+  /** What each row ends in, by name. */
+  end: string
   row: (field: VenueField) => React.ReactElement
   add: React.ReactElement | null
 }): React.ReactElement {
@@ -311,40 +462,346 @@ function FieldsCard({
     () => (adds ? [...fields, ADD] : fields),
     [adds, fields]
   )
-  const rows = useCardRows(items, fieldKey, item =>
-    item === ADD ? add : row(item)
+  return (
+    <RowsCard
+      items={items}
+      keyOf={fieldKey}
+      look={item =>
+        item === ADD ? ADD : rowLook(item.name, sizesLabel(item.sizes), end)
+      }
+      draw={item => (item === ADD ? add : row(item))}
+    />
   )
-  return <ActionList bounded>{rows}</ActionList>
+}
+
+/** Each field's use by the league the screen acts for. */
+interface FieldUse {
+  /** Whether it uses each field, by the field's id. */
+  on: ReadonlyMap<string, boolean>
+  /** Whether the switches are held, as a use saves. */
+  held: boolean
+}
+const FieldUseContext = createContext<FieldUse | null>(null)
+
+/** Tells the field switches in it their state (`FieldSwitch`). */
+function FieldUses({
+  fields,
+  usedIds,
+  held,
+  children
+}: {
+  fields: VenueField[]
+  /** The fields used; null while the rows have no switch. */
+  usedIds: string[] | null
+  held: boolean
+  children: React.ReactNode
+}): React.ReactElement {
+  const use = useMemo(() => {
+    if (usedIds == null) return null
+    const used = new Set(usedIds)
+    return { on: new Map(fields.map(({ id }) => [id, used.has(id)])), held }
+  }, [fields, usedIds, held])
+  return (
+    <FieldUseContext.Provider value={use}>{children}</FieldUseContext.Provider>
+  )
+}
+
+/**
+ * A field's use switch. Its row hands new children to its `InPlaceFade` a
+ * commit late, and a phone's switch still given its old value in the commit
+ * its press makes is sent back before it goes on: so it reads its value from
+ * a context, which reaches it in that first commit. One whose field or
+ * switches have gone keeps what it last read, as it fades out.
+ */
+function FieldSwitch({
+  field,
+  onChange
+}: {
+  field: { id: string; name: string }
+  onChange: (on: boolean) => void
+}): React.ReactElement {
+  const use = useContext(FieldUseContext)
+  const last = useRef({ on: false, held: true })
+  const on = use?.on.get(field.id)
+  if (use != null && on != null) last.current = { on, held: use.held }
+  return (
+    <Switch
+      accessibilityLabel={`Use ${field.name} for scheduling`}
+      value={last.current.on}
+      disabled={last.current.held}
+      onValueChange={onChange}
+    />
+  )
+}
+
+/** How long a photo that never answers is waited for. */
+const PHOTO_WAIT_MS = 10000
+
+/**
+ * The hero's photo. A new one takes the tile's place once it can be drawn,
+ * so the two cross with nothing blank between; until then the tile stays as
+ * it was. One that will not load, or has not in time, gives the tile its
+ * mark, and is not asked for again while nothing has changed: its picture
+ * stays, out of sight, and crosses with the mark once it can be drawn, as
+ * when a phone back on the network has its file.
+ */
+function HeroPhoto({
+  uri,
+  ...props
+}: React.ComponentProps<typeof PlacePhoto>): React.ReactElement {
+  const [shown, setShown] = useState({ uri, drawn: true })
+  if (uri == null && shown.uri != null) setShown({ uri, drawn: true })
+  const fresh = uri != null && uri !== shown.uri
+  const waiting = fresh || (uri != null && !shown.drawn)
+  // The same element through the screen's renders, each of which would
+  // otherwise start its load again.
+  const next = useMemo(
+    () =>
+      waiting ? (
+        <CachedPicture
+          key={uri}
+          uri={uri}
+          style={StyleSheet.absoluteFill}
+          onSettled={drawn => {
+            setShown({ uri, drawn })
+          }}
+        />
+      ) : null,
+    [waiting, uri]
+  )
+  useEffect(() => {
+    if (!fresh) return
+    const timer = setTimeout(() => {
+      setShown({ uri, drawn: false })
+    }, PHOTO_WAIT_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [fresh, uri])
+  return (
+    <View>
+      <InPlaceFade
+        id={`${shown.uri ?? ''} ${shown.drawn} ${props.onChangePhoto != null}`}
+      >
+        <PlacePhoto {...props} uri={shown.uri} broken={!shown.drawn} />
+      </InPlaceFade>
+      {next != null && (
+        <View
+          testID="next-photo"
+          aria-hidden
+          style={[StyleSheet.absoluteFill, UNSEEN]}
+        >
+          {next}
+        </View>
+      )}
+    </View>
+  )
+}
+const UNSEEN = { opacity: 0, pointerEvents: 'none' as const }
+
+type Scroller = React.ComponentRef<typeof ScrollView>
+
+/** How long after a refusal is drawn, or last grew, it has grown in. */
+const GROWN_MS = 300
+const STILL_MS = 100
+
+/** With Reduce Motion, a dialog's way out of sight to scroll, and back. */
+const DIP_OUT = {
+  duration: 120,
+  easing: FADE_EASE,
+  // Asked of it only with that setting on, which would skip it.
+  reduceMotion: ReduceMotion.Never
+}
+const DIP_BACK = { ...DIP_OUT, duration: 160 }
+
+/** Where a view stands in the window. */
+async function placeOf(
+  view: Pick<React.ComponentRef<typeof View>, 'measureInWindow'>
+): Promise<{ top: number; bottom: number }> {
+  return await new Promise(resolve => {
+    view.measureInWindow((_x, top, _width, height) => {
+      resolve({ top, bottom: top + height })
+    })
+  })
 }
 
 /**
  * A dialog that waits on its own write: refused, it says why over its actions
  * until it is tried again. The dialog is centered, so what is above the words
- * moves as well as what is below them.
+ * moves as well as what is below them. In a window too short for it all, it
+ * then scrolls to the words and the action, unless both can be seen. With
+ * Reduce Motion it does so out of sight, and once refused it keeps the words'
+ * room while it is tried again: closing up at once, it would cut what is
+ * still on show. The next answer takes the room of its own words.
  */
 function AskingSheet({
   refusal,
-  actions,
+  scroller,
+  action,
+  onCancel,
   children
 }: {
   /** Why the last try was refused; empty for none. */
   refusal: string
-  actions: React.ReactNode
+  /** The scroll view of the dialog it is in. */
+  scroller: React.RefObject<Scroller | null>
+  /** The button that sends the write. */
+  action: React.ReactNode
+  onCancel: () => void
   children: React.ReactNode
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const reduced = useMotionPreference(true)
   const refused = refusal !== ''
+  const words = useRef<React.ComponentRef<typeof View>>(null)
+  const pressed = useRef<React.ComponentRef<typeof View>>(null)
+  const sheet = useRef<React.ComponentRef<typeof View>>(null)
+  // The room the words have taken, their gap included.
+  const room = useRef(0)
+  // What the lines around the words last moved for: another refusal, which may
+  // take more room, and not the words going while their room is kept.
+  const told = useRef('')
+  if (refused) told.current = refusal
+  const above = refused || reduced ? told.current : ''
+  const dip = useSharedValue(1)
+  const dipped = useAnimatedStyle(() => ({ opacity: dip.value }))
+  const land = useCallback(
+    (y: number) => {
+      scroller.current?.scrollTo({ y, animated: false })
+      dip.value = withTiming(1, DIP_BACK)
+    },
+    [scroller, dip]
+  )
+  // Set while a refusal just drawn has still to be brought into view.
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const bring = useCallback(async () => {
+    timer.current = undefined
+    const [view, top, foot, all] = [scroller, words, pressed, sheet].map(
+      each => each.current
+    )
+    if (view == null || top == null || foot == null || all == null) return
+    const [seen, message, button, whole] = await Promise.all(
+      [view, top, foot, all].map(placeOf)
+    )
+    // A point of rounding is not a cut.
+    if (message.top >= seen.top - 1 && button.bottom <= seen.bottom + 1) return
+    // To its end, or as far as leaves the words' first line in view.
+    const height = seen.bottom - seen.top
+    const y = Math.min(
+      message.top - whole.top,
+      Math.max(0, whole.bottom - whole.top - height)
+    )
+    if (reduced)
+      dip.value = withTiming(0, DIP_OUT, done => {
+        if (done === true) scheduleOnRN(land, y)
+      })
+    else scroller.current?.scrollTo({ y, animated: true })
+  }, [scroller, reduced, dip, land])
+  const wait = useCallback(
+    (ms: number) => {
+      clearTimeout(timer.current)
+      timer.current = setTimeout(() => {
+        bring().catch(() => undefined)
+      }, ms)
+    },
+    [bring]
+  )
+  useEffect(() => {
+    if (!refused) return
+    // With Reduce Motion on, the words are at their height already, but the
+    // button is drawn at its old place until its fade has taken it on.
+    wait(GROWN_MS)
+    return () => {
+      clearTimeout(timer.current)
+      timer.current = undefined
+    }
+  }, [refused, wait])
   return (
-    <MoveScope arrangement={String(refused)} style={styles.sheet}>
-      <Moved style={styles.sheet}>{children}</Moved>
-      <Reveal shown={refused} gapBefore={theme.rem(1)}>
-        <Text accessibilityRole="alert" style={styles.error}>
-          {refusal}
-        </Text>
-      </Reveal>
-      <Moved style={styles.sheet}>{actions}</Moved>
-    </MoveScope>
+    <Animated.View style={dipped}>
+      <View
+        ref={sheet}
+        collapsable={false}
+        style={styles.sheet}
+        onLayout={() => {
+          // Growing still: once it stands.
+          if (timer.current != null && !reduced) wait(STILL_MS)
+        }}
+      >
+        <StandingSection above={above} style={styles.sheet}>
+          {children}
+        </StandingSection>
+        <View
+          testID="refusal-room"
+          style={[
+            styles.room,
+            reduced && !refused && { minHeight: room.current }
+          ]}
+          onLayout={({ nativeEvent }) => {
+            if (refused) room.current = nativeEvent.layout.height
+          }}
+        >
+          <Reveal shown={refused} style={styles.why}>
+            <View ref={words} collapsable={false}>
+              <Text accessibilityRole="alert" style={styles.error}>
+                {refusal}
+              </Text>
+            </View>
+          </Reveal>
+        </View>
+        <StandingSection above={above} style={styles.sheet}>
+          <View ref={pressed} collapsable={false}>
+            {action}
+          </View>
+          <CancelAction onPress={onCancel} />
+        </StandingSection>
+      </View>
+    </Animated.View>
+  )
+}
+
+/**
+ * A dialog's button that sends its write, crossing to its busy look. It is the
+ * same element while it looks the same, so typing in the dialog, which makes
+ * its `onPress` anew, gives the `InPlaceFade` nothing to draw.
+ */
+function SendButton({
+  label,
+  busy,
+  disabled,
+  onPress
+}: {
+  label: string
+  busy: boolean
+  disabled: boolean
+  onPress: () => void
+}): React.ReactElement {
+  const pressed = useRef(onPress)
+  pressed.current = onPress
+  const button = useMemo(
+    () => (
+      <Button
+        label={label}
+        busy={busy}
+        disabled={disabled}
+        onPress={() => {
+          pressed.current()
+        }}
+      />
+    ),
+    [label, busy, disabled]
+  )
+  return <InPlaceFade id={busy ? 'busy' : 'ready'}>{button}</InPlaceFade>
+}
+
+/** The venue (`Venue`), the buttons its writes hold eased as they are. */
+export function VenueScreen(
+  props: React.ComponentProps<typeof Venue>
+): React.ReactElement {
+  return (
+    <EasedHolds>
+      <Venue {...props} />
+    </EasedHolds>
   )
 }
 
@@ -357,7 +814,7 @@ function AskingSheet({
  * toast, one from a dialog in that dialog, and a save of the venue's own
  * settings under the hero.
  */
-export function VenueScreen({
+function Venue({
   client,
   venueId,
   placeId,
@@ -428,6 +885,13 @@ export function VenueScreen({
   // none, and once the dialog is closed.
   const switchWrite = useRef(0)
   const switchWrites = useRef(0)
+  const switchOpen = useRef(false)
+  // Whether a claim is out. Read at the press: the button crossing to its
+  // busy look still takes a key, and calls what it was last drawn with.
+  const claiming = useRef(false)
+  // Whether the page's error came while that dialog was over it: it stays to
+  // be read until a save asked with the dialog closed.
+  const unread = useRef(false)
   // Every write of the venue's own settings, one at a time.
   const venue = useLatestSave<VenueDetail, VenueChange>({
     keys: SETTINGS,
@@ -435,17 +899,50 @@ export function VenueScreen({
     send: async (change, record) =>
       await client.updateVenue(record.id ?? '', change),
     onSend: () => {
-      setError('')
+      if (!unread.current) setError('')
     },
     onAnswer: notice => {
       if (notice !== '') onNotice?.(notice)
     },
-    onFailure: failure => {
-      // The open dialog waiting on the save says so itself.
-      if (switchWrite.current === 0) setError(failureText(failure))
+    onFailure: (failure, refused, dropped) => {
+      const why = failureText(failure)
+      // Said under one not read yet, not in its place.
+      const tell = (message: string): void => {
+        const kept = unread.current
+        setError(was =>
+          kept && was !== '' && was !== message ? `${was}\n${message}` : message
+        )
+      }
+      if (!switchOpen.current) {
+        tell(why)
+        return
+      }
+      // Under the open dialog the page names what was lost, but for minutes
+      // the dialog waits on, which it tells of itself.
+      const asked = switchWrite.current !== 0
+      const waits = asked && dropped != null && 'sizeSwitchMinutes' in dropped
+      const withIt = changeNames(refused, asked && !waits)
+      const others = new Set([...withIt, ...changeNames(dropped, waits)])
+      if (asked) {
+        switchWrite.current = 0
+        setSavingSwitch(false)
+        // Another change is at fault only for minutes that never went. Of
+        // several refused together nothing says which was, so it gives the
+        // reason it got.
+        setSwitchRefusal(waits ? SWITCH_DROPPED : why)
+      }
+      if (others.size === 0) return
+      tell(
+        `Not saved: ${[...others].join(', ')}. ${withIt.length === 0 ? 'Another change was refused first.' : why}`
+      )
+      unread.current = true
     }
   })
-  const { mark, outside, save, snapshot } = venue
+  const { mark, outside, snapshot } = venue
+  const save = async (change: VenueChange, notice: string): Promise<void> => {
+    if (!switchOpen.current) unread.current = false
+    await venue.save(change, notice)
+  }
   const detail = venue.latest
   const errorLine = useErrorLine(error, detail != null)
   // A week's field low on the screen scrolls above a phone's keyboard.
@@ -458,13 +955,22 @@ export function VenueScreen({
     title: string
     open: boolean
   }>()
-  // Which opening of Add field is up, by number; 0 while it is closed.
+  // Each dialog, once opened, stays drawn, hidden, so it fades out with what
+  // it last held; each opening, by number, starts afresh.
+  const openings = useRef(0)
+  // Which opening of Add field is up; 0 while it is closed.
   const fieldOpening = useRef(0)
-  const fieldOpenings = useRef(0)
-  const [addingField, setAddingField] = useState(false)
+  const [fieldSheet, setFieldSheet] = useState<{
+    opening: number
+    open: boolean
+  }>()
   const [fieldRefusal, setFieldRefusal] = useState('')
-  const [switchTime, setSwitchTime] = useState<string>()
+  const [switchTime, setSwitchTime] = useState<{
+    opening: number
+    open: boolean
+  }>()
   const [switchRefusal, setSwitchRefusal] = useState('')
+  const switchScroller = useRef<Scroller>(null)
   const begin = useLatestRequest()
   const confirm = useConfirmedAction(client, venueId ?? placeId ?? '')
   // A field's screen, pushed over this one, renames and resizes it.
@@ -546,26 +1052,38 @@ export function VenueScreen({
     () => savedWindows ?? weeklyWindow(savedHours ?? []),
     [savedWindows, savedHours]
   )
+  const { decidable, pendingMine, owners } = useMemo(
+    () => claimRows(detail),
+    [detail]
+  )
   const reload = (): void => {
     setRevision(value => value + 1)
   }
-  if (detail == null)
-    return (
-      // The loaded screen's own Screen, which keeps the scroll ref it
-      // mounted with.
-      <Screen scrollRef={page}>
-        {loadError === '' ? (
-          <ActivityIndicator accessibilityLabel="Loading venue" />
-        ) : (
-          <View style={styles.page}>
-            <Text accessibilityRole="alert" style={styles.error}>
-              {loadError}
-            </Text>
-            <Button label="Retry" onPress={reload} />
-          </View>
-        )}
-      </Screen>
-    )
+  // Drawn first whether or not the venue is here, so each part of the first
+  // load fades out where it stands as the next takes its place. The key keeps
+  // it one child: React takes a lone fragment without one apart.
+  const arrival = (
+    <React.Fragment key="arrival">
+      <Reveal still appear shown={detail == null && loadError === ''}>
+        <ActivityIndicator accessibilityLabel="Loading venue" />
+      </Reveal>
+      {detail == null && loadError !== '' && (
+        <Animated.View
+          entering={FADE_IN}
+          exiting={FADE_OUT}
+          style={styles.page}
+        >
+          <Text accessibilityRole="alert" style={styles.error}>
+            {loadError}
+          </Text>
+          <Button label="Retry" onPress={reload} />
+        </Animated.View>
+      )}
+    </React.Fragment>
+  )
+  // The loaded screen's own Screen, which keeps the scroll ref it mounted
+  // with.
+  if (detail == null) return <Screen scrollRef={page}>{arrival}</Screen>
   const { rights } = detail
   // A venue's last field cannot be deleted.
   const canDeleteFields = rights.canEdit && detail.fields.length > 1
@@ -577,6 +1095,12 @@ export function VenueScreen({
   if (id != null && rights.canEdit) shown.push('windows', 'blackouts')
   const steps = stepNumbers(rights.owns ? shown : [])
   const claim = async (league: string): Promise<void> => {
+    // By the venue as it is now: a claim answered since the button pressed
+    // was drawn has taken its league off.
+    const free = snapshot()?.rights.claimLeagues ?? []
+    if (claiming.current || !free.some(({ id: each }) => each === league))
+      return
+    claiming.current = true
     const next = await run(
       async () =>
         id == null
@@ -585,7 +1109,9 @@ export function VenueScreen({
       rights.canRequest
         ? 'Your request to co-own this venue was sent.'
         : 'Claimed. The claim is approved in 7 days, or sooner by a site administrator.'
-    )
+    ).finally(() => {
+      claiming.current = false
+    })
     // Read as the answer comes: a use of the same place may have answered
     // since the press, and its address, which names its league, stays.
     if (next?.id == null || registered.current) return
@@ -632,6 +1158,9 @@ export function VenueScreen({
       (failure: unknown) => {
         setStartingUse(false)
         onNotice?.(failureText(failure), 'error')
+        // The place is not as it was read: the league's own claim counts now.
+        if (failure instanceof HttpError && failure.code === 'conflict')
+          reload()
       }
     )
   }
@@ -672,11 +1201,9 @@ export function VenueScreen({
     id: string
     name: string
   }): React.ReactElement => (
-    <Switch
-      accessibilityLabel={`Use ${field.name} for scheduling`}
-      value={usedIds.includes(field.id)}
-      disabled={useHeld}
-      onValueChange={on => {
+    <FieldSwitch
+      field={field}
+      onChange={on => {
         setUsed(field.id, on)
       }}
     />
@@ -707,6 +1234,7 @@ export function VenueScreen({
     />
   )
   const startClaim = (kind: 'claim' | 'request'): void => {
+    if (claiming.current) return
     if (rights.claimLeagues.length === 1)
       claim(rights.claimLeagues[0].id).catch(() => undefined)
     else
@@ -715,15 +1243,14 @@ export function VenueScreen({
         open: true
       })
   }
-  const decidable = detail.claims.filter(item =>
-    rights.decidableClaimIds.includes(item.id)
-  )
-  const pendingMine = detail.claims.filter(
-    item =>
-      item.status === 'pending' &&
-      rights.leaveClaimIds.includes(item.id) &&
-      !rights.decidableClaimIds.includes(item.id)
-  )
+  const ownerAction = (row: OwnerRow): string | undefined =>
+    rights.leaveClaimIds.includes(row.claimId)
+      ? row.owner
+        ? 'Leave'
+        : 'Withdraw'
+      : rights.canRemoveOwners
+        ? 'Remove'
+        : undefined
   const decide = (item: VenueClaim, decision: 'approve' | 'reject'): void => {
     if (id == null) return
     run(
@@ -760,20 +1287,38 @@ export function VenueScreen({
         ? [{ key: 'pending', label: 'Claim pending', tone: 'honour' }]
         : [{ key: 'unclaimed', label: 'Unclaimed' }]
   const openField = (): void => {
-    fieldOpening.current = ++fieldOpenings.current
+    const opening = ++openings.current
+    fieldOpening.current = opening
     setFieldRefusal('')
-    setAddingField(true)
+    setFieldSheet({ opening, open: true })
   }
   const closeField = (): void => {
     fieldOpening.current = 0
-    setAddingField(false)
+    setFieldSheet(sheet => (sheet == null ? sheet : { ...sheet, open: false }))
   }
+  const openSwitchTime = (): void => {
+    setSwitchRefusal('')
+    setSavingSwitch(false)
+    unread.current = false
+    switchOpen.current = true
+    setSwitchTime({ opening: ++openings.current, open: true })
+  }
+  // Its button is left as it was, for the dialog to fade out with.
   const closeSwitchTime = (): void => {
     switchWrite.current = 0
-    setSavingSwitch(false)
-    setSwitchTime(undefined)
+    switchOpen.current = false
+    setSwitchTime(dialog =>
+      dialog == null ? dialog : { ...dialog, open: false }
+    )
   }
   const saveSwitchTime = (minutes: number): void => {
+    // One save a press, whichever of its button's two looks was pressed.
+    if (!switchOpen.current || switchWrite.current !== 0) return
+    // The server would refuse them, and whatever went with them.
+    if (minutes > MAX_SIZE_SWITCH_MINUTES) {
+      setSwitchRefusal(SIZE_SWITCH_RANGE)
+      return
+    }
     const write = ++switchWrites.current
     switchWrite.current = write
     setSavingSwitch(true)
@@ -782,39 +1327,36 @@ export function VenueScreen({
       () => {
         if (switchWrite.current === write) closeSwitchTime()
       },
-      (failure: unknown) => {
-        // Closed since, it left the failure to the page.
-        if (switchWrite.current !== write) return
-        switchWrite.current = 0
-        setSavingSwitch(false)
-        setSwitchRefusal(failureText(failure))
-      }
+      // Said by the queue's `onFailure`, here or on the page.
+      () => undefined
     )
   }
-  const claimable = rights.canClaim || rights.canRequest
+  const claimKind = rights.canClaim
+    ? 'claim'
+    : rights.canRequest
+      ? 'request'
+      : ''
+  const claimable = claimKind !== ''
   const editing = id != null && rights.canEdit
-  const owning = id != null && detail.owners.length + pendingMine.length > 0
-  const fieldIds = detail.fields.map(field => field.id).join()
+  const owning = id != null && owners.length > 0
+  const hero = badges.map(badge => badge.label).join('\n')
+  const fieldKeys = detail.fields.map(fieldKey).join()
+  const claimKeys = decidable.map(claimKey).join()
+  const ownerKeys = owners.map(ownerKey).join()
   const useSize = `${leagueRow} ${venueSwitch}`
-  const fieldsSize = `${fieldIds} ${editing}`
-  const requestsSize = decidable.map(item => item.id).join()
-  const ownersSize = [
-    ...detail.owners.map(owner => owner.claimId),
-    ...pendingMine.map(item => item.id)
-  ].join()
+  const fieldsSize = `${editing ? 'edited' : 'read'} ${fieldKeys}`
   // Everything on the page that can come, go or change its height, and so
   // move the rest of it.
   const arrangement = [
-    badges.map(badge => badge.label).join(),
+    hero,
     loadError,
     useSize,
-    claimable,
-    rights.canClaim,
+    claimKind,
     rights.claimBlocked,
     id != null,
     fieldsSize,
-    requestsSize,
-    ownersSize,
+    claimKeys,
+    ownerKeys,
     dateArrangement({
       error: errorLine,
       windows: defaultWindows,
@@ -824,273 +1366,283 @@ export function VenueScreen({
   ].join('\n')
   return (
     <Screen scrollRef={page}>
-      <MoveScope style={styles.page} arrangement={arrangement}>
-        <Card style={styles.hero}>
-          <InPlaceFade id={`${detail.photoUrl ?? ''} ${rights.canEdit}`}>
-            <PlacePhoto
+      {arrival}
+      <Animated.View entering={FADE_IN}>
+        <MoveScope style={styles.page} arrangement={arrangement}>
+          <Card style={styles.hero}>
+            <HeroPhoto
               uri={detail.photoUrl}
               name={detail.name}
               onChangePhoto={rights.canEdit ? changePhoto : undefined}
               disabled={busy}
             />
-          </InPlaceFade>
-          <Text accessibilityRole="header" style={styles.name}>
-            {detail.name}
-          </Text>
-          {detail.address !== '' && (
-            <Pressable
-              accessibilityRole="link"
-              accessibilityLabel={`Directions to ${detail.address}`}
-              onPress={() => {
-                openDirections(detail.address).catch(() => undefined)
-              }}
-            >
-              <Text style={styles.address}>{detail.address}</Text>
-            </Pressable>
-          )}
-          <Reveal resizes>
-            <InPlaceFade id={badges.map(badge => badge.label).join('\n')}>
-              <View style={styles.pills}>
-                {badges.map(({ key, ...badge }) => (
-                  <Badge key={key} {...badge} />
-                ))}
-              </View>
+            <Text accessibilityRole="header" style={styles.name}>
+              {detail.name}
+            </Text>
+            {detail.address !== '' && (
+              <Pressable
+                accessibilityRole="link"
+                accessibilityLabel={`Directions to ${detail.address}`}
+                onPress={() => {
+                  openDirections(detail.address).catch(() => undefined)
+                }}
+              >
+                <Text style={styles.address}>{detail.address}</Text>
+              </Pressable>
+            )}
+            <Reveal resizes>
+              <InPlaceFade id={hero}>
+                <View style={styles.pills}>
+                  {badges.map(({ key, ...badge }) => (
+                    <Badge key={key} {...badge} />
+                  ))}
+                </View>
+              </InPlaceFade>
+            </Reveal>
+          </Card>
+          <Reveal resizes shown={errorLine !== ''} gapBefore={theme.rem(1)}>
+            <InPlaceFade id={errorLine} hold>
+              <Text accessibilityRole="alert" style={styles.error}>
+                {errorLine}
+              </Text>
             </InPlaceFade>
           </Reveal>
-        </Card>
-        <Reveal resizes shown={errorLine !== ''} gapBefore={theme.rem(1)}>
-          <InPlaceFade id={errorLine} hold>
-            <Text accessibilityRole="alert" style={styles.error}>
-              {errorLine}
-            </Text>
-          </InPlaceFade>
-        </Reveal>
-        <Section shown={loadError !== ''} size={loadError}>
-          <View style={styles.errorRow}>
-            <Text
-              accessibilityRole="alert"
-              style={[styles.error, styles.errorText]}
-            >
-              {loadError}
-            </Text>
-            <Button label="Retry" kind="secondary" small onPress={reload} />
-          </View>
-        </Section>
-        <Section shown={leagueRow || venueSwitch} size={useSize}>
-          {/* A lone setting's card, with no header: not one of the steps. */}
-          <UseCard
-            league={
-              leagueRow && acting != null ? (
-                <SettingChoiceRow
-                  label="League"
-                  options={byLeagueName(detail.uses).map(use => ({
-                    id: use.leagueId,
-                    label: use.leagueName
-                  }))}
-                  selected={acting.leagueId}
-                  disabled={useHeld}
-                  onSelect={setChosenLeague}
-                />
-              ) : null
-            }
-            toggle={
-              venueSwitch ? (
-                // A venue with one field is one choice: its switch is that
-                // field's.
-                <SettingToggleRow
-                  label="Use this venue for scheduling"
-                  value={
-                    startingUse ||
-                    detail.fields.some(field => usedIds.includes(field.id))
-                  }
-                  disabled={useHeld}
-                  onChange={on => {
-                    const [only] = detail.fields
-                    if (only == null) startUse()
-                    else setUsed(only.id, on)
-                  }}
-                />
-              ) : null
-            }
-          />
-        </Section>
-        <Section shown={claimable} size={String(rights.canClaim)}>
-          <View style={styles.section}>
-            <Text style={styles.sentence}>
-              {rights.canClaim
-                ? 'Claim this venue for your league to set up its available field times and to prevent conflicts with other leagues. A site administrator is told, and the claim is approved after 7 days unless they decide sooner.'
-                : 'Other leagues own this venue. Ask to co-own it: its owners or a site administrator decide, and the request is approved after 7 days otherwise.'}
-            </Text>
-            <InPlaceFade id={busy ? 'busy' : 'ready'}>
-              <Button
-                label={rights.canClaim ? 'Claim' : 'Request to co-own'}
-                busy={busy}
-                onPress={() => {
-                  startClaim(rights.canClaim ? 'claim' : 'request')
-                }}
-              />
-            </InPlaceFade>
-          </View>
-        </Section>
-        <Section
-          shown={rights.claimBlocked != null}
-          size={rights.claimBlocked ?? undefined}
-        >
-          <Text style={styles.sentence}>{rights.claimBlocked}</Text>
-        </Section>
-        <VersionedSection
-          shown={id != null}
-          size={fieldsSize}
-          version={editing ? 'edited' : 'read'}
-        >
-          <View style={styles.section}>
-            <Part>
-              <StepHeader
-                step={steps.fields}
-                title="Fields"
-                note={String(detail.fields.length)}
-              />
-            </Part>
-            <Reveal
-              shown={detail.fields.length === 0 && !rights.canEdit}
-              gapBefore={theme.rem(0.75)}
-            >
-              <Text style={styles.sentence}>
-                No fields have been set up here yet.
-              </Text>
-            </Reveal>
-            <Reveal
-              shown={detail.fields.length > 0 || rights.canEdit}
-              gapBefore={theme.rem(0.75)}
-            >
-              <FieldsCard
-                fields={detail.fields}
-                row={field => (
-                  <ActionRow
-                    title={field.name}
-                    detail={sizesLabel(field.sizes)}
-                    onOpen={() => {
-                      if (id != null)
-                        onOpenField(
-                          id,
-                          field.id,
-                          routeLeague ?? acting?.leagueId
-                        )
+          <Section shown={loadError !== ''} size={loadError}>
+            <View style={styles.errorRow}>
+              <InPlaceFade id={loadError} style={styles.errorText}>
+                <Text accessibilityRole="alert" style={styles.error}>
+                  {loadError}
+                </Text>
+              </InPlaceFade>
+              <Button label="Retry" kind="secondary" small onPress={reload} />
+            </View>
+          </Section>
+          <ResizedSection shown={leagueRow || venueSwitch} version={useSize}>
+            {/* A lone setting's card, with no header: not one of the steps. */}
+            <UseCard
+              league={
+                leagueRow && acting != null ? (
+                  <SettingChoiceRow
+                    label="League"
+                    options={byLeagueName(detail.uses).map(use => ({
+                      id: use.leagueId,
+                      label: use.leagueName
+                    }))}
+                    selected={acting.leagueId}
+                    disabled={useHeld}
+                    onSelect={setChosenLeague}
+                  />
+                ) : null
+              }
+              toggle={
+                venueSwitch ? (
+                  // A venue with one field is one choice: its switch is that
+                  // field's.
+                  <SettingToggleRow
+                    label="Use this venue for scheduling"
+                    value={
+                      startingUse ||
+                      detail.fields.some(field => usedIds.includes(field.id))
+                    }
+                    disabled={useHeld}
+                    onChange={on => {
+                      const [only] = detail.fields
+                      if (only == null) startUse()
+                      else setUsed(only.id, on)
                     }}
-                    openLabel={`Open ${field.name}`}
-                    // A venue keeps at least one field, so its only one has
-                    // no Delete, and opens from its chevron as any row does;
-                    // its use is the venue's switch.
-                    separateEndAction={canDeleteFields || fieldSwitches}
-                    end={
-                      canDeleteFields && fieldSwitches ? (
-                        // Side by side, as a request's two decisions are.
-                        <View style={styles.decisions}>
-                          {fieldSwitch(field)}
-                          {deleteField(field)}
-                        </View>
-                      ) : fieldSwitches ? (
-                        fieldSwitch(field)
-                      ) : canDeleteFields ? (
-                        deleteField(field)
-                      ) : undefined
+                  />
+                ) : null
+              }
+            />
+          </ResizedSection>
+          <ResizedSection shown={claimable} version={claimKind}>
+            <Reveal resizes>
+              <InPlaceFade id={claimKind}>
+                <View style={styles.section}>
+                  <Text style={styles.sentence}>
+                    {rights.canClaim
+                      ? 'Claim this venue for your league to set up its available field times and to prevent conflicts with other leagues. A site administrator is told, and the claim is approved after 7 days unless they decide sooner.'
+                      : 'Other leagues own this venue. Ask to co-own it: its owners or a site administrator decide, and the request is approved after 7 days otherwise.'}
+                  </Text>
+                  <InPlaceFade id={busy ? 'busy' : 'ready'}>
+                    <Button
+                      label={rights.canClaim ? 'Claim' : 'Request to co-own'}
+                      busy={busy}
+                      onPress={() => {
+                        startClaim(rights.canClaim ? 'claim' : 'request')
+                      }}
+                    />
+                  </InPlaceFade>
+                </View>
+              </InPlaceFade>
+            </Reveal>
+          </ResizedSection>
+          <Section
+            shown={rights.claimBlocked != null}
+            size={rights.claimBlocked ?? undefined}
+          >
+            <Text style={styles.sentence}>{rights.claimBlocked}</Text>
+          </Section>
+          <ResizedSection shown={id != null} version={fieldsSize}>
+            <View style={styles.section}>
+              <Part>
+                <StepHeader
+                  step={steps.fields}
+                  title="Fields"
+                  note={String(detail.fields.length)}
+                />
+              </Part>
+              <Reveal
+                shown={detail.fields.length === 0 && !rights.canEdit}
+                gapBefore={theme.rem(0.75)}
+              >
+                <Text style={styles.sentence}>
+                  No fields have been set up here yet.
+                </Text>
+              </Reveal>
+              <Reveal
+                shown={detail.fields.length > 0 || rights.canEdit}
+                gapBefore={theme.rem(0.75)}
+              >
+                <FieldUses
+                  fields={detail.fields}
+                  usedIds={fieldSwitches ? usedIds : null}
+                  held={useHeld}
+                >
+                  <FieldsCard
+                    fields={detail.fields}
+                    end={`${canDeleteFields} ${fieldSwitches}`}
+                    row={field => (
+                      <ActionRow
+                        title={field.name}
+                        detail={sizesLabel(field.sizes)}
+                        onOpen={() => {
+                          if (id != null)
+                            onOpenField(
+                              id,
+                              field.id,
+                              routeLeague ?? acting?.leagueId
+                            )
+                        }}
+                        openLabel={`Open ${field.name}`}
+                        // A venue keeps at least one field, so its only one has
+                        // no Delete, and opens from its chevron as any row does;
+                        // its use is the venue's switch.
+                        separateEndAction={canDeleteFields || fieldSwitches}
+                        end={
+                          canDeleteFields && fieldSwitches ? (
+                            // Side by side, as a request's two decisions are.
+                            <View style={styles.decisions}>
+                              {fieldSwitch(field)}
+                              {deleteField(field)}
+                            </View>
+                          ) : fieldSwitches ? (
+                            fieldSwitch(field)
+                          ) : canDeleteFields ? (
+                            deleteField(field)
+                          ) : undefined
+                        }
+                      />
+                    )}
+                    // An editor adds a field from the last row, the one way to.
+                    add={
+                      rights.canEdit ? (
+                        <ActionRow
+                          title="Add field"
+                          leading={<Emblem fallback="" icon="add" />}
+                          onOpen={openField}
+                          openLabel="Add field"
+                        />
+                      ) : null
                     }
                   />
-                )}
-                // An editor adds a field from the last row, the one way to.
-                add={
-                  rights.canEdit ? (
-                    <ActionRow
-                      title="Add field"
-                      leading={<Emblem fallback="" icon="add" />}
-                      onOpen={openField}
-                      openLabel="Add field"
-                    />
-                  ) : null
+                </FieldUses>
+              </Reveal>
+            </View>
+          </ResizedSection>
+          <Section shown={editing} apart>
+            <View style={styles.section}>
+              <Moved style={styles.section}>
+                <StepHeader step={steps.windows} title="Date windows" />
+                <Text style={styles.sentence}>
+                  Fields use these hours unless they set their own.
+                </Text>
+              </Moved>
+              <DateWindowsEditor
+                label="Default hours"
+                value={defaultWindows}
+                empty="No date windows: open every day, all day."
+                busy={busy}
+                saving={
+                  venue.pending != null && 'defaultWindows' in venue.pending
                 }
+                scrollToKeyboard={scrollToKeyboard}
+                onChange={windows => {
+                  save({ defaultWindows: windows }, 'Hours saved.').catch(
+                    () => undefined
+                  )
+                }}
               />
-            </Reveal>
-          </View>
-        </VersionedSection>
-        <Section shown={editing} apart>
-          <View style={styles.section}>
-            <Moved style={styles.section}>
-              <StepHeader step={steps.windows} title="Date windows" />
-              <Text style={styles.sentence}>
-                Fields use these hours unless they set their own.
-              </Text>
-            </Moved>
-            <DateWindowsEditor
-              label="Default hours"
-              value={defaultWindows}
-              empty="No date windows: open every day, all day."
-              busy={busy}
-              saving={
-                venue.pending != null && 'defaultWindows' in venue.pending
-              }
-              scrollToKeyboard={scrollToKeyboard}
-              onChange={windows => {
-                save({ defaultWindows: windows }, 'Hours saved.').catch(
-                  () => undefined
-                )
-              }}
-            />
-          </View>
-        </Section>
-        <Section shown={editing} apart>
-          <View style={styles.section}>
-            <Moved style={styles.section}>
-              <StepHeader step={steps.blackouts} title="Blackout dates" />
-              <Text style={styles.sentence}>
-                Every field here is closed on these days.
-              </Text>
-            </Moved>
-            <BlackoutDatesEditor
-              value={detail.defaultBlackouts}
-              timedValue={detail.defaultTimedBlackouts}
-              onTimedChange={defaultTimedBlackouts => {
-                save({ defaultTimedBlackouts }, 'Blackout days saved.').catch(
-                  () => undefined
-                )
-              }}
-              busy={busy}
-              onChange={dates => {
-                save({ defaultBlackouts: dates }, 'Blackout days saved.').catch(
-                  () => undefined
-                )
-              }}
-            />
-          </View>
-        </Section>
-        <Section shown={editing}>
-          <View style={styles.section}>
-            <StepHeader title="Venue settings" />
-            <CardThemeScope>
-              <ListCard>
-                <ActionRow
-                  title="Size switch time"
-                  detail={`${detail.sizeSwitchMinutes} minutes to change a field from one size to another`}
-                  onOpen={() => {
-                    setSwitchRefusal('')
-                    setSwitchTime(String(detail.sizeSwitchMinutes))
-                  }}
-                  openLabel="Change size switch time"
-                />
-              </ListCard>
-            </CardThemeScope>
-          </View>
-        </Section>
-        <Section shown={decidable.length > 0} size={requestsSize}>
-          <View style={styles.section}>
-            <Part>
-              <StepHeader title="Requests" note={String(decidable.length)} />
-            </Part>
-            <ActionList bounded>
-              {decidable.map(item => (
-                <Part key={item.id}>
+            </View>
+          </Section>
+          <Section shown={editing} apart>
+            <View style={styles.section}>
+              <Moved style={styles.section}>
+                <StepHeader step={steps.blackouts} title="Blackout dates" />
+                <Text style={styles.sentence}>
+                  Every field here is closed on these days.
+                </Text>
+              </Moved>
+              <BlackoutDatesEditor
+                value={detail.defaultBlackouts}
+                timedValue={detail.defaultTimedBlackouts}
+                onTimedChange={defaultTimedBlackouts => {
+                  save({ defaultTimedBlackouts }, 'Blackout days saved.').catch(
+                    () => undefined
+                  )
+                }}
+                busy={busy}
+                onChange={dates => {
+                  save(
+                    { defaultBlackouts: dates },
+                    'Blackout days saved.'
+                  ).catch(() => undefined)
+                }}
+              />
+            </View>
+          </Section>
+          <Section shown={editing}>
+            <View style={styles.section}>
+              <StepHeader title="Venue settings" />
+              <CardThemeScope>
+                <ListCard>
+                  <Reveal resizes>
+                    <InPlaceFade id={String(detail.sizeSwitchMinutes)}>
+                      <ActionRow
+                        title="Size switch time"
+                        detail={`${detail.sizeSwitchMinutes} minutes to change a field from one size to another`}
+                        onOpen={openSwitchTime}
+                        openLabel="Change size switch time"
+                      />
+                    </InPlaceFade>
+                  </Reveal>
+                </ListCard>
+              </CardThemeScope>
+            </View>
+          </Section>
+          <ResizedSection shown={decidable.length > 0} version={claimKeys}>
+            <View style={styles.section}>
+              <Part>
+                <StepHeader title="Requests" note={String(decidable.length)} />
+              </Part>
+              <RowsCard
+                items={decidable}
+                keyOf={claimKey}
+                look={item => rowLook(item.leagueName, claimDetail(item))}
+                draw={item => (
                   <ActionRow
                     title={item.leagueName}
-                    detail={`${item.kind === 'claim' ? 'Claim' : 'Request to co-own'} · ${approvalLabel(item.approvesAt)}`}
+                    detail={claimDetail(item)}
                     end={
                       <View style={styles.decisions}>
                         <ApproveButton
@@ -1112,46 +1664,29 @@ export function VenueScreen({
                       </View>
                     }
                   />
-                </Part>
-              ))}
-            </ActionList>
-          </View>
-        </Section>
-        <Section shown={owning} size={ownersSize}>
-          <View style={styles.section}>
-            <Part>
-              <StepHeader
-                title="Owners"
-                note={
-                  pendingMine.length === 0
-                    ? String(detail.owners.length)
-                    : `${detail.owners.length} · ${pendingMine.length} pending`
-                }
+                )}
               />
-            </Part>
-            <ActionList bounded>
-              {[
-                ...detail.owners.map(owner => ({
-                  claimId: owner.claimId,
-                  name: owner.name,
-                  detail: 'Owner'
-                })),
-                ...pendingMine.map(item => ({
-                  claimId: item.id,
-                  name: item.leagueName,
-                  detail: `${item.kind === 'claim' ? 'Claim' : 'Request'} pending · ${approvalLabel(item.approvesAt)}`
-                }))
-              ].map(row => {
-                const own = rights.leaveClaimIds.includes(row.claimId)
-                const action = own
-                  ? row.detail === 'Owner'
-                    ? 'Leave'
-                    : 'Withdraw'
-                  : rights.canRemoveOwners
-                    ? 'Remove'
-                    : undefined
-                return (
-                  <Part key={row.claimId}>
+            </View>
+          </ResizedSection>
+          <ResizedSection shown={owning} version={ownerKeys}>
+            <View style={styles.section}>
+              <Part>
+                <StepHeader
+                  title="Owners"
+                  note={
+                    pendingMine.length === 0
+                      ? String(detail.owners.length)
+                      : `${detail.owners.length} · ${pendingMine.length} pending`
+                  }
+                />
+              </Part>
+              <RowsCard
+                items={owners}
+                keyOf={ownerKey}
+                look={row => rowLook(row.name, row.detail, ownerAction(row))}
+                draw={row => {
+                  const action = ownerAction(row)
+                  return (
                     <ActionRow
                       title={row.name}
                       detail={row.detail}
@@ -1186,24 +1721,24 @@ export function VenueScreen({
                         )
                       }
                     />
-                  </Part>
-                )
-              })}
-            </ActionList>
-          </View>
-        </Section>
-        <Moved style={styles.section}>
-          <StepHeader title="Map" />
-          <PinMap
-            settings={{
-              latitude: detail.map.latitude,
-              longitude: detail.map.longitude,
-              googleMapsApiKey: detail.map.googleMapsApiKey,
-              editable: false
-            }}
-          />
-        </Moved>
-      </MoveScope>
+                  )
+                }}
+              />
+            </View>
+          </ResizedSection>
+          <Moved style={styles.section}>
+            <StepHeader title="Map" />
+            <PinMap
+              settings={{
+                latitude: detail.map.latitude,
+                longitude: detail.map.longitude,
+                googleMapsApiKey: detail.map.googleMapsApiKey,
+                editable: false
+              }}
+            />
+          </Moved>
+        </MoveScope>
+      </Animated.View>
       {confirm.sheet}
       {claimSheet != null && (
         <ChoiceSheet
@@ -1220,8 +1755,10 @@ export function VenueScreen({
           }}
         />
       )}
-      {addingField && id != null && (
+      {fieldSheet != null && id != null && (
         <AddFieldSheet
+          opening={fieldSheet.opening}
+          visible={fieldSheet.open}
           refusal={fieldRefusal}
           onCancel={closeField}
           onAdd={async (name, sizes) => {
@@ -1237,126 +1774,196 @@ export function VenueScreen({
               }
             )
             if (next != null && fieldOpening.current === opening) closeField()
+            return next != null
           }}
         />
       )}
       {switchTime != null && id != null && (
-        <PickerDialog onClose={closeSwitchTime}>
-          <AskingSheet
+        <PickerDialog
+          visible={switchTime.open}
+          scrollRef={switchScroller}
+          onClose={closeSwitchTime}
+        >
+          <SwitchTimeForm
+            key={switchTime.opening}
+            saved={detail.sizeSwitchMinutes}
+            saving={savingSwitch}
             refusal={switchRefusal}
-            actions={
-              <>
-                <InPlaceFade id={savingSwitch ? 'busy' : 'ready'}>
-                  <Button
-                    label="Save"
-                    busy={savingSwitch}
-                    disabled={!/^\d{1,3}$/.test(switchTime)}
-                    onPress={() => {
-                      saveSwitchTime(Number(switchTime))
-                    }}
-                  />
-                </InPlaceFade>
-                <CancelAction onPress={closeSwitchTime} />
-              </>
-            }
-          >
-            <Text accessibilityRole="header" style={styles.subhead}>
-              Size switch time
-            </Text>
-            <Text style={styles.sentence}>
-              The minutes it takes to change a field here from one size to
-              another. They are added to the time between two games of different
-              sizes.
-            </Text>
-            <TextField
-              label="Minutes"
-              value={switchTime}
-              onChangeText={setSwitchTime}
-              keyboardType="number-pad"
-              maxLength={3}
-            />
-          </AskingSheet>
+            scroller={switchScroller}
+            onSave={saveSwitchTime}
+            onCancel={closeSwitchTime}
+          />
         </PickerDialog>
       )}
     </Screen>
   )
 }
 
-/** Names a new field and the sizes it can be set up in. */
-function AddFieldSheet({
+/**
+ * Size switch time's minutes, from the venue's own as it opens. What is typed
+ * stays here, so a digit draws the dialog alone and not the page behind it.
+ */
+function SwitchTimeForm({
+  saved,
+  saving,
   refusal,
-  onAdd,
+  scroller,
+  onSave,
   onCancel
 }: {
+  /** The venue's minutes. */
+  saved: number
+  saving: boolean
   /** Why the last try was refused; empty for none. */
   refusal: string
-  onAdd: (name: string, sizes: FieldSize[]) => Promise<void>
+  scroller: React.RefObject<Scroller | null>
+  onSave: (minutes: number) => void
   onCancel: () => void
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const [minutes, setMinutes] = useState(String(saved))
+  return (
+    <AskingSheet
+      refusal={refusal}
+      scroller={scroller}
+      onCancel={onCancel}
+      action={
+        <SendButton
+          label="Save"
+          busy={saving}
+          disabled={!/^\d{1,3}$/.test(minutes)}
+          onPress={() => {
+            onSave(Number(minutes))
+          }}
+        />
+      }
+    >
+      <Text accessibilityRole="header" style={styles.subhead}>
+        Size switch time
+      </Text>
+      <Text style={styles.sentence}>
+        The minutes it takes to change a field here from one size to another.
+        They are added to the time between two games of different sizes.
+      </Text>
+      <TextField
+        label="Minutes"
+        value={minutes}
+        onChangeText={setMinutes}
+        keyboardType="number-pad"
+        maxLength={3}
+      />
+    </AskingSheet>
+  )
+}
+
+interface AddFieldProps {
+  /** Why the last try was refused; empty for none. */
+  refusal: string
+  /** Whether the field was added. */
+  onAdd: (name: string, sizes: FieldSize[]) => Promise<boolean>
+  onCancel: () => void
+}
+
+/**
+ * Names a new field and the sizes it can be set up in. Each opening, by
+ * number, starts with nothing filled in.
+ */
+function AddFieldSheet({
+  opening,
+  visible,
+  ...props
+}: AddFieldProps & {
+  opening: number
+  visible: boolean
+}): React.ReactElement {
+  const scroller = useRef<Scroller>(null)
+  return (
+    <PickerDialog
+      visible={visible}
+      scrollRef={scroller}
+      onClose={props.onCancel}
+    >
+      <AddFieldForm key={opening} {...props} scroller={scroller} />
+    </PickerDialog>
+  )
+}
+
+function AddFieldForm({
+  refusal,
+  scroller,
+  onAdd,
+  onCancel
+}: AddFieldProps & {
+  scroller: React.RefObject<Scroller | null>
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   const [name, setName] = useState('')
   const [sizes, setSizes] = useState<FieldSize[]>([])
   const [saving, setSaving] = useState(false)
+  // Set from the press until a refusal; added, it stays so as the form goes.
+  const sending = useRef(false)
+  const refused = (): void => {
+    sending.current = false
+    setSaving(false)
+  }
   return (
-    <PickerDialog onClose={onCancel}>
-      <AskingSheet
-        refusal={refusal}
-        actions={
-          <>
-            <InPlaceFade id={saving ? 'busy' : 'ready'}>
-              <Button
-                label="Add field"
-                busy={saving}
-                disabled={name.trim() === ''}
-                onPress={() => {
-                  setSaving(true)
-                  onAdd(name.trim(), sizes)
-                    .catch(() => undefined)
-                    .finally(() => {
-                      setSaving(false)
-                    })
-                }}
-              />
-            </InPlaceFade>
-            <CancelAction onPress={onCancel} />
-          </>
-        }
-      >
-        <Text accessibilityRole="header" style={styles.subhead}>
-          Add field
-        </Text>
-        <TextField
-          label="Field name"
-          value={name}
-          onChangeText={setName}
-          placeholder="Field 1"
-          maxLength={100}
-          autoCapitalize="words"
+    <AskingSheet
+      refusal={refusal}
+      scroller={scroller}
+      onCancel={onCancel}
+      action={
+        <SendButton
+          label="Add field"
+          busy={saving}
+          disabled={name.trim() === ''}
+          onPress={() => {
+            // Read here, not from the last draw: the button crossing to its
+            // busy look still takes a key.
+            if (sending.current) return
+            sending.current = true
+            setSaving(true)
+            onAdd(name.trim(), sizes).then(added => {
+              // Added, it fades out as it is.
+              if (!added) refused()
+            }, refused)
+          }}
         />
-        <Text style={styles.sentence}>
-          The sizes it can be set up in. Choose every one it can take. Leave
-          them unchecked for a practice-only field.
-        </Text>
-        <ListCard>
-          {FIELD_SIZES.map(size => (
-            <CheckRow
-              key={size}
-              label={fieldSizeLabel(size)}
-              checked={sizes.includes(size)}
-              onToggle={() => {
-                setSizes(current =>
-                  current.includes(size)
-                    ? current.filter(item => item !== size)
-                    : FIELD_SIZES.filter(
-                        item => item === size || current.includes(item)
-                      )
-                )
-              }}
-            />
-          ))}
-        </ListCard>
-      </AskingSheet>
-    </PickerDialog>
+      }
+    >
+      <Text accessibilityRole="header" style={styles.subhead}>
+        Add field
+      </Text>
+      <TextField
+        label="Field name"
+        value={name}
+        onChangeText={setName}
+        placeholder="Field 1"
+        maxLength={100}
+        autoCapitalize="words"
+      />
+      <Text style={styles.sentence}>
+        The sizes it can be set up in. Choose every one it can take. Leave them
+        unchecked for a practice-only field.
+      </Text>
+      <ListCard>
+        {FIELD_SIZES.map(size => (
+          <CheckRow
+            key={size}
+            label={fieldSizeLabel(size)}
+            checked={sizes.includes(size)}
+            onToggle={() => {
+              setSizes(current =>
+                current.includes(size)
+                  ? current.filter(item => item !== size)
+                  : FIELD_SIZES.filter(
+                      item => item === size || current.includes(item)
+                    )
+              )
+            }}
+          />
+        ))}
+      </ListCard>
+    </AskingSheet>
   )
 }
 
@@ -1405,5 +2012,9 @@ export const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center' as const,
     gap: theme.rem(0.5)
   },
-  sheet: { gap: theme.rem(1) }
+  sheet: { gap: theme.rem(1) },
+  // A refusal's own box, which takes back its sheet's gap: the words bring
+  // the gap with them.
+  room: { marginTop: -theme.rem(1) },
+  why: { paddingTop: theme.rem(1) }
 }))

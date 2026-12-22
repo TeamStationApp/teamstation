@@ -988,7 +988,7 @@ function PlanSheet({
     areaTop: Math.max(0, sheetTop + PLAN_HEADER_HEIGHT - scrollY),
     areaBottom: areaHeight
   })
-  const confirming = useConfirmedAction('plan', 'confirm')
+  const confirming = useConfirmedAction('plan', 'confirm', { held: true })
   const [helping, setHelping] = useState(false)
   const deleteInning = (inning: number): void => {
     const title = sprintf(lstrings.plan_delete_inning_title, inning)

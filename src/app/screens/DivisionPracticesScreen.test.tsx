@@ -26,6 +26,7 @@ import {
 } from '../../test/revealDom'
 import {
   dividedRows,
+  headerRowOf,
   lineColor,
   lineOf,
   sectionHeaders
@@ -196,13 +197,7 @@ function blackoutCards(): Array<Record<string, unknown>> {
 
 /** The practice blackouts' header, by its title as the page shows it. */
 function blackoutHeader(): HTMLElement {
-  const title = [...document.querySelectorAll<HTMLElement>('div')].find(
-    node =>
-      node.children.length === 0 &&
-      node.textContent === 'Step 4: Blackout dates'
-  )
-  expect(title, 'the practice blackouts’ header').not.equals(undefined)
-  return title!.parentElement!
+  return headerRowOf('Step 4: Blackout dates')
 }
 
 /** The count beside the practice blackouts' header. */
@@ -472,7 +467,8 @@ describe('division practice settings', () => {
     )
     await tapLabel('Prefer same day each week')
     expect(read()).deep.includes({ fieldIds: [], sameSlot: false })
-    // The screen takes the answer: the field reads off.
+    // The screen takes the answer: the field reads off, once its check fades.
+    await settle()
     expect(rowText('Example Park/Practice area')).equals(
       'Example Park/Practice area'
     )
@@ -523,6 +519,7 @@ describe('division practice settings', () => {
     await answer(2)
     expect(named).deep.equals([[], [], []])
     expect(read().fieldIds).deep.equals([])
+    await settle()
     expect(rowText('Example Park/Practice area')).equals(
       'Example Park/Practice area'
     )
@@ -713,7 +710,7 @@ describe('division practice settings', () => {
       'Add a practice field from the registry'
     )
     // Directly under its step's header.
-    const header = lineOf('Step 1: Select practice fields').parentElement!
+    const header = headerRowOf('Step 1: Select practice fields')
     expect(header.nextElementSibling!.contains(pill)).equals(true)
     await press('Add a practice field from the registry')
     await settle()
