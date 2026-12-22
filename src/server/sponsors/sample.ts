@@ -45,8 +45,9 @@ export async function sampleVideoFor(
     .selectFrom('videos')
     .innerJoin('games', 'games.id', 'videos.game_id')
     .leftJoin('divisions', 'divisions.id', 'games.division_id')
-    .innerJoin('teams as home', 'home.id', 'games.home_team_id')
-    .innerJoin('teams as away', 'away.id', 'games.away_team_id')
+    // An open side has no team; its game's division still gives the league.
+    .leftJoin('teams as home', 'home.id', 'games.home_team_id')
+    .leftJoin('teams as away', 'away.id', 'games.away_team_id')
     .select([
       'videos.id as id',
       'videos.storage as storage',

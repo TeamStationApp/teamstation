@@ -66,7 +66,10 @@ const asGameSchedulingBase = asObject({
   canPropose: asBoolean,
   withdrawTeamIds: asArray(asString),
   administeredTeamIds: asOptional(asArray(asString), () => []),
-  /** Whether the caller may swap home and away at once. Older servers: no. */
+  /**
+   * Whether the caller may swap home and away at once: never for a game with
+   * an open side, whose swap is a proposal. Older servers: no.
+   */
   canSwap: asOptional(asBoolean, false),
   /** What a swap's reset would delete, and the plays it would confirm. */
   plays: asOptional(
