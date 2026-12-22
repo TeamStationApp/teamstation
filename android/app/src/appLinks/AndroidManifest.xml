@@ -9,7 +9,7 @@
     -->
     <application>
         <!--
-          Shared sign-in credentials: the link host's assetlinks.json, which
+          Shared sign-in credentials: the web sign-in host's assetlinks.json, which
           grants get_login_creds to this app and its web origin, so a password
           saved for one is offered in the other.
         -->
