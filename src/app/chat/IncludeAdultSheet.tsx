@@ -5,6 +5,7 @@ import type { IncludedAdult, TeamStationClient } from '../../common/api'
 import { Button, TextField } from '../components'
 import { Icon } from '../components/Icon'
 import { Modal } from '../components/Modal'
+import { useOpened } from '../components/useOpened'
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { getChatStyles } from './chatStyles'
@@ -21,6 +22,11 @@ export interface IncludeAdultSheetProps {
   onSubmit: (userIds: string[]) => void
   onClose: () => void
   pauseMs?: number
+  /**
+   * Whether it is up; on by default. A host that keeps it drawn while hidden
+   * lets it fade out as it came.
+   */
+  visible?: boolean
 }
 
 /**
@@ -33,6 +39,21 @@ export interface IncludeAdultSheetProps {
 export function IncludeAdultSheet(
   props: IncludeAdultSheetProps
 ): React.ReactElement {
+  const { visible = true, onClose } = props
+  const opened = useOpened(visible, props)
+  return (
+    <Modal
+      transparent
+      animationType="fade"
+      visible={visible}
+      onRequestClose={onClose}
+    >
+      <AdultChoices key={opened.key} {...opened.props} />
+    </Modal>
+  )
+}
+
+function AdultChoices(props: IncludeAdultSheetProps): React.ReactElement {
   const { client, playerIds, onSubmit, onClose } = props
   const pauseMs = props.pauseMs ?? ADULT_SEARCH_PAUSE_MS
   const theme = useTheme()
@@ -78,103 +99,97 @@ export function IncludeAdultSheet(
   }
 
   return (
-    <Modal transparent animationType="fade" visible onRequestClose={onClose}>
-      <View style={shared.scrim}>
-        <Pressable
-          style={shared.behind}
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel={lstrings.chat_cancel}
+    <View style={shared.scrim}>
+      <Pressable
+        style={shared.behind}
+        onPress={onClose}
+        accessibilityRole="button"
+        accessibilityLabel={lstrings.chat_cancel}
+      />
+      <ScrollView
+        style={shared.sheetScroll}
+        contentContainerStyle={shared.sheet}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Text style={shared.title}>{lstrings.chat_include_title}</Text>
+        <Text style={shared.muted}>{lstrings.chat_include_detail}</Text>
+        <TextField
+          label={lstrings.chat_include_search}
+          value={query}
+          onChangeText={setQuery}
         />
-        <ScrollView
-          style={shared.sheetScroll}
-          contentContainerStyle={shared.sheet}
-          keyboardShouldPersistTaps="handled"
-        >
-          <Text style={shared.title}>{lstrings.chat_include_title}</Text>
-          <Text style={shared.muted}>{lstrings.chat_include_detail}</Text>
-          <TextField
-            label={lstrings.chat_include_search}
-            value={query}
-            onChangeText={setQuery}
-          />
-          {picked.length > 0 && (
-            <View style={shared.actions}>
-              {picked.map(adult => (
-                <Button
-                  key={adult.userId}
-                  label={adult.shortName}
-                  accessibilityLabel={sprintf(
-                    lstrings.chat_include_unpick,
-                    adult.shortName
-                  )}
-                  kind="secondary"
-                  compact
-                  onPress={() => {
-                    toggle(adult)
-                  }}
-                />
-              ))}
-            </View>
-          )}
-          <Text style={shared.sectionLabel}>
-            {asked === ''
-              ? lstrings.chat_include_suggestions
-              : lstrings.chat_include_results}
-          </Text>
-          {failed ? (
-            <Text style={shared.error}>{lstrings.chat_new_failed}</Text>
-          ) : adults == null ? (
-            <Text style={shared.muted}>{lstrings.common_loading}</Text>
-          ) : adults.length === 0 ? (
-            <Text style={shared.muted}>{lstrings.chat_include_none}</Text>
-          ) : (
-            <View accessibilityLabel={lstrings.chat_include_results}>
-              {adults.map(adult => (
-                <Pressable
-                  key={adult.userId}
-                  accessibilityRole="button"
-                  accessibilityLabel={sprintf(
-                    isPicked(adult)
-                      ? lstrings.chat_include_unpick
-                      : lstrings.chat_include_pick,
-                    adult.shortName
-                  )}
-                  accessibilityState={{ selected: isPicked(adult) }}
-                  onPress={() => {
-                    toggle(adult)
-                  }}
-                  style={shared.row}
-                >
-                  <View style={shared.rowText}>
-                    <Text style={shared.name}>{adult.shortName}</Text>
-                    <Text style={shared.small}>{adult.label}</Text>
-                  </View>
-                  {isPicked(adult) && (
-                    <Icon name="star" color={theme.activeColor} />
-                  )}
-                </Pressable>
-              ))}
-            </View>
-          )}
+        {picked.length > 0 && (
           <View style={shared.actions}>
-            <Button
-              label={lstrings.chat_include_submit}
-              kind="primary"
-              busy={props.busy}
-              disabled={picked.length === 0 || props.busy === true}
-              onPress={() => {
-                onSubmit(picked.map(adult => adult.userId))
-              }}
-            />
-            <Button
-              label={lstrings.chat_cancel}
-              kind="text"
-              onPress={onClose}
-            />
+            {picked.map(adult => (
+              <Button
+                key={adult.userId}
+                label={adult.shortName}
+                accessibilityLabel={sprintf(
+                  lstrings.chat_include_unpick,
+                  adult.shortName
+                )}
+                kind="secondary"
+                compact
+                onPress={() => {
+                  toggle(adult)
+                }}
+              />
+            ))}
           </View>
-        </ScrollView>
-      </View>
-    </Modal>
+        )}
+        <Text style={shared.sectionLabel}>
+          {asked === ''
+            ? lstrings.chat_include_suggestions
+            : lstrings.chat_include_results}
+        </Text>
+        {failed ? (
+          <Text style={shared.error}>{lstrings.chat_new_failed}</Text>
+        ) : adults == null ? (
+          <Text style={shared.muted}>{lstrings.common_loading}</Text>
+        ) : adults.length === 0 ? (
+          <Text style={shared.muted}>{lstrings.chat_include_none}</Text>
+        ) : (
+          <View accessibilityLabel={lstrings.chat_include_results}>
+            {adults.map(adult => (
+              <Pressable
+                key={adult.userId}
+                accessibilityRole="button"
+                accessibilityLabel={sprintf(
+                  isPicked(adult)
+                    ? lstrings.chat_include_unpick
+                    : lstrings.chat_include_pick,
+                  adult.shortName
+                )}
+                accessibilityState={{ selected: isPicked(adult) }}
+                onPress={() => {
+                  toggle(adult)
+                }}
+                style={shared.row}
+              >
+                <View style={shared.rowText}>
+                  <Text style={shared.name}>{adult.shortName}</Text>
+                  <Text style={shared.small}>{adult.label}</Text>
+                </View>
+                {isPicked(adult) && (
+                  <Icon name="star" color={theme.activeColor} />
+                )}
+              </Pressable>
+            ))}
+          </View>
+        )}
+        <View style={shared.actions}>
+          <Button
+            label={lstrings.chat_include_submit}
+            kind="primary"
+            busy={props.busy}
+            disabled={picked.length === 0 || props.busy === true}
+            onPress={() => {
+              onSubmit(picked.map(adult => adult.userId))
+            }}
+          />
+          <Button label={lstrings.chat_cancel} kind="text" onPress={onClose} />
+        </View>
+      </ScrollView>
+    </View>
   )
 }

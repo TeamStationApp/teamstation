@@ -9,7 +9,9 @@ import {
   lbfpScript,
   pageKeysScript,
   passed,
-  type PitchingPage
+  type PitchingPage,
+  type ShownFigure,
+  statsViewScript
 } from './statsKeysLogic'
 
 /** Whether `script` parses as a function body, as a page would run it. */
@@ -90,7 +92,146 @@ function readLbfp(
   return new Function('document', lbfpScript(page, row))(window.document)
 }
 
+/** A page's two stats sections: what each pill says, and each table's lines. */
+interface Sections {
+  pill: string
+  batting: ReadonlyArray<readonly [string, Figures]>
+  pitching: ReadonlyArray<readonly [string, Figures]>
+  risp?: ReadonlyArray<readonly [string, Figures]>
+  /** Labels the keys leave out. */
+  undefinedLabel?: string
+  /** What a table's sideways scroll takes with it. */
+  drags?: string
+  /** Whether the tables are wider than their box. */
+  wide?: boolean
+}
+
+/** What `statsViewScript` answers for a page drawn so. */
+function readView(
+  sections: Sections,
+  view: 'simple' | 'advanced',
+  figures: ShownFigure[] = [],
+  scrolls = false
+): unknown {
+  const { pill, risp, undefinedLabel, drags, wide = false } = sections
+  const cells = (texts: readonly string[]): string =>
+    texts.map(text => `<div>${text.replace('<', '&lt;')}</div>`).join('')
+  const table = (
+    id: string,
+    lines: ReadonlyArray<readonly [string, Figures]>
+  ): string =>
+    `<div data-testid="${id}-table"><div>
+      <div data-testid="frozen-names">${cells(lines.map(([name]) => name))}</div>
+      <div data-testid="frozen-figures"><div><div>${lines
+        .map(([, own]) => `<div>${cells(own)}</div>`)
+        .join('')}</div></div></div>
+    </div></div>`
+  const section = (kind: 'batting' | 'pitching'): string => {
+    const labels = [...sections[kind][0][1], ...(risp?.[0][1] ?? [])]
+    return `<button data-testid="${kind}-stats-view">${pill}</button>${table(
+      `${kind}-stats`,
+      sections[kind]
+    )}${risp == null ? '' : table(`${kind}-risp`, risp)}<div data-testid="${kind}-stats-key">${cells(
+      labels
+        .filter(label => label !== undefinedLabel)
+        .map(label => `${label} - what it means`)
+    )}</div>`
+  }
+  const { window } = new JSDOM(
+    `<body>${section('batting')}${section('pitching')}</body>`
+  )
+  let scrolled = 0
+  for (const node of window.document.querySelectorAll('*')) {
+    Object.defineProperty(node, 'scrollWidth', { value: wide ? 900 : 0 })
+    Object.defineProperty(node, 'scrollLeft', {
+      get: () => scrolled,
+      set: (to: number) => {
+        scrolled = to
+      }
+    })
+    node.getBoundingClientRect = () =>
+      new window.DOMRect(
+        node.getAttribute('data-testid') === drags ? -scrolled : 0,
+        0,
+        60,
+        20
+      )
+  }
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval, no-new-func
+  return new Function('document', statsViewScript(view, figures, scrolls))(
+    window.document
+  )
+}
+
 describe('the stats keys page scripts', function () {
+  it('reads both sections’ view, its figures, and what stays as a table scrolls', function () {
+    const simple: Sections = {
+      pill: 'Advanced',
+      batting: [
+        ['Player', ['GP', 'OPS']],
+        ['Babe Ruth', ['1', '2.000']]
+      ],
+      pitching: [
+        ['Player', ['IP', 'ERA']],
+        ['Babe Ruth', ['3.0', '3.00']]
+      ]
+    }
+    const advanced: Sections = {
+      pill: 'Simple',
+      batting: [
+        ['Player', ['GP', 'QAB']],
+        ['Lou Gehrig', ['1', '0']],
+        ['Babe Ruth', ['1', '2']]
+      ],
+      pitching: [
+        ['Player', ['IP', 'LOO', '<13']],
+        ['Babe Ruth', ['3.0', '2', '2']]
+      ],
+      risp: [
+        ['Scoring position', ['#P']],
+        ['Babe Ruth', ['8']]
+      ],
+      wide: true
+    }
+    const ruth = { row: 'Babe Ruth' }
+    const figures: ShownFigure[] = [
+      { ...ruth, table: 'batting-stats', label: 'QAB', figure: '2' },
+      { ...ruth, table: 'pitching-stats', label: '<13', figure: '2' },
+      { ...ruth, table: 'pitching-risp', label: '#P', figure: '8' }
+    ]
+    expect(readView(simple, 'simple')).equals('PASS')
+    expect(readView(advanced, 'advanced', figures, true)).equals('PASS')
+    // Each way a page can be wrong.
+    expect(() => readView(simple, 'advanced')).throws(
+      'batting pill reads Advanced'
+    )
+    expect(() => readView({ ...advanced, pill: 'Advanced' }, 'simple')).throws(
+      'batting has GP,QAB'
+    )
+    expect(() => readView({ ...simple, risp: advanced.risp }, 'simple')).throws(
+      'A scoring-position table in the simple view'
+    )
+    expect(() => readView({ ...advanced, risp: undefined }, 'advanced')).throws(
+      '0 of batting-risp-table'
+    )
+    expect(() =>
+      readView({ ...advanced, undefinedLabel: 'LOO' }, 'advanced')
+    ).throws('pitching key lacks LOO')
+    for (const drags of ['batting-stats-view', 'frozen-names'])
+      expect(() => readView({ ...advanced, drags }, 'advanced')).throws(
+        'batting moved from'
+      )
+    expect(() =>
+      readView({ ...advanced, wide: false }, 'advanced', [], true)
+    ).throws('No table scrolled')
+    expect(() =>
+      readView(advanced, 'advanced', [{ ...figures[0], figure: '3' }])
+    ).throws('batting-stats Babe Ruth QAB is 2')
+    expect(() =>
+      readView(advanced, 'advanced', [{ ...figures[0], row: 'Ty Cobb' }])
+    ).throws('No Ty Cobb in batting-stats')
+  })
+
   it('reads a pitcher’s LBFP after #P, its dash in the totals and its meaning in the key', function () {
     const lines = [
       ['', HEAD],

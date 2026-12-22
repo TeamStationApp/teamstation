@@ -34976,7 +34976,7 @@
     },
     {
       "id": "people/stats/advanced#pitch-count",
-      "title": "Pitching tables of single games show the pitch count at the last batter faced, and tables of many games do not",
+      "title": "One pill switches batting and pitching to advanced figures and back, and only single games show the pitch count at the last batter faced",
       "kind": "e2e",
       "covers": [
         "src/app/screens/BoxScore.tsx",
@@ -34984,6 +34984,113 @@
         "src/app/screens/PlayerStatsTable.tsx",
         "src/app/screens/PlayerScreen.tsx",
         "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/TeamStatsTab.tsx",
+        "src/app/screens/statsView.ts",
+        "src/app/components/HeaderPill.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/StatsKey.tsx",
+        "src/app/screens/statColumns.ts",
+        "src/common/advancedStats.ts",
+        "src/server/stats.ts",
+        "src/server/stats/playerSplits.ts",
+        "src/server/routes/stats.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "stats-tables"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/stats/advanced",
+      "file": "e2e/tests/people/stats/advanced.e2e.ts"
+    },
+    {
+      "id": "people/stats/advanced#player-toggle",
+      "title": "One pill switches batting and pitching to advanced figures and back, and only single games show the pitch count at the last batter faced",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/BoxScore.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/PlayerStatsTable.tsx",
+        "src/app/screens/PlayerScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/TeamStatsTab.tsx",
+        "src/app/screens/statsView.ts",
+        "src/app/components/HeaderPill.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/StatsKey.tsx",
+        "src/app/screens/statColumns.ts",
+        "src/common/advancedStats.ts",
+        "src/server/stats.ts",
+        "src/server/stats/playerSplits.ts",
+        "src/server/routes/stats.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "stats-tables"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/stats/advanced",
+      "file": "e2e/tests/people/stats/advanced.e2e.ts"
+    },
+    {
+      "id": "people/stats/advanced#team-toggle",
+      "title": "One pill switches batting and pitching to advanced figures and back, and only single games show the pitch count at the last batter faced",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/BoxScore.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/PlayerStatsTable.tsx",
+        "src/app/screens/PlayerScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/TeamStatsTab.tsx",
+        "src/app/screens/statsView.ts",
+        "src/app/components/HeaderPill.tsx",
         "src/app/screens/DivisionPresentation.tsx",
         "src/app/screens/StatsKey.tsx",
         "src/app/screens/statColumns.ts",

@@ -21,6 +21,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
+import { afterDrawn } from './afterDrawn'
 import { EASE_OUT, FADE_OUT } from './presenceMotion'
 import { useLeaving } from './Reveal'
 import { useMotionPreference } from './useMotionPreference'
@@ -159,22 +160,14 @@ function Layer({
     ended.current()
   }, [])
   useEffect(() => {
-    // From the frame after the one that first draws the change: a fade timed
-    // from this commit would spend itself while that frame lays out the new
-    // drawing, a whole box score of tables, and show only its end.
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        // On show again while it went, it comes back from where it was.
-        if (shown) opacity.value = withTiming(1, SHOW)
-        else
-          opacity.value = withTiming(0, HIDE, done => {
-            if (done === true) scheduleOnRN(end)
-          })
-      })
+    return afterDrawn(() => {
+      // On show again while it went, it comes back from where it was.
+      if (shown) opacity.value = withTiming(1, SHOW)
+      else
+        opacity.value = withTiming(0, HIDE, done => {
+          if (done === true) scheduleOnRN(end)
+        })
     })
-    return () => {
-      cancelAnimationFrame(frame)
-    }
   }, [shown, opacity, end])
   return (
     <Animated.View

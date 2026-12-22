@@ -14,7 +14,9 @@ import {
 import {
   lbfpScript,
   passed,
-  type PitchingPage
+  type PitchingPage,
+  type ShownFigure,
+  statsViewScript
 } from '../../../rigs/people/statsKeysLogic'
 
 /**
@@ -26,15 +28,39 @@ import {
  */
 const STARTER = { name: 'Tyler Glasnow', figure: '26' }
 
+const SIZES = [
+  [DESKTOP, 'desktop'],
+  [PHONE, 'phone']
+] as const
+
 /**
- * The pitch count at the last batter faced (LBFP), as the `stats-tables`
- * world's reader reads it at a desktop's width and a phone's: in a game's box
- * and on a player's own game rows, and in no table that adds games up.
+ * The Comets' game (`seedScoringPosition`), by hand: Ruth singled and walked,
+ * both with a runner on second, seeing 3 pitches and 4, both quality at-bats.
+ * He pitched three innings, two of them three strikeouts in 9 pitches, and
+ * with a runner in scoring position faced three batters over 8 pitches.
+ */
+const figuresOf = (row: string): ShownFigure[] => [
+  { table: 'batting-stats', row, label: 'QAB', figure: '2' },
+  { table: 'batting-stats', row, label: 'PS', figure: '7' },
+  { table: 'batting-risp', row, label: 'PA', figure: '2' },
+  { table: 'batting-risp', row, label: 'RBI', figure: '1' },
+  { table: 'pitching-stats', row, label: '<13', figure: '2' },
+  { table: 'pitching-stats', row, label: '123INN', figure: '2' },
+  { table: 'pitching-risp', row, label: '#P', figure: '8' },
+  { table: 'pitching-risp', row, label: 'BAA', figure: '.333' }
+]
+
+/**
+ * The advanced view of a team's and a player's batting and pitching, which
+ * the pill beside either title switches for both, and the pitch count at the
+ * last batter faced (LBFP) in a game's box and on a player's own game rows,
+ * and in no table that adds games up. All as the `stats-tables` world's
+ * reader reads them, at a desktop's width and a phone's.
  */
 export default defineHarness({
   id: 'people/stats/advanced',
   title:
-    'Pitching tables of single games show the pitch count at the last batter faced, and tables of many games do not',
+    'One pill switches batting and pitching to advanced figures and back, and only single games show the pitch count at the last batter faced',
   kind: 'e2e',
   covers: [
     'src/app/screens/BoxScore.tsx',
@@ -42,6 +68,9 @@ export default defineHarness({
     'src/app/screens/PlayerStatsTable.tsx',
     'src/app/screens/PlayerScreen.tsx',
     'src/app/screens/TeamScreen.tsx',
+    'src/app/screens/TeamStatsTab.tsx',
+    'src/app/screens/statsView.ts',
+    'src/app/components/HeaderPill.tsx',
     'src/app/screens/DivisionPresentation.tsx',
     'src/app/screens/StatsKey.tsx',
     'src/app/screens/statColumns.ts',
@@ -66,12 +95,77 @@ export default defineHarness({
   manual: false,
   sendsNoMail: true,
   scenarios: {
+    'team-toggle': async ctx => {
+      const world = await ctx.fixture('stats-tables')
+      for (const [size, suffix] of SIZES) {
+        const session = await signedInBrowser(ctx, size, 'reader')
+        const { m } = session
+        const scrolls = size === PHONE
+        try {
+          await m.openLink({
+            link: `${origin(ctx)}/teams/${world.ids.rispTeam}?tab=stats`
+          })
+          await m.assertVisible({ text: '.*BATTING.*', timeout: 30000 })
+          await readView(ctx, session, `team-simple-${suffix}`, 'simple')
+          await m.tapOn({ id: 'batting-stats-view' })
+          await readView(
+            ctx,
+            session,
+            `team-advanced-${suffix}`,
+            'advanced',
+            figuresOf('Babe Ruth'),
+            scrolls
+          )
+          await m.tapOn({ id: 'pitching-stats-view' })
+          await readView(ctx, session, `team-back-${suffix}`, 'simple')
+        } finally {
+          await session.close()
+        }
+      }
+    },
+    'player-toggle': async ctx => {
+      const world = await ctx.fixture('stats-tables')
+      for (const [size, suffix] of SIZES) {
+        const session = await signedInBrowser(ctx, size, 'reader')
+        const { m } = session
+        const scrolls = size === PHONE
+        try {
+          await m.openLink({
+            link: `${origin(ctx)}/players/${world.ids.twoWay}?tab=stats`
+          })
+          await m.assertVisible({ text: '.*Batting.*', timeout: 30000 })
+          await readView(ctx, session, `player-simple-${suffix}`, 'simple')
+          await m.tapOn({ id: 'pitching-stats-view' })
+          await readView(
+            ctx,
+            session,
+            `player-advanced-${suffix}`,
+            'advanced',
+            figuresOf('Comets'),
+            scrolls
+          )
+          // Another filter, a row a game now, stays in the view chosen.
+          await openFilter(session)
+          await m.tapOn({ text: 'Autumn 2026' })
+          await m.tapOn({ text: 'Show these' })
+          await readView(
+            ctx,
+            session,
+            `player-games-advanced-${suffix}`,
+            'advanced',
+            figuresOf('Otters'),
+            scrolls
+          )
+          await m.tapOn({ id: 'batting-stats-view' })
+          await readView(ctx, session, `player-back-${suffix}`, 'simple')
+        } finally {
+          await session.close()
+        }
+      }
+    },
     'pitch-count': async ctx => {
       const world = await ctx.fixture('stats-tables')
-      for (const [size, suffix] of [
-        [DESKTOP, 'desktop'],
-        [PHONE, 'phone']
-      ] as const) {
+      for (const [size, suffix] of SIZES) {
         const session = await signedInBrowser(ctx, size, 'reader')
         try {
           const { m } = session
@@ -142,6 +236,34 @@ async function openFilter({ m }: WebSession): Promise<void> {
     `
   })
   await m.tapOn({ text: 'Filter stats' })
+}
+
+/**
+ * Reads both sections' view (`statsViewScript`) once they settle, then brings
+ * Batting's pill clear for the checkpoint and the next tap.
+ */
+async function readView(
+  ctx: HarnessContext,
+  session: WebSession,
+  id: string,
+  view: 'simple' | 'advanced',
+  figures: ShownFigure[] = [],
+  scrolls = false
+): Promise<void> {
+  await new Promise(resolve => setTimeout(resolve, 1500))
+  const result = await session.m.evalBrowserScript({
+    script: statsViewScript(view, figures, scrolls)
+  })
+  await ctx.checkpoint(
+    id,
+    {
+      expect: [{ text: view === 'simple' ? 'Advanced' : 'Simple' }],
+      readBack: async () => {
+        expect(passed(result), `${id}: ${JSON.stringify(result)}`).equals(true)
+      }
+    },
+    session.m
+  )
 }
 
 /** Reads the page's pitching tables and key (`lbfpScript`) once they settle. */

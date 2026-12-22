@@ -1,3 +1,4 @@
+import { after, before } from 'mocha'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AccessibilityInfo } from 'react-native'
@@ -26,6 +27,19 @@ export async function restoreMotion(): Promise<void> {
   AccessibilityInfo.isReduceMotionEnabled = query
   AccessibilityInfo.addEventListener = listen
   await settle()
+}
+
+/**
+ * Turns Reduce Motion off for every test of the suite that calls it: with it
+ * on, a page fades out before it draws what it has read.
+ */
+export function withMotion(): void {
+  before(async () => {
+    await preferMotion(false)
+  })
+  after(async () => {
+    await restoreMotion()
+  })
 }
 
 /** Has a view ask the setting, which every view drawn after it remembers. */

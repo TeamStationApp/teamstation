@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo } from 'react-native'
@@ -32,6 +32,7 @@ import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks, TestChatAge } from '../../test/chatAgeTesting'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
 import { expectSpacedRows } from '../../test/listGaps'
+import { modalFadeEnds } from '../../test/modalFade'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { App } from '../App'
 import { chat } from '../chat/chatViews.test.helpers'
@@ -310,6 +311,12 @@ function opacityOf(node: Element): number {
   const value = (node as HTMLElement).style.opacity
   return value === '' ? 1 : Number(value)
 }
+
+// What a read changes stands at once, as nothing here is laid out: with
+// Reduce Motion on, the page's own answer, it would wait for a fade.
+beforeEach(async function () {
+  await prefer(false)
+})
 
 afterEach(async function () {
   await act(async () => {
@@ -601,7 +608,7 @@ describe('a player’s filters', function () {
       />
     )
     expect(asked.highlights).deep.equals([{ before: undefined, teamId: 't1' }])
-    expect(asked.stats).deep.equals([{ teamId: 't1' }])
+    expect(asked.stats).deep.equals([{ teamId: 't1', advanced: true }])
     // The pill says what the list is narrowed to.
     expect(find('Filter videos')?.textContent).equals('filter_altHawks')
     await press('Stats')
@@ -619,7 +626,7 @@ describe('a player’s filters', function () {
       />
     )
     expect(asked.highlights).deep.equals([{ before: undefined }])
-    expect(asked.stats).deep.equals([{}])
+    expect(asked.stats).deep.equals([{ advanced: true }])
     expect(find('Filter videos')?.textContent).equals('filter_altCareer')
     await press('Stats')
     expect(find('Filter stats')?.textContent).equals('filter_altCareer')
@@ -638,7 +645,9 @@ describe('a player’s filters', function () {
       />
     )
     expect(asked.highlights).deep.equals([{ before: undefined, year: 2026 }])
-    expect(asked.stats).deep.equals([{ divisionId: 's1', teamId: 't1' }])
+    expect(asked.stats).deep.equals([
+      { divisionId: 's1', teamId: 't1', advanced: true }
+    ])
   })
 
   it('narrows Videos from the pill, and pages through what it narrowed to', async function () {
@@ -706,7 +715,7 @@ describe('a player’s filters', function () {
       tsBallpark.spaceMdRem
     )
     // The Stats tab keeps its own filter.
-    expect(asked.stats).deep.equals([{ teamId: 't1' }])
+    expect(asked.stats).deep.equals([{ teamId: 't1', advanced: true }])
   })
 
   it('clears an empty Videos filter back to a career', async function () {
@@ -2332,6 +2341,7 @@ describe('asking to be a player’s guardian', function () {
     )
     // Closing the sheet sends nothing.
     await press('Cancel')
+    await modalFadeEnds()
     expect(sent).deep.equals([])
     expect(text()).not.includes('Ask to be Jordan P’s guardian?')
     await press('Request to be a guardian')
@@ -3482,6 +3492,11 @@ describe('a player’s stats tables', function () {
     it('with Reduce Motion on, fades the cards out where they stood as the new ones fade in, so nothing below a table moves at full opacity', async function () {
       await prefer(true)
       await showCareer()
+      // What the card gains as its read answers has faded in.
+      for (const ms of [300, 350])
+        await act(async () => {
+          await delay(ms)
+        })
       const [standing, keyed] = [cards(), key()]
       // First drawn, they stand there at once.
       expect(opacityOf(standing)).equals(1)

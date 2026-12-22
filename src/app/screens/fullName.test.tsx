@@ -15,6 +15,7 @@ import {
 } from '../../common/api'
 import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
+import { withMotion } from '../../test/motionPreference'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { pageOfGames } from '../../test/pageOf'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -176,6 +177,8 @@ function playerClient(fullName: string | null): TeamStationClient {
 }
 
 describe('a player’s whole name is never shown', function () {
+  withMotion()
+
   afterEach(async function () {
     await act(async () => {
       root?.unmount()
