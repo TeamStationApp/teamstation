@@ -52,6 +52,10 @@ export function appLinkRoutes(options: AppLinkRouteOptions): Router {
   // saved for the web sign-in is offered in the app and the other way round.
   // On a server that is its app's link host too, one file says both things.
   // In production they are two hosts, and the site's file claims no links.
+  // A development server registers the production app beside its own, and must
+  // not have its passwords offered there: where the public origin is a
+  // registered TeamStation app's own, that app alone is granted. Where it is
+  // none's, as in production, every registered TeamStation app is.
   const publicHost = new URL(publicOrigin).host
   const isPublicSite = (req: Request): boolean =>
     (req.headers.host ?? '').toLowerCase() === publicHost
@@ -59,11 +63,13 @@ export function appLinkRoutes(options: AppLinkRouteOptions): Router {
   const isCompanion = (app: AppLink): boolean =>
     app.tvLogin === true || app.origin === 'https://app.teamstation.app'
   const companions = options.appLinks.apps.filter(isCompanion)
+  const siteApps = companions.filter(app => app.origin === publicOrigin)
+  const credentialed = siteApps.length > 0 ? siteApps : companions
 
   router.get('/.well-known/apple-app-site-association', (req, res, next) => {
     const app = appFor(req)
     const credentialApps = isPublicSite(req)
-      ? companions.flatMap(companion => companion.apple?.appIds ?? [])
+      ? credentialed.flatMap(companion => companion.apple?.appIds ?? [])
       : []
     if (app?.apple == null && credentialApps.length === 0) {
       next()
@@ -94,7 +100,7 @@ export function appLinkRoutes(options: AppLinkRouteOptions): Router {
   router.get('/.well-known/assetlinks.json', (req, res, next) => {
     const links = appFor(req)?.android
     const credentials = isPublicSite(req)
-      ? companions.flatMap(companion => companion.android ?? [])
+      ? credentialed.flatMap(companion => companion.android ?? [])
       : []
     if (links == null && credentials.length === 0) {
       next()
