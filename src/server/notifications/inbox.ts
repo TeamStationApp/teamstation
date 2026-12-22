@@ -34,6 +34,7 @@ import type {
   NotificationEventsTable
 } from '../db/database'
 import { withRolesRead } from '../db/readOnce'
+import { isOpenSideTeam } from '../games/namedSides'
 import { type Clock, realClock, type StoredRequest } from '../groups/requests'
 import { currentActor } from '../groups/rights'
 import { heldAt } from '../invites/grants'
@@ -554,6 +555,28 @@ export async function candidateRequests(
     .selectFrom('teams')
     .select(['id', 'custodian_type', 'custodian_id'])
     .where('kind', '=', 'external')
+    // A season's administrators hold the placeholder of a side that was open
+    // already, as a team under it. One a team keeps is under nothing, and is
+    // found here.
+    .where(eb =>
+      eb.not(
+        eb.and([
+          isOpenSideTeam(),
+          eb('custodian_type', '=', 'season'),
+          eb.exists(
+            eb
+              .selectFrom('season_team_parents')
+              .select('season_team_parents.team_id')
+              .whereRef('season_team_parents.team_id', '=', 'teams.id')
+              .whereRef(
+                'season_team_parents.season_id',
+                '=',
+                'teams.custodian_id'
+              )
+          )
+        ])
+      )
+    )
     .execute()
   for (const team of external)
     if (
