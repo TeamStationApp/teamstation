@@ -89,7 +89,7 @@ const state = (
   firstPitch: pa.firstPitch
 })
 
-describe('plate appearances and the state each began in', function () {
+describe('plate appearances and the state each one’s result came in', function () {
   const plays = scored(
     // 101 singles on the first pitch.
     ...hit('single'),
@@ -124,9 +124,10 @@ describe('plate appearances and the state each began in', function () {
     strike,
     close
   )
-  const pas = plateAppearances(plays, teams, known)
+  const rows = plateAppearances(plays, teams, known)
+  const pas = rows.filter(row => row.isPa)
 
-  it('records the outs, the runners and the first pitch each began with', function () {
+  it('records the outs and the runners just before each result, and its first pitch', function () {
     expect(pas.map(state)).deep.equals([
       {
         batterGumboId: 101,
@@ -163,9 +164,9 @@ describe('plate appearances and the state each began in', function () {
       {
         batterGumboId: 105,
         outsBefore: 1,
-        onFirst: true,
+        onFirst: false,
         onSecond: true,
-        onThird: false,
+        onThird: true,
         firstPitch: 'strike'
       }
     ])
@@ -173,6 +174,118 @@ describe('plate appearances and the state each began in', function () {
     expect(pas.every(pa => pa.battingTeamId === TEAMS.away.id)).equals(true)
     expect(pas.every(pa => pa.pitchingTeamId === TEAMS.home.id)).equals(true)
     expect(pas.map(pa => pa.pitches)).deep.equals([1, 2, 3, 4, 3])
+  })
+
+  it('files each pitch under the runners as it was thrown, and the first one with the result', function () {
+    // The strike before the wild pitch was thrown with them on first and
+    // second; the first pitch is counted once, on the plate appearance.
+    expect(
+      rows
+        .filter(row => row.atBatIndex === pas[4].atBatIndex)
+        .map(row => [
+          row.isPa,
+          row.pitcherGumboId,
+          [row.onFirst, row.onSecond, row.onThird],
+          row.pitchesThrown,
+          row.firstPitch,
+          row.firstPitchThrown
+        ])
+    ).deep.equals([
+      [true, PITCHER, [false, true, true], 2, 'strike', 'strike'],
+      [false, PITCHER, [true, true, false], 1, 'strike', null]
+    ])
+    expect(rows.filter(row => !row.isPa)).to.have.length(1)
+  })
+
+  it('files a runner caught stealing mid-count under the outs before it, and the plate appearance under those after', function () {
+    const caught = plateAppearances(
+      scored(
+        ...hit('single'),
+        close,
+        ball,
+        {
+          type: 'baseRunning',
+          kind: 'caught_stealing',
+          runner: 101,
+          to: '2B',
+          fielders: [202, 205]
+        },
+        strike,
+        strike,
+        strike,
+        close
+      ),
+      teams,
+      known
+    )
+    expect(
+      caught
+        .slice(1)
+        .map(row => [
+          row.isPa,
+          row.outsBefore,
+          row.onFirst,
+          row.pitchesThrown,
+          row.outsMade,
+          row.firstPitch,
+          row.firstPitchThrown
+        ])
+    ).deep.equals([
+      [true, 1, false, 3, 1, 'ball', 'ball'],
+      [false, 0, true, 1, 0, 'ball', null],
+      [false, 0, true, 0, 1, 'ball', null]
+    ])
+  })
+
+  it('gives a pitcher his own pitches when nothing recorded him taking over', function () {
+    const NEW = 205
+    // As a feed without its substitutions has it: the play names its pitcher,
+    // its pitches name nobody.
+    const taken = (play: GumboPlay, pitcher: number): GumboPlay => ({
+      ...play,
+      matchup: { ...play.matchup, pitcher: { id: pitcher } },
+      playEvents: ((play.playEvents ?? []) as object[]).map(event => ({
+        ...event,
+        player: undefined
+      }))
+    })
+    const strikeout = [strike, strike, strike, close]
+    const [first, second] = scored(...strikeout, ...strikeout)
+    const thrown = (list: GumboPlay[]): unknown[] =>
+      plateAppearances(list, teams, known).map(row => [
+        row.isPa,
+        row.pitcherGumboId,
+        row.pitchesThrown,
+        row.firstPitchThrown
+      ])
+    expect(thrown([taken(first, PITCHER), taken(second, NEW)])).deep.equals([
+      [true, PITCHER, 3, 'strike'],
+      [true, NEW, 3, 'strike']
+    ])
+
+    // Relieved in his turn, by a change that is recorded and says for whom.
+    const RELIEF = 206
+    const events = taken(second, RELIEF).playEvents as Array<{ index: number }>
+    const at = events[1].index
+    const relieved: GumboPlay = {
+      ...taken(second, RELIEF),
+      playEvents: [
+        events[0],
+        {
+          index: at,
+          isPitch: false,
+          details: { eventType: 'pitching_substitution' },
+          player: { id: RELIEF },
+          replacedPlayer: { id: NEW }
+        },
+        ...events.slice(1).map(event => ({ ...event, index: event.index + 1 }))
+      ]
+    }
+    expect(thrown([taken(first, PITCHER), relieved])).deep.equals([
+      [true, PITCHER, 3, 'strike'],
+      [true, RELIEF, 2, null],
+      [false, NEW, 1, 'strike']
+    ])
   })
 
   it('counts each one as the game’s lines do, so their sums are the lines', function () {

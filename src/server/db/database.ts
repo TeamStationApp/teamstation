@@ -173,6 +173,17 @@ export interface DivisionsTable {
   era_innings: number | null
   /** Feet from home plate to the fence. Null takes the league's. */
   fence_distance_ft: number | null
+  /**
+   * The exit velocity, in mph, its games count a hard hit ball from, or null
+   * for `DEFAULT_HARD_HIT_MPH` (152advancedStats).
+   */
+  hard_hit_mph: number | null
+  /**
+   * The page the speed was last chosen on, and which of that page's choices it
+   * was, so an older one that arrives late is dropped (152advancedStats).
+   */
+  hard_hit_page: string | null
+  hard_hit_choice: number | null
   spectator_access: Generated<'team' | 'division'>
   /** Its stored Game Rules `{preset?, overrides?}`, or null for none (149gameRules). */
   game_rules: Json | null
@@ -707,7 +718,7 @@ export interface ApiTokensTable {
   revoked_at: Timestamp | null
 }
 
-/** One plate appearance and the state it began in. See 090plateAppearances. */
+/** One plate appearance, or pitches or outs beside one. See `rowsOf`. */
 export interface PlateAppearancesTable {
   id: string
   game_id: string
@@ -987,6 +998,12 @@ export interface GameStatsStateTable {
   retry_at: Timestamp | null
   requested_at: Timestamp
   built_at: Timestamp | null
+  /** The version of the builder's counting the last build used (152advancedStats). */
+  counting: Generated<number>
+  /** The generation that build was of: behind `built_generation` after an older builder's. */
+  counted_generation: Generated<number>
+  /** The hard-hit speed it counted by, or null when no ball has an exit velocity. */
+  hard_hit_mph: number | null
 }
 
 /**
@@ -1028,6 +1045,12 @@ export interface GamePlayerStatsTable {
   pitch_r: Generated<number>
   pitch_er: Generated<number>
   extra: Json | null
+  /**
+   * The counts behind the advanced stats (152advancedStats): most of the
+   * row, so a reader of `extra` never fetches them. Null until the game is
+   * built with them.
+   */
+  advanced: Json | null
   computed_at: Timestamp
 }
 

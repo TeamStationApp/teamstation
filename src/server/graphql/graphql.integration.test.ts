@@ -776,6 +776,52 @@ describe('the GraphQL API', function () {
         pitchedPa: 3,
         pitchesPerPa: 2.667
       })
+      // His pitches go by the outs as each was thrown, and stay together by
+      // the first pitch they followed.
+      const pitching = {
+        perspective: 'PITCHING',
+        filter: { playerId: userIdOfGumbo(202) }
+      }
+      const byOuts = await stats(104, { ...pitching, groupBy: ['OUTS'] })
+      expect(
+        (
+          byOuts.body.data.stats as Array<{
+            outs: number
+            pa: number
+            pitches: number
+          }>
+        )
+          .map(line => [line.outs, line.pa, line.pitches])
+          .sort(([a], [b]) => a - b)
+      ).deep.equals([
+        [0, 1, 3],
+        [1, 1, 3],
+        [2, 1, 2]
+      ])
+      const ball = await stats(104, {
+        ...pitching,
+        filter: { ...pitching.filter, firstPitch: 'BALL' }
+      })
+      expect(ball.body.data.stats[0]).deep.include({
+        pa: 1,
+        pitches: 3,
+        firstPitchKnown: 1,
+        firstPitchBallRate: 1
+      })
+      const byFirst = await stats(104, {
+        ...pitching,
+        groupBy: ['FIRST_PITCH']
+      })
+      expect(
+        (
+          byFirst.body.data.stats as Array<{
+            firstPitch: string | null
+            pitches: number
+          }>
+        )
+          .map(line => `${String(line.firstPitch)}:${line.pitches}`)
+          .sort()
+      ).deep.equals(['ball:3', 'null:2', 'strike:3'])
       // A reliever who only picked a runner off still has his line: his out.
       const relief = await stats(104, {
         perspective: 'PITCHING',

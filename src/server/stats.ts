@@ -16,8 +16,17 @@ import { BASEBALL_STAT_FLAGS, type StatFlags } from '../common/statFlags'
  */
 export const DEFAULT_ERA_INNINGS = 6
 
+export type AdvancedSide = 'batting' | 'pitching'
+
 export interface StatRow {
   extra?: StatExtras | null
+  /**
+   * The row's advanced counts as stored, where `statRows` was asked for that
+   * side's: null for a row not yet built with them, and checked as they are
+   * summed (`advancedTotals`).
+   */
+  advancedBatting?: unknown
+  advancedPitching?: unknown
   userId: string
   teamId: string | null
   /**
