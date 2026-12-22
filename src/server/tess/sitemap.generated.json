@@ -821,13 +821,13 @@
         "Initials selected.",
         "Year",
         "Done",
+        "Both the first and last day are included.",
         "Winter",
         "Spring",
         "Summer",
         "Fall",
         "Previous",
         "Next",
-        "Both the first and last day are included.",
         "Use this range",
         "Manage Players",
         "No players on the roster yet.",
@@ -1231,6 +1231,26 @@
       "settings": []
     },
     {
+      "name": "schedulerRanks",
+      "path": "/groups/league/:leagueId/scheduler/ranks/games/:rankLeagueId",
+      "title": "Scheduler ranks",
+      "tabs": [
+        {
+          "param": "kind",
+          "id": "games",
+          "label": "Rank fields for games",
+          "path": "/groups/league/:leagueId/scheduler/ranks/games/:rankLeagueId"
+        },
+        {
+          "param": "kind",
+          "id": "practices",
+          "label": "Rank fields for practices",
+          "path": "/groups/league/:leagueId/scheduler/ranks/practices/:rankLeagueId"
+        }
+      ],
+      "settings": []
+    },
+    {
       "name": "scoreGame",
       "path": "/games/:gameId/score",
       "title": "Score game",
@@ -1278,13 +1298,13 @@
         "Cancel",
         "Year",
         "Done",
+        "Both the first and last day are included.",
         "Winter",
         "Spring",
         "Summer",
         "Fall",
         "Previous",
         "Next",
-        "Both the first and last day are included.",
         "Use this range"
       ]
     },
