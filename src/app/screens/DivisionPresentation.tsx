@@ -34,6 +34,7 @@ import type {
   SponsoredRow,
   SponsorRowsQuery
 } from '../../common/sponsors/types'
+import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { type TabCorrection, useChatsTabGate } from '../chat/AgeGate'
 import { type ChatLink, ChatLinks } from '../chat/ChatLinks'
 import {
@@ -104,7 +105,7 @@ import { type GameListOpenOptions, gameListOptions } from './gameListOptions'
 import { GroupRelationshipRow } from './GroupRelationshipRow'
 import { LevelPeopleTab } from './LevelPeopleTab'
 import { DivisionOrgs } from './OrgsTab'
-import { battingColumns, pitchingColumns } from './statColumns'
+import { battingColumnsFor, pitchingColumnsFor } from './statColumns'
 import { StatsKey } from './StatsKey'
 import { useBreakParent } from './useBreakParent'
 import { countFor, rowWindow, type When } from './whenFilter'
@@ -460,6 +461,8 @@ export function DivisionPresentation(
   const [stats, setStats] = useState<{
     batting: BattingRow[]
     pitching: PitchingRow[]
+    /** The columns the division's games call for. */
+    statFlags: StatFlags
     shownExhibitions: boolean
   }>()
   const [loading, setLoading] = useState(mayView)
@@ -685,10 +688,15 @@ export function DivisionPresentation(
     setStatsError('')
     client
       .divisionStats(division.id, { includeExhibitions })
-      .then(({ batting, pitching }) => {
+      .then(({ batting, pitching, statFlags }) => {
         if (active) {
           statsLoaded.current = { client, id: division.id }
-          setStats({ batting, pitching, shownExhibitions: includeExhibitions })
+          setStats({
+            batting,
+            pitching,
+            statFlags: statFlags ?? BASEBALL_STAT_FLAGS,
+            shownExhibitions: includeExhibitions
+          })
         }
       })
       .catch((caught: unknown) => {
@@ -1065,10 +1073,10 @@ export function DivisionPresentation(
                     <Card flush>
                       <StatisticsTable
                         rows={stats.batting}
-                        columns={battingColumns}
+                        columns={battingColumnsFor(stats.statFlags)}
                         onOpen={openPlayer}
                       />
-                      <StatsKey kind="batting" />
+                      <StatsKey kind="batting" flags={stats.statFlags} />
                     </Card>
                   )}
                   <SectionHeader
@@ -1085,10 +1093,10 @@ export function DivisionPresentation(
                     <Card flush>
                       <StatisticsTable
                         rows={stats.pitching}
-                        columns={pitchingColumns}
+                        columns={pitchingColumnsFor(stats.statFlags)}
                         onOpen={openPlayer}
                       />
-                      <StatsKey kind="pitching" />
+                      <StatsKey kind="pitching" flags={stats.statFlags} />
                     </Card>
                   )}
                 </GamesTable>

@@ -7,10 +7,13 @@ import {
   firstActionOfHalf,
   HOME_PLAYERS,
   importedThenScoredGame,
+  MemoryStore,
   replayActions,
   replayContext,
   scored,
-  stateAfterSteps
+  stateAfterSteps,
+  TEN_FIELDER_RULES,
+  tenFielderSetup
 } from '../../test/replayGameFixture'
 import type { ScoringAction } from '../scoring/actions'
 import { statLines } from '../scoring/credits'
@@ -318,5 +321,40 @@ describe('the replay box score totals', function () {
       hbp: 2,
       strikes: 24
     })
+  })
+})
+
+describe('replay box score by the game’s rules', function () {
+  this.timeout(20000)
+
+  it('counts a foul-out as a strikeout only where the game’s rules say so', async function () {
+    const setup = tenFielderSetup()
+    const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
+    const stored = await scored(
+      [
+        { type: 'pitch', call: 'C' },
+        { type: 'pitch', call: 'F' },
+        { type: 'pitch', call: 'F' },
+        close
+      ],
+      setup,
+      new MemoryStore(),
+      TEN_FIELDER_RULES
+    )
+    const end = replayTimelineOf(
+      stored,
+      replayContext(setup, TEN_FIELDER_RULES)
+    ).end
+    expect(end.gameData.rules?.rules.foulOutIsStrikeout).equals(true)
+    const batter = setup.sides.away.battingOrder[0]
+    const line = (state: typeof end): ReplayBattingLine =>
+      replayBoxScore(state).away.batting.find(each => each.id === batter)!
+    expect(line(end)).includes({ ab: 1, k: 1 })
+    const off = structuredClone(end)
+    off.gameData.rules = {
+      ...TEN_FIELDER_RULES,
+      rules: { ...TEN_FIELDER_RULES.rules, foulOutIsStrikeout: false }
+    }
+    expect(line(off)).includes({ ab: 1, k: 0 })
   })
 })

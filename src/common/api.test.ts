@@ -55,6 +55,7 @@ import { asNodeAccount } from './nodeAdministration'
 import type { PracticeResult } from './practicePreviews'
 import { asGroupDetail, asPublicGroup } from './publicGroups'
 import { halfOutcomes, lineScore } from './scoring/linescore'
+import { BASEBALL_STAT_FLAGS, type StatFlags } from './statFlags'
 import { userIdOfGumbo } from './userId'
 
 interface Call {
@@ -4053,6 +4054,7 @@ describe('api client', function () {
     })
     expect(await statsClient.divisionStats('division/one')).deep.equals({
       divisionId: 'division/one',
+      statFlags: BASEBALL_STAT_FLAGS,
       batting: [],
       pitching: []
     })

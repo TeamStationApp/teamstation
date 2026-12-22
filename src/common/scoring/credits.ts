@@ -1,3 +1,5 @@
+import { BASEBALL_GAME_RULES } from '../gameRules/forGame'
+import type { GameRules } from '../gameRules/types'
 import { isRecordedPitch, pitchStrike } from '../pitchStrike'
 import { addStatCount } from '../statExtras'
 import type { ErrorKind } from './actions'
@@ -190,20 +192,24 @@ export function battingCounts(type: string): {
 
 /**
  * Whom a play's strikeout is charged to (9.15(b)): a batter who left with
- * two strikes, when the pinch hitter who replaced him struck out. With more
- * than one pinch hitter, the man the first sent in at two strikes replaced.
- * Read from the play's offensive substitutions for its batter, each with the
- * count he came in at; otherwise the batter.
+ * two strikes (one short of the game's `strikesForOut`), when the pinch
+ * hitter who replaced him struck out. With more than one pinch hitter, the
+ * man the first sent in at two strikes replaced. Read from the play's
+ * offensive substitutions for its batter, each with the count he came in at;
+ * otherwise the batter.
  */
-export function strikeoutBatter(play: {
-  matchup: { batter: { id: number } }
-  playEvents: ReadonlyArray<{
-    details?: { code?: string }
-    player?: { id?: number }
-    replacedPlayer?: { id?: number } | null
-    count?: { strikes?: number }
-  }>
-}): number {
+export function strikeoutBatter(
+  play: {
+    matchup: { batter: { id: number } }
+    playEvents: ReadonlyArray<{
+      details?: { code?: string }
+      player?: { id?: number }
+      replacedPlayer?: { id?: number } | null
+      count?: { strikes?: number }
+    }>
+  },
+  strikesForOut = 3
+): number {
   let up = play.matchup.batter.id
   let charged = up
   for (const event of [...play.playEvents].reverse()) {
@@ -215,23 +221,32 @@ export function strikeoutBatter(play: {
       replaced == null
     )
       continue
-    if (event.count?.strikes === 2) charged = replaced
+    if (event.count?.strikes === strikesForOut - 1) charged = replaced
     up = replaced
   }
   return charged
 }
 
+/** The game's rules that decide who a strikeout is charged to. */
+export type PlateRules = Pick<GameRules, 'strikesForOut' | 'foulOutIsStrikeout'>
+
 /**
  * The hits and at-bats one finished plate appearance adds, and the batter
  * they count for. Nothing when the play is not a plate appearance, or names
- * no batter. A strikeout is charged the way `statLines` charges it.
+ * no batter. A strikeout is charged the way `statLines` charges it, by the
+ * game's rules (Baseball's when not given): one strike short of
+ * `strikesForOut`, and only when it counts as a K, so a foul-out the rules
+ * count as no strikeout stays the pinch hitter's.
  */
-export function finishedPlateLine(play: {
-  result: { eventType: string }
-  source?: { teamstation?: { outcome?: string } }
-  matchup?: { batter?: { id: number } | null } | null
-  playEvents?: GamePlay['playEvents']
-}): { id: number; hits: number; atBats: number } | undefined {
+export function finishedPlateLine(
+  play: {
+    result: { eventType: string }
+    source?: { teamstation?: { outcome?: string; foulOut?: boolean } }
+    matchup?: { batter?: { id: number } | null } | null
+    playEvents?: GamePlay['playEvents']
+  },
+  rules: PlateRules = BASEBALL_GAME_RULES.rules
+): { id: number; hits: number; atBats: number } | undefined {
   const batter = play.matchup?.batter
   if (batter == null) return undefined
   const type = storedEventType(
@@ -240,17 +255,28 @@ export function finishedPlateLine(play: {
   )
   const counts = battingCounts(type)
   if (!counts.pa) return undefined
-  const id = counts.k
-    ? strikeoutBatter({
-        matchup: { batter },
-        playEvents: play.playEvents ?? []
-      })
+  const isK =
+    counts.k &&
+    (play.source?.teamstation?.foulOut !== true || rules.foulOutIsStrikeout)
+  const id = isK
+    ? strikeoutBatter(
+        { matchup: { batter }, playEvents: play.playEvents ?? [] },
+        rules.strikesForOut
+      )
     : batter.id
   return { id, hits: HITS.has(type) ? 1 : 0, atBats: counts.ab ? 1 : 0 }
 }
 
-/** Each batter's line and each pitcher's line, worked out from the plays. */
-export function statLines(plays: readonly GamePlay[]): {
+/**
+ * Each batter's line and each pitcher's line, worked out from the plays,
+ * counted by the game's rules as the stats builder counts them: a foul-out
+ * is a K only where the rules say so, a pinch hitter's strikeout is charged
+ * at one strike short of an out, and an automatic out is no pitcher's.
+ */
+export function statLines(
+  plays: readonly GamePlay[],
+  rules: GameRules = BASEBALL_GAME_RULES.rules
+): {
   batting: Record<number, BattingLine>
   pitching: Record<number, PitchingLine>
 } {
@@ -273,8 +299,9 @@ export function statLines(plays: readonly GamePlay[]): {
       owner.pitches++
       owner.strikes = addStatCount(owner.strikes, pitchStrike(event.details))
     }
+    const automaticOut = type === 'ts_automatic_out'
     for (const runner of play.runners) {
-      if (runner.movement.isOut) pitcher.outs++
+      if (runner.movement.isOut && !automaticOut) pitcher.outs++
       if (runner.movement.runScored === true && !runner.movement.isOut) {
         bat(runner.details.runner.id).r++
         pitcher.r++
@@ -282,14 +309,19 @@ export function statLines(plays: readonly GamePlay[]): {
     }
     const counts = battingCounts(type)
     if (!play.about.isComplete || !counts.pa) continue
-    const line = bat(counts.k ? strikeoutBatter(play) : batter)
+    // Only a play the rules count as a strikeout goes to the man a pinch
+    // hitter replaced; a foul-out that is no K stays the pinch hitter's.
+    const isK =
+      counts.k &&
+      (play.source.teamstation.foulOut !== true || rules.foulOutIsStrikeout)
+    const line = bat(isK ? strikeoutBatter(play, rules.strikesForOut) : batter)
     line.pa++
     if (counts.ab) line.ab++
     if (HITS.has(type)) {
       line.h++
       pitcher.h++
     }
-    if (counts.k) {
+    if (isK) {
       line.k++
       pitcher.k++
     }
