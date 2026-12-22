@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import type { RecapDocument } from '../../../../src/common/gameRecap'
 import type { FixtureManifest } from '../../../core/fixtures'
+import type { MotionFlag } from '../../../core/motion'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
 import { tokenOf } from '../../../rigs/eventWeb'
@@ -42,8 +43,6 @@ import {
 
 const PHONE = { width: 402, height: 874 }
 const WAITING = 'Waiting for recap'
-/** How long the pills take to fade back in with Reduce Motion (`GlassTabs`). */
-const PILLS_FADE_IN_MS = 75
 const MEMBERS_ONLY =
   'You need to be a member of one of these teams to read the game recap.'
 
@@ -71,6 +70,37 @@ const HOME_RUN = [
   { type: 'gameFlow', kind: 'closePlay' },
   { type: 'gameFlow', kind: 'endGame' }
 ]
+
+/** The pills of the strip, by their parts and by their words. */
+const PILLS = /^(glass-tab.*|Recap|Videos|Plays|Box score|Info)$/
+
+/**
+ * What of a report's flags is a snap as one section gives way to another.
+ *
+ * - The next section is read as it comes, as on a tap of its pill, and draws
+ *   what it read at once: that may appear whole, and the score over a video
+ *   goes to its place in that frame. The recap's own may not.
+ * - Videos is another layout with the card and the pills drawn in the same
+ *   places: what leaves one and appears in the other in the same frame has
+ *   not changed.
+ * - Drawing that much can hold a frame up for most of the time that the pills
+ *   take to fade (75 ms each way with Reduce Motion): between two frames that
+ *   far apart, a pill that comes or goes says nothing about its fade.
+ */
+function snaps(flags: MotionFlag[]): MotionFlag[] {
+  const named = (flag: MotionFlag): string =>
+    `${flag.frames.join()} ${flag.elements.join()}`
+  const came = new Set(flags.filter(({ kind }) => kind === 'pop-in').map(named))
+  return flags.filter(flag => {
+    const [before, after] = flag.times
+    const all = (names: RegExp): boolean =>
+      flag.elements.every(name => names.test(name))
+    if (all(/^(0-0|scoreboard-overlay|pill-band)$/)) return false
+    if (flag.kind !== 'pop-in' && flag.kind !== 'pop-out') return true
+    if (all(PILLS)) return after - before < 40
+    return flag.kind === 'pop-in' ? !all(/^(?!recap)/) : !came.has(named(flag))
+  })
+}
 
 /** Posts `actions` as the scorer, after `undone` of the last ones, in one go. */
 async function score(
@@ -649,23 +679,8 @@ async function reopened(ctx: HarnessContext): Promise<void> {
         },
         { ignore: GAME, strict: false }
       )
-      // The next section is read as it comes, as on a tap of its pill, and
-      // draws what it read at once: that alone may appear whole. Drawing it can
-      // hold one frame up for longer than the pills take to fade in, and they
-      // are then whole in the next: between two frames that far apart, a pill
-      // that appears says nothing about its fade.
       expect(
-        reports.flatMap(({ flags }) =>
-          flags
-            .filter(
-              ({ kind, elements, times: [before, after] }) =>
-                kind !== 'pop-in' ||
-                elements.some(name => name.startsWith('recap')) ||
-                (after - before < PILLS_FADE_IN_MS &&
-                  elements.some(name => name.startsWith('glass-tab')))
-            )
-            .map(({ detail }) => detail)
-        )
+        reports.flatMap(({ flags }) => snaps(flags).map(({ detail }) => detail))
       ).deep.equals([])
     })
     for (const page of [app, still]) {

@@ -3,7 +3,7 @@ import { Pressable, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { Button } from '../components/Button'
-import { CrossFade } from '../components/CrossFade'
+import { ChangingMessage } from '../components/ChangingMessage'
 import { useMovedTransition } from '../components/presenceMotion'
 import { RadioMark } from '../components/RadioMark'
 import { Reveal } from '../components/Reveal'
@@ -203,35 +203,23 @@ export function MembershipAccess({
     )
   return (
     <View testID="statsMembershipAccess" style={{ gap, padding: gap }}>
-      <Reveal resizes>
-        <CrossFade change={message}>
-          <Text
-            accessibilityRole="alert"
-            style={{
-              color: theme.primaryTextColor,
-              fontFamily: theme.semiBoldTextFont,
-              fontSize: theme.rem(1.125),
-              textAlign: 'center'
-            }}
-          >
-            {message}
-          </Text>
-        </CrossFade>
-      </Reveal>
-      <Reveal shown={detail != null} resizes gapBefore={gap} layout={moved}>
-        <CrossFade change={detail ?? ''}>
-          <Text
-            style={{
-              color: theme.primaryTextColor,
-              fontFamily: theme.regularTextFont,
-              fontSize: theme.rem(1),
-              textAlign: 'center'
-            }}
-          >
-            {detail}
-          </Text>
-        </CrossFade>
-      </Reveal>
+      <ChangingMessage
+        message={message}
+        detail={detail}
+        gap={gap}
+        messageStyle={{
+          color: theme.primaryTextColor,
+          fontFamily: theme.semiBoldTextFont,
+          fontSize: theme.rem(1.125),
+          textAlign: 'center'
+        }}
+        detailStyle={{
+          color: theme.primaryTextColor,
+          fontFamily: theme.regularTextFont,
+          fontSize: theme.rem(1),
+          textAlign: 'center'
+        }}
+      />
       <Reveal shown={choosing} gapBefore={gap} layout={moved}>
         {rows}
       </Reveal>

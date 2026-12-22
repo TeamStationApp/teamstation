@@ -98,6 +98,32 @@ describe('the warning sheet', function () {
     await wait(500)
     expect(text()).not.includes('Wait for a yes.')
   })
+
+  it('only fades with Reduce Motion on: a new detail alone, a new message with the detail under it', async () => {
+    restore()
+    restore = preferMotion(true)
+    const going = (): string[] =>
+      [...document.querySelectorAll('[aria-hidden="true"]')].map(node =>
+        String(node.textContent)
+      )
+    await draw(sheet({ detail: 'Choose a team.' }))
+    await wait(400)
+    const [message] = alerts()
+    await draw(sheet({ detail: 'You chose none.' }))
+    // The message has not changed, so it stands as it was.
+    expect(alerts()).deep.equals([message])
+    expect(message.closest('[aria-hidden="true"]')).equals(null)
+    expect(going()).includes('Choose a team.')
+    await wait(400)
+    expect(text()).includes('You chose none.')
+    expect(text()).not.includes('Choose a team.')
+    await draw(sheet({ message: 'Request sent', detail: 'Wait for a yes.' }))
+    expect(going()).includes('Members onlyYou chose none.')
+    await wait(400)
+    expect(alerts().map(node => node.textContent)).deep.equals(['Request sent'])
+    expect(text()).includes('Wait for a yes.')
+    expect(text()).not.includes('You chose none.')
+  })
 })
 
 describe('the ring beside a choice', function () {

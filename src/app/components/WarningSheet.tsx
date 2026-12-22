@@ -4,9 +4,7 @@ import { Pressable, ScrollView, Text } from 'react-native'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { ButtonIcon } from './ButtonIcon'
-import { CrossFade } from './CrossFade'
-import { useMovedTransition } from './presenceMotion'
-import { Reveal } from './Reveal'
+import { ChangingMessage } from './ChangingMessage'
 import { Sheet } from './Sheet'
 
 export interface WarningSheetProps {
@@ -40,7 +38,6 @@ export function WarningSheet({
 }: WarningSheetProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
-  const moved = useMovedTransition(`${message}\n${detail ?? ''}`)
   return (
     <Sheet
       visible={visible}
@@ -61,18 +58,13 @@ export function WarningSheet({
         </ButtonIcon>
       </Pressable>
       <ScrollView style={styles.content}>
-        <Reveal resizes>
-          <CrossFade change={message}>
-            <Text accessibilityRole="alert" style={styles.message}>
-              {message}
-            </Text>
-          </CrossFade>
-        </Reveal>
-        <Reveal shown={detail != null} resizes layout={moved}>
-          <CrossFade change={detail ?? ''}>
-            <Text style={styles.detail}>{detail}</Text>
-          </CrossFade>
-        </Reveal>
+        <ChangingMessage
+          message={message}
+          detail={detail}
+          gap={theme.rem(0.75)}
+          messageStyle={styles.message}
+          detailStyle={styles.detail}
+        />
         {children}
       </ScrollView>
       <Button
@@ -119,8 +111,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: '#211B00',
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(1),
-    textAlign: 'center',
-    marginTop: theme.rem(0.75)
+    textAlign: 'center'
   },
   action: { alignSelf: 'center' }
 }))
