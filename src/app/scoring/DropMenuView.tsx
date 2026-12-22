@@ -20,6 +20,7 @@ import { DISMISS_MS } from '../components/modalPresence'
 import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useInsets } from '../platform/safeArea'
+import { scoringSurface } from '../theme/scoringSurface'
 import { DRAG_OPEN_PX, type DropMenu, type DropRect } from './dropMenu'
 import { MODAL_ORIENTATIONS } from './modalOrientations'
 import { SCORING_MENU, ScoringMenuButton } from './ScoringMenuAppearance'
@@ -45,9 +46,12 @@ type ViewRef = React.ComponentRef<typeof View>
 
 const GAP = 8
 const HEADER_HEIGHT = 26
+// Opaque, so iOS gives its shadow a path and does not redraw it offscreen on
+// each frame the panel grows or fades. Its rows lay the translucent menu
+// colour over it, as they did over the translucent fill before.
 const panel: ViewStyle = {
   position: 'absolute',
-  backgroundColor: SCORING_MENU.background,
+  backgroundColor: scoringSurface.canvas,
   borderColor: SCORING_MENU.border,
   borderWidth: 1,
   borderRadius: 12,

@@ -5294,7 +5294,8 @@ describe('a sentence counted by the game’s rules', function () {
     expect(filed(state)).deep.equals(['strikeout'])
   })
 
-  it('under iPride C, a sentence crossing a 5-run limit: “single, both runners score” is trimmed at the half', function () {
+  /** iPride C with a 5-run limit, the away side one run short of it. */
+  function oneRunShort(): ScoringState {
     let state = iprideGame([1, 1], 0, {
       homeRunLimit: null,
       runsPerHalfInning: { runs: 5, innings: 'all', exemptLastAndExtra: false }
@@ -5309,6 +5310,11 @@ describe('a sentence counted by the game’s rules', function () {
       )
     expect(state.dictation?.problem).equals(undefined)
     expect(state.session.liveData.linescore.teams.away.runs).equals(4)
+    return state
+  }
+
+  it('under iPride C, a sentence crossing a 5-run limit: “single, both runners score” is trimmed at the half', function () {
+    const state = oneRunShort()
     const offense = state.session.liveData.linescore.offense
     offense.second = playerRef(state.session, 6)
     offense.third = playerRef(state.session, 7)
@@ -5335,5 +5341,41 @@ describe('a sentence counted by the game’s rules', function () {
     const after = settle(sayAs(transcript, state, ...said))
     expect(after.dictation?.problem).equals(undefined)
     expect(after.session.liveData.linescore.teams.away.runs).equals(5)
+  })
+
+  it('under iPride C, a run between pitches reaching a 5-run limit: “ball, wild pitch, runner scores, then a double” is trimmed at the half', function () {
+    const state = oneRunShort()
+    state.session.liveData.linescore.offense.third = playerRef(state.session, 7)
+    const kept: ScoringAction[] = [
+      { type: 'pitch', call: 'B' },
+      {
+        type: 'batteryEvent',
+        kind: 'wild_pitch',
+        advances: [{ runner: 7, to: 'home' }]
+      }
+    ]
+    const said: ScoringAction[] = [
+      ...kept,
+      {
+        type: 'ballInPlay',
+        contact: 'swing',
+        trajectory: 'line_drive',
+        fielder: LF
+      },
+      { type: 'result', eventType: 'double' }
+    ]
+    const transcript = 'Ball, wild pitch, runner scores, then a double to left.'
+    const done = sentenceDefaults(state.session, said, transcript)
+    expect(done.actions).deep.equals(kept)
+    expect(done.leftOut).deep.equals([])
+    const after = settle(sayAs(transcript, state, ...said))
+    expect(after.dictation?.problem).equals(undefined)
+    const line = after.session.liveData.linescore
+    expect(line.teams.away.runs).equals(5)
+    expect(line.isTopInning).equals(false)
+    expect(
+      after.session.liveData.plays.allPlays.at(-1)?.source.teamstation
+        .halfEndedBy
+    ).equals('runLimit')
   })
 })

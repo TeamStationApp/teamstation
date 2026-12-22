@@ -408,6 +408,78 @@ describe('the rule choices on the scoring screen', function () {
     )
   })
 
+  it('asks the questions of a held answer the session has not taken yet', async function () {
+    // The session holds rules with nothing left to choose; the game's rules
+    // read answers a preset changed since, which asks for the home runs, and
+    // the game's read again never brings it in (as when offline).
+    const asked = pending(5, 3)
+    const taken = pending(5, 3)
+    taken.pending = []
+    taken.choices = { homeRuns: 'own' }
+    const store = memoryStore()
+    const setup = startingSetup(
+      gameFixture,
+      scoringRoster(1),
+      scoringRoster(10)
+    )
+    const context = (): SessionContext => ({
+      gamePk: 'g1',
+      teams: teamsOf(gameFixture),
+      setup,
+      rules: taken
+    })
+    const reading = {
+      ...store,
+      load: async (gameId: string) => ({
+        ...(await store.load(gameId)),
+        context: context()
+      })
+    }
+    const posts: unknown[] = []
+    const client = testCachingClient({
+      baseUrl: 'http://x/api/v1',
+      fetch: async (url: unknown, init?: RequestInit) => {
+        const path = String(url).replace('http://x/api/v1', '')
+        if (path === '/games/g1/rules') return json(200, answerOf(asked))
+        if (path === '/games/g1/rules/choices') {
+          posts.push(JSON.parse(init?.body as string))
+          return json(200, answerOf(taken))
+        }
+        return json(404, { code: 'notFound', message: 'Not found' })
+      }
+    })
+    client.game = async () => gameFixture
+    client.roster = async teamId =>
+      scoringRoster(teamId === gameFixture.awayTeamId ? 1 : 10)
+    client.gameLineups = async () =>
+      ({ digest: 'd1' }) as unknown as GameLineupsResponse
+    await mount(
+      <ScoringScreen
+        client={client}
+        gameId="g1"
+        userId="scorer"
+        onExit={() => undefined}
+        source={{
+          persistent: true,
+          open: async () => await GameSession.open(reading, 'g1', context())
+        }}
+      />
+    )
+    expect(byLabel('Start with these rules')).not.equals(null)
+    const offered = radios().map(each => each.getAttribute('aria-label'))
+    expect(offered).has.length(3)
+    expect(offered.slice(1)).deep.equals([
+      "Home team's limit — 5 each",
+      'Lower limit — 3 each'
+    ])
+    expect(start().getAttribute('aria-disabled')).equals('true')
+    await click('Start with these rules')
+    expect(posts).deep.equals([])
+    await click("Home team's limit — 5 each")
+    await click('Start with these rules')
+    expect(posts).deep.equals([{ homeRuns: 'home' }])
+  })
+
   it('stays closed on a game already begun', async function () {
     const asked = pending(5, 3)
     const begun = pending(5, 3)
