@@ -888,6 +888,13 @@ async function holdStill(
 /** maestro-d's refusal to type when no keyboard came up and nothing took focus. */
 const NO_KEYBOARD = /no keyboard appeared/i
 
+/** Whether `error` is the driver's refusal to type because no keyboard came up. */
+export function noKeyboard(error: unknown): boolean {
+  return NO_KEYBOARD.test(
+    error instanceof Error ? error.message : String(error)
+  )
+}
+
 /**
  * Focuses `field`, erases it and types `text`. A tap can leave no keyboard
  * up, though the field is in plain view: maestro-d then refuses to type
