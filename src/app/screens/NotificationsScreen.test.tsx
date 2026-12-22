@@ -8,6 +8,7 @@ import { HttpError } from '../../common/errors'
 import type { Notification } from '../../common/notifications'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
+import { buttons, filledButtons } from '../../test/filledButtons'
 import { expectSpacedRows } from '../../test/listGaps'
 import { listProps, reachEnd } from '../../test/PagedListStandIn'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
@@ -19,7 +20,9 @@ import {
 } from '../chat/deviceApprovals'
 import { parseRoute } from '../navigation/routes'
 import { showRoute } from '../navigation/useAddressBar'
-import { ThemeProvider } from '../theme/ThemeContext'
+import { ScopedThemeProvider, ThemeProvider } from '../theme/ThemeContext'
+import { tsBallpark } from '../theme/tsBallpark'
+import { tsDark } from '../theme/tsDark'
 import {
   NotificationDetailScreen,
   NotificationsScreen
@@ -105,6 +108,12 @@ const request: Notification = {
     "Approving lets them see Alfonso S's teams and manage Alfonso S's details."
 }
 
+/** The colour each Reject gives its words, over its kind's own. */
+const rejectColors = (): Array<string | undefined> =>
+  buttons()
+    .filter(({ label }) => label === 'Reject')
+    .map(({ textColor }) => textColor)
+
 describe('guardian notifications', function () {
   // The Shell reads the account's chat age on mount: confirmed here.
   confirmedChatAgeHooks()
@@ -147,6 +156,13 @@ describe('guardian notifications', function () {
     expect(
       document.querySelectorAll('[data-testid="notification-reject"]')
     ).length(2)
+    // Beneath the list's own filter, Accept is each card's one filled pill,
+    // Reject's words red on the pale.
+    expect(filledButtons()).deep.equals(['Pending', 'Accept', 'Accept'])
+    expect(rejectColors()).deep.equals([
+      tsBallpark.dangerColor,
+      tsBallpark.dangerColor
+    ])
     // The card is no button: its title opens nothing.
     expect(
       [...document.querySelectorAll('[role="button"]')].some(
@@ -154,6 +170,23 @@ describe('guardian notifications', function () {
       )
     ).equals(false)
     expect(opened).deep.equals([])
+  })
+
+  it('keeps Reject’s words in the button’s own colour on the dark theme', async function () {
+    const client = {
+      notifications: async () => ({
+        items: [request],
+        hasPending: true,
+        nextCursor: null
+      })
+    } as unknown as TeamStationClient
+    await mount(
+      <ScopedThemeProvider theme={tsDark}>
+        <NotificationsScreen client={client} onOpen={() => undefined} />
+      </ScopedThemeProvider>
+    )
+    expect(filledButtons()).deep.equals(['Pending', 'Accept'])
+    expect(rejectColors()).deep.equals([undefined])
   })
 
   it('accepts and rejects on the card, drops it from Pending, and tells the app', async function () {
