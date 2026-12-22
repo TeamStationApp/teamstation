@@ -1,3 +1,4 @@
+import { isSeasonId } from '../../common/seasons'
 import { safeNext } from '../../common/signInReturn'
 import { isTvServerOrigin } from '../../common/tvLogin'
 import { isAroundGame } from '../../common/umpireSchedule'
@@ -143,8 +144,18 @@ export type CreationRoute =
   | { name: 'notifications' }
   | { name: 'notification'; id: string }
   /** A league's Auto-Scheduler, and its Field Manager. */
-  | { name: 'autoScheduler'; leagueId: string }
-  | { name: 'fieldManager'; leagueId: string }
+  /** On one of its seasons, or with none named the league's current one. */
+  | { name: 'autoScheduler'; leagueId: string; seasonId?: string }
+  | ({ name: 'fieldManager'; leagueId: string } & RunContext)
+  /** The leagues a league's next schedule takes in, found and added. */
+  | { name: 'schedulerLeagues'; leagueId: string; runSeasonId?: string }
+  /** The season of `seasonLeagueId`, a league the schedule takes in. */
+  | {
+      name: 'schedulerSeasons'
+      leagueId: string
+      seasonLeagueId: string
+      runSeasonId?: string
+    }
   /**
    * A league's field priorities, for its games or its practices, from the
    * Auto-Scheduler of `leagueId`.
@@ -154,13 +165,32 @@ export type CreationRoute =
       leagueId: string
       rankLeagueId: string
       kind: 'games' | 'practices'
+      runSeasonId?: string
     }
   /** One division of a league's next schedule. */
-  | { name: 'divisionPractices'; leagueId: string; divisionId: string }
-  | { name: 'scheduleDivision'; leagueId: string; divisionId: string }
+  | ({
+      name: 'divisionPractices'
+      leagueId: string
+      divisionId: string
+    } & RunContext)
+  | ({
+      name: 'scheduleDivision'
+      leagueId: string
+      divisionId: string
+    } & RunContext)
   /** A preview of a league's schedule. */
-  | { name: 'practicePreview'; leagueId: string; previewId: string }
-  | { name: 'schedulePreview'; leagueId: string; previewId: string }
+  | {
+      name: 'practicePreview'
+      leagueId: string
+      previewId: string
+      runSeasonId?: string
+    }
+  | {
+      name: 'schedulePreview'
+      leagueId: string
+      previewId: string
+      runSeasonId?: string
+    }
   /** A venue in the registry, or a Google place not yet in it. */
   | {
       name: 'venue'
@@ -223,6 +253,8 @@ export function isCreationRoute(route: {
     'gameSettings',
     'autoScheduler',
     'fieldManager',
+    'schedulerLeagues',
+    'schedulerSeasons',
     'schedulerRanks',
     'divisionPractices',
     'scheduleDivision',
@@ -237,9 +269,15 @@ export function isCreationRoute(route: {
 function groupKind(value: string | null | undefined): value is GroupKind {
   return value === 'league' || value === 'division' || value === 'team'
 }
-/** A league's season's id (`szn_`), the only id a season address takes. */
-function isSeasonId(value: string | null | undefined): value is string {
-  return value != null && /^szn_[A-Za-z0-9_-]+$/.test(value)
+/**
+ * The run a screen of the Auto-Scheduler was opened from, for its address and
+ * what is under it. `leagueId` is the league the screen acts for;
+ * `runLeagueId` is the league whose Auto-Scheduler it is, when that is
+ * another one; `runSeasonId` is that league's season.
+ */
+export interface RunContext {
+  runLeagueId?: string
+  runSeasonId?: string
 }
 
 export type Route =
@@ -446,13 +484,14 @@ export function venueLeagueContext(leagueId?: string | null): {
 /**
  * The paths 1.x wrote for what is now a division, and their 2.0 spelling. A
  * `/seasons/` path counts only when its id is a division's (`sea_`); a
- * league's season (`szn_`) is a 2.0 address. So is `/create/season` with a
+ * league's season (`szn_`) is a 2.0 address, as is a scheduler's `/seasons/`
+ * path with a league's id, Choose season. So is `/create/season` with a
  * `league` pair, which only Create Season writes (`legacyDivisionPath`).
  */
 const LEGACY_DIVISION_PATHS: Array<[RegExp, string]> = [
   [/^\/seasons\/(?=sea_)/, '/divisions/'],
   [/^\/groups\/season(?=\/|$)/, '/groups/division'],
-  [/^(\/groups\/league\/[^/]+\/scheduler\/)seasons(?=\/)/, '$1divisions'],
+  [/^(\/groups\/league\/[^/]+\/scheduler\/)seasons(?=\/sea_)/, '$1divisions'],
   [/^\/create\/season(?=\/|$)/, '/create/division']
 ]
 const KIND_VALUES = new Map([['season', 'division']])
@@ -749,39 +788,7 @@ export function parseRoute(askedPath: string, askedSearch = ''): Route {
         return { name: 'groupSettings', kind: id, id: groupId, ...context }
       }
       if (parts[3] === 'scheduler' && id === 'league')
-        return parts[4] === 'fields'
-          ? { name: 'fieldManager', leagueId: groupId }
-          : parts[4] === 'ranks' &&
-              (parts[5] === 'games' || parts[5] === 'practices') &&
-              parts[6] != null &&
-              parts[6] !== ''
-            ? {
-                name: 'schedulerRanks',
-                leagueId: groupId,
-                rankLeagueId: decodeURIComponent(parts[6]),
-                kind: parts[5]
-              }
-            : parts[4] === 'divisions' && parts[5] != null && parts[5] !== ''
-              ? {
-                  name:
-                    parts[6] === 'practices'
-                      ? 'divisionPractices'
-                      : 'scheduleDivision',
-                  leagueId: groupId,
-                  divisionId: decodeURIComponent(parts[5])
-                }
-              : (parts[4] === 'previews' || parts[4] === 'practice-previews') &&
-                  parts[5] != null &&
-                  parts[5] !== ''
-                ? {
-                    name:
-                      parts[4] === 'practice-previews'
-                        ? 'practicePreview'
-                        : 'schedulePreview',
-                    leagueId: groupId,
-                    previewId: decodeURIComponent(parts[5])
-                  }
-                : { name: 'autoScheduler', leagueId: groupId }
+        return schedulerRoute(groupId, parts, query)
       if (parts[3] === 'invite-administrator' && id === 'team')
         return { name: 'promoteExternal', id: groupId }
       if (parts[3] === 'create-game' && id !== 'league')
@@ -1050,6 +1057,114 @@ export function parseDevRoute(
     : { name: 'home' }
 }
 
+type SchedulerRoute = Extract<
+  CreationRoute,
+  {
+    name:
+      | 'autoScheduler'
+      | 'fieldManager'
+      | 'schedulerLeagues'
+      | 'schedulerSeasons'
+      | 'schedulerRanks'
+      | 'divisionPractices'
+      | 'scheduleDivision'
+      | 'practicePreview'
+      | 'schedulePreview'
+  }
+>
+
+/**
+ * A league's Auto-Scheduler, or a screen of it. The path names the league
+ * whose Auto-Scheduler it is and `seasonId` that league's season. A screen
+ * that acts for another league of the run names it in a query of its own,
+ * and that league is then the route's `leagueId`.
+ */
+function schedulerRoute(
+  leagueId: string,
+  parts: readonly string[],
+  query: URLSearchParams
+): SchedulerRoute {
+  const season = query.get('seasonId')
+  const run = isSeasonId(season) ? { runSeasonId: season } : {}
+  const actingFor = (name: string): { leagueId: string } & RunContext => {
+    const other = query.get(name)
+    return other == null || other === '' || other === leagueId
+      ? { leagueId, ...run }
+      : { leagueId: other, runLeagueId: leagueId, ...run }
+  }
+  const [, , , , screen, part = '', child = ''] = parts
+  const id = decodeURIComponent(part)
+  if (screen === 'fields')
+    return { name: 'fieldManager', ...actingFor('fieldsLeagueId') }
+  if (screen === 'leagues')
+    return { name: 'schedulerLeagues', leagueId, ...run }
+  if (screen === 'seasons' && id !== '')
+    return { name: 'schedulerSeasons', leagueId, seasonLeagueId: id, ...run }
+  if (
+    screen === 'ranks' &&
+    (part === 'games' || part === 'practices') &&
+    child !== ''
+  )
+    return {
+      name: 'schedulerRanks',
+      leagueId,
+      rankLeagueId: decodeURIComponent(child),
+      kind: part,
+      ...run
+    }
+  if (screen === 'divisions' && id !== '')
+    return {
+      name: child === 'practices' ? 'divisionPractices' : 'scheduleDivision',
+      ...actingFor('divisionLeagueId'),
+      divisionId: id
+    }
+  if (screen === 'practice-previews' && id !== '')
+    return { name: 'practicePreview', leagueId, previewId: id, ...run }
+  if (screen === 'previews' && id !== '')
+    return { name: 'schedulePreview', leagueId, previewId: id, ...run }
+  return {
+    name: 'autoScheduler',
+    leagueId,
+    ...(isSeasonId(season) ? { seasonId: season } : {})
+  }
+}
+
+/** The address of a league's Auto-Scheduler, or a screen of it. */
+function schedulerPath(route: SchedulerRoute): string {
+  const runLeagueId =
+    ('runLeagueId' in route ? route.runLeagueId : undefined) ?? route.leagueId
+  const season =
+    route.name === 'autoScheduler' ? route.seasonId : route.runSeasonId
+  const query = new URLSearchParams()
+  if (season != null) query.set('seasonId', season)
+  const child = ((): string => {
+    switch (route.name) {
+      case 'autoScheduler':
+        return ''
+      case 'fieldManager':
+        if (runLeagueId !== route.leagueId)
+          query.set('fieldsLeagueId', route.leagueId)
+        return '/fields'
+      case 'schedulerLeagues':
+        return '/leagues'
+      case 'schedulerSeasons':
+        return `/seasons/${encodeURIComponent(route.seasonLeagueId)}`
+      case 'schedulerRanks':
+        return `/ranks/${route.kind}/${encodeURIComponent(route.rankLeagueId)}`
+      case 'divisionPractices':
+      case 'scheduleDivision':
+        if (runLeagueId !== route.leagueId)
+          query.set('divisionLeagueId', route.leagueId)
+        return `/divisions/${encodeURIComponent(route.divisionId)}${route.name === 'divisionPractices' ? '/practices' : ''}`
+      case 'practicePreview':
+        return `/practice-previews/${encodeURIComponent(route.previewId)}`
+      case 'schedulePreview':
+        return `/previews/${encodeURIComponent(route.previewId)}`
+    }
+  })()
+  return `/groups/league/${encodeURIComponent(runLeagueId)}/scheduler${child}${query.size === 0 ? '' : `?${query.toString()}`}`
+}
+
 /** The address of a route, ready for the history. */
 function settingsChildPath(
   route: { kind: GroupKind; id: string } & SettingsContext,
@@ -1190,19 +1305,15 @@ export function routePath(route: Route): string {
     case 'playingTimeRules':
       return settingsChildPath(route, 'playing-time')
     case 'autoScheduler':
-      return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler`
     case 'fieldManager':
-      return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/fields`
+    case 'schedulerLeagues':
+    case 'schedulerSeasons':
     case 'schedulerRanks':
-      return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/ranks/${route.kind}/${encodeURIComponent(route.rankLeagueId)}`
     case 'divisionPractices':
-      return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/divisions/${encodeURIComponent(route.divisionId)}/practices`
     case 'scheduleDivision':
-      return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/divisions/${encodeURIComponent(route.divisionId)}`
     case 'practicePreview':
-      return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/practice-previews/${encodeURIComponent(route.previewId)}`
     case 'schedulePreview':
-      return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/previews/${encodeURIComponent(route.previewId)}`
+      return schedulerPath(route)
     case 'venue':
     case 'venuePlace':
     case 'venueField': {

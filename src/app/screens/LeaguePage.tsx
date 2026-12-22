@@ -68,8 +68,6 @@ export interface LeaguePageProps {
   onOpenSeason?: (seasonId: string) => void
   /** Create Season, for the league's admins. */
   onCreateSeason?: (league: GroupRef) => void
-  /** The league's Auto-Scheduler, for its admins, below its divisions. */
-  onAutoScheduler?: (league: GroupRef) => void
   /** A player on the People tab, opened on their page. */
   onOpenPlayer?: (userId: string, name: string) => void
   /** Anybody else on the People tab, as their profile. */
@@ -517,8 +515,7 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                     </Reveal>
                   ))
                 ))}
-              {/* See more collapses out once the last entries are on show,
-                  rather than leaving the Auto-Scheduler to jump up. */}
+              {/* See more collapses out once the last entries are on show. */}
               <Reveal
                 shown={
                   seasons.error === '' && shownSeasons < divisionTabRows.length
@@ -535,22 +532,6 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                   }}
                 />
               </Reveal>
-              {detail.canManage && props.onAutoScheduler != null && (
-                <View style={styles.autoScheduler}>
-                  <CardThemeScope>
-                    <ListCard>
-                      <ListRow
-                        title="Auto-Scheduler"
-                        subtitle="Fields, division settings and schedules"
-                        emblemIcon="event"
-                        onPress={() => {
-                          props.onAutoScheduler?.(league)
-                        }}
-                      />
-                    </ListCard>
-                  </CardThemeScope>
-                </View>
-              )}
             </View>
           )}
           {tab === 'chats' && (
@@ -806,8 +787,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   pressed: { opacity: 0.6 },
   section: { gap: theme.rem(theme.spaceMdRem) },
-  // Below the divisions, apart from them: the league's own tool.
-  autoScheduler: { marginTop: theme.rem(theme.spaceLgRem) },
   // One season on the Divisions tab: its pill, then its divisions.
   season: { gap: theme.rem(theme.spaceSmRem) },
   seasonPill: { alignItems: 'flex-start' },

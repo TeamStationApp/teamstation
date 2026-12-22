@@ -1,4 +1,10 @@
-import { type Kysely, type Selectable, sql, type Transaction } from 'kysely'
+import {
+  type Kysely,
+  type RawBuilder,
+  type Selectable,
+  sql,
+  type Transaction
+} from 'kysely'
 
 import { asTimedBlackouts, type TimedBlackout } from '../../common/blackouts'
 import {
@@ -414,11 +420,34 @@ export interface VenueSearch {
 }
 
 /**
- * The Field Manager's list. With leagues, the venues those leagues own.
- * Without a query: the person's leagues' venues, then other claimed venues,
- * nearest first. With a query: matches the person's leagues own, then
- * claimed ones, then unclaimed ones, Google's places last. A failed Google
- * search leaves the registry's matches.
+ * Whether a venue is one of these leagues': claimed by one of them, or used
+ * by one of `usedBy`, as `venueUses` tells it.
+ */
+function ofLeaguesSql(
+  leagueIds: string[],
+  usedBy: string[]
+): RawBuilder<boolean> {
+  return sql<boolean>`(venues.id in (
+      select venue_id from venue_claims
+       where league_id = any(${leagueIds}::text[])
+         and status in ('pending', 'approved'))
+    or venues.id in (
+      select venue_id from venue_fields
+       where deleted_at is null and id in (
+         select unnest(added_field_ids || field_ids)
+           from league_schedule_setups
+          where league_id = any(${usedBy}::text[]))))`
+}
+
+/**
+ * The Field Manager's list. Without a query: the person's leagues' venues,
+ * then other claimed venues, nearest first. With a query: matches the
+ * person's leagues own, then claimed ones, then unclaimed ones, Google's
+ * places last. A failed Google search leaves the registry's matches.
+ *
+ * With leagues, the venues those leagues claim, and those they use that the
+ * person administers them to see, come first, each marked `league`; without a
+ * query they are the whole list.
  */
 export async function searchVenues(
   db: Kysely<Database>,
@@ -428,33 +457,39 @@ export async function searchVenues(
 ): Promise<VenueSummary[]> {
   const clock = services.clock ?? realClock
   const fresh = await currentActor(db, actor)
-  const mine = (await adminScopes(db, fresh.userId, fresh.isAdmin)).leagueIds
+  const scopes = await adminScopes(db, fresh.userId, fresh.isAdmin)
+  const mine = scopes.leagueIds
   const query = search.query?.trim() ?? ''
-  let rows: VenueRow[]
-  if (search.leagueIds != null && search.leagueIds.length > 0)
-    rows = await db
-      .selectFrom('venues')
-      .selectAll()
-      .where(
-        'id',
-        'in',
-        db
-          .selectFrom('venue_claims')
-          .select('venue_id')
-          .where('league_id', 'in', search.leagueIds)
-          .where('status', 'in', ['pending', 'approved'])
-      )
-      .execute()
-  else if (query !== '') {
+  const leagueIds = search.leagueIds ?? []
+  const ofLeagues =
+    leagueIds.length === 0
+      ? null
+      : ofLeaguesSql(
+          leagueIds,
+          leagueIds.filter(id => scopes.isAdmin || mine.has(id))
+        )
+  let rows: Array<VenueRow & { of_leagues?: boolean }>
+  if (query !== '') {
     const pattern = `%${query.replace(/[\\%_]/g, match => `\\${match}`)}%`
-    rows = await db
+    const matches = db
       .selectFrom('venues')
       .selectAll()
       .where(eb =>
         eb.or([eb('name', 'ilike', pattern), eb('address', 'ilike', pattern)])
       )
       .limit(SEARCH_LIMIT)
-      .execute()
+    // The leagues' own matches are among those read, however many match.
+    rows = await (
+      ofLeagues == null
+        ? matches
+        : matches
+            .select(ofLeagues.as('of_leagues'))
+            .orderBy('of_leagues', 'desc')
+    ).execute()
+  } else if (ofLeagues != null) {
+    rows = (
+      await db.selectFrom('venues').selectAll().where(ofLeagues).execute()
+    ).map(row => ({ ...row, of_leagues: true }))
   } else
     rows = await db
       .selectFrom('venues')
@@ -498,6 +533,7 @@ export async function searchVenues(
         pendingClaim: ownership.pending.length > 0,
         claimed: ownership.claimed,
         group: GROUPS[group],
+        league: row.of_leagues === true,
         distanceKm:
           search.near == null
             ? null
@@ -506,13 +542,13 @@ export async function searchVenues(
     }
   })
   const wanted =
-    search.leagueIds != null && search.leagueIds.length > 0
-      ? summaries
-      : query === ''
-        ? summaries.filter(item => item.group < 2)
-        : summaries
+    ofLeagues == null && query === ''
+      ? summaries.filter(item => item.group < 2)
+      : summaries
   const ordered = wanted
     .sort((a, b) => {
+      if (a.summary.league !== b.summary.league)
+        return a.summary.league ? -1 : 1
       if (a.group !== b.group) return a.group - b.group
       const distance = (a.summary.distanceKm ?? 0) - (b.summary.distanceKm ?? 0)
       return distance !== 0
@@ -541,6 +577,7 @@ export async function searchVenues(
         pendingClaim: false,
         claimed: false,
         group: 'unclaimed' as const,
+        league: false,
         distanceKm: null
       }))
       .filter(place => !known.has(place.placeId))
