@@ -227,6 +227,7 @@ function OpponentDivisionTable({
         shown={entries.length > 0}
         gapBefore={theme.rem(theme.spaceMdRem)}
         resizes
+        growsOnceDrawn
         testID="opponent-division"
       >
         <Redrawn

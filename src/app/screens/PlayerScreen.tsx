@@ -970,6 +970,7 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                     the gap before it.
                   */}
                   <Reveal
+                    growsOnceDrawn
                     shown={stats.batting == null && stats.pitching == null}
                     gapAfter={gap}
                   >
@@ -1000,7 +1001,11 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                     </Card>
                   </Reveal>
 
-                  <Reveal shown={stats.batting != null} gapAfter={gap}>
+                  <Reveal
+                    growsOnceDrawn
+                    shown={stats.batting != null}
+                    gapAfter={gap}
+                  >
                     <Card>
                       <Text style={styles.cardTitle}>
                         {lstrings.player_batting}
@@ -1016,6 +1021,7 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                   dropped.
                 */}
                   <Reveal
+                    growsOnceDrawn
                     shown={stats.batting == null && stats.pitching != null}
                     gapAfter={gap}
                   >
@@ -1029,7 +1035,11 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                     </Card>
                   </Reveal>
 
-                  <Reveal shown={stats.pitching != null} gapBefore={gap}>
+                  <Reveal
+                    growsOnceDrawn
+                    shown={stats.pitching != null}
+                    gapBefore={gap}
+                  >
                     <Card>
                       <Text style={styles.cardTitle}>
                         {lstrings.player_pitching}

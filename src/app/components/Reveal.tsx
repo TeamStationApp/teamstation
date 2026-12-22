@@ -1,4 +1,11 @@
-import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import {
   type LayoutChangeEvent,
   Platform,
@@ -8,6 +15,8 @@ import {
 } from 'react-native'
 import Animated, {
   type BaseAnimationBuilder,
+  type CSSAnimationKeyframes,
+  cubicBezier,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
@@ -44,6 +53,23 @@ const HIDE = {
   duration: 120,
   easing: EASE_OUT,
   reduceMotion: ReduceMotion.Never
+}
+
+/** `EASE_OUT`'s curve, for a grow in CSS keyframes (`growsOnceDrawn`). */
+const GROW_EASING = cubicBezier(0.2, 0.9, 0.3, 1)
+
+/**
+ * How long past its grow in CSS keyframes it still waits for the grow to
+ * report its end, if it never does (a screen hidden as it grew).
+ */
+const LATE_MS = 400
+
+/** A grow from nothing to a height, fading in, in CSS keyframes. */
+function growingTo(height: number): CSSAnimationKeyframes {
+  return {
+    from: { height: 0, opacity: 0 },
+    to: { height, opacity: 1 }
+  }
 }
 
 /**
@@ -138,6 +164,15 @@ export interface RevealProps {
    * leaves around them there.
    */
   resizes?: boolean
+  /**
+   * On the web, grows from nothing in CSS keyframes, which the browser starts
+   * with the first frame it draws its children in, however long that frame
+   * takes to lay them out (a player's stats tables): a grow timed from the
+   * commit would spend itself while that frame is laid out, and show only its
+   * end. Elsewhere, and as it shrinks or eases a new height, it moves as
+   * without it.
+   */
+  growsOnceDrawn?: boolean
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
   /** The children's own look: padding and gaps. */
@@ -166,6 +201,7 @@ export function Reveal({
   appear = false,
   still = false,
   resizes = false,
+  growsOnceDrawn = false,
   gapBefore = 0,
   gapAfter = 0,
   layout,
@@ -220,6 +256,16 @@ export function Reveal({
   const sizing = useRef(false)
   // Whether, on the web, an observer keeps `natural` frame by frame.
   const observing = useRef(false)
+  // On the web, asked to grow once drawn, the height it grows to in CSS
+  // keyframes, while it does.
+  const keyframed = Platform.OS === 'web' && growsOnceDrawn
+  const [growth, setGrowth] = useState<number | undefined>(undefined)
+  const growthNow = useRef<number | undefined>(undefined)
+  // The same keyframes through its renders, so the grow never starts again.
+  const keyframes = useMemo(
+    () => (growth == null ? undefined : growingTo(growth)),
+    [growth]
+  )
   const height = useSharedValue(appear && moving ? 0 : AUTO)
   const opacity = useSharedValue(appear && moving ? 0 : 1)
   // On the phones its style stays on while it only fades, as tall as its
@@ -282,11 +328,44 @@ export function Reveal({
       growing.current = false
       sizing.current = false
       natural.current = to
+      if (keyframed) {
+        // It stands at the height it grows to, which its keyframes cover
+        // from the first frame drawn until they end (`grown`).
+        target.current = to
+        height.value = to
+        opacity.value = 1
+        growthNow.current = to
+        setGrowth(to)
+        return
+      }
       opacity.value = withTiming(1, SHOW)
       ease(to)
     },
-    [ease, opacity]
+    [ease, height, opacity, keyframed]
   )
+  // Its grow in CSS keyframes is over.
+  const unkeyframe = useCallback(() => {
+    growthNow.current = undefined
+    setGrowth(undefined)
+  }, [])
+  // Its grow in CSS keyframes has ended: as tall as its children, or easing
+  // to a height they took as it grew.
+  const grown = useCallback(() => {
+    const grew = growthNow.current
+    if (grew == null) return
+    unkeyframe()
+    if (!showing.current) return
+    const now = natural.current
+    if (now != null && Math.abs(now - grew) >= 1) ease(now)
+    else if (autoAtRest) height.value = AUTO
+  }, [ease, height, autoAtRest, unkeyframe])
+  useEffect(() => {
+    if (growth == null) return
+    const late = setTimeout(grown, SIZE.duration + LATE_MS)
+    return () => {
+      clearTimeout(late)
+    }
+  }, [growth, grown])
 
   // Each render: whether it comes, goes or changes size.
   useLayoutEffect(() => {
@@ -317,6 +396,10 @@ export function Reveal({
       // With Reduce Motion on, or still, it fades in (`FADE_IN`).
       if (!moving) return
       growing.current = true
+      if (keyframed && now != null) {
+        grow(now)
+        return
+      }
       pin(inner.current, 0, 0)
       height.value = 0
       opacity.value = 0
@@ -386,6 +469,8 @@ export function Reveal({
     }
     growing.current = false
     sizing.current = false
+    // Going as it grew in CSS keyframes: it shrinks from where it stands.
+    if (growthNow.current != null) unkeyframe()
     natural.current = from
     height.value = from
     height.value = withTiming(0, SIZE, done => {
@@ -456,8 +541,15 @@ export function Reveal({
         },
         !shown && { pointerEvents: 'none' },
         leaving,
-        (moving || Platform.OS !== 'web') && animated
+        (moving || Platform.OS !== 'web') && animated,
+        keyframes != null &&
+          shown && {
+            animationName: keyframes,
+            animationDuration: SIZE.duration,
+            animationTimingFunction: GROW_EASING
+          }
       ]}
+      onCSSAnimationEnd={growth == null ? undefined : grown}
     >
       <View
         ref={inner}
