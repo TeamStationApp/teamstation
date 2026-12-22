@@ -128,6 +128,19 @@ function pin(
   if (opacity != null) box.style.opacity = String(opacity)
 }
 
+/**
+ * On the web, draws the box around a view as tall as its children again, at
+ * once: what was drawn at a height there (`pin`) Reanimated may never draw
+ * over, when what it was last given is the same.
+ */
+function unpin(view: React.ComponentRef<typeof View> | null): void {
+  if (Platform.OS !== 'web') return
+  const box = (view as unknown as HTMLElement | null)?.parentElement
+  if (box == null) return
+  box.style.height = 'auto'
+  box.style.overflow = 'visible'
+}
+
 export interface RevealProps {
   /**
    * Whether its children are on show; on by default. Turned off, they go,
@@ -349,6 +362,9 @@ export function Reveal({
         target.current = to
         height.value = to
         opacity.value = 1
+        // Drawn there at once, as a timed grow is (`pin`): Reanimated draws
+        // what it is given only in its next frame.
+        pin(inner.current, to, 1)
         growthNow.current = to
         setGrowth(to)
         return
@@ -372,7 +388,10 @@ export function Reveal({
     if (!showing.current) return
     const now = natural.current
     if (now != null && Math.abs(now - grew) >= 1) ease(now)
-    else if (autoAtRest) height.value = AUTO
+    else if (autoAtRest) {
+      unpin(inner.current)
+      height.value = AUTO
+    }
   }, [ease, height, autoAtRest, unkeyframe])
   useEffect(() => {
     if (growth == null) return
