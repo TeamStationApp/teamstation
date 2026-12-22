@@ -119,6 +119,16 @@ async function draft({ web }: World): Promise<string | null> {
   }, OPEN)
 }
 
+/** Presses Esc, and waits until no cell is open, nor its field fading out. */
+async function escape({ web }: World): Promise<void> {
+  await web.page.keyboard.press('Escape')
+  await web.page.waitForFunction(
+    (css: string) => document.querySelector(css) === null,
+    { timeout: 15000 },
+    OPEN
+  )
+}
+
 /** Waits until the cells of a field read these numbers, by division. */
 async function reads(
   { web }: World,
@@ -310,9 +320,8 @@ async function typing(ctx: HarnessContext): Promise<void> {
   await web.page.keyboard.up('Shift')
   await opened(world, ids.Juniors, ids.mor2)
   await web.m.inputText({ text: '9' })
-  await web.page.keyboard.press('Escape')
+  await escape(world)
   await reads(world, ids.mor2, { [ids.Juniors]: '2.5' })
-  expect(await draft(world)).equals(null)
   await stored(world, ids.mor2, { [ids.Juniors]: 2.5 })
   await web.page.reload({ waitUntil: 'domcontentloaded' })
   await web.page.waitForSelector(cellCss(ids.Juniors, ids.f1), {
@@ -384,7 +393,7 @@ async function focus(ctx: HarnessContext): Promise<void> {
           fields: [ids.f1]
         })
       })
-      await web.page.keyboard.press('Escape')
+      await escape(world)
       await motion(s, 'whole table again', async () => {
         await tapUncovered(web.m, labelCss('Show the whole table'))
         await shows(world, { divisions: all })
@@ -405,7 +414,8 @@ async function focus(ctx: HarnessContext): Promise<void> {
     await openTable(world, 'practices')
     await type(world, ids.AA, ids.mor1, '6')
     await web.m.pressKey({ key: 'ENTER' })
-    await web.page.keyboard.press('Escape')
+    await opened(world, all[all.indexOf(ids.AA) + 1], ids.mor1)
+    await escape(world)
     await motion(s, 'division focused', async () => {
       await tapUncovered(web.m, labelCss('AA'))
       await shows(world, { divisions: [ids.AA] })
