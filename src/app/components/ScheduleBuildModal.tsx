@@ -51,6 +51,7 @@ import { Button } from './Button'
 import { CrossFade } from './CrossFade'
 import { Modal } from './Modal'
 import { Reveal } from './Reveal'
+import { useMotionPreference } from './useMotionPreference'
 
 /** Where a build stands, as the modal shows it. */
 export type ScheduleBuildState =
@@ -93,22 +94,43 @@ const FOOT_TRIES = 5
  * and, at the time limit, whether to go on. What the card says under its
  * title and the question's buttons grow into it and shrink out of it, and a
  * title, a step's line or a button that takes another's place fades into it.
- * A new line, or a line that grows
- * while the box is at its foot, scrolls back to the foot; scrolled up, the
- * admin can read earlier lines until the next one comes. The whole log, every
- * step's start and end, is also in the modal for tests and timing logs to
- * read, hidden from screen readers: on the web always, and on a phone only in
- * a develop build, `driverLog`.
+ * With Reduce Motion on the card neither grows nor moves: as it was, it fades
+ * out where it stood, and as it is now, it fades in at its own size. A new
+ * line, or a line that grows while the box is at its foot, scrolls back to the
+ * foot; scrolled up, the admin can read earlier lines until the next one
+ * comes. The whole log, every step's start and end, is also in the modal for
+ * tests and timing logs to read, hidden from screen readers: on the web
+ * always, and on a phone only in a develop build, `driverLog`.
  */
-export function ScheduleBuildModal({
-  state,
-  log,
-  onCancel,
-  onContinue,
-  onUse,
-  onClose,
-  driverLog = developBuild
-}: {
+export function ScheduleBuildModal(props: BuildCardProps): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const reduced = useMotionPreference(true)
+  const { state, onCancel, onClose } = props
+  // With Reduce Motion on, each change of what the card holds besides its log
+  // draws a new one. With motion on it stays the one card, whose parts move.
+  const holds = [titleOf(state), messageOf(state)].join('\n')
+  const card = useRef({ holds, swaps: 0 })
+  if (card.current.holds !== holds)
+    card.current = { holds, swaps: card.current.swaps + (reduced ? 1 : 0) }
+  return (
+    <Modal
+      transparent
+      animationType="fade"
+      visible
+      onRequestClose={endedIn(state) ? onClose : onCancel}
+    >
+      <View style={styles.scrim}>
+        <CrossFade id={String(card.current.swaps)} fill style={styles.cards}>
+          <View style={styles.middle}>
+            <BuildCard {...props} />
+          </View>
+        </CrossFade>
+      </View>
+    </Modal>
+  )
+}
+
+interface BuildCardProps {
   state: ScheduleBuildState
   log: BuildLog
   onCancel: () => void
@@ -121,7 +143,43 @@ export function ScheduleBuildModal({
    * native whole on every line, so a stable build never carries it.
    */
   driverLog?: boolean
-}): React.ReactElement {
+}
+
+const endedIn = (state: ScheduleBuildState): boolean =>
+  state.kind === 'noSolver' || state.kind === 'failed'
+
+/** The card's title. */
+const titleOf = (state: ScheduleBuildState): string =>
+  state.kind === 'building'
+    ? 'Building schedule'
+    : state.kind === 'limit'
+      ? 'Time limit reached'
+      : state.kind === 'noSolver'
+        ? 'This device can’t run the scheduler'
+        : 'The schedule couldn’t be built'
+
+/** What the card says under its title, if anything. */
+const messageOf = (state: ScheduleBuildState): string | undefined =>
+  state.kind === 'limit'
+    ? limitText(state)
+    : state.kind === 'noSolver'
+      ? state.reason
+      : state.kind === 'failed'
+        ? state.message
+        : state.awaitingFirst === true
+          ? AWAITING_FIRST
+          : undefined
+
+/** The card itself, with its log. */
+function BuildCard({
+  state,
+  log,
+  onCancel,
+  onContinue,
+  onUse,
+  onClose,
+  driverLog = developBuild
+}: BuildCardProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const box = useRef<React.ComponentRef<typeof ScrollView>>(null)
@@ -143,6 +201,8 @@ export function ScheduleBuildModal({
   const atFoot = useRef(true)
   const scrolledTo = useRef(0)
   const scrolledY = useRef(0)
+  // Whether the box has been laid out, and stands at its lines' foot.
+  const placed = useRef(false)
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
     const up = contentOffset.y < scrolledY.current
@@ -161,8 +221,8 @@ export function ScheduleBuildModal({
   // a line whose words are swapped does: one that stopped short goes on.
   const contentHeight = useRef(0)
   const finishing = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const toFoot = (tries = FOOT_TRIES): void => {
-    box.current?.scrollToEnd({ animated: true })
+  const toFoot = (tries: number, animated = true): void => {
+    box.current?.scrollToEnd({ animated })
     clearTimeout(finishing.current)
     finishing.current = setTimeout(() => {
       const foot = contentHeight.current - theme.rem(LINE_REM * LOG_ROWS)
@@ -181,113 +241,86 @@ export function ScheduleBuildModal({
     if (lines.length === scrolledTo.current && !atFoot.current) return
     scrolledTo.current = lines.length
     atFoot.current = true
-    toFoot()
+    // A card first drawn with lines in its log starts at their foot.
+    toFoot(FOOT_TRIES, placed.current)
+    placed.current = true
   }
-  const title =
-    state.kind === 'building'
-      ? 'Building schedule'
-      : state.kind === 'limit'
-        ? 'Time limit reached'
-        : state.kind === 'noSolver'
-          ? 'This device can’t run the scheduler'
-          : 'The schedule couldn’t be built'
-  const ended = state.kind === 'noSolver' || state.kind === 'failed'
-  const message =
-    state.kind === 'limit'
-      ? limitText(state)
-      : state.kind === 'noSolver'
-        ? state.reason
-        : state.kind === 'failed'
-          ? state.message
-          : state.awaitingFirst === true
-            ? AWAITING_FIRST
-            : undefined
+  const title = titleOf(state)
+  const message = messageOf(state)
+  const ended = endedIn(state)
   const gap = theme.rem(CARD_GAP_REM)
   return (
-    <Modal
-      transparent
-      animationType="fade"
-      visible
-      onRequestClose={ended ? onClose : onCancel}
+    <View
+      style={styles.card}
+      accessibilityViewIsModal
+      testID="schedule-build-modal"
     >
-      <View style={styles.scrim}>
-        <View
-          style={styles.card}
-          accessibilityViewIsModal
-          testID="schedule-build-modal"
-        >
-          <Reveal resizes>
-            <CrossFade id={title} hold>
-              <Text accessibilityRole="header" style={styles.heading}>
-                {title}
-              </Text>
-            </CrossFade>
-          </Reveal>
-          <Reveal shown={message != null} resizes gapBefore={gap}>
-            {message != null && (
-              <CrossFade id={message} hold>
-                <Text style={styles.text}>{message}</Text>
-              </CrossFade>
-            )}
-          </Reveal>
-          <ScrollView
-            ref={box}
-            style={styles.log}
-            testID="schedule-build-log"
-            scrollEventThrottle={50}
-            onScroll={onScroll}
-            onContentSizeChange={onContentSizeChange}
-          >
-            {/* A box of space above the lines: the first sits on the bottom
-                row, and each new one scrolls the rest up. */}
-            <View style={styles.logRoom} />
-            <LogLines log={log} style={styles.line} />
-          </ScrollView>
-          {/* The whole log, for the drivers, never for a screen reader. The
-              web's drivers read the page's text content, so there it is a
-              text the page never lays out: find in page, a selection, a copy
-              and a screen reader all pass over it. A phone's read the
-              accessibility tree, which
-              leaves out what screen readers are told to skip, so there it is
-              the test id of an empty view: one with no text or label, which
-              VoiceOver and TalkBack pass over and never read the id of;
-              only a develop build's, as a stable build has no drivers. */}
-          {web ? (
-            <Text
-              testID="schedule-build-log-full"
-              aria-hidden
-              selectable={false}
-              style={styles.fullLogText}
-            >
-              {full}
-            </Text>
-          ) : (
-            carried && (
-              <View testID={full} collapsable={false} style={styles.fullLog} />
-            )
-          )}
-          <Reveal
-            shown={state.kind === 'limit'}
-            gapBefore={gap}
-            style={styles.answers}
-          >
-            <Button label="Continue processing" onPress={onContinue} />
-            <Button
-              label="Use this schedule"
-              kind="secondary"
-              onPress={onUse}
-            />
-          </Reveal>
-          <CrossFade id={ended ? 'close' : 'cancel'}>
-            <Button
-              label={ended ? 'Close' : 'Cancel'}
-              kind="secondary"
-              onPress={ended ? onClose : onCancel}
-            />
+      <Reveal resizes fadesOut={false}>
+        <CrossFade id={title} hold>
+          <Text accessibilityRole="header" style={styles.heading}>
+            {title}
+          </Text>
+        </CrossFade>
+      </Reveal>
+      <Reveal shown={message != null} resizes fadesOut={false} gapBefore={gap}>
+        {message != null && (
+          <CrossFade id={message} hold>
+            <Text style={styles.text}>{message}</Text>
           </CrossFade>
-        </View>
-      </View>
-    </Modal>
+        )}
+      </Reveal>
+      <ScrollView
+        ref={box}
+        style={styles.log}
+        testID="schedule-build-log"
+        scrollEventThrottle={50}
+        onScroll={onScroll}
+        onContentSizeChange={onContentSizeChange}
+      >
+        {/* A box of space above the lines: the first sits on the bottom row,
+            and each new one scrolls the rest up. */}
+        <View style={styles.logRoom} />
+        <LogLines log={log} style={styles.line} />
+      </ScrollView>
+      {/* The whole log, for the drivers, never for a screen reader. The web's
+          drivers read the page's text content, so there it is a text the page
+          never lays out: find in page, a selection, a copy and a screen reader
+          all pass over it. A phone's read the accessibility tree, which leaves
+          out what screen readers are told to skip, so there it is the test id
+          of an empty view: one with no text or label, which VoiceOver and
+          TalkBack pass over and never read the id of; only a develop build's,
+          as a stable build has no drivers. */}
+      {web ? (
+        <Text
+          testID="schedule-build-log-full"
+          aria-hidden
+          selectable={false}
+          style={styles.fullLogText}
+        >
+          {full}
+        </Text>
+      ) : (
+        carried && (
+          <View testID={full} collapsable={false} style={styles.fullLog} />
+        )
+      )}
+      <Reveal
+        shown={state.kind === 'limit'}
+        fadesOut={false}
+        gapBefore={gap}
+        style={styles.answers}
+      >
+        <Button label="Continue processing" onPress={onContinue} />
+        <Button label="Use this schedule" kind="secondary" onPress={onUse} />
+      </Reveal>
+      <CrossFade id={ended ? 'close' : 'cancel'}>
+        <Button
+          label={ended ? 'Close' : 'Cancel'}
+          kind="secondary"
+          onPress={ended ? onClose : onCancel}
+        />
+      </CrossFade>
+    </View>
   )
 }
 
@@ -599,11 +632,11 @@ const LINE_REM = 1.25
 const getStyles = cacheStyles((theme: Theme) => ({
   scrim: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
     padding: theme.rem(1),
     backgroundColor: theme.overlayBackgroundColor
   },
+  cards: { flex: 1 },
+  middle: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   card: {
     width: '100%',
     maxWidth: theme.rem(32),

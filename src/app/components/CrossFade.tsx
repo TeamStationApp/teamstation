@@ -72,6 +72,7 @@ export function CrossFade({
   appear = false,
   anchor = 'stretch',
   hold = false,
+  fill = false,
   style,
   children
 }: {
@@ -90,6 +91,8 @@ export function CrossFade({
    * press, whose handlers would be held back with them.
    */
   hold?: boolean
+  /** Each copy is as tall as the box, whose height its `style` gives it. */
+  fill?: boolean
   style?: StyleProp<ViewStyle>
   children: React.ReactNode
 }): React.ReactElement {
@@ -151,6 +154,7 @@ export function CrossFade({
         <Animated.View
           key={id}
           entering={entering}
+          style={fill && FILLS}
           onLayout={event => {
             widths.current.set(id, event.nativeEvent.layout.width)
           }}
@@ -196,7 +200,9 @@ export function CrossFade({
                 OVER_END,
                 leaving.width == null ? null : { width: leaving.width }
               ]
-            : OVER
+            : fill
+              ? OVER_ALL
+              : OVER
         }
       >
         {/* The same contents it drew in the flow, not drawn anew. */}
@@ -211,4 +217,6 @@ export function CrossFade({
 }
 
 const OVER: ViewStyle = { position: 'absolute', top: 0, left: 0, right: 0 }
+const FILLS: ViewStyle = { flex: 1 }
+const OVER_ALL: ViewStyle = { ...OVER, bottom: 0 }
 const OVER_END: ViewStyle = { position: 'absolute', top: 0, right: 0 }
