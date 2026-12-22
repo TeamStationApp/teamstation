@@ -8,11 +8,18 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { mock } from 'node:test'
 
 import { expect } from 'chai'
-import { after, before, describe, it } from 'mocha'
+import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 
-import { defineSplash, targetFor } from '../rigs/app/splash'
+import {
+  defineSplash,
+  dismissal,
+  launchFrozen,
+  SPLASH_TIMING,
+  targetFor
+} from '../rigs/app/splash'
 import { DEVELOP_APP, deviceKit } from '../rigs/streaming/streamingSession'
 import { Checkpoints } from './checkpoint'
 import { onCloudPhone } from './cloudPhone'
@@ -3180,6 +3187,7 @@ describe('the fault-detection row', function () {
 describe('defineSplash under the harness', function () {
   const target = {
     platform: 'ios' as const,
+    app: 'teamstation-ios' as const,
     statusBar: 54,
     name: 'phone'
   }
@@ -3230,10 +3238,56 @@ describe('defineSplash under the harness', function () {
         context([], () => undefined),
         {
           ...target,
-          platform: 'android'
+          platform: 'android',
+          app: 'teamstation-android'
         }
       ).appId
     ).equals('caller.teamstation-android')
+    expect(
+      targetFor(
+        context([], () => undefined),
+        {
+          ...target,
+          app: 'teamstation-tvos'
+        }
+      ).appId
+    ).equals('caller.teamstation-tvos')
+  })
+
+  it("lets a phone's runner use a simulator, and lists the target's app", function () {
+    expect(spec.apps).deep.equals(['teamstation-ios'])
+    expect(spec.surfaces['ios-app']?.devices).deep.equals([
+      { role: 'app', needs: ['ios-phone'], simulator: 'allowed' }
+    ])
+  })
+
+  it('runs the Apple TV splash on a physical TV with the TV app', function () {
+    const tv = defineSplash({
+      behaviour: 'tv-launch-test',
+      title: 't',
+      surface: 'ios-app',
+      needs: ['apple-tv'],
+      simulator: 'never',
+      covers: ['x'],
+      target: { ...target, app: 'teamstation-tvos', name: 'tv' },
+      scenarios: {}
+    })
+    expect(tv.apps).deep.equals(['teamstation-tvos'])
+    expect(tv.surfaces['ios-app']?.devices).deep.equals([
+      { role: 'app', needs: ['apple-tv'], simulator: 'never' }
+    ])
+    // The spec itself.
+    const tvLaunch = loadSpec(
+      'e2e/tests/app-shell/splash/tv-launch.e2e.ts',
+      ROOT
+    )
+    expect(tvLaunch.id).equals('app-shell/splash/tv-launch')
+    expect(tvLaunch.apps).deep.equals(['teamstation-tvos'])
+    expect(Object.keys(tvLaunch.surfaces)).deep.equals(['ios-app'])
+    expect(tvLaunch.surfaces['ios-app']?.devices).deep.equals([
+      { role: 'app', needs: ['apple-tv'], simulator: 'never' }
+    ])
+    expect(Object.keys(tvLaunch.scenarios)).deep.equals(['frames', 'dismiss'])
   })
 
   it('goes on where a physical iPhone has no status bar override, and fails on anything else', async function () {
@@ -3257,6 +3311,137 @@ describe('defineSplash under the harness', function () {
       failed = (error as Error).message
     }
     expect(failed).equals('device gone')
+  })
+
+  describe('waits, on a mocked clock', function () {
+    beforeEach(() => {
+      mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+    })
+    afterEach(() => {
+      mock.timers.reset()
+    })
+
+    /** Runs `work` on the mocked clock to its end: how it failed, and how long it took there. */
+    async function onMockedClock(
+      work: Promise<unknown>
+    ): Promise<{ failure?: Error; ms: number }> {
+      const started = Date.now()
+      let done = false
+      let failure: Error | undefined
+      work.then(
+        () => {
+          done = true
+        },
+        (error: unknown) => {
+          failure = error as Error
+          done = true
+        }
+      )
+      for (;;) {
+        await new Promise(resolve => setImmediate(resolve))
+        if (done) break
+        if (Date.now() - started > 600_000) throw new Error('never settled')
+        mock.timers.tick(50)
+      }
+      return { failure, ms: Date.now() - started }
+    }
+
+    /** A device whose splash never leaves and never reports ready; it records its calls. */
+    function stuckDevice(
+      calls: string[],
+      raw = 'tsSplash loading 1920x1080@1'
+    ): any {
+      return {
+        stopApp: async (appId: string) => {
+          calls.push(`stop ${appId}`)
+        },
+        launchApp: async (options: { appId: string; arguments?: unknown }) => {
+          calls.push(`launch ${JSON.stringify(options)}`)
+        },
+        assertVisible: async (options: { id: string; timeout: number }) => {
+          calls.push(`assert ${options.id} ${options.timeout}`)
+        },
+        hierarchyRaw: async () => raw
+      }
+    }
+
+    const phone = { ...target, appId: 'app.phone' }
+
+    it("waits the phone's 3 s for the splash and 6 s for it to go", async function () {
+      expect(SPLASH_TIMING).deep.equals({
+        ready: 30_000,
+        shown: 3_000,
+        gone: 6_000
+      })
+      const calls: string[] = []
+      const { failure, ms } = await onMockedClock(
+        dismissal(stuckDevice(calls), phone)
+      )
+      expect(calls).contains('assert tsSplash 3000')
+      expect(failure?.message).equals('The splash was still up after 6000 ms')
+      expect(ms).within(6_000, 6_200)
+    })
+
+    it("waits a target's own timing, and on Android only for the splash to go", async function () {
+      const calls: string[] = []
+      const tv = { ...phone, timing: { shown: 10_000, gone: 8_000 } }
+      const { failure, ms } = await onMockedClock(
+        dismissal(stuckDevice(calls), tv)
+      )
+      expect(calls).contains('assert tsSplash 10000')
+      expect(failure?.message).equals('The splash was still up after 8000 ms')
+      expect(ms).within(8_000, 8_200)
+      const android: string[] = []
+      await onMockedClock(
+        dismissal(stuckDevice(android), {
+          ...phone,
+          platform: 'android',
+          app: 'teamstation-android'
+        })
+      )
+      expect(android.some(call => call.startsWith('assert'))).equals(false)
+    })
+
+    it('launches frozen at a time and returns the ready report', async function () {
+      const calls: string[] = []
+      const { failure } = await onMockedClock(
+        launchFrozen(
+          stuckDevice(calls, 'tsSplash ready 1920x1080@1'),
+          phone,
+          0.7
+        ).then(report => {
+          expect(report).deep.equals({
+            ready: true,
+            width: 1920,
+            height: 1080,
+            scale: 1
+          })
+        })
+      )
+      expect(failure?.message).equals(undefined)
+      expect(calls).deep.equals([
+        'stop app.phone',
+        'launch {"appId":"app.phone","arguments":{"TSSplashFreezeAt":0.7}}'
+      ])
+    })
+
+    it("waits for a ready report as long as the target says, the phone's 30 s without", async function () {
+      const phoneWait = await onMockedClock(
+        launchFrozen(stuckDevice([]), phone, 0)
+      )
+      expect(phoneWait.failure?.message).equals(
+        'The splash never reported ready: still loading'
+      )
+      expect(phoneWait.ms).within(30_000, 30_500)
+      const tvWait = await onMockedClock(
+        launchFrozen(
+          stuckDevice([]),
+          { ...phone, timing: { ready: 60_000 } },
+          0
+        )
+      )
+      expect(tvWait.ms).within(60_000, 60_500)
+    })
   })
 })
 

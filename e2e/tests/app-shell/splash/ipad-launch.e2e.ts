@@ -37,6 +37,7 @@ export default defineSplash({
   ],
   target: {
     platform: 'ios',
+    app: 'teamstation-ios',
     statusBar: 32,
     name: 'ipad'
   },
