@@ -899,6 +899,29 @@ describe('a reset that keeps the scorer’s history', function () {
     expect(followed.past).deep.equals([])
     expect(followed.dictation).equals(undefined)
   })
+
+  it('starts Undo again when the read moved the game’s rules', function () {
+    const scored = {
+      ...pitch(initial(), 'ball'),
+      dictation: { transcript: 'Ball', note: 'Left out: a steal' }
+    }
+    expect(scored.past.length).greaterThan(0)
+    const moved = scoringReducer(scored, {
+      type: 'RESET',
+      following: false,
+      session: scored.session,
+      log: scored.log,
+      keepHistory: true,
+      rulesMoved: true
+    })
+    // Every game its steps would restore holds the old rules.
+    expect(moved.past).deep.equals([])
+    expect(moved.checkpoints).deep.equals([])
+    expect(moved.dictation).deep.equals(scored.dictation)
+    const undone = scoringReducer(moved, { type: 'UNDO' })
+    expect(undone.session).deep.equals(moved.session)
+    expect(undone.log).deep.equals(moved.log)
+  })
 })
 
 describe('a read-only screen', function () {
