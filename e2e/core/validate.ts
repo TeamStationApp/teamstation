@@ -25,7 +25,7 @@ import {
   moduleOf,
   moduleProblems
 } from './modules'
-import { scenarioNeedsProblems } from './scenarioNeeds'
+import { ownSurfacesProblems, scenarioNeedsProblems } from './scenarioNeeds'
 import { type E2eSpec, OLD_SERVICES, SERVICES, specProblems } from './spec'
 
 export interface ValidationReport extends LegacyReport {
@@ -103,9 +103,12 @@ export const PHONE_NETWORK = 'e2e/rigs/platform/phoneNetwork.ts'
 
 /** Whether a spec asks for `network-shaping` on any role or any scenario. */
 function declaresShaping(
-  spec: Pick<E2eSpec, 'surfaces' | 'scenarioNeeds'>
+  spec: Pick<E2eSpec, 'surfaces' | 'scenarioNeeds' | 'ownSurfaces'>
 ): boolean {
-  const onRole = Object.values(spec.surfaces).some(needs =>
+  const onRole = [
+    ...Object.values(spec.surfaces),
+    ...Object.values(spec.ownSurfaces ?? {}).flatMap(own => Object.values(own))
+  ].some(needs =>
     (needs?.devices ?? []).some(need => need.needs.includes('network-shaping'))
   )
   const onScenario = Object.values(spec.scenarioNeeds ?? {}).some(features =>
@@ -131,7 +134,9 @@ function declaresShaping(
 export function shapingProblems(
   root: string,
   files: string[],
-  load: (file: string) => Pick<E2eSpec, 'surfaces' | 'scenarioNeeds'> = file =>
+  load: (
+    file: string
+  ) => Pick<E2eSpec, 'surfaces' | 'scenarioNeeds' | 'ownSurfaces'> = file =>
     loadSpec(file, root)
 ): string[] {
   const problems: string[] = []
@@ -219,11 +224,20 @@ export function needProblems(
   } & Partial<
     Pick<
       E2eSpec,
-      'scenarios' | 'scenarioNeeds' | 'scenarioOn' | 'disabled' | 'exclusive'
+      | 'scenarios'
+      | 'scenarioNeeds'
+      | 'scenarioOn'
+      | 'ownSurfaces'
+      | 'disabled'
+      | 'exclusive'
     >
   >
 ): string[] {
-  const problems = [...capabilityProblems(spec), ...scenarioNeedsProblems(spec)]
+  const problems = [
+    ...capabilityProblems(spec),
+    ...scenarioNeedsProblems(spec),
+    ...ownSurfacesProblems(spec)
+  ]
   // A misspelt entry would leave its scenario running.
   for (const [name, off] of Object.entries(spec.disabled ?? {})) {
     if (!(name in (spec.scenarios ?? {})))

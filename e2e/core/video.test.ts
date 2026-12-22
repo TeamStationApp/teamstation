@@ -633,6 +633,35 @@ describe('the video layer: pictures compared and read', function () {
     )
   })
 
+  it('reads a clock out of a box at a threshold, and names a failed tool', async function () {
+    const { ocrClock } = await import('./video')
+    const box = { x: 52.4, y: 978, w: 132, h: 56 }
+    const ok = fakeRun(file => ({
+      stdout: file === toolPath('tesseract') ? ' 0:03:00\n' : ''
+    }))
+    expect(ocrClock('a.png', box, 's.png', 100, ok.run)).equals('0:03:00')
+    expect(ok.calls).has.length(2)
+    const cut = ok.calls[0].args.join(' ')
+    expect(cut).contains('crop=132:56:52:978')
+    expect(cut).contains('gt(val,100)')
+    expect(cut).contains('scale=-2:224')
+    expect(ok.calls[1].file).equals(toolPath('tesseract'))
+    expect(ok.calls[1].args).deep.equals([
+      ...['s.png', 'stdout', '--psm', '7'],
+      ...['-c', 'tessedit_char_whitelist=0123456789:-']
+    ])
+    const bad = fakeRun(() => ({ status: 1, stderr: 'bad crop' }))
+    expect(() => ocrClock('a.png', box, 's.png', 100, bad.run)).throws(
+      'bad crop'
+    )
+    const unread = fakeRun(file =>
+      file === toolPath('tesseract') ? { status: 1, stderr: 'no tessdata' } : {}
+    )
+    expect(() => ocrClock('a.png', box, 's.png', 100, unread.run)).throws(
+      'no tessdata'
+    )
+  })
+
   it('reads the digits of a cut and nothing else, and names a failed tool', async function () {
     const { ocrDigits } = await import('./video')
     const ok = fakeRun(() => ({ stdout: '0003112\n' }))
