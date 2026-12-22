@@ -164,6 +164,66 @@ describe('practice previews and publication', () => {
     )
     expect(used).deep.equals(['sweep', 'prepare'])
   })
+  it('gives the device a time limit sized to its practices, or a test server the league’s own', async () => {
+    // Forty teams wanting two weekday practices a week over five weeks: 400.
+    const [division] = snapshot.input.divisions
+    const busy: calendars.PracticeSnapshot = {
+      ...snapshot,
+      input: {
+        ...snapshot.input,
+        divisions: [
+          {
+            ...division,
+            teamIds: Array.from({ length: 40 }, (_, n) => `t${n}`),
+            practiceDates: {},
+            settings: {
+              ...division.settings,
+              blocks: [
+                {
+                  ...division.settings.blocks[0],
+                  from: '2027-03-01',
+                  until: '2027-04-04',
+                  weekdayPractices: 2,
+                  weekendPractices: 0
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+    mock.method(calendars, 'practiceInput', async () => busy)
+    let own: number | null = 3000
+    const limit = async (testSettings?: boolean): Promise<unknown> => {
+      let prepared: number | undefined
+      await withQueryReplies(
+        q => {
+          if (!q.sql.includes('"league_schedule_setups"')) return []
+          // Only a test server reads it.
+          expect(testSettings).equals(true)
+          expect(q.parameters).deep.equals(['l'])
+          return [{ solver_limit_ms: own }]
+        },
+        async db => {
+          const { input } = await preparePracticePreview(
+            db,
+            actor,
+            'l',
+            ['s'],
+            clock,
+            testSettings == null ? undefined : { testSettings }
+          )
+          prepared = input.solverLimitMs
+        }
+      )
+      return prepared
+    }
+    expect(await limit()).equals(130_000)
+    expect(await limit(false)).equals(130_000)
+    expect(await limit(true)).equals(3000)
+    own = null
+    expect(await limit(true)).equals(130_000)
+  })
   it('validates completed placements, discards the previous open result, and recognizes a retry', async () => {
     let stage: typeof open | typeof building = building
     const writes: string[] = []
