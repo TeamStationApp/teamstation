@@ -1319,6 +1319,16 @@ describe('the glass tab strip', function () {
     }
     function expectAt(tabs: PillTab[], why: string): void {
       expect(labels(), why).deep.equals(tabs.map(({ label }) => label))
+      // A place cuts off what is outside it: it spans the row, or it would
+      // cut off its whole label.
+      for (const { label } of tabs) {
+        const { position, top, bottom } = getComputedStyle(placeOf(label))
+        expect([position, top, bottom], `${why}: ${label}`).deep.equals([
+          'absolute',
+          '0px',
+          '0px'
+        ])
+      }
       for (const [label, at] of Object.entries(resting(tabs)))
         expect(seen(label), `${why}: ${label}`).deep.equals(at)
     }

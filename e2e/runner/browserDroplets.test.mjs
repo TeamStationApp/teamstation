@@ -203,6 +203,13 @@ describe('browser droplets', () => {
       ),
       script
     )
+    // The runner's FFmpeg beside it, for Mason's recordings of the browser.
+    assert.ok(
+      script.includes(
+        'ln -sf /home/runner/teamstation/e2e/runner/node_modules/ffmpeg-static/ffmpeg $HOME/.local/bin/ffmpeg'
+      ),
+      script
+    )
     // No maestro-d is fetched or built, and no settings file is written: the runner reads none.
     assert.ok(!/maestro|local\.json|teamstation-e2e/.test(script), script)
     // TeamStation's tree at HEAD's commit, from GitHub: nothing is sent from the Mac, and nothing is unpacked.

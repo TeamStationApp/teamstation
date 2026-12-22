@@ -1352,7 +1352,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     flexDirection: 'row',
     alignItems: 'center'
   },
-  place: { overflow: 'hidden', top: 0 },
+  // As tall as the row: once placed, what lies in it gives it no height.
+  place: { overflow: 'hidden', top: 0, bottom: 0 },
   placeGoing: { pointerEvents: 'none' },
   lane: { flexDirection: 'row', left: 0, top: 0 },
   // 48 tall, as every tab; the side is half the space to the next label, so

@@ -152,6 +152,31 @@ export interface PillFrame {
   stripRight: number
 }
 
+/**
+ * The pills whose label the page does not draw where it lies: cut off, or
+ * under something else. For a strip wide enough for all of them.
+ */
+export async function unseenPills(app: PlaysApp): Promise<string[]> {
+  return await app.web.page.evaluate(() =>
+    Array.from(
+      document.querySelectorAll(
+        '[data-testid="gameSection"] [role="tablist"] [role="tab"]'
+      )
+    )
+      .filter(tab => {
+        const words = tab.querySelector('[data-testid="glass-tab-label"]')
+        if (words == null) return true
+        const box = words.getBoundingClientRect()
+        const top = document.elementFromPoint(
+          (box.left + box.right) / 2,
+          (box.top + box.bottom) / 2
+        )
+        return top == null || !tab.contains(top)
+      })
+      .map(tab => String(tab.getAttribute('aria-label')))
+  )
+}
+
 /** Starts reading the pills and the section under them on every frame. */
 export async function watchPills(app: PlaysApp): Promise<void> {
   await app.web.page.evaluate(() => {

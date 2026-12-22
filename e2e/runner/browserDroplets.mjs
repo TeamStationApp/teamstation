@@ -169,6 +169,8 @@ export function setupScript(commit) {
     // Mason's command line, by its release's own installer, which checks the archive's SHA-256.
     `installMason() { curl -fsSL -o ~/mason-install.sh https://github.com/EdgeApp/mason/releases/download/v${MASON_RELEASE}/install.sh && bash ~/mason-install.sh --cli --user --version ${MASON_RELEASE} && ${DROPLET_MASON_BIN}/mason --version; }`,
     'retry installMason </dev/null',
+    // The runner's own FFmpeg, on PATH: Mason records a browser with it.
+    `ln -sf ${DROPLET_PATHS.teamstation}/e2e/runner/node_modules/ffmpeg-static/ffmpeg ${DROPLET_MASON_BIN}/ffmpeg`,
     `mkdir -p ${DROPLET_PATHS.runs}`,
     'echo "setup done: node $(node --version)"'
   ].join('\n')

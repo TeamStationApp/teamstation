@@ -19,6 +19,7 @@ import {
   recapModel,
   recapRows,
   setVideoStatus,
+  unseenPills,
   waitFor,
   watchPills
 } from '../../../rigs/recap/recapApp'
@@ -38,7 +39,7 @@ import {
 const PHONE = { width: 402, height: 874 }
 const WAITING = 'Waiting for recap'
 const MEMBERS_ONLY =
-  "You need to be a member of one of these teams to see this game's Recap."
+  'You need to be a member of one of these teams to read the game recap.'
 
 /** Spinners turn for as long as they show: no page with one goes still. */
 const SPINNING = [/progressbar/i, /^svg$|^circle$/i]
@@ -46,7 +47,7 @@ const SPINNING = [/progressbar/i, /^svg$|^circle$/i]
 /** Everything the scorer does to end the live game on its last strike. */
 const LAST_OUT = [
   { type: 'pitch', call: 'S' },
-  { type: 'closePlay' },
+  { type: 'gameFlow', kind: 'closePlay' },
   { type: 'gameFlow', kind: 'endGame' }
 ]
 /** A home run in place of the game's last out, and the game ended there. */
@@ -59,7 +60,7 @@ const HOME_RUN = [
     homeRunKind: 'out-of-park'
   },
   { type: 'result', eventType: 'home_run' },
-  { type: 'closePlay' },
+  { type: 'gameFlow', kind: 'closePlay' },
   { type: 'gameFlow', kind: 'endGame' }
 ]
 
@@ -448,6 +449,7 @@ async function tabRules(ctx: HarnessContext): Promise<void> {
             'Plays',
             'Info'
           ])
+          expect(await unseenPills(app)).deep.equals([])
           expect(await app.selected()).equals('Recap')
           expect(await app.address()).equals(`/games/${final}`)
         }
@@ -742,7 +744,8 @@ async function readFails(ctx: HarnessContext): Promise<void> {
   await recapModel(ctx, world)
   const { call } = stackControl(ctx)
   const { rule } = (await call('PUT', 'rules', {
-    rule: { class: 'recap', action: 'fail' }
+    class: 'recap',
+    action: 'fail'
   })) as { rule: { id: string } }
   const app = await openPlaysApp(ctx, 'member', PHONE)
   const still = await openPlaysApp(ctx, 'member', PHONE, {
