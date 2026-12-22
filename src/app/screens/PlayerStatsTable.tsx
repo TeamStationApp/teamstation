@@ -11,7 +11,8 @@ import type {
 import { splitLabels, type StatSplit } from '../../common/playerStatSplits'
 import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { FrozenNameTable } from '../components/FrozenNameTable'
-import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import { FADE_IN } from '../components/presenceMotion'
+import { useFadeOut } from '../components/ReducedCrossFade'
 import { Reveal } from '../components/Reveal'
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
@@ -79,6 +80,7 @@ export function PlayerStatsTable(props: {
   useEffect(() => {
     drawn.current = true
   }, [])
+  const fadeOut = useFadeOut()
   if (total == null) return null
   const by = stats.splits?.by ?? (isNarrowed(stats) ? 'game' : 'team')
   const rows: Array<SplitRow<BattingRow | PitchingRow>> =
@@ -103,7 +105,7 @@ export function PlayerStatsTable(props: {
           <Animated.View
             key={shownKey(stats, kind)}
             entering={drawn.current ? FADE_IN : undefined}
-            exiting={FADE_OUT}
+            exiting={fadeOut}
           >
             <FrozenNameTable<SplitRow<BattingRow | PitchingRow>>
               compact
