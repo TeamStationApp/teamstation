@@ -192,6 +192,37 @@ describe('swappedDocuments', function () {
     })
   })
 
+  it('on a reset names no capability that only the deleted plays needed', async function () {
+    const store = memoryStore()
+    const session = ScoringSession.start(
+      store,
+      'g1',
+      scoringSession(gameFixture)
+    )
+    const corrected: ScoringAction = {
+      type: 'gameFlow',
+      kind: 'override',
+      outs: 1,
+      keepBases: true
+    }
+    for (const action of [corrected, { type: 'pitch', call: 'B' } as const])
+      expect(session.apply(action).problems).deep.equals([])
+    await session.flush()
+    const currentPlay = wire(store.games.get('g1')!.currentPlay)
+    const recordIn = (play: unknown): Record<string, unknown> =>
+      (play as { teamStation: Record<string, unknown> }).teamStation
+    expect(recordIn(currentPlay).requiredFeatures).deep.equals([
+      'kept-bases-v1'
+    ])
+    const { events: reset } = swappedDocuments(
+      { game, lineups, events: { ...events, plays: [], currentPlay } },
+      'reset',
+      'local-3'
+    )
+    expect(recordIn(reset!.currentPlay).actions).deep.equals([])
+    expect(recordIn(reset!.currentPlay)).not.property('requiredFeatures')
+  })
+
   it('on a reset also empties the plays and their tags, rewinds the game, and advances its generation', function () {
     const done = swappedDocuments({ game, lineups, events }, 'reset', 'local-2')
     expect(done.game).deep.include({

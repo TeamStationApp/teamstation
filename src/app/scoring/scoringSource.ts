@@ -9,11 +9,13 @@ import {
   cleanAction,
   FOLD_VERSION,
   KEEPS_AT_BAT_SINCE,
+  KEEPS_BASES_SINCE,
   keepsAtBat,
   OVERRIDE_SLOTS_SINCE,
   RUNNER_CHAIN_SINCE,
   type ScoringAction,
   THIRD_OUT_CHOICE_SINCE,
+  usesKeptBases,
   usesOverrideSlots,
   usesRunnerChain
 } from '../../common/scoring/actions'
@@ -243,6 +245,7 @@ function foldsDiffer(stored: StoredGame, version: number): boolean {
       Array.isArray(record?.actions) &&
       record.actions.some(action => {
         if (version < KEEPS_AT_BAT_SINCE && keepsAtBat(action)) return true
+        if (version < KEEPS_BASES_SINCE && usesKeptBases(action)) return true
         return version < OVERRIDE_SLOTS_SINCE && usesOverrideSlots(action)
       })
     )
@@ -260,7 +263,8 @@ function foldsDiffer(stored: StoredGame, version: number): boolean {
  * Missing-pitcher actions are held conservatively without replaying the log.
  * A build below 7 files no batter's row on a fielder's choice whose putout
  * made the third out, so a save it queued in a game that ends a half on one
- * is held too.
+ * is held too. A build below 8 clears the bases on an override that keeps the
+ * runners (`keepBases`), so a save it queued in a game that holds one is held.
  * In other games the folds agree. A failed
  * read of the server throws.
  */

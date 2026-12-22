@@ -642,3 +642,23 @@ describe('narrating a stand-in at an empty position (U48)', function () {
     expect(grounder).equals('Player 1 grounds out to short.')
   })
 })
+
+describe('narrating after an override that leaves out the bases', function () {
+  it('tells the plays after it from the runners it kept, or from the bases it cleared', function () {
+    const twoOn = walk(walk(strikeout(game())))
+    const override: ScoringAction = {
+      type: 'gameFlow',
+      kind: 'override',
+      outs: 2
+    }
+    const homer: ScoringAction[] = [
+      inPlay(F.CF, 30, { x: 0, z: -130 }),
+      { type: 'result', eventType: 'home_run' }
+    ]
+    const both = scorersSentence(['Player 2', 'Player 3'])
+    const kept = after(twoOn, { ...override, keepBases: true })
+    expect(kept.liveData.linescore.outs).equals(2)
+    expect(say(kept, ...homer).text).includes(both)
+    expect(say(after(twoOn, override), ...homer).text).not.includes(both)
+  })
+})

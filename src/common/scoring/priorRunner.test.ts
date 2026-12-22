@@ -24,6 +24,30 @@ function correct(
   return result!
 }
 describe('prior runner corrections', () => {
+  it('keeps the corrected runner through a later override that keeps the runners, and not through one that clears them', () => {
+    for (const keepBases of [true, undefined]) {
+      const { session: s } = priorRunnerFixture('first')
+      expect(baseIds(s.state)).deep.equals([null, 100, null])
+      const override: ScoringAction = {
+        type: 'gameFlow',
+        kind: 'override',
+        outs: 1,
+        ...(keepBases == null ? {} : { keepBases })
+      }
+      expect(s.apply(override).problems).deep.equals([])
+      if (keepBases === true) {
+        const { log } = correct(s, 1)
+        expect(log).deep.include(override)
+        expect(baseIds(s.state)).deep.equals([100, null, null])
+        expect(s.state.liveData.linescore.outs).equals(1)
+      } else {
+        expect(baseIds(s.state)).deep.equals([null, null, null])
+        expect(returnPriorRunner(s.opening, s.actions, s.state, 100, 1)).equals(
+          null
+        )
+      }
+    }
+  })
   const throwingError = {
     type: 'runnerMovement',
     reason: 'Throwing Error',

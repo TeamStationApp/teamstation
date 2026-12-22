@@ -1230,6 +1230,7 @@ const OVERRIDE_UNSET_KEYS = new Set([
   'type',
   'kind',
   'keepAtBat',
+  'keepBases',
   'runner',
   'base'
 ])
@@ -1586,12 +1587,12 @@ export class Interpretation {
       }
       const action = this.onlyDefenders(cleaned.action)
       if (action.type === 'gameFlow' && action.kind === 'closePlay') continue
-      // An override with nothing to set is not "no change": the game takes
-      // its missing bases as empty (apply.ts), so it clears every runner,
-      // and sent for a play it loses the play without a word. It goes back
-      // as a problem. Null fields set nothing; nor does clearPitcher false
-      // (read only when true); nor do keepAtBat, runner and base, which an
-      // override never reads. top false (the bottom of the inning) and bases
+      // An override with nothing to set changes nothing, and sent in place
+      // of a play it loses the play without a word. It goes back as a
+      // problem. Null fields set nothing; nor does clearPitcher false (read
+      // only when true); nor does keepBases, which leaves the runners where
+      // they are; nor do keepAtBat, runner and base, which an override never
+      // reads. top false (the bottom of the inning) and bases
       // [] (bases cleared) are something set.
       if (
         action.type === 'gameFlow' &&

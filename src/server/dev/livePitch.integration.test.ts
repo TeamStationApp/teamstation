@@ -15,11 +15,9 @@ import {
 } from '../../../tools/dbLoad/fixture'
 import { TEST_AMOUNTS } from '../../../tools/dbLoad/testAmounts'
 import { openScratch, type Scratch } from '../../../tools/dbLoad/testSupport'
+import { SCORING_FEATURES } from '../../common/scoring/actions'
 import type { GameState } from '../../common/scoring/state'
-import {
-  SCORING_FEATURE_HEADER,
-  SCORING_FEATURES
-} from '../../common/scoring/teamRecord'
+import { SCORING_FEATURE_HEADER } from '../../common/scoring/teamRecord'
 import { jsonBody } from '../jsonBody'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'

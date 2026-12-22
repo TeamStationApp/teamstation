@@ -14,7 +14,9 @@ import {
 } from '../../test/replayGameFixture'
 import { withoutHalves } from '../../test/storedNamesRoundTrip'
 import type { ScoringAction } from '../scoring/actions'
+import { baseIds } from '../scoring/lineup'
 import type { StoredGame } from '../scoring/session'
+import { stepsWithStates } from './narration'
 import {
   extendTimeline,
   hasRecords,
@@ -106,6 +108,38 @@ describe('replay timeline', function () {
     expect(replayTimelineOf(imported, context).steps).deep.equals([])
     expect(hasRecords(final)).equals(true)
     expect(replayContextOf(gameDetail(), imported)).equals(null)
+  })
+
+  it('replays an override that keeps the runners with both still on', async function () {
+    const pitch = (call: 'B' | 'C'): ScoringAction => ({ type: 'pitch', call })
+    const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
+    const walk = [...Array<ScoringAction>(4).fill(pitch('B')), close]
+    const twoOn = [
+      ...Array<ScoringAction>(3).fill(pitch('C')),
+      close,
+      ...walk,
+      ...walk
+    ]
+    const override: ScoringAction = {
+      type: 'gameFlow',
+      kind: 'override',
+      outs: 2,
+      keepBases: true
+    }
+    const timeline = replayTimelineOf(
+      await scored([...twoOn, override, pitch('B')]),
+      context
+    )
+    const order = timeline.start.liveData.boxscore.teams.away.battingOrder
+    const corrected = [...stepsWithStates(timeline)].find(({ step }) =>
+      step.actions.some(
+        action => action.type === 'gameFlow' && action.kind === 'override'
+      )
+    )!
+    for (const state of [corrected.after, timeline.end]) {
+      expect(state.liveData.linescore.outs).equals(2)
+      expect(baseIds(state)).deep.equals([order[2], order[1], null])
+    }
   })
 
   it('starts a play with a step of its own when nothing was delivered yet', function () {

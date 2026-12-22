@@ -174,6 +174,7 @@ import { asScoreboardState, type ScoreboardState } from './scoreboard'
 import {
   cleanAction,
   type Problem,
+  SCORING_FEATURES,
   type ScoringAction
 } from './scoring/actions'
 import { asScoringAuthorship } from './scoring/authorship'
@@ -205,7 +206,7 @@ import type {
   StoredGame
 } from './scoring/session'
 import { type Position, POSITIONS, type Side } from './scoring/state'
-import { SCORING_FEATURE_HEADER, SCORING_FEATURES } from './scoring/teamRecord'
+import { SCORING_FEATURE_HEADER } from './scoring/teamRecord'
 import { SEARCH_RESULTS_MAX } from './search/types'
 import {
   asScheduleSetup,

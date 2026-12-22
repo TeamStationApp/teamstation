@@ -12,6 +12,7 @@ import {
 } from '../../../../src/common/gameSocket'
 import {
   dictatedAction,
+  SCORING_FEATURES,
   type ScoringAction
 } from '../../../../src/common/scoring/actions'
 import { comparablePlay } from '../../../../src/common/scoring/comparable'
@@ -29,10 +30,7 @@ import {
   type Position,
   POSITIONS
 } from '../../../../src/common/scoring/state'
-import {
-  SCORING_FEATURE_HEADER,
-  SCORING_FEATURES
-} from '../../../../src/common/scoring/teamRecord'
+import { SCORING_FEATURE_HEADER } from '../../../../src/common/scoring/teamRecord'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { clearSignInLimits, stackSql } from '../../../rigs/coach/coachApp'
 import {

@@ -15,14 +15,16 @@ import { tagTargets } from '../../common/eventTags'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
-import type { ScoringAction } from '../../common/scoring/actions'
+import {
+  dictatedAction,
+  SCORING_FEATURES,
+  type ScoringAction
+} from '../../common/scoring/actions'
+import { baseIds } from '../../common/scoring/lineup'
 import { nextDecision } from '../../common/scoring/rules'
 import { ScoringSession } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
-import {
-  SCORING_FEATURE_HEADER,
-  SCORING_FEATURES
-} from '../../common/scoring/teamRecord'
+import { SCORING_FEATURE_HEADER } from '../../common/scoring/teamRecord'
 import { userIdOfGumbo } from '../../common/userId'
 import { startingContext } from '../../server/routes/lineups'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
@@ -65,6 +67,8 @@ const newPlayer = (
 
 /** How the phone's requests fare on their way. */
 interface Transport {
+  /** The scoring records this phone says it can replay, in place of its own. */
+  features?: string
   /** Nothing leaves the phone. */
   held: boolean
   /** The next request reaches the server, and its answer is lost. */
@@ -90,6 +94,14 @@ function phoneOn(
   const transport: Transport = { held: false, dropNext: false, posts: [] }
   const fetchThrough = (async (url: string, init: RequestInit) => {
     if (transport.held) throw new TypeError('Load failed')
+    if (transport.features != null)
+      init = {
+        ...init,
+        headers: {
+          ...(init.headers as Record<string, string>),
+          [SCORING_FEATURE_HEADER]: transport.features
+        }
+      }
     if (transport.dropRecoveryRead === 'armed' && init.method !== 'POST') {
       transport.dropRecoveryRead = undefined
       throw new TypeError('Connection lost while reading canonical scoring.')
@@ -1061,6 +1073,177 @@ describe('the outbox against the server', function () {
     ).deep.includes({ balls: 1 })
     await a.client.sessionRefused()
     await b.client.sessionRefused()
+  })
+
+  it('saves a dictated correction of the outs with both runners on, and refuses the game to an app that would clear them', async () => {
+    const context = await addScorableTeams(f.h.db, {
+      home: 'Owls',
+      away: 'Gulls'
+    })
+    const gameId = await addGame(f.h.db, {
+      homeTeamId: context.teams.home.id,
+      awayTeamId: context.teams.away.id,
+      startAt: new Date()
+    })
+    const a = phoneOn(f, mkdtempSync(join(dir, 'kept-bases-a-')))
+    const b = phoneOn(f, mkdtempSync(join(dir, 'kept-bases-b-')))
+    const open = async (client: CachingClient): Promise<ScoringSession> =>
+      await ScoringSession.open(
+        {
+          load: async id => await client.gameEvents(id),
+          save: async (id, change) => await client.saveGameEvents(id, change)
+        },
+        gameId,
+        { gamePk: gameId, ...context },
+        { setTimer: () => null, clearTimer: () => undefined }
+      )
+    const scorer = await open(a.client)
+    const pitches = (call: 'B' | 'C', count: number): ScoringAction[] => [
+      ...Array.from(
+        { length: count },
+        () => ({ type: 'pitch', call }) as const
+      ),
+      { type: 'gameFlow', kind: 'closePlay' }
+    ]
+    for (const action of [
+      ...pitches('C', 3),
+      ...pitches('B', 4),
+      ...pitches('B', 4)
+    ])
+      expect(scorer.apply(action).problems).deep.equals([])
+    const order = context.setup.sides.away.battingOrder
+    const on = [order[2], order[1], null]
+    expect(scorer.state.liveData.linescore.outs).equals(1)
+    expect(baseIds(scorer.state)).deep.equals(on)
+    const said = dictatedAction('gameFlow', { kind: 'override', outs: 2 })
+    if ('problem' in said) throw new Error(said.problem.message)
+    expect(scorer.apply(said.action).problems).deep.equals([])
+    await scorer.flush()
+    expect(scorer.problem).equals(null)
+
+    const second = await open(b.client)
+    expect(second.state.liveData.linescore.outs).equals(2)
+    expect(baseIds(second.state)).deep.equals(on)
+    const saved = await b.client.gameEvents(gameId)
+    expect(
+      (
+        saved.currentPlay as unknown as {
+          teamStation: { requiredFeatures?: string[] }
+        }
+      ).teamStation.requiredFeatures
+    ).deep.equals(['kept-bases-v1'])
+
+    const row = async (): Promise<unknown> =>
+      await f.h.db
+        .selectFrom('games')
+        .select(['currentPlay', 'scoring_mutation', 'play_generation'])
+        .where('id', '=', gameId)
+        .executeTakeFirstOrThrow()
+    const before = await row()
+    for (const method of ['GET', 'POST']) {
+      const response = await fetch(
+        `${f.h.origin}/api/v1/games/${gameId}/events`,
+        {
+          method,
+          headers: {
+            authorization: `Bearer ${f.h.tokens.get(101)}`,
+            'content-type': 'application/json',
+            [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL),
+            [SCORING_FEATURE_HEADER]:
+              'deferred-lineups-v1,live-scoring-v1,runner-chain-v1'
+          },
+          ...(method === 'POST'
+            ? {
+                body: JSON.stringify({
+                  plays: [],
+                  currentPlay: null,
+                  mode: 'live',
+                  source: { system: 'teamstation' }
+                })
+              }
+            : {})
+        }
+      )
+      expect(response.status, method).equals(409)
+      expect(((await response.json()) as { message: string }).message).contains(
+        'Update TeamStation'
+      )
+    }
+    expect(await row()).deep.equals(before)
+    await a.client.sessionRefused()
+    await b.client.sessionRefused()
+  })
+
+  it('takes an older app’s save once the correction is undone, though the first save held it', async () => {
+    const context = await addScorableTeams(f.h.db, {
+      home: 'Owls',
+      away: 'Gulls'
+    })
+    const gameId = await addGame(f.h.db, {
+      homeTeamId: context.teams.home.id,
+      awayTeamId: context.teams.away.id,
+      startAt: new Date()
+    })
+    const a = phoneOn(f, mkdtempSync(join(dir, 'undone-bases-')))
+    const scorer = await ScoringSession.open(
+      {
+        load: async id => await a.client.gameEvents(id),
+        save: async (id, change) => await a.client.saveGameEvents(id, change)
+      },
+      gameId,
+      { gamePk: gameId, ...context },
+      { setTimer: () => null, clearTimer: () => undefined }
+    )
+    const said = dictatedAction('gameFlow', { kind: 'override', outs: 1 })
+    if ('problem' in said) throw new Error(said.problem.message)
+    const pitch: ScoringAction = { type: 'pitch', call: 'B' }
+    const featuresOf = async (): Promise<Record<string, unknown>> => {
+      const row = await f.h.db
+        .selectFrom('games')
+        .select(['currentPlay', 'pregame'])
+        .where('id', '=', gameId)
+        .executeTakeFirstOrThrow()
+      const play = row.currentPlay as {
+        teamStation: { requiredFeatures?: string[] }
+      }
+      const pregame = row.pregame as { requiredFeatures?: string[] }
+      return {
+        play: play.teamStation.requiredFeatures,
+        pregame: pregame.requiredFeatures
+      }
+    }
+
+    // The game's first save already holds the correction.
+    for (const action of [said.action, pitch])
+      expect(scorer.apply(action).problems).deep.equals([])
+    await scorer.flush()
+    expect(scorer.problem).equals(null)
+    expect(await featuresOf()).deep.equals({
+      play: ['kept-bases-v1'],
+      pregame: undefined
+    })
+
+    for (let step = 0; step < 2; step++)
+      expect(scorer.undo().problems).deep.equals([])
+    expect(scorer.apply(pitch).problems).deep.equals([])
+    await scorer.flush()
+    expect(scorer.problem).equals(null)
+    expect(await featuresOf()).deep.equals({
+      play: undefined,
+      pregame: undefined
+    })
+    // The same phone, as an app from before the correction scores on.
+    a.transport.features = 'deferred-lineups-v1,live-scoring-v1,runner-chain-v1'
+    expect(scorer.apply(pitch).problems).deep.equals([])
+    await scorer.flush()
+    expect(scorer.problem).equals(null)
+    const last = a.transport.posts.at(-1)
+    expect(last?.path).includes(`/games/${gameId}/events`)
+    expect(last?.status).equals(200)
+    expect(
+      (await a.client.gameEvents(gameId)).currentPlay?.count
+    ).deep.includes({ balls: 2 })
+    await a.client.sessionRefused()
   })
 
   it('requires deferred-lineup support for reads and locked writes while current clients round-trip it', async () => {

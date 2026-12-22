@@ -2,10 +2,8 @@ import {
   GAME_SOCKET_PROTOCOL,
   PROTOCOL_HEADER
 } from '../../src/common/gameSocket'
-import {
-  SCORING_FEATURE_HEADER,
-  SCORING_FEATURES
-} from '../../src/common/scoring/teamRecord'
+import { SCORING_FEATURES } from '../../src/common/scoring/actions'
+import { SCORING_FEATURE_HEADER } from '../../src/common/scoring/teamRecord'
 import type { Emulation } from '../core/browserCdp'
 import { retryWhileBusy } from '../core/busyRetry'
 import type { FixtureAccount } from '../core/fixtures'

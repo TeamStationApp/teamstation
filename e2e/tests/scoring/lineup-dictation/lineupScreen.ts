@@ -11,11 +11,9 @@ import {
   GAME_SOCKET_PROTOCOL,
   PROTOCOL_HEADER
 } from '../../../../src/common/gameSocket'
+import { SCORING_FEATURES } from '../../../../src/common/scoring/actions'
 import { ONE_CATEGORY_AT_A_TIME } from '../../../../src/common/scoring/rosterCommands'
-import {
-  SCORING_FEATURE_HEADER,
-  SCORING_FEATURES
-} from '../../../../src/common/scoring/teamRecord'
+import { SCORING_FEATURE_HEADER } from '../../../../src/common/scoring/teamRecord'
 import { tool } from '../../../../src/test/fakeAnthropic'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { BlockedError, HarnessError } from '../../../core/result'

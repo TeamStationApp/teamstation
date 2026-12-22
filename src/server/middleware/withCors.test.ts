@@ -4,10 +4,8 @@ import { expect } from 'chai'
 import express from 'express'
 import { after, before, describe, it } from 'mocha'
 
-import {
-  SCORING_FEATURE_HEADER,
-  SCORING_FEATURES
-} from '../../common/scoring/teamRecord'
+import { SCORING_FEATURES } from '../../common/scoring/actions'
+import { SCORING_FEATURE_HEADER } from '../../common/scoring/teamRecord'
 import { withCors } from './withCors'
 
 describe('withCors', function () {

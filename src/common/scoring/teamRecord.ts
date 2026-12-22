@@ -1,6 +1,11 @@
 import {
+  DEFERRED_LINEUPS_FEATURE,
+  KEPT_BASES_FEATURE,
+  LIVE_SCORING_FEATURE,
   RUNNER_CHAIN_FEATURE,
+  SCORING_FEATURES,
   type ScoringAction,
+  usesKeptBases,
   usesRunnerChain
 } from './actions'
 import type { TeamStationRecord } from './gumbo'
@@ -48,16 +53,26 @@ export function recordVersion(
 }
 
 export const SCORING_FEATURE_HEADER = 'x-teamstation-scoring'
-const DEFERRED_LINEUPS = 'deferred-lineups-v1'
-const LIVE_SCORING = 'live-scoring-v1'
-export const SCORING_FEATURES = `${DEFERRED_LINEUPS},${LIVE_SCORING},${RUNNER_CHAIN_FEATURE}`
 
+/** The capabilities a client's header names. */
+function featuresOf(header: string | undefined): Set<string> {
+  return new Set(header?.split(',').map(feature => feature.trim()))
+}
+
+/** Whether the client replays an override that keeps the runners. */
+export function readsKeptBases(header: string | undefined): boolean {
+  return featuresOf(header).has(KEPT_BASES_FEATURE)
+}
+
+/** Every capability these actions need beyond their record's version. */
 export function requiredScoringFeatures(actions: readonly ScoringAction[]): {
   requiredFeatures?: string[]
 } {
-  return usesRunnerChain(actions)
-    ? { requiredFeatures: [RUNNER_CHAIN_FEATURE] }
-    : {}
+  const requiredFeatures = [
+    ...(usesRunnerChain(actions) ? [RUNNER_CHAIN_FEATURE] : []),
+    ...(actions.some(usesKeptBases) ? [KEPT_BASES_FEATURE] : [])
+  ]
+  return requiredFeatures.length === 0 ? {} : { requiredFeatures }
 }
 
 /** Versions that name teams in their setups and lineup actions. */
@@ -71,13 +86,13 @@ export function supportsScoringRecords(
   plays: unknown[]
 ): boolean {
   if (header === SCORING_FEATURES) return true
-  const features = new Set(header?.split(',').map(feature => feature.trim()))
+  const features = featuresOf(header)
   return plays.every(play => {
     if (
       object(play) &&
       object(play.teamStation) &&
       play.teamStation.version === 5 &&
-      !features.has(LIVE_SCORING)
+      !features.has(LIVE_SCORING_FEATURE)
     )
       return false
     if (
@@ -90,8 +105,23 @@ export function supportsScoringRecords(
       )
     )
       return false
-    return features.has(DEFERRED_LINEUPS) || !requiresDeferredLineups(play)
+    if (!features.has(KEPT_BASES_FEATURE) && requiresKeptBases(play))
+      return false
+    return (
+      features.has(DEFERRED_LINEUPS_FEATURE) || !requiresDeferredLineups(play)
+    )
   })
+}
+
+/** Whether a play's record names the capability or an action needs it. */
+function requiresKeptBases(play: unknown): boolean {
+  if (!object(play) || !object(play.teamStation)) return false
+  const { actions, requiredFeatures } = play.teamStation
+  return (
+    (Array.isArray(requiredFeatures) &&
+      requiredFeatures.includes(KEPT_BASES_FEATURE)) ||
+    (Array.isArray(actions) && actions.some(usesKeptBases))
+  )
 }
 
 /** Also detects records written before the version boundary was introduced. */

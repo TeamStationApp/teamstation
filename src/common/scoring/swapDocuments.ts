@@ -1,6 +1,6 @@
 import { storedRecordOf } from './gumbo'
 import { type PlaysLost, playsLost } from './playsLost'
-import type { SideTeams } from './teamRecord'
+import { requiredScoringFeatures, type SideTeams } from './teamRecord'
 import { playSwapped } from './wireRecord'
 
 /**
@@ -119,10 +119,17 @@ function lineupsBefore(play: unknown): unknown {
     action => (action as { type?: unknown } | null)?.type !== 'lineup'
   )
   const count = first < 0 ? actions.length : first
-  const { playbackTimes: _playback, detail: _detail, ...kept } = raw
+  const {
+    playbackTimes: _playback,
+    detail: _detail,
+    requiredFeatures: _features,
+    ...kept
+  } = raw
+  const changes = actions.slice(0, count)
   return {
     ...kept,
-    actions: actions.slice(0, count),
+    ...requiredScoringFeatures(changes),
+    actions: changes,
     ...(Array.isArray(raw.actionTimes)
       ? { actionTimes: raw.actionTimes.slice(0, count) }
       : {})

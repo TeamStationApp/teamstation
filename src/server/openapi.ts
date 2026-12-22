@@ -1088,10 +1088,15 @@ const scoringFeaturesParam = {
 const runnerChainCompatibility =
   'A game requires runner-chain-v1 when a movement reserves an event before a later pitch, selects a particular pitch, reuses an error after a newer charge, or records a between-pitches decision after the batter’s result (betweenPitches).'
 
+const keptBasesCompatibility =
+  'A game requires kept-bases-v1 when an override leaves out its bases and keeps the runners where they stand (keepBases).'
+
 const scoringCompatibility =
   'The x-teamstation-scoring header lists comma-separated capabilities. ' +
   'Reads and writes require deferred-lineups-v1 for deferred lineup changes and live-scoring-v1 for interrupted endings, fielder’s choice calls recorded one runner at a time, and newly recorded dropped-third-strike advances. ' +
   runnerChainCompatibility +
+  ' ' +
+  keptBasesCompatibility +
   ' ' +
   'A client missing a required capability receives 409 with an update message. ' +
   'The record version describes its format. Versions 4 and 5 retain their by-team envelopes on the wire.'
@@ -2381,7 +2386,10 @@ const gumboSchemas = {
         type: 'array',
         items: { type: 'string' },
         description:
-          'Additional replay capabilities. ' + runnerChainCompatibility
+          'Additional replay capabilities. ' +
+          runnerChainCompatibility +
+          ' ' +
+          keptBasesCompatibility
       },
       setupBefore: { type: 'object' },
       actions: { type: 'array', items: { type: 'object' } },
@@ -7376,6 +7384,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'x-teamstation-protocol 7 or newer; older or missing versions receive ' +
             '503 with reason replayOutdated, before the game is read. Playback also requires the scoring capabilities used by its source records. ' +
             runnerChainCompatibility +
+            ' ' +
+            keptBasesCompatibility +
             ' A reader missing a required scoring capability receives 503 with reason updateRequired. ' +
             'API keys and machine actors are exempt. Rendered board and line views remain compatible. ' +
             'No query preserves the totals response used by installed clients.',

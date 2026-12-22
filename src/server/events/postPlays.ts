@@ -14,7 +14,10 @@ import type {
   GumboPlay,
   PostEventsBody
 } from '../../common/gumboPlay'
-import type { ScoringAction } from '../../common/scoring/actions'
+import {
+  KEPT_BASES_FEATURE,
+  type ScoringAction
+} from '../../common/scoring/actions'
 import {
   type ScoringAuthorship,
   stampAuthorship,
@@ -41,7 +44,10 @@ import {
 import type { StoredGame } from '../../common/scoring/session'
 import { pregameRecord } from '../../common/scoring/sideSwap'
 import { withoutNames } from '../../common/scoring/storedNames'
-import { isTeamRecordVersion } from '../../common/scoring/teamRecord'
+import {
+  isTeamRecordVersion,
+  requiredScoringFeatures
+} from '../../common/scoring/teamRecord'
 import { teamsOfRow } from '../../common/teamLists'
 import { lockPlayerEdits } from '../admin/people'
 import type { ValkeyCache } from '../cache/valkeyCache'
@@ -100,6 +106,16 @@ export const OTHER_TEAMS = "This game's teams changed since this was scored"
 export interface PostedGame {
   home_team_id: string
   away_team_id: string
+}
+
+/**
+ * What the game holds as a post finds it, read under its lock: what
+ * `authorize` checks without a query of its own.
+ */
+export interface PriorGame {
+  plays: readonly StoredPlay[]
+  currentPlay: unknown
+  pregame: unknown
 }
 
 /**
@@ -236,8 +252,9 @@ export const RESET_SINCE_READ = 'This game was reset since it was read'
  * Writes a checked post to a game: the plays, the half's outs on each half's
  * last play, the credits' team ids, the line score, the at-bat in progress
  * and the status, as `POST /games/:gameId/events` describes. `authorize`
- * sees the locked game row first and throws to refuse the post; the route
- * asks there whether its sender may score the game. The refold script, which
+ * sees the locked game row and what the game holds first, and throws to
+ * refuse the post; the route asks there whether its sender may score the
+ * game and can replay its records. The refold script, which
  * rewrites TeamStation's own plays, passes none. `written` is told the
  * answer last, in the post's transaction, before it announces: where a queued
  * post's `Idempotency-Key` keeps it. It sees a pregame at-bat as stored,
@@ -253,7 +270,7 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
   db: Kysely<Database>,
   gameId: string,
   sentBody: PostEventsBody,
-  authorize?: (trx: Trx, game: PostedGame) => Promise<void>,
+  authorize?: (trx: Trx, game: PostedGame, prior: PriorGame) => Promise<void>,
   written?: (
     trx: Transaction<Database>,
     posted: PostedPlays | PostedEdits
@@ -368,7 +385,12 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     }
     if (repair && body.plays.length < priorRows.length)
       throw badRequest('replaceFinal needs every play of the game')
-    if (authorize != null) await authorize(trx, game)
+    if (authorize != null)
+      await authorize(trx, game, {
+        plays: priorRows,
+        currentPlay: game.currentPlay,
+        pregame: game.pregame
+      })
     if (system === 'external' && game.scoringOwner === 'teamstation') {
       throw conflict('This game is scored in TeamStation')
     }
@@ -1435,6 +1457,28 @@ export async function readPlays(
 }
 
 /**
+ * Whether any record of the game needs `kept-bases-v1`, without loading its
+ * plays: a reader that lacks it is refused on this alone.
+ */
+export async function holdsKeptBases(
+  db: Trx,
+  gameId: string
+): Promise<boolean> {
+  const { rows } = await sql<{ held: boolean }>`
+    select exists (
+      select 1 from games
+      where id = ${gameId}
+        and "currentPlay" #> '{teamStation,requiredFeatures}'
+          ? ${KEPT_BASES_FEATURE}
+    ) or exists (
+      select 1 from events
+      where "gameId" = ${gameId}
+        and gumbo #> '{teamStation,requiredFeatures}' ? ${KEPT_BASES_FEATURE}
+    ) as held`.execute(db)
+  return rows.some(row => row.held)
+}
+
+/**
  * A game's stored plays after a live post, reading again only those it wrote:
  * in a long game the rest are most of what the post would otherwise read, and
  * the documents kept need nothing worked out from them again.
@@ -1510,7 +1554,9 @@ function atBatWrite(
 
 /**
  * The lineups a record began from: its setup and the lineup changes before
- * its first other action, with their times. Null without a record.
+ * its first other action, with their times. The capabilities it names are
+ * those its own actions need, not those of the plays cut from it. Null
+ * without a record.
  */
 export function lineupsBefore(play: unknown): unknown {
   const raw = (play as { teamStation?: Record<string, unknown> } | undefined)
@@ -1521,10 +1567,17 @@ export function lineupsBefore(play: unknown): unknown {
     action => (action as { type?: unknown }).type !== 'lineup'
   )
   const count = first < 0 ? actions.length : first
-  const { playbackTimes: _playback, detail: _detail, ...kept } = raw
+  const {
+    playbackTimes: _playback,
+    detail: _detail,
+    requiredFeatures: _features,
+    ...kept
+  } = raw
+  const changes = actions.slice(0, count)
   const lineups: Record<string, unknown> = {
     ...kept,
-    actions: actions.slice(0, count),
+    ...requiredScoringFeatures(changes),
+    actions: changes,
     ...(Array.isArray(raw.actionTimes)
       ? { actionTimes: raw.actionTimes.slice(0, count) }
       : {})
