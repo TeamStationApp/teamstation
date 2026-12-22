@@ -9,6 +9,7 @@ import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import { formatDateRange } from '../../common/seasonTimeFrames'
 import { propsAbove } from '../../test/fiberProps'
+import { buttons, filledButtons } from '../../test/filledButtons'
 import {
   fill,
   find,
@@ -27,6 +28,7 @@ import { DateRangeRow } from '../components/DateRangeRow'
 import { PickerScene } from '../components/PickerScene'
 import { PictureSheet } from '../components/PictureSheet'
 import { Reveal, type RevealProps } from '../components/Reveal'
+import { tsBallpark } from '../theme/tsBallpark'
 import { GroupSettingsScreen } from './GroupSettingsScreen'
 import { InvitationsWaiting } from './InvitationsWaiting'
 import { SafesportRow } from './SafesportRow'
@@ -1121,6 +1123,14 @@ describe('a league’s SafeSport switch', () => {
     await flip()
     expect(text()).includes('Turn On SafeSport?')
     expect(text()).includes("won't reopen if you turn it off")
+    // Turn On is its one filled pill; Cancel is blue words beneath it.
+    expect(filledButtons()).includes('Turn On').and.not.includes('Cancel')
+    const cancel = buttons().find(({ label }) => label === 'Cancel')!
+    expect(cancel.kind).equals('text')
+    expect(cancel.textColor).equals(tsBallpark.linkTextColor)
+    expect(
+      document.querySelector('[data-testid="safesport-confirm-cancel"]')
+    ).not.equals(null)
     await press('Cancel')
     expect(text()).not.includes('Turn On SafeSport?')
     expect(toggle()?.checked).equals(false)

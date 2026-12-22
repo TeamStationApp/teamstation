@@ -7,6 +7,7 @@ import type { AgeView } from '../../common/age'
 import type { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { chatAgeSheet, pressChatAge } from '../../test/chatAgeTesting'
+import { filledButtons } from '../../test/filledButtons'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
@@ -365,6 +366,8 @@ describe('chat age', () => {
       expect(text).includes('Chat features depend on your age.')
       expect(text).includes('Enter Birth Year and Month')
       expect(text).includes('I’m 18 or Older')
+      // One filled answer; the other is quiet beneath it.
+      expect(filledButtons()).deep.equals([lstrings.chat_age_enter])
       expect(text).includes('keep chat respectful')
       // The two buttons, in that order, above the rules.
       expect(text.indexOf('Enter Birth Year and Month')).lessThan(

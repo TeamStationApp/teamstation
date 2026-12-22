@@ -288,6 +288,7 @@ function Approval({
         {browserUrl != null && (
           <Button
             label="Open in browser"
+            kind="secondary"
             onPress={() => {
               Linking.openURL(browserUrl).catch(() => {
                 setMessage('Unable to open the browser. Try again.')

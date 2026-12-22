@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Linking } from 'react-native'
 
 import { TeamStationClient } from '../../common/api'
+import { filledButtons } from '../../test/filledButtons'
 import type { QrScannerProps } from '../scoring/qrScannerProps'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
@@ -143,6 +144,8 @@ describe('TeamStation TV approval screen', () => {
     expect(f.inspected).length(0)
     expect(text()).contains('different TeamStation server')
     expect(text()).contains('Open in browser')
+    // Beside Scan QR code, the screen's one filled pill.
+    expect(filledButtons()).deep.equals(['⌜⌟  Scan QR code'])
   })
 
   it('accepts a verified API alias and does not preview an unverifiable issuer', async () => {

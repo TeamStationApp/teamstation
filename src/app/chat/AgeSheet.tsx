@@ -115,6 +115,7 @@ export function AgeSheet(props: {
               {!appleMinor && (
                 <Button
                   label={lstrings.chat_age_adult}
+                  kind="secondary"
                   block
                   busy={busy}
                   disabled={busy}
