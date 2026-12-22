@@ -83,6 +83,14 @@ function Redrawn({
   )
 }
 
+/**
+ * The most rows a table fades between whole as a filter changes: a longer
+ * one, more than a screen of it, is drawn in place with its rows kept by
+ * key, and only its height eases, so a change never mounts a long table anew
+ * beside the old copy it fades out.
+ */
+const REDRAWN_ROWS = 25
+
 /** One row of a player's table: where it was played, and their line there. */
 interface SplitRow<T> {
   /** Null on the total. */
@@ -105,7 +113,9 @@ interface SplitRow<T> {
  * fades out as the new one fades in, whether its columns, its rows or only
  * its figures changed, and the table, the "Opponent division" table and the
  * key each ease to their new height, moving what is below them (`Reveal`,
- * each ease told to the pinned head through `onEase`).
+ * each ease told to the pinned head through `onEase`). A table of more than
+ * `REDRAWN_ROWS` rows fades anew only when its columns or what its rows are
+ * change; otherwise it changes in place as its height eases.
  */
 export function PlayerStatsTable(props: {
   stats: PlayerStats
@@ -131,12 +141,16 @@ export function PlayerStatsTable(props: {
   const columns = (
     kind === 'batting' ? battingColumnsFor(flags) : pitchingColumnsFor(flags)
   ) as Array<StatColumn<BattingRow | PitchingRow>>
+  const shows =
+    rows.length > REDRAWN_ROWS
+      ? `${by}|${columns.map(column => column.label).join(' ')}`
+      : shownKey(stats, kind)
   return (
     <>
       {/* The gap the "Opponent division" table comes and goes with. */}
       <View style={{ gap: theme.rem(theme.spaceMdRem) }}>
         <Reveal resizes onEase={onEase} testID={`${kind}-stats-table`}>
-          <Redrawn shows={shownKey(stats, kind)}>
+          <Redrawn shows={shows}>
             <FrozenNameTable<SplitRow<BattingRow | PitchingRow>>
               compact
               nameWidth={9.25}
