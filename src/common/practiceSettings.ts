@@ -4,7 +4,16 @@ import { asCalendarDate, isRecord } from './groupCreation'
 import { asBlackouts } from './venues'
 import { asWeeklyHours, wallMinutes, type WeekdayHours } from './weeklyHours'
 
-export interface PracticeBlock {
+/** What each practice date window sets for the practices in its dates. */
+export interface WindowPractice {
+  practiceMinutes: number
+  /** Prefer the same day, time and field each week. */
+  sameSlot: boolean
+  /** How many other teams of the division may share one practice slot. */
+  shareTeams: number
+}
+
+export interface PracticeBlock extends WindowPractice {
   from: string
   until: string
   hours: WeekdayHours[]
@@ -12,16 +21,48 @@ export interface PracticeBlock {
   weekendPractices: number
 }
 
+/** A team's preferred practice time on one day of the week, 0 for Sunday. */
+export interface TeamPreference {
+  weekday: number
+  /** Off keeps the time and asks nothing of the scheduler. */
+  on: boolean
+  start: string
+  /** `24:00` is the day's end, so 00:00 to 24:00 is all day. */
+  end: string
+}
+
+/** Teams' preferred practice times, by team id: at most one a weekday. */
+export type TeamPreferences = Record<string, TeamPreference[]>
+
 export interface PracticeSettings {
   fieldIds: string[]
-  practiceMinutes: number
-  sameSlot: boolean
-  /** How many other teams of the division may share one practice slot. */
-  shareTeams: number
   blocks: PracticeBlock[]
   /** Days closed to the division's practices in every date window. */
   blackouts: string[]
   timedBlackouts: TimedBlackout[]
+  teamPreferences: TeamPreferences
+}
+
+/**
+ * Practice settings as they are sent. An app from before each window had its
+ * own length, same day and sharing sends one of each for the division and none
+ * on the blocks, and no team preferences.
+ */
+export interface SubmittedPracticeSettings
+  extends
+    Omit<PracticeSettings, 'blocks' | 'teamPreferences'>,
+    Partial<WindowPractice> {
+  blocks: Array<
+    Omit<PracticeBlock, keyof WindowPractice> & Partial<WindowPractice>
+  >
+  teamPreferences?: TeamPreferences
+}
+
+/** What a window has where nothing sets it. */
+export const WINDOW_PRACTICE: WindowPractice = {
+  practiceMinutes: 90,
+  sameSlot: true,
+  shareTeams: 0
 }
 
 export const PRACTICE_MINUTES = { min: 30, max: 240 } as const
@@ -30,7 +71,9 @@ export const PRACTICE_MINUTES = { min: 30, max: 240 } as const
 export const MAX_SHARE_TEAMS = 4
 
 /** Limit expanded calendar dates, including partial weeks, while allowing gaps between blocks. */
-export function checkPracticeHorizon(blocks: PracticeBlock[]): void {
+export function checkPracticeHorizon(
+  blocks: ReadonlyArray<Pick<PracticeBlock, 'from' | 'until'>>
+): void {
   const days = blocks.reduce(
     (sum, block) => sum + daysBetween(block.from, block.until) + 1,
     0
@@ -47,7 +90,91 @@ function count(raw: unknown, max: number): number {
   return raw
 }
 
-function asPracticeBlock(raw: unknown): PracticeBlock {
+/** The window's own practice values that are given, each checked. */
+function asWindowPractice(
+  raw: Record<string, unknown>
+): Partial<WindowPractice> {
+  const { practiceMinutes, sameSlot, shareTeams } = raw
+  const given: Partial<WindowPractice> = {}
+  if (practiceMinutes !== undefined) {
+    if (
+      typeof practiceMinutes !== 'number' ||
+      !Number.isInteger(practiceMinutes) ||
+      practiceMinutes < PRACTICE_MINUTES.min ||
+      practiceMinutes > PRACTICE_MINUTES.max ||
+      practiceMinutes % 30 !== 0
+    )
+      throw new TypeError(
+        'Choose a practice length from 30 to 240 minutes in 30-minute steps'
+      )
+    given.practiceMinutes = practiceMinutes
+  }
+  if (sameSlot !== undefined) {
+    if (typeof sameSlot !== 'boolean')
+      throw new TypeError('Choose whether to prefer the same day each week')
+    given.sameSlot = sameSlot
+  }
+  if (shareTeams !== undefined) {
+    if (
+      typeof shareTeams !== 'number' ||
+      !Number.isInteger(shareTeams) ||
+      shareTeams < 0 ||
+      shareTeams > MAX_SHARE_TEAMS
+    )
+      throw new TypeError(
+        `Choose from 0 to ${MAX_SHARE_TEAMS} other teams to share a practice`
+      )
+    given.shareTeams = shareTeams
+  }
+  return given
+}
+
+/** A time on a 30-minute step, `24:00` only as an end. */
+function asPreferredTime(raw: unknown, role: 'start' | 'end'): string {
+  if (
+    typeof raw !== 'string' ||
+    !(
+      /^([01]\d|2[0-3]):(00|30)$/.test(raw) ||
+      (role === 'end' && raw === '24:00')
+    )
+  )
+    throw new TypeError('Choose preferred times in 30-minute steps')
+  return raw
+}
+
+export function asTeamPreferences(raw: unknown): TeamPreferences {
+  if (!isRecord(raw)) throw new TypeError('Choose the teams’ preferred times')
+  return Object.fromEntries(
+    Object.entries(raw).map(([teamId, days]) => {
+      if (!Array.isArray(days))
+        throw new TypeError('Choose the teams’ preferred times')
+      const preferences = days.map((day: unknown): TeamPreference => {
+        if (
+          !isRecord(day) ||
+          typeof day.weekday !== 'number' ||
+          !Number.isInteger(day.weekday) ||
+          day.weekday < 0 ||
+          day.weekday > 6
+        )
+          throw new TypeError('Choose a day of the week for a preferred time')
+        if (typeof day.on !== 'boolean')
+          throw new TypeError('Choose whether a preferred time is on')
+        const start = asPreferredTime(day.start, 'start')
+        const end = asPreferredTime(day.end, 'end')
+        if (end <= start)
+          throw new TypeError('End a preferred time after it starts')
+        return { weekday: day.weekday, on: day.on, start, end }
+      })
+      if (new Set(preferences.map(day => day.weekday)).size !== days.length)
+        throw new TypeError('Choose one preferred time a day for a team')
+      return [teamId, preferences.sort((a, b) => a.weekday - b.weekday)]
+    })
+  )
+}
+
+function asPracticeBlock(
+  raw: unknown
+): SubmittedPracticeSettings['blocks'][number] {
   if (!isRecord(raw)) throw new TypeError('Choose a practice date window')
   const from = asCalendarDate(raw.from)
   const until = asCalendarDate(raw.until)
@@ -66,22 +193,27 @@ function asPracticeBlock(raw: unknown): PracticeBlock {
     until,
     hours,
     weekdayPractices: count(raw.weekdayPractices, 7),
-    weekendPractices: count(raw.weekendPractices, 2)
+    weekendPractices: count(raw.weekendPractices, 2),
+    ...asWindowPractice(raw)
   }
 }
 
-/** Practice settings have their own date ranges, independent of the division's game dates. */
-export function asPracticeSettings(raw: unknown): PracticeSettings {
+/**
+ * Practice settings as sent, by this app or an older one: what they leave out
+ * is left out here too, for `filledPracticeSettings`. The date windows have
+ * their own ranges, independent of the division's game dates.
+ */
+export function asSubmittedPracticeSettings(
+  raw: unknown
+): SubmittedPracticeSettings {
   if (!isRecord(raw))
     throw new TypeError('Choose the division’s practice settings')
   const {
     fieldIds = [],
-    practiceMinutes = 90,
-    sameSlot = true,
-    shareTeams = 0,
     blocks: supplied = [],
     blackouts = [],
-    timedBlackouts = []
+    timedBlackouts = [],
+    teamPreferences
   } = raw
   if (
     !Array.isArray(fieldIds) ||
@@ -91,27 +223,6 @@ export function asPracticeSettings(raw: unknown): PracticeSettings {
     )
   )
     throw new TypeError('Choose practice fields')
-  if (
-    typeof practiceMinutes !== 'number' ||
-    !Number.isInteger(practiceMinutes) ||
-    practiceMinutes < PRACTICE_MINUTES.min ||
-    practiceMinutes > PRACTICE_MINUTES.max ||
-    practiceMinutes % 30 !== 0
-  )
-    throw new TypeError(
-      'Choose a practice length from 30 to 240 minutes in 30-minute steps'
-    )
-  if (typeof sameSlot !== 'boolean')
-    throw new TypeError('Choose whether to prefer the same day each week')
-  if (
-    typeof shareTeams !== 'number' ||
-    !Number.isInteger(shareTeams) ||
-    shareTeams < 0 ||
-    shareTeams > MAX_SHARE_TEAMS
-  )
-    throw new TypeError(
-      `Choose from 0 to ${MAX_SHARE_TEAMS} other teams to share a practice`
-    )
   if (!Array.isArray(supplied) || supplied.length > 20)
     throw new TypeError('Choose at most 20 practice date windows')
   const blocks = supplied
@@ -123,11 +234,52 @@ export function asPracticeSettings(raw: unknown): PracticeSettings {
   }
   return {
     fieldIds: [...new Set(fieldIds)],
-    practiceMinutes,
-    sameSlot,
-    shareTeams,
+    ...asWindowPractice(raw),
     blocks,
     blackouts: asBlackouts(blackouts),
-    timedBlackouts: asTimedBlackouts(timedBlackouts)
+    timedBlackouts: asTimedBlackouts(timedBlackouts),
+    ...(teamPreferences !== undefined && {
+      teamPreferences: asTeamPreferences(teamPreferences)
+    })
   }
+}
+
+/**
+ * Sent settings with everything they left out: a window's value is that of
+ * the stored window with the same first day, so an older app's save never
+ * resets one this app set, else the one sent for the whole division, else the
+ * default. Preferences left out stay as stored.
+ */
+export function filledPracticeSettings(
+  sent: SubmittedPracticeSettings,
+  stored?: PracticeSettings
+): PracticeSettings {
+  const {
+    practiceMinutes = WINDOW_PRACTICE.practiceMinutes,
+    sameSlot = WINDOW_PRACTICE.sameSlot,
+    shareTeams = WINDOW_PRACTICE.shareTeams,
+    blocks,
+    teamPreferences = stored?.teamPreferences ?? {},
+    ...rest
+  } = sent
+  const kept = new Map(stored?.blocks.map(block => [block.from, block]))
+  return {
+    ...rest,
+    blocks: blocks.map(block => {
+      const before = kept.get(block.from)
+      return {
+        ...block,
+        practiceMinutes:
+          block.practiceMinutes ?? before?.practiceMinutes ?? practiceMinutes,
+        sameSlot: block.sameSlot ?? before?.sameSlot ?? sameSlot,
+        shareTeams: block.shareTeams ?? before?.shareTeams ?? shareTeams
+      }
+    }),
+    teamPreferences
+  }
+}
+
+/** A division's whole practice settings, each window's values its own. */
+export function asPracticeSettings(raw: unknown): PracticeSettings {
+  return filledPracticeSettings(asSubmittedPracticeSettings(raw))
 }

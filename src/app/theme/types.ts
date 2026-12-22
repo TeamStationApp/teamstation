@@ -73,8 +73,8 @@ export interface Theme {
   /** The blue pill of the Videos tab's camera setup. */
   streamActionColor: string
   streamActionTextColor: string
-  /** A week's day button that is off: its label, white on `tertiaryTextColor`. */
-  dayOffTextColor: string
+  /** A week's day button: its label, white on `scoreActionColor`. */
+  dayTextColor: string
   djActionColor: string
 
   // Inputs

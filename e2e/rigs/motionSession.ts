@@ -1,0 +1,149 @@
+import { join } from 'node:path'
+
+import { expect } from 'chai'
+
+import { checkMotion, type MotionReport } from '../core/motion'
+import type { HarnessContext, WebSession } from '../core/spec'
+import { recordPage } from './schedule/autoScheduler'
+
+/**
+ * A signed-in browser whose state changes are wrapped in `checkMotion`, with
+ * motion on or with Reduce Motion, for the scenarios that prove them.
+ */
+
+/** A signed-in browser and the motion checks run in it. */
+export interface Session {
+  ctx: HarnessContext
+  web: WebSession
+  reduced: boolean
+  reports: MotionReport[]
+  /** Being filmed: its changes play and settle, and are not checked. */
+  filming?: boolean
+}
+
+/** A browser of `size`, Reduce Motion on with `reduced`, signed in as `role`. */
+export async function session(
+  ctx: HarnessContext,
+  role: string,
+  size: { width: number; height: number },
+  reduced = false
+): Promise<Session> {
+  const web = await ctx.browser(size, reduced ? { reducedMotion: true } : {})
+  await web.m.openLink({ link: ctx.stack.origin })
+  await ctx.signIn(role, web.m)
+  return { ctx, web, reduced, reports: [] }
+}
+
+/**
+ * Wraps a state change in `checkMotion`: its report, and its strip (drawn
+ * even when clean, as the change's proof), in the run's `motion` directory.
+ * A flag is kept for `motionClean` to judge at the end, so one run records
+ * every change.
+ */
+export async function motion(
+  s: Session,
+  label: string,
+  act: () => Promise<unknown>,
+  ignore: Array<string | RegExp> = [],
+  options: { settledOk?: boolean } = {}
+): Promise<MotionReport | undefined> {
+  if (s.filming === true) {
+    await act()
+    await new Promise(resolve => setTimeout(resolve, FILM_SETTLE_MS))
+    return undefined
+  }
+  // Scrollbars overlay the page through the check, as they do on a phone
+  // and a Mac: a page that grows past the window there moves nothing, where
+  // the rig's classic scrollbar would narrow every row by its width. Taken
+  // away again after, so screenshots and goldens see the page as it is.
+  // Scroll anchoring is off through it too, as a phone's scroll view has
+  // none: Chromium would scroll the page by what grows above the window.
+  await s.web.page.evaluate(`(function () {
+    var style = document.createElement('style')
+    style.id = 'e2e-overlay-scrollbars'
+    style.textContent = '*{scrollbar-width:none;overflow-anchor:none}*::-webkit-scrollbar{display:none}'
+    document.head.appendChild(style)
+  })()`)
+  // A few frames for the page to lay out without them.
+  await new Promise(resolve => setTimeout(resolve, 100))
+  try {
+    return await checked(s, label, act, ignore, options)
+  } finally {
+    await s.web.page.evaluate(`(function () {
+      var style = document.getElementById('e2e-overlay-scrollbars')
+      if (style) style.remove()
+    })()`)
+  }
+}
+
+async function checked(
+  s: Session,
+  label: string,
+  act: () => Promise<unknown>,
+  ignore: Array<string | RegExp>,
+  options: { settledOk?: boolean }
+): Promise<MotionReport> {
+  const report = await checkMotion(
+    s.web.page,
+    s.reduced ? `${label} (reduced)` : label,
+    act,
+    {
+      dir: s.ctx.artifact('motion'),
+      reducedMotion: s.reduced,
+      stripAlways: true,
+      // A sheet's modal is a transparent frame the size of the window, there
+      // at once while its sheet slides and its scrim fades: nothing drawn
+      // pops. The sheet's own motion is still checked.
+      ignore: ['[dialog]', ...ignore]
+    }
+  )
+  s.reports.push(
+    options.settledOk === true ? { ...report, changed: true } : report
+  )
+  return report
+}
+
+/** No motion check of the session flagged anything, and each saw its change. */
+export function motionClean(s: Session): void {
+  const flagged = s.reports.filter(report => report.flags.length > 0)
+  expect(
+    flagged.map(
+      report =>
+        `${report.label}: ${report.flags.map(flag => flag.detail).join('; ')}`
+    ),
+    'motion flags'
+  ).deep.equals([])
+  const unseen = s.reports.filter(report => !report.changed)
+  expect(
+    unseen.map(report => report.label),
+    'motion checks that saw no change'
+  ).deep.equals([])
+}
+
+/** How long a filmed change is held once it was made: past its motion. */
+const FILM_SETTLE_MS = 900
+
+/**
+ * Films the page through `act` as the scenario's artifact `file`, whatever
+ * `act` does. A browser that can't be filmed fails: the film is a proof. The
+ * changes `motion` wraps are played without their checks, whose own small
+ * screencast would crop the film: they are checked in a pass of their own.
+ */
+export async function filmed(
+  s: Session,
+  file: string,
+  act: () => Promise<void>
+): Promise<void> {
+  const film = await recordPage(
+    s.web,
+    s.ctx.artifact(file),
+    join(s.ctx.runDir, 'scratch')
+  )
+  s.filming = true
+  try {
+    await act()
+  } finally {
+    s.filming = false
+    await film.stop()
+  }
+}

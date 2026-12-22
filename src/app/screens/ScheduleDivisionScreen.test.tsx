@@ -10,7 +10,7 @@ import type {
   SetupField
 } from '../../common/divisionScheduling'
 import type { PracticeSettings } from '../../common/practiceSettings'
-import { FIELD_SIZES, MAIN_FIELD } from '../../common/venues'
+import { MAIN_FIELD } from '../../common/venues'
 import {
   find,
   mount,
@@ -66,10 +66,9 @@ const DIVISION: SetupDivision = {
   year: 2027,
   timezone: 'America/New_York',
   participants: 1,
-  exhibitionTeams: 1,
   teams: [
-    { id: 'tem_hawks', name: 'Demo Hawks', exhibition: false },
-    { id: 'tem_owls', name: 'Demo Owls', exhibition: true }
+    { id: 'tem_hawks', name: 'Demo Hawks' },
+    { id: 'tem_owls', name: 'Demo Owls' }
   ],
   saved: false,
   settings: {
@@ -109,7 +108,6 @@ const PLAYOFFS: SetupDivision = {
   timezone: 'UTC',
   teams: [],
   participants: 0,
-  exhibitionTeams: 0,
   settings: { ...DIVISION.settings, endsOn: '2027-05-31' }
 }
 
@@ -123,19 +121,17 @@ const PLAYOFFS_WITH_WINDOWS: SetupDivision = {
 
 function fakeClient(
   division: SetupDivision | null | Error,
-  options: { failFlag?: boolean; others?: SetupDivision[] } = {}
+  options: { others?: SetupDivision[] } = {}
 ): {
   client: TeamStationClient
   saves: ScheduleSettings[]
   /** Anything a save sent beyond the division and its settings. */
   extras: unknown[][]
-  flags: Array<[string, boolean]>
 } {
   let reads = 0
   const record = {
     saves: [] as ScheduleSettings[],
     extras: [] as unknown[][],
-    flags: [] as Array<[string, boolean]>,
     client: undefined as unknown as TeamStationClient
   }
   record.client = {
@@ -164,14 +160,6 @@ function fakeClient(
       record.saves.push(settings)
       record.extras.push(extra)
       return { divisionId, saved: true, settings }
-    },
-    setExhibitionTeam: async (
-      _divisionId: string,
-      teamId: string,
-      exhibition: boolean
-    ) => {
-      record.flags.push([teamId, exhibition])
-      if (options.failFlag === true) throw new Error('Not found')
     }
   } as unknown as TeamStationClient
   return record
@@ -184,8 +172,8 @@ interface Held<Body> {
 }
 
 /**
- * A client whose division loads at once and whose settings saves and team
- * flags wait for the test; a save answers the settings it was sent.
+ * A client whose division loads at once and whose settings saves wait for the
+ * test; a save answers the settings it was sent.
  */
 function heldClient(
   division: SetupDivision,
@@ -193,10 +181,8 @@ function heldClient(
 ): {
   client: TeamStationClient
   saves: Array<Held<ScheduleSettings>>
-  flags: Array<Held<[string, boolean]>>
 } {
   const saves: Array<Held<ScheduleSettings>> = []
-  const flags: Array<Held<[string, boolean]>> = []
   const hold = async <Body, Answer>(
     list: Array<Held<Body>>,
     body: Body,
@@ -217,10 +203,7 @@ function heldClient(
   const { client } = fakeClient(division, { others })
   client.saveScheduleSettings = async (divisionId, settings) =>
     await hold(saves, settings, { divisionId, saved: true, settings })
-  client.setExhibitionTeam = async (_divisionId, teamId, exhibition) => {
-    await hold(flags, [teamId, exhibition], undefined)
-  }
-  return { client, saves, flags }
+  return { client, saves }
 }
 
 /** The division's one window, from March 1, of Tuesday evenings. */
@@ -286,7 +269,7 @@ describe('a division of the next schedule', () => {
     else process.env.TZ = zone
   })
 
-  it('selects division fields explicitly, disables incompatible fields and prunes them on size changes', async () => {
+  it('selects division fields explicitly, and disables one of another size than the division’s', async () => {
     const fields: SetupField[] = [
       {
         id: 'fld_one',
@@ -327,7 +310,7 @@ describe('a division of the next schedule', () => {
     await show(record.client)
     expect(text()).not.includes('Practice area')
     expect(text()).includes('Division Scheduling Constraints')
-    expect(text()).includes('Step 3: Choose required field size')
+    expect(text()).includes('Step 3: Select fields to use')
     const incompatible = document.querySelector(
       '[aria-label="Example Park/Field 2"]'
     )!
@@ -336,21 +319,7 @@ describe('a division of the next schedule', () => {
     expect(record.saves).length(0)
     await tapLabel('Example Park/Field 1')
     expect(record.saves.at(-1)?.fieldIds).deep.equals(['fld_one'])
-    await act(async () => {
-      document
-        .querySelector<HTMLElement>('[aria-label="Required field size 60/90"]')!
-        .click()
-    })
-    await settle()
-    expect(record.saves.at(-1)).includes({ fieldSize: '60/90' })
-    expect(record.saves.at(-1)?.fieldIds).deep.equals([])
-    expect(
-      document
-        .querySelector('[aria-label="Required field size 50/70"]')!
-        .getAttribute('aria-checked')
-    ).equals('false')
-    await tapLabel('Example Park/Field 2')
-    expect(record.saves.at(-1)?.fieldIds).deep.equals(['fld_two'])
+    expect(record.saves.at(-1)).includes({ fieldSize: '50/70' })
   })
 
   it('adds a registry field to the list, selects it only when its size matches and removes it without deleted fields', async () => {
@@ -911,7 +880,7 @@ describe('a division of the next schedule', () => {
     expect(fake.saves.at(-1)?.blackouts).deep.equals(['2027-04-11'])
   })
 
-  it('sets blackout days and exhibition teams', async () => {
+  it('sets blackout days', async () => {
     const fake = fakeClient(DIVISION)
     await show(fake.client)
     // A range is added as its dates, and listed as one range.
@@ -925,24 +894,7 @@ describe('a division of the next schedule', () => {
       '2027-04-05'
     ])
     expect(text()).includes('Apr 2 – Apr 5 · 4 days')
-    await tapLabel('Demo Hawks')
-    await settle(20)
-    expect(fake.flags).deep.equals([['tem_hawks', true]])
-    expect(notices).deep.equals(['Blackout days saved.', 'Demo Hawks saved.'])
-    await tapLabel('Demo Owls')
-    await settle(20)
-    expect(fake.flags.at(-1)).deep.equals(['tem_owls', false])
-  })
-
-  it('says when a flag can’t be saved, and when there are no teams', async () => {
-    const fake = fakeClient(DIVISION, { failFlag: true })
-    await show(fake.client)
-    await tapLabel('Demo Hawks')
-    await settle(20)
-    expect(text()).includes('Not found')
-    await unmount()
-    await show(fakeClient({ ...DIVISION, teams: [] }).client)
-    expect(text()).includes('This division has no teams yet.')
+    expect(notices).deep.equals(['Blackout days saved.'])
   })
 
   it('sends one windows save at a time, joining those asked meanwhile, and shows each change at once', async () => {
@@ -979,29 +931,31 @@ describe('a division of the next schedule', () => {
     expect(weekBusy(WEEK)).equals(false)
   })
 
-  it('keeps an exhibition team toggled during a windows save, whichever answers last', async () => {
-    const { client, saves, flags } = heldClient(TUESDAYS)
+  it('keeps a field ticked during a windows save, whichever answers last', async () => {
+    const { client, saves } = heldClient(TUESDAYS)
+    const loaded = client.scheduleSetup.bind(client)
+    client.scheduleSetup = async id => ({
+      ...(await loaded(id)),
+      fields: FIELDS
+    })
     await show(client)
     await openDay('Saturday')
-    // A windows save sets no busy: the exhibition rows stay usable.
+    // A windows save sets no busy: the fields stay usable.
     expect(
-      document
-        .querySelector('[aria-label="Demo Hawks"]')!
-        .getAttribute('aria-disabled')
+      named('Example Park/Field 1').getAttribute('aria-disabled')
     ).not.equals('true')
-    await tapLabel('Demo Hawks')
-    expect(flags.map(each => each.body)).deep.equals([['tem_hawks', true]])
-    await flags[0].answer()
-    expect(notices).deep.equals(['Demo Hawks saved.'])
+    await tapLabel('Example Park/Field 1')
+    // One write at a time, each built on the last one's answer.
+    expect(saves).length(1)
     await saves[0].answer()
-    expect(notices).deep.equals(['Demo Hawks saved.', 'Time windows saved.'])
+    expect(saves[1].body.fieldIds).deep.equals(['fld_one'])
+    expect(saves[1].body.windows).deep.equals(saves[0].body.windows)
+    await saves[1].answer()
+    expect(notices).deep.equals(['Time windows saved.', 'Fields saved.'])
     expect(day('Saturday')).equals('5:00 PM to 9:00 PM')
-    expect(
-      document
-        .querySelector('[aria-label="Demo Hawks"]')!
-        .getAttribute('aria-checked')
-    ).equals('true')
-    expect(text()).includes('Step 5: Select exhibition teams2')
+    expect(named('Example Park/Field 1').getAttribute('aria-checked')).equals(
+      'true'
+    )
   })
 
   it('still sends a windows save waiting when the screen closes', async () => {
@@ -1299,24 +1253,34 @@ const MAIN: SetupField = {
 }
 
 /**
- * The division's practice settings, with `windows` practice date windows and
- * `shareTeams` other teams to a practice slot.
+ * The division's practice settings, with `windows` practice date windows, each
+ * of 60 minutes and with `shareTeams` other teams to a practice slot.
  */
 const practices = (windows: number, shareTeams = 0): PracticeSettings => ({
   fieldIds: [],
-  practiceMinutes: 60,
-  sameSlot: false,
-  shareTeams,
   blocks: Array.from({ length: windows }, (_, index) => ({
     from: `2027-0${3 + index}-01`,
     until: `2027-0${3 + index}-28`,
     hours: EVENINGS,
     weekdayPractices: 1,
-    weekendPractices: 0
+    weekendPractices: 0,
+    practiceMinutes: 60,
+    sameSlot: false,
+    shareTeams
   })),
   blackouts: [],
-  timedBlackouts: []
+  timedBlackouts: [],
+  teamPreferences: {}
 })
+
+/** What the practices row reads for `practices`: a line for each window. */
+const practiceLines = (windows: number, slot = ''): string =>
+  [
+    `Schedule practices, ${windows} date window${windows === 1 ? '' : 's'}`,
+    ...['Mar 1 – Mar 28', 'Apr 1 – Apr 28', 'May 1 – May 28', 'Jun 1 – Jun 28']
+      .slice(0, windows)
+      .map(dates => `${dates}: 60 minutes${slot}`)
+  ].join('\n')
 
 /** One practice settings read the screen asked, answered when the test says. */
 interface HeldRead {
@@ -1455,7 +1419,7 @@ const headerRow = (title: string): HTMLElement =>
     node => node.textContent === title
   )!.parentElement!
 
-/** Step 6's row's accessible name: its title, then its subtitle if it has one. */
+/** Step 4's row's accessible name: its title, then what it says if anything. */
 const practicesRow = (): string | null | undefined =>
   find('Schedule practices')?.getAttribute('aria-label')
 
@@ -1498,7 +1462,7 @@ const divided = (names: string[]): boolean => {
 describe('a division’s steps', () => {
   afterEach(unmount)
 
-  it('numbers its six steps in order, and opens the division’s practices from the last', async () => {
+  it('numbers its four steps in order, and opens the division’s practices from the last', async () => {
     let opened = 0
     await showSteps(practicesClient(1).client, () => {
       opened++
@@ -1506,12 +1470,13 @@ describe('a division’s steps', () => {
     expect(steps()).deep.equals([
       'Step 1: Date windows',
       'Step 2: Blackout dates',
-      'Step 3: Choose required field size',
-      'Step 4: Select fields to use',
-      'Step 5: Select exhibition teams',
-      'Step 6: Schedule practices'
+      'Step 3: Select fields to use',
+      'Step 4: Schedule practices'
     ])
-    // The row that sat between the blackouts and the field size is gone.
+    // The size is chosen on the Auto-Scheduler's table, and no team only
+    // plays exhibition games.
+    expect(document.querySelector('[role="radio"]')).equals(null)
+    expect(text()).not.matches(/exhibition/i)
     expect(find('Practices')).equals(undefined)
     await press('Schedule practices')
     expect(opened).equals(1)
@@ -1523,40 +1488,10 @@ describe('a division’s steps', () => {
     expect(steps()).deep.equals([
       'Step 1: Date windows',
       'Step 2: Blackout dates',
-      'Step 3: Choose required field size',
-      'Step 4: Select fields to use',
-      'Step 5: Select exhibition teams'
+      'Step 3: Select fields to use'
     ])
     expect(find('Schedule practices')).equals(undefined)
     expect(record.reads).equals(0)
-  })
-
-  it('chooses one field size of several, and saves nothing for the one already chosen', async () => {
-    const record = fakeClient(DIVISION)
-    await show(record.client)
-    const sizes = [
-      ...document.querySelectorAll<HTMLElement>('[role="radio"]')
-    ].map(row => [
-      row.getAttribute('aria-label'),
-      row.getAttribute('aria-checked')
-    ])
-    expect(sizes).deep.equals(
-      FIELD_SIZES.map(size => [
-        `Required field size ${size}`,
-        String(size === '50/70')
-      ])
-    )
-    await tapLabel('Required field size 50/70')
-    expect(record.saves).deep.equals([])
-    await tapLabel('Required field size 55/80')
-    await settle(20)
-    expect(record.saves.map(save => save.fieldSize)).deep.equals(['55/80'])
-    expect(notices).deep.equals(['Field size saved.'])
-    expect(
-      [...document.querySelectorAll('[role="radio"][aria-checked="true"]')].map(
-        row => row.getAttribute('aria-label')
-      )
-    ).deep.equals(['Required field size 55/80'])
   })
 
   it('adds a field with a pill under an empty list, and with the header’s action over a list', async () => {
@@ -1572,13 +1507,12 @@ describe('a division’s steps', () => {
     expect(adds).length(1)
     expect(adds[0].textContent).equals('Add Field')
     // The pill sits directly under the header, with no empty card between
-    // it and the next step.
-    const header = headerRow('Step 4: Select fields to use')
+    // it and what follows, the page's end.
+    const header = headerRow('Step 3: Select fields to use')
     expect(header.querySelector('[role="button"]')).equals(null)
-    expect(header.nextElementSibling!.contains(adds[0])).equals(true)
-    expect(header.nextElementSibling!.nextElementSibling).equals(
-      headerRow('Step 5: Select exhibition teams')
-    )
+    const section = boxIn(stackAround(header), header)
+    expect(section.nextElementSibling!.contains(adds[0])).equals(true)
+    expect(section.nextElementSibling!.nextElementSibling).equals(null)
     await unmount()
     await show(practicesClient(0, [...FIELDS, PRACTICE_AREA]).client)
     const action = document.querySelectorAll(
@@ -1587,7 +1521,7 @@ describe('a division’s steps', () => {
     expect(action).length(1)
     expect(action[0].textContent).equals('Add field')
     expect(
-      headerRow('Step 4: Select fields to use').contains(action[0])
+      headerRow('Step 3: Select fields to use').contains(action[0])
     ).equals(true)
     expect(text()).not.includes('Add Field')
   })
@@ -1635,7 +1569,7 @@ describe('a division’s steps', () => {
     expect(notices).deep.equals(['Fields saved.'])
   })
 
-  it('counts the division’s practice date windows in Step 6’s row', async () => {
+  it('counts the division’s practice date windows in Step 4’s row', async () => {
     const counted: Array<string | null | undefined> = []
     for (const windows of [0, 1, 3]) {
       await showSteps(practicesClient(windows).client)
@@ -1644,39 +1578,36 @@ describe('a division’s steps', () => {
     }
     expect(counted).deep.equals([
       'Schedule practices, No date windows yet',
-      'Schedule practices, 1 date window',
-      'Schedule practices, 3 date windows'
+      practiceLines(1),
+      practiceLines(3)
     ])
   })
 
-  it('says how many teams a slot holds in Step 6’s row when the division’s teams share practice slots', async () => {
-    const said: Array<string | null | undefined> = []
-    for (const [windows, shareTeams] of [
-      [2, 1],
-      [0, 4],
-      [2, 0]
-    ]) {
-      const record = practicesClient(windows)
-      record.stored = practices(windows, shareTeams)
-      await showSteps(record.client)
-      said.push(practicesRow())
-      await unmount()
+  it('says each window’s practice length in Step 4’s row, and how many teams a slot holds in one whose teams share', async () => {
+    const record = practicesClient(2)
+    const [first, second] = practices(2, 1).blocks
+    record.stored = {
+      ...record.stored,
+      blocks: [first, { ...second, practiceMinutes: 120, shareTeams: 0 }]
     }
-    expect(said).deep.equals([
-      'Schedule practices, 2 date windows · 2 teams per slot',
-      'Schedule practices, No date windows yet · 5 teams per slot',
-      'Schedule practices, 2 date windows'
-    ])
+    await showSteps(record.client)
+    const words = [
+      '2 date windows',
+      'Mar 1 – Mar 28: 60 minutes, 2 teams per slot',
+      'Apr 1 – Apr 28: 120 minutes'
+    ].join('\n')
+    expect(practicesRow()).equals(`Schedule practices, ${words}`)
+    expect(find('Schedule practices')!.textContent).includes(words)
   })
 
-  it('shows Step 6’s title alone while its read is out and after it fails, and reads again on each reveal', async () => {
+  it('shows Step 4’s title alone while its read is out and after it fails, and reads again on each reveal', async () => {
     const record = practicesClient(1)
     record.holdReads = true
     await showSteps(record.client)
     expect(record.reads).equals(1)
     expect(practicesRow()).equals('Schedule practices')
     await record.held[0].answer(practices(1))
-    expect(practicesRow()).equals('Schedule practices, 1 date window')
+    expect(practicesRow()).equals(practiceLines(1))
     // A read that fails.
     record.holdReads = false
     record.failReads = true
@@ -1690,7 +1621,7 @@ describe('a division’s steps', () => {
     await cover()
     await uncover()
     expect(record.reads).equals(3)
-    expect(practicesRow()).equals('Schedule practices, 3 date windows')
+    expect(practicesRow()).equals(practiceLines(3))
   })
 
   it('keeps the newer read’s count over an older one that answers after it, and changes nothing once gone', async () => {
@@ -1701,9 +1632,9 @@ describe('a division’s steps', () => {
     await uncover()
     expect(record.held).length(2)
     await record.held[1].answer(practices(3))
-    expect(practicesRow()).equals('Schedule practices, 3 date windows')
+    expect(practicesRow()).equals(practiceLines(3))
     await record.held[0].answer(practices(1))
-    expect(practicesRow()).equals('Schedule practices, 3 date windows')
+    expect(practicesRow()).equals(practiceLines(3))
     // A read out as the screen goes answers into nothing.
     await cover()
     await uncover()
@@ -1725,9 +1656,7 @@ describe('a division’s steps', () => {
     await record.saves[0].answer()
     await saving
     expect(record.reads).equals(1)
-    expect(practicesRow()).equals(
-      'Schedule practices, 2 date windows · 2 teams per slot'
-    )
+    expect(practicesRow()).equals(practiceLines(2, ', 2 teams per slot'))
   })
 
   it('reads nothing for a screen left while a practice save was on its way', async () => {
@@ -1765,7 +1694,7 @@ describe('a division’s steps', () => {
       new Error('Practice settings could not be saved')
     )
     expect(record.reads).equals(2)
-    expect(practicesRow()).equals('Schedule practices, 1 date window')
+    expect(practicesRow()).equals(practiceLines(1))
     let thrown: unknown
     await waitForPracticeSettings(record.client, ['sea_a']).catch(
       (failure: unknown) => {
@@ -1777,29 +1706,56 @@ describe('a division’s steps', () => {
     )
   })
 
-  it('keeps its size, field, exhibition and practices rows readable on a dark shared card', async () => {
+  it('keeps its field and practices rows readable on a dark shared card', async () => {
     await showSteps(practicesClient(1, FIELDS).client, undefined, true)
     const readable = 'rgb(31, 36, 24)'
-    expect(colourIn(named('Required field size 50/70'), '50/70')).equals(
-      readable
-    )
     expect(
       colourIn(named('Example Park/Field 1'), 'Example Park/Field 1')
     ).equals(readable)
-    expect(colourIn(named('Demo Hawks'), 'Demo Hawks')).equals(readable)
     expect(colourIn(find('Schedule practices')!, 'Schedule practices')).equals(
       readable
     )
   })
 
-  it('draws a divider between each two rows of the size, field and exhibition cards', async () => {
+  it('draws a divider between each two rows of the field card', async () => {
     await showSteps(practicesClient(1, FIELDS).client)
-    expect(
-      divided(FIELD_SIZES.map(size => `Required field size ${size}`))
-    ).equals(true)
     expect(divided(['Example Park/Field 1', 'Example Park/Field 2'])).equals(
       true
     )
-    expect(divided(['Demo Hawks', 'Demo Owls'])).equals(true)
+  })
+
+  it('shrinks a removed field’s row out as it was, the rows and the step below moving with it, and grows an added one in', async () => {
+    const undo = [preferMotion(false), layOutEach(() => 60)]
+    try {
+      const record = practicesClient(0, FIELDS)
+      const loaded = record.client.scheduleSetup.bind(record.client)
+      let fields = [FIELDS[0], { ...FIELDS[0], ...MAIN, sizes: ['50/70'] }]
+      record.client.scheduleSetup = async id => ({
+        ...(await loaded(id)),
+        addedFieldIds: ['fld_main'],
+        fields: fields as SetupField[]
+      })
+      record.client.saveScheduleSetup = async () => {
+        fields = [FIELDS[0]]
+        return await record.client.scheduleSetup('lea_a')
+      }
+      await showSteps(record.client)
+      const row = named('Bayside Lot')
+      const card = named('Example Park/Field 1').parentElement!
+      await tapLabel('Remove Bayside Lot from the list')
+      await settle(60)
+      // Still drawn, shorter each frame, and out of a reader's way.
+      expect(row.isConnected).equals(true)
+      let box: HTMLElement = row
+      while (box.getAttribute('aria-hidden') !== 'true')
+        box = box.parentElement!
+      expect(parseFloat(box.style.height)).within(0, 59.9)
+      expect(card.isConnected).equals(true)
+      await settle(400)
+      expect(row.isConnected).equals(false)
+      expect(named('Example Park/Field 1')).not.equals(null)
+    } finally {
+      for (const one of undo.reverse()) one()
+    }
   })
 })

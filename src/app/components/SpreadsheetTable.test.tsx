@@ -1,0 +1,394 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act, useState } from 'react'
+import { Keyboard, Platform } from 'react-native'
+
+import { propsOf } from '../../test/fiberProps'
+import {
+  mount,
+  preferMotion,
+  press,
+  settle,
+  unmount
+} from '../../test/gameFormDom'
+import { layOutEach } from '../../test/revealDom'
+import { CrossFade } from './CrossFade'
+import {
+  SpreadsheetCell,
+  SpreadsheetTable,
+  type SpreadsheetTableProps,
+  useCellCursor
+} from './SpreadsheetTable'
+
+interface Team {
+  id: string
+  name: string
+}
+const TEAMS: Team[] = [
+  { id: 'hawks', name: 'Hawks' },
+  { id: 'owls', name: 'Owls' },
+  { id: 'terns', name: 'Terns' }
+]
+const COLUMNS = [
+  { id: 'f1', title: 'F1', widthRem: 6 },
+  { id: 'f2', title: 'F2', widthRem: 6, spoken: 'Field 2' }
+]
+
+/** Every value a cell took, as `team/field:value`. */
+let taken: string[] = []
+
+/** A table of numbers, 1 to 99: the owls' F2 can't be opened. */
+function Numbers({
+  rows = TEAMS,
+  ...table
+}: Partial<SpreadsheetTableProps<Team>>): React.ReactElement {
+  const [values, setValues] = useState<Record<string, string>>({})
+  const canOpen = ({
+    rowId,
+    columnId
+  }: {
+    rowId: string
+    columnId: string
+  }): boolean => !(rowId === 'owls' && columnId === 'f2')
+  const cursor = useCellCursor(
+    rows.map(row => row.id),
+    COLUMNS.map(column => column.id),
+    canOpen
+  )
+  return (
+    <SpreadsheetTable
+      testID="numbers"
+      nameTitle="Team"
+      rows={rows}
+      columns={COLUMNS}
+      {...table}
+      cell={(row, column) => {
+        const at = { rowId: row.id, columnId: column.id }
+        const key = `${row.id}/${column.id}`
+        return (
+          <SpreadsheetCell
+            testID={key}
+            label={`${row.name} ${column.title}`}
+            text={values[key] ?? '1'}
+            width={96}
+            open={cursor.isOpen(row.id, column.id)}
+            disabled={!canOpen(at)}
+            accepts={text => /^\d*$/.test(text)}
+            onOpen={() => {
+              cursor.open(at)
+            }}
+            onCommit={(text, move) => {
+              if (Number(text) < 1 || Number(text) > 99)
+                return 'Choose 1 to 99.'
+              taken.push(`${key}:${text}`)
+              setValues(before => ({ ...before, [key]: text }))
+              cursor.move(at, move)
+              return undefined
+            }}
+            onCancel={() => {
+              cursor.close()
+            }}
+          />
+        )
+      }}
+    />
+  )
+}
+
+type Laid = HTMLElement & {
+  __reactLayoutHandler?: (event: unknown) => void
+}
+
+const cell = (key: string): Laid =>
+  document.querySelector<Laid>(`[data-testid="${key}"]`)!
+/** The open cell's key, by its field, or none. */
+const openKey = (): string | undefined =>
+  document
+    .querySelector('input[data-testid$="-input"]')
+    ?.getAttribute('data-testid')
+    ?.replace(/-input$/, '')
+const field = (): HTMLInputElement =>
+  document.querySelector<HTMLInputElement>('input')!
+const alert = (): string | null | undefined =>
+  document.querySelector('[role="alert"]')?.textContent
+
+async function type(value: string): Promise<void> {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      'value'
+    )!.set!.call(field(), value)
+    field().dispatchEvent(new window.Event('input', { bubbles: true }))
+  })
+}
+async function key(name: string, more = {}): Promise<void> {
+  await act(async () => {
+    field().dispatchEvent(
+      new window.KeyboardEvent('keydown', {
+        key: name,
+        bubbles: true,
+        cancelable: true,
+        ...more
+      })
+    )
+  })
+  await settle(20)
+}
+async function open(team: string, column: string): Promise<void> {
+  await press(`${team} ${column}: 1`)
+  await settle(20)
+}
+
+describe('a table typed in place', () => {
+  const was = Platform.OS
+  afterEach(async () => {
+    Platform.OS = was
+    await unmount()
+    taken = []
+  })
+
+  it('opens a cell with its text selected, and moves with Enter, Shift+Enter, Tab and Shift+Tab, past a cell that can’t open', async () => {
+    await mount(<Numbers />)
+    await open('Hawks', 'F1')
+    expect(openKey()).equals('hawks/f1')
+    expect(document.activeElement).equals(field())
+    expect([field().selectionStart, field().selectionEnd]).deep.equals([0, 1])
+    await type('5')
+    await key('Enter')
+    expect(taken).deep.equals(['hawks/f1:5'])
+    expect(cell('hawks/f1').textContent).equals('5')
+    expect(openKey()).equals('owls/f1')
+    await key('Enter', { shiftKey: true })
+    expect(openKey()).equals('hawks/f1')
+    await key('Tab')
+    expect(openKey()).equals('hawks/f2')
+    // Down its column, the owls' F2 is passed over.
+    await key('Enter')
+    expect(openKey()).equals('terns/f2')
+    await key('Tab', { shiftKey: true })
+    expect(openKey()).equals('terns/f1')
+    // Past the last row the cursor closes, and the cell keeps the focus.
+    await key('Enter')
+    expect(openKey()).equals(undefined)
+    expect(document.activeElement).equals(cell('terns/f1'))
+  })
+
+  it('leaves a cell as it was on Esc, and takes the text of one that is left', async () => {
+    await mount(<Numbers />)
+    await open('Hawks', 'F1')
+    await type('7')
+    await key('Escape')
+    expect(openKey()).equals(undefined)
+    expect(taken).deep.equals([])
+    expect(cell('hawks/f1').textContent).equals('1')
+    await open('Hawks', 'F1')
+    await type('8')
+    await act(async () => {
+      field().blur()
+    })
+    expect(taken).deep.equals(['hawks/f1:8'])
+    expect(openKey()).equals(undefined)
+    expect(cell('owls/f2').getAttribute('aria-disabled')).equals('true')
+  })
+
+  it('moves down on a phone’s Enter, and takes the open cell’s text as another is tapped', async () => {
+    Platform.OS = 'ios'
+    await mount(<Numbers />)
+    await open('Hawks', 'F1')
+    await type('6')
+    await key('Enter')
+    expect(taken).deep.equals(['hawks/f1:6'])
+    expect(openKey()).equals('owls/f1')
+    await type('4')
+    // The tap comes with the field still focused.
+    await open('Terns', 'F2')
+    expect(taken).deep.equals(['hawks/f1:6', 'owls/f1:4'])
+    expect(openKey()).equals('terns/f2')
+  })
+
+  it('keeps a refused text’s cell open and says why under the table, until it is typed over', async () => {
+    const undo = [preferMotion(false), layOutEach(() => 40)]
+    try {
+      await mount(<Numbers />)
+      await open('Hawks', 'F1')
+      await type('0')
+      await key('Enter')
+      expect(openKey()).equals('hawks/f1')
+      expect(field().value).equals('0')
+      expect(alert()).equals('Choose 1 to 99.')
+      const table = cell('numbers')
+      expect(
+        table.lastElementChild!.contains(
+          cell('numbers').querySelector('[role="alert"]')
+        )
+      ).equals(true)
+      // Another cell does not open over it.
+      await open('Owls', 'F1')
+      expect(openKey()).equals('hawks/f1')
+      expect(taken).deep.equals([])
+      await type('9')
+      // It shrinks out, saying so still.
+      expect(table.lastElementChild!.getAttribute('aria-hidden')).equals('true')
+      await settle(400)
+      expect(alert()).equals(undefined)
+      await key('Enter')
+      expect(taken).deep.equals(['hawks/f1:9'])
+    } finally {
+      for (const one of undo.reverse()) one()
+    }
+  })
+
+  it('refuses a keystroke, flashing the field’s border, and leaves the text', async () => {
+    await mount(<Numbers />)
+    await open('Hawks', 'F1')
+    const border = field().parentElement!
+    const colour = (): string => getComputedStyle(border).borderTopColor
+    const focused = colour()
+    await type('x')
+    expect(field().value).equals('1')
+    await settle(100)
+    expect(colour()).not.equals(focused)
+    await settle(400)
+    expect(colour()).equals(focused)
+    expect(alert()).equals(undefined)
+  })
+
+  it('swaps a value and its field through a cross-fade, neither changing the cell’s size', async () => {
+    await mount(<Numbers />)
+    const fade = (): string =>
+      propsOf<{ id: string }>(CrossFade).map(({ id }) => id)[0]
+    const size = (): string[] => {
+      const box = cell('hawks/f1-input') ?? cell('hawks/f1')
+      let outer: HTMLElement = box
+      while (outer.style.width !== '96px') outer = outer.parentElement!
+      return [outer.style.width, outer.style.height]
+    }
+    expect(fade()).equals('value:1')
+    const before = size()
+    await open('Hawks', 'F1')
+    expect(fade()).equals('open')
+    expect(size()).deep.equals(before)
+    await type('5')
+    await key('Enter')
+    expect(fade()).equals('value:5')
+    expect(size()).deep.equals(before)
+  })
+
+  it('has the table show the whole column of a cell that opens, and its field as tall as the row', async () => {
+    Platform.OS = 'android'
+    await mount(<Numbers />)
+    const table = [
+      ...document.querySelectorAll<Laid>('[data-testid="numbers"] div')
+    ].find(node => 'scrollResponderScrollNativeHandleToKeyboard' in node)!
+    Object.defineProperty(table, 'scroll', {
+      configurable: true,
+      value: ({ left = 0 }: ScrollToOptions) => {
+        table.scrollLeft = left
+      }
+    })
+    const lay = async (node: Laid, x: number, width: number): Promise<void> => {
+      await act(async () => {
+        node.__reactLayoutHandler!({
+          nativeEvent: { layout: { x, y: 0, width, height: 64 } }
+        })
+      })
+    }
+    await lay(table, 0, 120)
+    // The column's own box, the row's child.
+    let column: Laid = cell('hawks/f2')
+    while (column.parentElement!.children.length < 2)
+      column = column.parentElement as Laid
+    await lay(column, 96, 96)
+    await open('Hawks', 'F2')
+    // Its right edge, 192, comes to the table's, 120 wide.
+    expect(table.scrollLeft).equals(72)
+    const frame = field().parentElement!
+    // The row less its rule, and four points above and below.
+    expect(frame.style.height).equals('55px')
+  })
+
+  it('scrolls an open cell above a phone’s keyboard', async () => {
+    Platform.OS = 'ios'
+    const was = Object.getOwnPropertyDescriptors(Keyboard)
+    const scrolled: number[] = []
+    try {
+      Keyboard.isVisible = () => true
+      Keyboard.metrics = () => ({
+        screenX: 0,
+        screenY: -10,
+        width: 375,
+        height: 300
+      })
+      await mount(
+        <Numbers
+          scrollToKeyboard={(_input, gap) => {
+            scrolled.push(gap)
+          }}
+        />
+      )
+      await open('Hawks', 'F1')
+      expect(scrolled).deep.equals([16])
+    } finally {
+      Object.defineProperties(Keyboard, was)
+    }
+  })
+
+  it('takes what is typed in a cell still open as the table goes', async () => {
+    await mount(<Numbers />)
+    await open('Hawks', 'F1')
+    await type('3')
+    await unmount()
+    expect(taken).deep.equals(['hawks/f1:3'])
+  })
+
+  it('gives its head the height asked for, and reads out a column’s whole name', async () => {
+    const head = (): HTMLElement =>
+      [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+        node => node.textContent === 'Team'
+      )!.parentElement!
+    await mount(<Numbers />)
+    expect(getComputedStyle(head()).height).equals('52px')
+    expect(
+      document.querySelector('[aria-label="Field 2"]')!.textContent
+    ).equals('F2')
+    await unmount()
+    await mount(<Numbers headerHeight={72} />)
+    expect(getComputedStyle(head()).height).equals('72px')
+  })
+
+  it('shrinks a row that goes out of both its halves, and grows in one that comes', async () => {
+    const undo = [preferMotion(false), layOutEach(() => 64)]
+    let show: (rows: Team[]) => void = () => undefined
+    function Host(): React.ReactElement {
+      const [rows, setRows] = useState(TEAMS)
+      show = setRows
+      return <Numbers rows={rows} />
+    }
+    const leaving = (): number =>
+      document.querySelectorAll('[data-testid="numbers"] [aria-hidden="true"]')
+        .length
+    try {
+      await mount(<Host />)
+      expect(leaving()).equals(0)
+      await act(async () => {
+        show([TEAMS[0], TEAMS[2]])
+      })
+      expect(leaving()).equals(2)
+      expect(cell('owls/f1')).not.equals(null)
+      await settle(400)
+      expect(cell('owls/f1')).equals(null)
+      await act(async () => {
+        show(TEAMS)
+      })
+      const row = cell('owls/f1')
+      let box: HTMLElement = row
+      while (box.style.overflow !== 'hidden' || box.style.height === '')
+        box = box.parentElement!
+      expect(parseFloat(box.style.height)).lessThan(64)
+      await settle(400)
+      expect(box.style.height).equals('auto')
+    } finally {
+      for (const one of undo.reverse()) one()
+    }
+  })
+})

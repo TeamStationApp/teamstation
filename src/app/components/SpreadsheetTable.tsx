@@ -1,0 +1,905 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
+import {
+  Keyboard,
+  type KeyboardTypeOptions,
+  type LayoutChangeEvent,
+  type NativeSyntheticEvent,
+  Platform,
+  Pressable,
+  Text,
+  TextInput,
+  View
+} from 'react-native'
+import Animated, {
+  interpolateColor,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withTiming
+} from 'react-native-reanimated'
+
+import { copyChatText } from '../chat/chatClipboard'
+import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { CardThemeScope } from './ActionRow'
+import { CrossFade } from './CrossFade'
+import {
+  revealAboveKeyboard,
+  selectAllAfterFocus,
+  useHeldOpenCell
+} from './GridNumberCell'
+import { useListOrder, useMovedAround, useNudge } from './Moved'
+import { EASE_OUT, useReorderedTransition } from './presenceMotion'
+import { Reveal, useLeaving } from './Reveal'
+import { useBreakpoint } from './useBreakpoint'
+import { WideTable, type WideTableSpan } from './WideTable'
+
+type Input = React.ComponentRef<typeof TextInput>
+type Button = React.ComponentRef<typeof View>
+
+/**
+ * The page a browser draws the table in, as far as the table asks of it: no
+ * phone has one, so its types are not the compiler's here.
+ */
+interface WebNode {
+  parentElement: WebNode | null
+}
+interface WebField extends WebNode {
+  value: string
+  selectionStart: number | null
+  selectionEnd: number | null
+}
+interface WebClipboardEvent {
+  clipboardData: { getData: (format: string) => string } | null
+  preventDefault: () => void
+}
+type WebClipboardListen = (
+  type: 'copy' | 'paste',
+  listener: (event: WebClipboardEvent) => void
+) => void
+const webPage = globalThis as unknown as {
+  document: {
+    activeElement: WebNode | null
+    addEventListener: WebClipboardListen
+    removeEventListener: WebClipboardListen
+  }
+}
+
+/** A body row's height, its rule included. */
+export const SPREADSHEET_ROW_REM = 4
+
+/** Colour and opacity only, so Reduce Motion keeps them. */
+const EASE_IN_MS = {
+  duration: 160,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+const EASE_OUT_MS = { ...EASE_IN_MS, duration: 120 }
+
+/** A cell of the table, by its row's and its column's id. */
+export interface CellPosition {
+  rowId: string
+  columnId: string
+}
+
+/** Where a committed cell sends the cursor. */
+export type CellMove = 'down' | 'up' | 'right' | 'left' | 'stay'
+
+/**
+ * The one open cell of a table. `move` opens the next cell that way that can
+ * be opened, down and up its column or along its row, and closes the open one
+ * at the edge.
+ */
+export function useCellCursor(
+  rowIds: readonly string[],
+  columnIds: readonly string[],
+  canOpen: (position: CellPosition) => boolean
+): {
+  isOpen: (rowId: string, columnId: string) => boolean
+  open: (position: CellPosition) => void
+  close: () => void
+  move: (from: CellPosition, how: CellMove) => void
+} {
+  const [at, setAt] = useState<CellPosition>()
+  return {
+    isOpen: (rowId, columnId) =>
+      at?.rowId === rowId && at.columnId === columnId,
+    open: setAt,
+    close: () => {
+      setAt(undefined)
+    },
+    move: (from, how) => {
+      const step = how === 'down' || how === 'right' ? 1 : -1
+      const vertical = how === 'down' || how === 'up'
+      const line = vertical ? rowIds : columnIds
+      let next: CellPosition | undefined
+      if (how !== 'stay')
+        for (
+          let index =
+            line.indexOf(vertical ? from.rowId : from.columnId) + step;
+          index >= 0 && index < line.length;
+          index += step
+        ) {
+          const candidate = vertical
+            ? { ...from, rowId: line[index] }
+            : { ...from, columnId: line[index] }
+          if (!canOpen(candidate)) continue
+          next = candidate
+          break
+        }
+      setAt(next)
+    }
+  }
+}
+
+/** The open cell's field, as the rest of the table reaches it. */
+interface OpenCell {
+  /** Commits its text where it stands, and says whether it was taken. */
+  commit: () => boolean
+  /** Lets its text go: something else has given the cell its value. */
+  drop: () => void
+}
+
+interface TableActions {
+  /** Says why the open cell's text was refused, or takes that away. */
+  say: (message: string) => void
+  field: React.RefObject<OpenCell | undefined>
+  /** Pastes into the cell a field is open in; false for the field to take it. */
+  paste: (at: CellPosition, text: string) => boolean
+  scrollToKeyboard?: (input: Input, gap: number) => void
+}
+
+const TableContext = createContext<TableActions>({
+  say: () => undefined,
+  field: { current: undefined },
+  paste: () => false
+})
+/** The cell of the table something is drawn in, and its place along it. */
+const BodyCellContext = createContext<
+  | { at: CellPosition; span: React.RefObject<WideTableSpan | undefined> }
+  | undefined
+>(undefined)
+
+/**
+ * Focuses what has just been drawn, on the web: while a view fades in
+ * (`CrossFade`), the browser hides it until its first frame and it takes no
+ * focus. It stops trying once it is no longer `wanted`, or by the function
+ * returned.
+ */
+function focusWhenShown(
+  node: Input | Button | null,
+  wanted: () => boolean
+): () => void {
+  let frame: number | undefined
+  let tries = 0
+  const attempt = (): void => {
+    if (!wanted()) return
+    node?.focus()
+    tries++
+    if (
+      Platform.OS === 'web' &&
+      node != null &&
+      webPage.document.activeElement !== (node as unknown) &&
+      tries < 10
+    )
+      frame = requestAnimationFrame(attempt)
+  }
+  attempt()
+  return () => {
+    if (frame != null) cancelAnimationFrame(frame)
+  }
+}
+
+export interface SpreadsheetCellProps {
+  /** Which cell it is, for a screen reader, which its value follows. */
+  label: string
+  /** The value as drawn, with a line break where it takes two lines. */
+  text: string
+  /** The value as read out; `text` when left out. */
+  spoken?: string
+  /** What the field holds as the cell opens; `text` when left out. */
+  entry?: string
+  open: boolean
+  /** The cell's own box, in points. */
+  width: number
+  height?: number
+  /** A field of two lines, where Enter on the first goes to the second. */
+  twoLines?: boolean
+  /** Its text size, in rem. */
+  fontRem?: number
+  align?: 'left' | 'center'
+  /** Drawn in a text field's box of its host's: in such a field's colour. */
+  boxed?: boolean
+  /** Its value in disabled text, though it still opens. */
+  muted?: boolean
+  /** It can't be opened. */
+  disabled?: boolean
+  keyboardType?: KeyboardTypeOptions
+  /** Its button takes the focus as it is first drawn, on the web. */
+  takesFocus?: boolean
+  testID?: string
+  /** False for a text no key may make, which is left as it was. */
+  accepts?: (text: string) => boolean
+  onOpen: () => void
+  /**
+   * Takes the text and moves the cursor, or says why it can't: the cell then
+   * stays open.
+   */
+  onCommit: (text: string, move: CellMove) => string | undefined
+  onCancel: () => void
+}
+
+/**
+ * A value that turns into a text field with it selected when tapped. Enter
+ * commits and moves down, Shift+Enter up, Tab right and Shift+Tab left; Esc
+ * leaves it as it was. Leaving the field commits it. A refused text keeps the
+ * cell open, the table saying why.
+ */
+export function SpreadsheetCell(
+  props: SpreadsheetCellProps
+): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const {
+    label,
+    text,
+    spoken = text,
+    entry = text,
+    open,
+    width,
+    height = theme.rem(SPREADSHEET_ROW_REM) - 1,
+    fontRem = 0.9375,
+    align = 'left',
+    boxed = false,
+    muted = false,
+    disabled = false,
+    takesFocus = false,
+    testID
+  } = props
+  const { field } = useContext(TableContext)
+  const { onLayout, openStyle } = useHeldOpenCell(
+    open,
+    useContext(BodyCellContext)?.span
+  )
+  const button = useRef<Button>(null)
+  // A key closed the field: the focus goes back to the cell, unless the
+  // cursor opened another.
+  const keyed = useRef(false)
+  useEffect(() => {
+    if (open || !keyed.current) return
+    keyed.current = false
+    if (Platform.OS !== 'web') return
+    return focusWhenShown(button.current, () => field.current == null)
+  }, [open, field])
+  const takes = useRef(takesFocus)
+  useEffect(() => {
+    if (!takes.current || Platform.OS !== 'web') return
+    return focusWhenShown(button.current, () => field.current == null)
+  }, [field])
+  const shade = useSharedValue(muted ? 1 : 0)
+  useEffect(() => {
+    shade.value = withTiming(muted ? 1 : 0, muted ? EASE_OUT_MS : EASE_IN_MS)
+  }, [muted, shade])
+  const plain = boxed
+    ? theme.inputTextColor
+    : disabled
+      ? theme.primaryTextColor
+      : theme.linkTextColor
+  const faint = theme.tertiaryTextColor
+  const colour = useAnimatedStyle(() => ({
+    color: interpolateColor(shade.value, [0, 1], [plain, faint])
+  }))
+  const box = { width, height }
+  const font = { fontSize: theme.rem(fontRem), textAlign: align }
+  return (
+    <View
+      style={[openStyle, align === 'left' && styles.cell, box]}
+      onLayout={onLayout}
+    >
+      <CrossFade id={open ? 'open' : `value:${text}`}>
+        {open ? (
+          <OpenField
+            {...props}
+            entry={entry}
+            keyed={keyed}
+            style={font}
+            height={height - 2 * openStyle.paddingVertical}
+          />
+        ) : (
+          <Pressable
+            ref={button}
+            testID={testID}
+            accessibilityRole="button"
+            accessibilityLabel={`${label}: ${spoken}`}
+            accessibilityState={{ disabled }}
+            disabled={disabled}
+            style={({ pressed }) => [
+              styles.button,
+              { height: height - 2 * openStyle.paddingVertical },
+              pressed && styles.pressed
+            ]}
+            onPress={() => {
+              // On a phone the field still has the focus: its text goes first.
+              if (field.current?.commit() === false) return
+              props.onOpen()
+            }}
+          >
+            <Animated.Text
+              numberOfLines={2}
+              style={[styles.value, font, colour]}
+            >
+              {text}
+            </Animated.Text>
+          </Pressable>
+        )}
+      </CrossFade>
+    </View>
+  )
+}
+
+/** Where the caret is, on the web: the line of a two-line field. */
+function caretOnFirstLine(input: Input | null, text: string): boolean {
+  const caret =
+    (input as unknown as WebField | null)?.selectionStart ?? text.length
+  return !text.slice(0, caret).includes('\n')
+}
+
+/** Selects a two-line field's second line. */
+function selectSecondLine(input: Input | null, text: string): void {
+  const node = input as unknown as {
+    setSelectionRange?: (start: number, end: number) => void
+    setSelection?: (start: number, end: number) => void
+  } | null
+  const from = text.indexOf('\n') + 1
+  if (node?.setSelectionRange != null) node.setSelectionRange(from, text.length)
+  else node?.setSelection?.(from, text.length)
+}
+
+/** An open cell's text field, which holds its draft itself. */
+function OpenField({
+  label,
+  entry,
+  twoLines = false,
+  keyboardType,
+  testID,
+  accepts,
+  onCommit,
+  onCancel,
+  keyed,
+  height,
+  style
+}: SpreadsheetCellProps & {
+  entry: string
+  keyed: React.RefObject<boolean>
+  height: number
+  style: { fontSize: number; textAlign: 'left' | 'center' }
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const table = useContext(TableContext)
+  const [draft, setDraft] = useState(entry)
+  const input = useRef<Input>(null)
+  const done = useRef(false)
+  const own = useRef<OpenCell | undefined>(undefined)
+  const at = useContext(BodyCellContext)?.at
+  // Its border, from the focused colour (0) to the refused one (1).
+  const refusal = useSharedValue(0)
+  const focused = theme.inputFocusBorderColor
+  const refused = theme.dangerColor
+  const border = useAnimatedStyle(() => ({
+    borderColor: interpolateColor(refusal.value, [0, 1], [focused, refused])
+  }))
+  const { field, scrollToKeyboard } = table
+  /** The field is over: nothing it still hears commits it again. */
+  const finish = (): void => {
+    done.current = true
+    if (field.current === own.current) field.current = undefined
+  }
+  const commit = (move: CellMove, text = draft): boolean => {
+    if (done.current) return true
+    const why = onCommit(text, move)
+    if (why == null) finish()
+    table.say(why ?? '')
+    if (why != null) refusal.value = withTiming(1, EASE_IN_MS)
+    return why == null
+  }
+  /** A key's commit: a refused text stays, selected, to be typed over. */
+  const commitByKey = (move: CellMove, text?: string): void => {
+    keyed.current = true
+    if (commit(move, text)) return
+    keyed.current = false
+    selectAllAfterFocus(input.current, () => draft.length)
+  }
+  const latest = useRef({ commit, finish })
+  latest.current = { commit, finish }
+  useEffect(() => {
+    const cell: OpenCell = {
+      commit: () => latest.current.commit('stay'),
+      drop: () => {
+        keyed.current = true
+        latest.current.finish()
+      }
+    }
+    own.current = cell
+    field.current = cell
+    const stop = focusWhenShown(input.current, () => !done.current)
+    return () => {
+      stop()
+      // The screen goes with the cell still open: what was typed is kept.
+      if (!done.current) latest.current.commit('stay')
+      if (field.current === cell) field.current = undefined
+    }
+  }, [field, keyed])
+  // A phone's keyboard covers the bottom of the screen; the field there
+  // scrolls up above it once it is up, or at once when it already is.
+  useEffect(() => {
+    if (Platform.OS === 'web' || scrollToKeyboard == null) return
+    const reveal = (): void => {
+      revealAboveKeyboard(input.current, scrollToKeyboard)
+    }
+    const shown = Keyboard.addListener('keyboardDidShow', reveal)
+    if (Keyboard.isVisible()) reveal()
+    return () => {
+      shown.remove()
+    }
+  }, [scrollToKeyboard])
+  const change = (next: string): void => {
+    if (done.current) return
+    // A phone's own Paste types a copied block of cells into the field.
+    if (next.includes('\t') && at != null && table.paste(at, next)) return
+    const parts = next.split('\n')
+    if (twoLines && Platform.OS !== 'web' && next !== draft) {
+      // A phone's Enter comes as the line break it typed.
+      const last = parts.length - 1
+      if (parts.length > 2 && parts[last] === '') {
+        commitByKey('down', parts.slice(0, last).join('\n'))
+        return
+      }
+      if (next === '\n' || (parts.length === 3 && draft.includes('\n'))) {
+        // Typed on the first line: the draft, which React Native puts back,
+        // stands, and its second line is selected.
+        setTimeout(() => {
+          selectSecondLine(input.current, draft)
+        }, 0)
+        return
+      }
+    }
+    if (accepts?.(next) === false) {
+      refusal.value = withSequence(
+        ReduceMotion.Never,
+        withTiming(1, EASE_IN_MS),
+        withTiming(0, EASE_OUT_MS)
+      )
+      return
+    }
+    refusal.value = withTiming(0, EASE_OUT_MS)
+    table.say('')
+    setDraft(next)
+  }
+  const webKey = (event: NativeSyntheticEvent<unknown>): void => {
+    const key = event.nativeEvent as {
+      key: string
+      shiftKey?: boolean
+      isComposing?: boolean
+      keyCode?: number
+    }
+    if (key.isComposing === true || key.keyCode === 229) return
+    if (!['Enter', 'Tab', 'Escape'].includes(key.key)) return
+    event.stopPropagation()
+    if (
+      key.key === 'Enter' &&
+      key.shiftKey !== true &&
+      twoLines &&
+      caretOnFirstLine(input.current, draft)
+    ) {
+      // With no second line yet, the key's own line break starts it.
+      if (!draft.includes('\n')) return
+      event.preventDefault()
+      selectSecondLine(input.current, draft)
+      return
+    }
+    event.preventDefault()
+    if (key.key === 'Escape') {
+      finish()
+      keyed.current = true
+      table.say('')
+      onCancel()
+    } else if (key.key === 'Enter')
+      commitByKey(key.shiftKey === true ? 'up' : 'down')
+    else commitByKey(key.shiftKey === true ? 'left' : 'right')
+  }
+  return (
+    <Animated.View style={[styles.field, { height }, border]}>
+      <TextInput
+        ref={input}
+        testID={testID == null ? undefined : `${testID}-input`}
+        accessibilityLabel={`Edit ${label}`}
+        value={draft}
+        multiline={twoLines}
+        autoCorrect={false}
+        autoCapitalize="none"
+        selectTextOnFocus
+        keyboardType={keyboardType}
+        returnKeyType={twoLines ? 'default' : 'next'}
+        submitBehavior={twoLines ? 'newline' : 'submit'}
+        onFocus={() => {
+          // A tick later too, so typing replaces the text on every platform.
+          selectAllAfterFocus(input.current, () => draft.length)
+        }}
+        onChangeText={change}
+        onSubmitEditing={() => {
+          if (Platform.OS !== 'web' && !twoLines) commitByKey('down')
+        }}
+        onBlur={() => {
+          commit('stay')
+        }}
+        {...(Platform.OS === 'web' ? { onKeyPress: webKey } : {})}
+        style={[styles.input, style]}
+      />
+    </Animated.View>
+  )
+}
+
+export interface SpreadsheetRow {
+  id: string
+  name: string
+}
+
+export interface SpreadsheetColumn {
+  id: string
+  title: string
+  widthRem: number
+  /** The title as read out, when the drawn one is short. */
+  spoken?: string
+}
+
+export interface SpreadsheetTableProps<R extends SpreadsheetRow> {
+  nameTitle: string
+  /** Kept between renders: a new list is news to `useLeaving`. */
+  rows: readonly R[]
+  columns: readonly SpreadsheetColumn[]
+  cell: (row: R, column: SpreadsheetColumn) => React.ReactNode
+  /** The head's height, in points; room for a title of two lines if left out. */
+  headerHeight?: number
+  /**
+   * What a copy of a cell gives, or undefined for the browser's own. `typed`
+   * is the whole text selected in its field, when that is open.
+   */
+  copyText?: (at: CellPosition, typed?: string) => string | undefined
+  /**
+   * Takes text pasted on a cell, and says whether it did: with the cell's
+   * field open (`typing`), text it leaves is typed into the field.
+   */
+  onPaste?: (at: CellPosition, text: string, typing: boolean) => boolean
+  /** Scrolls the screen so an open cell sits `gap` above the keyboard. */
+  scrollToKeyboard?: (input: Input, gap: number) => void
+  testID?: string
+}
+
+const rowKey = (row: SpreadsheetRow): string => row.id
+
+/** A column's cell in one row, whose place along the table its field holds. */
+function BodyCell({
+  rowId,
+  columnId,
+  width,
+  nodes,
+  children
+}: CellPosition & {
+  width: number
+  /** Where each cell is drawn, for the cell that has the focus. */
+  nodes: Map<unknown, CellPosition>
+  children: React.ReactNode
+}): React.ReactElement {
+  const box = useRef<Button>(null)
+  const span = useRef<WideTableSpan | undefined>(undefined)
+  const within = useMemo(
+    () => ({ at: { rowId, columnId }, span }),
+    [rowId, columnId]
+  )
+  useEffect(() => {
+    const node = box.current
+    nodes.set(node, within.at)
+    return () => {
+      nodes.delete(node)
+    }
+  }, [nodes, within])
+  return (
+    <View
+      ref={box}
+      style={{ width }}
+      onLayout={(event: LayoutChangeEvent) => {
+        const { layout } = event.nativeEvent
+        span.current = { x: layout.x, width: layout.width }
+      }}
+    >
+      <BodyCellContext.Provider value={within}>
+        {children}
+      </BodyCellContext.Provider>
+    </View>
+  )
+}
+
+/**
+ * A table typed in place, in the division grid's frame: the rows' names stay
+ * put while their cells scroll sideways beside them. `cell` draws each one,
+ * with `SpreadsheetCell` for a value that is typed. A row that comes grows in,
+ * one that goes shrinks out, and a new order slides each to its place. A
+ * refused text's reason is said under the table. On the web a copy or a paste
+ * goes to the cell that has the focus.
+ */
+export function SpreadsheetTable<R extends SpreadsheetRow>(
+  props: SpreadsheetTableProps<R>
+): React.ReactElement {
+  return (
+    <CardThemeScope>
+      <TableFrame {...props} />
+    </CardThemeScope>
+  )
+}
+
+/** The table, in the colours that read on its card. */
+function TableFrame<R extends SpreadsheetRow>({
+  nameTitle,
+  rows,
+  columns,
+  cell,
+  headerHeight,
+  copyText,
+  onPaste,
+  scrollToKeyboard,
+  testID
+}: SpreadsheetTableProps<R>): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const phone = useBreakpoint() === 'phone'
+  const [why, setWhy] = useState('')
+  const nudge = useNudge()
+  const said = useRef('')
+  const field = useRef<OpenCell | undefined>(undefined)
+  const [nodes] = useState(() => new Map<unknown, CellPosition>())
+  const clipboard = useRef({ copyText, onPaste })
+  clipboard.current = { copyText, onPaste }
+  const say = useCallback(
+    (message: string): void => {
+      if (message === said.current) return
+      said.current = message
+      setWhy(message)
+      nudge()
+    },
+    [nudge]
+  )
+  const paste = useCallback(
+    (at: CellPosition, text: string): boolean => {
+      const typing = field.current != null
+      if (clipboard.current.onPaste?.(at, text, typing) !== true) return false
+      field.current?.drop()
+      say('')
+      return true
+    },
+    [say]
+  )
+  const actions = useMemo<TableActions>(
+    () => ({ say, field, paste, scrollToKeyboard }),
+    [say, paste, scrollToKeyboard]
+  )
+  const copies = copyText != null || onPaste != null
+  // Heard on the page: with nothing selected, Chromium aims a copy or a paste
+  // at the page's body rather than at the button that has the focus.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !copies) return
+    const focusedCell = (): CellPosition | undefined => {
+      for (
+        let node = webPage.document.activeElement;
+        node != null;
+        node = node.parentElement
+      ) {
+        const at = nodes.get(node)
+        if (at != null) return at
+      }
+      return undefined
+    }
+    const onCopy = (event: WebClipboardEvent): void => {
+      const at = focusedCell()
+      if (at == null) return
+      let typed: string | undefined
+      if (field.current != null) {
+        const input = webPage.document.activeElement as WebField
+        // Part of a field's text is copied as it stands.
+        if (
+          input.selectionStart !== 0 ||
+          input.selectionEnd !== input.value.length
+        )
+          return
+        typed = input.value
+      }
+      const text = clipboard.current.copyText?.(at, typed)
+      if (text == null) return
+      event.preventDefault()
+      copyChatText(text).catch(() => {
+        say('That could not be copied.')
+      })
+    }
+    const onPasted = (event: WebClipboardEvent): void => {
+      const at = focusedCell()
+      const text = event.clipboardData?.getData('text') ?? ''
+      if (at == null || text === '') return
+      if (paste(at, text)) event.preventDefault()
+    }
+    webPage.document.addEventListener('copy', onCopy)
+    webPage.document.addEventListener('paste', onPasted)
+    return () => {
+      webPage.document.removeEventListener('copy', onCopy)
+      webPage.document.removeEventListener('paste', onPasted)
+    }
+  }, [copies, nodes, paste, say])
+  const drawn = useLeaving(rows, rowKey)
+  const { order } = useListOrder(rows.map(rowKey))
+  const reordered = useReorderedTransition(order, false)
+  // With Reduce Motion on, what moves the table cross-fades it whole, except
+  // in a render that changes its own height.
+  const { moved, resized } = useMovedAround(
+    new Map([[TABLE, `${why} ${rows.map(rowKey).join(' ')}`]])
+  )
+  const head = [
+    styles.row,
+    { height: headerHeight ?? theme.rem(HEADER_HEIGHT_REM) }
+  ]
+  const body = [styles.row, styles.body]
+  /** One half of each row, which comes, goes and moves with its other half. */
+  const half = (
+    draw: (row: R) => React.ReactNode,
+    onGone?: (key: string) => void
+  ): React.ReactElement[] =>
+    drawn.entries.map(({ key, item, shown, fresh }) => (
+      <Reveal
+        key={key}
+        shown={shown}
+        appear={fresh}
+        layout={shown ? reordered : undefined}
+        onGone={() => {
+          onGone?.(key)
+        }}
+      >
+        {shown && draw(item)}
+      </Reveal>
+    ))
+  return (
+    <TableContext.Provider value={actions}>
+      <Animated.View
+        layout={resized.has(TABLE) ? undefined : moved}
+        style={styles.card}
+        testID={testID}
+      >
+        <View style={styles.table}>
+          <View style={[styles.names, { width: theme.rem(phone ? 10 : 12) }]}>
+            <View style={head}>
+              <Text style={[styles.name, styles.headText]}>{nameTitle}</Text>
+            </View>
+            {half(row => (
+              <View style={body}>
+                <Text numberOfLines={2} style={[styles.name, styles.rowName]}>
+                  {row.name}
+                </Text>
+              </View>
+            ))}
+          </View>
+          <View style={styles.cells}>
+            <WideTable>
+              <View style={head}>
+                {columns.map(column => (
+                  <Text
+                    key={column.id}
+                    accessibilityLabel={column.spoken}
+                    style={[
+                      styles.headCell,
+                      styles.headText,
+                      { width: theme.rem(column.widthRem) }
+                    ]}
+                  >
+                    {column.title}
+                  </Text>
+                ))}
+              </View>
+              {half(
+                row => (
+                  <View style={body}>
+                    {columns.map(column => (
+                      <BodyCell
+                        key={column.id}
+                        rowId={row.id}
+                        columnId={column.id}
+                        nodes={nodes}
+                        width={theme.rem(column.widthRem)}
+                      >
+                        {cell(row, column)}
+                      </BodyCell>
+                    ))}
+                  </View>
+                ),
+                drawn.gone
+              )}
+            </WideTable>
+          </View>
+        </View>
+        <Reveal resizes shown={why !== ''}>
+          <CrossFade id={why} hold>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {why}
+            </Text>
+          </CrossFade>
+        </Reveal>
+      </Animated.View>
+    </TableContext.Provider>
+  )
+}
+
+/** The table's own key for `useMovedAround`. */
+const TABLE = 'table'
+
+/** Room for a head of two lines, as the division grid's. */
+const HEADER_HEIGHT_REM = 3.25
+
+const getStyles = cacheStyles((theme: Theme) => ({
+  card: {
+    backgroundColor: theme.cardBackgroundColor,
+    borderRadius: theme.rem(0.75),
+    paddingVertical: theme.rem(0.25),
+    overflow: 'hidden' as const
+  },
+  table: { flexDirection: 'row' as const },
+  // A rule down the names' side, where the cells slide under.
+  names: {
+    flexShrink: 0,
+    borderRightWidth: 1,
+    borderRightColor: theme.defaultBorderColor
+  },
+  // As wide as the cells, or the rest of the card, scrolling within it.
+  cells: { flexGrow: 1, flexShrink: 1 },
+  row: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.defaultBorderColor
+  },
+  body: { height: theme.rem(SPREADSHEET_ROW_REM) },
+  headText: {
+    fontFamily: theme.semiBoldTextFont,
+    fontSize: theme.rem(0.75),
+    color: theme.secondaryTextColor,
+    textTransform: 'uppercase' as const
+  },
+  headCell: { paddingHorizontal: theme.rem(0.375) },
+  name: { flex: 1, paddingHorizontal: theme.rem(1) },
+  rowName: {
+    fontFamily: theme.semiBoldTextFont,
+    fontSize: theme.rem(1),
+    color: theme.primaryTextColor
+  },
+  cell: { paddingHorizontal: theme.rem(0.375) },
+  button: { justifyContent: 'center' as const },
+  value: { fontFamily: theme.regularTextFont },
+  field: { borderWidth: 1, justifyContent: 'center' as const },
+  input: {
+    width: '100%' as const,
+    padding: 0,
+    fontFamily: theme.regularTextFont,
+    color: theme.inputTextColor
+  },
+  error: {
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.9375),
+    color: theme.dangerColor,
+    paddingHorizontal: theme.rem(0.75),
+    paddingVertical: theme.rem(0.5)
+  },
+  pressed: { opacity: 0.6 }
+}))

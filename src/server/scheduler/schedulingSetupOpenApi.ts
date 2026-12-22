@@ -1,3 +1,8 @@
+import {
+  MAX_SHARE_TEAMS,
+  PRACTICE_MINUTES,
+  WINDOW_PRACTICE
+} from '../../common/practiceSettings'
 import { FIELD_SIZES, MAX_VENUE_USE_FIELDS } from '../../common/venues'
 import { timedBlackoutsSchema } from '../venues/venuesOpenApi'
 
@@ -16,26 +21,35 @@ export const weeklyHours = {
   }
 }
 
+/** What each practice date window sets for the practices in its dates. */
+const windowPractice = {
+  practiceMinutes: {
+    type: 'integer',
+    description: 'How long the window’s practices are.',
+    minimum: PRACTICE_MINUTES.min,
+    maximum: PRACTICE_MINUTES.max,
+    multipleOf: 30,
+    default: WINDOW_PRACTICE.practiceMinutes
+  },
+  sameSlot: {
+    type: 'boolean',
+    description: 'Prefer the same day, time and field each week.',
+    default: WINDOW_PRACTICE.sameSlot
+  },
+  shareTeams: {
+    type: 'integer',
+    description:
+      'How many other teams of the division may share one practice slot.',
+    minimum: 0,
+    maximum: MAX_SHARE_TEAMS,
+    default: WINDOW_PRACTICE.shareTeams
+  }
+}
+
 const practiceSettings = {
   type: 'object',
   properties: {
     fieldIds: { type: 'array', items: { type: 'string' }, default: [] },
-    practiceMinutes: {
-      type: 'integer',
-      minimum: 30,
-      maximum: 240,
-      multipleOf: 30,
-      default: 90
-    },
-    sameSlot: { type: 'boolean', default: true },
-    shareTeams: {
-      type: 'integer',
-      description:
-        'How many other teams of the division may share one practice slot.',
-      minimum: 0,
-      maximum: 4,
-      default: 0
-    },
     blocks: {
       type: 'array',
       maxItems: 20,
@@ -56,7 +70,8 @@ const practiceSettings = {
             description: 'Practice hours use 30-minute steps in local time.'
           },
           weekdayPractices: { type: 'integer', minimum: 0, maximum: 7 },
-          weekendPractices: { type: 'integer', minimum: 0, maximum: 2 }
+          weekendPractices: { type: 'integer', minimum: 0, maximum: 2 },
+          ...windowPractice
         }
       }
     },
@@ -66,7 +81,61 @@ const practiceSettings = {
       maxItems: 366,
       default: []
     },
-    timedBlackouts: { ...timedBlackoutsSchema, default: [] }
+    timedBlackouts: { ...timedBlackoutsSchema, default: [] },
+    teamPreferences: {
+      type: 'object',
+      description:
+        'Teams’ preferred practice times by team id, at most one a weekday. A team outside the division is dropped.',
+      additionalProperties: {
+        type: 'array',
+        maxItems: 7,
+        items: {
+          type: 'object',
+          required: ['weekday', 'on', 'start', 'end'],
+          properties: {
+            weekday: {
+              type: 'integer',
+              minimum: 0,
+              maximum: 6,
+              description: '0 is Sunday.'
+            },
+            on: {
+              type: 'boolean',
+              description: 'Off keeps the time and prefers nothing.'
+            },
+            start: { type: 'string', pattern: '^\\d{2}:(00|30)$' },
+            end: {
+              type: 'string',
+              pattern: '^\\d{2}:(00|30)$',
+              description: 'After start; 24:00 is the day’s end.'
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * What a save takes: what it leaves out of a window keeps that of the stored
+ * window with the same first day, else takes the older division-wide value,
+ * and preferences it leaves out stay as stored.
+ */
+const sentPractices = {
+  ...practiceSettings,
+  properties: {
+    ...practiceSettings.properties,
+    ...Object.fromEntries(
+      Object.entries(windowPractice).map(([name, schema]) => [
+        name,
+        {
+          ...schema,
+          deprecated: true,
+          description:
+            'From apps before each window had its own: for the windows that leave it out and are new.'
+        }
+      ])
+    )
   }
 }
 
@@ -74,12 +143,10 @@ export const savedPractices = {
   ...practiceSettings,
   required: [
     'fieldIds',
-    'practiceMinutes',
-    'sameSlot',
-    'shareTeams',
     'blocks',
     'blackouts',
-    'timedBlackouts'
+    'timedBlackouts',
+    'teamPreferences'
   ]
 }
 
@@ -347,12 +414,12 @@ export function schedulingSetupPaths(
         summary: 'Replace a division’s practice settings',
         security: [{ bearer: [] }],
         description:
-          'For an admin of the division’s league. A chosen field of a venue the league does not own joins the league’s added fields. With addedFieldIds, such a field that the league lists nowhere, the division does not practise on, and addedFieldIds does not name is left out as stale, from a screen that read before another admin turned it off; the answer is the settings as saved, without it.',
+          'For an admin of the division’s league. A chosen field of a venue the league does not own joins the league’s added fields. With addedFieldIds, such a field that the league lists nowhere, the division does not practise on, and addedFieldIds does not name is left out as stale, from a screen that read before another admin turned it off; the answer is the settings as saved, without it. A window that leaves out its practice length, same day or sharing keeps those of the stored window with the same first day, else takes the division-wide value sent, else the default; teamPreferences left out stay as stored.',
         parameters: [pathId('divisionId')],
         requestBody: jsonBody({
-          ...practiceSettings,
+          ...sentPractices,
           properties: {
-            ...practiceSettings.properties,
+            ...sentPractices.properties,
             addedFieldIds: {
               type: 'array',
               items: { type: 'string' },

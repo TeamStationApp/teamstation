@@ -1348,13 +1348,12 @@ export interface DivisionTeamFlagsTable {
 export interface DivisionPracticeSettingsTable {
   division_id: string
   field_ids: Generated<string[]>
-  practice_minutes: Generated<number>
-  same_slot: Generated<boolean>
-  /** How many other teams of the division may share one practice slot, 0 to 4. */
-  share_teams: Generated<number>
+  /** The date windows, each with its practice length, same day and sharing. */
   blocks: ColumnType<unknown, string | undefined, string>
   blackouts: CalendarDates
   timed_blackouts: ColumnType<unknown, string | undefined, string>
+  /** Teams' preferred practice times, by team id. */
+  team_preferences: ColumnType<unknown, string | undefined, string>
   updated_at: Generated<Date>
 }
 

@@ -28,7 +28,10 @@ const block = {
   until: '2027-03-07',
   hours,
   weekdayPractices: 1,
-  weekendPractices: 0
+  weekendPractices: 0,
+  practiceMinutes: 90,
+  sameSlot: true,
+  shareTeams: 0
 }
 const p = {
   key: 'one',
@@ -50,12 +53,10 @@ const snapshot: calendars.PracticeSnapshot = {
         timezone: 'UTC',
         settings: {
           fieldIds: ['f'],
-          sameSlot: true,
-          shareTeams: 0,
-          practiceMinutes: 90,
           blocks: [block],
           blackouts: [],
-          timedBlackouts: []
+          timedBlackouts: [],
+          teamPreferences: {}
         }
       }
     ],
@@ -248,8 +249,17 @@ describe('practice previews and publication', () => {
       startAt: '2027-03-01T17:30:00.000Z',
       endAt: '2027-03-01T19:00:00.000Z'
     }
+    // The next week's window shares a slot with more teams, and has no say
+    // over this week's.
+    const windows = {
+      blocks: [
+        { ...block, shareTeams: 2 },
+        { ...block, from: '2027-03-08', until: '2027-03-14', shareTeams: 4 }
+      ]
+    }
     const shared = (
-      fieldBusy: calendars.PracticeSnapshot['input']['fieldBusy']
+      fieldBusy: calendars.PracticeSnapshot['input']['fieldBusy'],
+      settings: object = windows
     ): typeof open => ({
       ...open,
       result: { practices: [p, second], shortfalls: [] },
@@ -263,7 +273,7 @@ describe('practice previews and publication', () => {
               teamIds: ['t', 'u'],
               settings: {
                 ...snapshot.input.divisions[0].settings,
-                shareTeams: 2
+                ...settings
               }
             }
           ],
@@ -280,7 +290,7 @@ describe('practice previews and publication', () => {
       async db => {
         // The first practice joins two published practices of its division in
         // its slot, once each, and not the one of another division there.
-        row = shared([
+        const holds = [
           {
             fieldId: 'f',
             start,
@@ -316,9 +326,20 @@ describe('practice previews and publication', () => {
             divisionId: 's',
             teamId: 'z'
           }
-        ])
+        ]
+        row = shared(holds)
         const joined = await practicePreviewFor(db, actor, 'p')
         expect(joined.joinedTeamIds).deep.equals({ one: ['v', 'w'] })
+        // A preview prepared before windows had their own share holds one for
+        // the division.
+        const { from, until, weekdayPractices, weekendPractices } = block
+        row = shared(holds, {
+          shareTeams: 1,
+          blocks: [{ from, until, hours, weekdayPractices, weekendPractices }]
+        })
+        expect(
+          (await practicePreviewFor(db, actor, 'p')).joinedTeamIds
+        ).deep.equals({ one: ['v'] })
         expect(joined).not.have.property('fieldBusy')
         expect(JSON.stringify(joined)).not.includes('"y"')
         // Games and other divisions' practices hold the field whole: nothing
