@@ -76,6 +76,7 @@ import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useScreenBottom } from '../components/Screen'
 import { TabPages } from '../components/TabPages'
+import { useFadedChange } from '../components/useFadedChange'
 import { usePinnedTabs } from '../components/usePinnedTabs'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
@@ -344,6 +345,27 @@ function teamStatsOf(
     away: side(linescore.away, linescore.home),
     home: side(linescore.home, linescore.away)
   }
+}
+
+/**
+ * The page under the header. A change of `arrangement`, which names what
+ * stands in the card and the pills, moves all that is under them, and can
+ * open another section: they ease it (`GameHeroCard`, `PillTabs`,
+ * `TabPages`), and with Reduce Motion on the page stays as it was until it
+ * has faded out.
+ */
+function EasedGamePage(props: {
+  gameId: string
+  arrangement: string
+  children: React.ReactNode
+}): React.ReactElement {
+  const page = useFadedChange(props.children, props.arrangement, props.gameId)
+  const styles = getStyles(useTheme())
+  return (
+    <Animated.View style={[styles.tabPane, page.style]} testID="gameSection">
+      {page.value}
+    </Animated.View>
+  )
 }
 
 /**
@@ -737,7 +759,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               await refreshGame(event.type === 'resync')
             })
             .catch(() => undefined)
-          setBox(undefined)
+          // The box is read again too, and stays on show meanwhile.
+          setBoxNews(count => count + 1)
         }
       })
     } catch {
@@ -803,6 +826,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [withheld, setWithheld] = useState<string | null>(null)
   const [dropped, setDropped] = useState(0)
   const [box, setBox] = useState<BoxScoreData | undefined>(undefined)
+  /** How many notices the box score has had to be read again for. */
+  const [boxNews, setBoxNews] = useState(0)
   // A coach of both teams, choosing which to coach.
   const [choosingCoach, setChoosingCoach] = useState(false)
   /**
@@ -1333,8 +1358,23 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   // tables are kept for members.
   const gameLoaded = game != null
   const reveals = useSceneReveals()
-  const boxRead = useRef(reveals)
+  /** The read whose answer is awaited; one is out at a time. */
+  const boxReading = useRef<object | null>(null)
+  /** What the last read had heard of when it went out: none before the first. */
+  const boxRead = useRef<{ news: number; reveals: number } | null>(null)
+  const [boxReads, setBoxReads] = useState(0)
+  // `refreshGame` is another with another game, which clears the box.
+  const boxGame = useRef(refreshGame)
   useEffect(() => {
+    if (boxGame.current !== refreshGame) {
+      // An answer still on its way is the last game's, and is dropped. This
+      // game's is read once the screen has let the last one go.
+      boxGame.current = refreshGame
+      boxReading.current = null
+      boxRead.current = null
+      setBoxReads(count => count + 1)
+      return
+    }
     if (
       tab !== 'boxScore' ||
       !gameLoaded ||
@@ -1342,23 +1382,38 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       props.signedIn !== true
     )
       return
-    // Kept, but for a name corrected on a screen pushed over this one.
-    if (box != null && boxRead.current === reveals) return
-    boxRead.current = reveals
-    let live = true
-    client
-      .boxScore(gameId)
-      .then(rows => {
-        if (live) setBox(rows)
-      })
-      .catch(() => {
-        if (live) setBox({ batting: [], pitching: [], stats: undefined })
-      })
-    return () => {
-      live = false
+    // However much is heard while a read is out, one more follows it.
+    if (boxReading.current != null) return
+    // Kept, but for a notice, or a name corrected on a screen pushed over
+    // this one.
+    const read = boxRead.current
+    if (read?.news === boxNews && read.reveals === reveals) return
+    boxRead.current = { news: boxNews, reveals }
+    const reading = {}
+    boxReading.current = reading
+    const answered = (
+      next: (shown: BoxScoreData | undefined) => BoxScoreData
+    ): void => {
+      if (boxReading.current !== reading) return
+      boxReading.current = null
+      setBox(next)
+      setBoxReads(count => count + 1)
     }
+    client.boxScore(gameId).then(
+      rows => {
+        answered(() => rows)
+      },
+      () => {
+        // A box on show stays until the next notice.
+        answered(
+          shown => shown ?? { batting: [], pitching: [], stats: undefined }
+        )
+      }
+    )
   }, [
-    box,
+    boxNews,
+    boxReads,
+    refreshGame,
     client,
     nonMemberView,
     gameId,
@@ -2334,6 +2389,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           still: Platform.OS === 'web' && tab === 'watch'
         }
 
+  const teamStats = nonMemberView ? null : teamStatsOf(game.linescore)
+  const statusLine = game.status === 'scheduled' ? '' : gameStatusLine(game)
   const heroCard =
     game.eventKind === 'event' ? (
       <Card testID="event-hero" style={styles.eventHero}>
@@ -2378,7 +2435,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         homeName={game.homeTeamName}
         awayScore={game.awayScore}
         homeScore={game.homeScore}
-        status={game.status === 'scheduled' ? '' : gameStatusLine(game)}
+        status={statusLine}
         live={game.isGameLive === true}
         // The hero's Live button stands in for the inline label. A game the
         // server calls live that gets no button (a scheduled game with
@@ -2404,11 +2461,13 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               )
         }
         dateNumberOfLines={0}
-        teamStats={nonMemberView ? null : teamStatsOf(game.linescore)}
+        teamStats={teamStats}
         onOpenAwayTeam={openSide(game.awayTeamId)}
         onOpenHomeTeam={openSide(game.homeTeamId)}
         actions={actionButtons}
         replay={replayButton ?? undefined}
+        // The game goes live, and ends, with the page on show.
+        eases
       />
     )
   // A held game says so above its hero, as the Score and Coach screens do.
@@ -3005,6 +3064,15 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     </View>
   )
 
+  // What stands in the card and the pills: a change of it moves what is under.
+  const arrangement = JSON.stringify([
+    replayButton?.kind ?? null,
+    game.isGameLive === true ? null : statusLine,
+    teamStats?.away != null || teamStats?.home != null,
+    heroActions.length > 0,
+    pills.map(pill => pill.id)
+  ])
+
   return (
     <>
       {/* Every live pill on the page holds still while it stands down:
@@ -3012,7 +3080,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           nobody sees still commits the tree every frame on Android. */}
       <LivePillHeld value={standDown}>
         <View style={styles.watch}>
-          <View style={styles.tabPane} testID="gameSection">
+          <EasedGamePage gameId={gameId} arrangement={arrangement}>
             {/*
             Watch is a layout of its own, a full-height scroller like the
             sections' Screen, with the same hero and pills in the same place:
@@ -3092,7 +3160,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               right={theme.rem(1)}
               onPress={resumePlays}
             />
-          </View>
+          </EasedGamePage>
         </View>
       </LivePillHeld>
       {membershipWarning != null && props.signedIn !== null && (
