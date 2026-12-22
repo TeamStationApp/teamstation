@@ -142,6 +142,13 @@ function appScreenDetail(appId: string): string {
 /** The detail `browserInFront` names for a read with no other app's ids. */
 const NO_APP_IDS = 'a screen with no app’s ids'
 
+/** Whether a read is Chrome's with nothing to compare: an empty URL bar, or its toolbar with no bar. */
+function isChromeUnreadable(nodes: readonly PublicNode[]): boolean {
+  return nodes.some(
+    node => node.id === CHROME_URL_BAR || node.id === CHROME_TOOLBAR
+  )
+}
+
 /** The packages whose ids a flattened hierarchy carries. */
 function packagesIn(nodes: readonly PublicNode[]): Set<string> {
   const packages = new Set<string>()
@@ -207,9 +214,10 @@ export function browserInFront(
 /**
  * Waits until the phone's browser holds the screen with the opened page
  * (`browserInFront`), and writes the last hierarchy read to `evidence` (a
- * path in the run directory) however it ends. At the timeout, a browser whose
- * content was unreadable on every read after the app left is Blocked on Mason
- * not exposing it; anything else seen in front fails, naming it. A read with
+ * path in the run directory) however it ends. At the timeout, Chrome that
+ * replaced the app and stayed unreadable on every read after (nothing else
+ * seen) is Blocked on Mason not exposing it; anything else fails, naming the
+ * last readable thing in front (the app's own screen when it never left). A read with
  * only the packages the app's own screen carried (on a Samsung phone, the
  * launcher's Edge panel handle) is a transition frame, not another app.
  */
@@ -227,16 +235,25 @@ export async function awayFromApp(
   const baseline = new Set<string>()
   // The last read, after the app left, that showed something other than the page.
   let elsewhere: BrowserFront | undefined
+  // The last read that was not unreadable, the app's own screen included.
+  let lastReadable: BrowserFront | undefined
+  // Whether Chrome replaced the app: an unreadable Chrome read (an empty URL
+  // bar, or its toolbar with no bar) after the last read of the app's screen.
+  let left = false
   try {
     for (;;) {
       last = await m.hierarchy()
       const nodes = flattenPublicHierarchy(last)
       now = browserInFront(nodes, appId, opened, baseline)
       if (now.front === 'in-front') return
-      if (now.detail === appScreen)
+      if (now.front !== 'unreadable') lastReadable = now
+      if (now.detail === appScreen) {
+        left = false
         for (const pkg of packagesIn(nodes)) baseline.add(pkg)
-      else if (now.front === 'other' && now.detail !== NO_APP_IDS)
+      } else if (now.front === 'other' && now.detail !== NO_APP_IDS)
         elsewhere = now
+      else if (now.front === 'unreadable' && isChromeUnreadable(nodes))
+        left = true
       if (Date.now() >= until) break
       await delay(100)
     }
@@ -244,14 +261,15 @@ export async function awayFromApp(
     if (last !== undefined)
       writeFileSync(evidence, JSON.stringify(last, null, 2) + '\n')
   }
-  if (now.front === 'unreadable' && elsewhere == null)
+  if (now.front === 'unreadable' && left && elsewhere == null)
     throw new BlockedError(
       masonGap(
         'android-chrome-content',
         `${now.detail}, not page text or URL-bar text for ${opened.url}`
       )
     )
-  const seen = now.front === 'unreadable' && elsewhere != null ? elsewhere : now
+  const seen =
+    now.front === 'unreadable' ? (elsewhere ?? lastReadable ?? now) : now
   assert.fail(
     `Expected the browser in front showing ${opened.url} (${opened.shows}), not ${seen.detail}`
   )
