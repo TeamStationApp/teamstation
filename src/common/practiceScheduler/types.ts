@@ -6,6 +6,11 @@ export interface PracticeInput {
     id: string
     timezone: string
     settings: PracticeSettings
+    /**
+     * The division's priority on each field it practices on, in whole tenths.
+     * A preparation from before them has none.
+     */
+    fieldRanks?: Record<string, number>
     teamIds: string[]
     /** Already scheduled practice dates for each team in this division's time zone. */
     practiceDates?: Record<string, string[]>
@@ -80,6 +85,11 @@ export interface PracticeShortfall {
   wanted: number
   placed: number
   cause: 'blackout' | 'noFieldTime' | 'teamBusy'
+  /**
+   * The build stopped at its time limit before it could place these. The cause
+   * is then `noFieldTime`, which an app from before this reads.
+   */
+  timeLimit?: true
 }
 
 export interface PracticeResult {
