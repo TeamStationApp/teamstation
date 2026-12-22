@@ -233,7 +233,10 @@ describe('a league’s schedule setup by season', () => {
       ] as const) {
         expect(
           await request(router, 'GET', undefined, true, path + query)
-        ).deep.equals({ crossSchedule: { ...run, leagues: [] } })
+        ).deep.equals({
+          crossSchedule: { ...run, leagues: [] },
+          leftLeagueIds: ['other']
+        })
         expect(read.mock.calls.at(-1)!.arguments.slice(1, 3)).deep.equals([
           'league',
           { seasonId }
