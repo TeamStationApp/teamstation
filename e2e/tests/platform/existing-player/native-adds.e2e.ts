@@ -7,15 +7,18 @@ import type { GoldenOptions } from '../../../core/visual'
 import {
   apiAs,
   APP_CARET,
+  bottomOf,
   caretSeen,
   home,
   keyboardAwayForChoice,
+  keyboardShown,
   labels,
   navTab,
   onScreen,
   openFalcons,
   openFalconsSettings,
   openRosters,
+  type PinOptions,
   pinUnderHeader,
   SCORING_CARET,
   settle,
@@ -23,6 +26,7 @@ import {
   STATUS_BAR_VARIES,
   tap,
   tapAboveTabBar,
+  tapUnderHeader,
   teamName
 } from '../../../rigs/platform/existingPlayerNative'
 import { seedGolden } from '../../../rigs/platform/seedMasks'
@@ -73,6 +77,12 @@ function withNoticeMasked(options: GoldenOptions): GoldenOptions {
     ...options,
     mask: [...(options.mask ?? []), { id: 'notification-row-.*' }]
   }
+}
+
+/** Player Settings' pin: Throws under the section pills, with its label. */
+const PLAYER_PIN: PinOptions = {
+  header: ['Back', 'Player sections', 'Teams'],
+  gap: 0.06
 }
 
 /** The Falcons' roster as their coach reads it through the API. */
@@ -172,9 +182,14 @@ export default defineHarness({
         expect: [{ text: 'Add to Roster' }, { text: 'Add as Pool Player' }],
         golden: await golden(m, world)
       })
+      // The sheet opens with the field focused and, on Android, often no
+      // keyboard up: there hideKeyboard sends Back, which the sheet's Modal
+      // takes and closes on, so the keyboard is put away only when shown.
+      const restBottom = await bottomOf(m, 'Jersey Number')
       await tap(m, 'Jersey Number')
       await m.inputText({ text: '50' })
-      await m.hideKeyboard()
+      if (ctx.surface === 'ios-app' || (await keyboardShown(m, restBottom)))
+        await m.hideKeyboard()
       await tap(m, 'Add to Roster')
       await m.assertVisible({
         text: '.*Their guardians were notified.*',
@@ -331,15 +346,14 @@ export default defineHarness({
       await m.assertVisible({ text: 'Throws Right', timeout: 15000 })
       // The form at the same place every run, Throws under the pinned
       // section tabs with its label, and Save clear of the floating tab bar.
-      await pinUnderHeader(m, 'Throws Right', {
-        header: ['Back', 'Player sections', 'Teams'],
-        gap: 0.06
-      })
+      await pinUnderHeader(m, 'Throws Right', PLAYER_PIN)
       await ctx.checkpoint('player-settings', {
         expect: [{ text: 'Throws Right' }, { text: 'Save' }],
         golden: await golden(m, world)
       })
-      await tap(m, 'Throws Right')
+      // Under the pinned section pills, a row not wholly clear of them takes
+      // the tap as a pill's.
+      await tapUnderHeader(m, 'Throws Right', 'Throws Right', PLAYER_PIN)
       await tap(m, 'Save')
       await ctx.checkpoint('player-settings-saved', {
         expect: [{ text: 'Saved.', timeout: 15000 }],

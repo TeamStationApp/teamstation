@@ -1,7 +1,18 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+import { PNG } from 'pngjs'
 
-import { headerBottom } from './existingPlayerNative'
+import {
+  bottomOf,
+  caretField,
+  caretSeen,
+  headerBottom,
+  keyboardShown,
+  keyboardShownIn,
+  PIN_DRAGS,
+  pinUnderHeader,
+  tapUnderHeader
+} from './existingPlayerNative'
 
 const SCREEN = { width: 1080, height: 2340 }
 interface Bounds {
@@ -16,6 +27,79 @@ const at = (y: number, height: number): Bounds => ({
   width: 1080,
   height
 })
+
+interface Swipe {
+  startX: number
+  startY: number
+  endX: number
+  endY: number
+}
+
+/**
+ * A phone showing a page under a Back header (bottom 100) and above a
+ * floating tab bar (top 2200): `Throws Right` sits at 1500 less how far the
+ * page is scrolled, and a drag scrolls it by what `moves` answers for the
+ * drag's length. `taps` records each tap's text.
+ */
+function fakePage(
+  moves: (length: number) => number,
+  start = 0,
+  extra: (offset: number) => object[] = () => []
+): {
+  m: any
+  swipes: Swipe[]
+  taps: string[]
+  offset: () => number
+} {
+  let offset = start
+  const swipes: Swipe[] = []
+  const taps: string[] = []
+  const m = {
+    hierarchy: async () => ({
+      bounds: at(0, 2340),
+      children: [
+        { accessibilityText: 'Back', bounds: { ...at(50, 50), width: 100 } },
+        { text: 'Throws Right', bounds: at(1500 - offset, 60) },
+        { id: 'tab-home', bounds: at(2200, 140) },
+        ...extra(offset)
+      ]
+    }),
+    scrollUntilVisible: async () => {},
+    waitForAnimationToEnd: async () => {},
+    swipe: async (swipe: Swipe) => {
+      swipes.push(swipe)
+      const length = swipe.startY - swipe.endY
+      offset += Math.sign(length) * moves(Math.abs(length))
+    },
+    tapOn: async ({ text }: { text: string }) => {
+      taps.push(text)
+    }
+  }
+  return { m, swipes, taps, offset: () => offset }
+}
+
+/** A page that scrolls at most 400 a drag, after a 30-unit touch slop. */
+const slowPage = (length: number): number =>
+  Math.min(400, Math.max(0, length - 30))
+
+/** A PNG of `width` by `height`, each pixel painted by `paint`. */
+function png(
+  width: number,
+  height: number,
+  paint: (x: number, y: number) => [number, number, number]
+): Buffer {
+  const image = new PNG({ width, height })
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const at = (y * width + x) * 4
+      const [r, g, b] = paint(x, y)
+      image.data[at] = r
+      image.data[at + 1] = g
+      image.data[at + 2] = b
+      image.data[at + 3] = 255
+    }
+  return PNG.sync.write(image)
+}
 
 describe('the existing-player rig', function () {
   describe('headerBottom', function () {
@@ -44,6 +128,233 @@ describe('the existing-player rig', function () {
     it('finds none when every match is lower than the top third', function () {
       const nodes = [{ accessibilityText: 'Back', bounds: at(2196, 144) }]
       expect(headerBottom(nodes, [/^(?:Back)$/s], SCREEN)).equals(0)
+    })
+  })
+
+  describe('pinUnderHeader', function () {
+    it('keeps dragging past three on a page with slop until the anchor is pinned', async function () {
+      const page = fakePage(slowPage)
+      await pinUnderHeader(page.m, 'Throws Right')
+      // Pinned 5 % of the screen (117) under the header's bottom (100).
+      expect(Math.abs(1500 - page.offset() - 217)).lessThanOrEqual(1)
+      expect(page.swipes.length).greaterThan(3)
+      expect(page.swipes.length).lessThanOrEqual(PIN_DRAGS)
+    })
+
+    it('drags down to an anchor above its place', async function () {
+      const page = fakePage(slowPage, 1400)
+      await pinUnderHeader(page.m, 'Throws Right')
+      expect(Math.abs(1500 - page.offset() - 217)).lessThanOrEqual(1)
+      expect(page.swipes[0].endY).greaterThan(page.swipes[0].startY)
+    })
+
+    it('throws with the offset left after eight drags of a page that does not move', async function () {
+      const page = fakePage(() => 0)
+      let thrown: unknown
+      try {
+        await pinUnderHeader(page.m, 'Throws Right')
+      } catch (error) {
+        thrown = error
+      }
+      expect(String(thrown)).matches(
+        /Throws Right is still 1283 from its place under the header after 8 drags/
+      )
+      expect(page.swipes.length).equals(PIN_DRAGS)
+    })
+
+    it('throws when the anchor or the header is missing', async function () {
+      const page = fakePage(slowPage)
+      let thrown: unknown
+      try {
+        await pinUnderHeader(page.m, 'Throws Left')
+      } catch (error) {
+        thrown = error
+      }
+      expect(String(thrown)).matches(/No Throws Left on screen/)
+      try {
+        await pinUnderHeader(page.m, 'Throws Right', { header: ['Teams'] })
+      } catch (error) {
+        thrown = error
+      }
+      expect(String(thrown)).matches(/No header \(Teams\)/)
+    })
+  })
+
+  describe('tapUnderHeader', function () {
+    it('taps a row clear of the header at once', async function () {
+      const page = fakePage(slowPage, 1283)
+      await tapUnderHeader(page.m, 'Throws Right', 'Throws Right')
+      expect(page.taps).deep.equals(['Throws Right'])
+      expect(page.swipes).deep.equals([])
+    })
+
+    it('pins again once when the row is under the header, then taps', async function () {
+      // At 80, its top is under the header's bottom (100).
+      const page = fakePage(slowPage, 1420)
+      await tapUnderHeader(page.m, 'Throws Right', 'Throws Right')
+      expect(page.swipes.length).greaterThan(0)
+      expect(page.taps).deep.equals(['Throws Right'])
+    })
+
+    it('throws rather than tap a row a re-pin leaves under the bars', async function () {
+      // Save sits under the tab bar whatever the page does.
+      const page = fakePage(slowPage, 1283, () => [
+        { text: 'Save', bounds: at(2210, 60) }
+      ])
+      let thrown: unknown
+      try {
+        await tapUnderHeader(page.m, 'Save', 'Throws Right')
+      } catch (error) {
+        thrown = error
+      }
+      expect(String(thrown)).matches(
+        /Save is not clear of the header and bars after a re-pin \(at y 2210–2270, band 147–2153\)/
+      )
+      expect(page.taps).deep.equals([])
+    })
+
+    it('throws for a row not on screen', async function () {
+      const page = fakePage(slowPage, 1283)
+      let thrown: unknown
+      try {
+        await tapUnderHeader(page.m, 'Bats Left', 'Throws Right')
+      } catch (error) {
+        thrown = error
+      }
+      expect(String(thrown)).matches(/Bats Left .*not on screen/)
+    })
+  })
+
+  describe('keyboardShown', function () {
+    const sheet = (children: object[]): any => ({
+      bounds: at(0, 2340),
+      children: [{ text: 'Jersey Number', bounds: at(1800, 60) }, ...children]
+    })
+
+    it("is true with a node of Android's input method window", function () {
+      expect(
+        keyboardShownIn(
+          sheet([
+            {
+              id: 'com.google.android.inputmethod.latin:id/keyboard_holder',
+              bounds: at(1400, 940)
+            }
+          ])
+        )
+      ).equals(true)
+      expect(
+        keyboardShownIn(
+          sheet([
+            {
+              id: 'com.samsung.android.honeyboard:id/keyboard',
+              bounds: at(1400, 940)
+            }
+          ])
+        )
+      ).equals(true)
+    })
+
+    it('is true with an iOS keyboard on screen', function () {
+      expect(
+        keyboardShownIn(
+          sheet([
+            { type: 'Application', bounds: at(0, 2340) },
+            { type: 'Keyboard', bounds: at(1400, 940) }
+          ])
+        )
+      ).equals(true)
+    })
+
+    it('is true when the focused field rose by more than a fifth of the screen', function () {
+      const tree = sheet([
+        { type: 'EditText', focused: true, bounds: at(1100, 100) }
+      ])
+      expect(keyboardShownIn(tree, 1860)).equals(true)
+      expect(keyboardShownIn(tree)).equals(false)
+    })
+
+    it('is false with the field focused where it sat and no keyboard', function () {
+      const tree = sheet([
+        { type: 'EditText', focused: true, bounds: at(1800, 100) }
+      ])
+      expect(keyboardShownIn(tree, 1860)).equals(false)
+      expect(keyboardShownIn(sheet([]), 1860)).equals(false)
+    })
+
+    it('reads the phone and the rest position through the hierarchy', async function () {
+      const m = {
+        hierarchy: async () =>
+          sheet([{ type: 'EditText', focused: true, bounds: at(1800, 100) }])
+      }
+      expect(await bottomOf(m, 'Jersey Number')).equals(1860)
+      expect(await bottomOf(m, 'Last name')).equals(undefined)
+      expect(await keyboardShown(m, 1860)).equals(false)
+    })
+  })
+
+  describe('caretField', function () {
+    const PLACEHOLDER = {
+      text: 'Search players',
+      type: 'StaticText',
+      bounds: { x: 60, y: 100, width: 120, height: 20 }
+    }
+    const INPUT = {
+      accessibilityText: 'Search players',
+      type: 'TextField',
+      bounds: { x: 20, y: 90, width: 340, height: 40 }
+    }
+    const root = (children: object[]): any => ({
+      bounds: { x: 0, y: 0, width: 400, height: 800 },
+      children
+    })
+
+    it("is the input's rectangle, not the placeholder's", function () {
+      expect(caretField(root([PLACEHOLDER, INPUT]))).deep.equals({
+        label: 'Search players',
+        x: 20,
+        y: 90,
+        w: 340,
+        h: 40
+      })
+    })
+
+    it('is the node reporting focus when one does', function () {
+      const focused = {
+        type: 'EditText',
+        focused: true,
+        bounds: { x: 10, y: 300, width: 380, height: 50 }
+      }
+      expect(caretField(root([PLACEHOLDER, INPUT, focused]))).deep.include({
+        x: 10,
+        y: 300
+      })
+    })
+
+    it('falls back to the largest labelled node, and to none', function () {
+      const box = { text: 'Search players', bounds: INPUT.bounds }
+      expect(caretField(root([PLACEHOLDER, box]))).deep.include({ w: 340 })
+      expect(caretField(root([]))).equals(undefined)
+    })
+
+    it("counts the caret's pixels in the input, left of the placeholder", async function () {
+      // The caret, 3 by 30, blinks at the input's left edge.
+      const shot = png(400, 800, (x, y) =>
+        x >= 25 && x < 28 && y >= 95 && y < 125 ? [52, 211, 153] : [0, 0, 0]
+      )
+      const m = {
+        hierarchy: async () => root([PLACEHOLDER, INPUT]),
+        waitForAnimationToEnd: async () => {},
+        screenshot: async () => shot
+      }
+      expect(await caretSeen(m, [[52, 211, 153]])).equals(90)
+    })
+
+    it('finds no caret without a field', async function () {
+      const m = {
+        hierarchy: async () => root([]),
+        waitForAnimationToEnd: async () => {}
+      }
+      expect(await caretSeen(m, [[52, 211, 153]])).equals(0)
     })
   })
 })

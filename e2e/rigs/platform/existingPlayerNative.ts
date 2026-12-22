@@ -4,10 +4,17 @@ import { PNG } from 'pngjs'
 
 import { makeId } from '../../../src/common/ids'
 import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
+import { keyboardOnScreen } from '../../core/keyboard'
 import { readJson } from '../../core/readback'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
-import { headerBottom, tabBarTop } from '../app/clearView'
+import {
+  clearBand,
+  type ClearNode,
+  clearOf,
+  headerBottom,
+  tabBarTop
+} from '../app/clearView'
 
 export { headerBottom, tabBarTop }
 
@@ -46,11 +53,8 @@ export interface Label {
   h: number
 }
 
-interface Node {
-  text?: string
-  accessibilityText?: string
-  id?: string
-  bounds?: { x: number; y: number; width: number; height: number }
+interface Node extends ClearNode {
+  focused?: boolean
   children?: Node[]
 }
 
@@ -145,6 +149,15 @@ export async function tapAboveTabBar(m: any, text: string): Promise<void> {
   await tap(m, text)
 }
 
+/** Where `pinUnderHeader` pins: under which header labels, how far below. */
+export interface PinOptions {
+  header?: string[]
+  gap?: number
+}
+
+/** The drags `pinUnderHeader` makes before it gives up. */
+export const PIN_DRAGS = 8
+
 /**
  * Puts a scrolled page at the same offset on every run, for its golden:
  * `scroll` and `scrollUntilVisible` stop wherever their fling ends (the
@@ -154,14 +167,16 @@ export async function tapAboveTabBar(m: any, text: string): Promise<void> {
  * of the screen's height below the header: the lowest node, in the screen's
  * top third, that reads one of `header`. Each drag is what is still to go
  * plus what the last one lost to the touch slop, slowly, so it hardly
- * flings, and the hierarchy is read again once the page is still: at most
- * three drags, until the anchor is within a unit of its place (a pixel on
- * Android, a point on iOS).
+ * flings, and the hierarchy is read again once the page is still, until
+ * the anchor is within a unit of its place (a pixel on Android, a point on
+ * iOS). A page that has not got there after `PIN_DRAGS` drags throws, with
+ * how far off the anchor still is: three were not always enough (the
+ * Player Settings form left under the section pills, the cloud iPhone).
  */
 export async function pinUnderHeader(
   m: any,
   anchor: string,
-  { header = ['Back'], gap = 0.05 }: { header?: string[]; gap?: number } = {}
+  { header = ['Back'], gap = 0.05 }: PinOptions = {}
 ): Promise<void> {
   const wanted = new RegExp(`^(?:${anchor})$`, 's')
   const heads = header.map(text => new RegExp(`^(?:${text})$`, 's'))
@@ -191,7 +206,11 @@ export async function pinUnderHeader(
     if (top === 0)
       throw new Error(`No header (${header.join(', ')}) to pin ${anchor} under`)
     const off = row.y - Math.round(top + screen.height * gap)
-    if (Math.abs(off) <= 1 || drag === 3) return
+    if (Math.abs(off) <= 1) return
+    if (drag === PIN_DRAGS)
+      throw new Error(
+        `${anchor} is still ${off} from its place under the header after ${PIN_DRAGS} drags`
+      )
     const way = Math.sign(off)
     const bar = Math.min(tabBarTop(nodes), screen.height * 0.9)
     const margin = Math.round(screen.height * 0.04)
@@ -213,6 +232,88 @@ export async function pinUnderHeader(
     await settle(m, 3000)
     last = { y: row.y, way, length }
   }
+}
+
+/**
+ * Taps the row reading `text` (a whole-text pattern) on a page pinned with
+ * `pinUnderHeader(m, anchor, options)`, once its whole box is clear of the
+ * header `options.header` names and of the tab and system bars
+ * (`clearBand`): a row under the pinned pills takes the tap as the pill's.
+ * A row not clear is pinned again once; still not clear, it throws with
+ * where the row is and the band, rather than tap the pills.
+ */
+export async function tapUnderHeader(
+  m: any,
+  text: string,
+  anchor: string,
+  options: PinOptions = {}
+): Promise<void> {
+  const pattern = new RegExp(`^(?:${text})$`, 's')
+  const heads = (options.header ?? ['Back']).map(
+    label => new RegExp(`^(?:${label})$`, 's')
+  )
+  for (let pinned = 0; ; pinned++) {
+    const root = (await m.hierarchy()) as Node
+    const nodes = flat(root)
+    const band = clearBand(nodes, screenOf(root), heads)
+    const row = boundsOf(nodes, pattern)
+    if (row != null && clearOf(row, band)) break
+    if (pinned === 1) {
+      const where =
+        row == null ? 'not on screen' : `at y ${row.y}–${row.y + row.height}`
+      throw new Error(
+        `${text} is not clear of the header and bars after a re-pin (${where}, band ${Math.round(band.top)}–${Math.round(band.bottom)})`
+      )
+    }
+    await pinUnderHeader(m, anchor, options)
+  }
+  await tap(m, text)
+}
+
+/** The bottom edge of the node reading `text` (a whole-text pattern), if shown. */
+export async function bottomOf(
+  m: any,
+  text: string
+): Promise<number | undefined> {
+  const row = boundsOf(
+    flat((await m.hierarchy()) as Node),
+    new RegExp(`^(?:${text})$`, 's')
+  )
+  return row == null ? undefined : row.y + row.height
+}
+
+/**
+ * Whether a tree shows a soft keyboard up: a node of the input method's
+ * window (Android's IME, `…inputmethod…` or Samsung's `honeyboard` in its
+ * id), a Keyboard node on screen (iOS, `keyboardOnScreen`), or the focused
+ * field's bottom lifted from `restBottom`, where it sat before the tap, by
+ * a fifth of the screen or more: less than any soft keyboard's height, more
+ * than a sheet settling moves it.
+ */
+export function keyboardShownIn(root: Node, restBottom?: number): boolean {
+  const nodes = flat(root)
+  if (nodes.some(node => /inputmethod|honeyboard/i.test(node.id ?? '')))
+    return true
+  if (keyboardOnScreen(root)) return true
+  if (restBottom == null) return false
+  const field = nodes.find(
+    node => node.focused === true && node.bounds != null
+  )?.bounds
+  if (field == null) return false
+  return restBottom - (field.y + field.height) >= screenOf(root).height / 5
+}
+
+/**
+ * Whether the phone shows a soft keyboard now (`keyboardShownIn`). Android's
+ * `hideKeyboard` sends Back, which closes a Modal sheet when no keyboard is
+ * up to take it (Add to Roster, opened with the field focused and no
+ * keyboard showing), so a spec asks first.
+ */
+export async function keyboardShown(
+  m: any,
+  restBottom?: number
+): Promise<boolean> {
+  return keyboardShownIn((await m.hierarchy()) as Node, restBottom)
 }
 
 /**
@@ -372,9 +473,41 @@ export function caretPixels(
   return count
 }
 
+const FIELD_TYPE = /(Text|Search)Field|EditText/
+
 /**
- * The most caret pixels the focused search field shows over a few
- * screenshots: the caret blinks, so it is looked for until one shows it.
+ * The rectangle the search field's caret is drawn in: the node reporting
+ * focus, else the largest text-field node labelled `label`, else the
+ * largest node so labelled. Not the smallest: that is the placeholder's
+ * text, inside the input and short of where the caret blinks (iOS).
+ */
+export function caretField(
+  root: Node,
+  label = 'Search players'
+): Label | undefined {
+  const nodes = flat(root).filter(
+    node =>
+      node.bounds != null && node.bounds.width > 0 && node.bounds.height > 0
+  )
+  const labelled = nodes
+    .filter(node => node.text === label || node.accessibilityText === label)
+    .sort(
+      (a, b) =>
+        b.bounds!.width * b.bounds!.height - a.bounds!.width * a.bounds!.height
+    )
+  const node =
+    nodes.find(node => node.focused === true) ??
+    labelled.find(node => FIELD_TYPE.test(node.type ?? '')) ??
+    labelled[0]
+  if (node == null) return undefined
+  const { x, y, width: w, height: h } = node.bounds!
+  return { label: node.text ?? node.accessibilityText ?? '', x, y, w, h }
+}
+
+/**
+ * The most caret pixels the focused search field (`caretField`) shows over
+ * a few screenshots: the caret blinks, so it is looked for until one shows
+ * it.
  */
 export async function caretSeen(
   m: any,
@@ -382,9 +515,7 @@ export async function caretSeen(
 ): Promise<number> {
   await settle(m, 1200)
   const root = (await m.hierarchy()) as Node
-  const field = labelsOf(root)
-    .filter(node => node.label === 'Search players')
-    .sort((a, b) => a.w * a.h - b.w * b.h)[0]
+  const field = caretField(root)
   if (field == null) return 0
   const screen = screenOf(root)
   let most = 0
