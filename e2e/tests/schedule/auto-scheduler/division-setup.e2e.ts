@@ -5,6 +5,7 @@ import { defineHarness } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   at,
+  atRest,
   byLabel,
   chooseRange,
   datesRow,
@@ -47,6 +48,7 @@ async function dayOff(
 ): Promise<void> {
   const button = byLabel(`${window}: ${day}`)
   await element(page, button)
+  await atRest(page, button)
   if (
     (await page.evaluate(
       `document.querySelector(${scriptLiteral(`${button}[aria-checked="true"]`)}) !== null`
