@@ -328,6 +328,13 @@ describe('scheduleUi.test.tsx', () => {
       })
       expect(revealed).length(1)
       expect(revealed[0].slice(1)).deep.equals([16, true])
+      // On Android the page scrolls the note itself.
+      Platform.OS = 'android'
+      await act(async () => {
+        const input = document.querySelector('input')!
+        input.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true }))
+      })
+      expect(revealed).length(1)
     } finally {
       Platform.OS = os
       scroll.scrollResponderScrollNativeHandleToKeyboard = reveal

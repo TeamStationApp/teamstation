@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { keyboardFrame } from '../../../rigs/app/pageKeyboard'
 import { apiAs, tokenOf } from '../../../rigs/people/pageSteps'
 import {
   gridError,
@@ -19,10 +20,12 @@ import {
 } from '../../../rigs/schedule/seasonStages'
 
 /**
- * On an iPhone, the season grid's open cell rises above the keyboard, and
+ * On a phone, the season grid's open cell rises above the keyboard, and
  * opening a cell keeps the grid where it was sideways (legacy I3c,
  * `src/app/autoSchedulerFixesIOS.e2e.ts`): one tap on another cell saves
- * the open one and opens it, wholly in view.
+ * the open one and opens it, wholly in view. On an iPhone the cell asks for
+ * the scroll itself; on Android its page does, whose keyboard is not in the
+ * tree and is asked of Mason instead.
  */
 
 const SELECT_SEASONS = '(?i)step 2: select season schedule constraints'
@@ -102,9 +105,18 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
       },
       attempts
     )
+  /** The keyboard's top: the tree's on iOS, Mason's on Android. */
+  const keyboardTop = async (all: Node[]): Promise<number> => {
+    if (ctx.surface === 'android-app') return (await keyboardFrame(m)).y
+    const keyboard = all.find(node => node.type === 'Keyboard')
+    expect(keyboard, 'the keyboard').not.equals(undefined)
+    return keyboard!.bounds!.y
+  }
   // The row low on the screen, where the keyboard will come up over it, as
-  // low as the page lets it go.
-  await placeRow(0.8, 0.06, 4)
+  // low as the page lets it go. A short Android phone's tab bar takes the
+  // taps from 0.83 of it down.
+  if (ctx.surface === 'android-app') await placeRow(0.72, 0.04, 4)
+  else await placeRow(0.8, 0.06, 4)
   const low = await byId(cellId('gameMinutes'))
   await m.tapOn({ id: cellId('gameMinutes'), retryTapIfNoChange: false })
   await new Promise(resolve => setTimeout(resolve, 2500))
@@ -114,18 +126,17 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
       expect: [{ id: inputId('gameMinutes') }],
       readBack: async () => {
         const all = await nodesOf(m)
-        const keyboard = all.find(node => node.type === 'Keyboard')
+        const top = await keyboardTop(all)
         const open = all.find(node => node.id === inputId('gameMinutes'))
-        expect(keyboard, 'the keyboard').not.equals(undefined)
         expect(open?.bounds, 'the open Game MINS cell').not.equals(undefined)
         expect(
           low.bounds!.y + low.bounds!.height,
           'the closed cell’s bottom, under where the keyboard comes up'
-        ).greaterThan(keyboard!.bounds!.y)
+        ).greaterThan(top)
         expect(
           open!.bounds!.y + open!.bounds!.height,
           'the open cell’s bottom, above the keyboard’s top'
-        ).lessThanOrEqual(keyboard!.bounds!.y + 1)
+        ).lessThanOrEqual(top + 1)
       }
     },
     m
@@ -144,7 +155,7 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
   const grid = (): Node | undefined =>
     all.find(
       node =>
-        node.type === 'ScrollView' &&
+        (node.type ?? '').endsWith('ScrollView') &&
         inside(
           node,
           all.find(item => item.id === 'season-schedule-grid')
@@ -159,8 +170,11 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
     const width = all[0].bounds!.width
     const right = cell.x + cell.width - (part.x + part.width)
     const left = cell.x - part.x
-    if (right > 1) return (right + 12) / width
-    if (left < -1) return (left - 12) / width
+    // Android's tree cuts a cell to the part that shows, so one that ends at
+    // the edge may go on past it, by up to its own width.
+    const cut = ctx.surface === 'android-app'
+    if (right > (cut ? -2 : 1)) return (right + 12) / width + (cut ? 0.1 : 0)
+    if (left < (cut ? 2 : -1)) return (left - 12) / width - (cut ? 0.1 : 0)
     return 0
   }
   // Slide the grid until Between MINS, the next column, shows wholly,
@@ -170,7 +184,16 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
   // Between MINS together are wider than the scrolling part on a phone.
   const between = cellId('bufferMinutes')
   all = await nodesOf(m)
-  const { line } = gridError(all, undefined, undefined)
+  // An iPhone's tree is in points; Android's is in pixels, on phones 411 dp
+  // wide.
+  const unit = ctx.surface === 'android-app' ? all[0].bounds!.width / 411.4 : 1
+  // On a short Android phone the open cell's scroll has taken the header row
+  // under the app's own header: there the drag goes along Regular's row.
+  const row = all.find(node => node.id === cellId('gameMinutes'))?.bounds
+  const line =
+    ctx.surface === 'android-app' && row != null
+      ? (row.y + row.height / 2) / all[0].bounds!.height
+      : gridError(all, undefined, undefined).line
   if (!(await steer(m, 'x', line, async () => await slide(between))))
     throw new Error('Could not show Between MINS')
   if (!(await placeRow(0.35, 0.15)))
@@ -193,7 +216,7 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
         expect(
           Math.abs(open!.bounds!.x - before.x),
           'Between MINS’s sideways move as it opens'
-        ).lessThan(12)
+        ).lessThan(12 * unit)
         expect(
           inside(open, grid()),
           'Between MINS wholly in view, open'
@@ -250,9 +273,10 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'schedule/auto-scheduler/grid-keyboard',
   title:
-    "On an iPhone the season grid's open cell rises above the keyboard, and opening a cell keeps the grid where it was",
+    "On a phone the season grid's open cell rises above the keyboard, and opening a cell keeps the grid where it was",
   kind: 'e2e',
   covers: [
+    'src/app/components/GridNumberCell.tsx',
     'src/app/screens/SeasonScheduleGrid.tsx',
     'src/app/screens/AutoSchedulerScreen.tsx'
   ],
@@ -262,10 +286,15 @@ export default defineHarness({
   surfaces: {
     'ios-app': {
       devices: [{ role: 'admin', needs: ['ios-phone'], simulator: 'allowed' }]
+    },
+    'android-app': {
+      devices: [
+        { role: 'admin', needs: ['android-phone'], simulator: 'allowed' }
+      ]
     }
   },
   services: [],
-  apps: ['teamstation-ios'],
+  apps: ['teamstation-ios', 'teamstation-android'],
   secrets: [],
   costUsd: 0,
   minutes: 6,
