@@ -68,7 +68,8 @@ describe('upgraded ownership reads and current competition projections', functio
         )
       })
       try {
-        await migrateDown(pool, migrations, 2)
+        // Back past 143, which renamed the season tables.
+        await migrateDown(pool, migrations, 3)
         await h.db
           .updateTable('memberships')
           .set({ role: 'owner' })

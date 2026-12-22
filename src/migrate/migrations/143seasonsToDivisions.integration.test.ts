@@ -1057,10 +1057,11 @@ describe('143: seasons become divisions', function () {
     ])
   })
 
-  it('applies 144 before the 2.0 cases', async () => {
+  it('applies 144 and 145 before the 2.0 cases', async () => {
     // Every 2.0 case below reads a database with seasons, as 2.0 does.
     expect((await migrateUp(live(), migrations)).applied).deep.equals([
-      '144thinSeasons'
+      '144thinSeasons',
+      '145practiceWindows'
     ])
   })
 
@@ -1239,7 +1240,8 @@ describe('143: seasons become divisions', function () {
 
   it('goes back down to the old names, values and JSON text', async () => {
     await afterCommitsSettled()
-    expect(await migrateDown(live(), migrations, 2)).deep.equals([
+    expect(await migrateDown(live(), migrations, 3)).deep.equals([
+      '145practiceWindows',
       '144thinSeasons',
       migration.name
     ])

@@ -48,8 +48,6 @@ describe('practice preparation calendar', () => {
     mock.method(setup, 'divisionRows', async () => [ownDivision])
     mock.method(settings, 'practiceSettingsOf', async () => ({
       fieldIds: ['f', 'deleted', 'missing', 'main'],
-      practiceMinutes: 90,
-      sameSlot: false,
       blocks: [{ from: '2026-11-01', until: '2027-03-23' }],
       blackouts: ['2027-03-08'],
       timedBlackouts: [{ date: '2027-03-09', start: '16:00', end: '17:30' }]
@@ -294,8 +292,6 @@ describe('practice preparation calendar', () => {
     ])
     mock.method(settings, 'practiceSettingsOf', async () => ({
       fieldIds: [],
-      practiceMinutes: 60,
-      sameSlot: true,
       blocks: [],
       blackouts: [],
       timedBlackouts: []
@@ -375,9 +371,6 @@ describe('practice preparation calendar', () => {
     }))
     mock.method(settings, 'practiceSettingsOf', async () => ({
       fieldIds: [],
-      practiceMinutes: 90,
-      sameSlot: true,
-      shareTeams: 1,
       blocks: [],
       blackouts: [],
       timedBlackouts: []
@@ -498,8 +491,6 @@ describe('practice preparation calendar', () => {
     mock.method(setup, 'divisionRows', async () => [ownDivision])
     mock.method(settings, 'practiceSettingsOf', async () => ({
       fieldIds: [],
-      practiceMinutes: 30,
-      sameSlot: false,
       blocks: [],
       blackouts: [],
       timedBlackouts: []
@@ -526,8 +517,6 @@ describe('practice preparation calendar', () => {
     mock.method(setup, 'divisionRows', async () => [ownDivision])
     mock.method(settings, 'practiceSettingsOf', async () => ({
       fieldIds: [],
-      practiceMinutes: 60,
-      sameSlot: false,
       blocks: [
         {
           from: '2027-03-01',
@@ -599,9 +588,6 @@ describe('practice preparation calendar', () => {
       mock.method(setup, 'divisionRows', async () => [ownDivision])
       mock.method(settings, 'practiceSettingsOf', async () => ({
         fieldIds: ['f'],
-        practiceMinutes: 90,
-        sameSlot: true,
-        shareTeams: 0,
         blocks: [],
         blackouts: [],
         timedBlackouts: []

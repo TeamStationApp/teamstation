@@ -5928,7 +5928,10 @@ describe('practice preview client', () => {
     const client = clientFor((method, url, body) => {
       calls.push(method + ' ' + url)
       if (url === prepare) {
-        expect(body).deep.equals({ divisionIds: ['spring'] })
+        expect(body).deep.equals({
+          divisionIds: ['spring'],
+          supportsRunInput: true
+        })
         return [200, prepared]
       }
       if (method === 'PUT') {

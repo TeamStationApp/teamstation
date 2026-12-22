@@ -8,7 +8,7 @@ import {
   weekdayOf
 } from '../fieldAvailability'
 import { gameCalendarDay } from '../gameTime'
-import type { PracticeBlock } from '../practiceSettings'
+import type { PracticeBlock, WindowPractice } from '../practiceSettings'
 import { wallInstant, type WeekdayHours } from '../weeklyHours'
 import {
   buildPractices,
@@ -55,9 +55,6 @@ function setup(
         teamIds,
         settings: {
           fieldIds: ['east'],
-          practiceMinutes: 90,
-          sameSlot: true,
-          shareTeams: 0,
           blocks: [
             {
               from: monday,
@@ -65,11 +62,15 @@ function setup(
               hours: hours(),
               weekdayPractices: 1,
               weekendPractices: 0,
+              practiceMinutes: 90,
+              sameSlot: true,
+              shareTeams: 0,
               ...block
             }
           ],
           blackouts: [],
-          timedBlackouts: []
+          timedBlackouts: [],
+          teamPreferences: {}
         }
       }
     ],
@@ -82,10 +83,16 @@ function setup(
   }
 }
 const ms = (day: string, time: string): number => wallInstant(day, time, utc)
+/** Sets these on every date window of a division. */
+function set(
+  division: PracticeInput['divisions'][number],
+  changes: Partial<WindowPractice>
+): void {
+  for (const block of division.settings.blocks) Object.assign(block, changes)
+}
 /** The input with every division letting this many other teams share a slot. */
 function share(input: PracticeInput, shareTeams: number): PracticeInput {
-  for (const division of input.divisions)
-    division.settings.shareTeams = shareTeams
+  for (const division of input.divisions) set(division, { shareTeams })
   return input
 }
 /** How many placed practices start at each field and UTC time. */
@@ -280,7 +287,7 @@ describe('building weekly team practices', () => {
         ['A', 'B', 'C']
       )
       input.divisions[0].timezone = zone
-      input.divisions[0].settings.practiceMinutes = 30
+      set(input.divisions[0], { practiceMinutes: 30 })
       input.fields = [
         field('east', {
           timezone: zone,
@@ -320,7 +327,7 @@ describe('building weekly team practices', () => {
     const late = hours([1], '23:00', '24:00')
     const input = setup({ hours: late })
     input.fields = [field('east', { hours: late })]
-    input.divisions[0].settings.practiceMinutes = 60
+    set(input.divisions[0], { practiceMinutes: 60 })
     const original = buildPractices(input)
     expect(original.practices).length(1)
     input.gameDays = { A: ['2027-03-02'] }
@@ -345,10 +352,10 @@ describe('building weekly team practices', () => {
       const eastern = input.divisions[0]
       eastern.id = first === 'east' ? 'a' : 'z'
       eastern.timezone = zone
-      eastern.settings.practiceMinutes = 60
+      set(eastern, { practiceMinutes: 60 })
       const other = setup({ hours: utcHours }).divisions[0]
       other.id = first === 'east' ? 'z' : 'a'
-      other.settings.practiceMinutes = 60
+      set(other, { practiceMinutes: 60 })
       other.settings.fieldIds = ['other']
       input.divisions.push(other)
       input.fields = [
@@ -533,7 +540,7 @@ describe('building weekly team practices', () => {
 
   it('spreads early and late practices and weekdays when the same day is switched off', () => {
     const input = setup({ until: '2027-04-25', hours: hours([1, 2]) })
-    input.divisions[0].settings.sameSlot = false
+    set(input.divisions[0], { sameSlot: false })
     const built = buildPractices(input)
     expect(built.shortfalls).deep.equals([])
     const early = built.practices.filter(
@@ -548,7 +555,7 @@ describe('building weekly team practices', () => {
   it('continues the weekday and time rotation when a published block is extended each week', () => {
     const input = setup({ hours: hours([1, 4]) })
     const division = input.divisions[0]
-    division.settings.sameSlot = false
+    set(division, { sameSlot: false })
     division.publishedSlots = []
     const starts: string[] = []
     for (let week = 0; week < 4; week++) {
@@ -770,6 +777,94 @@ describe('building weekly team practices', () => {
   })
 })
 
+describe('practice windows of their own', () => {
+  /** Two windows, a week each, for these teams. */
+  function twoWindows(
+    first: Partial<PracticeBlock>,
+    second: Partial<PracticeBlock>,
+    teamIds = ['A']
+  ): PracticeInput {
+    const input = setup(first, teamIds)
+    const [block] = input.divisions[0].settings.blocks
+    input.divisions[0].settings.blocks = [
+      block,
+      {
+        ...block,
+        ...second,
+        from: addDays(monday, 7),
+        until: addDays(monday, 13)
+      }
+    ]
+    return input
+  }
+  const inWeek = (
+    practices: PlannedPractice[],
+    week: 0 | 1
+  ): PlannedPractice[] =>
+    practices.filter(
+      ({ startAt }) => (startAt >= addDays(monday, 7) ? 1 : 0) === week
+    )
+
+  it('places practices as long as their window’s, and rechecks each by it', () => {
+    const input = twoWindows({ practiceMinutes: 120 }, { practiceMinutes: 90 })
+    const { practices, shortfalls } = buildPractices(input)
+    expect(shortfalls).deep.equals([])
+    expect(
+      practices.map(
+        ({ startAt, endAt }) =>
+          (Date.parse(endAt) - Date.parse(startAt)) / 60_000
+      )
+    ).deep.equals([120, 90])
+    expect(practiceConflicts(input, practices)).deep.equals([])
+    // The first week's practice cut to the second window's length is stale.
+    const [long, short] = practices
+    const cut = {
+      ...long,
+      endAt: new Date(Date.parse(long.startAt) + 90 * 60_000).toISOString()
+    }
+    expect(practiceConflicts(input, [cut, short])).deep.equals([long.key])
+  })
+
+  it('shares a slot only in the window that lets teams', () => {
+    // One 90-minute slot a week, for two teams.
+    const input = twoWindows(
+      { hours: hours([1], '16:00', '17:30'), shareTeams: 1 },
+      { hours: hours([1], '16:00', '17:30'), shareTeams: 0 },
+      ['A', 'B']
+    )
+    const { practices, shortfalls } = buildPractices(input)
+    expect(inWeek(practices, 0)).length(2)
+    expect(inWeek(practices, 1)).length(1)
+    expect(shortfalls.map(line => line.weekOf)).deep.equals([
+      addDays(monday, 7)
+    ])
+    // Joined in the second week too, the later one is refused.
+    const [placed] = inWeek(practices, 1)
+    const other = { ...placed, key: 'joined', teamId: shortfalls[0].teamId }
+    expect(practiceConflicts(input, [placed, other])).deep.equals(['joined'])
+  })
+
+  it('keeps to a day in the window that prefers it, and rotates in one that does not', () => {
+    const input = setup({ until: addDays(monday, 27) })
+    const [block] = input.divisions[0].settings.blocks
+    input.divisions[0].settings.blocks = [
+      block,
+      {
+        ...block,
+        from: addDays(monday, 28),
+        until: addDays(monday, 55),
+        sameSlot: false
+      }
+    ]
+    const days = buildPractices(input).practices.map(({ startAt }) =>
+      weekdayOf(startAt.slice(0, 10))
+    )
+    expect(days).length(8)
+    expect(new Set(days.slice(0, 4)).size).equals(1)
+    expect(new Set(days.slice(4)).size).greaterThan(1)
+  })
+})
+
 describe('practice fields with no date windows', () => {
   // A venue and field with no windows and no hours are open all day, every
   // day, so practices go at any of the practice hours, early or late.
@@ -954,7 +1049,7 @@ describe('sharing a practice slot among teams of one division', () => {
     })
     const other = practiceAt('D', '16:00', 'summer')
     expect(practiceConflicts(input, [a, other])).deep.equals([other.key])
-    input.divisions[0].settings.shareTeams = 0
+    set(input.divisions[0], { shareTeams: 0 })
     expect(practiceConflicts(input, [a, b])).deep.equals([b.key])
   })
   it('lets two teams with one head coach share a slot, and never hold overlapping slots apart', () => {

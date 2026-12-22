@@ -112,16 +112,16 @@ describe('npll-practices world', function () {
     for (const row of practiceRows) {
       const settings = asPracticeSettings({
         fieldIds: row.field_ids,
-        practiceMinutes: row.practice_minutes,
-        sameSlot: row.same_slot,
-        shareTeams: row.share_teams,
         blocks: row.blocks
       })
       expect(settings.fieldIds).deep.equals(fields)
-      expect(settings.practiceMinutes).equals(60)
-      expect(settings.shareTeams).equals(1)
       expect(settings.blocks).length(1)
       const [block] = settings.blocks
+      expect(block).deep.includes({
+        practiceMinutes: 60,
+        sameSlot: false,
+        shareTeams: 1
+      })
       expect(block.from).equals(startsOn)
       expect(block.until).equals(endsOn)
       expect(block.hours).deep.equals(
