@@ -48,10 +48,12 @@ export async function mergeParents(
     throw conflict(
       'Resolve conflicting management parents before merging these teams'
     )
+  // A placeholder's parent goes with it: only a full team's move to the
+  // destination, and count there.
   const edges = await db
     .selectFrom('season_team_parents')
     .select(['season_id', 'team_id'])
-    .where('team_id', 'in', [fromId, intoId])
+    .where('team_id', 'in', from.kind === 'full' ? [fromId, intoId] : [intoId])
     .execute()
   const seasons = [...new Set(edges.map(row => row.season_id))]
   if (seasons.length > 1 && into.league_id == null)

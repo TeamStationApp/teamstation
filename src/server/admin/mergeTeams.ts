@@ -12,7 +12,7 @@ import {
   holdingEventChildren,
   rebuildEventChildren
 } from '../events/eventChildren'
-import { requireNamedSides } from '../games/namedSides'
+import { isOpenSideTeam, requireNamedSides } from '../games/namedSides'
 import { recordNamesTeam, retargetGameTeams } from '../games/retargetTeams'
 import { requireAdministrator } from '../groups/adminGuard'
 import { freeLabel, namesOnSide } from '../groups/noticePolicy'
@@ -108,7 +108,9 @@ function fixtureKey(game: GameRow): string {
  * row), the kept team is an exhibition team only if both were, so it stays a
  * participant if either side was one; a missing flag row reads as not an
  * exhibition team. Where the kept team does not take part, the source's
- * flag moves to it. Where only the kept team takes part, its flag stays.
+ * flag moves to it. Where only the kept team takes part, its flag stays. The
+ * placeholder of an open side takes part in no season: its parent row is for
+ * the season's roles alone.
  */
 async function mergeSeasonFlags(
   trx: Kysely<Database>,
@@ -117,7 +119,9 @@ async function mergeSeasonFlags(
 ): Promise<void> {
   const takesPart = (teamId: string): RawBuilder<unknown> =>
     sql`select season_id from season_teams where team_id = ${teamId}
-      union select season_id from season_team_parents where team_id = ${teamId}`
+      union select p.season_id from season_team_parents p
+        join teams t on t.id = p.team_id
+        where p.team_id = ${teamId} and not ${isOpenSideTeam('t')}`
   await sql`with both_part as (
       (${takesPart(fromTeamId)}) intersect (${takesPart(intoTeamId)})
     )

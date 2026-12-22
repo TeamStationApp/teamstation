@@ -7,6 +7,7 @@ import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { withRolesRead } from '../db/readOnce'
 import { runsOf } from '../db/runs'
+import { isOpenSideTeam, isTbdPlaceholder } from '../games/namedSides'
 import { type Clock, realClock } from '../groups/requests'
 import { schedulingRecipients } from '../groups/rights'
 import { frozenNamesOf } from '../notifications/requestInformation'
@@ -88,6 +89,7 @@ async function summaries(
       union
       select p.season_id, p.team_id from season_team_parents p
       join teams t on t.id = p.team_id and t.merged_into is null
+        and not ${isOpenSideTeam('t')}
       where p.season_id = any(${ids}::text[])
       union
       select season_id, team_id from pending_schedule_summary_teams
@@ -122,6 +124,7 @@ async function summaries(
     join seasons s on s.id = m.season_id
     left join shared sh on sh.team_id = m.team_id and sh.season_id = m.season_id
     left join calendar c on c.team_id = m.team_id and c.season_id = m.season_id
+    where not ${isTbdPlaceholder('t')}
     group by m.team_id, t.name, m.season_id, s.name, sh.shared_with
     order by t.name, m.team_id, s.name, m.season_id
   `.execute(db)
