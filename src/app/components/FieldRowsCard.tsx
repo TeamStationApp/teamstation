@@ -1,0 +1,63 @@
+import React from 'react'
+import Animated from 'react-native-reanimated'
+
+import { CardThemeScope } from './ActionRow'
+import { CrossFade } from './CrossFade'
+import { ListCard } from './ListCard'
+import { useMovedAround } from './Moved'
+import { Reveal, useLeaving } from './Reveal'
+import { useMotionPreference } from './useMotionPreference'
+
+const idOf = ({ id }: { id: string }): string => id
+
+/** The card's key for `useMovedAround`. */
+const CARD = 'card'
+
+/**
+ * A step's fields, one card of rows. A field added to them grows in, one taken
+ * off shrinks out, drawn as it last was, and what is below moves with it. With
+ * Reduce Motion on the whole card cross-fades to its new rows instead: a row
+ * fading out alone would be cut where the card now ends. `sizeOf` names what
+ * decides a row's height besides its words.
+ */
+export function FieldRowsCard<F extends { id: string }>({
+  fields,
+  sizeOf = () => '',
+  row
+}: {
+  /** Kept between renders: a new list is news to `useLeaving`. */
+  fields: readonly F[]
+  sizeOf?: (field: F) => string
+  row: (field: F) => React.ReactElement
+}): React.ReactElement {
+  const reduced = useMotionPreference(true)
+  const rows = useLeaving(fields, idOf)
+  const size = fields.map(field => `${field.id}/${sizeOf(field)}`).join(' ')
+  const { moved, resized } = useMovedAround(new Map([[CARD, size]]))
+  return (
+    <CardThemeScope>
+      <Animated.View layout={resized.has(CARD) ? undefined : moved}>
+        <CrossFade id={reduced ? size : ''}>
+          <ListCard>
+            {reduced
+              ? fields.map(field => (
+                  <React.Fragment key={field.id}>{row(field)}</React.Fragment>
+                ))
+              : rows.entries.map(({ key, item, shown, fresh }) => (
+                  <Reveal
+                    key={key}
+                    shown={shown}
+                    appear={fresh}
+                    onGone={() => {
+                      rows.gone(key)
+                    }}
+                  >
+                    {shown && row(item)}
+                  </Reveal>
+                ))}
+          </ListCard>
+        </CrossFade>
+      </Animated.View>
+    </CardThemeScope>
+  )
+}

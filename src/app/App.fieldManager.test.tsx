@@ -66,12 +66,10 @@ function signedIn(canManage = true): void {
     })
   proto.practiceSettings = async () => ({
     fieldIds: [],
-    practiceMinutes: 90,
-    sameSlot: true,
-    shareTeams: 0,
     blocks: [],
     blackouts: [],
     timedBlackouts: [],
+    teamPreferences: {},
     selectedFields: []
   })
   // Demo Regular's season in Demo League A, which the Auto-Scheduler is under.
@@ -150,7 +148,6 @@ function signedIn(canManage = true): void {
         year: 2027,
         timezone: 'UTC',
         participants: 2,
-        exhibitionTeams: 0,
         teams: [],
         saved: false,
         settings: {
@@ -315,7 +312,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     expect(window.location.pathname).equals(
       '/groups/league/lea_a/scheduler/divisions/sea_a/practices'
     )
-    expect(document.body.textContent).includes('Prefer same day each week')
+    expect(document.body.textContent).includes('Preferred practice times')
     window.history.back()
     await settle(300)
     window.history.back()
@@ -381,13 +378,13 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
   it('goes back from practices opened by their address to their division, then the Auto-Scheduler', async () => {
     signedIn()
     await open('/groups/league/lea_a/scheduler/divisions/sea_a/practices')
-    expect(document.body.textContent).includes('Prefer same day each week')
+    expect(document.body.textContent).includes('Preferred practice times')
     await press('Back')
     await settle(300)
     expect(window.location.pathname).equals(
       '/groups/league/lea_a/scheduler/divisions/sea_a'
     )
-    expect(document.body.textContent).includes('Step 6: Schedule practices')
+    expect(document.body.textContent).includes('Step 4: Schedule practices')
     await press('Back')
     await settle(300)
     expect(window.location.pathname).equals('/groups/league/lea_a/scheduler')

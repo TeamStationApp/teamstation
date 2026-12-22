@@ -12,6 +12,7 @@ import { Pool } from 'pg'
 
 import { migration143SeasonsToDivisions } from './migrations/143seasonsToDivisions'
 import { migration144ThinSeasons } from './migrations/144thinSeasons'
+import { migration145PracticeWindows } from './migrations/145practiceWindows'
 import type { Migration } from './runner'
 import { migrateUp } from './runner'
 
@@ -35,17 +36,20 @@ export async function addPlayerNamePrivacy(pool: Pool): Promise<void> {
 }
 
 /**
- * Runs `fn` with 144's thin seasons and 143's renames undone, for a test that
+ * Runs `fn` with 145's practice windows, 144's thin seasons and 143's renames
+ * undone, for a test that
  * replays an older migration's own SQL on the full schema: that SQL meets the
- * season tables it was written for, and every row goes back through 143 and
- * 144 afterwards, which wraps its league divisions in seasons again. 144 goes
- * first, since 143's `down` names its divisions `seasons`. `run` executes
+ * season tables it was written for, and every row goes back through 143, 144
+ * and 145 afterwards, which wraps its league divisions in seasons again. 145
+ * goes first, since 143's `down` renames what it dropped, and then 144, since
+ * that `down` names its divisions `seasons`. `run` executes
  * one SQL text on the test's connection or transaction.
  */
 export async function withSeasonNames<T>(
   run: (text: string) => Promise<unknown>,
   fn: () => Promise<T>
 ): Promise<T> {
+  await run(migration145PracticeWindows.down)
   await run(migration144ThinSeasons.down)
   await run(migration143SeasonsToDivisions.down)
   try {
@@ -53,6 +57,7 @@ export async function withSeasonNames<T>(
   } finally {
     await run(migration143SeasonsToDivisions.up)
     await run(migration144ThinSeasons.up)
+    await run(migration145PracticeWindows.up)
   }
 }
 

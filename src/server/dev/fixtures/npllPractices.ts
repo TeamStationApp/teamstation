@@ -69,6 +69,7 @@ export const PRACTICE_HOURS: WeekdayHours[] = [1, 2, 3, 4, 5].map(weekday => ({
 }))
 export const PRACTICE_SETTINGS = {
   practiceMinutes: 60,
+  sameSlot: false,
   shareTeams: 1,
   weekdayPractices: 2,
   weekendPractices: 0
@@ -208,16 +209,12 @@ export async function runNpllPractices(
       .values({
         division_id: division,
         field_ids: fields,
-        practice_minutes: PRACTICE_SETTINGS.practiceMinutes,
-        same_slot: false,
-        share_teams: PRACTICE_SETTINGS.shareTeams,
         blocks: JSON.stringify([
           {
             from: startsOn,
             until: endsOn,
             hours: PRACTICE_HOURS,
-            weekdayPractices: PRACTICE_SETTINGS.weekdayPractices,
-            weekendPractices: PRACTICE_SETTINGS.weekendPractices
+            ...PRACTICE_SETTINGS
           }
         ]),
         blackouts: []

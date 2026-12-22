@@ -1,4 +1,5 @@
 import { makeId } from '../../../common/ids'
+import { WINDOW_PRACTICE } from '../../../common/practiceSettings'
 import { MAIN_FIELD } from '../../../common/venues'
 import { weeklyWindow } from '../../../common/windowPeriods'
 import { refreshFieldWarnings } from '../../venues/fieldWarnings'
@@ -918,7 +919,8 @@ async function seedPracticeCalendar(
       end: h.weekday === 6 || h.weekday === 0 ? '13:00' : '19:00'
     })),
     weekdayPractices: 1,
-    weekendPractices: 1
+    weekendPractices: 1,
+    ...WINDOW_PRACTICE
   }
   const blackouts = [
     '2027-03-29',
@@ -935,8 +937,6 @@ async function seedPracticeCalendar(
       [regular, playoffs].map(divisionId => ({
         division_id: divisionId,
         field_ids: practiceFields,
-        practice_minutes: 90,
-        same_slot: true,
         blocks: JSON.stringify([block]),
         blackouts
       }))
