@@ -74,6 +74,7 @@
 - fixed: Searching for people by name no longer waits about two seconds on each search
 - fixed: Test infrastructure: phone playback's rate check times each screenshot by when it was asked for and when it came back, so a screenshot that takes seconds no longer reads as slow play, while slow play and a picture standing still between slow screenshots still fail
 - fixed: Test infrastructure: a tool's output too long to hold in memory (a long recording's frame list, loudness or picture comparison) is read line by line from its file on disk, so a long soak no longer fails reading it and no line is lost
+- fixed: Test infrastructure: the runner waits a bounded time for the stream publisher machine's public address and gets it, instead of failing the row now and then
 - fixed: Test infrastructure: the server start, roster cache, location pill and people-by-external-id integration tests no longer fail now and then on a busy machine, and `e2e validate` reports each fault-catalogue problem once
 - changed: Every tab strip shows its tabs as plain labels with one pill that slides to the selected tab, Liquid Glass on iOS
 - changed: The header's glass grows down over a screen's pinned tabs and sticky sections as they scroll up to it, so what scrolls under them blurs as it does under the header

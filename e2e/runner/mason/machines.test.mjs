@@ -10,6 +10,10 @@ import {
   masonMachines,
   platformOf,
   PUBLIC_ADDRESS_COMMAND,
+  PUBLIC_ADDRESS_MIN_TRY_MS,
+  PUBLIC_ADDRESS_PAUSE_MS,
+  PUBLIC_ADDRESS_TRY_MS,
+  PUBLIC_ADDRESS_WAIT_MS,
   publicAddressOf,
   RATE_BACKOFF_MS,
   rateLimited,
@@ -550,33 +554,154 @@ describe("Mason's test machines", () => {
     )
   })
 
-  it("reads a machine's public address on the machine, and refuses anything else", async () => {
-    const host = answer => ({
+  it("takes a machine's public address from Mason's record, without asking the machine", async () => {
+    const host = {
       machine: 'tm-a',
-      ssh: async command => {
-        assert.equal(command, PUBLIC_ADDRESS_COMMAND)
-        return answer
-      }
-    })
+      ssh: async () => assert.fail('the record gives the address')
+    }
     assert.equal(
-      await publicAddressOf(
-        host({ code: 0, stdout: '203.0.113.9\n', stderr: '' })
-      ),
+      await publicAddressOf(host, {
+        machine: { id: 'tm-a', address: '203.0.113.7' }
+      }),
+      '203.0.113.7'
+    )
+  })
+
+  /**
+   * A host whose metadata reads answer `answers` in turn, the last one ever
+   * after, and a clock its pauses move; with `tryTakes`, each try also takes
+   * that long (or its whole timeout, for 'timeout').
+   */
+  const metadataHost = (answers, { tryTakes = 0 } = {}) => {
+    let now = 0
+    const tries = []
+    const timeouts = []
+    const pauses = []
+    return {
+      tries,
+      timeouts,
+      pauses,
+      now: () => now,
+      host: {
+        machine: 'tm-a',
+        ssh: async (command, input, options) => {
+          assert.equal(command, PUBLIC_ADDRESS_COMMAND)
+          assert.ok(options?.timeoutMs <= PUBLIC_ADDRESS_TRY_MS)
+          tries.push(now)
+          timeouts.push(options.timeoutMs)
+          now += tryTakes === 'timeout' ? options.timeoutMs : tryTakes
+          return answers[Math.min(tries.length, answers.length) - 1]
+        }
+      },
+      options: {
+        sleep: async ms => {
+          pauses.push(ms)
+          now += ms
+        },
+        clock: () => now
+      }
+    }
+  }
+  const timedOut = {
+    code: 28,
+    stdout: '',
+    stderr: 'curl: (28) Connection timed out after 5001 milliseconds'
+  }
+
+  it('reads the metadata service again after a miss when the record has no address', async () => {
+    const { host, options, tries, pauses } = metadataHost([
+      timedOut,
+      { code: 0, stdout: '203.0.113.9\n', stderr: '' }
+    ])
+    assert.equal(
+      await publicAddressOf(host, {
+        ...options,
+        machine: { id: 'tm-a', address: '' }
+      }),
       '203.0.113.9'
     )
+    assert.equal(tries.length, 2)
+    assert.deepEqual(pauses, [PUBLIC_ADDRESS_PAUSE_MS[0]])
+  })
+
+  it('counts a body that is no address as a miss', async () => {
+    const { host, options, tries } = metadataHost([
+      { code: 0, stdout: '<html>', stderr: '' },
+      { code: 0, stdout: '', stderr: '' },
+      { code: 0, stdout: '198.51.100.4', stderr: '' }
+    ])
+    assert.equal(await publicAddressOf(host, options), '198.51.100.4')
+    assert.equal(tries.length, 3)
+  })
+
+  it('gives up after the bound with the last miss, its pauses doubling to the cap', async () => {
+    const { host, options, tries, pauses } = metadataHost([
+      { code: 255, stdout: '', stderr: 'Permission denied (publickey)' },
+      timedOut
+    ])
     await assert.rejects(
-      publicAddressOf(host({ code: 0, stdout: '<html>', stderr: '' })),
-      /could not read tm-a's public address: <html>/
+      publicAddressOf(host, options),
+      new RegExp(
+        `could not read tm-a's public address in \\d+ tries over ${PUBLIC_ADDRESS_WAIT_MS / 1000} s: curl: \\(28\\) Connection timed out`
+      )
     )
+    assert.deepEqual(pauses.slice(0, 4), [2000, 4000, 8000, 15_000])
+    assert.ok(pauses.every(ms => ms <= PUBLIC_ADDRESS_PAUSE_MS[1]))
+    const waited = pauses.reduce((sum, ms) => sum + ms, 0)
+    assert.ok(waited <= PUBLIC_ADDRESS_WAIT_MS, `${waited} ms`)
+    assert.ok(
+      waited >
+        PUBLIC_ADDRESS_WAIT_MS -
+          PUBLIC_ADDRESS_PAUSE_MS[1] -
+          PUBLIC_ADDRESS_MIN_TRY_MS
+    )
+    assert.equal(tries.length, pauses.length + 1)
+  })
+
+  it('holds the bound when each try runs to its timeout: the last try is cut to what is left', async () => {
+    const { host, options, tries, timeouts, now } = metadataHost([timedOut], {
+      tryTakes: 'timeout'
+    })
+    await assert.rejects(
+      publicAddressOf(host, options),
+      /could not read tm-a's public address/
+    )
+    assert.ok(now() <= PUBLIC_ADDRESS_WAIT_MS, `${now()} ms in all`)
+    assert.ok(
+      now() >
+        PUBLIC_ADDRESS_WAIT_MS -
+          PUBLIC_ADDRESS_PAUSE_MS[1] -
+          PUBLIC_ADDRESS_MIN_TRY_MS,
+      `${now()} ms in all`
+    )
+    // 0: 30 s try, 2 s pause; 32: 30 s, 4 s; 66: 30 s, 8 s; 104: 16 s left, cut to it.
+    assert.deepEqual(tries, [0, 32_000, 66_000, 104_000])
+    assert.deepEqual(timeouts, [30_000, 30_000, 30_000, 16_000])
+    assert.ok(timeouts.every(ms => ms >= PUBLIC_ADDRESS_MIN_TRY_MS))
+  })
+
+  it('takes no pause when a whole try would not fit after it', async () => {
+    // Each try takes 1 s: it stops once the next pause and a shortest try would pass the bound.
+    const { host, options, tries, now } = metadataHost([timedOut], {
+      tryTakes: 1000
+    })
+    await assert.rejects(publicAddressOf(host, options))
+    const last = tries.at(-1)
+    assert.ok(now() <= PUBLIC_ADDRESS_WAIT_MS)
+    assert.ok(
+      last + 1000 + PUBLIC_ADDRESS_PAUSE_MS[1] + PUBLIC_ADDRESS_MIN_TRY_MS >
+        PUBLIC_ADDRESS_WAIT_MS,
+      `${last}`
+    )
+  })
+
+  it('says the machine and the exit when a miss says nothing', async () => {
     await assert.rejects(
       publicAddressOf(
-        host({ code: 255, stdout: '', stderr: 'Permission denied (publickey)' })
+        { ssh: async () => ({ code: 7 }) },
+        { waitMs: 0, sleep: async () => {} }
       ),
-      /Permission denied/
-    )
-    await assert.rejects(
-      publicAddressOf({ ssh: async () => ({ code: 7 }) }),
-      /could not read the machine's public address: exit 7/
+      /could not read the machine's public address in 1 try over 0 s: exit 7/
     )
   })
 
