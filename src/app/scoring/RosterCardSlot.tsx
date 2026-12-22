@@ -2,6 +2,7 @@ import React, {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState
 } from 'react'
@@ -237,6 +238,13 @@ export function RosterCardSlot({
     marginTop: top.value,
     marginBottom: bottom.value
   }))
+  const fades = taps != null
+  // The same element on every move of a drag, so React stops at it: an
+  // Animated.View never skips a render of its own.
+  const card = useMemo((): React.ReactNode => {
+    if (!fades) return children
+    return <Animated.View style={faded}>{children}</Animated.View>
+  }, [fades, faded, children])
   return (
     // A slot that starts or stops animating is a new view. A phone keeps the
     // last height Reanimated wrote on a view for as long as the view lives,
@@ -259,11 +267,7 @@ export function RosterCardSlot({
           opacity: layout.opacity
         }}
       >
-        {taps == null ? (
-          children
-        ) : (
-          <Animated.View style={faded}>{children}</Animated.View>
-        )}
+        {card}
       </View>
     </Animated.View>
   )

@@ -961,6 +961,7 @@ export function describeCompletedPlays(
 ): Map<number, PlayDescription> {
   const out = new Map<number, PlayDescription>()
   if (indexes.size === 0) return out
+  const oldest = Math.min(...indexes)
   for (
     let index = log.length - 1;
     index >= 0 && out.size < indexes.size;
@@ -974,6 +975,8 @@ export function describeCompletedPlays(
     const after = gameAt(index + 1)
     // The outs of empty spots filed with it are plays of their own.
     const play = lastPlayed(after.liveData.plays.allPlays)
+    // Nobody made an empty spot's out, so its index is never found.
+    if (play != null && play.about.atBatIndex < oldest) break
     if (
       play == null ||
       (endedHalf &&

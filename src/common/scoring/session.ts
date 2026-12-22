@@ -14,7 +14,7 @@ import type { CurrentPlay, GumboPlay } from '../gumboPlay'
 import { actionFingerprint, actionKey } from './actionChain'
 import type { Problem, ScoringAction } from './actions'
 import { keyOf, matchTimes, REPLACED_KEEPS_TIME_MS } from './actionTimes'
-import { type Applied, applyAction } from './apply'
+import { type Applied, applyAction, withAutomaticOutsTaken } from './apply'
 import {
   alignAuthors,
   type RemovalRecord,
@@ -128,18 +128,20 @@ export {
  * The game as the next action will find it. A decided play stays open for
  * correction until the next pitch or play is reported, which closes it, so
  * what comes next is about the next at-bat: its batter, its count, its
- * runners. `closed` describes the play that closed.
+ * runners. An empty spot due up is out by then. `closed` describes the play
+ * that closed.
  */
 export function upcoming(session: GameState): {
   state: GameState
   closed?: string
 } {
-  if (nextDecision(session) !== 'close') return { state: session }
+  if (nextDecision(session) !== 'close')
+    return { state: withAutomaticOutsTaken(session) }
   const applied = applyAction(session, { type: 'gameFlow', kind: 'closePlay' })
   if (applied.problems.length > 0) return { state: session }
   const play = session.liveData.plays.currentPlay
   return {
-    state: applied.state,
+    state: withAutomaticOutsTaken(applied.state),
     closed: play == null ? 'the last play' : play.result.description
   }
 }

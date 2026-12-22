@@ -3994,9 +3994,12 @@ function completionWords(
   sentence: readonly ScoringAction[],
   transcript: string
 ): string {
-  const index =
-    current.liveData.plays.allPlays.length -
-    initial.liveData.plays.allPlays.length
+  // An empty spot's out between two batters is nobody's words.
+  const batted = (state: GameState): number =>
+    state.liveData.plays.allPlays.filter(
+      play => play.result.eventType !== 'ts_automatic_out'
+    ).length
+  const index = batted(current) - batted(initial)
   const parts = transcript.split(/\b(?:next|following)\s+(?:batter|hitter)\b/i)
   if (parts.length > 1) return parts[index] ?? ''
   // Without a clear spoken boundary, keep canonical fielders and normal

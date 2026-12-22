@@ -448,6 +448,17 @@ describe('roster commands: an order with empty spots', function () {
       'Soto',
       'Betts'
     ])
+    // Two said at once each bat at the number said.
+    expect(
+      spoken(short('Judge', '', 'Soto', 'Trout', 'Ohtani'), {
+        type: 'placeInLineup',
+        side: 'away',
+        places: [
+          { player: id('Ohtani'), slot: 3 },
+          { player: id('Betts'), slot: 5 }
+        ]
+      })
+    ).deep.equals(['Judge', 'Soto', 'Ohtani', 'Trout', 'Betts'])
     expect(spoken(short('Judge', 'Soto'), put('Betts', 2))).deep.equals([
       'Judge',
       'Betts',

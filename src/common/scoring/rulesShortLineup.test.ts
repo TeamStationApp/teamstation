@@ -60,6 +60,7 @@ import {
   currentSetupError,
   tiebreakerSetupError
 } from './rules'
+import { upcoming } from './session'
 import { withSideLineup } from './startingSetup'
 import {
   asGameSetup,
@@ -980,6 +981,59 @@ describe('an empty spot at the edges', function () {
     expect(offense.responsiblePitcher?.second?.id).equals(pitching)
   })
 
+  it('charges a pitcher who begins the half with whoever was put on for it', function () {
+    const state = withOrder([1, 2, 3, 4], {
+      extraInningRunner: { fromInning: 1 },
+      tiebreakerRunChargedToTeam: false
+    })
+    const half = after(state, endHalf, endHalf)
+    const pitching = half.liveData.boxscore.teams.home.defense.CF!
+    const change: ScoringAction = {
+      type: 'lineup',
+      kind: 'position',
+      side: 'home',
+      position: 'P',
+      player: pitching
+    }
+    const place = (runner: number, base: '1B' | '3B'): ScoringAction => ({
+      type: 'gameFlow',
+      kind: 'placeRunner',
+      runner,
+      base
+    })
+    const responsible = (
+      game: GameState
+    ): GameState['liveData']['linescore']['offense']['responsiblePitcher'] =>
+      game.liveData.linescore.offense.responsiblePitcher
+    const runner = half.liveData.linescore.offense.second!.id
+    const moved = after(half, place(runner, '3B'), change)
+    expect(bases(moved)).deep.equals([null, null, runner])
+    expect(responsible(moved)?.third?.id).equals(pitching)
+    const joined = after(half, place(2, '1B'), change)
+    expect(responsible(joined)?.first?.id).equals(pitching)
+    // A half a scorer catches up to, with outs in it, was under way.
+    const caught = after(
+      half,
+      {
+        type: 'gameFlow',
+        kind: 'override',
+        inning: 3,
+        top: true,
+        outs: 2,
+        batter: 1,
+        bases: [2, 3, 4]
+      },
+      change
+    )
+    expect(responsible(caught)?.first?.id).not.equals(pitching)
+  })
+
+  it('tells dictation who takes the next pitch while the spot waits', function () {
+    const told = promptContext(upcoming(withOrder([E, 2, 3, 4])).state)
+    expect(told).contains('Batter: Player 2')
+    expect(told).contains('Next batter: Player 3')
+  })
+
   it('leaves the runners a scorer sets by hand with their pitcher', function () {
     const state = withOrder([1, 2, 3, 4], {
       extraInningRunner: { fromInning: 8 },
@@ -1023,6 +1077,7 @@ describe('an empty spot at the edges', function () {
       base: '2B'
     })
     expect(untouchedAutomaticRunner(ran)).equals(9)
+    expect(tiebreakerSetupError(ran)).equals(undefined)
     expect(
       bases(
         after(ran, {
@@ -1054,6 +1109,17 @@ describe('an empty spot at the edges', function () {
       ...types(plain!.state),
       'ts_automatic_out'
     ])
+    // The spot emptied only after the play was closed.
+    const left: ScoringAction[] = [
+      ...double,
+      { type: 'lineup', kind: 'vacate', side: 'away', player: 2 }
+    ]
+    const later = after(full, ...left)
+    expect(types(later)).deep.equals(['double', 'ts_automatic_out'])
+    expect(priorRunners(later)).to.have.length(1)
+    const moved = returnPriorRunner(full, left, later, 1, 1)
+    expect(bases(moved!.state)).deep.equals([1, null, null])
+    expect(types(moved!.state)).deep.equals(types(back!.state))
   })
 
   it('leaves out of the box score whoever left before the first pitch', function () {

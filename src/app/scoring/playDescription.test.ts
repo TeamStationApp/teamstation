@@ -654,6 +654,48 @@ describe('the last play, however it was tapped', function () {
     expect([...described.keys()]).deep.equals([0])
   })
 
+  it('looks no further back than the oldest play asked for', () => {
+    const opening = scoringGame()
+    const chain = {
+      presetId: 'baseball' as const,
+      rules: {
+        ...PRESETS.baseball.rules,
+        shortLineup: 'automaticOut' as const
+      }
+    }
+    opening.gameData.rules = rulesForGame({
+      homeRules: chain,
+      awayRules: chain
+    })
+    const strikeout: ScoringAction[] = [
+      { type: 'pitch', call: 'S' },
+      { type: 'pitch', call: 'S' },
+      { type: 'pitch', call: 'S' },
+      { type: 'gameFlow', kind: 'closePlay' }
+    ]
+    const log: ScoringAction[] = [
+      {
+        type: 'lineup',
+        kind: 'battingOrder',
+        side: 'away',
+        order: [1, 2, EMPTY_SPOT]
+      },
+      ...strikeout,
+      ...strikeout
+    ]
+    const states = [opening]
+    for (const action of log)
+      states.push(applyAction(states.at(-1)!, action).state)
+    const asked: number[] = []
+    // Play 2 is the empty spot's out, filed with play 1.
+    const described = describeCompletedPlays(log, new Set([2]), length => {
+      asked.push(length)
+      return states[length]
+    })
+    expect(described.size).equals(0)
+    expect(Math.min(...asked), 'the first play is left alone').greaterThan(5)
+  })
+
   it('keeps the full description for an older completed play after another pitch', () => {
     const opening = game().session
     const batter = opening.gameData.players[1]

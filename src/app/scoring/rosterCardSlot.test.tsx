@@ -243,6 +243,56 @@ describe('roster card slot', function () {
     expect(host.textContent).equals('One')
   })
 
+  it('leaves the card’s fade alone while a drag moves over it', async function () {
+    const engine = new RosterGesture(() => undefined)
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const shown = <span>One</span>
+    await act(async () => {
+      root!.render(
+        <RosterContext.Provider value={engine}>
+          <RosterTapContext.Provider
+            value={{ tap: null, cardHeight: { current: 58 } }}
+          >
+            <RosterCardSlot source="a" target="lineup-0" player={1}>
+              {shown}
+            </RosterCardSlot>
+          </RosterTapContext.Provider>
+        </RosterContext.Provider>
+      )
+    })
+    // The props React last rendered the fade with: the outermost component
+    // in the slot that holds the card as its child. The same object means the
+    // fade was not rendered again.
+    interface Fiber {
+      return: Fiber | null
+      type: unknown
+      memoizedProps: { children?: unknown } | null
+    }
+    const fadeProps = (): unknown => {
+      const span = host.querySelector('span')!
+      const key = Object.keys(span).find(name =>
+        name.startsWith('__reactFiber$')
+      )!
+      let fiber = (span as unknown as Record<string, Fiber | null>)[key]
+      let found: unknown
+      while (fiber != null && fiber.type !== RosterCardSlot) {
+        if (fiber.memoizedProps?.children === shown) found = fiber.memoizedProps
+        fiber = fiber.return
+      }
+      return found
+    }
+    const before = fadeProps()
+    expect(before).not.equals(undefined)
+    for (const x of [1, 2, 3])
+      await act(async () => {
+        engine.preview = lifted({ x })
+        for (const listen of engine.listeners) listen(engine.preview)
+      })
+    expect(fadeProps()).equals(before)
+  })
+
   it('opens the slot a fielder was dragged out of as a new view, so the 0 height his drag wrote is gone (N2)', async function () {
     const engine = new RosterGesture(() => undefined)
     const host = document.createElement('div')

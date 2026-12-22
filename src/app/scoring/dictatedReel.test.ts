@@ -1,12 +1,15 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { rulesForGame } from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import type {
   DictatedAction as ScoringAction,
   DictatedBallInPlay as BallInPlayAction,
   ResultAction,
   Trajectory
 } from '../../common/scoring/actions'
+import { applyAction } from '../../common/scoring/session'
 import { scoringSession } from '../../test/scoringSession'
 import { BASES } from '../field/fieldModel'
 import { sampleThrow } from '../field/playAnimationModel'
@@ -190,6 +193,71 @@ const single: ScoringAction[] = [
   },
   { type: 'result', eventType: 'single' }
 ]
+
+/** The game with empty spots in the visitors' order, each an automatic out. */
+function short(...order: number[]): ScoringState {
+  const state = game()
+  const chain = {
+    presetId: 'baseball' as const,
+    rules: { ...PRESETS.baseball.rules, shortLineup: 'automaticOut' as const }
+  }
+  state.session.gameData.rules = rulesForGame({
+    homeRules: chain,
+    awayRules: chain
+  })
+  const applied = applyAction(state.session, {
+    type: 'lineup',
+    kind: 'battingOrder',
+    side: 'away',
+    order
+  })
+  expect(applied.problems).deep.equals([])
+  return { ...state, session: applied.state }
+}
+
+describe('a dictated sentence over an empty spot', function () {
+  const homeRun: ScoringAction[] = [
+    { type: 'ballInPlay', contact: 'swing', fielder: F.LF },
+    { type: 'result', eventType: 'home_run' }
+  ]
+  for (const said of [[{ type: 'pitch', call: 'B' } as const], homeRun])
+    it(`draws the next batter's ${said[0].type} while the spot waits`, function () {
+      const waiting = short(-1, 2, 3, 4)
+      const state = playOut(spoken(waiting, 'said', ...said))
+      expect(state.dictationQuestion).equals(undefined)
+      const { currentPlay, allPlays } = state.session.liveData.plays
+      expect(allPlays[0].result.eventType).equals('ts_automatic_out')
+      // A home run's play is over once it is drawn.
+      expect((allPlays.at(1) ?? currentPlay)?.matchup.batter.id).equals(2)
+      expect(() =>
+        scoringReducer(waiting, { type: 'REPLAYED', actions: said })
+      ).not.to.throw()
+    })
+
+  it('keeps the second batter’s words his own', function () {
+    const grounds = (fielder: number): ScoringAction[] => [
+      {
+        type: 'ballInPlay',
+        contact: 'swing',
+        trajectory: 'ground_ball',
+        fielder
+      },
+      { type: 'result', eventType: 'field_out', outBy: 'throw' }
+    ]
+    const throwsIn = (state: ScoringState): string[] =>
+      throwsOf(
+        spoken(
+          state,
+          'Grounds out to short. Next batter grounds out to third, to the pitcher at first.',
+          ...grounds(F.SS),
+          ...grounds(F.B3)
+        )
+      ).order.filter(name => name.includes('>'))
+    const full = throwsIn(short(1, 3, 4))
+    expect(full.at(-1)).contains(`${F.B3}>${F.P}`)
+    expect(throwsIn(short(1, -1, 3, 4))).deep.equals(full)
+  })
+})
 
 describe('a dictated sentence on the field', function () {
   for (const reversed of [false, true])

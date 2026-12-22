@@ -80,14 +80,18 @@ export function returnPriorRunner(
     item => item.runner === runner && item.to === to
   )
   if (candidate == null) return null
-  const count = state.liveData.plays.allPlays.length
+  const { allPlays } = state.liveData.plays
+  const prior = lastPlayed(allPlays)!
+  // The plays up to this one: an empty spot's out may have been filed after
+  // the action that closed it.
+  const count = allPlays.indexOf(prior) + 1
   let replay = copyGameState(opening)
   let close = -1
   let start = 0
   const starts: number[] = []
   const errorSources = new Map<number, string>()
   const pitchSources = new Map<number, string>()
-  const priorIndex = lastPlayed(state.liveData.plays.allPlays)!.about.atBatIndex
+  const priorIndex = prior.about.atBatIndex
   const priorPlay = (game: GameState): GamePlay | null =>
     game.liveData.plays.allPlays.find(
       play => play.about.atBatIndex === priorIndex
@@ -163,7 +167,7 @@ export function returnPriorRunner(
     const applied = replayAction(replay, action, i, true, originalSources)
     if (applied.problems.length > 0) return null
     replay = applied.state
-    if (replay.liveData.plays.allPlays.length === count && before < count) {
+    if (replay.liveData.plays.allPlays.length >= count && before < count) {
       close = i
     } else if (replay.liveData.plays.allPlays.length > before) start = i + 1
   }
@@ -332,7 +336,7 @@ export function returnPriorRunner(
     const current = next.liveData.plays.currentPlay
     const original = state.liveData.plays.currentPlay!
     if (
-      next.liveData.plays.allPlays.length !== count ||
+      next.liveData.plays.allPlays.length !== allPlays.length ||
       current?.matchup.batter.id !== original.matchup.batter.id ||
       JSON.stringify(current.count) !== JSON.stringify(original.count) ||
       JSON.stringify(current.runners) !== JSON.stringify(original.runners) ||

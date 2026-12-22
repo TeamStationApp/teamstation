@@ -460,32 +460,36 @@ const APPLY: {
     // as 3, 4 and 5" puts them there whatever places they held; then each
     // takes his place in turn from the top, and a place past the end, or
     // `end`, is the end.
-    const order = team.battingOrder.filter(id => !places.has(id))
+    let order = team.battingOrder.filter(id => !places.has(id))
     const numbered = [...places].filter(
       (place): place is [number, number] => place[1] !== 'end'
     )
     // A newcomer takes the empty spot he is put in, the first one at the end,
     // or one of them for a place between batters; anyone else moves in
-    // between.
+    // between. The spots taken go first, all of them, so everybody bats at the
+    // number said.
     const isNew = (player: number): boolean =>
       !team.battingOrder.includes(player)
     const fills = (player: number, index: number): boolean =>
       isNew(player) && isEmptySpot(order[index])
-    for (const [player, slot] of numbered.sort((a, b) => a[1] - b[1])) {
-      const index = Math.min(slot - 1, order.length)
-      if (fills(player, index)) order[index] = player
-      else {
-        if (isNew(player)) {
-          // Taken out first, so he bats at the number said.
-          const next = order.findIndex(
-            (id, at) => at > index && isEmptySpot(id)
-          )
-          const spot = next >= 0 ? next : order.findLastIndex(isEmptySpot)
-          if (spot >= 0) order.splice(spot, 1)
-        }
-        order.splice(Math.min(index, order.length), 0, player)
+    numbered.sort((a, b) => a[1] - b[1])
+    const spots = order.map((id, at) => ({ id, at }))
+    const taken = new Set<number>()
+    for (const [player, slot] of numbered) {
+      const index = Math.min(slot - 1, spots.length)
+      if (isNew(player)) {
+        const next = spots.findIndex(
+          ({ id }, at) => at >= index && isEmptySpot(id)
+        )
+        const spot =
+          next >= 0 ? next : spots.findLastIndex(({ id }) => isEmptySpot(id))
+        if (spot >= 0) taken.add(spots.splice(spot, 1)[0].at)
       }
+      spots.splice(index, 0, { id: player, at: -1 })
     }
+    order = order.filter((_, at) => !taken.has(at))
+    for (const [player, slot] of numbered)
+      order.splice(Math.min(slot - 1, order.length), 0, player)
     for (const [player, slot] of places) {
       if (slot !== 'end') continue
       const empty = order.findIndex(isEmptySpot)
