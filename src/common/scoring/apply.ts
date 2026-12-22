@@ -755,21 +755,29 @@ function takeBackAutomaticRunner(ctx: Ctx, runner: number): void {
 }
 
 /**
- * A pitcher changed at the half's start, after the automatic runner was
- * placed, begins the half: its counts start again with him, and the runner is
- * charged to him.
+ * A pitcher changed at the half's start, after its runner was placed, begins
+ * the half: its counts start again with him, and he is charged with whoever
+ * stands on base, the automatic runner or a man put in his place.
  */
-function rechargeAutomaticRunner(ctx: Ctx): void {
-  const runner = untouchedAutomaticRunner(ctx.state)
-  if (runner == null) return
+function rechargePlacedRunners(ctx: Ctx): void {
+  if (
+    rulesOf(ctx.state).rules.extraInningRunner == null ||
+    !halfUnbegun(ctx.state)
+  )
+    return
+  const placed = baseIds(ctx.state).filter((id): id is number => id != null)
+  if (placed.length === 0) return
   const pitcher = ctx.state.liveData.linescore.defense.P
   if (pitcher == null || halfPitcher(ctx.state)?.id === pitcher.id) return
   delete line(ctx).errorlessOuts
   errorlessOuts(ctx.state)
   const charge = placedCharge(ctx.state)
-  ctx.charges.set(runner, charge)
-  const row = current(ctx).runners.find(row => row.details.runner.id === runner)
-  if (row != null) {
+  for (const runner of placed) {
+    ctx.charges.set(runner, charge)
+    const row = ctx.state.liveData.plays.currentPlay?.runners.find(
+      each => each.details.runner.id === runner
+    )
+    if (row == null) continue
     delete row.details.chargedToTeam
     Object.assign(row.details, chargeDetails(charge.pitcher))
   }
@@ -4086,7 +4094,7 @@ export function applyAction(
     const started = begun(ctx.state) || currentInning > 1 || !isTopInning
     if (action.type === 'lineup') {
       if (started) placeAutomaticRunner(ctx)
-      rechargeAutomaticRunner(ctx)
+      rechargePlacedRunners(ctx)
     }
     if (started) takeAutomaticOuts(ctx)
     keepCharges(ctx.state, ctx.charges, mound)
