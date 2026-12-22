@@ -3256,6 +3256,16 @@ describe('a player’s stats tables', function () {
       const [standing, keyed] = [cards(), key()]
       // First drawn, they stand there at once.
       expect(opacityOf(standing)).equals(1)
+      // The view both drawings stand in, laid out as tall as the career's.
+      const holder = standing.parentElement as HTMLElement & {
+        __reactLayoutHandler: (event: object) => void
+      }
+      await act(async () => {
+        holder.__reactLayoutHandler({
+          nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 900 } }
+        })
+      })
+      expect(holder.style.minHeight).equals('')
 
       await chooseSpring()
       // The new cards, with the key and the pitching card below them, fade
@@ -3280,6 +3290,9 @@ describe('a player’s stats tables', function () {
         // Until the old ones have faded, the new ones have not come in full:
         // they fade in over a little longer than the old fade out.
         if (opacityOf(standing) > 0) expect(opacityOf(coming)).lessThan(1)
+        // The page stays as tall as the old ones until they have gone, so
+        // shorter new ones never cut them short at full opacity.
+        expect(holder.style.minHeight).equals('900px')
       }
       await act(async () => {
         await delay(400)
@@ -3288,6 +3301,11 @@ describe('a player’s stats tables', function () {
       expect(cards()).equals(coming)
       expect(opacityOf(coming)).equals(1)
       expect(table(0).names[0]).equals('Game')
+      // Gone, they hold the page no longer, and leave no copy behind.
+      expect(holder.style.minHeight).equals('')
+      expect(
+        document.querySelectorAll('[data-testid="batting-stats-table"]')
+      ).has.length(1)
     })
   })
 })

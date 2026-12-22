@@ -1412,11 +1412,25 @@ describe('the box score by the game’s rules', function () {
     // A play that changes no row draws the box where it stands.
     await draw([])
     expect(tables()).equals(before)
+    // The view both boxes stand in, laid out as tall as the box.
+    const holder = before.parentElement as HTMLElement & {
+      __reactLayoutHandler: (event: object) => void
+    }
+    await act(async () => {
+      holder.__reactLayoutHandler({
+        nativeEvent: { layout: { x: 0, y: 0, width: 1280, height: 1400 } }
+      })
+    })
     // Coach Game reads the box again as a play charges a run to the team.
     await draw([{ teamId: 'home', r: 1, er: 1, autoOuts: 0 }])
     const coming = tables()
     expect(coming).not.equals(before)
-    expect(opacityOf(coming)).lessThan(1)
+    // Neither fades in the commit that draws the new box: each fade starts
+    // once that box has been drawn, so laying it out never spends the fade.
+    expect(opacityOf(coming)).equals(0)
+    expect(opacityOf(before)).equals(1)
+    // The page stays as tall as the old box until it has gone.
+    expect(holder.style.minHeight).equals('1400px')
     // The key below comes with the new box, rather than moving.
     const comingKey = coming.querySelector('[data-testid="box-stats-key"]')
     expect(comingKey).not.equals(null)
@@ -1429,6 +1443,11 @@ describe('the box score by the game’s rules', function () {
     })
     expect(before.isConnected).equals(false)
     expect(opacityOf(tables())).equals(1)
+    expect(holder.style.minHeight).equals('')
+    // The sides it held went with it, leaving no copy over the page.
+    expect(host!.querySelectorAll('[data-testid="box-side-home"]')).has.length(
+      1
+    )
     expect(frozen(host!, 'Team')).has.length(1)
     expect(tables().contains(frozen(host!, 'Team')[0])).equals(true)
   })
