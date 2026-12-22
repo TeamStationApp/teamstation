@@ -442,9 +442,11 @@ export interface HarnessContext extends E2eContext {
    * The https origin the installed phone build claims for its app links
    * (iOS universal links and Android App Links): the `TS_APP_ORIGIN` its
    * Mason build was made with (`Masonfile.ts`), found by the app id the
-   * caller passed; `https://develop.teamstation.app` for every develop build,
-   * whichever server it talks to. The surface's build, as `appLinks()`; a
-   * spec or run without one throws, saying why.
+   * caller passed; `https://develop.teamstation.app` for every develop build
+   * with the default `linkHost`, whichever server it talks to. A
+   * `linkHost=seat` build claims its seat's host instead and is not supported.
+   * The surface's build, as `appLinks()`; a spec or run without one throws,
+   * saying why.
    */
   readonly appLinkOrigin: string
   /**
