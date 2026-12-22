@@ -691,7 +691,8 @@ const BASE_NUMBERS: Record<string, number> = {
  * whose entry names the event, with their stored movement read back to
  * numbered bases.
  */
-function movesOf(play: Json, index: unknown): ActionMove[] {
+export function movesOf(play: unknown, index: unknown): ActionMove[] {
+  if (!object(play)) return []
   const runners = Array.isArray(play.runners) ? play.runners : []
   const moves: ActionMove[] = []
   for (const runner of runners) {
@@ -735,7 +736,8 @@ function isSaidPlayer(value: unknown): value is SaidPlayer {
 }
 
 /** A stored `said`, checked as far as its sentence reads it. */
-function saidOfEvent(event: Json): EventSaid | undefined {
+export function saidOfEvent(event: unknown): EventSaid | undefined {
+  if (!object(event)) return undefined
   const said = event.said
   if (!object(said) || typeof said.kind !== 'string') return undefined
   if (said.kind === 'action') {
@@ -775,16 +777,15 @@ export function eventSaid(
   event: unknown,
   names: NameOf | ReadonlyMap<number, string>
 ): string | undefined {
-  if (!object(event)) return undefined
   const said = saidOfEvent(event)
-  if (said == null) return undefined
+  if (said == null || !object(event)) return undefined
   const name = saidNames(nameOfIn(names))
   return said.kind === 'action'
     ? actionSentence(
         name,
         said.eventType,
         said.lead,
-        movesOf(object(play) ? play : {}, event.index)
+        movesOf(play, event.index)
       )
     : lineupSaid(said, name)
 }
