@@ -170,7 +170,6 @@ describe('rescheduling published games', function () {
       'declined',
       'expired',
       'expired',
-      'expired',
       'withdrawn'
     ])
     expect(later[0]).include({ previewId: preview.id })
@@ -526,13 +525,14 @@ describe('rescheduling published games', function () {
   })
 
   it('keeps a listed game listed when its re-placement is rejected, though the build moves another game of the same teams', async () => {
+    // Nine teams at 16 games each: every pair plays twice.
     await w.call(
       101,
       'PUT',
       `/divisions/${w.fx.f.divisionA}/schedule-settings`,
       {
         ...DIVISION_A_SETTINGS,
-        regularGames: 12
+        regularGames: 16
       }
     )
     const built = await w.call<SchedulePreview>(
