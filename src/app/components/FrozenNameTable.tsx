@@ -8,6 +8,7 @@ import {
   statColumnWidths
 } from '../screens/statColumns'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { CrossFade } from './CrossFade'
 import { usePaneWidth } from './useBreakpoint'
 
 /** Every stat table's row, the height of the team page's tables. */
@@ -41,7 +42,8 @@ export function FrozenNameTable<T>({
   compact = false,
   namesGrow = true,
   nameMaxWidth,
-  columnWidth
+  columnWidth,
+  eases = false
 }: {
   rows: T[]
   columns: Array<StatColumn<T>>
@@ -77,6 +79,11 @@ export function FrozenNameTable<T>({
   nameMaxWidth?: number
   /** Every figure's width in rem, for columns that line up; measured otherwise. */
   columnWidth?: number
+  /**
+   * For a table that is read again while it shows: a figure that changes fades
+   * out in its cell as the new one fades in.
+   */
+  eases?: boolean
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -124,21 +131,34 @@ export function FrozenNameTable<T>({
     strong: boolean,
     who: string | undefined
   ): React.ReactElement[] =>
-    columns.map((column, index) => (
-      <Text
-        key={column.label}
-        style={[
-          compact ? styles.compactValue : styles.value,
-          styles.cell,
-          size(index),
-          (strong || column.strong === true) && styles.strong
-        ]}
-        numberOfLines={1}
-        accessibilityLabel={spoken(row, column, who)}
-      >
-        {column.value(row)}
-      </Text>
-    ))
+    columns.map((column, index) => {
+      const value = column.value(row)
+      const cell = (
+        <Text
+          key={column.label}
+          style={[
+            compact ? styles.compactValue : styles.value,
+            styles.cell,
+            !eases && size(index),
+            (strong || column.strong === true) && styles.strong
+          ]}
+          numberOfLines={1}
+          accessibilityLabel={spoken(row, column, who)}
+        >
+          {value}
+        </Text>
+      )
+      if (!eases) return cell
+      return (
+        <CrossFade
+          key={column.label}
+          id={value}
+          style={[styles.easedCell, size(index)]}
+        >
+          {cell}
+        </CrossFade>
+      )
+    })
   return (
     <View style={styles.table}>
       <View
@@ -247,6 +267,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.secondaryTextColor
   },
   cell: { flexShrink: 0, textAlign: 'right' },
+  easedCell: { flexShrink: 0 },
   value: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.875),
