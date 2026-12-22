@@ -282,6 +282,41 @@ export function pngWidth(png: Uint8Array): number {
   return ((png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19]) >>> 0
 }
 
+/**
+ * A screenshot's width, from its header: a PNG's IHDR, or a JPEG's frame
+ * (SOF) marker, since the Android RPC backend can answer JPEG.
+ */
+export function screenshotWidth(image: Uint8Array): number {
+  if (image.length < 4 || image[0] !== 0xff || image[1] !== 0xd8)
+    return pngWidth(image)
+  let i = 2
+  while (i + 3 < image.length) {
+    if (image[i] !== 0xff) break
+    const marker = image[i + 1]
+    if (marker === 0xff) {
+      i++
+      continue
+    }
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+      i += 2
+      continue
+    }
+    const length = (image[i + 2] << 8) | image[i + 3]
+    const frame =
+      marker >= 0xc0 &&
+      marker <= 0xcf &&
+      marker !== 0xc4 &&
+      marker !== 0xc8 &&
+      marker !== 0xcc
+    if (frame) {
+      if (i + 8 >= image.length) break
+      return (image[i + 7] << 8) | image[i + 8]
+    }
+    i += 2 + length
+  }
+  throw new Error('not a PNG or a JPEG with a frame header')
+}
+
 export interface Shot {
   atMs: number
   file: string
