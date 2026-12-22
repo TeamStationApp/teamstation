@@ -3125,6 +3125,11 @@ describe('a player’s stats tables', function () {
       const careerColumns = columnsView()
       // First drawn, it stands there at once.
       expect(fadesIn(careerColumns)).equals(false)
+      /** The key's own view, keyed by the flags it explains. */
+      const keyView = (): Element => key().firstElementChild!.firstElementChild!
+      const careerKey = keyView()
+      expect(fadesIn(careerKey)).equals(false)
+      expect(careerKey.textContent).includes('Stolen bases')
 
       await press('Filter stats')
       await press('Spring 2026')
@@ -3138,6 +3143,11 @@ describe('a player’s stats tables', function () {
       expect(careerColumns.isConnected).equals(false)
       expect(columnsView().textContent).not.includes('SB')
       expect(fadesIn(columnsView())).equals(true)
+      // The key loses its steals: its new labels fade in over the old,
+      // rather than swapping at full opacity, as its height eases.
+      expect(careerKey.isConnected).equals(false)
+      expect(keyView().textContent).not.includes('Stolen bases')
+      expect(fadesIn(keyView())).equals(true)
       await settle()
       expect(opponents()).equals(null)
       expect(key()).equals(keyed)
@@ -3158,6 +3168,65 @@ describe('a player’s stats tables', function () {
       expect(table(1).names).deep.equals(['Opponent division', 'vs A', 'vs C'])
       expect(columnsView().textContent).includes('SB')
       expect(key()).equals(keyed)
+    })
+
+    it('fades the split’s new rows in over the old on a filter change that keeps it, the key standing', async function () {
+      await prefer(false)
+      const career = split([entry('A', 'div_a'), entry('C', 'div_c')])
+      const spring: PlayerStats = {
+        ...split([
+          entry('A', 'div_a'),
+          entry('C', 'div_c', { divisionName: 'Spring 2026 West' }),
+          entry('C', 'div_c2', { divisionName: 'Spring 2026 East', ab: 7 })
+        ]),
+        filter: { divisionId: 's1', teamId: null, year: null }
+      }
+      await render(
+        <PlayerScreen
+          client={Object.assign(playerClient(), {
+            playerStats: async (
+              _userId: string,
+              filter: { divisionId?: string | null }
+            ) => (filter.divisionId == null ? career : spring)
+          })}
+          userId={userIdOfGumbo(7)}
+          initialTab="stats"
+          initialFilter={{}}
+        />
+      )
+      const opponents = (): HTMLElement =>
+        document.querySelector<HTMLElement>(
+          '[data-testid="opponent-division"]'
+        )!
+      /** A `Reveal`'s child view, keyed by what it shows. */
+      const shownIn = (reveal: Element): Element =>
+        reveal.firstElementChild!.firstElementChild!
+      const keyReveal = (): Element =>
+        document.querySelector('[data-testid="batting-stats-key-reveal"]')!
+      const [standing, rows, keyed, keyRows] = [
+        opponents(),
+        shownIn(opponents()),
+        keyReveal(),
+        shownIn(keyReveal())
+      ]
+      expect(fadesIn(rows)).equals(false)
+
+      await press('Filter stats')
+      await press('Spring 2026')
+      await press('Show these')
+      // The table stays and eases its height; its rows are drawn anew and
+      // fade in over the old.
+      expect(opponents()).equals(standing)
+      expect(rows.isConnected).equals(false)
+      expect(fadesIn(shownIn(opponents()))).equals(true)
+      expect(table(1).names.slice(1)).deep.equals([
+        'vs A',
+        'vs C · Spring 2026 West',
+        'vs C · Spring 2026 East'
+      ])
+      // The same flags: the key says the same, so nothing of it fades.
+      expect(keyReveal()).equals(keyed)
+      expect(shownIn(keyReveal())).equals(keyRows)
     })
 
     it('shows MBA in the batting table under iPride’s flags', async function () {
