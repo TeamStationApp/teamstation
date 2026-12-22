@@ -30,8 +30,12 @@ import {
   type AfterReadHook,
   BUILD_GAP_MS,
   buildNext,
+  COUNTING,
   drain,
   earliestRetryAt,
+  gameStatsLock,
+  RECOUNT_BATCH,
+  requestOutdated,
   requestRecounts
 } from './builder'
 import { requestGameStats } from './request'
@@ -1134,6 +1138,332 @@ describe('statsBuilder drain', function () {
     expect(failed.status).equals('failed')
     if (failed.status === 'none') throw new Error('unreachable')
     expect(failed.detail).equals('boom')
+  })
+
+  describe('stored games counted another way', function () {
+    /** A post's request is dated by the database, so these builds are too. */
+    const wall = (): Date => new Date()
+
+    beforeEach(async function () {
+      // Every game before these is another test's.
+      await db.deleteFrom('game_stats_state').execute()
+    })
+
+    /** Final games, so that none waits out the gap after its last build. */
+    async function finals(
+      count: number,
+      plays = [paPlay(batter, pitcher)]
+    ): Promise<string[]> {
+      const ids: string[] = []
+      for (let i = 0; i < count; i++) ids.push(await seedGame(plays))
+      await db
+        .updateTable('games')
+        .set({ status: 'final' })
+        .where('id', 'in', ids)
+        .execute()
+      return ids
+    }
+    /** Games as an older builder left them: built once, by no counting. */
+    async function olderGames(count: number): Promise<string[]> {
+      const ids = await finals(count)
+      await db
+        .updateTable('game_stats_state')
+        .set({
+          status: 'built',
+          built_generation: 1,
+          built_at: new Date(Date.now() - 3600000)
+        })
+        .where('game_id', 'in', ids)
+        .execute()
+      return ids
+    }
+    /** What a drain built, in order, and what its hook does at each build. */
+    function watched(
+      each: (built: number, gameId: string) => Promise<void> = async () =>
+        undefined
+    ): { built: string[]; hook: AfterReadHook } {
+      const built: string[] = []
+      return {
+        built,
+        hook: async ({ gameId }) => {
+          built.push(gameId)
+          await each(built.length, gameId)
+        }
+      }
+    }
+    const owed = async (): Promise<string[]> =>
+      (
+        await db
+          .selectFrom('game_stats_state')
+          .select('game_id')
+          .whereRef('requested_generation', '>', 'built_generation')
+          .execute()
+      ).map(row => row.game_id)
+    const current = async (ids: string[]): Promise<number> =>
+      (
+        await db
+          .selectFrom('game_stats_state')
+          .select('game_id')
+          .where('game_id', 'in', ids)
+          .where('status', '=', 'built')
+          .where('counting', '=', COUNTING)
+          .whereRef('counted_generation', '=', 'built_generation')
+          .execute()
+      ).length
+    /** Another builder's hold on a game, until it is let go. */
+    async function hold(gameId: string): Promise<() => Promise<void>> {
+      const holder = await pool.connect()
+      await holder.query('begin')
+      await holder.query('select pg_advisory_xact_lock(hashtext($1))', [
+        gameStatsLock(gameId)
+      ])
+      return async () => {
+        await holder.query('rollback')
+        holder.release()
+      }
+    }
+
+    it('stores the counts and LBFP, and what they were counted by', async function () {
+      const [gameId] = await finals(1, [
+        {
+          ...paPlay(batter, pitcher),
+          playEvents: [
+            { index: 0, isPitch: true, details: { code: 'B' } },
+            {
+              index: 1,
+              isPitch: true,
+              details: { code: 'D' },
+              hitData: { trajectory: 'line_drive', location: '8' }
+            }
+          ]
+        }
+      ])
+      await drain(db, wall)
+      const rows = await statRows(db, { gameId, advanced: true })
+      const of = (id: number): (typeof rows)[number] =>
+        rows.find(row => row.gumboId === id)!
+      expect(of(batter).extra?.advanced?.batting).deep.include({
+        ps: 2,
+        qab: 1,
+        ld: 1,
+        hhb: 1
+      })
+      expect(of(pitcher).extra?.advanced?.pitching).deep.include({
+        ipPitches: 2,
+        pitchedBf: 1
+      })
+      expect(of(pitcher).extra?.lbfp).equals(1)
+      const state = await stateOf(gameId)
+      expect(state.counting).equals(COUNTING)
+      expect(Number(state.counted_generation)).equals(1)
+      // No ball had a reading, so no speed decided anything.
+      expect(state.hard_hit_mph).equals(null)
+    })
+
+    it('counts them all in one drain, a batch at a time', async function () {
+      const ids = await olderGames(60)
+      let most = 0
+      const { built, hook } = watched(async () => {
+        most = Math.max(most, (await owed()).length)
+      })
+      await drain(db, wall, hook)
+      expect(most).equals(RECOUNT_BATCH)
+      expect([...built].sort()).deep.equals([...ids].sort())
+      expect(await current(ids)).equals(60)
+      // Each keeps its lines, and is asked for once.
+      expect(await statRows(db, { gameId: ids[0] })).to.have.length(2)
+      await drain(db, wall, hook)
+      expect(built).to.have.length(60)
+    })
+
+    it('builds an owed game before any, and one posted during a batch when it ends', async function () {
+      const ids = await olderGames(30)
+      const [owedFirst] = await finals(1)
+      let posted = ''
+      const { built, hook } = watched(async count => {
+        if (count === 3) posted = (await finals(1))[0]
+      })
+      await drain(db, wall, hook)
+      expect(built[0]).equals(owedFirst)
+      expect(built.indexOf(posted)).equals(1 + RECOUNT_BATCH)
+      expect(built).to.have.length(32)
+      expect(await current([...ids, owedFirst, posted])).equals(32)
+    })
+
+    it('counts the rest past one that throws, a live one in its gap and one held elsewhere', async function () {
+      const ids = await olderGames(30)
+      const [throws, live, held] = await finals(3)
+      await db
+        .updateTable('games')
+        .set({ status: 'inProgress' })
+        .where('id', '=', live)
+        .execute()
+      await db
+        .updateTable('game_stats_state')
+        .set({ built_at: new Date(Date.now() + 60000) })
+        .where('game_id', '=', live)
+        .execute()
+      const release = await hold(held)
+      const { built, hook } = watched(async (_, gameId) => {
+        if (gameId === throws) throw new Error('always')
+      })
+      try {
+        await drain(db, wall, hook)
+        expect(await current(ids)).equals(30)
+        // Tried once: its own retry comes later.
+        expect(built.filter(id => id === throws)).to.have.length(1)
+        expect((await stateOf(throws)).status).equals('failed')
+        expect((await owed()).sort()).deep.equals([throws, live, held].sort())
+      } finally {
+        await release()
+      }
+    })
+
+    it('builds a game let go during the second batch before the last of them', async function () {
+      const ids = await olderGames(60)
+      const [held] = await finals(1)
+      const release = await hold(held)
+      const { built, hook } = watched(async count => {
+        if (count !== 30) return
+        await release()
+        await requestGameStats(db, held)
+      })
+      await drain(db, wall, hook)
+      const at = built.indexOf(held)
+      expect(at).greaterThan(29)
+      expect(at - 30).at.most(RECOUNT_BATCH)
+      expect(at).lessThan(60)
+      expect(built).to.have.length(61)
+      expect(await current([...ids, held])).equals(61)
+    })
+
+    it('counts again a game an older builder built after it', async function () {
+      const [gameId] = await finals(1)
+      await drain(db, wall)
+      expect(await current([gameId])).equals(1)
+      // The older builder writes the generation and none of the new columns.
+      await db
+        .updateTable('game_stats_state')
+        .set({ requested_generation: 2, built_generation: 2 })
+        .where('game_id', '=', gameId)
+        .execute()
+      const { built, hook } = watched()
+      await drain(db, wall, hook)
+      expect(built).deep.equals([gameId])
+      expect(Number((await stateOf(gameId)).counted_generation)).equals(3)
+    })
+
+    it('leaves a game another process is writing for the next time', async function () {
+      const [busy, free] = await olderGames(2)
+      const holder = await pool.connect()
+      try {
+        await holder.query('begin')
+        await holder.query(
+          'select 1 from game_stats_state where game_id = $1 for update',
+          [busy]
+        )
+        expect(await requestOutdated(db, wall)).equals(1)
+        expect(await owed()).deep.equals([free])
+      } finally {
+        await holder.query('rollback')
+        holder.release()
+      }
+      expect(await requestOutdated(db, wall)).equals(1)
+      expect(await requestOutdated(db, wall)).equals(0)
+    })
+
+    it('counts a radar-read game again when its division’s speed changes, whatever state it is in', async function () {
+      const divisionId = makeId('division')
+      await db
+        .insertInto('divisions')
+        .values({
+          id: divisionId,
+          name: 'Demo Division',
+          year: 2026,
+          starts_on: '2026-03-01',
+          ends_on: '2026-05-31'
+        })
+        .execute()
+      const grounder = {
+        ...paPlay(batter, pitcher, { eventType: 'field_out' }),
+        playEvents: [
+          {
+            index: 0,
+            isPitch: true,
+            details: { code: 'X' },
+            hitData: {
+              trajectory: 'ground_ball',
+              location: '6',
+              launchSpeed: 55
+            }
+          }
+        ]
+      }
+      const [read, unread] = [
+        ...(await finals(1, [grounder])),
+        ...(await finals(1))
+      ]
+      await db
+        .updateTable('games')
+        .set({ division_id: divisionId })
+        .where('id', 'in', [read, unread])
+        .execute()
+      const setSpeed = async (mph: number | null): Promise<string[]> => {
+        await db
+          .updateTable('divisions')
+          .set({ hard_hit_mph: mph })
+          .where('id', '=', divisionId)
+          .execute()
+        const { built, hook } = watched()
+        await drain(db, wall, hook)
+        // Asked for once, however often the builder looks.
+        await drain(db, wall, hook)
+        return built
+      }
+      const post = async (plays: GumboPlay[]): Promise<void> => {
+        await replaceGameEvents(db, {
+          gameId: read,
+          homeTeamId: home,
+          awayTeamId: away,
+          plays: plays.map(gumbo => ({ gumbo, source: 'manual' as const }))
+        })
+        await drain(db, wall)
+      }
+      const hhb = async (): Promise<number | undefined> =>
+        (await statRows(db, { gameId: read, advanced: true })).find(
+          row => row.gumboId === batter
+        )?.extra?.advanced?.batting.hhb
+      await drain(db, wall)
+      expect((await stateOf(read)).hard_hit_mph).equals(50)
+      expect(await hhb()).equals(1)
+      // Only the game with a reading; and nothing for the speed it has.
+      expect(await setSpeed(60)).deep.equals([read])
+      expect(await hhb()).equals(0)
+      expect((await stateOf(read)).hard_hit_mph).equals(60)
+      expect(await setSpeed(60)).deep.equals([])
+      expect(await setSpeed(null)).deep.equals([read])
+      expect(await hhb()).equals(1)
+
+      // One that no longer adds up is asked for once too, and says so.
+      const broken: GumboPlay = { ...grounder, matchup: undefined }
+      await post([broken])
+      expect((await stateOf(read)).status).equals('incomplete')
+      expect(await setSpeed(60)).deep.equals([read])
+      expect(await stateOf(read)).deep.include({
+        status: 'incomplete',
+        hard_hit_mph: 60,
+        counting: COUNTING
+      })
+
+      // With no plays there is no reading left to judge.
+      await post([])
+      expect(await stateOf(read)).deep.include({
+        status: 'built',
+        hard_hit_mph: null,
+        counting: COUNTING
+      })
+      expect(await setSpeed(75)).deep.equals([])
+    })
   })
 
   describe('by the game’s locked rules', function () {

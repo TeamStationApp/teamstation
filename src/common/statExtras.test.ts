@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { emptyAdvancedStats } from './advancedStats'
 import {
   addStatCount,
   asStatCount,
@@ -27,6 +28,15 @@ describe('expanded statistic details', function () {
     )
     for (const key of ['ilp', 'hrx', 'sacSlap'])
       expect(() => asStatExtras({ ...older, [key]: -1 }), key).throws()
+  })
+  it('reads a row built before LBFP and the advanced counts as unknown', function () {
+    const { lbfp, advanced, ...older } = emptyStatExtras()
+    expect([lbfp, advanced]).deep.equals([null, null])
+    expect(asStatExtras(older)).deep.include({ lbfp: null, advanced: null })
+    const counted = { ...older, lbfp: 41, advanced: emptyAdvancedStats() }
+    expect(asStatExtras(counted)).deep.equals(counted)
+    expect(() => asStatExtras({ ...older, lbfp: -1 })).throws()
+    expect(() => asStatExtras({ ...older, advanced: {} })).throws()
   })
   it('propagates unknown totals', function () {
     expect(addStatCount(2, 3)).equals(5)
