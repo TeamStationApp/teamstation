@@ -4233,6 +4233,30 @@ describe('useMultiCam refilling an Android tile that ran dry', function () {
     expect(Date.now() - scrubbedAt).lessThan(3000)
   })
 
+  it('is not asked of a tile that ran dry a minute from the game’s moment, as a live tile opened on its newest footage does', async function () {
+    this.timeout(12000)
+    const { mc, tiles } = await refillGrid()
+    // Its player stands a minute past the moment and stays there until it
+    // has run dry: the grid's moves do not reach it before then.
+    let at = tiles.A.currentTime + 60
+    let pinned = true
+    Object.defineProperty(tiles.A, 'currentTime', {
+      configurable: true,
+      get: () => at,
+      set: (sec: number) => {
+        if (!pinned) at = sec
+      }
+    })
+    await runDry(mc, tiles)
+    pinned = false
+    tiles.A.readyState = 4
+    const readyAt = Date.now()
+    await until(() => !tiles.A.paused && !tiles.B.paused, 3000 + WATCHDOG_MS)
+    expect(tiles.A.paused).equals(false)
+    expect(tiles.B.paused).equals(false)
+    expect(tiles.A.playedAt! - readyAt).lessThan(3000 - REFILL_SLACK_MS)
+  })
+
   it('is not asked of a tile with no refill, which plays on the first look after its ready', async function () {
     this.timeout(10000)
     const { mc, tiles } = await refillGrid()

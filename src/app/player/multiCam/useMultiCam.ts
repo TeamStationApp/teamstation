@@ -693,12 +693,28 @@ export function useMultiCam(
    * the grid keeps it waiting `refillSec` after that ready (`refilled`).
    */
   const refilling = useRef(new Map<string, number | null>())
-  /** Puts the dry tiles whose player needs a refill into `refilling`. */
-  const markRefilling = (dry: VideoSummary[]): void => {
+  /**
+   * Puts the dry tiles whose player needs a refill into `refilling`: those
+   * that ran dry at the game's moment, `instant`, or that cannot be placed.
+   *
+   * Not one whose picture stands further than `START_GAP_SEC` from it. That
+   * tile ran dry somewhere the grid is about to move it from, not short of
+   * pictures where the game is: a live tile opens on its newest footage, a
+   * minute past a moment scrubbed back to, and holds nothing beyond it.
+   * Held for a refill once moved, it stood still seconds past its own ready
+   * with the grid waiting on it.
+   */
+  const markRefilling = (dry: VideoSummary[], instant: number): void => {
     for (const video of dry) {
       if (refilling.current.has(video.id)) continue
-      const refillSec = elements.current.get(video.id)?.refillSec ?? 0
-      if (refillSec > 0) refilling.current.set(video.id, null)
+      const element = elements.current.get(video.id)
+      const refillSec = element?.refillSec ?? 0
+      if (refillSec <= 0) continue
+      const there = element == null ? null : wallAt(video, element.currentTime)
+      if (there != null && Math.abs(there - instant) > START_GAP_SEC * 1000) {
+        continue
+      }
+      refilling.current.set(video.id, null)
     }
   }
   /** Where each held tile was last moved to by the gate (`placeHeld`). */
@@ -1936,7 +1952,7 @@ export function useMultiCam(
     const list = awaited(instant)
     const dry = list.filter(video => runningDry(video, now, list.length === 1))
     if (dry.length === 0) return
-    markRefilling(dry)
+    markRefilling(dry, instant)
     hold()
     setWaiting(anyPicture())
   }
@@ -2256,7 +2272,7 @@ export function useMultiCam(
         runningDry(video, now, list.length === 1)
       )
       if (flowing.current && (waitingNow || dry.length > 0)) {
-        markRefilling(dry)
+        markRefilling(dry, instant)
         hold()
       }
       if (!flowing.current) {
