@@ -8,7 +8,13 @@ import { scoringSession } from '../../test/scoringSession'
 import { lstrings } from '../locales/strings'
 import { OFFLINE_BANNER } from '../sync/useOffline'
 import { gameFixture } from './isUnscoredGame.test'
-import { nextReconnect, ruleNoticeOf, scoringNotice } from './scoringNotice'
+import {
+  nextReconnect,
+  type RuleNotice,
+  ruleNoticesOf,
+  scoringNotice,
+  unseenNotice
+} from './scoringNotice'
 
 const saved = { pending: 0, offline: false, readOnly: false, problem: null }
 const line = (
@@ -78,7 +84,19 @@ describe('the reconnect latch', function () {
   })
 })
 
+const ruleNoticeOf = (
+  state: Parameters<typeof ruleNoticesOf>[0]
+): RuleNotice | undefined => ruleNoticesOf(state).at(-1)
+
 describe('a rule’s notice', function () {
+  it('is shown after an earlier one of the same action is done', function () {
+    const first = { id: 'runner-8-top', at: 14, text: 'On second.' }
+    const second = { id: '7', at: 15, text: 'Automatic out.' }
+    expect(unseenNotice([first, second], 9)).equals(first)
+    expect(unseenNotice([first, second], first.at)).equals(second)
+    expect(unseenNotice([first, second], second.at)).equals(undefined)
+  })
+
   const filed = (
     eventType: string,
     details: Record<string, unknown> = {}

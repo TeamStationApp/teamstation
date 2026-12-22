@@ -57,6 +57,7 @@ export function RunAheadSheet({
         <ScoringButton
           label={lstrings.scoring_run_ahead_play_on}
           onPress={onPlayOn}
+          quiet
         />
       </View>
     </ScoringSheet>

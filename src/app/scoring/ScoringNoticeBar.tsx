@@ -9,6 +9,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
+import { FadeOnChange } from '../components/FadeOnChange'
 import { FadeView } from '../components/FadeView'
 import { PillButton } from '../components/PillTabs'
 import { EASE_OUT } from '../components/presenceMotion'
@@ -273,12 +274,17 @@ export function ScoringNoticeBar({
   const textWidth = ruleDone
     ? fieldWidth - DONE_WIDTH - RULE_DONE_GAP * 2
     : fieldWidth
+  const words = current.compact ?? current.notice.text
+  // A rule's notice cross-fades with the one before it; a report's words
+  // change where they stand.
   const label = (
-    <NoticeText
-      key={`${textWidth}:${current.compact ?? current.notice.text}`}
-      {...current}
-      width={textWidth}
-    />
+    <FadeOnChange value={current.notice.kind === 'rule' ? words : ''}>
+      <NoticeText
+        key={`${textWidth}:${words}`}
+        {...current}
+        width={textWidth}
+      />
+    </FadeOnChange>
   )
   const testID = notice?.kind === 'report' ? 'scoringNotice' : undefined
   const liveRegion = notice?.kind === 'report' ? 'polite' : undefined

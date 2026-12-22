@@ -242,6 +242,7 @@ import {
   useGameReplaced
 } from './sidesSwapped'
 import { TagBaseLabels } from './TagBaseLabels'
+import { placingBaseIds } from './tiebreaker'
 import {
   RunnerRosterSheet,
   TiebreakerBases,
@@ -4213,7 +4214,7 @@ function ScoringPanel(props: {
       {tiebreaker.mode === 'bases' && !menu && sheet == null && (
         <TiebreakerBases
           projection={baseProjection}
-          occupied={baseIds(session)}
+          occupied={placingBaseIds(session)}
           onChoose={tiebreaker.handleChooseBase}
           onCancel={tiebreaker.handleClose}
         />

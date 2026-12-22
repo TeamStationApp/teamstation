@@ -108,11 +108,20 @@ export function asksAboutTie(state: GameState): boolean {
 
 /**
  * The player the rules put on second to start the half now up, or null: the
- * one before the leadoff batter in the order, past any empty spots.
+ * one before the leadoff batter in the order, past any empty spots. A game
+ * with a winner after its scheduled innings is over, so the visitors get no
+ * runner to start another inning.
  */
 export function extraInningRunnerOf(state: GameState): number | null {
-  const rule = rulesOf(state).rules.extraInningRunner
-  if (rule == null || state.liveData.linescore.currentInning < rule.fromInning)
+  const { extraInningRunner: rule, scheduledInnings } = rulesOf(state).rules
+  const { currentInning, isTopInning } = state.liveData.linescore
+  if (rule == null || currentInning < rule.fromInning) return null
+  if (
+    isTopInning &&
+    scheduledInnings != null &&
+    currentInning > scheduledInnings &&
+    leader(state) != null
+  )
     return null
   const { battingOrder, battingIndex } =
     state.liveData.boxscore.teams[battingSide(state)]

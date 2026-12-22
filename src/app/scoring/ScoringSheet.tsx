@@ -45,6 +45,7 @@ export function ScoringButton({
   menuText = false,
   shape,
   submenu = false,
+  quiet = false,
   hint
 }: {
   label: string
@@ -60,9 +61,12 @@ export function ScoringButton({
   menuText?: boolean
   shape?: 'pill' | 'circle'
   submenu?: boolean
+  /** The answer beside a form's one filled button: its words alone. */
+  quiet?: boolean
 }): React.ReactElement {
   const theme = useTheme()
   const pill = shape != null || theme.scoringSheet === true
+  const flat = row || quiet
   const [active, setActive] = useState(false)
   return (
     <Pressable
@@ -89,11 +93,11 @@ export function ScoringButton({
         setActive(false)
       }}
       style={({ pressed }) => ({
-        shadowColor: row ? undefined : theme.buttonShadowColor,
-        shadowOpacity: row ? 0 : 1,
-        shadowRadius: row ? 0 : pressed ? 4 : 8,
+        shadowColor: flat ? undefined : theme.buttonShadowColor,
+        shadowOpacity: flat ? 0 : 1,
+        shadowRadius: flat ? 0 : pressed ? 4 : 8,
         shadowOffset: { width: 0, height: pressed ? 1 : 3 },
-        elevation: row ? 0 : pressed ? 1 : 3,
+        elevation: flat ? 0 : pressed ? 1 : 3,
         minHeight: decision ? 66 : 44,
         padding: 10,
         paddingHorizontal: pill && shape !== 'circle' && !row ? 22 : 10,
@@ -112,8 +116,10 @@ export function ScoringButton({
             ? (pressed || active) && !disabled
               ? theme.scoringMenuActiveBackground
               : theme.backgroundColor
-            : theme.primaryButtonColor),
-        opacity: disabled ? 0.4 : 1
+            : quiet
+              ? 'transparent'
+              : theme.primaryButtonColor),
+        opacity: disabled ? 0.4 : quiet && pressed ? 0.6 : 1
       })}
       onPress={onPress}
     >
@@ -130,7 +136,9 @@ export function ScoringButton({
                 ? active && !disabled
                   ? theme.scoringMenuActiveText
                   : theme.primaryTextColor
-                : theme.buttonTextColor,
+                : quiet
+                  ? theme.linkTextColor
+                  : theme.buttonTextColor,
           textAlign: row ? 'left' : 'center'
         }}
       >

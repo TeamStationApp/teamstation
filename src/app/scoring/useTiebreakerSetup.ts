@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { baseIds } from '../../common/scoring/rules'
 import { moreEligibility } from './moreActions'
 import { scoringReducer } from './scoringMachine'
 import type { ScoringEvent, ScoringState } from './scoringTypes'
-import { recentRunnerIds } from './tiebreaker'
+import { placingBaseIds, recentRunnerIds } from './tiebreaker'
 
 type SetupMode = 'settings' | 'bases' | number
 
@@ -74,7 +73,7 @@ export function useTiebreakerSetup(
       if (!valid() || latest.current.mode !== 'bases') return
       if (
         ![1, 2, 3].includes(base) ||
-        baseIds(latest.current.state.session)[base - 1] != null
+        placingBaseIds(latest.current.state.session)[base - 1] != null
       )
         return
       move(base)

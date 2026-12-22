@@ -59,7 +59,7 @@ export interface RuleNotice {
 }
 
 /**
- * The newest thing a game's rule did, as the notice strip says it: a half the
+ * What a game's rules did last, oldest first, as the notice strip says it: a half the
  * run limit or an inning-ending home run over the limit ended, a home run over
  * the limit that put the batter out, or the runner the rules put on second to
  * start the half, or the out an empty spot took. What a play did is said of
@@ -67,16 +67,14 @@ export interface RuleNotice {
  * out, whatever is played after it. Keyed by the play or the half, so an Undo that
  * takes it back takes the notice with it.
  */
-export function ruleNoticeOf(state: GameState): RuleNotice | undefined {
+export function ruleNoticesOf(state: GameState): RuleNotice[] {
   return [
     playNoticeOf(state),
     automaticOutNoticeOf(state),
     runnerNoticeOf(state)
-  ].reduce(
-    (newest, notice) =>
-      notice != null && notice.at > (newest?.at ?? -1) ? notice : newest,
-    undefined
-  )
+  ]
+    .filter(notice => notice != null)
+    .sort((a, b) => a.at - b.at)
 }
 
 function playNoticeOf(state: GameState): RuleNotice | undefined {
@@ -144,26 +142,33 @@ function runnerNoticeOf(state: GameState): RuleNotice | undefined {
   }
 }
 
+/** The oldest of `notices` past the mark `done`. */
+export function unseenNotice(
+  notices: readonly RuleNotice[],
+  done: number
+): RuleNotice | undefined {
+  return notices.find(each => each.at > done)
+}
+
 /**
- * The notice to show, and the mark that says which are done. Done puts a
- * notice away with every earlier one. An Undo below the mark moves it back,
- * so the same rule applied again is said again.
+ * The notice to show, and the mark that says which are done. One action can
+ * leave two: the first is shown, and its Done brings the next. An Undo below
+ * the mark moves it back, so the same rule applied again is said again.
  */
 export function useRuleNotice(state: GameState): {
   notice: RuleNotice | undefined
   handleDone: () => void
 } {
-  const newest = ruleNoticeOf(state)
-  const at = newest?.at ?? -1
+  const notices = ruleNoticesOf(state)
+  const at = notices.at(-1)?.at ?? -1
   // What the game opened on belongs to an earlier opening.
   const [done, setDone] = useState(at)
-  useEffect(() => {
-    setDone(mark => Math.min(mark, at))
-  }, [at])
+  if (done > at) setDone(at)
+  const notice = unseenNotice(notices, done)
   return {
-    notice: at > done ? newest : undefined,
+    notice,
     handleDone: () => {
-      setDone(at)
+      if (notice != null) setDone(notice.at)
     }
   }
 }

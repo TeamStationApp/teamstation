@@ -723,7 +723,7 @@ function placeAutomaticRunner(ctx: Ctx): void {
  * placed: the scorer may still put another man in his place, and a pitcher
  * who comes in is the one who begins the half.
  */
-function untouchedAutomaticRunner(state: GameState): number | null {
+export function untouchedAutomaticRunner(state: GameState): number | null {
   const runner = state.automaticRunner?.runner
   return runner != null &&
     halfUnbegun(state) &&
@@ -763,7 +763,10 @@ function rechargeAutomaticRunner(ctx: Ctx): void {
   const charge = placedCharge(ctx.state)
   ctx.charges.set(runner, charge)
   const row = current(ctx).runners.find(row => row.details.runner.id === runner)
-  if (row != null) Object.assign(row.details, chargeDetails(charge.pitcher))
+  if (row != null) {
+    delete row.details.chargedToTeam
+    Object.assign(row.details, chargeDetails(charge.pitcher))
+  }
 }
 
 /**
@@ -3807,6 +3810,19 @@ function gameFlow(ctx: Ctx, action: GameFlowAction): void {
   })
   // Runners put on base in a new half are charged to its pitcher.
   if (line(ctx).errorlessOuts == null) ctx.charges.clear()
+  // The man set on second in place of the untouched automatic runner stands
+  // in for him, as one placed by hand does.
+  const automatic = untouchedAutomaticRunner(state)
+  const second = line(ctx).offense.second?.id
+  if (
+    automatic != null &&
+    ctx.state.automaticRunner != null &&
+    second !== automatic
+  ) {
+    if (second != null && !baseIds(state).includes(second))
+      ctx.charges.set(second, placedCharge(ctx.state))
+    delete ctx.state.automaticRunner
+  }
   const saved = ctx.state.beforeRunning
   if (saved != null) {
     saved.bases = chargedBases(ctx)

@@ -12,7 +12,7 @@ import { scoringSession } from '../../test/scoringSession'
 import { gameFixture } from './isUnscoredGame.test'
 import { overrideHalf } from './overrideModel'
 import { initialScoringState, scoringReducer } from './scoringMachine'
-import { recentRunnerIds } from './tiebreaker'
+import { placingBaseIds, recentRunnerIds } from './tiebreaker'
 
 const initial = (): ReturnType<typeof initialScoringState> =>
   initialScoringState(scoringSession(gameFixture))
@@ -58,6 +58,18 @@ describe('tiebreaker setup', () => {
     const ids = recentRunnerIds(state)
     expect(ids).not.includes(EMPTY_SPOT)
     expect(ids[0]).equals(order[7])
+  })
+
+  it('offers the automatic runner and his base until something is played', () => {
+    const start = place(initial(), 9, 2)
+    const automatic = copyState(start.session)
+    automatic.automaticRunner = { runner: 9 }
+    expect(placingBaseIds(start.session)).deep.equals([null, 9, null])
+    expect(recentRunnerIds(start.session)).not.includes(9)
+    expect(placingBaseIds(automatic)).deep.equals([null, null, null])
+    expect(recentRunnerIds(automatic)).includes(9)
+    const other = place({ ...start, session: automatic }, 8, 2)
+    expect(baseIds(other.session)).deep.equals([null, 8, null])
   })
 
   it('a first pitch blocks setup and Undo restores it', () => {
