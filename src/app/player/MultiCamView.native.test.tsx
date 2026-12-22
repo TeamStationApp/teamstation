@@ -25,6 +25,7 @@ import {
 } from '../../test/overlayFixtures'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { PHONE_START_SEC, TILE_BUFFER } from './multiCam/buffering'
 import { tileRects } from './multiCam/layout'
 import { GAP, playerLayout } from './multiCam/playerLayout'
 import { MultiCamView as BrowserGrid } from './MultiCamView'
@@ -1426,5 +1427,80 @@ describe('U19 the sponsor reel on the phone grid', function () {
     })
     expect(document.querySelector('[data-testid="sponsor-reel"]')).equals(null)
     expect(overlays().length).greaterThan(0)
+  })
+})
+
+describe('what each phone tile holds before it plays', function () {
+  afterEach(unmount)
+
+  interface Fiber {
+    memoizedProps?: Record<string, unknown> | null
+    child?: Fiber | null
+    sibling?: Fiber | null
+    stateNode?: { current?: Fiber } | null
+  }
+
+  /** The `buffer` each tile handed its player, in the grid's order. */
+  function tileBuffers(host: HTMLElement): unknown[] {
+    const key = Object.keys(host).find(name =>
+      name.startsWith('__reactContainer$')
+    )!
+    const start = (host as unknown as Record<string, Fiber>)[key]
+    const found: unknown[] = []
+    const visit = (fiber: Fiber | null | undefined): void => {
+      for (let at = fiber; at != null; at = at.sibling) {
+        const props = at.memoizedProps
+        if (props?.gridTransport === true && 'buffer' in props)
+          found.push(props.buffer)
+        visit(at.child)
+      }
+    }
+    visit(start.stateNode?.current ?? start)
+    return found
+  }
+
+  async function open(order: string[]): Promise<HTMLElement> {
+    const server = overlayServer()
+    const client = new TeamStationClient({
+      baseUrl: '/api/v1',
+      fetch: server.fetch
+    })
+    client.playback = async () => await new Promise(() => undefined)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <PhoneGrid
+            client={client}
+            gameId="g1"
+            videos={IDS.map(angle)}
+            order={order}
+            audioId={order[0]}
+            zoomedId={null}
+            onChange={() => undefined}
+            onClose={() => undefined}
+          />
+        </ThemeProvider>
+      )
+    })
+    await settle()
+    return host
+  }
+
+  it('starts each of four on 2 s, as one to three', async function () {
+    const buffers = tileBuffers(await open(IDS))
+    expect(buffers).length(4)
+    for (const buffer of buffers) {
+      expect(buffer).equals(TILE_BUFFER)
+      expect(buffer).deep.include({ startSec: PHONE_START_SEC, rebufferSec: 5 })
+    }
+    expect(PHONE_START_SEC).equals(2)
+  })
+
+  it('starts each of two on the same 2 s', async function () {
+    const buffers = tileBuffers(await open(['a', 'b']))
+    expect(buffers).deep.equals([TILE_BUFFER, TILE_BUFFER])
   })
 })
