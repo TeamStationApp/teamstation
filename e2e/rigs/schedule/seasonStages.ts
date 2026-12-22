@@ -3,12 +3,13 @@ import type { FixtureManifest } from '../../core/fixtures'
 import { BlockedError } from '../../core/result'
 import type { E2eContext, HarnessContext, WebSession } from '../../core/spec'
 import { appLink, openInApp } from '../app/pointAtStack'
+import { screenBox } from '../app-shell/screenBox'
 import { tapUncovered } from './schedulerSteps'
 
 /**
  * The `auto-scheduler-season` world's leagues, one per start state, for the
  * Auto-Scheduler's season, venue and field specs: opening a stage's league
- * signed in as its admin, on the web or in the iPhone or iPad app, and the
+ * signed in as its admin, on the web or in the phone or iPad app, and the
  * reads those specs share. Everything that acts goes through maestro-d; the
  * page and the stack's database are only read.
  */
@@ -563,11 +564,18 @@ export function flatten(node: Node): Node[] {
   return [node, ...(node.children ?? []).flatMap(flatten)]
 }
 
-/** Every node on a device's screen, in order. */
+/**
+ * Every node on a device's screen, in order, the first of them the screen:
+ * Android's root has no box of its own, and is given the screen's.
+ */
 export async function nodesOf(m: {
   hierarchy: () => Promise<unknown>
 }): Promise<Node[]> {
-  return flatten((await m.hierarchy()) as Node)
+  const nodes = flatten((await m.hierarchy()) as Node)
+  const [root, ...rest] = nodes
+  return root.bounds == null
+    ? [{ ...root, bounds: screenBox(nodes) }, ...rest]
+    : nodes
 }
 
 /**
@@ -623,7 +631,7 @@ export async function centerOnPhone(
   throw new Error(`Could not bring ${name} to the middle of the screen`)
 }
 
-/** A stage opened in the iPhone or iPad app, signed in as its admin. */
+/** A stage opened in the phone or iPad app, signed in as its admin. */
 export interface StageApp extends StageWorld {
   m: any
   appId: string
@@ -673,17 +681,22 @@ export async function openStageApp(
   role = 'admin',
   refuseMs = 4000
 ): Promise<StageApp> {
-  if (ctx.surface !== 'ios-app')
-    throw new BlockedError(`runs on ios-app, not ${ctx.surface}`)
+  const android = ctx.surface === 'android-app'
+  if (!android && ctx.surface !== 'ios-app')
+    throw new BlockedError(`runs on ios-app or android-app, not ${ctx.surface}`)
   const world = stageWorld(await ctx.fixture(WORLD), stage)
-  const appId = ctx.app('teamstation-ios')
-  const m = await ctx.attach(role, { platform: 'ios', appId })
+  const appId = ctx.app(android ? 'teamstation-android' : 'teamstation-ios')
+  const m = await ctx.attach(role, {
+    platform: android ? 'android' : 'ios',
+    appId
+  })
   await m.launchApp({ appId, stopApp: true, permissions: { all: 'unset' } })
   await ctx.signIn(world.admin, m)
   const visit = async (path: string): Promise<void> => {
     await openInApp(m, appId, appLink(path))
     await m.waitForAnimationToEnd()
-    await refuseLocation(m, refuseMs)
+    // The alert is iOS's: nothing on these pages asks on Android.
+    if (!android) await refuseLocation(m, refuseMs)
   }
   return { ...world, m, appId, visit }
 }

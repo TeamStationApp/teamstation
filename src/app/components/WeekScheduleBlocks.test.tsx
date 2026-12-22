@@ -6,7 +6,7 @@ import { Keyboard, Platform, StyleSheet } from 'react-native'
 
 import type { WeekdayHours } from '../../common/weeklyHours'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
-import { KEYBOARD_GAP } from './GridNumberCell'
+import { KEYBOARD_GAP } from './revealAboveKeyboard'
 import {
   WeekScheduleBlocks,
   type WeekScheduleBlocksProps
@@ -1422,7 +1422,7 @@ describe('the week of schedule blocks', () => {
     expect(busy()).equals('false')
   })
 
-  describe('on a phone, with its keyboard', () => {
+  describe('on an iPhone, with its keyboard', () => {
     type Listener = () => void
     const was = Platform.OS
     const real = Object.getOwnPropertyDescriptors(Keyboard)
@@ -1435,7 +1435,7 @@ describe('the week of schedule blocks', () => {
     let visible: boolean
     let scrolled: Array<[unknown, number]>
     beforeEach(() => {
-      Platform.OS = 'android'
+      Platform.OS = 'ios'
       listeners = []
       visible = false
       scrolled = []
@@ -1499,6 +1499,19 @@ describe('the week of schedule blocks', () => {
       visible = true
       await mount()
       await focus(field('end', 'mon'))
+      expect(scrolled).deep.equals([])
+    })
+
+    it('leaves the keyboard to the page on Android', async () => {
+      Platform.OS = 'android'
+      visible = true
+      await mount({
+        scrollToKeyboard: (input, gap) => {
+          scrolled.push([input, gap])
+        }
+      })
+      await focus(field('end', 'mon'))
+      expect(listeners).deep.equals([])
       expect(scrolled).deep.equals([])
     })
   })

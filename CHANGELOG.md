@@ -158,6 +158,7 @@
 - fixed: On iPhone and Android, a message that comes onto a page moves what is below it smoothly, instead of all at once
 - fixed: Tests: the phone's full screen sheet test waits for its fade to end, so a slow machine no longer fails it
 - fixed: Tests: the tab strip's label fade is sampled on a held clock, so a slow machine no longer skips it
+- fixed: On Android, the keyboard no longer covers the field being typed in: the page makes room for the keyboard and scrolls the field above it
 
 ## 1.6.2 (2026-12-18)
 

@@ -30,6 +30,7 @@ import { useSceneTop } from './sceneTop'
 import { useScreenBottom } from './Screen'
 import type { StickySectionLayoutProps } from './stickySectionLayoutProps'
 import { useBreakpoint } from './useBreakpoint'
+import { usePageKeyboard } from './usePageKeyboard'
 
 /**
  * Native counterpart of CSS sticky, measured against the overlaid header.
@@ -54,6 +55,8 @@ export function StickySectionLayout({
   const breakpoint = useBreakpoint()
   const insets = useInsets()
   const scrollY = useSharedValue(0)
+  /** Where a closing keyboard's room takes the page next (`usePageKeyboard`). */
+  const lead = useSharedValue<number | undefined>(undefined)
   const sectionTop = useSharedValue(0)
   const sectionHeight = useSharedValue(0)
   const contentHeight = useSharedValue(0)
@@ -79,7 +82,10 @@ export function StickySectionLayout({
     transform: [
       {
         translateY: Math.min(
-          Math.max(0, scrollY.value + headerHeight - sectionTop.value),
+          Math.max(
+            0,
+            (lead.value ?? scrollY.value) + headerHeight - sectionTop.value
+          ),
           Math.max(
             0,
             contentHeight.value - sectionTop.value - sectionHeight.value
@@ -153,22 +159,27 @@ export function StickySectionLayout({
       height: headerHeight + progress * height
     }
   })
+  const keyboard = usePageKeyboard(scrollRef, { lead })
+  const { Column, column, room } = keyboard
   const Scroller = pageScroller(pagedList)
   return (
     <Scroller
-      ref={scrollRef}
+      ref={keyboard.scrollRef}
       style={{ flex: 1, backgroundColor: theme.backgroundColor }}
       onScroll={forNav == null ? handleScroll : pageScroll}
       scrollEventThrottle={16}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
+      // iOS's answer to the keyboard; on Android the page makes the room
+      // itself (`usePageKeyboard`), which the section's pin counts as content.
       automaticallyAdjustKeyboardInsets
       onContentSizeChange={(_width, height) => {
         contentHeight.value = height
       }}
       contentContainerStyle={{ paddingTop: headerHeight, alignItems: 'center' }}
     >
-      <View
+      <Column
+        {...column}
         style={[
           {
             width: '100%',
@@ -180,7 +191,8 @@ export function StickySectionLayout({
             paddingRight: side.right,
             gap: theme.rem(theme.spaceLgRem)
           },
-          contentStyle
+          contentStyle,
+          column.style
         ]}
       >
         <ContentInsetContext.Provider value={side}>
@@ -208,7 +220,8 @@ export function StickySectionLayout({
           </Animated.View>
           {children}
         </ContentInsetContext.Provider>
-      </View>
+      </Column>
+      {room}
     </Scroller>
   )
 }

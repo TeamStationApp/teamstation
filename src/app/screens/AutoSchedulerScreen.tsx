@@ -40,10 +40,8 @@ import {
 } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import {
-  type NumberColumn,
-  scrollPageToKeyboard
-} from '../components/GridNumberCell'
+import type { NumberColumn } from '../components/GridNumberCell'
+import { scrollPageToKeyboard } from '../components/revealAboveKeyboard'
 import { useSceneReveals } from '../components/sceneShown'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
 import { useLatestRequest } from '../hooks/useLatestRequest'

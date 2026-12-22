@@ -642,7 +642,8 @@ export function UmpireScheduleScreen({
     types: schedule?.noteTypes ?? [],
     editable: schedule?.isAdmin === true,
     onFocus: input => {
-      if (Platform.OS === 'web') return
+      // On Android the page scrolls the note itself (`usePageKeyboard`).
+      if (Platform.OS !== 'ios') return
       scroll.current?.scrollResponderScrollNativeHandleToKeyboard(
         input,
         16,

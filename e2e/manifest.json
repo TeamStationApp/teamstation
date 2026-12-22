@@ -6321,88 +6321,430 @@
       "file": "e2e/tests/app-shell/home/cards.e2e.ts"
     },
     {
-      "id": "app-shell/home/runs#rows-and-open",
-      "title": "Home’s Run Assessment and Run Draft rows open their screens, read from two state-filtered list requests per league and no record reads",
+      "id": "app-shell/keyboard/page-fields#growing-field",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
       "kind": "e2e",
       "covers": [
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/components/MotionListCard.tsx",
-        "src/common/leagueAssessmentClient.ts",
-        "src/common/leagueDraftClient.ts",
-        "src/server/assessments/results.ts",
-        "src/server/drafts/board.ts",
-        "src/server/routes/leagueAssessments.ts",
-        "src/server/routes/leagueDrafts.ts"
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "umpire-league"
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
       ],
       "exclusive": false,
       "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
         }
       },
       "services": [],
-      "apps": [],
+      "apps": [
+        "teamstation-android"
+      ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 4,
+      "minutes": 8,
       "guards": [],
       "faults": [
-        "hidden-element",
-        "blank-screen"
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
       ],
       "manual": false,
-      "spec": "app-shell/home/runs",
-      "file": "e2e/tests/app-shell/home/runs.e2e.ts"
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
     },
     {
-      "id": "app-shell/home/runs#section-motion",
-      "title": "Home’s Run Assessment and Run Draft rows open their screens, read from two state-filtered list requests per league and no record reads",
+      "id": "app-shell/keyboard/page-fields#keyboard-height",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
       "kind": "e2e",
       "covers": [
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/components/MotionListCard.tsx",
-        "src/common/leagueAssessmentClient.ts",
-        "src/common/leagueDraftClient.ts",
-        "src/server/assessments/results.ts",
-        "src/server/drafts/board.ts",
-        "src/server/routes/leagueAssessments.ts",
-        "src/server/routes/leagueDrafts.ts"
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "umpire-league"
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
       ],
       "exclusive": false,
       "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
         }
       },
       "services": [],
-      "apps": [],
+      "apps": [
+        "teamstation-android"
+      ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 4,
+      "minutes": 8,
       "guards": [],
       "faults": [
-        "hidden-element",
-        "blank-screen"
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
       ],
       "manual": false,
-      "spec": "app-shell/home/runs",
-      "file": "e2e/tests/app-shell/home/runs.e2e.ts"
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/page-fields#last-field",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/page-fields#pinned-settings",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/page-fields#remove-animations",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "appearance"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/page-fields#remove-animations-heads",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "appearance"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/page-fields#sign-in-card",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/page-fields#sticky-note",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
     },
     {
       "id": "app-shell/lists/home-window#five-teams",
@@ -10627,127 +10969,6 @@
       "file": "e2e/tests/app-shell/search/pill-device.e2e.ts"
     },
     {
-      "id": "app-shell/search/result-lines#ticker-and-pills",
-      "title": "Search rows keep their kind pill and draw long associations on one panning line; Add players draws the same line with no pill",
-      "kind": "e2e",
-      "covers": [
-        "src/app/components/SearchResultRow.tsx",
-        "src/app/components/PersonAffiliationLine.tsx",
-        "src/app/screens/SearchScreen.tsx",
-        "src/app/assessments/PoolSearch.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "wrong-data"
-      ],
-      "manual": false,
-      "spec": "app-shell/search/result-lines",
-      "file": "e2e/tests/app-shell/search/result-lines.e2e.ts"
-    },
-    {
-      "id": "app-shell/search/result-lines-phone#fling-team-people",
-      "title": "Search’s 50 rows and a team’s 100 people, each with a long panning associations line, flung on a phone and their repeated frames counted",
-      "kind": "e2e",
-      "covers": [
-        "src/app/scoring/UndoTicker.tsx",
-        "src/app/components/PersonAffiliationLine.tsx",
-        "src/app/components/SearchResultRow.tsx",
-        "src/app/components/PeopleList.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone",
-                "gpu"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 10,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "app-shell/search/result-lines-phone",
-      "file": "e2e/tests/app-shell/search/result-lines-phone.e2e.ts"
-    },
-    {
-      "id": "app-shell/search/result-lines-phone#fling-tickers",
-      "title": "Search’s 50 rows and a team’s 100 people, each with a long panning associations line, flung on a phone and their repeated frames counted",
-      "kind": "e2e",
-      "covers": [
-        "src/app/scoring/UndoTicker.tsx",
-        "src/app/components/PersonAffiliationLine.tsx",
-        "src/app/components/SearchResultRow.tsx",
-        "src/app/components/PeopleList.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone",
-                "gpu"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 10,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "app-shell/search/result-lines-phone",
-      "file": "e2e/tests/app-shell/search/result-lines-phone.e2e.ts"
-    },
-    {
       "id": "app-shell/settings/cards#coach-roster",
       "title": "Group settings and relationship cards read right, an event takes a city’s time zone, and a coach’s created players stay",
       "kind": "e2e",
@@ -14413,2297 +14634,6 @@
       ],
       "spec": "assistant/chat/weekly-usage",
       "file": "e2e/tests/assistant/chat/weekly-usage.e2e.ts"
-    },
-    {
-      "id": "league/assessments/enrollment#review-two-batches",
-      "title": "Tess clarifies an attached birth date, reviews two batches and saves only confirmed league registrations",
-      "kind": "integration",
-      "covers": [
-        "src/server/assessments/enrollment.ts",
-        "src/server/assessments/playerRegistrations.ts",
-        "src/server/tess/**",
-        "src/common/assessmentEnrollment.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [
-        "real-model"
-      ],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0.25,
-      "minutes": 5,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "league/assessments/enrollment",
-      "file": "e2e/tests/league/assessments/enrollment.integration.ts"
-    },
-    {
-      "id": "league/assessments/entry-motion#save-failure",
-      "title": "The rating wheel glides and snaps to one save without moving its row, and the rating sheet slides up, is dragged off and leaves on a choice",
-      "kind": "e2e",
-      "covers": [
-        "src/app/components/HorizontalWheel.tsx",
-        "src/app/components/wheelTouch.ts",
-        "src/app/components/DragSheet.tsx",
-        "src/app/assessments/AssessmentEntry.tsx",
-        "src/app/assessments/AssessmentWheel.tsx",
-        "src/app/components/Expanding.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [
-        "layout-shift",
-        "not-saved"
-      ],
-      "manual": false,
-      "spec": "league/assessments/entry-motion",
-      "file": "e2e/tests/league/assessments/entry-motion.e2e.ts"
-    },
-    {
-      "id": "league/assessments/entry-motion#save-mark",
-      "title": "The rating wheel glides and snaps to one save without moving its row, and the rating sheet slides up, is dragged off and leaves on a choice",
-      "kind": "e2e",
-      "covers": [
-        "src/app/components/HorizontalWheel.tsx",
-        "src/app/components/wheelTouch.ts",
-        "src/app/components/DragSheet.tsx",
-        "src/app/assessments/AssessmentEntry.tsx",
-        "src/app/assessments/AssessmentWheel.tsx",
-        "src/app/components/Expanding.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [
-        "layout-shift",
-        "not-saved"
-      ],
-      "manual": false,
-      "spec": "league/assessments/entry-motion",
-      "file": "e2e/tests/league/assessments/entry-motion.e2e.ts"
-    },
-    {
-      "id": "league/assessments/entry-motion#sort",
-      "title": "The rating wheel glides and snaps to one save without moving its row, and the rating sheet slides up, is dragged off and leaves on a choice",
-      "kind": "e2e",
-      "covers": [
-        "src/app/components/HorizontalWheel.tsx",
-        "src/app/components/wheelTouch.ts",
-        "src/app/components/DragSheet.tsx",
-        "src/app/assessments/AssessmentEntry.tsx",
-        "src/app/assessments/AssessmentWheel.tsx",
-        "src/app/components/Expanding.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [
-        "layout-shift",
-        "not-saved"
-      ],
-      "manual": false,
-      "spec": "league/assessments/entry-motion",
-      "file": "e2e/tests/league/assessments/entry-motion.e2e.ts"
-    },
-    {
-      "id": "league/assessments/entry-motion#station",
-      "title": "The rating wheel glides and snaps to one save without moving its row, and the rating sheet slides up, is dragged off and leaves on a choice",
-      "kind": "e2e",
-      "covers": [
-        "src/app/components/HorizontalWheel.tsx",
-        "src/app/components/wheelTouch.ts",
-        "src/app/components/DragSheet.tsx",
-        "src/app/assessments/AssessmentEntry.tsx",
-        "src/app/assessments/AssessmentWheel.tsx",
-        "src/app/components/Expanding.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [
-        "layout-shift",
-        "not-saved"
-      ],
-      "manual": false,
-      "spec": "league/assessments/entry-motion",
-      "file": "e2e/tests/league/assessments/entry-motion.e2e.ts"
-    },
-    {
-      "id": "league/assessments/entry-motion#wheel-and-sheet",
-      "title": "The rating wheel glides and snaps to one save without moving its row, and the rating sheet slides up, is dragged off and leaves on a choice",
-      "kind": "e2e",
-      "covers": [
-        "src/app/components/HorizontalWheel.tsx",
-        "src/app/components/wheelTouch.ts",
-        "src/app/components/DragSheet.tsx",
-        "src/app/assessments/AssessmentEntry.tsx",
-        "src/app/assessments/AssessmentWheel.tsx",
-        "src/app/components/Expanding.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        },
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [
-        "layout-shift",
-        "not-saved"
-      ],
-      "manual": false,
-      "spec": "league/assessments/entry-motion",
-      "file": "e2e/tests/league/assessments/entry-motion.e2e.ts"
-    },
-    {
-      "id": "league/assessments/field-entry#phone-width-field",
-      "title": "An assigned assessor records a rating and multiline note and reads the authored result",
-      "kind": "e2e",
-      "covers": [
-        "src/app/assessments/AssessmentEntry.tsx",
-        "src/app/assessments/AssessmentWheel.tsx",
-        "src/app/assessments/AssessorSheet.tsx",
-        "src/server/assessments/service.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        },
-        "android-app": {
-          "devices": [
-            {
-              "role": "assessor",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        },
-        "ios-app": {
-          "devices": [
-            {
-              "role": "assessor",
-              "needs": [
-                "ios-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android",
-        "teamstation-ios"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [
-        "api-500",
-        "api-hang",
-        "api-garbage",
-        "wrong-data",
-        "not-saved"
-      ],
-      "manual": false,
-      "spec": "league/assessments/field-entry",
-      "file": "e2e/tests/league/assessments/field-entry.e2e.ts"
-    },
-    {
-      "id": "league/assessments/field-entry#rate-and-reopen",
-      "title": "An assigned assessor records a rating and multiline note and reads the authored result",
-      "kind": "e2e",
-      "covers": [
-        "src/app/assessments/AssessmentEntry.tsx",
-        "src/app/assessments/AssessmentWheel.tsx",
-        "src/app/assessments/AssessorSheet.tsx",
-        "src/server/assessments/service.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        },
-        "android-app": {
-          "devices": [
-            {
-              "role": "assessor",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        },
-        "ios-app": {
-          "devices": [
-            {
-              "role": "assessor",
-              "needs": [
-                "ios-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android",
-        "teamstation-ios"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [
-        "api-500",
-        "api-hang",
-        "api-garbage",
-        "wrong-data",
-        "not-saved"
-      ],
-      "manual": false,
-      "spec": "league/assessments/field-entry",
-      "file": "e2e/tests/league/assessments/field-entry.e2e.ts"
-    },
-    {
-      "id": "league/assessments/first-players#all-listed",
-      "title": "An administrator creates an assessment and adds its first players, who are all listed at once on the web and on a phone",
-      "kind": "e2e",
-      "covers": [
-        "src/app/assessments/AssessmentPeople.tsx",
-        "src/app/assessments/LeagueAssessmentsScreen.tsx",
-        "src/app/assessments/PoolSearch.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        },
-        "ios-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "ios-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        },
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-ios",
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 5,
-      "guards": [],
-      "faults": [
-        "app-crash"
-      ],
-      "manual": false,
-      "spec": "league/assessments/first-players",
-      "file": "e2e/tests/league/assessments/first-players.e2e.ts"
-    },
-    {
-      "id": "league/assessments/large-pool#added-list",
-      "title": "Add players with 300 added players scrolls its list and shows it again after an add, on a phone",
-      "kind": "e2e",
-      "covers": [
-        "src/app/assessments/PoolSearch.tsx",
-        "src/app/components/SearchResultRow.tsx",
-        "src/app/scoring/UndoTicker.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone",
-                "gpu"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 15,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "league/assessments/large-pool",
-      "file": "e2e/tests/league/assessments/large-pool.e2e.ts"
-    },
-    {
-      "id": "league/assessments/overview#list-and-actions",
-      "title": "A league administrator starts an assessment behind its lock confirmation and completes it behind its permanent one, from the overview’s rows and green action",
-      "kind": "e2e",
-      "covers": [
-        "src/app/assessments/LeagueAssessmentsScreen.tsx",
-        "src/app/components/TextWidthButton.tsx",
-        "src/app/theme/tsBallpark.ts",
-        "src/server/assessments/service.ts",
-        "src/server/assessments/results.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [
-        "api-500",
-        "not-saved",
-        "wrong-data"
-      ],
-      "manual": false,
-      "spec": "league/assessments/overview",
-      "file": "e2e/tests/league/assessments/overview.e2e.ts"
-    },
-    {
-      "id": "league/assessments/people#dialog-errors",
-      "title": "An administrator numbers, edits and stages an assessment's players and assessors from their own screens, finding only the league's people, and adds players from the keyboard alone",
-      "kind": "e2e",
-      "covers": [
-        "src/app/assessments/LeagueAssessmentsScreen.tsx",
-        "src/app/assessments/PoolSearch.tsx",
-        "src/app/assessments/PlayerRegistrationDialog.tsx",
-        "src/app/components/SearchResultRow.tsx",
-        "src/server/assessments/access.ts",
-        "src/server/assessments/people.ts",
-        "src/server/assessments/service.ts",
-        "src/server/search/gather.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [
-        "api-500",
-        "not-saved",
-        "wrong-data"
-      ],
-      "manual": false,
-      "spec": "league/assessments/people",
-      "file": "e2e/tests/league/assessments/people.e2e.ts"
-    },
-    {
-      "id": "league/assessments/people#keyboard-fast-entry",
-      "title": "An administrator numbers, edits and stages an assessment's players and assessors from their own screens, finding only the league's people, and adds players from the keyboard alone",
-      "kind": "e2e",
-      "covers": [
-        "src/app/assessments/LeagueAssessmentsScreen.tsx",
-        "src/app/assessments/PoolSearch.tsx",
-        "src/app/assessments/PlayerRegistrationDialog.tsx",
-        "src/app/components/SearchResultRow.tsx",
-        "src/server/assessments/access.ts",
-        "src/server/assessments/people.ts",
-        "src/server/assessments/service.ts",
-        "src/server/search/gather.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [
-        "api-500",
-        "not-saved",
-        "wrong-data"
-      ],
-      "manual": false,
-      "spec": "league/assessments/people",
-      "file": "e2e/tests/league/assessments/people.e2e.ts"
-    },
-    {
-      "id": "league/assessments/people#list-motion",
-      "title": "An administrator numbers, edits and stages an assessment's players and assessors from their own screens, finding only the league's people, and adds players from the keyboard alone",
-      "kind": "e2e",
-      "covers": [
-        "src/app/assessments/LeagueAssessmentsScreen.tsx",
-        "src/app/assessments/PoolSearch.tsx",
-        "src/app/assessments/PlayerRegistrationDialog.tsx",
-        "src/app/components/SearchResultRow.tsx",
-        "src/server/assessments/access.ts",
-        "src/server/assessments/people.ts",
-        "src/server/assessments/service.ts",
-        "src/server/search/gather.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [
-        "api-500",
-        "not-saved",
-        "wrong-data"
-      ],
-      "manual": false,
-      "spec": "league/assessments/people",
-      "file": "e2e/tests/league/assessments/people.e2e.ts"
-    },
-    {
-      "id": "league/assessments/people#screens-and-search",
-      "title": "An administrator numbers, edits and stages an assessment's players and assessors from their own screens, finding only the league's people, and adds players from the keyboard alone",
-      "kind": "e2e",
-      "covers": [
-        "src/app/assessments/LeagueAssessmentsScreen.tsx",
-        "src/app/assessments/PoolSearch.tsx",
-        "src/app/assessments/PlayerRegistrationDialog.tsx",
-        "src/app/components/SearchResultRow.tsx",
-        "src/server/assessments/access.ts",
-        "src/server/assessments/people.ts",
-        "src/server/assessments/service.ts",
-        "src/server/search/gather.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [
-        "api-500",
-        "not-saved",
-        "wrong-data"
-      ],
-      "manual": false,
-      "spec": "league/assessments/people",
-      "file": "e2e/tests/league/assessments/people.e2e.ts"
-    },
-    {
-      "id": "league/assessments/results-motion#columns",
-      "title": "The assessment results table cross-fades on a column switch, a sort, a view change, the coverage filter and a search, keeping its pan and scroll, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/assessments/AssessmentResultsView.tsx",
-        "src/app/assessments/AssessmentTable.tsx",
-        "src/app/assessments/AssessorSheet.tsx",
-        "src/app/components/Expanding.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/assessments/results-motion",
-      "file": "e2e/tests/league/assessments/results-motion.e2e.ts"
-    },
-    {
-      "id": "league/assessments/results-motion#inclusion-failure",
-      "title": "The assessment results table cross-fades on a column switch, a sort, a view change, the coverage filter and a search, keeping its pan and scroll, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/assessments/AssessmentResultsView.tsx",
-        "src/app/assessments/AssessmentTable.tsx",
-        "src/app/assessments/AssessorSheet.tsx",
-        "src/app/components/Expanding.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/assessments/results-motion",
-      "file": "e2e/tests/league/assessments/results-motion.e2e.ts"
-    },
-    {
-      "id": "league/assessments/results-motion#sort-and-view",
-      "title": "The assessment results table cross-fades on a column switch, a sort, a view change, the coverage filter and a search, keeping its pan and scroll, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/assessments/AssessmentResultsView.tsx",
-        "src/app/assessments/AssessmentTable.tsx",
-        "src/app/assessments/AssessorSheet.tsx",
-        "src/app/components/Expanding.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/assessments/results-motion",
-      "file": "e2e/tests/league/assessments/results-motion.e2e.ts"
-    },
-    {
-      "id": "league/assessments/rubric#tab-type-and-save",
-      "title": "A league administrator tabs across Define ratings row by row, opens the type sheet from anywhere in a Type cell and saves ratings directly",
-      "kind": "e2e",
-      "covers": [
-        "src/app/assessments/RubricEditor.tsx",
-        "src/app/assessments/rubricNavigation.ts",
-        "src/server/assessments/service.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 3,
-      "guards": [],
-      "faults": [
-        "api-500",
-        "not-saved",
-        "wrong-data"
-      ],
-      "manual": false,
-      "spec": "league/assessments/rubric",
-      "file": "e2e/tests/league/assessments/rubric.e2e.ts"
-    },
-    {
-      "id": "league/draft/dialogs#many-seasons",
-      "title": "The draft takes touches after a sort is chosen and a publication confirmed, a long season list scrolls to its end, and a team opens from its name",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/scoring/RosterDrag.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-ios",
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [
-        "app-crash"
-      ],
-      "manual": false,
-      "spec": "league/draft/dialogs",
-      "file": "e2e/tests/league/draft/dialogs.e2e.ts"
-    },
-    {
-      "id": "league/draft/dialogs#takes-touches",
-      "title": "The draft takes touches after a sort is chosen and a publication confirmed, a long season list scrolls to its end, and a team opens from its name",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/scoring/RosterDrag.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "ios-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "ios-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        },
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-ios",
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [
-        "app-crash"
-      ],
-      "manual": false,
-      "spec": "league/draft/dialogs",
-      "file": "e2e/tests/league/draft/dialogs.e2e.ts"
-    },
-    {
-      "id": "league/draft/dialogs#team-name",
-      "title": "The draft takes touches after a sort is chosen and a publication confirmed, a long season list scrolls to its end, and a team opens from its name",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/scoring/RosterDrag.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-ios",
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [
-        "app-crash"
-      ],
-      "manual": false,
-      "spec": "league/draft/dialogs",
-      "file": "e2e/tests/league/draft/dialogs.e2e.ts"
-    },
-    {
-      "id": "league/draft/large-pool-motion#pick-and-toggle",
-      "title": "A pick, a pool toggle and a search keystroke on a 300-player live draft on an Android phone, recorded, their repeated frames counted for a comparison with the base on the same phone",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/components/Expanding.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone",
-                "gpu"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 25,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "league/draft/large-pool-motion",
-      "file": "e2e/tests/league/draft/large-pool-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/league-age#cutoff-and-sort",
-      "title": "A league chooses its age cutoff and each coach orders the draft pool before confirming the next pick",
-      "kind": "e2e",
-      "covers": [
-        "src/app/assessments/PoolSearch.tsx",
-        "src/app/assessments/PlayerRegistrationDialog.tsx",
-        "src/app/components/LeagueAgeCutoffRow.tsx",
-        "src/app/screens/GroupSettingsScreen.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/server/drafts/board.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [
-        "layout-shift",
-        "hidden-element",
-        "missing-font",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/league-age",
-      "file": "e2e/tests/league/draft/league-age.e2e.ts"
-    },
-    {
-      "id": "league/draft/live-motion#commands",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftMetrics.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/Expanding.tsx",
-        "src/app/components/MotionListCard.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/live-motion",
-      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/live-motion#create-dialog",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftMetrics.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/Expanding.tsx",
-        "src/app/components/MotionListCard.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/live-motion",
-      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/live-motion#cutoff-step",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftMetrics.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/Expanding.tsx",
-        "src/app/components/MotionListCard.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/live-motion",
-      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/live-motion#dialog-errors",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftMetrics.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/Expanding.tsx",
-        "src/app/components/MotionListCard.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/live-motion",
-      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/live-motion#narrow-sort",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftMetrics.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/Expanding.tsx",
-        "src/app/components/MotionListCard.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/live-motion",
-      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/live-motion#notices",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftMetrics.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/Expanding.tsx",
-        "src/app/components/MotionListCard.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/live-motion",
-      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/live-motion#pool-remove",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftMetrics.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/Expanding.tsx",
-        "src/app/components/MotionListCard.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/live-motion",
-      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/live-motion#pool-toggle",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftMetrics.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/Expanding.tsx",
-        "src/app/components/MotionListCard.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/live-motion",
-      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/live-motion#publication",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftMetrics.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/Expanding.tsx",
-        "src/app/components/MotionListCard.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/live-motion",
-      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/live-motion#start-swap",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftMetrics.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/Expanding.tsx",
-        "src/app/components/MotionListCard.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/live-motion",
-      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/live-motion#sub-pages",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftMetrics.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/Expanding.tsx",
-        "src/app/components/MotionListCard.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/live-motion",
-      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/live-motion#team-remove",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftMetrics.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/Expanding.tsx",
-        "src/app/components/MotionListCard.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/live-motion",
-      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/live-motion#turn-card",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftMetrics.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/Expanding.tsx",
-        "src/app/components/MotionListCard.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/live-motion",
-      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/live-motion#undo",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftMetrics.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/Expanding.tsx",
-        "src/app/components/MotionListCard.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/live-motion",
-      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/live-motion#warnings",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftMetrics.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/Expanding.tsx",
-        "src/app/components/MotionListCard.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/live-motion",
-      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/live-motion#your-turn-words",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftMetrics.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/Expanding.tsx",
-        "src/app/components/MotionListCard.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/live-motion",
-      "file": "e2e/tests/league/draft/live-motion.e2e.ts"
-    },
-    {
-      "id": "league/draft/native-publication#manager-to-family",
-      "title": "A coach sorts a draft by league age and ratings, confirms picks, and a guardian receives the published placement",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/server/drafts/publication.ts",
-        "src/server/drafts/turns.ts",
-        "src/server/drafts/board.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 11,
-      "guards": [],
-      "faults": [
-        "app-crash"
-      ],
-      "manual": false,
-      "spec": "league/draft/native-publication",
-      "file": "e2e/tests/league/draft/native-publication.e2e.ts"
-    },
-    {
-      "id": "league/draft/native-setup-summary#numbered-setup",
-      "title": "A league administrator sets a draft up in numbered steps on a phone, starts it, and the manager on the turn picks with the screen still taking taps",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/StepHeader.tsx",
-        "src/app/components/Sheet.tsx",
-        "src/app/components/useConfirmedAction.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "ios-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "ios-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        },
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-ios",
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [
-        "app-crash"
-      ],
-      "manual": false,
-      "spec": "league/draft/native-setup-summary",
-      "file": "e2e/tests/league/draft/native-setup-summary.e2e.ts"
-    },
-    {
-      "id": "league/draft/native-setup-summary#rows-keep-buttons",
-      "title": "A league administrator sets a draft up in numbered steps on a phone, starts it, and the manager on the turn picks with the screen still taking taps",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/StepHeader.tsx",
-        "src/app/components/Sheet.tsx",
-        "src/app/components/useConfirmedAction.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "ios-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "ios-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        },
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-ios",
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [
-        "app-crash"
-      ],
-      "manual": false,
-      "spec": "league/draft/native-setup-summary",
-      "file": "e2e/tests/league/draft/native-setup-summary.e2e.ts"
-    },
-    {
-      "id": "league/draft/native-setup-summary#sheets-at-bottom",
-      "title": "A league administrator sets a draft up in numbered steps on a phone, starts it, and the manager on the turn picks with the screen still taking taps",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/StepHeader.tsx",
-        "src/app/components/Sheet.tsx",
-        "src/app/components/useConfirmedAction.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "ios-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "ios-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        },
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-ios",
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [
-        "app-crash"
-      ],
-      "manual": false,
-      "spec": "league/draft/native-setup-summary",
-      "file": "e2e/tests/league/draft/native-setup-summary.e2e.ts"
-    },
-    {
-      "id": "league/draft/native-setup-summary#started-summary",
-      "title": "A league administrator sets a draft up in numbered steps on a phone, starts it, and the manager on the turn picks with the screen still taking taps",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftPool.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/components/StepHeader.tsx",
-        "src/app/components/Sheet.tsx",
-        "src/app/components/useConfirmedAction.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "ios-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "ios-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        },
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-ios",
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [
-        "app-crash"
-      ],
-      "manual": false,
-      "spec": "league/draft/native-setup-summary",
-      "file": "e2e/tests/league/draft/native-setup-summary.e2e.ts"
-    },
-    {
-      "id": "league/draft/native-team-setup#add-teams-native",
-      "title": "A league administrator searches and adds a draft team from Add teams on the Android app",
-      "kind": "e2e",
-      "covers": [
-        "src/common/leagueDraftClient.ts",
-        "src/common/leagueAssessmentClient.ts",
-        "src/app/assessments/PoolSearch.tsx",
-        "src/server/assessments/candidates.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "allowed"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 5,
-      "guards": [],
-      "faults": [
-        "api-500",
-        "not-saved",
-        "wrong-data"
-      ],
-      "manual": false,
-      "spec": "league/draft/native-team-setup",
-      "file": "e2e/tests/league/draft/native-team-setup.e2e.ts"
-    },
-    {
-      "id": "league/draft/proxy-select#card-and-select",
-      "title": "The your-turn card and Select player show together for the manager on the turn or an admin who may pick for that team, and for no one else",
-      "kind": "e2e",
-      "covers": [
-        "src/common/leagueDrafts.ts",
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftPool.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "league/draft/proxy-select",
-      "file": "e2e/tests/league/draft/proxy-select.e2e.ts"
-    },
-    {
-      "id": "league/draft/publish#live-source-and-close",
-      "title": "A league imports overlapping tryout days and a team manager confirms the pick before separate roster publication and family notification",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/server/drafts/publication.ts",
-        "src/server/drafts/turns.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [
-        "socket-drop"
-      ],
-      "manual": false,
-      "spec": "league/draft/publish",
-      "file": "e2e/tests/league/draft/publish.e2e.ts"
-    },
-    {
-      "id": "league/draft/publish#manager-to-family",
-      "title": "A league imports overlapping tryout days and a team manager confirms the pick before separate roster publication and family notification",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/drafts/DraftImports.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/server/drafts/publication.ts",
-        "src/server/drafts/turns.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [
-        "socket-drop"
-      ],
-      "manual": false,
-      "spec": "league/draft/publish",
-      "file": "e2e/tests/league/draft/publish.e2e.ts"
-    },
-    {
-      "id": "league/draft/team-order#hold-grip-and-edge-scroll",
-      "title": "Team order lifts a row by long press or grip, holds the page still under it, and scrolls slowly at or past the page’s edges",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/scoring/RosterDragContext.tsx",
-        "src/app/scoring/rosterGesture.ts",
-        "src/app/scoring/edgeScroll.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        },
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone",
-                "gpu"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [
-        "not-saved"
-      ],
-      "manual": false,
-      "spec": "league/draft/team-order",
-      "file": "e2e/tests/league/draft/team-order.e2e.ts"
-    },
-    {
-      "id": "league/draft/team-setup#order-and-add-teams",
-      "title": "A league administrator orders draft teams by dragging, allows a proxy, removes a team and stages Add teams by tap and switch",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/components/RemoveBadge.tsx",
-        "src/app/assessments/PoolSearch.tsx",
-        "src/server/drafts/board.ts",
-        "src/server/drafts/choices.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "api-500",
-        "not-saved",
-        "wrong-data"
-      ],
-      "manual": false,
-      "spec": "league/draft/team-setup",
-      "file": "e2e/tests/league/draft/team-setup.e2e.ts"
     },
     {
       "id": "messaging/age-gate/apple-answers#adult-no-modal",
@@ -53779,9 +51709,10 @@
     },
     {
       "id": "schedule/auto-scheduler/grid-keyboard#cell-above-keyboard",
-      "title": "On an iPhone the season grid's open cell rises above the keyboard, and opening a cell keeps the grid where it was",
+      "title": "On a phone the season grid's open cell rises above the keyboard, and opening a cell keeps the grid where it was",
       "kind": "e2e",
       "covers": [
+        "src/app/components/GridNumberCell.tsx",
         "src/app/screens/SeasonScheduleGrid.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx"
       ],
@@ -53801,11 +51732,23 @@
               "simulator": "allowed"
             }
           ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "admin",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
         }
       },
       "services": [],
       "apps": [
-        "teamstation-ios"
+        "teamstation-ios",
+        "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
@@ -84141,10 +82084,6 @@
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireRequirementsScreen.tsx",
-        "src/app/components/Screen.tsx",
-        "src/app/scoring/RosterDragContext.tsx",
-        "src/app/scoring/rosterGesture.ts",
-        "src/app/scoring/edgeScroll.ts",
         "src/server/umpires/scheduleOrder.ts",
         "src/server/umpires/admin.ts"
       ],
@@ -84179,48 +82118,6 @@
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireRequirementsScreen.tsx",
-        "src/app/components/Screen.tsx",
-        "src/app/scoring/RosterDragContext.tsx",
-        "src/app/scoring/rosterGesture.ts",
-        "src/app/scoring/edgeScroll.ts",
-        "src/server/umpires/scheduleOrder.ts",
-        "src/server/umpires/admin.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "umpires/season/order",
-      "file": "e2e/tests/umpires/season/order.e2e.ts"
-    },
-    {
-      "id": "umpires/season/order#hold-grip-and-edge-scroll",
-      "title": "A league administrator orders the league’s seasons by drag or keyboard, and the schedule sorts by that order",
-      "kind": "e2e",
-      "covers": [
-        "src/app/umpires/UmpireRequirementsScreen.tsx",
-        "src/app/components/Screen.tsx",
-        "src/app/scoring/RosterDragContext.tsx",
-        "src/app/scoring/rosterGesture.ts",
-        "src/app/scoring/edgeScroll.ts",
         "src/server/umpires/scheduleOrder.ts",
         "src/server/umpires/admin.ts"
       ],
@@ -84255,10 +82152,6 @@
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireRequirementsScreen.tsx",
-        "src/app/components/Screen.tsx",
-        "src/app/scoring/RosterDragContext.tsx",
-        "src/app/scoring/rosterGesture.ts",
-        "src/app/scoring/edgeScroll.ts",
         "src/server/umpires/scheduleOrder.ts",
         "src/server/umpires/admin.ts"
       ],
@@ -84293,10 +82186,6 @@
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireRequirementsScreen.tsx",
-        "src/app/components/Screen.tsx",
-        "src/app/scoring/RosterDragContext.tsx",
-        "src/app/scoring/rosterGesture.ts",
-        "src/app/scoring/edgeScroll.ts",
         "src/server/umpires/scheduleOrder.ts",
         "src/server/umpires/admin.ts"
       ],
@@ -84324,51 +82213,6 @@
       "manual": false,
       "spec": "umpires/season/order",
       "file": "e2e/tests/umpires/season/order.e2e.ts"
-    },
-    {
-      "id": "umpires/season/order-device#hold-grip-and-edge-scroll",
-      "title": "The season priorities lift a season by long press or grip, hold the page still under it, and scroll slowly at the page’s edges, on the phone app",
-      "kind": "e2e",
-      "covers": [
-        "src/app/umpires/UmpireRequirementsScreen.tsx",
-        "src/app/components/Screen.tsx",
-        "src/app/scoring/RosterDragContext.tsx",
-        "src/app/scoring/rosterGesture.ts",
-        "src/app/scoring/edgeScroll.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone",
-                "gpu"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [
-        "not-saved"
-      ],
-      "manual": false,
-      "spec": "umpires/season/order-device",
-      "file": "e2e/tests/umpires/season/order-device.e2e.ts"
     },
     {
       "id": "umpires/signup/configured-types#league-card",

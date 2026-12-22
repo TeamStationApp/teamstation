@@ -13,7 +13,7 @@ import {
   unmount
 } from '../../test/tessTestKit'
 import { AppHeader, type AppHeaderProps } from './AppHeader'
-import { markPinned } from './pinnedGlass'
+import { holdHeaderGlass, markPinned } from './pinnedGlass'
 
 const account = {
   userId: 'usr_ruth',
@@ -262,6 +262,47 @@ describe('AppHeader', () => {
       await carry(true, true)
       expect(lineShown()).equals('0')
       expect(eased(line())).equals('200ms')
+    })
+
+    describe('held by a page mid cross-fade', () => {
+      const page = {}
+      const hold = async (on: boolean): Promise<void> => {
+        await act(async () => {
+          holdHeaderGlass(page, on)
+        })
+      }
+      const own = (): boolean =>
+        glass().style.backgroundColor !== '' && lineShown() === '1'
+      afterEach(async () => {
+        await hold(false)
+      })
+
+      it('draws its own glass and line for as long, and hands both back', async () => {
+        await header({ glassHandover: true })
+        await carry(true)
+        expect(own()).equals(false)
+        await hold(true)
+        expect(own()).equals(true)
+        expect(transitionOf(line())).equals('200ms')
+        // A band that lets go, and pins again, changes nothing meanwhile.
+        await carry(false)
+        expect(own()).equals(true)
+        await carry(true)
+        expect(own()).equals(true)
+        await hold(false)
+        expect(glass().style.backgroundColor).equals('')
+        expect(lineShown()).equals('0')
+        expect(transitionOf(line())).equals('200ms')
+      })
+
+      it('ignores it where it is not the shell’s header', async () => {
+        await header({})
+        await carry(true)
+        const before = document.body.innerHTML
+        await hold(true)
+        expect(document.body.innerHTML).equals(before)
+        expect(own()).equals(true)
+      })
     })
 
     it('keeps its glass and line where it is not the shell’s header', async () => {
