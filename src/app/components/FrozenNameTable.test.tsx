@@ -43,6 +43,51 @@ async function namesWidth(frame?: PaneFrame): Promise<number> {
   return Number.parseFloat(column.style.width)
 }
 
+describe('a table’s later rows', () => {
+  afterEach(unmount)
+
+  it('are held back in room of their own height, its columns as wide, then come into it', async () => {
+    const many: Row[] = [
+      ...rows,
+      { name: 'Demo Owls', runs: 7 },
+      { name: 'Demo Terns', runs: 12345 }
+    ]
+    const table = (drawn: boolean): React.ReactElement => (
+      <FrozenNameTable
+        compact
+        rows={many}
+        columns={[{ label: 'R', value: row => String(row.runs) }]}
+        rowKey={row => row.name}
+        name={row => <Text>{row.name}</Text>}
+        total={{ row: { name: '', runs: 1 }, name: <Text>Total</Text> }}
+        later={{ from: 2, drawn }}
+      />
+    )
+    const shape = (): string[] =>
+      [
+        ...document.querySelectorAll<HTMLElement>('[data-testid="later-rows"]')
+      ].map(room => room.style.height)
+    const wide = (): string =>
+      [...document.querySelectorAll<HTMLElement>('div')].find(
+        node => node.childElementCount === 0 && node.textContent === '31'
+      )!.style.width
+    const text = (): string => document.body.textContent ?? ''
+    await render(table(false))
+    const [rooms, width] = [shape(), wide()]
+    const row = document.querySelector<HTMLElement>(
+      '[data-testid="frozen-names"]'
+    )!.children[1] as HTMLElement
+    expect(rooms).deep.equals(
+      Array(2).fill(`${2 * Number.parseFloat(row.style.height)}px`)
+    )
+    expect(text()).includes('Demo Eagles').and.includes('Total')
+    expect(text()).not.includes('Demo Owls').and.not.includes('12345')
+    await rerender(table(true))
+    expect(text()).includes('Demo Owls').and.includes('12345')
+    expect([shape(), wide()]).deep.equals([rooms, width])
+  })
+})
+
 describe('the frozen names column', () => {
   let restore: (() => Promise<void>) | undefined
   afterEach(async () => {
