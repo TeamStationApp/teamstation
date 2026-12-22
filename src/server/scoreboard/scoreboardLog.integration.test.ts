@@ -353,19 +353,24 @@ describe('the scoreboard log', function () {
           resolve(response.headers)
         })
       )
-    const gameId = await newGame()
-    const plain = await startWorker()
-    const quiet = connect(`${plain.url}/${gameId}/socket`)
-    expect((await headersOf(quiet))[WORKER_HEADER]).equals(undefined)
-    process.env.TS_E2E_WORKER_HEADER = '1'
-    let named: Worker
+    // The variable may already be set where this runs (an e2e stack's own
+    // tests): clear it for the plain worker, and leave it as it was found.
+    const saved = process.env.TS_E2E_WORKER_HEADER
     try {
-      named = await startWorker()
-    } finally {
       delete process.env.TS_E2E_WORKER_HEADER
+      const gameId = await newGame()
+      const plain = await startWorker()
+      const quiet = connect(`${plain.url}/${gameId}/socket`)
+      expect((await headersOf(quiet))[WORKER_HEADER]).equals(undefined)
+      process.env.TS_E2E_WORKER_HEADER = '1'
+      const named = await startWorker()
+      const told = connect(`${named.url}/${gameId}/socket`)
+      expect((await headersOf(told))[WORKER_HEADER]).equals(String(process.pid))
+    } finally {
+      if (saved === undefined) delete process.env.TS_E2E_WORKER_HEADER
+      else process.env.TS_E2E_WORKER_HEADER = saved
     }
-    const told = connect(`${named.url}/${gameId}/socket`)
-    expect((await headersOf(told))[WORKER_HEADER]).equals(String(process.pid))
+    expect(process.env.TS_E2E_WORKER_HEADER).equals(saved)
   })
 
   it('announces a committed exit reading when refreshing the scored pitch fails', async () => {
