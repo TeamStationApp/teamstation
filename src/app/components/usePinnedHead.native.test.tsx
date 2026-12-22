@@ -348,6 +348,8 @@ describe('native pinned schedule anchoring', () => {
     first?: (head: PinnedHead) => void
     /** The content's first height; 1500 if not given. */
     height?: number
+    /** Anchored on a row this far down the content, not at its top. */
+    row?: number
     /**
      * Followed by the screen's tail, as the Plays tab is: `followEnd` and
      * `followsEnd` from it, which a report of a move up stops.
@@ -369,6 +371,12 @@ describe('native pinned schedule anchoring', () => {
     room: () => number
     end: () => number
     resize: (height: number) => Promise<void>
+    /** A frame of a card that has grown this much since it was landed. */
+    cardGrown: (by: number) => Promise<void>
+    /** Its next game's row, laid out at `y` in a section at the top. */
+    rowLaidOut: (y: number) => Promise<void>
+    /** How often the hand-off has been told to measure. */
+    told: () => number
     scroll: (y: number) => Promise<void>
     /** `scrollToEnd`, and the frame its scroll command is sent in. */
     toEnd: (animated: boolean) => Promise<void>
@@ -380,6 +388,8 @@ describe('native pinned schedule anchoring', () => {
     let head!: PinnedHead
     let height = options.height ?? 1500
     let renders = 0
+    let grown = 0
+    let told = 0
     let followEnd = options.followEnd
     const sent: Array<{ y: number; animated?: boolean }> = []
     const positions: Array<{ y: number; end: number }> = []
@@ -394,9 +404,11 @@ describe('native pinned schedule anchoring', () => {
         headerHeight: 72,
         ready: true,
         tab: 'plays',
-        anchorOnRow: false,
+        anchorOnRow: options.row != null,
         tail: 30,
-        onScroll: () => undefined,
+        onScroll: () => {
+          told++
+        },
         onPosition: at => {
           positions.push(at)
           if (options.tail === true) tail.onPosition(at)
@@ -417,7 +429,7 @@ describe('native pinned schedule anchoring', () => {
       return event as never
     }
     const room = (): number => (head.spacer.style as { height: number }).height
-    const bottom = (): number => 72 + 260 + height + 30
+    const bottom = (): number => 72 + 260 + grown + height + 30
     const wait = async (ms: number): Promise<void> => {
       await act(async () => {
         await new Promise(resolve => setTimeout(resolve, ms))
@@ -462,6 +474,10 @@ describe('native pinned schedule anchoring', () => {
       head.screen.onLayout!(layout(0, 600))
       head.pillBand.handleLayout!(layout(200, 60))
       head.content.handleLayout!(layout(260, height))
+      if (options.row != null) {
+        head.rowSection.handleLayout!(layout(0, height))
+        head.nextRow.handleLayout!(layout(options.row, 90))
+      }
       head.spacer.handleLayout!(layout(0, room()))
     })
     // Landed, and the landing's retries over.
@@ -485,10 +501,25 @@ describe('native pinned schedule anchoring', () => {
       resize: async next => {
         height = next
         await act(async () => {
-          head.content.handleLayout!(layout(260, height))
+          head.content.handleLayout!(layout(260 + grown, height))
         })
         await wait(20)
       },
+      cardGrown: async by => {
+        grown = by
+        await act(async () => {
+          head.pillBand.handleLayout!(layout(200 + by, 60))
+          head.content.handleLayout!(layout(260 + by, height))
+        })
+        await wait(20)
+      },
+      rowLaidOut: async y => {
+        await act(async () => {
+          head.nextRow.handleLayout!(layout(y, 90))
+          head.rowSection.handleLayout!(layout(0, 500))
+        })
+      },
+      told: () => told,
       toEnd: async animated => {
         await act(async () => {
           head.scrollToEnd(animated)
@@ -793,6 +824,62 @@ describe('native pinned schedule anchoring', () => {
     }
   })
 
+  it('sizes the room once as a card eases above the content, which moves with the pills on every frame', async () => {
+    const page = await landAtTop({ followEnd: false, height: 100 })
+    try {
+      const renders = page.renders()
+      const sent = page.sent.length
+      await act(async () => {
+        page.head().cardBand.ease!(60, 800)
+      })
+      for (const by of [20, 40, 60]) await page.cardGrown(by)
+      expect(page.renders()).equals(renders)
+      expect(page.sent.length).equals(sent)
+      expect(page.room()).equals(338)
+      // The pills are drawn where the card has them, on every frame.
+      await page.scroll(400)
+      expect(page.pills()).equals(140)
+      await page.scroll(0)
+      // The content came with a line of its own: sized for both, once.
+      await page.resize(130)
+      await page.wait(1000)
+      expect(page.room()).equals(308)
+      expect(page.renders()).equals(renders + 1)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  it('keeps a page held on its row at it as a card eases, with one scroll a frame and one anchoring at the end', async () => {
+    // The row is so near the content's end that the page stands at its own.
+    const page = await landAtTop({ followEnd: false, height: 500, row: 400 })
+    try {
+      expect(page.sent.at(-1)!.y).equals(262)
+      const renders = page.renders()
+      const told = page.told()
+      let sent = page.sent.length
+      await act(async () => {
+        page.head().cardBand.ease!(60, 800)
+      })
+      for (const by of [20, 40, 60]) {
+        await page.cardGrown(by)
+        expect(page.sent.slice(sent).map(at => at.y)).deep.equals([262 + by])
+        sent = page.sent.length
+      }
+      expect(page.renders()).equals(renders)
+      expect(page.told()).equals(told)
+      // Its own row moving in it on a frame of the ease is no anchoring.
+      await page.rowLaidOut(410)
+      expect(page.told()).equals(told)
+      await page.wait(1000)
+      expect(page.told()).equals(told + 1)
+      expect(page.sent.at(-1)!.y).equals(322)
+      expect(page.room()).equals(0)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
   it('keeps a page that follows its end at it through an ease, unless a finger is on it, and tells the screen once it is over', async () => {
     const page = await landAtTop({ followEnd: true })
     try {
@@ -845,18 +932,22 @@ describe('native pinned schedule anchoring', () => {
     }
   })
 
-  it('ignores an ease told before the first anchor', async () => {
+  it('anchors at once under an ease told before it, then sizes the room as that ends', async () => {
     const page = await landAtTop({
       followEnd: false,
+      height: 100,
       first: head => {
-        head.content.ease!(-500, 5000)
+        head.cardBand.ease!(-500, 3000)
       }
     })
     try {
-      expect(page.room()).equals(0)
-      // Not held off by the ease: sized as the content lays out.
-      await page.resize(100)
+      // Not held off by the ease, and given no room for it.
       expect(page.room()).equals(338)
+      const renders = page.renders()
+      await page.resize(200)
+      expect(page.renders()).equals(renders)
+      await page.wait(2300)
+      expect(page.room()).equals(238)
     } finally {
       await page.cleanup()
     }

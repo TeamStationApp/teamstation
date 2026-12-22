@@ -339,6 +339,9 @@ describe('the Plays tab', function () {
     })
     const games = await liveGames()
     await send(playEdits(editsBetween(games.start, games.pitched)))
+    // With Reduce Motion on, once the page has faded out.
+    for (let tries = 0; tries < 150 && !pills().includes('Plays'); tries++)
+      await settle()
     expect(pills()).includes('Plays')
     expect(selected()).equals('Box score')
   })

@@ -50,6 +50,7 @@ import ts from 'typescript'
 import { ASSET_LOADER } from '../src/esbuildLoaders.mjs'
 import { pagedListStandInPlugin } from './pagedListStandInPlugin.mjs'
 import { sponsorNativePlugin } from './sponsorNativePlugin.mjs'
+import { tvRemoteRuntimePlugin } from './tvRemoteRuntimePlugin.mjs'
 import { webSettings } from './web-build-settings.mjs'
 
 const unitMinimum = 90
@@ -307,25 +308,6 @@ const eligible = path =>
 const changed = lines(git(['diff', '--name-only', '--diff-filter=d', base]))
 const untracked = lines(git(['ls-files', '--others', '--exclude-standard']))
 const paths = [...new Set([...changed, ...untracked])].filter(eligible).sort()
-
-/**
- * The TV's remote reads its events from the test's runtime, as the unit
- * bundles have it (`scripts/build-scoring-tests.mjs`).
- */
-function tvRemoteRuntimePlugin() {
-  return {
-    name: 'tv-remote-runtime',
-    setup(build) {
-      build.onLoad({ filter: /app\/tv\/remote\.ts$/ }, args => ({
-        contents: readFileSync(args.path, 'utf8').replace(
-          "import * as ReactNative from 'react-native'",
-          "import * as ReactNative from '../../test/tvRemoteRuntime'"
-        ),
-        loader: 'ts'
-      }))
-    }
-  }
-}
 
 /** Bundles `suite` alone into `outfile`, natively when `native`. */
 async function bundle(suite, outfile, native) {
