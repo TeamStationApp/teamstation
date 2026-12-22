@@ -87,8 +87,8 @@ const PILLS = /^(glass-tab.*|Recap|Videos|Plays|Box score|Info)$/
  *   not changed.
  * - Drawing that much can hold a frame up for most of the time that the pills
  *   take to fade (75 ms each way with Reduce Motion), and the fade's own
- *   clock runs on: after a frame that late, a pill that comes or goes says
- *   nothing about its fade.
+ *   clock runs on: after a frame that late, a pill that comes, goes or moves
+ *   says nothing about how it eases.
  */
 function snaps({ flags, report }: MotionReport): MotionFlag[] {
   const { samples } = JSON.parse(readFileSync(report, 'utf8')) as {
@@ -104,8 +104,8 @@ function snaps({ flags, report }: MotionReport): MotionFlag[] {
     const all = (names: RegExp): boolean =>
       flag.elements.every(name => names.test(name))
     if (all(/^(0-0|scoreboard-overlay|pill-band)$/)) return false
-    if (flag.kind !== 'pop-in' && flag.kind !== 'pop-out') return true
     if (all(PILLS)) return !late(before) && !late(after)
+    if (flag.kind !== 'pop-in' && flag.kind !== 'pop-out') return true
     return flag.kind === 'pop-in' ? !all(/^(?!recap)/) : !came.has(named(flag))
   })
 }
