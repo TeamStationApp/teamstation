@@ -563,3 +563,62 @@ TEST_CASE("a model with a start answers at its time limit with the best it found
   model.start.resize(3);
   CHECK(highsSolver(1)(model, 30).status == SolveStatus::Error);
 }
+
+TEST_CASE("the largest run stops at its limit inside the first linear program, and inside the presolve") {
+  // The whole model, 245,000 columns: HiGHS takes minutes over its first
+  // linear program, and calls nothing back until it ends.
+  const auto context = fixtures::context(fixtures::largestRun(3));
+  const auto full = targetModel(*context, 400'000);
+  REQUIRE(full);
+  Limits limits(std::numeric_limits<double>::infinity());
+  limits.stage = Stage::Targets;
+  limits.boundGames = [](double) { return 324; };
+  for (const double limitMs : {15'000.0, 1.0}) {
+    CAPTURE(limitMs);
+    Heard heard;
+    heard.answers = {Decision::Cancel};
+    const Reporter reporter = heard.reporter();
+    Session session(&reporter, limitMs);
+    highsSolver(1, &session)(full->model, limits);
+    CHECK(heard.asked == 1);
+    CHECK(session.canceled());
+    const auto paused = heard.limits();
+    REQUIRE(paused.size() == 1);
+    CHECK(fixtures::number(paused[0]->find("solvedMs")) >= limitMs);
+    CHECK(fixtures::number(paused[0]->find("solvedMs")) < limitMs + 10'000);
+  }
+}
+
+TEST_CASE("a solve stopped inside HiGHS goes on to the optimum, or answers with its start") {
+  const auto context = fixtures::context(fixtures::twoLeagues());
+  const auto model = targetModel(*context, 400'000);
+  REQUIRE(model);
+  const SolveResult best = highsSolver(1)(model->model, 60);
+  REQUIRE(best.status == SolveStatus::Optimal);
+  Limits limits(std::numeric_limits<double>::infinity());
+  limits.stage = Stage::Targets;
+  // A limit so short that the presolve and the linear programs all meet it.
+  Heard heard;
+  heard.answers = {Decision::Continue};
+  const Reporter reporter = heard.reporter();
+  Session session(&reporter, 20);
+  const SolveResult solved = highsSolver(1, &session)(model->model, limits);
+  CHECK(heard.asked > 1);
+  REQUIRE(solved.status == SolveStatus::Optimal);
+  CHECK(solved.proven);
+  CHECK(solved.objective == doctest::Approx(best.objective));
+
+  Model started = model->model;
+  started.start = best.colValue;
+  limits.gameColumns = static_cast<int>(started.start.size());
+  Heard once;
+  once.answers = {Decision::Use};
+  const Reporter use = once.reporter();
+  Session brief(&use, 0.01);
+  const SolveResult kept = highsSolver(1, &brief)(started, limits);
+  CHECK(once.asked == 1);
+  REQUIRE(kept.status == SolveStatus::Optimal);
+  CHECK(!kept.proven);
+  CHECK(kept.objective == doctest::Approx(best.objective));
+  CHECK(!once.limits()[0]->find("bestGames")->isNull());
+}

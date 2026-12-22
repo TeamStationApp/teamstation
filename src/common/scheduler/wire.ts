@@ -116,7 +116,7 @@ type WireReason =
       term: 'unplaced' | 'doubleheaders' | 'scarcity' | 'crossSpread'
       more: number
     }
-  | { term: 'preference' | 'balanced' }
+  | { term: 'fieldRank' | 'preference' | 'balanced' }
   | {
       term: 'timeOfDay' | 'weekday'
       teamId: string
@@ -238,6 +238,8 @@ export function reasonLine(
   switch (reason.term) {
     case 'unplaced':
       return `${plural(reason.more, 'more game')} left unplaced`
+    case 'fieldRank':
+      return 'uses lower-priority fields'
     case 'doubleheaders':
       return plural(reason.more, 'more doubleheader')
     case 'preference':
@@ -353,7 +355,8 @@ export function readResult(text: string, input: EngineInput): EngineBuild {
 /**
  * A step of a build, in the order they run. `bookedOver` takes games off
  * other leagues' time where it can, only when some are on it; `fieldPriority`
- * gives fields to the divisions with the higher numbers for them.
+ * gives fields to the divisions with the higher numbers for them, once for
+ * each priority level, and only when some numbers differ.
  */
 export type EnginePhaseName =
   | 'context'
