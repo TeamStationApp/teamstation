@@ -96,7 +96,11 @@ import {
   readoutStart
 } from '../../../rigs/playback/readout'
 import { type RunReport, writeReport } from '../../../rigs/playback/report'
-import { phoneSampling } from '../../../rigs/playback/sampling'
+import {
+  filmsStep,
+  type PhoneSampling,
+  phoneSampling
+} from '../../../rigs/playback/sampling'
 import {
   ANGLES,
   contentRect,
@@ -167,7 +171,7 @@ interface Options {
    * screen, which on a Pixel 10 knocked a tile of a four-angle grid behind
    * for good.
    */
-  sampling: 'screenshots' | 'recording'
+  sampling: PhoneSampling
   scrubs: number[]
 }
 
@@ -498,8 +502,9 @@ async function playbackReliability(
     rmSync(dir, { recursive: true, force: true })
     mkdirSync(dir, { recursive: true })
     // Filmed: the phone's own recording runs from before the action to the
-    // end of the play window.
-    const filming = sampling === 'recording'
+    // end of the play window. Under `recordingScrubs` only a scrub, which
+    // has a landing to date its start by (`filmsStep`).
+    const filming = filmsStep(sampling, landing != null)
     // Asked for before the call: the recording runs from about then, and
     // the call can take a second or two to answer (`filmStart`).
     const filmAskedMs = Date.now()
@@ -1487,7 +1492,7 @@ async function playbackReliability(
       // `grid-drag.mp4`: the first angle carried onto the second's slot and
       // back, so the order ends as it began, then a short slow pull let go,
       // which the sheet eases back from. Mason's refusal is noted, not failed.
-      if (sampling === 'recording' && !browserSurface && count >= 2) {
+      if (sampling !== 'screenshots' && !browserSurface && count >= 2) {
         const refused: string[] = []
         const unless = async (
           what: string,
@@ -1576,7 +1581,7 @@ async function playbackReliability(
       }
       // A filmed app run keeps the close, unjudged, as `grid-close.mp4`:
       // the card's landing cover fading off the restored picture.
-      if (sampling === 'recording' && !browserSurface) {
+      if (sampling !== 'screenshots' && !browserSurface) {
         await recordScreen(device, artifacts, 'grid-close', closeGrid)
       } else {
         await closeGrid()
