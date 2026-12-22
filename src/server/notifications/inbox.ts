@@ -28,12 +28,14 @@ import {
 } from '../access'
 import { onePerson } from '../admin/people'
 import type { Actor } from '../auth/sessions'
+import { anyOf } from '../db/anyOf'
 import type {
   Database,
   GroupRequestsTable,
   NotificationEventsTable
 } from '../db/database'
 import { withRolesRead } from '../db/readOnce'
+import { isOpenSideTeam } from '../games/namedSides'
 import { type Clock, realClock, type StoredRequest } from '../groups/requests'
 import { currentActor } from '../groups/rights'
 import { heldAt } from '../invites/grants'
@@ -525,7 +527,7 @@ function playersOf(teamIds: string[]): RawBuilder<string> {
       select memberships.user_id, true
       from memberships
       inner join teams on teams.id = memberships.team_id
-      where memberships.team_id in (${sql.join(teamIds)})
+      where memberships.team_id = ${anyOf(teamIds)}
         and memberships.is_player = true
         and teams.merged_into is null
       union
@@ -551,7 +553,7 @@ function rowsOfPlayers(teamIds: string[]): RawBuilder<string> {
       select memberships.user_id
       from memberships
       inner join teams on teams.id = memberships.team_id
-      where memberships.team_id in (${sql.join(teamIds)})
+      where memberships.team_id = ${anyOf(teamIds)}
         and memberships.is_player = true
         and teams.merged_into is null
       union
@@ -563,11 +565,74 @@ function rowsOfPlayers(teamIds: string[]): RawBuilder<string> {
   )`
 }
 
+/** The ids of each kind of group among these, a kind with none left out. */
+function idsByKind(
+  refs: readonly GroupRef[]
+): Array<{ kind: GroupRef['kind']; ids: string[] }> {
+  return (['league', 'season', 'team'] as const)
+    .map(kind => ({
+      kind,
+      ids: refs.filter(ref => ref.kind === kind).map(ref => ref.id)
+    }))
+    .filter(({ ids }) => ids.length > 0)
+}
+
+/**
+ * The external teams these groups keep. Only a kept team of these is read: a
+ * site has one for each game ever scored against TBD. The placeholder of a
+ * side that was open already is left out where a season keeps it: the
+ * season's administrators hold it as a team under the season.
+ */
+async function keptTeams(
+  db: Kysely<Database>,
+  keepers: readonly GroupRef[]
+): Promise<GroupRef[]> {
+  const kinds = idsByKind(keepers)
+  if (kinds.length === 0) return []
+  const rows = await db
+    .selectFrom('teams')
+    .select(['id'])
+    .where('kind', '=', 'external')
+    .where(eb =>
+      eb.or(
+        kinds.map(({ kind, ids }) =>
+          eb.and([
+            eb('custodian_type', '=', kind),
+            eb('custodian_id', '=', anyOf(ids))
+          ])
+        )
+      )
+    )
+    .where(eb =>
+      eb.not(
+        eb.and([
+          isOpenSideTeam(),
+          eb('custodian_type', '=', 'season'),
+          eb.exists(
+            eb
+              .selectFrom('season_team_parents')
+              .select('season_team_parents.team_id')
+              .whereRef('season_team_parents.team_id', '=', 'teams.id')
+              .whereRef(
+                'season_team_parents.season_id',
+                '=',
+                'teams.custodian_id'
+              )
+          )
+        ])
+      )
+    )
+    .execute()
+  return rows.map(({ id }) => ({ kind: 'team', id }))
+}
+
 /**
  * The requests that may be this person's notifications, as one query: SQL
  * selects the candidates, and `notificationFor`'s live side checks decide
  * what each discloses and whether it lights the bell. The inbox and the
- * badge read the same candidates.
+ * badge read the same candidates. The groups a person administers are asked
+ * for as one array of each kind, so the statement is as long for a league of
+ * hundreds of teams as for one team.
  */
 export async function candidateRequests(
   db: Kysely<Database>,
@@ -589,29 +654,17 @@ export async function candidateRequests(
     ...[...scopes.seasonIds].map(id => ({ kind: 'season' as const, id })),
     ...[...scopes.teamIds].map(id => ({ kind: 'team' as const, id }))
   ]
-  const external = await db
-    .selectFrom('teams')
-    .select(['id', 'custodian_type', 'custodian_id'])
-    .where('kind', '=', 'external')
-    .execute()
-  for (const team of external)
-    if (
-      team.custodian_type != null &&
-      team.custodian_id != null &&
-      refs.some(
-        ref => ref.kind === team.custodian_type && ref.id === team.custodian_id
-      )
-    )
-      refs.push({ kind: 'team', id: team.id })
   let authority: InboxAuthorityFacts | undefined
   let rows = db
     .selectFrom('group_requests')
     .selectAll()
     .where('held', '=', false)
   if (!scopes.isAdmin) {
+    refs.push(...(await keptTeams(db, refs)))
     // A guardian request asks the player's side: so the player's guardians,
     // and while there are none its coaching staff.
     const teamIds = await coachedTeams(db, fresh, refs)
+    const administered = idsByKind(refs)
     const reader = await onePerson(db, fresh.userId)
     const guardedPeople = (
       await guardedPeopleOfEach(db, new Map([[fresh.userId, reader]]))
@@ -637,10 +690,10 @@ export async function candidateRequests(
               ...emails.map(row => `email:${row.email.toLowerCase()}`)
             ])
           ]),
-          ...refs.map(ref =>
+          ...administered.map(({ kind, ids }) =>
             eb.and([
-              eb('scope_type', '=', ref.kind),
-              eb('scope_id', '=', ref.id)
+              eb('scope_type', '=', kind),
+              eb('scope_id', '=', anyOf(ids))
             ])
           )
         ])
@@ -649,7 +702,7 @@ export async function candidateRequests(
       .selectFrom('group_request_sides')
       .select('request_id')
       .where('scope_type', '=', 'team')
-      .where('scope_id', 'in', teamIds.length === 0 ? [''] : teamIds)
+      .where('scope_id', '=', anyOf(teamIds))
     const historyIds = db
       .selectFrom('notification_events')
       .select('source_id')
@@ -677,9 +730,11 @@ export async function candidateRequests(
           : [
               eb.and([
                 eb('kind', '=', 'game'),
-                eb(sql<string>`terms->'game'->>'seasonId'`, 'in', [
-                  ...scopes.seasonIds
-                ])
+                eb(
+                  sql<string>`terms->'game'->>'seasonId'`,
+                  '=',
+                  anyOf([...scopes.seasonIds])
+                )
               ])
             ]),
         eb('id', 'in', historyIds),
@@ -732,17 +787,15 @@ export async function candidateRequests(
                 )
               ])
             ]),
-        ...teamIds.map(id =>
+        eb.and([
+          eb('kind', 'in', ['game', 'gameChange']),
+          eb('sender_scope_type', '=', 'team'),
+          eb('sender_scope_id', '=', anyOf(teamIds))
+        ]),
+        ...administered.map(({ kind, ids }) =>
           eb.and([
-            eb('kind', 'in', ['game', 'gameChange']),
-            eb('sender_scope_type', '=', 'team'),
-            eb('sender_scope_id', '=', id)
-          ])
-        ),
-        ...refs.map(ref =>
-          eb.and([
-            eb('sender_scope_type', '=', ref.kind),
-            eb('sender_scope_id', '=', ref.id)
+            eb('sender_scope_type', '=', kind),
+            eb('sender_scope_id', '=', anyOf(ids))
           ])
         )
       ])

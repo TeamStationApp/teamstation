@@ -72,7 +72,7 @@ import { type GameSideIds, requireNamedSides } from '../games/namedSides'
 import {
   type FilledSides,
   filledTeamId,
-  fillSeenOpenSides,
+  fillOpenSides,
   withOpenSidesFilled
 } from '../games/openSides'
 import { swapOrReset } from '../games/resetSwap'
@@ -363,7 +363,7 @@ export function eventRoutes(
         db,
         gameId,
         async trx =>
-          await fillSeenOpenSides(
+          await fillOpenSides(
             trx,
             gameId,
             actor,
@@ -676,7 +676,7 @@ export function eventRoutes(
         db,
         gameId,
         async trx =>
-          await fillSeenOpenSides(
+          await fillOpenSides(
             trx,
             gameId,
             actor,

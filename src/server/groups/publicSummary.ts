@@ -35,6 +35,7 @@ import type { Database } from '../db/database'
 import { isRealVideo } from '../db/realVideos'
 import { eventWindow, type ParsedEventList } from '../events/eventListQuery'
 import { gameIsLive } from '../games/gameLive'
+import { isOpenSideTeam, isTbdPlaceholder } from '../games/namedSides'
 import { hasScoringEventsSql } from '../games/scoringActivity'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
@@ -144,7 +145,15 @@ export async function discoverGroups(
     if (allowedIds.length === 0) return []
     lookup = lookup.where('id', 'in', allowedIds)
   }
-  if (kind === 'team') lookup = lookup.where('merged_into', 'is', null)
+  if (kind === 'team')
+    lookup = lookup
+      .where('merged_into', 'is', null)
+      // A person's own groups hold a season's placeholder, which is under the
+      // season for its roles alone, whatever it is named since. A search
+      // finds one once it is renamed.
+      .where(eb =>
+        eb.not(allowedIds == null ? isTbdPlaceholder() : isOpenSideTeam())
+      )
   if (query !== '') {
     const pattern = '%' + query.replace(/[\\%_]/g, '\\$&') + '%'
     lookup = lookup.where(eb =>
@@ -516,8 +525,10 @@ export async function groupDetail(
       parentRefs.push({ kind: 'league', id: season.league_id })
     for (const row of await db
       .selectFrom('season_team_parents')
+      .innerJoin('teams', 'teams.id', 'season_team_parents.team_id')
       .select('team_id')
       .where('season_id', '=', ref.id)
+      .where(eb => eb.not(isOpenSideTeam()))
       .execute())
       childRefs.push({ kind: 'team', id: row.team_id })
     for (const row of await db

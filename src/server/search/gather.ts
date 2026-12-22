@@ -25,7 +25,8 @@ import {
   type CandidateTarget,
   candidateTarget,
   heldSql,
-  shownMatchWords
+  shownMatchWords,
+  targetSeasonsSql
 } from '../users/rosterCandidates'
 import { cityCoordinates, countrySpellings, regionSpellings } from './locations'
 import { reachTeamsSql, type SearchReach, searchReach } from './reach'
@@ -519,16 +520,7 @@ async function peopleRows(
     target == null
       ? sql``
       : sql`,
-    team_seasons as (
-      select season_id, team_id from season_teams where active
-      union
-      select season_id, team_id from season_team_parents
-    ),
-    target_seasons as (${
-      target.gameSeasonId != null
-        ? sql`select ${target.gameSeasonId}::text as season_id`
-        : sql`select season_id from team_seasons where team_id = ${target.teamId}`
-    }),
+    ${targetSeasonsSql(target)},
     caller_teams as (
       select team_id from memberships where user_id = ${actor.userId}
       union
@@ -547,8 +539,7 @@ async function peopleRows(
     season_held as (
       select r.id from resolved r
         join memberships m on m.user_id = r.origin
-        where m.team_id in (select team_id from team_seasons
-          where season_id in (select season_id from target_seasons))
+        where m.team_id in (select team_id from season_held_teams)
     )`
   const tier =
     target == null

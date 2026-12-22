@@ -55,7 +55,7 @@ import { nameOnce, readOnce, withRolesRead } from '../db/readOnce'
 import { runsOf } from '../db/runs'
 import { atBatOf } from '../events/atBatInProgress'
 import { playsDigest, readPlays } from '../events/postPlays'
-import { hasNamedSides } from '../games/namedSides'
+import { hasNamedSides, sideWasFilled } from '../games/namedSides'
 import { mayScoreOpenSide } from '../games/openSides'
 import { gameSwapEffect } from '../games/swapEffect'
 import { maySwapSides, SWAP_REFUSED, swapGameSides } from '../games/swapSides'
@@ -376,7 +376,8 @@ async function scorerSwap(
 /**
  * Home and away may swap until the first pitch. Another team may replace
  * one, or be given an open side, only while nothing has been scored: no
- * play, no at-bat open, not under way. A named side never becomes open.
+ * play, no at-bat open, not under way, and no side filled by a first scoring
+ * write of any kind. A named side never becomes open.
  */
 async function requireEditableTeams(
   db: Kysely<Database>,
@@ -407,7 +408,8 @@ async function requireEditableTeams(
     old.currentPlay != null ||
     old.pregame != null ||
     old.status === 'inProgress' ||
-    old.status === 'final'
+    old.status === 'final' ||
+    (await sideWasFilled(db, old.id))
   )
     throw conflict(
       'Keep played games on their original teams; use an administrative identity correction when necessary'
