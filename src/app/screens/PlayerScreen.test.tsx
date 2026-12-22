@@ -306,6 +306,33 @@ function fadesIn(node: Element): boolean {
   return style.visibility === 'hidden' || style.animationName !== ''
 }
 
+/**
+ * The `exiting` the `Animated.View` that drew a node is given now: what
+ * Reanimated plays as a render takes it away.
+ */
+function exitingOf(node: Element): unknown {
+  const keys = Object.keys(node)
+  const own = node as unknown as Record<string, unknown>
+  interface Fiber {
+    return: Fiber | null
+    alternate: Fiber | null
+    stateNode: unknown
+    memoizedProps?: Record<string, unknown>
+  }
+  const fiberKey = keys.find(each => each.startsWith('__reactFiber$'))!
+  const propsKey = keys.find(each => each.startsWith('__reactProps$'))!
+  // The current fiber: the one drawn with the node's props now.
+  let fiber = own[fiberKey] as Fiber | null
+  if (fiber != null && fiber.memoizedProps !== own[propsKey])
+    fiber = fiber.alternate ?? fiber
+  for (; fiber != null; fiber = fiber.return) {
+    if (fiber.stateNode instanceof Element && fiber.stateNode !== node) break
+    const props = fiber.memoizedProps
+    if (props != null && 'exiting' in props) return props.exiting
+  }
+  throw new Error('No Animated.View drew this node')
+}
+
 /** A view's own opacity, as Reanimated last drew it. */
 function opacityOf(node: Element): number {
   const value = (node as HTMLElement).style.opacity
@@ -3169,6 +3196,76 @@ describe('a player’s stats tables', function () {
       expect(table(1).names).deep.equals(['Opponent division', 'vs A', 'vs C'])
       expect(columnsView().textContent).includes('SB')
       expect(key()).equals(keyed)
+    })
+
+    it('gives the split’s table no exit of its own as it shrinks out, so no copy of it comes back over the page', async function () {
+      await prefer(false)
+      // The split laid out, as a browser lays out the page, so it shrinks
+      // from a height rather than going at once. Only the split: jsdom lays
+      // out nothing else, as in every other test here.
+      const proto = window.HTMLElement.prototype
+      const parent = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
+      const height = Object.getOwnPropertyDescriptor(proto, 'offsetHeight')!
+      const inSplit = (node: HTMLElement): boolean =>
+        node.closest('[data-testid="opponent-division"]') != null
+      Object.defineProperty(proto, 'offsetParent', {
+        configurable: true,
+        get(this: HTMLElement) {
+          return inSplit(this)
+            ? document.body
+            : (parent.get!.call(this) as Element | null)
+        }
+      })
+      Object.defineProperty(proto, 'offsetHeight', {
+        configurable: true,
+        get(this: HTMLElement) {
+          return inSplit(this) ? 100 : (height.get!.call(this) as number)
+        }
+      })
+      try {
+        const career = split([entry('A', 'div_a'), entry('C', 'div_c')])
+        const divisionC: PlayerStats = {
+          ...split(undefined),
+          filter: { divisionId: 's1', teamId: null, year: null }
+        }
+        await render(
+          <PlayerScreen
+            client={Object.assign(playerClient(), {
+              playerStats: async (
+                _userId: string,
+                filter: { divisionId?: string | null }
+              ) => (filter.divisionId == null ? career : divisionC)
+            })}
+            userId={userIdOfGumbo(7)}
+            initialTab="stats"
+            initialFilter={{}}
+          />
+        )
+        const opponents = (): HTMLElement | null =>
+          document.querySelector<HTMLElement>(
+            '[data-testid="opponent-division"]'
+          )
+        /** The table's own view, which `Redrawn` keys by what it shows. */
+        const tableView = opponents()!.firstElementChild!.firstElementChild!
+        // On show, a change of what it shows fades the old table out.
+        expect(exitingOf(tableView)).not.equals(undefined)
+
+        await press('Filter stats')
+        await press('Spring 2026')
+        await press('Show these')
+        // Going, it is drawn as it was while the split shrinks it out; taken
+        // away, it leaves with the split, with no exit of its own.
+        expect(opponents()!.getAttribute('aria-hidden')).equals('true')
+        expect(tableView.isConnected).equals(true)
+        expect(exitingOf(tableView)).equals(undefined)
+        await act(async () => {
+          await delay(400)
+        })
+        expect(opponents()).equals(null)
+      } finally {
+        Object.defineProperty(proto, 'offsetParent', parent)
+        Object.defineProperty(proto, 'offsetHeight', height)
+      }
     })
 
     it('fades the split’s new rows in over the old on a filter change that keeps it, the key standing', async function () {

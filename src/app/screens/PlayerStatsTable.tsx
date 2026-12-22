@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react'
+import React, { createContext, useContext, useEffect, useRef } from 'react'
 import { Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
@@ -45,10 +45,18 @@ function SplitLabel({ text }: { text: string }): React.ReactElement {
 }
 
 /**
+ * Whether the `Reveal` a `Redrawn` is in goes: it shrinks or fades its
+ * children out already, and on the web Reanimated would play their exit once
+ * more as it takes them away, as a copy at full opacity over the page.
+ */
+const Hiding = createContext(false)
+
+/**
  * Its children, drawn anew in place when what they show (`shows`) changes:
  * the old fade out over the page as the new fade in, inside a
  * `Reveal resizes` that eases the height between them. The first drawing
- * stands there at once, and every later one fades in.
+ * stands there at once, and every later one fades in. Inside a `Reveal` that
+ * goes (`Hiding`), it has no exit of its own.
  */
 function Redrawn({
   shows,
@@ -62,11 +70,12 @@ function Redrawn({
     drawn.current = true
   }, [])
   const fadeOut = useFadeOut()
+  const hiding = useContext(Hiding)
   return (
     <Animated.View
       key={shows}
       entering={drawn.current ? FADE_IN : undefined}
-      exiting={fadeOut}
+      exiting={hiding ? undefined : fadeOut}
     >
       {children}
     </Animated.View>
@@ -211,34 +220,38 @@ function OpponentDivisionTable({
         ])
   ]
   return (
-    <Reveal
-      shown={entries.length > 0}
-      gapBefore={theme.rem(theme.spaceMdRem)}
-      resizes
-      testID="opponent-division"
-    >
-      <Redrawn
-        shows={`${columns.map(column => column.label).join(' ')}|${JSON.stringify(entries)}`}
+    // Taken away, the table it drew stays drawn as it was, going, and leaves
+    // with the `Reveal`.
+    <Hiding.Provider value={entries.length === 0}>
+      <Reveal
+        shown={entries.length > 0}
+        gapBefore={theme.rem(theme.spaceMdRem)}
+        resizes
+        testID="opponent-division"
       >
-        <FrozenNameTable<OpponentDivisionSplit>
-          compact
-          nameWidth={9.25}
-          // Only a label with a division's name may wrap to a second line, as
-          // only a game's does in the table above.
-          rowHeight={
-            entries.some(entry => namesDivision(entry, entries))
-              ? 2.75
-              : undefined
-          }
-          heading={lstrings.player_stats_opponent_division}
-          rows={entries}
-          columns={columns}
-          rowKey={entry => `${entry.class}:${entry.divisionId ?? ''}`}
-          name={(entry, index) => <SplitLabel text={labels[index]} />}
-          rowLabel={(entry, index) => labels[index]}
-        />
-      </Redrawn>
-    </Reveal>
+        <Redrawn
+          shows={`${columns.map(column => column.label).join(' ')}|${JSON.stringify(entries)}`}
+        >
+          <FrozenNameTable<OpponentDivisionSplit>
+            compact
+            nameWidth={9.25}
+            // Only a label with a division's name may wrap to a second
+            // line, as only a game's does in the table above.
+            rowHeight={
+              entries.some(entry => namesDivision(entry, entries))
+                ? 2.75
+                : undefined
+            }
+            heading={lstrings.player_stats_opponent_division}
+            rows={entries}
+            columns={columns}
+            rowKey={entry => `${entry.class}:${entry.divisionId ?? ''}`}
+            name={(entry, index) => <SplitLabel text={labels[index]} />}
+            rowLabel={(entry, index) => labels[index]}
+          />
+        </Redrawn>
+      </Reveal>
+    </Hiding.Provider>
   )
 }
 
