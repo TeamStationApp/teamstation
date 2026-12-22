@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import { TeamStationClient } from '../../common/api'
 import type { ApiKey } from '../../common/apiKeys'
+import { settle } from '../../test/gameFormDom'
 import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { ApiKeysSection } from './ApiKeysSection'
@@ -255,6 +256,8 @@ describe('Account’s API keys', () => {
       sheetDelete[sheetDelete.length - 1].click()
       await delay()
     })
+    // The sheet, once it has gone too.
+    await settle(0)
     expect(keys).deep.equals([])
     expect(text()).not.includes('Agent')
     expect(text()).not.includes('Copied')

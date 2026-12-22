@@ -75,9 +75,11 @@ import {
   at,
   chooseRange,
   DESKTOP,
+  eachFrame,
   element,
   gone,
   leaveWeek,
+  OPACITY,
   setDay,
   typeTime,
   weekSaved
@@ -2429,8 +2431,11 @@ async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
 type Step = (
   name: string,
   act: () => Promise<void>,
-  /** What the change must have drawn, from what was sampled. */
-  drew?: (samples: MotionSamples) => void
+  /**
+   * What the change must have drawn, from what was sampled, `between` being
+   * the fewest samples of a fade partway (`eased`).
+   */
+  drew?: (samples: MotionSamples, between: number) => void
 ) => Promise<void>
 
 /** Each sampled place of the elements named so, in order. */
@@ -2455,18 +2460,429 @@ function stood(samples: MotionSamples, labels: string[]): void {
   }
 }
 
-/** This came or went over several frames, not in one. */
-function eased(samples: MotionSamples, label: string): void {
+/** This came or went over several frames, not in one, which has none partway. */
+function eased(samples: MotionSamples, label: string, between = 3): void {
   const faint = placesOf(samples, label).filter(
     box => box[4] > 0.02 && box[4] < 0.95
   )
-  expect(faint.length, `${label} in between`).greaterThan(2)
+  expect(faint.length, `${label} in between`).greaterThanOrEqual(between)
+}
+
+/**
+ * This went faint as a write held it, with no frame that took it more
+ * than a third of an opacity: the motion check flags what appears or leaves,
+ * not a step between two opacities both of which can be seen. A strip's
+ * screencast, whose slow frames take such steps themselves, is passed over.
+ */
+function dimmed(samples: MotionSamples, label: string, between: number): void {
+  if (between < 3) return
+  const tracks = Object.entries(samples.tracks)
+    .filter(([, track]) => track.label === label)
+    .map(([id]) => id)
+  let lowest = 1
+  for (const id of tracks) {
+    let last: number | undefined
+    for (const frame of samples.frames) {
+      if (frame.gone?.includes(id) === true) last = undefined
+      const box = frame.boxes?.[id]
+      if (box === undefined) continue
+      const now = box[4]
+      if (last !== undefined && last > 0.02 && now > 0.02)
+        expect(Math.abs(now - last), `${label} ${last} → ${now}`).lessThan(0.3)
+      last = now
+      if (now > 0.02) lowest = Math.min(lowest, now)
+    }
+  }
+  expect(lowest, `${label} held`).lessThan(0.55)
+}
+
+/** One crossed to the other in one place, wherever that moved to. */
+function together(samples: MotionSamples, old: string, next: string): void {
+  const apart = samples.frames.flatMap(frame => {
+    const [from, to] = [old, next].map(label =>
+      placesOf({ ...samples, frames: [frame] }, label)
+    )
+    return from.flatMap(a => to.map(b => Math.abs(a[1] - b[1])))
+  })
+  expect(apart.length, `${old} over ${next}`).greaterThan(0)
+  expect(Math.max(...apart), `${old} apart from ${next}`).lessThan(2)
 }
 
 function neverLoading(samples: MotionSamples): void {
   expect(Object.values(samples.tracks).map(track => track.label)).not.includes(
     LOADING
   )
+}
+
+/**
+ * Runs a page's changes as films: each change named in `films` alone, and
+ * each reel from its first change to its last.
+ */
+async function film(
+  ctx: HarnessContext,
+  web: WebSession,
+  films: Record<string, string>,
+  reels: Array<{ file: string; first: string; last: string }>,
+  changes: (web: WebSession, step: Step) => Promise<void>
+): Promise<void> {
+  let reel: Awaited<ReturnType<typeof recordPage>> | undefined
+  try {
+    await changes(web, async (name, act) => {
+      const starts = reels.find(each => each.first === name)
+      if (starts !== undefined)
+        reel = await recordPage(
+          web,
+          ctx.artifact(starts.file),
+          join(ctx.runDir, 'scratch')
+        )
+      if (films[name] === undefined) await act()
+      else await filmed(ctx, web, films[name], act)
+      await web.m.waitForAnimationToEnd()
+      if (reels.some(each => each.last === name)) {
+        await reel?.stop()
+        reel = undefined
+      }
+    })
+  } finally {
+    await reel?.stop()
+  }
+}
+
+/** The size a page is checked at, and whether with Reduce Motion. */
+interface Setting {
+  size: { width: number; height: number }
+  reduced: boolean
+}
+
+/**
+ * Runs a page's changes, each under the motion check, at a phone's and a
+ * desktop's size, with motion on and with Reduce Motion, signed in as
+ * `account`; then no change may have drawn a flag, or nothing at all.
+ */
+async function checkEach(
+  ctx: HarnessContext,
+  checkpoint: string,
+  account: string,
+  {
+    strips,
+    ignore
+  }: {
+    /** The changes whose strips are kept as proof, on the phone. */
+    strips: string[]
+    /** What else a change's flags may name. */
+    ignore: (name: string, reduced: boolean) => Array<string | RegExp>
+  },
+  changes: (web: WebSession, step: Step, setting: Setting) => Promise<void>
+): Promise<void> {
+  const reports: MotionReport[] = []
+  // What a change did not draw as it should, all told at the end with the
+  // flags.
+  const undrawn: string[] = []
+  for (const [size, where] of [
+    [PHONE, 'phone'],
+    [DESKTOP, 'desktop']
+  ] as const)
+    for (const reduced of [false, true]) {
+      const web = await ctx.browser(size, {
+        reducedMotion: reduced,
+        // Without it `answering` takes none of the page's requests.
+        observeNetwork: true
+      })
+      await web.m.openLink({ link: ctx.stack.origin + '/' })
+      await ctx.signIn(account, web.m)
+      const step: Step = async (name, act, drew) => {
+        // The screencast a strip comes from slows every frame.
+        const strip = where === 'phone' && !reduced && strips.includes(name)
+        const report = await overlayScrollbars(
+          web,
+          async () =>
+            await checkMotion(
+              web.page,
+              `${name}-${where}${reduced ? '-reduced' : ''}`,
+              act,
+              {
+                dir: ctx.artifact('motion'),
+                reducedMotion: reduced,
+                strip,
+                stripAlways: strip,
+                ignore: [
+                  // A sheet's modal is a transparent frame the size of the
+                  // window, there at once while its sheet slides and its
+                  // scrim fades.
+                  '[dialog]',
+                  // Every pill button has this name, so one that comes as
+                  // another goes is taken for it, moved. The words in each
+                  // are still checked.
+                  'settings-pill-button',
+                  // The editor's sections grow past this title in a frame,
+                  // as its fade ends. The row under it is still checked.
+                  'Venue settings',
+                  // The room a dialog's refusal takes draws nothing itself.
+                  // With Reduce Motion it stands at once; its words fade.
+                  ...(reduced ? ['refusal-room'] : []),
+                  ...ignore(name, reduced)
+                ]
+              }
+            )
+        )
+        reports.push(report)
+        const { samples } = JSON.parse(readFileSync(report.report, 'utf8')) as {
+          samples: MotionSamples
+        }
+        if (drew === undefined || reduced) return
+        try {
+          // Slowed by its screencast, a strip's run samples a fade once or twice.
+          drew(samples, strip ? 1 : 3)
+        } catch (error) {
+          undrawn.push(`${report.label}: ${String(error)}`)
+        }
+      }
+      await changes(web, step, { size, reduced })
+    }
+  await ctx.checkpoint(checkpoint, {
+    readBack: async () => {
+      expect(
+        reports.flatMap(report =>
+          report.flags.map(flag => `${report.label}: ${flag.detail}`)
+        ),
+        'motion flags'
+      ).deep.equals([])
+      expect(undrawn, 'motion missed').deep.equals([])
+      expect(
+        reports.filter(report => !report.changed).map(report => report.label),
+        'changes never seen'
+      ).deep.equals([])
+    }
+  })
+}
+
+/** The smallest phone, whose window the Add field dialog fills. */
+const SMALL = { width: 320, height: 640 }
+const LONG_REFUSAL =
+  'A field of this name was at this venue before, and its past games still show it. Choose another name, such as the name with a number after it, and try again.'
+const SHORT_REFUSAL = 'Choose another name.'
+
+/** Where one part of the refused dialog stands in the window. */
+interface Span {
+  top: number
+  bottom: number
+}
+
+/** The refused dialog: its scroll view, its words and its button. */
+interface Refused {
+  view: Span
+  message: Span
+  action: Span
+  scrolled: number
+}
+
+/** A line of the dialog in one frame: how opaque, and how much of it is not cut. */
+interface Line {
+  top: number
+  faint: number
+  whole: number
+}
+interface DialogFrame {
+  t: number
+  title: Line | null
+  sizes: Line | null
+  cancel: Line | null
+  words: Line | null
+}
+const DIALOG_FRAME = `() => {
+  const dialog = document.querySelector('[role="dialog"]')
+  if (dialog === null) return null
+  const opacity = ${OPACITY}
+  const line = is => {
+    const node = [...dialog.querySelectorAll('*')].find(each =>
+      is(each) && each.closest('[aria-hidden="true"]') === null)
+    if (node === undefined) return null
+    const { top, bottom, height } = node.getBoundingClientRect()
+    let from = top, to = bottom
+    for (let at = node.parentElement; at !== null; at = at.parentElement) {
+      if (getComputedStyle(at).overflowY === 'visible') continue
+      const box = at.getBoundingClientRect()
+      from = Math.max(from, box.top)
+      to = Math.min(to, box.bottom)
+    }
+    return { top, faint: opacity(node), whole: Math.max(0, to - from) / height }
+  }
+  const says = words => each => each.childElementCount === 0 && each.textContent.startsWith(words)
+  return {
+    t: performance.now(),
+    title: line(each => each.getAttribute('role') === 'heading'),
+    sizes: line(says('The sizes it can be set up in')),
+    cancel: line(says('Cancel')),
+    words: line(each => each.getAttribute('role') === 'alert')
+  }
+}`
+const DIALOG_LINES = ['title', 'sizes', 'cancel'] as const
+
+/** A line that went more than 8 px in one frame while it could be seen. */
+function jumps(frames: DialogFrame[]): string[] {
+  return DIALOG_LINES.flatMap(name =>
+    frames.slice(1).flatMap((frame, i) => {
+      const [was, now] = [frames[i][name], frame[name]]
+      if (was === null || now === null) return []
+      const by = Math.abs(now.top - was.top)
+      return by > 8 && Math.min(was.faint, now.faint) > 0.35
+        ? [`${name} went ${by} px at ${was.faint} → ${now.faint}`]
+        : []
+    })
+  )
+}
+
+/** A line that moved, or was cut more than as the frames began. */
+function cut(frames: DialogFrame[]): string[] {
+  return DIALOG_LINES.flatMap(name => {
+    const lines = frames.flatMap(frame => frame[name] ?? [])
+    const [first] = lines
+    return lines.flatMap(line =>
+      Math.abs(line.top - first.top) > 1 || line.whole < first.whole - 0.02
+        ? [`${name} at ${line.top}, ${line.whole} of it, from ${first.top}`]
+        : []
+    )
+  })
+}
+
+/**
+ * On the smallest phone a field refused at length scrolls its dialog to why
+ * and to the button pressed, which its own words would push out of the
+ * window, with motion on and with Reduce Motion, which scrolls it out of
+ * sight. Where all of it fits, nothing scrolls. With Reduce Motion, trying
+ * again moves and cuts nothing, and a shorter refusal leaves no gap.
+ */
+async function refusedInView(
+  ctx: HarnessContext,
+  account: string,
+  claimed: (web: WebSession) => Promise<string>
+): Promise<void> {
+  const seen: Record<string, unknown> = {}
+  for (const [size, where] of [
+    [SMALL, 'narrow'],
+    [PHONE, 'phone']
+  ] as const)
+    for (const reduced of [false, true]) {
+      const mode = `${where}${reduced ? '-reduced' : ''}`
+      const web = await ctx.browser(size, {
+        reducedMotion: reduced,
+        observeNetwork: true
+      })
+      await web.m.openLink({ link: ctx.stack.origin + '/' })
+      await ctx.signIn(account, web.m)
+      const venueId = await claimed(web)
+      await web.m.openLink({ link: `${ctx.stack.origin}/venues/${venueId}` })
+      await labelled(web, 'Add field')
+      await tapLabel(web, 'Add field')
+      await fillLabel(web, 'Field name', 'North diamond')
+      await web.m.waitForAnimationToEnd()
+      // At its end already, so the press does not scroll to its button.
+      await web.page.evaluate(() => {
+        const dialog = document.querySelector('[role="dialog"]')
+        for (const node of dialog === null ? [] : dialog.querySelectorAll('*'))
+          if (getComputedStyle(node).overflowY === 'auto')
+            node.scrollTop = node.scrollHeight
+      })
+      /** Presses the button, whose write is refused `ms` later; every frame of it. */
+      const refused = async (
+        ms: number,
+        message = LONG_REFUSAL
+      ): Promise<DialogFrame[]> => {
+        let done = (): void => undefined
+        const answered = new Promise<void>(resolve => {
+          done = resolve
+        })
+        let frames: DialogFrame[] = []
+        await answering(
+          web,
+          (verb, path) => verb === 'POST' && path.endsWith('/fields'),
+          async request => {
+            await new Promise(resolve => setTimeout(resolve, ms))
+            await request.respond({
+              status: 409,
+              contentType: 'application/json',
+              body: JSON.stringify({ code: 'conflict', message })
+            })
+            done()
+          },
+          async () => {
+            frames = await eachFrame(web.page, DIALOG_FRAME, async () => {
+              await tapText(web, 'Add field')
+              await answered
+              await web.page.waitForFunction(
+                (words: string) =>
+                  [...document.querySelectorAll('[role="alert"]')].some(
+                    node => node.textContent === words
+                  ),
+                { timeout: 15000 },
+                message
+              )
+              await web.m.waitForAnimationToEnd()
+              await new Promise(resolve => setTimeout(resolve, 1000))
+            })
+          }
+        )
+        return frames
+      }
+      /** Where the words and the button stand in the dialog's window. */
+      const placed = async (): Promise<Refused | null> =>
+        await web.page.evaluate(() => {
+          const dialog = document.querySelector('[role="dialog"]')
+          const words =
+            dialog === null ? null : dialog.querySelector('[role="alert"]')
+          if (dialog === null || words === null) return null
+          let scroller = words.parentElement
+          while (
+            scroller !== null &&
+            getComputedStyle(scroller).overflowY !== 'auto'
+          )
+            scroller = scroller.parentElement
+          const button = [...dialog.querySelectorAll('[role="button"]')]
+            .filter(node => node.textContent === 'Add field')
+            .pop()
+          if (scroller === null || button === undefined) return null
+          const [view, message, action] = [scroller, words, button].map(
+            node => {
+              const { top, bottom } = node.getBoundingClientRect()
+              return { top, bottom }
+            }
+          )
+          return { view, message, action, scrolled: scroller.scrollTop }
+        })
+      const first = await refused(0)
+      const at = await placed()
+      if (at === null) throw new Error('the refused dialog was not found')
+      await shot(ctx, web, `venue-dialog-refused-${mode}`)
+      const again = reduced ? await refused(600) : []
+      // One line where there were several: it takes its own room, no more.
+      if (reduced) await refused(600, SHORT_REFUSAL)
+      const short = reduced ? await placed() : null
+      seen[mode] = { ...at, first, again, short }
+      writeFileSync(
+        ctx.artifact('venue-dialog-refused.json'),
+        JSON.stringify(seen)
+      )
+      // The smallest had to scroll, so this shows it did.
+      if (size === SMALL) expect(at.scrolled, 'scrolled').greaterThan(0)
+      else expect(at.scrolled, 'scrolled').equals(0)
+      expect(at.message.top, 'the words').greaterThanOrEqual(at.view.top - 1)
+      expect(at.action.bottom, 'the button').lessThanOrEqual(at.view.bottom + 1)
+      if (!reduced) continue
+      expect(jumps(first), `jumped, ${mode}`).deep.equals([])
+      const words = first.flatMap(frame => frame.words?.faint ?? [])
+      const dips = words.filter(
+        (faint, i) => i > 0 && faint < words[i - 1] - 0.01
+      )
+      if (size === SMALL) expect(dips.length, 'scrolled unseen').greaterThan(0)
+      else expect(dips, 'dipped with nothing to scroll').deep.equals([])
+      expect(again.length, 'tried again').greaterThan(10)
+      expect(cut(again), `cut, ${mode}`).deep.equals([])
+      if (short === null) throw new Error('the short refusal was not found')
+      expect(
+        short.action.top - short.message.bottom,
+        `under a short refusal, ${mode}`
+      ).closeTo(at.action.top - at.message.bottom, 1)
+    }
 }
 
 /**
@@ -2596,10 +3012,10 @@ async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
         await labelled(web, 'Open Main field')
         await reads(web, VENUE, true)
       },
-      samples => {
+      (samples, between) => {
         neverLoading(samples)
         stood(samples, [place.name, VENUE, 'Claim'])
-        eased(samples, 'Fields')
+        eased(samples, 'Fields', between)
       }
     )
     const claim = async (name: string): Promise<void> => {
@@ -2611,10 +3027,10 @@ async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
           await topHolds(web, 'Claim pending')
           await labelled(web, 'Add field')
         },
-        samples => {
+        (samples, between) => {
           neverLoading(samples)
           stood(samples, [place.name])
-          eased(samples, 'Claim')
+          eased(samples, 'Claim', between)
         }
       )
       const now = await at(web.page, /^\/venues\/ven_[^/]+$/)
@@ -2712,46 +3128,29 @@ async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
   }
 
   // Filmed first, on the phone, with motion on.
-  const films: Record<string, string> = {
-    'unclaimed-place-refused': 'unclaimed-place-refused.mp4',
-    'unclaimed-place-use': 'unclaimed-place-use.mp4',
-    'unclaimed-place-claim': 'unclaimed-place-claim.mp4',
-    'venue-dialog-refused': 'venue-dialog-refused.mp4'
-  }
-  // Changes that are one film: it starts with the first and ends with the last.
-  const reels = [
+  await film(
+    ctx,
+    phone.web,
     {
-      file: 'unclaimed-place-load-refused.mp4',
-      first: 'unclaimed-place-load-refused',
-      last: 'unclaimed-place-load-retried'
+      'unclaimed-place-refused': 'unclaimed-place-refused.mp4',
+      'unclaimed-place-use': 'unclaimed-place-use.mp4',
+      'unclaimed-place-claim': 'unclaimed-place-claim.mp4',
+      'venue-dialog-refused': 'venue-dialog-refused.mp4'
     },
-    {
-      file: 'venue-league-sheets.mp4',
-      first: 'venue-league-opened',
-      last: 'venue-claim-for-chosen'
-    }
-  ]
-  let reel: Awaited<ReturnType<typeof recordPage>> | undefined
-  try {
-    await changes(phone.web, async (name, act) => {
-      const starts = reels.find(each => each.first === name)
-      if (starts !== undefined)
-        reel = await recordPage(
-          phone.web,
-          ctx.artifact(starts.file),
-          join(ctx.runDir, 'scratch')
-        )
-      if (films[name] === undefined) await act()
-      else await filmed(ctx, phone.web, films[name], act)
-      await phone.web.m.waitForAnimationToEnd()
-      if (reels.some(each => each.last === name)) {
-        await reel?.stop()
-        reel = undefined
+    [
+      {
+        file: 'unclaimed-place-load-refused.mp4',
+        first: 'unclaimed-place-load-refused',
+        last: 'unclaimed-place-load-retried'
+      },
+      {
+        file: 'venue-league-sheets.mp4',
+        first: 'venue-league-opened',
+        last: 'venue-claim-for-chosen'
       }
-    })
-  } finally {
-    await reel?.stop()
-  }
+    ],
+    changes
+  )
 
   // Another league's claim, approved while the place is open here: the use
   // answers for the venue as it stands now.
@@ -2786,86 +3185,481 @@ async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
     ].join('\n') + '\n'
   )
 
+  await refusedInView(ctx, phone.admin, async web => {
+    await giveBack(ctx, place)
+    const venue = await api<VenueDetail>(web, 'POST', '/venues', {
+      placeId: place.id,
+      leagueId: ids.league
+    })
+    return must(venue.id ?? undefined, 'the claimed venue')
+  })
+
   // Then under the check, in each of the four settings.
-  const reports: MotionReport[] = []
-  for (const [size, where] of [
-    [PHONE, 'phone'],
-    [DESKTOP, 'desktop']
-  ] as const)
-    for (const reduced of [false, true]) {
-      const web = await ctx.browser(size, {
-        observeNetwork: true,
-        reducedMotion: reduced
-      })
-      await web.m.openLink({ link: ctx.stack.origin + '/' })
-      await ctx.signIn(phone.admin, web.m)
-      if (where === 'desktop' && !reduced) {
+  await checkEach(
+    ctx,
+    'unclaimed-place-motion',
+    phone.admin,
+    {
+      strips: ['unclaimed-place-use', 'unclaimed-place-claim'],
+      ignore: (name, reduced) =>
+        // With Reduce Motion, the frame that brings a claimed venue's
+        // sections can outlast the 60 ms Map fades out in.
+        reduced && /-claim(-unused|-for-chosen)?$/.test(name)
+          ? ['Map', 'pin-map']
+          : []
+    },
+    async (web, step, { size, reduced }) => {
+      if (size === DESKTOP && !reduced) {
         await giveBack(ctx, place)
         await web.m.openLink({ link: ctx.stack.origin + placePath })
         await reads(web, VENUE, false)
         await shot(ctx, web, 'unclaimed-place-after-desktop')
       }
-      await changes(web, async (name, act, drew) => {
-        // The strips kept as proof are the use's and the claim's on the
-        // phone; the screencast they come from slows every frame.
-        const strips =
-          where === 'phone' &&
-          !reduced &&
-          ['unclaimed-place-use', 'unclaimed-place-claim'].includes(name)
-        const report = await overlayScrollbars(
-          web,
-          async () =>
-            await checkMotion(
-              web.page,
-              `${name}-${where}${reduced ? '-reduced' : ''}`,
-              act,
-              {
-                dir: ctx.artifact('motion'),
-                reducedMotion: reduced,
-                strip: strips,
-                stripAlways: strips,
-                ignore: [
-                  // A sheet's modal is a transparent frame the size of the
-                  // window, there at once while its sheet slides and its
-                  // scrim fades.
-                  '[dialog]',
-                  // Every pill button has this name, so one that comes as
-                  // another goes is taken for it, moved. The words in each
-                  // are still checked.
-                  'settings-pill-button',
-                  // The editor's sections grow past this title in a frame,
-                  // as its fade ends. The row under it is still checked.
-                  'Venue settings',
-                  // With Reduce Motion, the frame that brings a claimed
-                  // venue's sections can outlast the 60 ms Map fades out in.
-                  ...(reduced && /-claim(-unused|-for-chosen)?$/.test(name)
-                    ? ['Map', 'pin-map']
-                    : [])
-                ]
-              }
-            )
-        )
-        reports.push(report)
-        const { samples } = JSON.parse(readFileSync(report.report, 'utf8')) as {
-          samples: MotionSamples
-        }
-        if (drew !== undefined && !reduced) drew(samples)
-      })
+      await changes(web, step)
     }
-  await ctx.checkpoint('unclaimed-place-motion', {
+  )
+}
+
+/** The field the scenario adds, and the name that sorts it past Main field. */
+const ADDED = 'Field 2'
+const RENAMED = 'North field'
+
+/**
+ * What the rows, dialogs and first load of a venue do on its page, each
+ * filmed or checked as the place's changes above are: a field added, renamed
+ * on its own screen and deleted, a size checked and unchecked, the size
+ * switch time saved, the claim withdrawn, and a request declined by a site
+ * administrator.
+ */
+async function venueMotion(ctx: HarnessContext): Promise<void> {
+  const phone = await openPracticeWorld(ctx, { size: PHONE })
+  const { ids, manifest } = phone
+  const place = await ownPlace(ctx, manifest.nonce)
+  /**
+   * Holds each request of a venue the page makes, by default each read, for
+   * `ms` while `act` runs.
+   */
+  const holding = async (
+    web: WebSession,
+    ms: number,
+    act: () => Promise<void>,
+    method = 'GET'
+  ): Promise<void> => {
+    await answering(
+      web,
+      (verb, path) => verb === method && path.startsWith('/api/v1/venues/'),
+      async request => {
+        await new Promise(resolve => setTimeout(resolve, ms))
+        await request.continue()
+      },
+      act
+    )
+  }
+  /**
+   * Has a sheet's DELETE answered once the word its button fades out has gone.
+   * Answered in the last frame of that fade, the sheet slides one step with
+   * the word and then without it, which the motion check takes for a jump.
+   */
+  const answeredLate = async (
+    web: WebSession,
+    act: () => Promise<void>
+  ): Promise<void> => {
+    await holding(web, 500, act, 'DELETE')
+  }
+  /** The place's venue, used by the league and claimed by it, still pending. */
+  const claimed = async (web: WebSession): Promise<string> => {
+    await giveBack(ctx, place)
+    await api(
+      web,
+      'PUT',
+      `/leagues/${encodeURIComponent(ids.league)}/places/${place.id}/use`
+    )
+    const venue = await api<VenueDetail>(web, 'POST', '/venues', {
+      placeId: place.id,
+      leagueId: ids.league
+    })
+    return must(venue.id ?? undefined, 'the claimed venue')
+  }
+  const sheet = async (
+    web: WebSession,
+    words: string,
+    up: boolean
+  ): Promise<void> => {
+    await web.page.waitForFunction(
+      (wanted: string, there: boolean) =>
+        [...document.querySelectorAll('[role="dialog"]')].some(node =>
+          String(node.textContent).includes(wanted)
+        ) === there,
+      { timeout: 15000 },
+      words,
+      up
+    )
+  }
+
+  /** How opaque Delete Main field was drawn, partway, in each setting. */
+  const fades: Record<string, number[]> = {}
+  /** The admin's changes on one page, each through `step`. */
+  const changes = async (
+    web: WebSession,
+    step: Step,
+    setting?: Setting
+  ): Promise<void> => {
+    const venueId = await claimed(web)
+    const path = `/venues/${venueId}?leagueId=${encodeURIComponent(ids.league)}`
+    const fields = async (): Promise<string[]> =>
+      (
+        await api<VenueDetail>(
+          web,
+          'GET',
+          `/venues/${encodeURIComponent(venueId)}`
+        )
+      ).fields.map(field => field.name)
+
+    // Held long enough for the page to open and rest on its spinner.
+    await holding(web, 8000, async () => {
+      await web.m.openLink({ link: ctx.stack.origin + path })
+      await labelled(web, LOADING)
+      await step(
+        'venue-first-load',
+        async () => {
+          await labelled(web, 'Open Main field')
+          await labelled(web, LOADING, false)
+        },
+        samples => {
+          eased(samples, LOADING)
+          eased(samples, 'Open Main field')
+        }
+      )
+    })
+
+    await reads(web, VENUE, true)
+    await toTop(web, place.name)
+    await step(
+      'venue-field-opened',
+      async () => {
+        await tapLabel(web, 'Add field')
+        await labelled(web, 'Field name')
+      },
+      samples => {
+        eased(samples, 'Field name')
+      }
+    )
+    await fillLabel(web, 'Field name', ADDED)
+    await step(
+      'venue-size-checked',
+      async () => {
+        await tapLabel(web, SIZE)
+        await web.m.waitForAnimationToEnd()
+        await tapLabel(web, SIZE)
+      },
+      (samples, between) => {
+        eased(samples, '✓', between)
+      }
+    )
+    await tapLabel(web, '46/60')
+    await web.m.waitForAnimationToEnd()
+    await step(
+      'venue-field-added',
+      async () => {
+        // Answered once what it holds has gone all the way faint.
+        await holding(
+          web,
+          500,
+          async () => {
+            await tapText(web, 'Add field')
+            await labelled(web, `Open ${ADDED}`)
+          },
+          'POST'
+        )
+        await labelled(web, 'Delete Main field')
+        await sheet(web, 'The sizes it can be set up in', false)
+      },
+      (samples, between) => {
+        stood(samples, [place.name])
+        for (const label of [ADDED, VENUE]) eased(samples, label, between)
+        for (const label of ['Add Photo', 'Add date window'])
+          dimmed(samples, label, between)
+      }
+    )
+    expect(await fields()).deep.equals([ADDED, 'Main field'])
+    await gone(web.page, `${ADDED} added.`)
+
+    // Renamed on its own screen: Back shows the old name until the load.
+    await tapLabel(web, `Open ${ADDED}`)
+    await topHolds(web, TIMES)
+    await fillLabel(web, 'Field name', RENAMED)
+    await tapText(web, 'Save name')
+    await pageHolds(web, 'Name saved.')
+    await gone(web.page, 'Name saved.')
+    await holding(web, 8000, async () => {
+      await web.page.evaluate(() => {
+        history.back()
+      })
+      await at(web.page, /^\/venues\/ven_[^/]+$/)
+      await topHolds(web, place.name)
+      await web.m.waitForAnimationToEnd()
+      await toTop(web, place.name)
+      await labelled(web, `Open ${ADDED}`)
+      await step(
+        'venue-field-renamed',
+        async () => {
+          await labelled(web, `Open ${RENAMED}`)
+        },
+        (samples, between) => {
+          for (const label of [ADDED, RENAMED]) eased(samples, label, between)
+          together(samples, ADDED, RENAMED)
+          const tops = placesOf(samples, 'Main field').map(box => box[1])
+          expect(tops[0] - tops[tops.length - 1], 'Main field up').greaterThan(
+            20
+          )
+        }
+      )
+    })
+
+    await step('venue-field-delete-asked', async () => {
+      await tapLabel(web, `Delete ${RENAMED}`)
+      await sheet(web, `Delete ${RENAMED}?`, true)
+    })
+    await toTop(web, place.name)
+    await step(
+      'venue-field-deleted',
+      async () => {
+        await answeredLate(web, async () => {
+          await tapText(web, 'Delete')
+          await labelled(web, `Open ${RENAMED}`, false)
+        })
+        await reads(web, VENUE, true)
+        await sheet(web, `Delete ${RENAMED}?`, false)
+      },
+      (samples, between) => {
+        stood(samples, [place.name])
+        for (const label of [RENAMED, VENUE]) eased(samples, label, between)
+        // The sheet's, held while its write is out.
+        dimmed(samples, 'Cancel', between)
+      }
+    )
+    expect(await fields()).deep.equals(['Main field'])
+
+    // Main field's Delete fades in for 160 ms, too few frames of a page every
+    // element of which is measured: added to once more, it is watched alone,
+    // the write let through after the press and the load after the dialog, so
+    // neither the driver nor the dialog's slide takes the page's frames.
+    if (setting !== undefined) {
+      await gone(web.page, `${ADDED} added.`)
+      await toTop(web, place.name)
+      await tapLabel(web, 'Add field')
+      await fillLabel(web, 'Field name', ADDED)
+      await web.m.waitForAnimationToEnd()
+      let letGo = (): void => undefined
+      const pressed = new Promise<void>(resolve => {
+        letGo = resolve
+      })
+      let drawn: number[] = []
+      await answering(
+        web,
+        (_verb, path) => path.startsWith('/api/v1/venues/'),
+        async request => {
+          if (request.method() === 'GET')
+            await new Promise(resolve => setTimeout(resolve, 1000))
+          else await pressed
+          await request.continue()
+        },
+        async () => {
+          drawn = await eachFrame<number>(
+            web.page,
+            `() => {
+          const node = document.querySelector('[aria-label="Delete Main field"]')
+          return node === null ? null : ${OPACITY}(node)
+        }`,
+            async () => {
+              await tapText(web, 'Add field')
+              letGo()
+              await web.page.waitForFunction(
+                () =>
+                  document.querySelector('[aria-label="Delete Main field"]') !==
+                  null,
+                { timeout: 15000, polling: 250 }
+              )
+              await new Promise(resolve => setTimeout(resolve, 600))
+            }
+          )
+        }
+      )
+      fades[
+        `${setting.size === PHONE ? 'phone' : 'desktop'}${setting.reduced ? '-reduced' : ''}`
+      ] = drawn.filter(faint => faint > 0.02 && faint < 0.95)
+      const added = (
+        await api<VenueDetail>(web, 'GET', `/venues/${venueId}`)
+      ).fields.find(field => field.name === ADDED)
+      await api(
+        web,
+        'DELETE',
+        `/venues/${venueId}/fields/${must(added?.id, ADDED)}`
+      )
+      await web.m.openLink({ link: ctx.stack.origin + path })
+      await reads(web, VENUE, true)
+    }
+
+    const minutes = (await api<VenueDetail>(web, 'GET', `/venues/${venueId}`))
+      .sizeSwitchMinutes
+    const line = (count: number): string =>
+      `${count} minutes to change a field from one size to another`
+    await toTop(web, 'Venue settings')
+    await step('venue-switch-time-opened', async () => {
+      await tapLabel(web, 'Change size switch time')
+      await sheet(web, 'The minutes it takes', true)
+    })
+    await step('venue-switch-time-cancelled', async () => {
+      await tapText(web, 'Cancel')
+      await sheet(web, 'The minutes it takes', false)
+    })
+    await tapLabel(web, 'Change size switch time')
+    await fillLabel(web, 'Minutes', String(minutes + 15))
+    await web.m.waitForAnimationToEnd()
+    await step(
+      'venue-switch-time-saved',
+      async () => {
+        await tapText(web, 'Save')
+        await sheet(web, 'The minutes it takes', false)
+        await topHolds(web, line(minutes + 15))
+      },
+      samples => {
+        eased(samples, line(minutes))
+        eased(samples, line(minutes + 15))
+      }
+    )
+    await gone(web.page, 'Size switch time saved.')
+
+    await step('venue-withdraw-asked', async () => {
+      await tapLabel(web, `Withdraw ${phone.names.league}`)
+      await sheet(web, `Withdraw ${phone.names.league}?`, true)
+    })
+    await toTop(web, place.name)
+    await step(
+      'venue-claim-withdrawn',
+      async () => {
+        await answeredLate(web, async () => {
+          await tapText(web, 'Withdraw')
+          await topHolds(web, 'Claim this venue for your league')
+        })
+        await sheet(web, `Withdraw ${phone.names.league}?`, false)
+      },
+      samples => {
+        stood(samples, [place.name])
+        eased(samples, 'Claim')
+      }
+    )
+    await topHolds(web, 'Unclaimed')
+  }
+
+  // Two other leagues ask to co-own the venue; a site administrator declines
+  // one.
+  const others = (['base', 'games'] as const).map(stage =>
+    stageWorld(manifest, stage)
+  )
+  const requested = async (): Promise<string> => {
+    const venueId = await claimed(phone.web)
+    await sqlRows(
+      ctx,
+      `update venue_claims set status = 'approved', decided_at = now()
+       where venue_id = $1`,
+      [venueId]
+    )
+    const role = makeId('scopeRole')
+    for (const other of others) {
+      await sqlRows(
+        ctx,
+        `insert into scope_roles (id, user_id, scope_type, scope_id, role, granted_at)
+         values ($1, $2, 'league', $3, 'admin', now())`,
+        [role, manifest.accounts[phone.admin].userId, other.ids.league]
+      )
+      try {
+        await api(
+          phone.web,
+          'POST',
+          `/venues/${encodeURIComponent(venueId)}/claims`,
+          { leagueId: other.ids.league }
+        )
+      } finally {
+        await sqlRows(ctx, 'delete from scope_roles where id = $1', [role])
+      }
+    }
+    return venueId
+  }
+  const decline = async (web: WebSession, step: Step): Promise<void> => {
+    const venueId = await requested()
+    await web.m.openLink({ link: `${ctx.stack.origin}/venues/${venueId}` })
+    const [first, next] = others.map(other => other.names.league)
+    await labelled(web, `Decline ${first}`)
+    await labelled(web, `Decline ${next}`)
+    // Short of the page's end, which the row's going would scroll back up.
+    await toTop(web, 'Venue settings')
+    await step(
+      'venue-request-declined',
+      async () => {
+        await tapLabel(web, `Decline ${first}`)
+        await labelled(web, `Decline ${first}`, false)
+      },
+      (samples, between) => {
+        eased(samples, `Decline ${first}`)
+        for (const label of [`Decline ${next}`, 'Add blackout dates'])
+          dimmed(samples, label, between)
+      }
+    )
+    await labelled(web, `Decline ${next}`)
+  }
+
+  await film(
+    ctx,
+    phone.web,
+    { 'venue-switch-time-saved': 'venue-switch-time.mp4' },
+    [
+      {
+        file: 'venue-field-rows.mp4',
+        first: 'venue-field-opened',
+        last: 'venue-field-deleted'
+      }
+    ],
+    changes
+  )
+  // A header's count changes as it does on every screen.
+  const counts = [/^\d+$/]
+  await checkEach(
+    ctx,
+    'venue-motion',
+    phone.admin,
+    {
+      strips: [
+        'venue-field-added',
+        'venue-field-deleted',
+        'venue-field-renamed',
+        'venue-size-checked'
+      ],
+      ignore: () => counts
+    },
+    changes
+  )
+  writeFileSync(
+    ctx.artifact('venue-field-fades.json'),
+    JSON.stringify(fades, null, 2)
+  )
+  await ctx.checkpoint('venue-field-fades', {
     readBack: async () => {
-      expect(
-        reports.flatMap(report =>
-          report.flags.map(flag => `${report.label}: ${flag.detail}`)
-        ),
-        'motion flags'
-      ).deep.equals([])
-      expect(
-        reports.filter(report => !report.changed).map(report => report.label),
-        'changes never seen'
-      ).deep.equals([])
+      expect(Object.keys(fades)).length(4)
+      for (const [where, partway] of Object.entries(fades))
+        expect(
+          partway.length,
+          `Delete Main field in between, ${where}`
+        ).greaterThanOrEqual(3)
     }
   })
+  await checkEach(
+    ctx,
+    'venue-request-motion',
+    'siteAdmin',
+    { strips: [], ignore: () => counts },
+    decline
+  )
 }
 
 export default defineHarness({
@@ -2875,6 +3669,9 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/screens/VenueScreen.tsx',
+    'src/app/components/useConfirmedAction.tsx',
+    'src/app/components/EasedHolds.tsx',
+    'src/app/components/CheckRow.tsx',
     'src/app/navigation/screenIdentity.ts',
     'src/app/screens/FieldScreen.tsx',
     'src/app/screens/EventInfoTab.tsx',
@@ -2909,6 +3706,7 @@ export default defineHarness({
     'owner-priority': ownerPriority,
     'league-time-windows': leagueTimeWindows,
     'unclaimed-place': unclaimedPlace,
-    'unclaimed-place-motion': unclaimedPlaceMotion
+    'unclaimed-place-motion': unclaimedPlaceMotion,
+    'venue-motion': venueMotion
   }
 })

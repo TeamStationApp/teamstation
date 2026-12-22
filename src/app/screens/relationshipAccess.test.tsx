@@ -11,7 +11,19 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
-import { find, press, settle, text } from '../../test/gameFormDom'
+import { propsAbove } from '../../test/fiberProps'
+import {
+  animationsEnd,
+  find,
+  press,
+  settle,
+  text
+} from '../../test/gameFormDom'
+import { type AppModalProps, Modal } from '../components/Modal'
+import {
+  createModalPresence,
+  ModalPresenceProvider
+} from '../components/modalPresence'
 import { RoleRows } from '../components/RoleRows'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { InvitationsWaiting } from './InvitationsWaiting'
@@ -154,6 +166,66 @@ describe('relationship list access regression', () => {
       })
     }
   }
+  for (const player of [false, true])
+    it(`lets the sheet leave the way it came as the ${player ? 'roles' : 'profile'} it was asked on go`, async () => {
+      const api = new TeamStationClient({ baseUrl: '/api/v1' })
+      let removed = false
+      api.personProfile = async () => {
+        if (removed && !player) throw new HttpError('notFound', 'Not found')
+        return asPersonProfile({
+          context: { kind: 'team', id: 'team', name: 'Demo Team' },
+          person: {
+            userId: userIdOfGumbo(104),
+            gumboId: 104,
+            shortName: 'Ichiro',
+            fullName: 'Ichiro',
+            avatarUrl: null,
+            canHoldRoles: true
+          },
+          guardianOf: [],
+          sections: removed
+            ? []
+            : [
+                {
+                  level: 'team',
+                  groups: [{ id: 'team', name: 'Demo Team' }],
+                  roles: ['coach'],
+                  member: true,
+                  follower: false,
+                  editable: true
+                }
+              ],
+          viewer: { manages: true, admin: true }
+        })
+      }
+      api.removeRole = async () => {
+        removed = true
+        return { userId: userIdOfGumbo(104), roles: [], member: false }
+      }
+      const props = { client: api, userId: userIdOfGumbo(104) }
+      await render(
+        <ModalPresenceProvider presence={createModalPresence(60000)}>
+          {player ? (
+            <PlayerTeamRoles {...props} teamId="team" />
+          ) : (
+            <PersonProfileScreen {...props} kind="team" id="team" />
+          )}
+        </ModalPresenceProvider>
+      )
+      await press(player ? 'Coach' : 'Member')
+      const button = find('Confirm removal')!
+      await press('Confirm removal')
+      expect(document.querySelector('[role="switch"]')).equals(null)
+      // The same sheet, on its way out.
+      expect(document.contains(button.closest('[aria-modal="true"]'))).equals(
+        true
+      )
+      expect(
+        propsAbove<AppModalProps>(find('Confirm removal')!, Modal)[0].visible
+      ).equals(false)
+      await animationsEnd()
+      expect(find('Confirm removal')).equals(undefined)
+    })
   it('confirms disabling the named link, guards duplicate writes and leaves failures retryable', async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
     api.invites = async () => ({ canInvite: true, invites: [invite] })
@@ -194,6 +266,7 @@ describe('relationship list access regression', () => {
     await act(async () => {
       finish()
     })
+    await settle(0)
     expect(find('Confirm disable')).equals(undefined)
   })
   it('drops a previous link selection and ignores its completion on a different group', async () => {

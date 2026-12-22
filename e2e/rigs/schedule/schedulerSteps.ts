@@ -923,6 +923,53 @@ export function monthsToOctober2026(now: Date): number {
 }
 
 /**
+ * What `read`, a function's source, answers in the page on every animation
+ * frame while `act` runs, but for its nulls. It is all that runs in the frame,
+ * so a slow page is sampled more often than by `checkMotion`, which measures
+ * every element.
+ */
+export async function eachFrame<T>(
+  page: Reader,
+  read: string,
+  act: () => Promise<void>
+): Promise<T[]> {
+  await page.evaluate(`(() => {
+    const read = ${read}
+    const seen = []
+    let on = true
+    const loop = () => {
+      if (!on) return
+      const now = read()
+      if (now !== null) seen.push(now)
+      requestAnimationFrame(loop)
+    }
+    window.__eachFrame = () => { on = false; return seen }
+    requestAnimationFrame(loop)
+  })()`)
+  const stop = async (): Promise<T[]> =>
+    (await page.evaluate('window.__eachFrame()')) as T[]
+  try {
+    await act()
+  } catch (error) {
+    // The page may have gone with it: what failed first is what is said.
+    await stop().catch(() => undefined)
+    throw error
+  }
+  return await stop()
+}
+
+/**
+ * The source of a function that answers how opaque an element is drawn, with
+ * all that holds it.
+ */
+export const OPACITY = `(node => {
+  let faint = 1
+  for (let at = node; at !== null; at = at.parentElement)
+    faint *= Number(getComputedStyle(at).opacity)
+  return faint
+})`
+
+/**
  * A plain PNG of one colour, `width` × `height`: a photo to upload. Built
  * here, so no tool is needed on the machine running the scenario.
  */
