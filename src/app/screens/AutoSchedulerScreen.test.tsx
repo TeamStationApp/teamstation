@@ -1024,6 +1024,7 @@ describe('the Auto-Scheduler setup', () => {
             onOpenRanks={to('ranks')}
             onOpenPracticePreview={to('practices')}
             onOpenPreview={to('preview')}
+            onNotice={to('notice')}
           />
         </CoverableScene>
       )
@@ -1153,6 +1154,24 @@ describe('the Auto-Scheduler setup', () => {
       expect(row('run-season', EAST)).equals(null)
       expect(row('run-fields', EAST)).equals(null)
       expect(text()).includes('Only your league is in this schedule')
+    })
+
+    it('says in a notice, once, that a league left by itself', async () => {
+      const { fake } = run()
+      const seasons = fake.client.seasons.bind(fake.client)
+      fake.client.seasons = async (leagueId, page) =>
+        leagueId === EAST
+          ? { seasons: [], more: false }
+          : await seasons(leagueId, page)
+      await open(fake.client, 'szn_now')
+      expect(row('run-season', EAST)).equals(null)
+      const said = [
+        ['notice', 'Eastside left this schedule: it has no season.']
+      ]
+      expect(opened).deep.equals(said)
+      await coverAndReveal()
+      await settle(30)
+      expect(opened).deep.equals(said)
     })
 
     it('says in its row that a league could not be read, and reads it on Retry', async () => {
