@@ -1,7 +1,11 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import type { WallTimeline } from '../../common/wallTimeline'
+import type {
+  GameClock,
+  GameClockAngle,
+  WallTimeline
+} from '../../common/wallTimeline'
 import { PlaybackClock } from './playbackClock'
 
 const START = 1_000_000
@@ -11,6 +15,24 @@ const live = (anchors: WallTimeline['anchors']): WallTimeline => ({
   confidence: 'approximate',
   live: true,
   startAt: null
+})
+
+const recorded = (start: number): WallTimeline => ({
+  anchors: [[0, start]],
+  source: 'start',
+  confidence: 'approximate',
+  live: false,
+  startAt: null
+})
+const angle = (videoId: string, from: number, to: number): GameClockAngle => ({
+  videoId,
+  label: videoId,
+  spans: [[from, to]],
+  source: 'start',
+  confidence: 'approximate',
+  live: false,
+  throughMs: null,
+  unplaceable: false
 })
 
 /** Every camera reports `seconds`, the master first, as AVPlayer's progress does. */
@@ -155,5 +177,112 @@ describe('TV native playback clock through one live camera outage', () => {
     // can never load either.
     expect(clock.fail(2)).equals(false)
     expect(clock.fail(0)).equals(true)
+  })
+})
+
+describe('TV native playback clock on the game clock', () => {
+  // Home plate from START, first base a minute later, each ten minutes
+  // long; the game starts two minutes after home plate's first picture.
+  const ZERO = START + 120_000
+  const game: GameClock = {
+    zeroMs: ZERO,
+    firstPictureMs: START,
+    angles: [
+      angle('home', START, START + 600_000),
+      angle('first', START + 60_000, START + 660_000)
+    ],
+    live: false
+  }
+  function cameras(seeks: number[][] = [[], []]): PlaybackClock {
+    const clock = new PlaybackClock()
+    clock.register(0, recorded(START), s => seeks[0].push(s))
+    clock.register(1, recorded(START + 60_000), s => seeks[1].push(s))
+    return clock
+  }
+
+  it('starts the window at the earliest picture when the first camera failed to load, and opens at the first picture it can show', () => {
+    const seeks: number[][] = [[], []]
+    const clock = cameras(seeks)
+    clock.fail(0)
+    clock.load(1, 600)
+    // Without the game's clock, only what loaded: first base.
+    expect(clock.recordingExtent()).deep.equals({
+      start: START + 60_000,
+      end: START + 660_000
+    })
+    clock.game = game
+    expect(clock.recordingExtent()).deep.equals({
+      start: START,
+      end: START + 660_000
+    })
+    expect(clock.extent()).deep.equals({
+      start: START,
+      end: START + 659_900
+    })
+    // Nothing on the TV has home plate's first minute: playback goes on
+    // from first base's first picture, not frozen before it.
+    clock.start()
+    expect(clock.wall).equals(START + 60_000)
+    expect(clock.master).equals(1)
+    expect(clock.available(1)).equals(true)
+    expect(seeks[1].at(-1)).equals(0)
+    expect(seeks[0]).deep.equals([])
+  })
+
+  it('opens at the earliest picture, before zero, with every camera loaded', () => {
+    const seeks: number[][] = [[], []]
+    const clock = cameras(seeks)
+    clock.game = game
+    clock.load(0, 600)
+    clock.load(1, 600)
+    clock.start()
+    expect(clock.wall).equals(START)
+    expect(clock.master).equals(0)
+    expect(clock.label(clock.wall!)).equals('-2:00')
+    // First base has not started: it waits at its first picture.
+    expect(clock.available(1)).equals(false)
+    expect(seeks[1].at(-1)).equals(0)
+  })
+
+  it('reads the label from the game’s start, the same whichever camera carries it', () => {
+    const clock = cameras()
+    clock.load(0, 600)
+    clock.load(1, 600)
+    // Before the clock answers: from the game's start time.
+    clock.startAt = ZERO
+    expect(clock.label(ZERO + 61_000)).equals('0:01:01')
+    // With neither, from the window's start.
+    clock.startAt = null
+    expect(clock.label(START + 61_000)).equals('0:01:01')
+    clock.game = { ...game, zeroMs: ZERO + 3_600_000 }
+    expect(clock.label(ZERO)).equals('-1:00:00')
+    clock.game = game
+    clock.seek(ZERO + 30_000)
+    const shown = clock.label(clock.wall!)
+    clock.master = 1
+    expect(clock.label(clock.wall!)).equals(shown)
+    expect(shown).equals('0:00:30')
+    expect(clock.label(clock.recordingExtent()!.end)).equals('0:09:00')
+  })
+
+  it('skips within the game window', () => {
+    const clock = cameras()
+    clock.game = game
+    clock.load(0, 600)
+    clock.load(1, 600)
+    clock.seek(START + 5_000)
+    expect(clock.move(-10)).equals(START)
+    expect(clock.move(10_000)).equals(START + 659_900)
+    // No clock and nothing finite: a live camera skips within its recording so far.
+    const live = new PlaybackClock()
+    expect(live.move(10)).equals(null)
+    live.register(0, recorded(START), () => undefined)
+    live.load(0, Infinity)
+    live.seek(START + 30_000)
+    expect(live.recordingExtent()).equals(null)
+    expect(live.move(-60)).equals(START)
+    expect(live.move(60)).equals(START + 60_000)
+    live.fail(0)
+    expect(live.move(10)).equals(null)
   })
 })
