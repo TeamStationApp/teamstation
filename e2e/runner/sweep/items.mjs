@@ -23,6 +23,19 @@ export const keyOf = item => `${item.id}@${item.surface}`
 /** The surfaces whose browser is the runner's own. */
 const OWN_BROWSER = new Set(['web-chromium'])
 
+/**
+ * Whether an item's run leases a browser from the Mason mesh: one its
+ * surface names (`browser`), or the browser of a `web-chromium` row, as the
+ * runner does (run.mjs wantsBrowser). Device roles beside it do not change
+ * that.
+ */
+export const leasesBrowser = item =>
+  item.browser != null || item.surface === 'web-chromium'
+
+/** The browser need an item's run leases by: its own, else a generic one. */
+export const browserNeedOf = item =>
+  item.browser ?? { role: 'browser', needs: [] }
+
 /** Where an item runs: `droplet` or `mac`. */
 export function placementOf(scenario, surface, { checkout } = {}) {
   const needs = scenario.surfaces[surface]

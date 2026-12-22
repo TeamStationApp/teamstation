@@ -634,7 +634,7 @@ describe('npm run e2e -- doctor (U25)', () => {
       'target: https://mason.test (MASON_API_KEY)',
       'build key: not set (MASON_BUILD_API_KEY): a device role that installs an app is Blocked',
       'status: GET https://mason.test/api/v2/test-devices/status answered 200',
-      'setting browserSlots = 2 (committed)',
+      'setting browserSlots = 4 (committed)',
       `setting stateDir = ${d.config.stateDir} (from HOME)`,
       `no settings file is read: ${join(d.config.stateDir, 'local.json')} is ignored`,
       'client: @edge.app/mason 2.8.1 at /runner/mason',

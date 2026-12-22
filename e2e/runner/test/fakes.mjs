@@ -285,6 +285,17 @@ export function fakeMaestro({
       }
       if (listed != null) listed.lease = { id: `lease-${options.device}` }
       const handle = handleOf(options.device)
+      // As the mesh does, a released lease frees the device in the next listing.
+      if (listed != null && handle.freesListing !== true) {
+        const record = handle.release
+        handle.release = async (...args) => {
+          const answer = await record(...args)
+          delete listed.lease
+          listed.available = true
+          return answer
+        }
+        handle.freesListing = true
+      }
       handle.lease = {
         id: `lease-${options.device}`,
         device: options.device,
@@ -344,6 +355,26 @@ export const meshDevice = (
   ...(location == null ? {} : { location }),
   ...(trafficShaping == null ? {} : { trafficShaping }),
   capabilities: capabilities ?? { class: cls, features }
+})
+
+/** A browser as the Mason target lists one (`platform web`, `kind browser`), with the features it carries. */
+export const meshBrowser = (
+  id,
+  { hub = 'node-m', features, lease, model = 'Chrome/158.0.8127.0' } = {}
+) => ({
+  id: `${id}@${hub}`,
+  hub,
+  localId: id,
+  platform: 'web',
+  kind: 'browser',
+  name: id,
+  model,
+  ready: true,
+  attached: false,
+  available: lease == null,
+  location: 'mesh',
+  ...(lease == null ? {} : { lease }),
+  ...(features == null ? {} : { features })
 })
 
 /**

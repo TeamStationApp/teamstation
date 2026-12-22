@@ -49,6 +49,7 @@ import type { MachineRemote } from './machine'
 import { handedLive } from './maestro'
 import { loadSpec, ROOT } from './manifest'
 import { withFakeMasonHomes } from './masonHomeFakes'
+import { type MasonBrowsers, masonPermissionBrowser } from './meshSession'
 import { BlockedError, HarnessError, type RunResult } from './result'
 import { runEnv } from './runScope'
 import { type HandedSettings, loadSettings, requireMasonBin } from './settings'
@@ -1998,6 +1999,485 @@ describe('the harness entry', function () {
     expect(classes).deep.equals({
       mac: 'chromium-1280x900-158-mac',
       droplet: 'chromium-1280x900-158'
+    })
+  })
+
+  describe('a browser leased from the Mason mesh', function () {
+    const SIZE = { width: 1280, height: 800 }
+    const meshHandoff = (): Handoff =>
+      handoff({
+        surface: 'web-chromium',
+        devices: {},
+        apps: {},
+        browser: {
+          placement: 'mesh',
+          device: 'browser-generic-1@node-m',
+          features: [],
+          version: 'Chrome/158.0.8127.0'
+        }
+      })
+    const webSpec = (scenario: (ctx: any) => Promise<void>): E2eSpec =>
+      specWith(scenario, {
+        surfaces: { 'web-chromium': { devices: [] } },
+        apps: []
+      })
+    /** The runner's pool of mesh browsers, recording each lease and release. */
+    const meshPool = (calls: string[], ids: string[]): MasonBrowsers => ({
+      features: [],
+      lease: async () => {
+        const id = ids.shift()
+        if (id == null) {
+          // As the runner's pool says it: its own Blocked class, by name.
+          const blocked = new Error(
+            'runner:needs-mason-browser:generic: none left'
+          )
+          blocked.name = 'Blocked'
+          throw blocked
+        }
+        calls.push(`lease ${id}`)
+        return {
+          id,
+          version: 'Chrome/158.0.8127.0',
+          release: async () => {
+            calls.push(`release ${id}`)
+          }
+        }
+      }
+    })
+    /** The Mason target's client: attaches by the leased id, recording the options. */
+    const meshClient = (
+      calls: string[],
+      attached: Array<Record<string, unknown>>,
+      overrides: Record<string, unknown> = {}
+    ): MaestroClient => ({
+      attach: async options => {
+        attached.push(options)
+        calls.push(`attach ${String(options.device)}`)
+        return fakeDevice(String(options.device), calls, overrides)
+      }
+    })
+
+    it('attaches each lease by its id with only the window size, drives it by Mason steps, and releases each lease once', async function () {
+      const calls: string[] = []
+      const attached: Array<Record<string, unknown>> = []
+      const classes: string[] = []
+      const result = await runScenario(
+        webSpec(async ctx => {
+          const web = await ctx.browser(SIZE, { h264: true })
+          classes.push(web.deviceClass)
+          await web.m.assertVisible({ text: 'Sign in' })
+          const second = await ctx.browser({ width: 390, height: 844 })
+          classes.push(second.deviceClass)
+          await second.close()
+          await second.close()
+        }),
+        'go',
+        meshHandoff(),
+        {
+          maestro: meshClient(calls, attached),
+          browser: meshPool(calls, [
+            'browser-generic-1@node-m',
+            'browser-generic-2@node-m'
+          ])
+        },
+        deps
+      )
+      expect(result.status).equals('passed', result.reason)
+      expect(classes).deep.equals([
+        'chromium-1280x800-158-mesh',
+        'chromium-390x844-158-mesh'
+      ])
+      expect(attached).deep.equals([
+        {
+          device: 'browser-generic-1@node-m',
+          platform: 'web',
+          url: 'https://stack.example.test/favicon.png',
+          appId: 'https://stack.example.test',
+          extra: { windowSize: '1280x800' }
+        },
+        {
+          device: 'browser-generic-2@node-m',
+          platform: 'web',
+          url: 'https://stack.example.test/favicon.png',
+          appId: 'https://stack.example.test',
+          extra: { windowSize: '390x844' }
+        }
+      ])
+      expect(calls).deep.equals([
+        'lease browser-generic-1@node-m',
+        'attach browser-generic-1@node-m',
+        'assertVisible browser-generic-1@node-m {"text":"Sign in"}',
+        'lease browser-generic-2@node-m',
+        'attach browser-generic-2@node-m',
+        'detach browser-generic-2@node-m',
+        'release browser-generic-2@node-m',
+        // The run's end closes what the scenario left open.
+        'detach browser-generic-1@node-m',
+        'release browser-generic-1@node-m'
+      ])
+    })
+
+    it("marks a GPU browser's class apart, and blocks a page the hub drew at another size than asked", async function () {
+      const calls: string[] = []
+      const gpuPool: MasonBrowsers = {
+        features: [],
+        lease: async () => ({
+          id: 'browser-gpu-1@node-m',
+          version: 'Chrome/158.0.8127.0',
+          features: ['gpu'],
+          release: async () => {
+            calls.push('release browser-gpu-1@node-m')
+          }
+        })
+      }
+      const classes: string[] = []
+      const drawn = await runScenario(
+        webSpec(async ctx => {
+          classes.push((await ctx.browser(SIZE)).deviceClass)
+        }),
+        'go',
+        meshHandoff(),
+        {
+          maestro: meshClient(calls, [], {
+            evalBrowserScript: async () => ({ data: '[1280,800]' })
+          }),
+          browser: gpuPool
+        },
+        deps
+      )
+      expect(drawn.status).equals('passed', drawn.reason)
+      expect(classes).deep.equals(['chromium-1280x800-158-mesh-gpu'])
+      calls.length = 0
+      const smaller = await runScenario(
+        webSpec(async ctx => {
+          await ctx.browser({ width: 402, height: 874 })
+        }),
+        'go',
+        meshHandoff(),
+        {
+          maestro: meshClient(calls, [], {
+            evalBrowserScript: async () => ({ data: '[500,874]' })
+          }),
+          browser: meshPool(calls, ['browser-generic-1@node-m'])
+        },
+        deps
+      )
+      expect(smaller.status).equals('blocked', smaller.reason)
+      expect(smaller.reason).equals(
+        'mason-gap:browser-resize: mason#68: a resize does not reach the page of a Mason browser (asked 402x874, the page is 500x874)'
+      )
+      expect(calls).includes('release browser-generic-1@node-m')
+    })
+
+    it('tries an attach the stack never answered once more, and keeps a passing result when the hub refuses a release', async function () {
+      const calls: string[] = []
+      let attaches = 0
+      const flaky: MaestroClient = {
+        attach: async options => {
+          attaches += 1
+          if (attaches === 1)
+            throw new Error('navigation failed: net::ERR_CONNECTION_REFUSED')
+          calls.push(`attach ${String(options.device)}`)
+          return fakeDevice(String(options.device), calls, {})
+        }
+      }
+      const refusing: MasonBrowsers = {
+        features: [],
+        lease: async () => ({
+          id: 'browser-generic-1@node-m',
+          version: 'Chrome/158.0.8127.0',
+          release: async () => {
+            calls.push('release refused')
+            throw new Error('the hub answered 503')
+          }
+        })
+      }
+      const result = await runScenario(
+        webSpec(async ctx => {
+          const web = await ctx.browser(SIZE)
+          await web.close()
+        }),
+        'go',
+        meshHandoff(),
+        { maestro: flaky, browser: refusing },
+        deps
+      )
+      expect(result.status).equals('passed', result.reason)
+      expect(attaches).equals(2)
+      expect(calls).deep.equals([
+        'attach browser-generic-1@node-m',
+        'detach browser-generic-1@node-m',
+        'release refused'
+      ])
+    })
+
+    it('blocks a read of the puppeteer page, a resize, a CDP-only emulation and a denied permission, naming the gap, and releases what it leased', async function () {
+      const cases: Array<
+        [string, (ctx: any) => Promise<void>, RegExp, string[]]
+      > = [
+        [
+          'page',
+          async ctx => {
+            const { page } = await ctx.browser(SIZE)
+            await page.evaluate(() => 1)
+          },
+          /^runner:needs-mason-browser: platform\/harness\/fake reads the puppeteer page, and a Mason browser has none/,
+          ['lease', 'attach', 'detach', 'release']
+        ],
+        [
+          'resize',
+          async ctx => {
+            const web = await ctx.browser(SIZE)
+            await web.resize({ width: 800, height: 600 })
+          },
+          /^mason-gap:browser-resize: mason#68: a resize does not reach the page/,
+          ['lease', 'attach', 'detach', 'release']
+        ],
+        [
+          'timeZone',
+          async ctx => {
+            await ctx.browser(SIZE, { timeZone: 'America/Los_Angeles' })
+          },
+          /^mason-gap:browser-emulation: mason#79: no time zone emulation \(ctx\.browser timeZone\)$/,
+          []
+        ],
+        [
+          'beforeLoad',
+          async ctx => {
+            await ctx.browser(SIZE, { beforeLoad: 'window.x = 1' })
+          },
+          /^mason-gap:browser-init-script: mason#80/,
+          []
+        ],
+        [
+          'observeNetwork',
+          async ctx => {
+            await ctx.browser(SIZE, { observeNetwork: true })
+          },
+          /^mason-gap:browser-network-log: mason#77/,
+          []
+        ],
+        [
+          'denied',
+          async ctx => {
+            const web = await ctx.browser(SIZE)
+            await ctx.browserPermission('notifications', 'denied', { on: web })
+          },
+          /^mason-gap:browser-permission-deny: /,
+          ['lease', 'attach', 'detach', 'release']
+        ]
+      ]
+      for (const [name, scenario, reason, steps] of cases) {
+        const calls: string[] = []
+        const result = await runScenario(
+          webSpec(scenario),
+          'go',
+          meshHandoff(),
+          {
+            maestro: meshClient(calls, []),
+            browser: meshPool(calls, ['browser-generic-1@node-m'])
+          },
+          deps
+        )
+        expect(result.status, name).equals('blocked')
+        expect(result.reason, name).match(reason)
+        expect(
+          calls.map(call => call.split(' ')[0]),
+          name
+        ).deep.equals(steps)
+      }
+    })
+
+    it("records Blocked when a scenario's next browser is one the mesh cannot give, and releases the first", async function () {
+      const calls: string[] = []
+      const result = await runScenario(
+        webSpec(async ctx => {
+          await ctx.browser(SIZE)
+          await ctx.browser(SIZE)
+        }),
+        'go',
+        meshHandoff(),
+        {
+          maestro: meshClient(calls, []),
+          browser: meshPool(calls, ['browser-generic-1@node-m'])
+        },
+        deps
+      )
+      expect(result.status).equals('blocked', result.reason)
+      expect(result.reason).contains(
+        'runner:needs-mason-browser:generic: none left'
+      )
+      expect(calls).includes('release browser-generic-1@node-m')
+    })
+
+    it('attaches a browser with no start address when the row has no stack, as a remote caller may open only web addresses', async function () {
+      const attached: Array<Record<string, unknown>> = []
+      const result = await runScenario(
+        specWith(
+          async ctx => {
+            await ctx.browser(SIZE)
+          },
+          {
+            surfaces: { 'web-chromium': { devices: [] } },
+            apps: [],
+            stack: 'none',
+            services: []
+          }
+        ),
+        'go',
+        { ...meshHandoff(), stack: { kind: 'none', origin: '', services: [] } },
+        {
+          maestro: meshClient([], attached),
+          browser: meshPool([], ['browser-generic-1@node-m'])
+        },
+        deps
+      )
+      expect(result.status).equals('passed', result.reason)
+      expect(attached).deep.equals([
+        {
+          device: 'browser-generic-1@node-m',
+          platform: 'web',
+          extra: { windowSize: '1280x800' }
+        }
+      ])
+    })
+
+    it('releases the lease of a browser whose attach fails, and fails the run with that error', async function () {
+      const calls: string[] = []
+      const result = await runScenario(
+        webSpec(async ctx => {
+          await ctx.browser(SIZE)
+        }),
+        'go',
+        meshHandoff(),
+        {
+          maestro: {
+            attach: async () => {
+              calls.push('attach')
+              throw new Error('the browser is attached by another session')
+            }
+          },
+          browser: meshPool(calls, ['browser-generic-1@node-m'])
+        },
+        deps
+      )
+      expect(result.status).not.equals('passed')
+      expect(result.reason).equals('the browser is attached by another session')
+      expect(calls).deep.equals([
+        'lease browser-generic-1@node-m',
+        'attach',
+        'release browser-generic-1@node-m'
+      ])
+    })
+
+    it('grants and resets a permission by Mason steps, for the stack origin, before and after the browser opens, granting back the others a reset clears', async function () {
+      const calls: string[] = []
+      const result = await runScenario(
+        webSpec(async ctx => {
+          await ctx.browserPermission('notifications', 'granted')
+          const web = await ctx.browser(SIZE)
+          await ctx.browserPermission('notifications', 'prompt', { on: web })
+        }),
+        'go',
+        meshHandoff(),
+        {
+          maestro: meshClient(calls, [], {
+            grantPermissions: async (params: unknown) => {
+              calls.push(`grantPermissions ${JSON.stringify(params)}`)
+            },
+            // As Mason's client: resetPermissions takes no value.
+            resetPermissions: async (...args: unknown[]) => {
+              if (args.length > 0)
+                throw new TypeError('resetPermissions takes no value')
+              calls.push('resetPermissions')
+            }
+          }),
+          browser: meshPool(calls, ['browser-generic-1@node-m'])
+        },
+        deps
+      )
+      expect(result.status).equals('passed', result.reason)
+      expect(calls.slice(0, 4)).deep.equals([
+        'lease browser-generic-1@node-m',
+        'attach browser-generic-1@node-m',
+        'grantPermissions {"permissions":["notifications"],"origin":"https://stack.example.test"}',
+        'resetPermissions'
+      ])
+    })
+
+    it('grants back, after a reset that clears every permission, what the browser keeps granted to other origins', async function () {
+      const calls: string[] = []
+      const browser = masonPermissionBrowser({
+        grantPermissions: async (params: unknown) => {
+          calls.push(`grant ${JSON.stringify(params)}`)
+        },
+        resetPermissions: async (...args: unknown[]) => {
+          if (args.length > 0)
+            throw new TypeError('resetPermissions takes no value')
+          calls.push('reset')
+        }
+      } as any)
+      const notifications = { name: 'notifications' as const }
+      await browser.setPermission('https://a.test', {
+        permission: notifications,
+        state: 'granted'
+      })
+      await browser.setPermission('https://b.test', {
+        permission: notifications,
+        state: 'granted'
+      })
+      await browser.setPermission('https://a.test', {
+        permission: notifications,
+        state: 'prompt'
+      })
+      expect(calls).deep.equals([
+        'grant {"permissions":["notifications"],"origin":"https://a.test"}',
+        'grant {"permissions":["notifications"],"origin":"https://b.test"}',
+        'reset',
+        'grant {"permissions":["notifications"],"origin":"https://b.test"}'
+      ])
+      let denied: unknown
+      await browser
+        .setPermission('https://a.test', {
+          permission: notifications,
+          state: 'denied'
+        })
+        .catch((error: unknown) => (denied = error))
+      expect(denied).instanceOf(BlockedError)
+    })
+
+    it("is the harness's error when the handoff names a Mason browser and the runner handed no pool, or a pool for a local browser", async function () {
+      const local = await runScenario(
+        webSpec(async ctx => {
+          await ctx.browser(SIZE)
+        }),
+        'go',
+        meshHandoff(),
+        { maestro: meshClient([], []), browser: meshClient([], []) },
+        deps
+      )
+      expect(local.status).equals('harness-error')
+      expect(local.reason).equals(
+        "the handoff names a Mason browser, and the runner handed no pool of the mesh's browsers"
+      )
+      const mixed = await runScenario(
+        webSpec(async ctx => {
+          await ctx.browser(SIZE)
+        }),
+        'go',
+        handoff({
+          surface: 'web-chromium',
+          devices: {},
+          apps: {},
+          browser: { daemon: 'local', placement: 'mac' }
+        }),
+        { maestro: meshClient([], []), browser: meshPool([], ['b@n']) },
+        deps
+      )
+      expect(mixed.status).equals('harness-error')
+      expect(mixed.reason).equals(
+        "the runner handed the Mason mesh's browsers for a mac browser"
+      )
     })
   })
 

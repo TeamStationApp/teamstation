@@ -45,9 +45,13 @@
 //                launchApp tried once more after a re-attach; no clearState
 //                on a cloud phone, which is fresh); a cloud phone's
 //                platformInfo says cloud to the harness, which labels it so
-//   8 browser    this machine's own, through its own local mason daemon,
-//                under the runner's daemon home with the pinned binary
-//                (readied for every run: the harness is handed both)
+//   8 browser    a browser row's first browser, leased from the Mason
+//                mesh by the features its need names (meshBrowsers.mjs):
+//                Blocked runner:needs-mason-browser:<features> when no free
+//                browser carries them; the harness leases any further one
+//                from the same pool, and every lease goes at the end. The
+//                run's daemon home and pinned binary are still readied (the
+//                harness is handed both)
 //   9 run        the handover (handover.mjs: handover.json and the
 //                environment, the tools of tools.mjs by path), then
 //                harness.runScenario(spec, scenario, handoff, { maestro }),
@@ -109,7 +113,6 @@ import {
   variantRequest,
   variantRun
 } from './appVariants.mjs'
-import { openLocalBrowser } from './browsers.mjs'
 import {
   BUILD_SEAT,
   BUILD_WORKFLOW,
@@ -167,9 +170,9 @@ import {
   leaseFirstFree,
   webcamCropOf
 } from './mesh.mjs'
+import { browserGap, browserPool } from './meshBrowsers.mjs'
 import { requirePushed } from './pushed.mjs'
 import {
-  aiKeysOf,
   Blocked,
   declaredSecrets,
   HarnessFault,
@@ -367,9 +370,11 @@ export function handoffShapeProblems(handoff) {
   for (const [kind, id] of Object.entries(handoff.apps ?? {}))
     string(id, `apps.${kind}`)
   if (handoff.browser != null) {
-    string(handoff.browser.daemon, 'browser.daemon')
-    if (!['droplet', 'mac'].includes(handoff.browser.placement))
-      problems.push('browser.placement is neither droplet nor mac')
+    string(handoff.browser.device, 'browser.device')
+    if (handoff.browser.placement !== 'mesh')
+      problems.push('browser.placement is not mesh')
+    if (!Array.isArray(handoff.browser.features))
+      problems.push('browser.features is not a list')
   }
   if (!['isolated', 'none'].includes(handoff.stack?.kind))
     problems.push('stack.kind is neither isolated nor none')
@@ -841,6 +846,13 @@ async function runScoped(options, deps, containment) {
   let scenarioId = options.file
   let surface = options.surface
   let placement
+  // The row's first browser, by its mesh id and the features it was leased by: result.json's runner.browser.
+  let browserUsed
+  // Where the row's browser ran, for result.json's runner.
+  const ranOn = () => ({
+    ...(placement == null ? {} : { placement }),
+    ...(browserUsed == null ? {} : { browser: browserUsed })
+  })
   // The run's watch on its hub client, and the outage that stopped a step of it mid-way.
   let watch
   let hubOutage
@@ -880,7 +892,7 @@ async function runScoped(options, deps, containment) {
       ...(reason == null ? {} : { reason }),
       runner: {
         runDir,
-        ...(placement == null ? {} : { placement }),
+        ...ranOn(),
         ...(hubOutage == null ? {} : { hubOutage }),
         ...(setupFailed == null ? {} : { setupFailed })
       }
@@ -932,7 +944,7 @@ async function runScoped(options, deps, containment) {
       runner: {
         ...(base.runner ?? {}),
         runDir,
-        ...(placement == null ? {} : { placement }),
+        ...ranOn(),
         ...(hubOutage == null ? {} : { hubOutage }),
         ...(setupFailed == null ? {} : { setupFailed }),
         ...outcomes,
@@ -1027,9 +1039,12 @@ async function runScoped(options, deps, containment) {
     // A spec whose app kinds name a build variant (a Mason build made with a parameter) is Blocked before anything is asked of Mason or the caller: the runner cannot yet ask Mason for a build made with a parameter.
     const variant = variantGap(needs.apps)
     if (variant != null) throw new Blocked(variant)
-    // The Mason target, for a device role: its devices and its builds. A surface with none needs no target.
+    // A browser row's browsers are the Mason mesh's (step 8).
+    const wantsBrowser =
+      surfaceNeeds.browser != null || surface === 'web-chromium'
+    // The Mason target, for a device role or a browser: its devices, its browsers and its builds. A surface with neither needs no target.
     target =
-      surfaceNeeds.devices.length === 0
+      surfaceNeeds.devices.length === 0 && !wantsBrowser
         ? undefined
         : (deps.masonTarget ?? masonTarget)({ env })
     // A pool stack's machine is reached by `mason ssh` (its rigs): such a run is handed the target too, when one resolves.
@@ -1194,6 +1209,18 @@ async function runScoped(options, deps, containment) {
     // 5 (last): the roles no simulator can serve, checked together against the mesh, before any stack or lease.
     const gap = await meshGap(maestro, surfaceNeeds.devices, config)
     if (gap != null) throw new Blocked(gap)
+    // A browser row's browser too: none free that carries its features blocks it here, before a stack is made for it.
+    if (wantsBrowser) {
+      const noBrowser = browserGap(
+        await maestro.devices(),
+        surfaceNeeds.browser,
+        {
+          taken: new Set(options.avoid ?? []),
+          excluded: excludedSet(config.excludeDevices, options.excludeDevices)
+        }
+      )
+      if (noBrowser != null) throw new Blocked(noBrowser)
+    }
 
     // 6 the stack
     const poolCtx = contextOf({
@@ -1689,9 +1716,7 @@ async function runScoped(options, deps, containment) {
       }
     }
 
-    // 8 this machine's browser
-    const wantsBrowser =
-      surfaceNeeds.browser != null || surface === 'web-chromium'
+    // 8 the row's first browser, from the mesh
     step = { phase: wantsBrowser ? 'browser' : 'handoff' }
     // The harness labels a cloud phone by its platformInfo, which says cloud.
     const labelled =
@@ -1702,24 +1727,47 @@ async function runScoped(options, deps, containment) {
     let browser
     const daemonName = `e2e-run-${runId}`
     if (wantsBrowser) {
-      const opened = await (deps.openLocalBrowser ?? openLocalBrowser)({
-        Mason,
-        name: daemonName,
-        home: local.home,
-        ai: aiKeysOf(secrets),
-        flowDir: runDir,
-        profiles: join(runDir, 'browser-profiles'),
-        logDir: runDir,
-        ...(options.keepScreens === true
-          ? { screens: join(runDir, 'screens') }
-          : {}),
-        placement: deps.placement,
-        say
-      })
-      releases.push(async () => await opened.close())
-      browser = opened.browser
-      placement = browser.placement
-      live = { maestro: labelled ?? opened.client, browser: opened.client }
+      // The mesh's browsers, leased for this row; the first now, so a row no browser can serve stops here.
+      const pool = (deps.browserPool ?? browserPool)(
+        maestro,
+        surfaceNeeds.browser,
+        {
+          ttlSec: config.leaseSeconds,
+          holder,
+          excluded,
+          taken,
+          // A browser another holder has frees up: waited for as long as a device role waits.
+          waitMinutes: config.deviceWaitMinutes,
+          clock,
+          sleep,
+          say
+        }
+      )
+      // A pool closed by a stop refuses to lease, and gives back a lease it was granted while closing.
+      releases.push(async () => await pool.close())
+      const first = await pool.open()
+      if (stopped()) {
+        await pool.close()
+        throw new Blocked(
+          `stopped by a signal while ${first.id} was being leased`
+        )
+      }
+      // The key's principal holds the browser's lease too: a release by label matches it.
+      deps.held?.notePrincipal(first.holder)
+      browser = {
+        placement: 'mesh',
+        device: first.id,
+        features: pool.features,
+        version: first.version
+      }
+      placement = 'mesh'
+      browserUsed = { device: first.id, features: pool.features }
+      live = { maestro: labelled, browser: pool }
+      if (options.keepScreens === true) {
+        say(
+          '--keep-screens keeps nothing for a Mason mesh browser: Mason keeps no assertVisible screens for a remote caller'
+        )
+      }
     }
 
     // The harness's installer, for a scenario with installs: the role's second build over its first, its data kept (TeamStation's ctx.installApp).
@@ -1875,11 +1923,11 @@ async function runScoped(options, deps, containment) {
     say(
       `${scenarioId}: ${result.status}${result.reason == null ? '' : `: ${result.reason}`}`
     )
-    // Where the browser ran, beside what the harness wrote: on a browser droplet or on the Mac.
+    // Where the browser ran, beside what the harness wrote: the mesh, and the row's first browser with its features.
     if (placement != null)
       result = {
         ...result,
-        runner: { ...(result.runner ?? {}), runDir, placement }
+        runner: { ...(result.runner ?? {}), runDir, ...ranOn() }
       }
 
     // 11 report
@@ -1974,7 +2022,7 @@ async function runScoped(options, deps, containment) {
         : {}
     try {
       const parsed = JSON.parse(written)
-      text = `${JSON.stringify({ ...parsed, ...outage, runner: { ...(parsed.runner ?? {}), runDir, ...(placement == null ? {} : { placement }), ...outcomes, ...(hubOutage == null ? {} : { hubOutage }) } }, null, 2)}\n`
+      text = `${JSON.stringify({ ...parsed, ...outage, runner: { ...(parsed.runner ?? {}), runDir, ...ranOn(), ...outcomes, ...(hubOutage == null ? {} : { hubOutage }) } }, null, 2)}\n`
     } catch {
       // A result.json that is not JSON is kept as the harness wrote it.
     }

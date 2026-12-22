@@ -45,6 +45,16 @@ import type { MaestroDevice } from './maestro'
 import { freshAddresses } from './mail'
 import { ROOT } from './manifest'
 import {
+  emulationGap,
+  isMasonBrowsers,
+  type MasonBrowsers,
+  masonPermissionBrowser,
+  meshBrowserClass,
+  pageGap,
+  RESIZE_GAP,
+  viewportOf
+} from './meshSession'
+import {
   BlockedError,
   HarnessError,
   isAssertion,
@@ -121,8 +131,19 @@ export interface Handoff {
   >
   /** App kind → the app id the caller passed. */
   apps: Record<string, string>
-  /** The run's local Mason daemon, which owns this machine's browser. */
-  browser?: { daemon: string; placement: 'droplet' | 'mac' }
+  /**
+   * The row's browser: the first the runner leased from the Mason mesh
+   * (`mesh`, its qualified id, the features it was leased by and its
+   * Chrome's version), or a local Mason daemon's (`daemon`).
+   */
+  browser?:
+    | {
+        placement: 'mesh'
+        device: string
+        features: string[]
+        version: string
+      }
+    | { daemon: string; placement: 'droplet' | 'mac' }
   stack: {
     kind: HarnessStackKind
     origin: string
@@ -158,8 +179,12 @@ export interface MaestroClient {
 export interface Live {
   /** The client connected to the Mason target. */
   maestro: MaestroClient
-  /** The client of the local daemon `handoff.browser` names; `maestro` when absent. */
-  browser?: MaestroClient
+  /**
+   * The row's browsers: the Mason mesh's pool when `handoff.browser` is
+   * `mesh` (each attached through `maestro`), else the client of the local
+   * daemon `handoff.browser` names; `maestro` when absent.
+   */
+  browser?: MaestroClient | MasonBrowsers
   /**
    * This run's environment from the runner (the handover file, the Mason
    * client's paths and daemon, the tools, the target), `null` for one unset
@@ -1250,6 +1275,105 @@ async function runScenarioInRun(
         degradations.push(reason)
       }
     })
+    // A browser leased from the Mason mesh, driven by Mason steps alone: no
+    // puppeteer page, no CDP. Its first lease is the one the runner took
+    // before the scenario; closing it detaches it and releases its lease.
+    const openMeshBrowser = async (
+      size: { width: number; height: number },
+      emulation: Emulation
+    ): Promise<WebSession> => {
+      const pool = live.browser
+      if (!isMasonBrowsers(pool)) {
+        throw new HarnessError(
+          "the handoff names a Mason browser, and the runner handed no pool of the mesh's browsers"
+        )
+      }
+      const gap = emulationGap(emulation)
+      if (gap != null) throw new BlockedError(gap)
+      const leased = await pool.lease().catch((error: unknown) => {
+        // The runner's pool says Blocked in its own class: a browser the mesh cannot give is a Blocked row here too.
+        if (error instanceof Error && error.name === 'Blocked') {
+          throw new BlockedError(error.message)
+        }
+        throw error
+      })
+      // A remote caller's browser opens web addresses only: it starts on the stack's, when the row has one.
+      const start =
+        handoff.stack.origin === ''
+          ? {}
+          : {
+              // A static file of the stack's web build: the app does not boot before the spec's own first page.
+              url: `${handoff.stack.origin}/favicon.png`,
+              appId: handoff.stack.origin
+            }
+      let m: MaestroDevice | undefined
+      let closing: Promise<void> | undefined
+      const close = async (): Promise<void> => {
+        closing ??= (async () => {
+          if (m != null) {
+            permissions.closed(m)
+            await m.detach().catch(() => undefined)
+          }
+          // A lease the hub would not let go of is the run's to retry (the pool keeps it): the scenario's result stands.
+          await leased.release().catch((error: unknown) => {
+            console.error(
+              `could not release the Mason browser ${leased.id}: ${String(error)}`
+            )
+          })
+        })()
+        await closing
+      }
+      const attachOptions = {
+        device: leased.id,
+        platform: 'web',
+        ...start,
+        extra: { windowSize: `${size.width}x${size.height}` }
+      }
+      try {
+        // The attach is the row's first navigation: one the stack never answered is tried once more, as openLink's are.
+        m = await live.maestro
+          .attach(attachOptions)
+          .catch(async (error: unknown) => {
+            const message =
+              error instanceof Error ? error.message : String(error)
+            if (!NAVIGATION_NEVER_ANSWERED.test(message)) throw error
+            await new Promise(resolve => setTimeout(resolve, 2000))
+            return await live.maestro.attach(attachOptions)
+          })
+        retryNavigation(m)
+        const device = m
+        // The class names the size asked for: a page the hub drew at another size is one Mason cannot set yet.
+        const drawn = await viewportOf(device)
+        if (
+          drawn != null &&
+          (drawn.width !== size.width || drawn.height !== size.height)
+        ) {
+          throw new BlockedError(
+            `${RESIZE_GAP} (asked ${size.width}x${size.height}, the page is ${drawn.width}x${drawn.height})`
+          )
+        }
+        const session: WebSession = {
+          m: device,
+          get page(): WebSession['page'] {
+            throw new BlockedError(pageGap(spec.id))
+          },
+          deviceClass: meshBrowserClass(leased.version, size, leased.features),
+          resize: async () => {
+            throw new BlockedError(RESIZE_GAP)
+          },
+          close
+        }
+        await permissions.opened(session, masonPermissionBrowser(device))
+        // Opened after the scenario ended: cleanup may already have run.
+        stillRunning('open a browser')
+        sessions.push(session)
+        watch(device, { deviceClass: session.deviceClass })
+        return session
+      } catch (error) {
+        await close().catch(() => undefined)
+        throw error
+      }
+    }
     const appLinks = (role?: string): ReturnType<HarnessContext['appLinks']> =>
       appLinksFor(
         {
@@ -1311,7 +1435,15 @@ async function runScenarioInRun(
           throw new BlockedError('no browser: the runner opened none')
         }
         const browserPlacement = handoff.browser.placement
+        if (browserPlacement === 'mesh') {
+          return await openMeshBrowser(size, emulation)
+        }
         const client = live.browser ?? live.maestro
+        if (isMasonBrowsers(client)) {
+          throw new HarnessError(
+            `the runner handed the Mason mesh's browsers for a ${browserPlacement} browser`
+          )
+        }
         const name = `web-${randomUUID().slice(0, 8)}`
         const profile = join(runDir, 'browser-profiles', name)
         mkdirSync(profile, { recursive: true })

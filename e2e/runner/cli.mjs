@@ -236,6 +236,19 @@ export function parseApps(values = []) {
   return apps
 }
 
+/**
+ * The sweep's browser droplets, refused while every browser row leases its
+ * browser from the Mason mesh: a droplet's runner is handed no Mason key, so
+ * each row it ran would be Blocked. The droplet pass goes in module 16.
+ */
+export function noBrowserDroplets(count) {
+  if (count > 0)
+    throw new Blocked(
+      "--browser-droplets: a browser row leases its browser from the Mason mesh, and a browser droplet's runner holds no Mason key; run the sweep without it"
+    )
+  return count
+}
+
 /** `--max-devices ios-phone=1,android-phone=1`: how many physical devices of each class a sweep holds at once. */
 export function parseMaxDevices(value) {
   const caps = {}
@@ -1477,13 +1490,11 @@ export async function main(argv, deps = {}) {
             : {
                 excludeDevices: parseExcludeDevices(flags['--exclude-devices'])
               }),
-          // At most thirty-two pool names exist; a sweep's browser droplets reach its stacks, never one of their own.
-          browserDroplets: count(
-            '--browser-droplets',
-            sweepDefaults.browserDroplets,
-            0
+          // At most thirty-two pool names exist. Browser droplets are refused: their runner holds no Mason key, and a browser row leases its browser from the mesh.
+          browserDroplets: noBrowserDroplets(
+            count('--browser-droplets', sweepDefaults.browserDroplets, 0)
           ),
-          // This Mac's browser scenarios at once, in place of the settings' browserSlots for this sweep.
+          // The browser rows the sweep runs at once, in place of the settings' browserSlots for this sweep.
           ...(flags['--browser-slots'] == null
             ? {}
             : { browserSlots: count('--browser-slots', undefined, 0) }),

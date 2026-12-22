@@ -1279,8 +1279,13 @@ export async function sweepDevSpace({
   return devSpace
 }
 
-/** K pool stacks and N browser droplets, when the command line names neither. */
-export const sweepDefaults = { stacks: 2, browserDroplets: 2 }
+/**
+ * K pool stacks, when the command line names none, and no browser droplets:
+ * the droplet pass is off, and any `--browser-droplets` above 0 is refused
+ * (cli.mjs noBrowserDroplets), as a browser row leases its browser from the
+ * Mason mesh (meshBrowsers.mjs). Module 16 removes the pass.
+ */
+export const sweepDefaults = { stacks: 2, browserDroplets: 0 }
 
 /** How many cloud phones a sweep's Mac pass holds at once. */
 export const CLOUD_SLOTS = 2

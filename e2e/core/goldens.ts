@@ -47,15 +47,18 @@ export function deviceClassOf(info: {
  * Chromium's class is its window and its major version, as an OS's would be.
  * A browser the runner placed on the Mac renders with a GPU, so its class
  * carries `-mac` and its goldens stay apart from the droplets' at the same
- * major; a droplet's class, or one with no placement, has no marker.
+ * major; a browser leased from the Mason mesh carries `-mesh`, its goldens
+ * apart from both; a droplet's class, or one with no placement, has no
+ * marker.
  */
 export function browserClassOf(
   version: string,
   size: { width: number; height: number },
-  placement?: 'mac' | 'droplet'
+  placement?: 'mac' | 'droplet' | 'mesh'
 ): string {
   const major = /\/(\d+)\./.exec(version)?.[1] ?? 'unknown'
-  const marker = placement === 'mac' ? '-mac' : ''
+  const marker =
+    placement === 'mac' ? '-mac' : placement === 'mesh' ? '-mesh' : ''
   return `chromium-${size.width}x${size.height}-${major}${marker}`
 }
 

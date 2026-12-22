@@ -1,8 +1,9 @@
 // The sweep's scheduler. It starts, longest first, the next item whose
 // every need can be met now: a slot on one of the sweep's stacks (all of a
 // stack for an exclusive scenario), for each device role a free physical hub
-// device (or, where the spec allows one, a simulator slot), and for the
-// Mac's own browser a free browser slot. An item that must wait never holds
+// device (or, where the spec allows one, a simulator slot), and for a
+// browser row a free browser slot (the browser rows that run at once, each
+// leasing its browser from the Mason mesh). An item that must wait never holds
 // back one behind it that can start. Whether a role could ever be met is
 // judged against every device the sweep has seen on the mesh, held or not,
 // so a device that drops out of one listing (an iPhone re-enumerating) only
@@ -55,9 +56,15 @@ import {
   needOf
 } from '../capabilities.mjs'
 import { CLOUD_CLASSES, CLOUD_LACKS_FEATURES } from '../cloud.mjs'
-import { candidates, isExcluded, isPhysical, nodeOf } from '../mesh.mjs'
+import { candidates, isExcluded, isFree, isPhysical, nodeOf } from '../mesh.mjs'
+import {
+  browserCandidates,
+  browserGap,
+  featuresFor,
+  isBrowser
+} from '../meshBrowsers.mjs'
 import { keyedServices } from '../stacks/pool.mjs'
-import { keyOf, longestFirst } from './items.mjs'
+import { browserNeedOf, keyOf, leasesBrowser, longestFirst } from './items.mjs'
 
 /** What `assigned` holds for a role the scheduler gave a simulator. */
 export const SIMULATOR = 'simulator'
@@ -457,10 +464,6 @@ export function outageRetry(item, row, tries = 0) {
   return `the hub was away (${outage.code}) during ${outage.call}, ${outage.during === 'scenario' ? 'mid-scenario' : 'before the scenario began'}`
 }
 
-/** Whether an item opens the runner's own browser. */
-export const ownBrowser = item =>
-  item.roles.length === 0 && item.browser != null
-
 /**
  * Runs the Mac pass: every item, longest first, each as soon as it can
  * start. `start(item, { stack, assigned })` makes the runner call and
@@ -576,12 +579,17 @@ export async function runMacPass(
         simulators -= simulatorsUsed
         clouds -= cloudsUsed
         if (browser) browsers--
+        for (const [id, key] of claimed)
+          if (key === keyOf(item)) claimed.delete(id)
         running.delete(run)
         nudge()
       }
     })()
     running.add(run)
   }
+  // The mesh browsers the pass has started a row for, by id, each naming its row: a row leases its browser
+  // only after its stack setup, so the claim lasts until the listing shows the browser leased or the row ends.
+  const claimed = new Map()
   // A stack the droplet pass retires wakes the loop at once, not after pollMs. (A pass that throws leaves a listener that only wakes nothing.)
   const offRetire = stacks.onRetire?.(nudge)
   while (pending.length > 0 || running.size > 0) {
@@ -600,10 +608,15 @@ export async function runMacPass(
       if (running.size === 0) break
     }
     let started = 0
-    const devices = pending.some(item => item.roles.length > 0)
+    const devices = pending.some(
+      item => item.roles.length > 0 || leasesBrowser(item)
+    )
       ? await listDevices()
       : []
     for (const device of devices) seen.set(device.id, device)
+    // A claimed browser the listing shows leased is now held by its holder: the listing guards it.
+    for (const device of devices)
+      if (isBrowser(device) && !isFree(device)) claimed.delete(device.id)
     for (const item of [...pending]) {
       const drop = () => pending.splice(pending.indexOf(item), 1)
       if (item.manual) {
@@ -657,9 +670,9 @@ export async function runMacPass(
         continue
       }
       cloudWaiting.delete(item)
-      const browser = ownBrowser(item)
+      const browser = leasesBrowser(item)
       if (browser && browserSlots <= 0) {
-        // No browser on this Mac at all (--browser-slots 0, cloud mode): it never runs here.
+        // No browser slot at all (--browser-slots 0, cloud mode): no browser row runs in this sweep.
         drop()
         finish({
           key: keyOf(item),
@@ -667,15 +680,46 @@ export async function runMacPass(
           surface: item.surface,
           status: 'blocked',
           reason:
-            'needs a browser on this Mac, and the sweep has no Mac browser slots (--browser-slots 0)',
+            'needs a Mason mesh browser, and the sweep has no browser slots (--browser-slots 0)',
           placement: 'mac',
           seconds: 0
         })
         continue
       }
       if (browser && browsers >= browserSlots) continue
+      let browserId
+      // A browser row starts once the mesh lists a free browser it can lease, so it never waits holding a stack slot.
+      // A listing that shows no browser at all is the runner's to judge.
+      if (browser && devices.some(isBrowser)) {
+        const never = browserGap([...seen.values()], browserNeedOf(item), {
+          excluded
+        })
+        if (never != null) {
+          drop()
+          finish({
+            key: keyOf(item),
+            id: item.id,
+            surface: item.surface,
+            status: 'blocked',
+            reason: never,
+            placement: 'mac',
+            seconds: 0
+          })
+          continue
+        }
+        browserId = browserCandidates(
+          devices,
+          featuresFor(browserNeedOf(item)),
+          {
+            taken: claimed,
+            excluded
+          }
+        )[0]?.id
+        if (browserId == null) continue
+      }
       const slot = stacks.tryTake(item)
       if (slot == null) continue
+      if (browserId != null) claimed.set(browserId, keyOf(item))
       drop()
       launch(item, {
         slot,
@@ -694,7 +738,7 @@ export async function runMacPass(
       if (slot != null) {
         pending.splice(pending.indexOf(item), 1)
         say(`${keyOf(item)} waits on a held device: the runner waits for it`)
-        launch(item, { slot, browser: ownBrowser(item) })
+        launch(item, { slot, browser: leasesBrowser(item) })
         continue
       }
     }
