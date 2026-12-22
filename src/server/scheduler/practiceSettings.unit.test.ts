@@ -5,30 +5,41 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
 import { forbidden } from '../../common/errors'
-import { asPracticeSettings } from '../../common/practiceSettings'
+import {
+  asPracticeSettings,
+  type PracticeSettings
+} from '../../common/practiceSettings'
 import { withQueryReplies } from '../../test/queryReplies'
 import * as rights from '../groups/rights'
 import { practiceSettingsOf, savePracticeSettings } from './practiceSettings'
 import * as setup from './setup'
 
 const admin = { userId: 'owner', isAdmin: false, scopes: [] }
+/** A window as an older app sends it: with no practice values of its own. */
+const bare = {
+  from: '2027-01-02',
+  until: '2027-02-28',
+  hours: [],
+  weekdayPractices: 1,
+  weekendPractices: 0
+}
 const chosen = asPracticeSettings({
   fieldIds: ['practice-area', 'diamond'],
-  practiceMinutes: 120,
-  sameSlot: false,
-  shareTeams: 2,
-  blocks: [
-    {
-      from: '2027-01-02',
-      until: '2027-02-28',
-      hours: [],
-      weekdayPractices: 1,
-      weekendPractices: 0
-    }
-  ],
+  blocks: [{ ...bare, practiceMinutes: 120, sameSlot: false, shareTeams: 2 }],
   blackouts: ['2027-01-18', '2027-01-19'],
-  timedBlackouts: [{ date: '2027-02-01', start: '16:00', end: '17:30' }]
+  timedBlackouts: [{ date: '2027-02-01', start: '16:00', end: '17:30' }],
+  teamPreferences: {
+    hawks: [{ weekday: 2, on: true, start: '16:30', end: '19:00' }]
+  }
 })
+const stored = {
+  field_ids: chosen.fieldIds,
+  blocks: chosen.blocks,
+  // A date column can answer with dates, in any order.
+  blackouts: [new Date(2027, 0, 19), '2027-01-18'],
+  timed_blackouts: chosen.timedBlackouts,
+  team_preferences: chosen.teamPreferences
+}
 
 describe('practice settings storage', () => {
   afterEach(() => {
@@ -40,21 +51,8 @@ describe('practice settings storage', () => {
         query => {
           expect(query.parameters).deep.equals(['division'])
           expect(query.sql).includes('"blackouts", "timed_blackouts"')
-          expect(query.sql).includes('"same_slot", "share_teams"')
-          return saved
-            ? [
-                {
-                  field_ids: chosen.fieldIds,
-                  practice_minutes: chosen.practiceMinutes,
-                  same_slot: false,
-                  share_teams: 2,
-                  blocks: chosen.blocks,
-                  // A date column can answer with dates, in any order.
-                  blackouts: [new Date(2027, 0, 19), '2027-01-18'],
-                  timed_blackouts: chosen.timedBlackouts
-                }
-              ]
-            : []
+          expect(query.sql).includes('"team_preferences"')
+          return saved ? [stored] : []
         },
         async db => {
           expect(await practiceSettingsOf(db, 'division')).deep.equals(
@@ -81,6 +79,11 @@ describe('practice settings storage', () => {
             steps.push('lock')
             return []
           }
+          if (query.sql.includes('from "division_teams"')) {
+            expect(query.parameters).deep.equals(['division', true, 'division'])
+            steps.push('teams')
+            return [{ team_id: 'hawks' }, { team_id: 'owls' }]
+          }
           if (query.sql.includes('from "venue_fields"')) {
             expect(query.sql).includes('"deleted_at" is null')
             expect(query.sql).includes('for share')
@@ -106,10 +109,10 @@ describe('practice settings storage', () => {
           ) {
             expect(query.sql).includes('on conflict ("division_id") do update')
             expect(query.parameters).includes(JSON.stringify(selected.blocks))
-            // Both blackout lists and the share are written whole, an empty
-            // list and no share too, in a new row and over a stored one alike.
+            // Both blackout lists and the preferred times are written whole,
+            // empty ones too, in a new row and over a stored one alike.
             const lists = {
-              share_teams: selected.shareTeams,
+              team_preferences: JSON.stringify(selected.teamPreferences),
               blackouts: selected.blackouts,
               timed_blackouts: JSON.stringify(selected.timedBlackouts)
             }
@@ -149,10 +152,66 @@ describe('practice settings storage', () => {
       )
       expect(steps).deep.equals(
         selected === chosen
-          ? ['lock', 'fields', 'claims', 'setup', 'join', 'write']
+          ? ['lock', 'teams', 'fields', 'claims', 'setup', 'join', 'write']
           : ['lock', 'write']
       )
     }
+  })
+  it('fills what an older app leaves out from the stored window with the same first day, else from its division-wide values, and keeps the stored preferred times', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const later = { ...bare, from: '2027-03-01', until: '2027-03-31' }
+    const old = {
+      fieldIds: [],
+      practiceMinutes: 60,
+      sameSlot: true,
+      shareTeams: 1,
+      blocks: [bare, later]
+    }
+    /** What a save answers, over the stored settings, and its settings reads. */
+    const save = async (raw: unknown): Promise<[PracticeSettings, number]> => {
+      let reads = 0
+      let answer: PracticeSettings | undefined
+      await withQueryReplies(
+        query => {
+          if (query.sql.includes('from "divisions"'))
+            return [{ id: 'division', league_id: 'league' }]
+          if (query.sql.includes('from "division_practice_settings"')) {
+            reads++
+            return [stored]
+          }
+          if (query.sql.includes('from "division_teams"'))
+            return [{ team_id: 'hawks' }]
+          return []
+        },
+        async db => {
+          answer = await savePracticeSettings(db, admin, 'division', raw)
+        }
+      )
+      return [answer!, reads]
+    }
+    const [filled, reads] = await save(old)
+    expect(reads).equals(1)
+    expect(filled.blocks).deep.equals([
+      chosen.blocks[0],
+      { ...later, practiceMinutes: 60, sameSlot: true, shareTeams: 1 }
+    ])
+    expect(filled.teamPreferences).deep.equals(chosen.teamPreferences)
+    // With nothing sent for the division either, a new window has the defaults.
+    const [fresh] = await save({ blocks: [later] })
+    expect(fresh.blocks).deep.equals([
+      { ...later, practiceMinutes: 90, sameSlot: true, shareTeams: 0 }
+    ])
+    // This app sends every value: nothing stored is read, or kept.
+    const wednesday = [{ weekday: 3, on: false, start: '00:00', end: '24:00' }]
+    const [whole, none] = await save({
+      ...chosen,
+      fieldIds: [],
+      blocks: [{ ...chosen.blocks[0], shareTeams: 0 }],
+      teamPreferences: { hawks: wednesday, strangers: wednesday }
+    })
+    expect(none).equals(0)
+    expect(whole.blocks[0].shareTeams).equals(0)
+    expect(whole.teamPreferences).deep.equals({ hawks: wednesday })
   })
   it('refuses non-admins, deleted or missing fields and invalid input without writing', async () => {
     const check = mock.method(
@@ -171,6 +230,7 @@ describe('practice settings storage', () => {
             return [{ id: 'division', league_id: 'league' }]
           if (
             query.sql.includes('pg_advisory_xact_lock') ||
+            query.sql.includes('from "division_teams"') ||
             query.sql.includes('from "venue_fields"')
           )
             return []
@@ -317,6 +377,8 @@ describe('practice settings storage', () => {
                 approves_at: new Date('2026-12-01T00:00:00Z')
               }
             ]
+          if (sql.includes('from "division_teams"'))
+            return [{ team_id: 'hawks' }]
           if (sql.startsWith('select "added_field_ids", "field_ids"'))
             return [{ added_field_ids: [], field_ids: ['fld_cove'] }]
           if (

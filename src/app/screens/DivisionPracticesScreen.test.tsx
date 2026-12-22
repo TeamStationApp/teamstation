@@ -90,7 +90,15 @@ function fixture(initial = asPracticeSettings({})): {
     }),
     scheduleSetup: async () => ({
       divisions: [
-        { id: 'division', name: 'Spring', settings: { startsOn: '2027-02-02' } }
+        {
+          id: 'division',
+          name: 'Spring',
+          settings: { startsOn: '2027-02-02' },
+          teams: [
+            { id: 'hawks', name: 'Demo Hawks' },
+            { id: 'owls', name: 'Demo Owls' }
+          ]
+        }
       ],
       fields: [field]
     }),
@@ -194,7 +202,7 @@ function blackoutHeader(): HTMLElement {
   const title = [...document.querySelectorAll<HTMLElement>('div')].find(
     node =>
       node.children.length === 0 &&
-      node.textContent === 'Step 4: Blackout dates'
+      node.textContent === 'Step 3: Blackout dates'
   )
   expect(title, 'the practice blackouts’ header').not.equals(undefined)
   return title!.parentElement!
@@ -256,22 +264,22 @@ describe('division practice settings', () => {
   it('saves each section, keeps valid dates after a rejected overlap, and opens the saved settings again', async () => {
     const { client, read } = fixture()
     await show(client)
-    expect(text()).includes('Step 3: Date windows')
+    expect(text()).includes('Step 2: Date windows')
+    await tapLabel('Example Park/Practice area')
+    await addDateWindow('2027-02-03', '2027-02-09')
     expect(
       document.querySelector<HTMLInputElement>(
         'input[aria-label="Prefer same day each week"]'
       )!.checked
     ).equals(true)
     await tapLabel('Prefer same day each week')
-    await tapLabel('Example Park/Practice area')
     await press('Practice length')
     await tapLabel('120 minutes')
-    expect(read()).deep.includes({
+    expect(read().fieldIds).deep.equals(['field'])
+    expect(read().blocks[0]).deep.includes({
       practiceMinutes: 120,
-      fieldIds: ['field'],
       sameSlot: false
     })
-    await addDateWindow('2027-02-03', '2027-02-09')
     // The division's year goes unsaid, as on its game windows.
     expect(
       document.querySelector('[data-testid="relationship-action-row"]')!
@@ -300,7 +308,10 @@ describe('division practice settings', () => {
         end: '24:00'
       })),
       weekdayPractices: 2,
-      weekendPractices: 1
+      weekendPractices: 1,
+      practiceMinutes: 120,
+      sameSlot: false,
+      shareTeams: 0
     })
     expect(read().blackouts).deep.equals(['2027-02-04', '2027-02-05'])
     expect(read().timedBlackouts).deep.equals([
@@ -387,6 +398,9 @@ describe('division practice settings', () => {
       Array(2).fill([
         'from',
         'hours',
+        'practiceMinutes',
+        'sameSlot',
+        'shareTeams',
         'until',
         'weekdayPractices',
         'weekendPractices'
@@ -445,9 +459,7 @@ describe('division practice settings', () => {
     expect(read().fieldIds).deep.equals([])
   })
   it('names the fields it adds with each save, so a field turned off since it read leaves it, and one it adds stays', async () => {
-    const { client, read } = fixture(
-      asPracticeSettings({ fieldIds: ['field'] })
-    )
+    const { client, read } = fixture({ ...ONE_WINDOW, fieldIds: ['field'] })
     // As the server answers: another admin turned the practice area off
     // since the screen read, so a save keeps it only when it names it added.
     const off = new Set(['field'])
@@ -466,8 +478,10 @@ describe('division practice settings', () => {
       '✓Example Park/Practice area'
     )
     await tapLabel('Prefer same day each week')
-    expect(read()).deep.includes({ fieldIds: [], sameSlot: false })
-    // The screen takes the answer: the field reads off.
+    expect(read().fieldIds).deep.equals([])
+    expect(read().blocks[0].sameSlot).equals(false)
+    // The screen takes the answer: the field reads off, once its tick has faded.
+    await settle()
     expect(rowText('Example Park/Practice area')).equals(
       'Example Park/Practice area'
     )
@@ -484,9 +498,7 @@ describe('division practice settings', () => {
     expect(named).deep.equals([[], ['another'], ['field'], []])
   })
   it('does not name a field it held from before as added, when an answer leaving it out comes while a later edit waits', async () => {
-    const { client, read } = fixture(
-      asPracticeSettings({ fieldIds: ['field'] })
-    )
+    const { client, read } = fixture({ ...ONE_WINDOW, fieldIds: ['field'] })
     const named: Array<string[] | undefined> = []
     const gates: Array<() => void> = []
     const save = client.savePracticeSettings.bind(client)
@@ -516,6 +528,7 @@ describe('division practice settings', () => {
     await tapLabel('Prefer same day each week')
     await answer(1)
     await answer(2)
+    await settle()
     expect(named).deep.equals([[], [], []])
     expect(read().fieldIds).deep.equals([])
     expect(rowText('Example Park/Practice area')).equals(
@@ -598,17 +611,19 @@ describe('division practice settings', () => {
       document.querySelector('[data-testid="header"]')!.textContent
     ).equals('Schedule Practices')
   })
-  it('steps how many other teams share a practice slot, from 0 to 4, under the same day switch in Step 2’s card', async () => {
-    const { client, read } = fixture()
+  it('steps how many other teams share a practice slot, from 0 to 4, under the same day switch in its window’s card', async () => {
+    const { client, read } = fixture(ONE_WINDOW)
     const sent = recorded(client)
     await show(client)
-    // One card: the length, the switch, then the stepper.
-    const card = document.querySelector(
-      '[role="button"][aria-label="Practice length"]'
-    )!.parentElement!
-    expect(
-      [...card.children].map(row => row.textContent).filter(line => line !== '')
-    ).deep.equals([
+    // The window's rows, after its dates and before its week.
+    const lines = [
+      ...document.querySelector('[data-testid="practice-block-1"]')!.children
+    ]
+      .map(row => row.textContent)
+      .filter(line => line !== '')
+    expect(lines.slice(2, 7)).deep.equals([
+      'Weekday practices per week−1+',
+      'Weekend practices per week−0+',
       'Practice length90 minuteschevron_right',
       'Prefer same day each week',
       `${SHARE}−0+`
@@ -617,27 +632,125 @@ describe('division practice settings', () => {
     expect(stepperEnd(`Decrease ${SHARE}`)).equals(true)
     expect(stepperEnd(`Increase ${SHARE}`)).equals(false)
     await tapLabel(`Increase ${SHARE}`)
-    expect(read().shareTeams).equals(1)
-    expect(sent.map(([, settings]) => settings.shareTeams)).deep.equals([1])
+    expect(read().blocks[0].shareTeams).equals(1)
+    expect(
+      sent.map(([, settings]) => settings.blocks[0].shareTeams)
+    ).deep.equals([1])
     expect(stepperEnd(`Decrease ${SHARE}`)).equals(false)
     for (const shareTeams of [2, 3, 4]) {
       await tapLabel(`Increase ${SHARE}`)
-      expect(read().shareTeams).equals(shareTeams)
+      expect(read().blocks[0].shareTeams).equals(shareTeams)
     }
     expect(hasLabel(`${SHARE}: 4`)).equals(true)
     expect(stepperEnd(`Increase ${SHARE}`)).equals(true)
     await tapLabel(`Increase ${SHARE}`)
     expect(sent).length(4)
     await tapLabel(`Decrease ${SHARE}`)
-    expect(read()).deep.includes({ shareTeams: 3, sameSlot: true })
+    expect(read().blocks[0]).deep.includes({ shareTeams: 3, sameSlot: true })
     expect(sent).length(5)
     // The saved share is what the screen opens with again.
     await unmount()
     await show(client)
     expect(hasLabel(`${SHARE}: 3`)).equals(true)
   })
+  it('keeps each window its own length, same day and sharing, and gives one it adds those of the window before it', async () => {
+    const { client, read } = fixture()
+    await show(client)
+    await addDateWindow('2027-03-01', '2027-03-31')
+    const own = (index: number): unknown[] => {
+      const { practiceMinutes, sameSlot, shareTeams } = read().blocks[index]
+      return [practiceMinutes, sameSlot, shareTeams]
+    }
+    // None before it: the defaults.
+    expect(own(0)).deep.equals([90, true, 0])
+    await press('Practice length')
+    await tapLabel('60 minutes')
+    await tapLabel('Prefer same day each week')
+    await tapLabel(`Increase ${SHARE}`)
+    expect(own(0)).deep.equals([60, false, 1])
+    await addDateWindow('2027-04-01', '2027-04-30')
+    expect(own(1)).deep.equals([60, false, 1])
+    // Each window's rows change that window alone.
+    const second = async (label: string): Promise<void> => {
+      await act(async () => {
+        document
+          .querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)[1]
+          .click()
+      })
+      await settle(0)
+    }
+    await second('Practice length')
+    await tapLabel('150 minutes')
+    await second('Prefer same day each week')
+    await second(`Increase ${SHARE}`)
+    expect(own(0)).deep.equals([60, false, 1])
+    expect(own(1)).deep.equals([150, true, 2])
+    // One added before them has no window before it.
+    await addDateWindow('2027-02-10', '2027-02-20')
+    expect(own(0)).deep.equals([90, true, 0])
+    expect(own(2)).deep.equals([150, true, 2])
+  })
+  it('saves a team’s preferred times beside the windows, and says what a paste left out', async () => {
+    const { client, read } = fixture(ONE_WINDOW)
+    const said: unknown[][] = []
+    await mount(
+      <DivisionPracticesScreen
+        client={client}
+        leagueId="league"
+        divisionId="division"
+        onNotice={(...notice) => {
+          said.push(notice)
+        }}
+      />
+    )
+    expect(text()).includes(
+      'Preferences, not promises: the scheduler uses them when it can and cannot guarantee them.'
+    )
+    await tapLabel('Demo Hawks Tuesday: no preferred time')
+    const allDay = { on: true, start: '00:00', end: '24:00' }
+    expect(read().teamPreferences).deep.equals({
+      hawks: [{ weekday: 2, ...allDay }]
+    })
+    expect(read().blocks).deep.equals(ONE_WINDOW.blocks)
+    await tapLabel('Prefer Demo Hawks Tuesday')
+    expect(read().teamPreferences.hawks[0].on).equals(false)
+    const cell = document.querySelector<HTMLElement>(
+      '[aria-label="Demo Owls Tuesday: no preferred time"]'
+    )!
+    cell.focus()
+    const event = new window.Event('paste', { bubbles: true })
+    Object.defineProperty(event, 'clipboardData', {
+      value: { getData: () => '4-6\tx' }
+    })
+    await act(async () => {
+      cell.dispatchEvent(event)
+    })
+    await settle(0)
+    expect(read().teamPreferences.owls).deep.equals([
+      { weekday: 2, on: true, start: '16:00', end: '18:00' }
+    ])
+    expect(said).deep.equals([
+      ['1 pasted value is not a time and was left out.', 'error']
+    ])
+  })
+  it('says a division with no teams has none, in place of the preferred times', async () => {
+    const { client } = fixture()
+    const setup = client.scheduleSetup.bind(client)
+    client.scheduleSetup = async leagueId => {
+      const loaded = await setup(leagueId)
+      return {
+        ...loaded,
+        divisions: loaded.divisions.map(each => ({ ...each, teams: [] }))
+      }
+    }
+    await show(client)
+    expect(text()).includes('This division has no teams yet.')
+    expect(document.querySelector('[data-testid="preferred-times"]')).equals(
+      null
+    )
+  })
   it('numbers its four steps, and keeps the rows of its first two readable on a dark card, divided', async () => {
-    const { client } = fixture(asPracticeSettings({ fieldIds: ['gone'] }))
+    const { client } = fixture({ ...ONE_WINDOW, fieldIds: ['gone'] })
     await mount(
       <ScopedThemeProvider theme={tsDark}>
         <DivisionPracticesScreen
@@ -649,9 +762,9 @@ describe('division practice settings', () => {
     )
     expect(sectionHeaders()).deep.equals([
       'Step 1: Select practice fields',
-      'Step 2: Practice settings',
-      'Step 3: Date windows',
-      'Step 4: Blackout dates'
+      'Step 2: Date windows',
+      'Step 3: Blackout dates',
+      'Step 4: Preferred practice times'
     ])
     // The card's own dark text, not the screen's light text on a light card.
     for (const line of [
@@ -666,14 +779,14 @@ describe('division practice settings', () => {
     const fieldRow = document.querySelector(
       '[aria-label="Example Park/Practice area"]'
     )!
-    expect(dividedRows(fieldRow)).equals(true)
-    expect(
-      fieldRow.parentElement!.querySelectorAll('[role="checkbox"]')
-    ).length(2)
+    // The row's own box, which comes and goes with it, is the card's child.
+    const field = fieldRow.parentElement!.parentElement!
+    expect(dividedRows(field)).equals(true)
+    expect(field.parentElement!.querySelectorAll('[role="checkbox"]')).length(2)
     const lengthRow = document.querySelector(
       '[role="button"][aria-label="Practice length"]'
     )!
-    expect(dividedRows(lengthRow)).equals(true)
+    expect(dividedRows(lengthRow.parentElement!)).equals(true)
     // The first step adds from its header while it lists a field.
     expect(
       document.querySelectorAll('[data-testid="settings-pill-header-action"]')
@@ -708,7 +821,8 @@ describe('division practice settings', () => {
       'Add a practice field from the registry'
     )
     // Directly under its step's header.
-    const header = lineOf('Step 1: Select practice fields').parentElement!
+    let header: Element = lineOf('Step 1: Select practice fields')
+    while (!header.parentElement!.contains(pill)) header = header.parentElement!
     expect(header.nextElementSibling!.contains(pill)).equals(true)
     await press('Add a practice field from the registry')
     await settle()
@@ -782,8 +896,11 @@ describe('division practice settings', () => {
       release()
       await pending
     })
-    expect(read()).deep.includes({ fieldIds: ['field'], sameSlot: false })
-    expect(read().blocks[0].weekdayPractices).equals(3)
+    expect(read().fieldIds).deep.equals(['field'])
+    expect(read().blocks[0]).deep.includes({
+      sameSlot: false,
+      weekdayPractices: 3
+    })
     client.savePracticeSettings = async () => {
       throw new Error('Could not save field')
     }
@@ -1079,8 +1196,8 @@ describe('division practice settings', () => {
       expect(weeks()[0].saving).equals(false)
       expect(blackoutCards()).ordered.members(list)
     }
-    expect(read()).deep.includes({
-      fieldIds: ['field'],
+    expect(read().fieldIds).deep.equals(['field'])
+    expect(read().blocks[0]).deep.includes({
       practiceMinutes: 120,
       sameSlot: false
     })

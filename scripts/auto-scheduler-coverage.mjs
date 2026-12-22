@@ -211,7 +211,7 @@ const tsSuites = [
   'src/server/venues/ownership.unit.test.ts',
   'src/app/screens/practiceSettingsWrites.test.ts',
   // Practice Scheduling 6: practices that share a slot, built, published and
-  // sent, and the practice settings' share_teams column.
+  // sent, and the practice settings' table.
   'src/server/autoScheduler/practices.integration.test.ts',
   'src/migrate/migrations/137practiceSettings.integration.test.ts',
   // Practice Scheduling 7: a venue's owners' bookings first on its fields,
@@ -226,7 +226,9 @@ const tsSuites = [
   'src/common/leagueTimesSummary.test.ts',
   'src/server/routes/leagueTimesRoutes.unit.test.ts',
   // Exhibition leaves the Auto-Scheduler: a flagged team is a participant.
-  'src/server/scheduler/setup.unit.test.ts'
+  'src/server/scheduler/setup.unit.test.ts',
+  // Practice settings move onto each date window, with teams' preferred times.
+  'src/migrate/migrations/145practiceWindows.integration.test.ts'
 ]
 
 if (unitOnly) {
@@ -319,7 +321,11 @@ const appSuites = [
   'src/app/components/Moved.test.tsx',
   'src/app/components/modalPresence.test.tsx',
   'src/app/components/ChoiceSheet.test.tsx',
-  'src/app/components/SuccessToast.test.tsx'
+  'src/app/components/SuccessToast.test.tsx',
+  // The table typed in place, and the preferred practice times on it.
+  'src/app/components/SpreadsheetTable.test.tsx',
+  'src/app/components/PreferredTimesTable.test.tsx',
+  'src/app/components/Checkbox.test.tsx'
 ]
 
 if (process.env.TS_MANAGER_COACH_COVERAGE === '1') {

@@ -1,25 +1,19 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, type ScrollView, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
-import type { SetupField } from '../../common/divisionScheduling'
+import type { SetupDivision, SetupField } from '../../common/divisionScheduling'
 import {
   asPracticeSettings,
   MAX_SHARE_TEAMS,
   PRACTICE_MINUTES,
   type PracticeBlock,
-  type PracticeSettings
+  type PracticeSettings,
+  WINDOW_PRACTICE,
+  type WindowPractice
 } from '../../common/practiceSettings'
 import { namedByVenue, placeLabel } from '../../common/venues'
-import {
-  Button,
-  ListCard,
-  ListRow,
-  Screen,
-  StepHeader,
-  stepNumbers
-} from '../components'
-import { CardThemeScope } from '../components/ActionRow'
+import { Button, ListRow, Screen, StepHeader, stepNumbers } from '../components'
 import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
 import { BluePillButton } from '../components/BluePillButton'
 import { CheckRow } from '../components/CheckRow'
@@ -31,6 +25,7 @@ import {
   DateWindowsEditor,
   sameJson
 } from '../components/DateWindowsEditor'
+import { FieldRowsCard } from '../components/FieldRowsCard'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import {
   dateArrangement,
@@ -38,6 +33,8 @@ import {
   MoveScope,
   useErrorLine
 } from '../components/Moved'
+import { useKeptDialog } from '../components/PickerDialog'
+import { PreferredTimesTable } from '../components/PreferredTimesTable'
 import { Reveal } from '../components/Reveal'
 import { SettingStepperRow } from '../components/settings/SettingStepperRow'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
@@ -68,9 +65,10 @@ function kept<T>(shown: T, next: T): T {
 }
 
 /**
- * `next` with the blackouts `shown` has when they say the same: an edit
- * elsewhere, or a save's answer (the server's parse, all new objects), draws
- * no blackout. The windows' editor keeps its windows itself.
+ * `next` with the blackouts and each team's preferred times `shown` has when
+ * they say the same: an edit elsewhere, or a save's answer (the server's
+ * parse, all new objects), draws none of them. The windows' editor keeps its
+ * windows itself.
  */
 function keepUnchanged(
   shown: PracticeSettings,
@@ -79,18 +77,41 @@ function keepUnchanged(
   return {
     ...next,
     blackouts: kept(shown.blackouts, next.blackouts),
-    timedBlackouts: kept(shown.timedBlackouts, next.timedBlackouts)
+    timedBlackouts: kept(shown.timedBlackouts, next.timedBlackouts),
+    teamPreferences: Object.fromEntries(
+      Object.entries(next.teamPreferences).map(([teamId, days]) => {
+        const before = shown.teamPreferences[teamId] ?? []
+        return [
+          teamId,
+          days.map(day => {
+            const was = before.find(({ weekday }) => weekday === day.weekday)
+            return was == null ? day : kept(was, day)
+          })
+        ]
+      })
+    )
   }
 }
 
-/** A window the calendar adds: every day on, all day, one weekday practice. */
-function makeBlock(range: DateWindowRange): PracticeBlock {
+/**
+ * A window the calendar adds: every day on, all day, one weekday practice, and
+ * the practice length, same day and sharing of the window before it.
+ */
+function makeBlock(
+  range: DateWindowRange,
+  blocks: PracticeBlock[]
+): PracticeBlock {
+  const { practiceMinutes, sameSlot, shareTeams }: WindowPractice =
+    blocks.filter(({ from }) => from < range.from).at(-1) ?? WINDOW_PRACTICE
   return {
     ...allDay(range),
     // The calendar always gives a practice window its last day.
     until: range.until!,
     weekdayPractices: 1,
-    weekendPractices: 0
+    weekendPractices: 0,
+    practiceMinutes,
+    sameSlot,
+    shareTeams
   }
 }
 
@@ -99,10 +120,22 @@ function checkBlocks(blocks: PracticeBlock[]): void {
   asPracticeSettings({ blocks })
 }
 
-/** A window's own rows: how many practices a week it holds. */
+type UpdateBlock = (patch: Partial<PracticeBlock>) => void
+
+/** The window whose practice length is being chosen, and how it is set. */
+interface LengthChoice {
+  minutes: number
+  update: UpdateBlock
+}
+
+/**
+ * A window's own rows: how many practices a week it holds, how long they are,
+ * whether they keep to a day and how many teams share one.
+ */
 function practiceRows(
   block: PracticeBlock,
-  update: (patch: Partial<PracticeBlock>) => void
+  update: UpdateBlock,
+  chooseLength: (choice: LengthChoice) => void
 ): React.ReactElement[] {
   return [
     <SettingStepperRow
@@ -122,6 +155,30 @@ function practiceRows(
       onChange={weekendPractices => {
         update({ weekendPractices })
       }}
+    />,
+    <PracticeLengthRow
+      key="length"
+      minutes={block.practiceMinutes}
+      onPress={() => {
+        chooseLength({ minutes: block.practiceMinutes, update })
+      }}
+    />,
+    <SettingToggleRow
+      key="same-day"
+      label="Prefer same day each week"
+      value={block.sameSlot}
+      onChange={sameSlot => {
+        update({ sameSlot })
+      }}
+    />,
+    <SettingStepperRow
+      key="share"
+      label="Number of other teams to share practice time and field"
+      steps={shares}
+      value={block.shareTeams}
+      onChange={shareTeams => {
+        update({ shareTeams })
+      }}
     />
   ]
 }
@@ -129,7 +186,7 @@ function practiceRows(
 const blockTestID = (index: number): string => `practice-block-${index + 1}`
 
 /** Every step the screen shows, numbered in this order. */
-const STEPS = stepNumbers(['fields', 'settings', 'windows', 'blackouts'])
+const STEPS = stepNumbers(['fields', 'windows', 'blackouts', 'preferences'])
 
 /**
  * The name of what opens the registry: the first step's header action while
@@ -141,23 +198,43 @@ const ADD_FIELD_NAME = 'Add a practice field from the registry'
 export function DivisionPracticesScreen({
   client,
   leagueId,
-  divisionId
+  divisionId,
+  onNotice
 }: {
   client: TeamStationClient
   leagueId: string
   divisionId: string
+  /** What a paste left out: the shell's notice over the page. */
+  onNotice?: (message: string, tone?: 'error') => void
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const gap = theme.rem(1)
   const handoff = useTitleHandoff('Schedule Practices')
   const [settings, setSettings] = useState<PracticeSettings>()
   const [fields, setFields] = useState<Field[]>([])
-  const [division, setDivision] = useState<{ name: string; start: string }>()
+  const [division, setDivision] = useState<{
+    name: string
+    start: string
+    teams: SetupDivision['teams']
+  }>()
   const [error, setError] = useState('')
   const errorLine = useErrorLine(error)
   const [retry, setRetry] = useState(0)
   const [picking, setPicking] = useState(false)
-  const [length, setLength] = useState(false)
+  const lengthSheet = useKeptDialog()
+  // What the length sheet last chose for, which it says until it has gone.
+  const [length, setLength] = useState<LengthChoice>()
+  const { handleOpen: openLength } = lengthSheet
+  // The same on every render: a new one draws every window's card.
+  const rows = useCallback(
+    (block: PracticeBlock, update: UpdateBlock) =>
+      practiceRows(block, update, choice => {
+        setLength(choice)
+        openLength()
+      }),
+    [openLength]
+  )
   const session = useRef<
     | {
         /** The division it edits, which the screen may since have left. */
@@ -205,7 +282,8 @@ export function DivisionPracticesScreen({
           throw new Error('This division is no longer part of the league.')
         setDivision({
           name: division.name,
-          start: division.divisionDates?.startsOn ?? division.settings.startsOn
+          start: division.divisionDates?.startsOn ?? division.settings.startsOn,
+          teams: division.teams
         })
         setFields([
           ...new Map(
@@ -288,12 +366,14 @@ export function DivisionPracticesScreen({
   }
   // A field gone from the registry stays listed while it is still chosen, so
   // it can be let go.
-  const listed =
-    settings == null
-      ? []
-      : fields.filter(
-          field => !field.deleted || settings.fieldIds.includes(field.id)
-        )
+  const fieldIds = settings?.fieldIds
+  const listed = useMemo(
+    () =>
+      fields.filter(
+        field => !field.deleted || fieldIds?.includes(field.id) === true
+      ),
+    [fields, fieldIds]
+  )
   const pickField = (): void => {
     setPicking(true)
   }
@@ -315,12 +395,15 @@ export function DivisionPracticesScreen({
     <Screen scrollRef={page} onScroll={handoff.handleScroll}>
       <MoveScope
         style={styles.page}
-        arrangement={dateArrangement({
-          error: errorLine,
-          windows: settings?.blocks ?? [],
-          blackouts: settings?.blackouts ?? [],
-          timedBlackouts: settings?.timedBlackouts
-        })}
+        arrangement={[
+          dateArrangement({
+            error: errorLine,
+            windows: settings?.blocks ?? [],
+            blackouts: settings?.blackouts ?? [],
+            timedBlackouts: settings?.timedBlackouts
+          }),
+          listed.map(field => field.id).join(' ')
+        ].join('\n')}
       >
         <View ref={handoff.ref}>
           <Text accessibilityRole="header" style={styles.title}>
@@ -328,27 +411,28 @@ export function DivisionPracticesScreen({
           </Text>
           {division != null && <Text style={styles.meta}>{division.name}</Text>}
         </View>
-        <Reveal resizes shown={errorLine !== ''} gapBefore={theme.rem(1)}>
+        <Reveal resizes shown={errorLine !== ''} gapBefore={gap}>
           <CrossFade id={errorLine} hold>
             <Text accessibilityRole="alert" style={styles.error}>
               {errorLine}
             </Text>
           </CrossFade>
         </Reveal>
-        {settings == null || division == null ? (
-          error === '' ? (
-            <ActivityIndicator accessibilityLabel="Loading practice settings" />
-          ) : (
-            <Button
-              label="Retry"
-              onPress={() => {
-                setRetry(n => n + 1)
-              }}
-            />
-          )
-        ) : (
-          <>
-            <Moved style={styles.page}>
+        {/* The spinner fades where it stands as what it waited for fades in. */}
+        <Reveal still appear shown={settings == null && error === ''}>
+          <ActivityIndicator accessibilityLabel="Loading practice settings" />
+        </Reveal>
+        <Reveal shown={settings == null && error !== ''}>
+          <Button
+            label="Retry"
+            onPress={() => {
+              setRetry(n => n + 1)
+            }}
+          />
+        </Reveal>
+        {settings != null && division != null && (
+          <Reveal still appear style={styles.page}>
+            <Moved>
               <StepHeader
                 step={STEPS.fields}
                 title="Select practice fields"
@@ -365,57 +449,34 @@ export function DivisionPracticesScreen({
                     : undefined
                 }
               />
-              {listed.length > 0 ? (
-                <CardThemeScope>
-                  <ListCard>
-                    {listed.map(field => (
-                      <CheckRow
-                        key={field.id}
-                        label={placeLabel(field)}
-                        // The label names the venue, so a live field needs no
-                        // detail.
-                        detail={field.deleted ? 'Unavailable' : undefined}
-                        checked={settings.fieldIds.includes(field.id)}
-                        onToggle={() => {
-                          toggle(field)
-                        }}
-                      />
-                    ))}
-                  </ListCard>
-                </CardThemeScope>
-              ) : (
+            </Moved>
+            <Reveal shown={listed.length > 0} gapBefore={gap}>
+              <FieldRowsCard
+                fields={listed}
+                row={field => (
+                  <CheckRow
+                    label={placeLabel(field)}
+                    // The label names the venue, so a live field needs no
+                    // detail.
+                    detail={field.deleted ? 'Unavailable' : undefined}
+                    checked={settings.fieldIds.includes(field.id)}
+                    onToggle={() => {
+                      toggle(field)
+                    }}
+                  />
+                )}
+              />
+            </Reveal>
+            <Reveal shown={listed.length === 0} gapBefore={gap}>
+              <Moved>
                 <BluePillButton
                   label="Add Field"
                   accessibilityLabel={ADD_FIELD_NAME}
                   onPress={pickField}
                 />
-              )}
-              <StepHeader step={STEPS.settings} title="Practice settings" />
-              <CardThemeScope>
-                <ListCard>
-                  <PracticeLengthRow
-                    minutes={settings.practiceMinutes}
-                    onPress={() => {
-                      setLength(true)
-                    }}
-                  />
-                  <SettingToggleRow
-                    label="Prefer same day each week"
-                    value={settings.sameSlot}
-                    onChange={sameSlot => {
-                      persist(before => ({ ...before, sameSlot }))
-                    }}
-                  />
-                  <SettingStepperRow
-                    label="Number of other teams to share practice time and field"
-                    steps={shares}
-                    value={settings.shareTeams}
-                    onChange={shareTeams => {
-                      persist(before => ({ ...before, shareTeams }))
-                    }}
-                  />
-                </ListCard>
-              </CardThemeScope>
+              </Moved>
+            </Reveal>
+            <Moved>
               <StepHeader
                 step={STEPS.windows}
                 title="Date windows"
@@ -429,9 +490,9 @@ export function DivisionPracticesScreen({
               empty="No date windows. No practices can be scheduled."
               requireEnd
               minuteStep={30}
-              make={makeBlock}
+              make={range => makeBlock(range, settings.blocks)}
               validate={checkBlocks}
-              rows={practiceRows}
+              rows={rows}
               testID={blockTestID}
               saving={unanswered > 0}
               scrollToKeyboard={scrollToKeyboard}
@@ -459,7 +520,33 @@ export function DivisionPracticesScreen({
                 persist(before => ({ ...before, timedBlackouts }))
               }}
             />
-          </>
+            <Moved style={styles.page}>
+              <StepHeader
+                step={STEPS.preferences}
+                title="Preferred practice times"
+                note={String(division.teams.length)}
+              />
+              <Text style={styles.note}>
+                {division.teams.length === 0
+                  ? 'This division has no teams yet.'
+                  : 'Preferences, not promises: the scheduler uses them when it can and cannot guarantee them.'}
+              </Text>
+            </Moved>
+            {division.teams.length > 0 && (
+              <PreferredTimesTable
+                teams={division.teams}
+                value={settings.teamPreferences}
+                onNotice={onNotice}
+                scrollToKeyboard={scrollToKeyboard}
+                onChange={change => {
+                  persist(before => ({
+                    ...before,
+                    teamPreferences: change(before.teamPreferences)
+                  }))
+                }}
+              />
+            )}
+          </Reveal>
         )}
       </MoveScope>
       {picking && (
@@ -491,20 +578,22 @@ export function DivisionPracticesScreen({
           }}
         />
       )}
-      {length && (
+      {length != null && lengthSheet.opening > 0 && (
         <ChoiceSheet
+          key={lengthSheet.opening}
+          visible={lengthSheet.visible}
           title="Practice length"
           scrollable
           choices={lengths.map(minutes => ({
             label: `${minutes} minutes`,
-            selected: settings?.practiceMinutes === minutes,
+            selected: length.minutes === minutes,
             onPress: () => {
-              persist(before => ({ ...before, practiceMinutes: minutes }))
+              // A press on it as it leaves does nothing.
+              if (lengthSheet.visible)
+                length.update({ practiceMinutes: minutes })
             }
           }))}
-          onClose={() => {
-            setLength(false)
-          }}
+          onClose={lengthSheet.handleClose}
         />
       )}
     </Screen>
@@ -548,5 +637,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.primaryTextColor
   },
   meta: { fontFamily: theme.regularTextFont, color: theme.secondaryTextColor },
-  error: { color: theme.dangerColor }
+  error: { color: theme.dangerColor },
+  note: {
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.875),
+    color: theme.secondaryTextColor
+  }
 }))

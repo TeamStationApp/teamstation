@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
 import type { VenueDetail, VenueSummary } from '../../../../src/common/venues'
 import { BlockedError } from '../../../core/result'
 import {
@@ -9,6 +10,12 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import {
+  filmed,
+  motion,
+  motionClean,
+  type Session
+} from '../../../rigs/motionSession'
 import {
   api,
   apiCall,
@@ -44,9 +51,8 @@ import {
 
 /**
  * The scheduler's screens number their steps. The Auto-Scheduler's two steps
- * and its grid's Set pill; a division's six steps, its field size as one of
- * several check rows, its Add Field pill when it has no field and its
- * practices as the last step; the practices' four steps; a venue's and a
+ * and its grid's Set pill; a division's four steps, its Add Field pill when it
+ * has no field and its practices as the last step; the practices' four steps; a venue's and a
  * field's steps for the league that owns them, and the same headers
  * unnumbered for another league; and a place's photo added and changed in
  * place.
@@ -158,24 +164,6 @@ async function textBox(
   }, text)
 }
 
-/** The checked state of each field size row, by its name. */
-async function sizes(web: WebSession): Promise<Record<string, string>> {
-  return await web.page.evaluate(() =>
-    Object.fromEntries(
-      [...document.querySelectorAll('[role="radio"][aria-label]')]
-        .filter(node =>
-          String(node.getAttribute('aria-label')).startsWith(
-            'Required field size '
-          )
-        )
-        .map(node => [
-          String(node.getAttribute('aria-label')),
-          String(node.getAttribute('aria-checked'))
-        ])
-    )
-  )
-}
-
 /** A row's height and its floor (its minimum height), found by its exact accessible name. */
 async function rowBox(
   web: WebSession,
@@ -224,6 +212,87 @@ async function givePhoto(
   await gone(web.page, 'Photo saved.')
 }
 
+/**
+ * A division's own changes in place, from the `setup` stage, with motion on
+ * and with Reduce Motion: a field's tick, a field added and taken off the
+ * list with the step below moving, and a refused save's alert coming and
+ * going. The refusals come last: a 503 in the page's console fails any later
+ * checkpoint.
+ */
+async function divisionMotion(ctx: HarnessContext): Promise<void> {
+  const control = ctx.stack.control
+  if (control == null) throw new BlockedError('this stack has no fault routes')
+  const browsers: Array<{ s: Session; field: string }> = []
+  for (const reduced of [false, true]) {
+    const { web, ids, names, visit } = await openStageWeb(ctx, 'setup', {
+      size: DESKTOP,
+      emulation: reduced ? { reducedMotion: true } : {}
+    })
+    const s: Session = { ctx, web, reduced, reports: [] }
+    const field = `${names.park}/Field 1`
+    const diamond = `${names.harbor}/Harbor Diamond`
+    await visit(stagePaths(ids).division(ids.division))
+    await labelled(web, field)
+    await scrollTo(web.m, { text: 'Step 3: Select fields to use' }, 'start')
+    const changes = async (): Promise<void> => {
+      for (const ticked of ['off', 'on'])
+        await motion(s, `field tick ${ticked}`, async () => {
+          await tapLabel(web, field)
+          await pageHolds(web, 'Fields saved.')
+        })
+      await tapLabel(web, 'Add a field from the registry')
+      await pageHolds(web, 'Choose field')
+      await fillLabel(web, 'Search venues', names.harbor)
+      await tapLabel(web, `${names.harbor}, ${HARBOR_ADDRESS}`)
+      await pageHolds(web, 'Field added.')
+      await labelled(web, diamond)
+      await gone(web.page, 'Field added.')
+      await motion(s, 'field removed', async () => {
+        await tapLabel(web, `Remove ${diamond} from the list`)
+        await labelled(web, diamond, false)
+      })
+    }
+    if (reduced) await changes()
+    else await filmed(s, 'division-set-motion.mp4', changes)
+    browsers.push({ s, field })
+  }
+  for (const { s, field } of browsers) {
+    const refused = async (on: boolean): Promise<void> => {
+      await control.call(
+        'PUT',
+        'refuse',
+        on
+          ? {
+              method: 'PUT',
+              pattern: '^/api/v1/divisions/[^/]+/schedule-settings$',
+              status: 503,
+              body: { error: 'Temporarily unavailable' }
+            }
+          : null
+      )
+    }
+    const alerts = async (): Promise<void> => {
+      await refused(true)
+      try {
+        await motion(s, 'save refused', async () => {
+          await tapLabel(s.web, field)
+          await pageHolds(s.web, 'Temporarily unavailable')
+        })
+      } finally {
+        await refused(false)
+      }
+      await motion(s, 'save goes through', async () => {
+        await tapLabel(s.web, field)
+        await gone(s.web.page, 'Temporarily unavailable')
+      })
+    }
+    await toTop(s.web)
+    if (s.reduced) await alerts()
+    else await filmed(s, 'division-set-alert.mp4', alerts)
+  }
+  for (const { s } of browsers) motionClean(s)
+}
+
 export default defineHarness({
   id: 'schedule/auto-scheduler/scheduler-steps',
   title:
@@ -231,6 +300,8 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/components/StepHeader.tsx',
+    'src/app/components/CheckRow.tsx',
+    'src/app/components/FieldRowsCard.tsx',
     'src/app/components/PlacePhoto.tsx',
     'src/app/components/EditBadge.tsx',
     'src/app/screens/AutoSchedulerScreen.tsx',
@@ -361,25 +432,27 @@ export default defineHarness({
       const division = paths.division(ids.division)
       const pill = 'Add a field from the registry'
       await visit(division)
-      await pageHolds(web, 'Step 6: Schedule practices')
+      await pageHolds(web, 'Step 4: Schedule practices')
       await ctx.checkpoint(
-        'six-steps',
+        'four-steps',
         {
           readBack: async () => {
-            inOrder(await pageText(web), [
+            const shown = await pageText(web)
+            inOrder(shown, [
               'Step 1: Date windows',
               'Step 2: Blackout dates',
-              'Step 3: Choose required field size',
-              'Step 4: Select fields to use',
-              'Step 5: Select exhibition teams',
-              'Step 6: Schedule practices'
+              'Step 3: Select fields to use',
+              'Step 4: Schedule practices'
             ])
+            // The size is the grid's, and no team only plays exhibitions.
+            expect(shown).not.includes('field size')
+            expect(shown).not.includes('exhibition')
           }
         },
         web.m
       )
-      // Step 4 at the centre: Step 3's header and rows above it, its pill below.
-      await scrollTo(web.m, { text: 'Step 4: Select fields to use' })
+      // Step 3 at the centre: Step 2's pill above it, its own pill below.
+      await scrollTo(web.m, { text: 'Step 3: Select fields to use' })
       await ctx.checkpoint(
         'add-field-pill',
         {
@@ -389,31 +462,25 @@ export default defineHarness({
             expect(found[0].inHeader, 'a pill, not the header action').equals(
               false
             )
-            const header = await textBox(web, 'Step 4: Select fields to use')
+            const header = await textBox(web, 'Step 3: Select fields to use')
             expect(header).not.equals(null)
             expect(found[0].top - header!.bottom).within(0, 32)
           }
         },
         web.m
       )
-      await keep(ctx, web, 'division-constraints-sizes-after')
-      // Another size, then the one Harbor Diamond has, so the field added
-      // below is one the division can use.
-      const fieldSize = 'Required field size 50/70'
-      const other = Object.keys(await sizes(web)).find(
-        name => name !== fieldSize
+      await keep(ctx, web, 'division-constraints-fields-after')
+      // Harbor Diamond's size, so the field added below is one the division
+      // can use: the grid sets it.
+      const settingsPath = `/divisions/${encodeURIComponent(ids.division)}/schedule-settings`
+      const { settings } = await api<{ settings: ScheduleSettings }>(
+        web,
+        'GET',
+        settingsPath
       )
-      expect(other).not.equals(undefined)
-      const choices = [other!, fieldSize]
-      await tapLabel(web, choices[0])
-      await tapLabel(web, choices[1])
-      await ctx.checkpoint('size-is-one-of', {
-        readBack: async () => {
-          const checked = await sizes(web)
-          expect(checked[choices[1]]).equals('true')
-          expect(checked[choices[0]]).equals('false')
-        }
-      })
+      await api(web, 'PUT', settingsPath, { ...settings, fieldSize: '50/70' })
+      await visit(division)
+      await pageHolds(web, 'Step 4: Schedule practices')
       await toPageEnd(web)
       await ctx.checkpoint(
         'practices-step',
@@ -436,9 +503,9 @@ export default defineHarness({
           readBack: async () => {
             inOrder(await pageText(wide.web), [
               'Step 1: Select practice fields',
-              'Step 2: Practice settings',
-              'Step 3: Date windows',
-              'Step 4: Blackout dates'
+              'Step 2: Date windows',
+              'Step 3: Blackout dates',
+              'Step 4: Preferred practice times'
             ])
           }
         },
@@ -459,14 +526,10 @@ export default defineHarness({
           const found = await named(web, pill)
           expect(found).lengthOf(1)
           expect(found[0].inHeader, 'the header action').equals(true)
-          // One row floor, 3 rem, for both: a size row sits on it, and a
-          // field row grows from it by its detail line.
-          const size = await rowBox(web, choices[0])
+          // The row's floor, 3 rem, from which its detail line grows it.
           const field = await rowBox(web, diamond)
-          expect(size.floor, 'the size row floor').above(0)
-          expect(field.floor, 'the field row floor').equals(size.floor)
-          expect(Math.abs(size.height - size.floor), 'a size row').at.most(1)
-          expect(field.height, 'a field row').at.least(size.floor - 1)
+          expect(field.floor, 'the field row floor').equals(48)
+          expect(field.height, 'a field row').at.least(field.floor - 1)
         }
       })
       // The practices open from the last step; a window added there and
@@ -480,12 +543,14 @@ export default defineHarness({
         'practices-step-counts-window',
         {
           readBack: async () => {
-            await pageHolds(web, 'Step 6: Schedule practices')
+            await pageHolds(web, 'Step 4: Schedule practices')
             await pageHolds(web, '1 date window')
+            await pageHolds(web, 'Mar 1 – Mar 31: 90 minutes')
           }
         },
         web.m
       )
+      await divisionMotion(ctx)
     },
     'venue-and-field-steps': async ctx => {
       const { web, ids, names, visit } = await openStageWeb(ctx, 'fields', {
@@ -707,9 +772,9 @@ export default defineHarness({
       const bayside = `Bayside Lot ${manifest.nonce}`
       const parkField = `${names.park}/Field 1`
       const harborField = `${names.harbor}/Harbor Diamond`
-      // Step 4: Harbor Field offers one game field, so tapping it adds that field.
+      // Step 3: Harbor Field offers one game field, so tapping it adds that field.
       await visit(paths.division(ids.division))
-      await pageHolds(web, 'Step 4: Select fields to use')
+      await pageHolds(web, 'Step 3: Select fields to use')
       await labelled(web, parkField)
       await tapLabel(web, 'Add a field from the registry')
       await pageHolds(web, 'Choose field')
@@ -718,7 +783,7 @@ export default defineHarness({
       await gone(web.page, 'Choose field')
       await pageHolds(web, 'Field added.')
       await labelled(web, harborField)
-      await scrollTo(web.m, { text: 'Step 4: Select fields to use' }, 'start')
+      await scrollTo(web.m, { text: 'Step 3: Select fields to use' }, 'start')
       await ctx.checkpoint(
         'one-tap-division',
         {

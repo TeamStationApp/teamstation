@@ -13,6 +13,12 @@ import {
   type WebSession
 } from '../../../core/spec'
 import {
+  filmed,
+  motion,
+  motionClean,
+  type Session
+} from '../../../rigs/motionSession'
+import {
   api,
   labelCss,
   labelled,
@@ -36,6 +42,7 @@ import {
   calendarTo,
   DESKTOP,
   element,
+  gone,
   scrollTo,
   setDay,
   tapUncovered,
@@ -64,7 +71,7 @@ async function range(
 }
 const blockCss = (n: number): string => `[data-testid="practice-block-${n}"]`
 /** The section's header, as the page shows it. */
-const PRACTICE_BLACKOUTS = 'Step 4: Blackout dates'
+const PRACTICE_BLACKOUTS = 'Step 3: Blackout dates'
 async function setHours(
   web: WebSession,
   n: number,
@@ -126,6 +133,9 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   await openPractices(web)
   await tapLabel(web, `${names.park}/Field 1`)
   await tapLabel(web, `${names.park}/Practice area`)
+  await tapText(web, 'Add date window')
+  await range(web, '2027-02-02', '2027-03-06')
+  await pageHolds(web, 'Feb 2, 2027 – Mar 6, 2027')
   await web.resize({ width: 844, height: 390 })
   await tapLabel(web, 'Practice length')
   await tapText(web, '30 minutes')
@@ -134,16 +144,13 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   await tapLabel(web, 'Practice length')
   await tapText(web, 'Cancel')
   expect(
-    (await api<PracticeSettings>(web, 'GET', path)).practiceMinutes
+    (await api<PracticeSettings>(web, 'GET', path)).blocks[0].practiceMinutes
   ).equals(240)
   await web.resize(DESKTOP)
   await tapLabel(web, 'Practice length')
   await tapText(web, '120 minutes')
   await tapLabel(web, 'Practice length')
   await tapText(web, '90 minutes')
-  await tapText(web, 'Add date window')
-  await range(web, '2027-02-02', '2027-03-06')
-  await pageHolds(web, 'Feb 2, 2027 – Mar 6, 2027')
   // A window starts with every day on, all day.
   const sunday = `${blockCss(1)} [data-testid="week-day-sun"]`
   await element(web.page, `${sunday}[aria-checked="true"]`)
@@ -183,9 +190,13 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
     readBack: async () => {
       const saved = await api<PracticeSettings>(web, 'GET', path)
       expect(saved.fieldIds).to.have.members([fieldId, other])
-      expect(saved.practiceMinutes).equals(90)
-      expect(saved.sameSlot).equals(true)
       expect(saved.blocks).length(2)
+      for (const block of saved.blocks)
+        expect(block).deep.includes({
+          practiceMinutes: 90,
+          sameSlot: true,
+          shareTeams: 0
+        })
       expect(saved.blocks[0]).deep.includes({
         from: '2027-02-02',
         until: '2027-03-06',
@@ -272,12 +283,12 @@ async function blackoutsApart(ctx: HarnessContext): Promise<void> {
       end: '19:00'
     })),
     weekdayPractices: 1,
-    weekendPractices: 0
+    weekendPractices: 0,
+    practiceMinutes: 90,
+    sameSlot: true
   }
   await api(web, 'PUT', path, {
     fieldIds: [manifest.ids.practiceNorth, manifest.ids.practiceSouth],
-    practiceMinutes: 90,
-    sameSlot: true,
     blocks: [
       { ...week, from: on('2027-03-01'), until: on('2027-03-28') },
       { ...week, from: on('2027-03-29'), until: on('2027-04-25') }
@@ -464,7 +475,7 @@ async function disabled(web: WebSession, label: string): Promise<boolean> {
   }, labelCss(label))
 }
 
-/** Waits until the division's saved practice settings share with `count` teams. */
+/** Waits until the division's saved first practice window shares with `count` teams. */
 async function sharesSaved(
   web: WebSession,
   path: string,
@@ -473,7 +484,7 @@ async function sharesSaved(
   await web.page.waitForFunction(
     async ({ route, wanted }: { route: string; wanted: number }) => {
       const r = await fetch('/api/v1' + route)
-      return r.ok && (await r.json()).shareTeams === wanted
+      return r.ok && (await r.json()).blocks[0].shareTeams === wanted
     },
     { timeout: 15000 },
     { route: path, wanted: count }
@@ -481,17 +492,32 @@ async function sharesSaved(
 }
 
 /**
- * The division's Step 6 opens the practices screen titled Schedule Practices,
- * whose Step 2 steps how many other teams share a slot, under the same day
- * switch, from 0 to 4; each press is saved.
+ * The division's Step 4 opens the practices screen titled Schedule Practices,
+ * each of whose date windows steps how many other teams share a slot, under
+ * the same day switch, from 0 to 4; each press is saved.
  */
 async function titleAndOrder(ctx: HarnessContext): Promise<void> {
   const { web, ids, visit } = await openStageWeb(ctx, 'setup')
   const path = '/divisions/' + ids.division + '/practice-settings'
+  await api(web, 'PUT', path, {
+    fieldIds: [],
+    blocks: [
+      {
+        from: '2027-03-01',
+        until: '2027-03-31',
+        hours: [],
+        weekdayPractices: 1,
+        weekendPractices: 0,
+        practiceMinutes: 90,
+        sameSlot: true,
+        shareTeams: 0
+      }
+    ]
+  })
   await visit(stagePaths(ids).division(ids.division))
   await pageHolds(web, 'Schedule practices')
   await openPractices(web)
-  await topHolds(web, 'Practice settings')
+  await topHolds(web, 'Preferred practice times')
   await labelled(web, SAME_DAY)
   await ctx.checkpoint('practices-title', {
     readBack: async () => {
@@ -522,7 +548,7 @@ async function titleAndOrder(ctx: HarnessContext): Promise<void> {
       expect(between).deep.equals([])
     }
   })
-  await toTop(web, 'Practice settings')
+  await toTop(web, 'Date windows')
   await shot(ctx, web, 'practices-after')
   await tapLabel(web, `Increase ${SHARE}`)
   await sharesSaved(web, path, 1)
@@ -545,7 +571,7 @@ async function titleAndOrder(ctx: HarnessContext): Promise<void> {
 /**
  * The Playoffs division's three teams over one slot that holds two: the
  * preview names each sharing team's partner, publishing books both at one
- * field and time, Step 6 says how many teams a slot holds, and each team's
+ * field and time, Step 4 says how many teams a slot holds, and each team's
  * summary on Send names the team it shares with.
  */
 async function shareTeams(ctx: HarnessContext): Promise<void> {
@@ -555,16 +581,16 @@ async function shareTeams(ctx: HarnessContext): Promise<void> {
   await selectDivisions(world, [division])
   await api(web, 'PUT', '/divisions/' + division + '/practice-settings', {
     fieldIds: [must(manifest.ids.practiceNorth, 'practiceNorth')],
-    practiceMinutes: 90,
-    sameSlot: true,
-    shareTeams: 1,
     blocks: [
       {
         from: on('2027-03-01'),
         until: on('2027-03-07'),
         hours: [{ weekday: 1, start: '16:00', end: '17:30' }],
         weekdayPractices: 1,
-        weekendPractices: 0
+        weekendPractices: 0,
+        practiceMinutes: 90,
+        sameSlot: true,
+        shareTeams: 1
       }
     ],
     blackouts: [],
@@ -657,7 +683,7 @@ async function shareTeams(ctx: HarnessContext): Promise<void> {
   expect(fields).deep.equals([{ field_id: first.fieldId }])
 
   await visit(stagePaths(ids).division(division))
-  const step6 = async (): Promise<string> =>
+  const practicesStep = async (): Promise<string> =>
     await web.page.evaluate(() => {
       const row = document.querySelector(
         '[role="button"][aria-label^="Schedule practices"]'
@@ -676,15 +702,15 @@ async function shareTeams(ctx: HarnessContext): Promise<void> {
     },
     { timeout: 15000 }
   )
-  await ctx.checkpoint('division-step6', {
+  await ctx.checkpoint('division-practices-step', {
     readBack: async () => {
-      expect(await step6()).equals(
-        'Schedule practices, 1 date window · 2 teams per slot'
+      expect(await practicesStep()).matches(
+        /^Schedule practices, 1 date window\n[A-Z][a-z]+ \d+ – [A-Z][a-z]+ \d+: 90 minutes, 2 teams per slot$/
       )
     }
   })
   await toTop(web, 'Schedule practices')
-  await shot(ctx, web, 'division-step6-after')
+  await shot(ctx, web, 'division-practices-step-after')
 
   // Send for the Playoffs division alone.
   await visit(stagePaths(ids).scheduler)
@@ -737,6 +763,140 @@ async function shareTeams(ctx: HarnessContext): Promise<void> {
   writeFileSync(ctx.artifact('shared-practices.log'), log.join('\n') + '\n')
 }
 
+/** The label of a window's own control, drawn once for each window. */
+const inBlock = (n: number, label: string): string =>
+  `${blockCss(n)} ${labelCss(label)}`
+
+/**
+ * Each practice date window keeps its own practice length, same day and
+ * sharing, and one added takes those of the window before it, from the
+ * `setup` stage; a window coming and going, and its switch, move in place,
+ * with motion on and with Reduce Motion.
+ */
+async function windowSettings(ctx: HarnessContext): Promise<void> {
+  const { web, ids, visit } = await openStageWeb(ctx, 'setup', {
+    size: DESKTOP
+  })
+  const path = '/divisions/' + ids.division + '/practice-settings'
+  const practices = stagePaths(ids).division(ids.division) + '/practices'
+  const own = async (): Promise<unknown[][]> =>
+    (await api<PracticeSettings>(web, 'GET', path)).blocks.map(block => [
+      block.from,
+      block.practiceMinutes,
+      block.sameSlot,
+      block.shareTeams
+    ])
+  await visit(practices)
+  await topHolds(web, 'Step 4: Preferred practice times')
+  await ctx.checkpoint('four-steps', {
+    readBack: async () => {
+      const steps = await web.page.evaluate(() =>
+        Array.from(document.querySelectorAll('div'))
+          .filter(
+            node =>
+              node.children.length === 0 &&
+              /^Step \d: /.test(String(node.textContent))
+          )
+          .map(node => String(node.textContent))
+      )
+      expect(steps).deep.equals([
+        'Step 1: Select practice fields',
+        'Step 2: Date windows',
+        'Step 3: Blackout dates',
+        'Step 4: Preferred practice times'
+      ])
+    }
+  })
+  await tapText(web, 'Add date window')
+  await range(web, '2027-03-01', '2027-03-31')
+  await web.page.waitForSelector(blockCss(1), { timeout: 15000 })
+  const choose = async (n: number, minutes: number): Promise<void> => {
+    await tapUncovered(web.m, inBlock(n, 'Practice length'))
+    await tapText(web, `${minutes} minutes`)
+    await gone(web.page, 'Cancel')
+  }
+  await choose(1, 120)
+  await tapUncovered(web.m, inBlock(1, SAME_DAY))
+  await tapUncovered(web.m, inBlock(1, `Increase ${SHARE}`))
+  await tapText(web, 'Add date window')
+  await range(web, '2027-04-01', '2027-04-30')
+  await web.page.waitForSelector(blockCss(2), { timeout: 15000 })
+  await weekSaved(web.page)
+  await ctx.checkpoint('second-copies-first', {
+    readBack: async () => {
+      expect(await own()).deep.equals([
+        ['2027-03-01', 120, false, 1],
+        ['2027-04-01', 120, false, 1]
+      ])
+    }
+  })
+  await choose(2, 60)
+  await tapUncovered(web.m, inBlock(2, SAME_DAY))
+  await weekSaved(web.page)
+  await web.page.reload({ waitUntil: 'domcontentloaded' })
+  await web.page.waitForSelector(blockCss(2), { timeout: 15000 })
+  await ctx.checkpoint('each-keeps-its-own', {
+    readBack: async () => {
+      expect(await own()).deep.equals([
+        ['2027-03-01', 120, false, 1],
+        ['2027-04-01', 60, true, 1]
+      ])
+      const shown = await web.page.evaluate(
+        (blocks: string[]) =>
+          blocks.map(css =>
+            String(document.querySelector<HTMLElement>(css)!.innerText)
+          ),
+        [blockCss(1), blockCss(2)]
+      )
+      expect(shown[0]).includes('120 minutes')
+      expect(shown[1]).includes('60 minutes')
+    }
+  })
+  await toTop(web, 'Date windows')
+  await shot(ctx, web, 'practice-window-settings')
+  for (const reduced of [false, true]) {
+    const other = reduced
+      ? await openStageWeb(ctx, 'setup', {
+          size: DESKTOP,
+          emulation: { reducedMotion: true }
+        })
+      : { web, visit }
+    const s: Session = { ctx, web: other.web, reduced, reports: [] }
+    await other.visit(practices)
+    await other.web.page.waitForSelector(blockCss(2), { timeout: 15000 })
+    await scrollTo(
+      other.web.m,
+      { css: inBlock(2, `Increase ${SHARE}`) },
+      'start'
+    )
+    const changes = async (): Promise<void> => {
+      await tapText(other.web, 'Add date window')
+      await date(other.web, '2027-05-01')
+      await date(other.web, '2027-05-31')
+      await motion(s, 'practice window added', async () => {
+        await tapText(other.web, 'Use this range')
+        await other.web.page.waitForSelector(blockCss(3), { timeout: 15000 })
+      })
+      await weekSaved(other.web.page)
+      for (const to of ['off', 'on'])
+        await motion(s, `same day ${to}`, async () => {
+          await tapUncovered(other.web.m, inBlock(2, SAME_DAY))
+        })
+      await motion(s, 'practice window removed', async () => {
+        await tapUncovered(
+          other.web.m,
+          `${blockCss(3)} [aria-label^="Remove "]`
+        )
+        await gone(other.web.page, 'May 1, 2027 – May 31, 2027')
+      })
+      await weekSaved(other.web.page)
+    }
+    if (reduced) await changes()
+    else await filmed(s, 'practice-windows.mp4', changes)
+    motionClean(s)
+  }
+}
+
 export default defineHarness({
   id: 'schedule/practices/settings',
   title:
@@ -744,6 +904,7 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/screens/DivisionPracticesScreen.tsx',
+    'src/app/components/FieldRowsCard.tsx',
     'src/app/components/DateWindowsEditor.tsx',
     'src/app/components/BlackoutDatesEditor.tsx',
     'src/server/scheduler/practiceSettings.ts',
@@ -776,6 +937,7 @@ export default defineHarness({
     'blocks-and-blackouts': blocksAndBlackouts,
     'blackouts-apart': blackoutsApart,
     'title-and-order': titleAndOrder,
-    'share-teams': shareTeams
+    'share-teams': shareTeams,
+    'window-settings': windowSettings
   }
 })

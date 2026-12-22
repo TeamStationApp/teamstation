@@ -12,6 +12,7 @@ import {
   practiceWeekSteps,
   type Slot,
   SlotHolds,
+  type SlotWindow,
   type SubmittedPracticeDates
 } from './practiceCandidates'
 import type {
@@ -160,22 +161,22 @@ class PracticeCalendar {
   }
 
   /**
-   * How a team of `division` may take the slot, if it may. Another league's
+   * How a team of the window's division may take the slot, if it may. Another league's
    * booking leaves the field free, as the publish recheck reads it, but a
    * slot on it is taken only after every free and shared one.
    */
-  taking(team: string, slot: Slot, division: Division): Taking {
-    if (!this.teamFree(team, slot, division)) return undefined
+  taking(team: string, slot: Slot, window: SlotWindow): Taking {
+    if (!this.teamFree(team, slot, window.division)) return undefined
     const held = this.fields.meets(slot.fieldId, slot.start, slot.end)
     if (held === undefined)
       return this.soft.free(slot.fieldId, slot.start, slot.end)
         ? 'free'
         : 'soft'
-    return held !== null && joinable(held, division) ? 'join' : undefined
+    return held !== null && joinable(held, window) ? 'join' : undefined
   }
 
-  free(team: string, slot: Slot, division: Division): boolean {
-    return this.taking(team, slot, division) !== undefined
+  free(team: string, slot: Slot, window: SlotWindow): boolean {
+    return this.taking(team, slot, window) !== undefined
   }
 
   reserve(team: string, slot: Slot, division: Division): void {
@@ -302,7 +303,7 @@ function* publishedPreferences(
         part,
         slot.teamId
       )
-      if (!division.settings.sameSlot) {
+      if (!block.sameSlot) {
         countStart(history, weekday, slot.minute)
         continue
       }
@@ -337,9 +338,8 @@ function* chooseSlot(
   history: Preferences,
   calendar: PracticeCalendar
 ): Generator<void, Slot | undefined> {
-  const anchor = week.division.settings.sameSlot
-    ? history.anchors[ordinal]
-    : undefined
+  const { sameSlot } = week.block
+  const anchor = sameSlot ? history.anchors[ordinal] : undefined
   let best: Slot | undefined
   let bestAnchor = Infinity
   let bestTime = Infinity
@@ -353,7 +353,7 @@ function* chooseSlot(
   let softAnchor = Infinity
   for (const [index, slot] of week.slots.entries()) {
     if (index % 128 === 0) yield
-    const taking = calendar.taking(team, slot, week.division)
+    const taking = calendar.taking(team, slot, week)
     if (taking === undefined) continue
     const sameTime =
       anchor?.weekday === slot.weekday && slot.minute === anchor.minute
@@ -372,14 +372,12 @@ function* chooseSlot(
       }
       continue
     }
-    const timeCount = week.division.settings.sameSlot
+    const timeCount = sameSlot
       ? 0
       : slot.minute < LATE_START
         ? history.early
         : history.late
-    const dayCount = week.division.settings.sameSlot
-      ? 0
-      : history.weekdays[slot.weekday]
+    const dayCount = sameSlot ? 0 : history.weekdays[slot.weekday]
     if (
       anchorRank < bestAnchor ||
       (anchorRank === bestAnchor &&
@@ -391,11 +389,7 @@ function* chooseSlot(
       bestTime = timeCount
       bestDay = dayCount
       // Slots are in date, local time and field order, giving stable ties.
-      if (
-        anchorRank === 0 ||
-        (week.division.settings.sameSlot && anchor === undefined)
-      )
-        break
+      if (anchorRank === 0 || (sameSlot && anchor === undefined)) break
     }
   }
   return best ?? join ?? soft
@@ -409,15 +403,7 @@ function* shortage(
   for (const [index, slot] of week.slots.entries()) {
     if (index % 128 === 0) yield
     // A slot the division's teams may still join is field time too.
-    if (
-      fieldFree(
-        calendar.fields,
-        week.division,
-        slot.fieldId,
-        slot.start,
-        slot.end
-      )
-    )
+    if (fieldFree(calendar.fields, week, slot.fieldId, slot.start, slot.end))
       return 'teamBusy'
   }
   return 'noFieldTime'
@@ -450,7 +436,7 @@ function* demands(
       yield
       for (const [index, slot] of week.slots.entries()) {
         if (index % 128 === 0) yield
-        if (calendar.free(team, slot, week.division)) available++
+        if (calendar.free(team, slot, week)) available++
       }
       result.push({ team, week, available, rotation: ranks.get(team)! })
     }
@@ -600,7 +586,7 @@ export function practiceConflicts(
       !choice.week.division.teamIds.includes(practice.teamId) ||
       Date.parse(practice.endAt) !== choice.slot.end ||
       keys.has(practice.key) ||
-      !calendar.free(practice.teamId, choice.slot, choice.week.division)
+      !calendar.free(practice.teamId, choice.slot, choice.week)
     ) {
       stale.push(practice.key)
       continue

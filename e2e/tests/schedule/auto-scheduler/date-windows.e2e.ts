@@ -996,7 +996,7 @@ async function openByDefault(ctx: HarnessContext): Promise<void> {
   await visit(stagePaths(ids).division(ids.division))
   await pageHolds(web, 'Schedule practices')
   await openPractices(web)
-  await topHolds(web, 'Practice settings')
+  await topHolds(web, 'Preferred practice times')
   await ctx.checkpoint('practices-dates-empty', {
     readBack: async () => {
       const settings = await api<PracticeSettings>(
