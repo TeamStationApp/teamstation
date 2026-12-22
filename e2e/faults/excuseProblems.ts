@@ -7,9 +7,13 @@ import { EXCUSED, FAULTS } from './catalogue'
  * is not in `FAULTS`, one that gives no reason, or one for a fault the
  * category's specs name after all; a spec id whose category is not a module;
  * and, once `pendingCategories` is known, a converted category none of whose
- * specs loaded to name a fault, which `faultProblems` never sees. A missing
- * `pendingCategories` (a tree with no `legacy.json`) leaves that last check
- * out, as `moduleProblems` does.
+ * specs loaded to name a fault, which `faultProblems` never sees. A spec id
+ * whose category is not a module is reported here alone, once.
+ *
+ * `validate` (through `catalogueProblems`) always passes `pending` as an
+ * array, `[]` when `legacy.json` has no `pendingCategories`. `undefined`
+ * comes only from a caller with no `legacy.json` at all, and leaves the
+ * converted-category check out, as `moduleProblems` does.
  */
 export function excuseProblems(
   named: Record<string, string[]>,
