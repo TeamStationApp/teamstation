@@ -1,14 +1,24 @@
 import { expect } from 'chai'
 import { afterEach, before, describe, it } from 'mocha'
 import React, { act } from 'react'
+import { Dimensions, Platform } from 'react-native'
 
 import { type RosterEntry, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type { GameSocket, GameSocketEvent } from '../../common/gameSocket'
 import type { ScoringAction } from '../../common/scoring/actions'
 import type { StoredGame } from '../../common/scoring/session'
-import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
+import {
+  mount,
+  preferMotion,
+  press,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
+import { laidOut } from '../../test/laidOut'
 import { editsBetween, LIVE_READ, liveGames } from '../../test/playsLive'
+import { movesOf } from '../../test/reanimatedMoves'
 import {
   finalGame,
   importedThenScoredGame,
@@ -18,6 +28,8 @@ import {
   replayActions,
   scored
 } from '../../test/replayGameFixture'
+import { ContentEase } from '../components/contentEase'
+import { Reveal } from '../components/Reveal'
 import { tsBallpark } from '../theme/tsBallpark'
 import { PlaysTab, samePlain, SHUT_MS, summaryText } from './PlaysTab'
 import { REREAD_FIRST_MS } from './usePlays'
@@ -65,7 +77,9 @@ function line(atBatIndex: number): HTMLElement {
 }
 
 function lineButton(atBatIndex: number): HTMLElement | null {
-  return line(atBatIndex).querySelector<HTMLElement>('[role="button"]')
+  return line(atBatIndex).querySelector<HTMLElement>(
+    '[role="button"]:not([aria-disabled="true"])'
+  )
 }
 
 async function tap(atBatIndex: number): Promise<void> {
@@ -169,7 +183,8 @@ describe('the Plays tab stream', function () {
     // The outs are a line of their own, after the play.
     const outs = document.querySelectorAll('[data-testid="plays-outs"]')
     expect(outs[0].textContent).equals('1 out')
-    expect(outs[0].previousElementSibling?.textContent).match(/strikes out\.$/)
+    const words = outs[0].closest('[data-testid^="plays-line-"]')!.textContent!
+    expect(words).match(/strikes out\.1 out/)
     expect(text()).includes('(P)')
     expect(text()).not.includes('Pitcher: ')
     const scoring = document.querySelectorAll('[data-testid="plays-scoring"]')
@@ -591,13 +606,18 @@ function fakeSocket(): {
 /**
  * What is fading in: Reanimated on the web draws a piece with `entering`
  * hidden, then names its animation; jsdom never starts it, so it stays so.
+ * Words that changed (`CrossFade`) ease their own opacity.
  */
 function fading(): HTMLElement[] {
   return [
     ...document.querySelectorAll<HTMLElement>('[data-testid="plays-stream"] *')
   ].filter(
-    node =>
-      node.style.visibility === 'hidden' || node.style.animationName !== ''
+    ({ ariaHidden, style }) =>
+      style.visibility === 'hidden' ||
+      style.animationName !== '' ||
+      (ariaHidden !== 'true' &&
+        style.opacity !== '' &&
+        Number(style.opacity) < 1)
   )
 }
 
@@ -739,15 +759,27 @@ describe('the Plays tab stream, live', function () {
     expect(fading()).length(0)
     // A pitch added to it fades in; the one it had does not.
     await send(change(editsBetween(games.start, games.pitched)))
+    // The words that give its count change with it, in their place.
     const added = pitchesOf(shown())[1]
-    expect(fading()).deep.equals([added])
+    const coming = fading()
+    expect(coming).length(2)
+    expect(coming[0].textContent).match(/ batting, \d-\d, /)
+    expect(coming[1].contains(added)).equals(true)
+    // Neither the pitches' box nor the half's cuts one that goes: each takes
+    // its new height at once.
+    for (
+      let node: Element | null = added;
+      node != null;
+      node = node.parentElement
+    )
+      expect(getComputedStyle(node).overflowY).not.equals('hidden')
     // Stored, its result pill comes after its line was drawn: it fades in.
     await send(change(editsBetween(games.pitched, games.stored)))
     const pill = line(shown()).querySelector<HTMLElement>(
       '[data-testid="plays-outcome"]'
     )
     expect(pill).not.equals(null)
-    expect(fading()).includes(pill)
+    expect(fading().some(node => node.contains(pill))).equals(true)
   })
 
   it('lets a line go to its own height once its half has ended', async () => {
@@ -900,5 +932,488 @@ describe('the Plays tab stream, live', function () {
       />
     )
     expect(listening()).equals(0)
+  })
+})
+
+describe('the Plays tab stream, reopened and ended', function () {
+  this.timeout(30000)
+  let final: StoredGame
+  let games: Awaited<ReturnType<typeof liveGames>>
+  let restore: () => void = () => undefined
+  before(async () => {
+    final = { ...(await finalGame()), ...LIVE_READ, playsDigest: 'f0' }
+    games = await liveGames()
+  })
+  afterEach(async () => {
+    await unmount()
+    restore()
+    restore = () => undefined
+  })
+
+  interface Stream {
+    /** Has the server hold these plays, and the socket say so. */
+    become: (stored: StoredGame, status?: string) => Promise<void>
+    /** What the pinned head was told, in order. */
+    told: Array<[number, number]>
+    /** Whether there was nothing to show, each time that was said. */
+    empties: boolean[]
+    gones: boolean[]
+  }
+  /** The stream of a game whose plays are read again as they change. */
+  async function stream(
+    first: StoredGame,
+    options: { reduced?: boolean; status?: string } = {}
+  ): Promise<Stream> {
+    const motion = preferMotion(options.reduced ?? false)
+    // jsdom ends no fade, so what goes by one stands out of the page.
+    const layout = options.reduced === true ? () => undefined : laidOut()
+    restore = () => {
+      motion()
+      layout()
+    }
+    // Every view hears the setting before the stream is drawn.
+    await mount(<Reveal>{null}</Reveal>)
+    await unmount()
+    let latest = first
+    let show: (status: string) => void = () => undefined
+    const { client } = clientFor(async () => latest)
+    const { socket, send } = fakeSocket()
+    const told: Array<[number, number]> = []
+    const ease = (change: number, ms: number): void => {
+      told.push([change, ms])
+    }
+    const empties: boolean[] = []
+    const onEmpty = (empty: boolean): void => {
+      empties.push(empty)
+    }
+    const gones: boolean[] = []
+    const onGone = (gone: boolean): void => {
+      gones.push(gone)
+    }
+    function Host(): React.ReactElement {
+      const [status, setStatus] = React.useState(options.status ?? 'final')
+      show = setStatus
+      return (
+        <ContentEase.Provider value={ease}>
+          <PlaysTab
+            client={client}
+            game={{ ...game, status }}
+            signedIn
+            onSignIn={() => undefined}
+            onEmpty={onEmpty}
+            onGone={onGone}
+            socket={socket}
+          />
+        </ContentEase.Provider>
+      )
+    }
+    await mount(<Host />)
+    return {
+      told,
+      empties,
+      gones,
+      become: async (stored, status) => {
+        latest = stored
+        if (status != null)
+          await act(async () => {
+            show(status)
+          })
+        await send({ type: 'resync', gameId: 'gam_plays' })
+      }
+    }
+  }
+  const byId = (testID: string): HTMLElement | null =>
+    document.querySelector<HTMLElement>(`[data-testid="${testID}"]`)
+  /** Whether what is drawn there is on its way out. */
+  const going = (node: Element | null): boolean =>
+    node?.closest('[aria-hidden="true"]') != null
+  /** What a line says, without what is fading out of it. */
+  const saying = (node: HTMLElement): string => {
+    const copy = node.cloneNode(true) as HTMLElement
+    for (const gone of copy.querySelectorAll('[aria-hidden="true"]'))
+      gone.remove()
+    return copy.textContent ?? ''
+  }
+  /** The last half taken off: what a reopen leaves in progress. */
+  const reopened = (stored: StoredGame): StoredGame => ({
+    ...stored,
+    playsDigest: 'open',
+    plays: stored.plays.map((play, index) =>
+      index < stored.plays.length - 1
+        ? play
+        : { ...play, count: { ...play.count, outs: 2 } }
+    )
+  })
+  const emptied = (stored: StoredGame): StoredGame => ({
+    ...stored,
+    playsDigest: 'none',
+    plays: [],
+    currentPlay: null
+  })
+
+  it('shrinks the last half’s summary away with a reopen, telling the pinned head, and brings it back', async () => {
+    const { become, told } = await stream(final)
+    const last = testIds('plays-half-').at(-1)!.slice(11)
+    const half = byId(`plays-half-${last}`)
+    const summary = `plays-summary-${last}`
+    expect(byId(summary)).not.equals(null)
+    expect(told).deep.equals([])
+    await become(reopened(final), 'inProgress')
+    expect(going(byId(summary))).equals(true)
+    expect(told).length(1)
+    expect(told[0][0]).at.most(0)
+    expect(told[0][1]).greaterThan(0)
+    await settle(300)
+    expect(byId(summary)).equals(null)
+    // The half and its lines stand where they stood.
+    expect(byId(`plays-half-${last}`)).equals(half)
+    await become(final, 'final')
+    expect(byId(summary)).not.equals(null)
+    expect(going(byId(summary))).equals(false)
+  })
+
+  it('opens the gap under a half that arrives with it, where one drawn with the stream has it', async () => {
+    const { become } = await stream({
+      ...final,
+      playsDigest: 'before',
+      currentPlay: null,
+      plays: final.plays.filter(
+        play => play.about.inning !== 3 || play.about.halfInning !== 'top'
+      )
+    })
+    const drawn = testIds('plays-half-')
+    await become(final)
+    const come = 'plays-half-top-3'
+    expect(testIds('plays-half-')).deep.equals([...drawn, come])
+    const gapUnder = (id: string): HTMLElement =>
+      byId(id)!.nextElementSibling as HTMLElement
+    expect(gapUnder(come).style.height).equals('0px')
+    for (const id of drawn)
+      expect(gapUnder(id).style.height, id).not.equals('0px')
+  })
+
+  it('shrinks the line of an at-bat in progress away with an End Game', async () => {
+    const { become } = await stream(games.start, { status: 'inProgress' })
+    const at = games.start.currentPlay!.about.atBatIndex
+    expect(line(at)).not.equals(null)
+    await become(
+      { ...games.start, currentPlay: null, playsDigest: 'ended' },
+      'final'
+    )
+    expect(going(line(at))).equals(true)
+    await settle(300)
+    expect(byId(`plays-line-${at}`)).equals(null)
+    await become({ ...games.start, playsDigest: 'again' }, 'inProgress')
+    expect(going(line(at))).equals(false)
+  })
+
+  it('fades the stream away when the plays are deleted, and then says there is none, then the first line again', async () => {
+    const { become, empties, gones, told } = await stream(final)
+    const halves = testIds('plays-half-')
+    expect(byId('plays-none')).equals(null)
+    expect(empties).deep.equals([false])
+    await become(emptied(final), 'inProgress')
+    // They stand where they were as they fade, all as one.
+    for (const id of halves) expect(going(byId(id)), id).equals(true)
+    expect(testIds('plays-half-')).deep.equals(halves)
+    expect(byId('plays-none')).equals(null)
+    expect(empties).deep.equals([false, true])
+    expect(gones.at(-1)).equals(false)
+    // The last half's summary, as the game reopens. With nothing left to
+    // read there is no place for the head to keep.
+    expect(told).length(1)
+    await settle(300)
+    expect(testIds('plays-half-')).deep.equals([])
+    expect(byId('plays-none')!.textContent).equals('No plays yet')
+    expect(going(byId('plays-none'))).equals(false)
+    expect(gones.at(-1)).equals(true)
+    await become(games.start)
+    expect(gones.at(-1)).equals(false)
+    expect(testIds('plays-half-').length).greaterThan(0)
+    expect(empties).deep.equals([false, true, false])
+    await settle(300)
+    expect(byId('plays-none')).equals(null)
+  })
+
+  it('stands still on a stream first drawn empty', async () => {
+    const { empties } = await stream(emptied(final), { status: 'inProgress' })
+    expect(byId('plays-none')).not.equals(null)
+    // Not empty while they load: that they are is only then known.
+    expect(empties).deep.equals([false, true])
+    for (const node of [
+      byId('plays-none')!,
+      ...byId('plays-none')!.querySelectorAll<HTMLElement>('*')
+    ])
+      expect([node.style.visibility, node.style.animationName]).deep.equals([
+        '',
+        ''
+      ])
+  })
+
+  it('changes the words, result, outs, score and pitches of a line in place, on a line that can change and on one drawn with a half that is over', async () => {
+    const reworded = (stored: StoredGame, at: number): StoredGame => ({
+      ...stored,
+      playsDigest: `words ${at}`,
+      plays: stored.plays.map(play =>
+        play.about.atBatIndex !== at
+          ? play
+          : ({
+              ...play,
+              result: {
+                ...play.result,
+                event: 'Lineout',
+                eventType: 'field_out'
+              },
+              playEvents: (play.playEvents as unknown[]).slice(0, 1)
+            } as unknown as typeof play)
+      )
+    })
+    for (const [why, stored, at, status] of [
+      ['over', final, playsOf(final)[0].about.atBatIndex, 'final'],
+      [
+        'playing',
+        games.stored,
+        games.start.currentPlay!.about.atBatIndex,
+        'inProgress'
+      ]
+    ] as const) {
+      const { become } = await stream(stored, { status })
+      const drawn = line(at)
+      const before = saying(drawn)
+      await tap(at)
+      await settle(50)
+      const pitches = pitchesOf(at).length
+      await become(reworded(stored, at))
+      expect(line(at), why).equals(drawn)
+      expect(saying(drawn), why).includes(' lines out.')
+      expect(saying(drawn), why).not.equals(before)
+      // The old words fade over the new.
+      expect(drawn.textContent!.length, why).greaterThan(saying(drawn).length)
+      await settle(400)
+      expect(drawn.textContent, why).equals(saying(drawn))
+      expect(pitchesOf(at).length, why).lessThan(Math.max(2, pitches))
+      await unmount()
+      restore()
+    }
+  })
+
+  it('stands the pitches of an at-bat put back in progress at their height at once, for its line to ease as one with its words', async () => {
+    const batting = games.pitched.currentPlay!
+    const at = batting.about.atBatIndex
+    // What an End Game stores of the at-bat it cuts off.
+    const ended = {
+      ...games.pitched,
+      currentPlay: null,
+      plays: [
+        ...games.pitched.plays,
+        {
+          ...batting,
+          about: { ...batting.about, isComplete: true },
+          result: {
+            ...(batting.result as object),
+            eventType: 'ts_at_bat_ended',
+            event: 'At Bat Ended',
+            description: 'At-bat ended with the half.'
+          }
+        } as unknown as (typeof games.pitched.plays)[number]
+      ]
+    }
+    const { become } = await stream(ended, { status: 'final' })
+    const drawn = line(at)
+    const pitches = (): HTMLElement => byId(`plays-rows-${at}`)!
+    expect(pitches()).equals(null)
+    // Reopened, ended and reopened again: the same line each time.
+    for (const digest of ['one', 'two']) {
+      await become({ ...games.pitched, playsDigest: digest }, 'inProgress')
+      expect(line(at)).equals(drawn)
+      expect(saying(drawn)).match(/ batting, \d-\d, /)
+      const inner = pitches().parentElement!
+      // In the line's flow, and not shut: the line is as tall as both.
+      expect(getComputedStyle(inner).position).not.equals('absolute')
+      expect(inner.parentElement!.style.height).equals('auto')
+      expect(Number(inner.parentElement!.style.opacity)).lessThan(1)
+      await settle(400)
+      expect(Number(inner.parentElement!.style.opacity)).equals(1)
+      await become({ ...ended, playsDigest: `${digest} ended` }, 'final')
+      await settle(500)
+      expect(pitches()).equals(null)
+    }
+  })
+
+  it('gives a live line its chevron at the size the phone draws it', async () => {
+    const motion = preferMotion(false)
+    const get = Dimensions.get.bind(Dimensions)
+    restore = () => {
+      motion()
+      Dimensions.get = get
+    }
+    const size = { ...get('window'), fontScale: 2 }
+    Dimensions.get = () => size
+    const { client } = clientFor(async () => games.stored)
+    await mount(
+      <PlaysTab
+        client={client}
+        game={{ ...game, status: 'inProgress' }}
+        signedIn
+        onSignIn={() => undefined}
+      />
+    )
+    const { rem, cardContentInsetRem } = tsBallpark
+    const widths = [
+      ...line(games.stored.plays.at(-1)!.about.atBatIndex).querySelectorAll(
+        'div'
+      )
+    ].map(node => node.style.width)
+    expect(widths).includes(`${rem(2 * 1.25 + cardContentInsetRem)}px`)
+  })
+
+  it('draws no other half again for a pitch', async () => {
+    let draws = 0
+    restore = preferMotion(false)
+    const { client } = clientFor(async () => games.start)
+    const { socket, send } = fakeSocket()
+    // Each half's heading asks for its label once a draw of the half.
+    await mount(
+      <PlaysTab
+        client={client}
+        game={{ ...game, status: 'inProgress' }}
+        signedIn
+        onSignIn={() => undefined}
+        socket={socket}
+      />
+    )
+    const watched = testIds('plays-half-').slice(0, -1)
+    const observer = new window.MutationObserver(records => {
+      draws += records.length
+    })
+    for (const id of watched)
+      observer.observe(byId(id)!, {
+        attributes: true,
+        childList: true,
+        characterData: true,
+        subtree: true
+      })
+    await send(change(editsBetween(games.start, games.pitched)))
+    await settle(300)
+    observer.disconnect()
+    expect(watched.length).greaterThan(0)
+    expect(draws).equals(0)
+  })
+
+  describe('on a phone with Reduce Motion on', () => {
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    afterEach(() => {
+      Object.defineProperty(Platform, 'OS', os)
+    })
+    /** Lays out what the test DOM never does, as it is first drawn. */
+    const laid = new WeakSet<Element>()
+    const layOut = async (): Promise<void> => {
+      await act(async () => {
+        for (const node of document.querySelectorAll('*')) {
+          const { __reactLayoutHandler: handler } = node as unknown as {
+            __reactLayoutHandler?: (event: unknown) => void
+          }
+          if (handler == null || laid.has(node)) continue
+          laid.add(node)
+          handler({
+            nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 40 } }
+          })
+        }
+      })
+    }
+    /** How much of a view is seen, in all that holds it. */
+    const seen = (view: HTMLElement): number => {
+      let all = 1
+      for (let at: HTMLElement | null = view; at != null; at = at.parentElement)
+        if (at.style.opacity !== '') all *= Number(at.style.opacity)
+      return all
+    }
+    const start = async (
+      first: StoredGame,
+      status = 'final'
+    ): Promise<Stream> => {
+      Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+      const drawn = await stream(first, { reduced: true, status })
+      await layOut()
+      return drawn
+    }
+
+    it('fades the pitches of an opened line in where they stand, cut at their own end, and takes them away again', async () => {
+      await start(final)
+      const at = testIds('plays-line-')
+        .map(id => Number(id.slice(11)))
+        .find(index => lineButton(index) != null)!
+      await tap(at)
+      const [pitch] = pitchesOf(at)
+      let box: HTMLElement | null = pitch
+      while (box != null && getComputedStyle(box).overflowY !== 'hidden')
+        box = box.parentElement
+      // The box of the pitches alone, not the line's.
+      expect(box!.contains(lineButton(at))).equals(false)
+      expect(movesOf(line(at))).deep.equals([])
+      await layOut()
+      await settle(400)
+      expect(seen(pitch)).equals(1)
+      await tap(at)
+      await settle(400)
+      expect(pitchesOf(at)).deep.equals([])
+    })
+
+    it('has the figures of a half come over nothing, and go at once', async () => {
+      const { become } = await start(final)
+      const summary = `plays-summary-${testIds('plays-half-').at(-1)!.slice(11)}`
+      expect(byId(summary)).not.equals(null)
+      const standing = (): void => {
+        for (const id of [
+          ...testIds('plays-half-'),
+          ...testIds('plays-line-')
+        ]) {
+          expect(seen(byId(id)!), id).equals(1)
+          expect(movesOf(byId(id)!), id).deep.equals([])
+        }
+      }
+      await become(reopened(final), 'inProgress')
+      expect(byId(summary)).equals(null)
+      standing()
+      await become(final, 'final')
+      expect(byId(summary)).not.equals(null)
+      standing()
+      await layOut()
+      await settle(400)
+      expect(seen(byId(summary)!)).equals(1)
+    })
+
+    it('has “No plays yet” take the place of every half at once, and give it back', async () => {
+      const { become, gones } = await start(final)
+      await become(emptied(final), 'inProgress')
+      expect(testIds('plays-half-')).deep.equals([])
+      const none = byId('plays-none')!
+      expect(none.textContent).equals('No plays yet')
+      expect(seen(none)).equals(1)
+      expect(movesOf(none)).deep.equals([])
+      expect(gones.at(-1)).equals(true)
+      await become(final, 'final')
+      expect(byId('plays-none')).equals(null)
+      expect(gones.at(-1)).equals(false)
+      expect(seen(byId('plays-halves')!)).equals(1)
+    })
+  })
+
+  it('with Reduce Motion on only fades, telling the pinned head of no ease', async () => {
+    const { become, told } = await stream(final, { reduced: true })
+    const last = testIds('plays-half-').at(-1)!.slice(11)
+    await become(reopened(final), 'inProgress')
+    expect(told).deep.equals([])
+    // The half, already as short as it will be, does not cut what it loses.
+    expect(getComputedStyle(byId(`plays-half-${last}`)!).overflowY).not.equals(
+      'hidden'
+    )
+    await settle(200)
+    expect(byId(`plays-summary-${last}`)).equals(null)
+    await become(emptied(final))
+    expect(told).deep.equals([])
+    await settle(200)
+    expect(testIds('plays-half-')).deep.equals([])
+    expect(byId('plays-none')).not.equals(null)
   })
 })

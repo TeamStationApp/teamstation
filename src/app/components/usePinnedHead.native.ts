@@ -271,6 +271,10 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         if (!easingNow()) releaseRef.current(false)
         return
       }
+      if (latest.current.letsGo?.() === true) {
+        releaseRef.current(false)
+        return
+      }
       const room = spaceNow.current + lost
       const jump = (): void => {
         growing.current = undefined
@@ -546,6 +550,11 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       viewport
     }
     contentEnd.value = Math.max(anchor.offset + pin, contentBottom - viewport)
+    // Nothing left to read where the page is: it comes back with the end.
+    if (latest.current.letsGo?.() === true && y.value > contentEnd.value) {
+      releaseRef.current(false)
+      return
+    }
     // And room for where the page is, so shrinking content cannot pull it.
     setSpace(
       Math.max(
