@@ -7,6 +7,8 @@ import {
   asSeasonPage,
   asSeasonRef,
   asUpdateSeason,
+  currentSeason,
+  isSeasonId,
   MOST_SEASONS,
   readEverySeason,
   seasonBeside,
@@ -210,5 +212,49 @@ describe('season cleaners', () => {
     expect(refusal(() => asUpdateSeason({ timezone: 'Nowhere/Else' }))).equals(
       'Choose a valid timezone'
     )
+  })
+})
+
+describe('a league’s current season', () => {
+  const season = (
+    id: string,
+    startsOn: string,
+    endsOn: string
+  ): { id: string; startsOn: string; endsOn: string } => ({
+    id,
+    startsOn,
+    endsOn
+  })
+  const past = season('szn_past', '2026-03-01', '2026-05-31')
+  const older = season('szn_older', '2025-03-01', '2025-05-31')
+  const spring = season('szn_spring', '2027-03-01', '2027-05-31')
+  const fall = season('szn_fall', '2027-09-01', '2027-11-30')
+  const idOn = (
+    today: string,
+    seasons = [fall, spring, past, older]
+  ): unknown => currentSeason(seasons, today)?.id
+
+  it('is the one whose dates hold today, first and last day included', () => {
+    expect(idOn('2027-03-01')).equals('szn_spring')
+    expect(idOn('2027-05-31')).equals('szn_spring')
+    // Of two that hold it, the one that started last.
+    const year = season('szn_year', '2027-01-01', '2027-12-31')
+    expect(idOn('2027-04-01', [year, spring])).equals('szn_spring')
+  })
+
+  it('is else the next to start, else the last to have ended, else none', () => {
+    expect(idOn('2027-02-01')).equals('szn_spring')
+    expect(idOn('2027-07-01')).equals('szn_fall')
+    expect(idOn('2028-01-01')).equals('szn_fall')
+    expect(idOn('2026-12-01', [older, past])).equals('szn_past')
+    expect(idOn('2027-01-01', [])).equals(undefined)
+  })
+})
+
+describe('a season’s id', () => {
+  it('starts as a season’s does, and is nothing else', () => {
+    expect(isSeasonId('szn_a-1_B')).equals(true)
+    for (const other of ['sea_a', 'szn_', 'szn_a/b', '', 'none', null, 4])
+      expect(isSeasonId(other), String(other)).equals(false)
   })
 })

@@ -111,12 +111,13 @@ async function type(
   await world.web.m.inputText({ text })
 }
 
-/** The open cell's text, or null when none is open. */
+/** The text of the cell the cursor is in, or null when it is in none. */
 async function draft({ web }: World): Promise<string | null> {
-  return await web.page.evaluate((css: string) => {
-    const input = document.querySelector<HTMLInputElement>(css)
-    return input === null ? null : input.value
-  }, OPEN)
+  // A cell just left still fades out beside it.
+  return await web.page.evaluate(() => {
+    const input = document.activeElement
+    return input instanceof HTMLInputElement ? input.value : null
+  })
 }
 
 /** Presses Esc, and waits until no cell is open, nor its field fading out. */
@@ -247,9 +248,9 @@ async function typing(ctx: HarnessContext): Promise<void> {
   const after = (id: string, { divisions }: World = world): string =>
     divisions[divisions.findIndex(division => division.id === id) + 1].id
   await world.visit(schedulerPath(world))
-  await pageHolds(web, 'Step 3: Rank fields for games (optional)')
-  await pageHolds(web, 'Step 4: Rank fields for practices (optional)')
-  await pageHolds(web, 'Step 5: Other constraints')
+  await pageHolds(web, 'Step 5: Rank fields for games (optional)')
+  await pageHolds(web, 'Step 6: Rank fields for practices (optional)')
+  await pageHolds(web, 'Step 7: Other constraints')
   await tapUncovered(web.m, '[data-testid="rank-games"]')
   await pageHolds(
     web,

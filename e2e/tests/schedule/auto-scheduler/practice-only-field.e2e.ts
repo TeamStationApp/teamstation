@@ -4,6 +4,7 @@ import type { VenueDetail } from '../../../../src/common/venues'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   api,
+  fieldsRowCss,
   fillLabel,
   labelCss,
   labelled,
@@ -39,7 +40,7 @@ async function addWithoutSize(ctx: HarnessContext): Promise<void> {
   })
 
   await visit(paths.scheduler)
-  await web.m.tapOn({ text: 'Field Manager', timeout: 15000 })
+  await tapUncovered(web.m, fieldsRowCss(ids.league))
   await tapUncovered(web.m, labelCss('Open ' + park))
   await web.page.waitForFunction(
     (path: string) => location.pathname === path,
