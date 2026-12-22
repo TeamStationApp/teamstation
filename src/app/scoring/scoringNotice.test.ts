@@ -10,6 +10,7 @@ import { lstrings } from '../locales/strings'
 import { OFFLINE_BANNER } from '../sync/useOffline'
 import { gameFixture } from './isUnscoredGame.test'
 import {
+  newestMark,
   nextReconnect,
   type RuleNotice,
   ruleNoticesOf,
@@ -118,6 +119,38 @@ describe('a rule’s notice', function () {
       lstrings.scoring_rule_notice_hr_out,
       'Empty spot — automatic out. 2 outs.'
     ])
+  })
+
+  it('stays put away while its play stands, and comes back with it', function () {
+    const chain = {
+      presetId: 'baseball' as const,
+      rules: {
+        ...PRESETS.baseball.rules,
+        homeRunLimit: 0,
+        homeRunOverLimit: 'out' as const
+      }
+    }
+    const opening = game()
+    opening.gameData.rules = rulesForGame({
+      homeRules: chain,
+      awayRules: chain
+    })
+    const close = { type: 'gameFlow', kind: 'closePlay' } as const
+    const hit = after(
+      opening,
+      { type: 'ballInPlay', contact: 'swing', fielder: F.CF },
+      { type: 'result', eventType: 'home_run' },
+      close
+    )
+    const done = ruleNoticesOf(hit)[0].at
+    const strike = { type: 'pitch', call: 'S' } as const
+    const later = after(hit, strike, strike, strike, close)
+    // The next batter's play has no notice, and leaves the mark where it is.
+    expect(ruleNoticesOf(later)).deep.equals([])
+    expect(newestMark(later)).to.be.at.least(done)
+    expect(newestMark(hit)).to.be.at.least(done)
+    // Undone, the home run can be said again.
+    expect(newestMark(opening)).to.be.below(done)
   })
 
   it('is shown after an earlier one of the same action is done', function () {

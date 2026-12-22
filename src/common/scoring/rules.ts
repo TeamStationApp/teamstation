@@ -5,7 +5,7 @@ import type {
   ScoringAction,
   Trajectory
 } from './actions'
-import { runAheadReached } from './gameLength'
+import { runAheadReached, SETUP_CODES } from './gameLength'
 import { type GameRulesForGame, rulesOf } from './gameRules'
 import {
   addPlayer,
@@ -612,9 +612,8 @@ export function tiebreakerSetupError(state: GameState): string | undefined {
         currentPlay.playEvents.some(
           event =>
             event.isSubstitution !== true &&
-            !['placed_runner', 'runner_placed', 'ts_batting_order'].includes(
-              event.details.code
-            )
+            !SETUP_CODES.has(event.details.code) &&
+            event.details.code !== 'runner_placed'
         )))
   )
     return 'Available only before the half inning starts'

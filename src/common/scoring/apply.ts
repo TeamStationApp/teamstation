@@ -754,23 +754,40 @@ function takeBackAutomaticRunner(ctx: Ctx, runner: number): void {
 }
 
 /**
- * A pitcher changed at the half's start, after the automatic runner was
- * placed, begins the half: its counts start again with him, and the runner, or
- * the man put in his place, is charged to him.
+ * A pitcher changed at the start of a half the rules start with a runner
+ * begins it: its counts start again with him, and whoever was put on base for
+ * it is charged to him. A half set by hand with outs on the board was under
+ * way, and its runners stay with their pitcher.
  */
-function rechargeAutomaticRunner(ctx: Ctx): void {
-  const runner = untouchedAutomaticRunner(ctx.state)
-  if (runner == null) return
+function rechargePlacedRunners(ctx: Ctx): void {
+  const { state } = ctx
+  const l = line(ctx)
+  const half = l.isTopInning ? 'top' : 'bottom'
+  const automaticOuts = state.liveData.plays.allPlays.filter(
+    play =>
+      play.result.eventType === 'ts_automatic_out' &&
+      play.about.inning === l.currentInning &&
+      play.about.halfInning === half
+  ).length
+  if (
+    extraInningRunnerOf(state) == null ||
+    !halfUnbegun(state) ||
+    l.outs !== automaticOuts
+  )
+    return
+  const placed = baseIds(state).filter((id): id is number => id != null)
+  if (placed.length === 0) return
   const pitcher = ctx.state.liveData.linescore.defense.P
   if (pitcher == null || halfPitcher(ctx.state)?.id === pitcher.id) return
   delete line(ctx).errorlessOuts
   errorlessOuts(ctx.state)
   const charge = placedCharge(ctx.state)
-  ctx.charges.set(runner, charge)
-  const row = ctx.state.liveData.plays.currentPlay?.runners.find(
-    each => each.details.runner.id === runner
-  )
-  if (row != null) {
+  for (const runner of placed) {
+    ctx.charges.set(runner, charge)
+    const row = ctx.state.liveData.plays.currentPlay?.runners.find(
+      each => each.details.runner.id === runner
+    )
+    if (row == null) continue
     delete row.details.chargedToTeam
     Object.assign(row.details, chargeDetails(charge.pitcher))
   }
@@ -1189,7 +1206,7 @@ function closePlay(ctx: Ctx): void {
     }
     try {
       lineup(next, action)
-      rechargeAutomaticRunner(next)
+      rechargePlacedRunners(next)
       ctx.state = next.state
       ctx.charges = next.charges
       ctx.out.push(...next.out)
@@ -4094,7 +4111,7 @@ export function applyAction(
     const started = begun(ctx.state) || currentInning > 1 || !isTopInning
     if (action.type === 'lineup') {
       if (started) placeAutomaticRunner(ctx)
-      rechargeAutomaticRunner(ctx)
+      rechargePlacedRunners(ctx)
     }
     // A spot due after the hit that won the game waits for the scorer to play
     // on: its out could end the half the game was won in.

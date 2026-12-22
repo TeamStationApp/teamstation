@@ -151,20 +151,27 @@ export function unseenNotice(
   return notices.find(each => each.at > done)
 }
 
+/** The newest mark a notice of this game can have: its last play, or its runner. */
+export function newestMark(state: GameState): number {
+  const last = state.liveData.plays.allPlays.at(-1)?.about.atBatIndex ?? -1
+  return Math.max(2 * last + 1, runnerNoticeOf(state)?.at ?? -1)
+}
+
 /**
  * The notice to show, and the mark that says which are done. One action can
- * leave two: the first is shown, and its Done brings the next. An Undo below
- * the mark moves it back, so the same rule applied again is said again.
+ * leave two: the first is shown, and its Done brings the next. An Undo of the
+ * play the mark stands on moves it back, so the same rule applied again is
+ * said again.
  */
 export function useRuleNotice(state: GameState): {
   notice: RuleNotice | undefined
   handleDone: () => void
 } {
   const notices = ruleNoticesOf(state)
-  const at = notices.at(-1)?.at ?? -1
+  const newest = newestMark(state)
   // What the game opened on belongs to an earlier opening.
-  const [done, setDone] = useState(at)
-  if (done > at) setDone(at)
+  const [done, setDone] = useState(newest)
+  if (done > newest) setDone(newest)
   const notice = unseenNotice(notices, done)
   return {
     notice,
