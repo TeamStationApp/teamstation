@@ -244,8 +244,11 @@ async function openPasswordForm(
  * Android leaves the keyboard over the button, so it is dismissed and the
  * button is tapped. Hiding the keyboard on iOS sends Return, which submits
  * that same field. Nothing hides it before the password is in: Return in
- * the e-mail field sends the form too, so `typeIntoField` hides a keyboard
- * that covers the password field only on Android, and on iOS scrolls.
+ * the e-mail field sends the form too. So before it taps the password
+ * field `typeIntoField` drags the form until the field is clear of the
+ * keyboard and any bar on it (on the sign-in card, shorter than the
+ * screen, that drag puts the keyboard away); a tap still refused as
+ * covered hides the keyboard only on Android, and on iOS scrolls.
  * Only a keyboard that is up is hidden: with none up, Android's hide is
  * Back, which takes the app off the screen. One that cannot be told is
  * hidden, as before.

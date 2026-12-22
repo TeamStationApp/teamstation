@@ -4,8 +4,14 @@ import { expect } from 'chai'
 import { afterEach, beforeEach } from 'mocha'
 
 import { markCloudPhone } from './cloudPhone'
+import { inRun } from './runScope'
+import { takeShortfalls } from './shortfalls'
 import {
   CLOUD_READ_BACK_MS,
+  coveredFrom,
+  fieldHolds,
+  keyboardTop,
+  keysOf,
   readTextField,
   readTextFields,
   SLOW_KEY_MS,
@@ -14,6 +20,7 @@ import {
   textFieldValue,
   typeInto,
   typeIntoField,
+  typeKeys,
   valueFromHierarchy
 } from './typeInto'
 
@@ -486,19 +493,25 @@ describe('typeIntoField on a field that never takes text', function () {
     expect(Date.now() - started).lessThan(2000)
   })
 
-  it("reads Safari's empty password field, listed without a value, as empty, so a password that went nowhere is typed again", async function () {
-    // Safari's form, as bern's iPhone 15 on iOS 27.2.1 lists it: no ids,
+  it("reads Safari's empty password field, listed without a value and with no keyboard on a real phone, as empty, so a password that went nowhere is typed again", async function () {
+    // Safari's form, as an iPhone 15 on iOS 27.2.1 lists it: no ids,
     // the label above as static text, and an empty secure field valueless.
+    // The whole string went nowhere and took the keyboard down with it.
     let held = 0
+    let keyboard = false
     const keys: string[] = []
     const device: Record<string, any> = {
+      platformInfo: async () => ({ platform: 'ios', isSimulator: false }),
+      keyboardVisible: async () => ({ visible: keyboard }),
       hierarchy: async () => ({ children: [{ id: 'Password' }] }),
       hierarchyRaw: async () =>
         '<XCUIElementTypeStaticText name="PASSWORD" value="PASSWORD"/>' +
         (held === 0
           ? '<XCUIElementTypeSecureTextField name="Password"/>'
           : `<XCUIElementTypeSecureTextField name="Password" value="${'•'.repeat(held)}"/>`),
-      tapOn: async () => undefined,
+      tapOn: async () => {
+        keyboard = true
+      },
       eraseText: async () => {
         held = 0
       },
@@ -506,6 +519,7 @@ describe('typeIntoField on a field that never takes text', function () {
         keys.push(value.text)
         // The whole string goes nowhere; a key alone lands.
         if (value.text.length === 1) held++
+        else keyboard = false
       }
     }
     const failure = await failureOf(
@@ -684,7 +698,7 @@ describe('typeIntoField typing one key at a time', function () {
 
     it('taps the field again before typing one key at a time, so keys go in after a scrolled form lost its focus', async function () {
       const { device, keys, held, focus } = dropsWholeStrings(0)
-      // milk's iPhone 15 on iOS 26.5.2: the tap before the one-key typing
+      // An iPhone 15 on iOS 26.5.2: the tap before the one-key typing
       // comes as Safari scrolls the sign-in form up under the keyboard
       // ("Sign in" at y -30), lands where the field was, and focus leaves it.
       let taps = 0
@@ -703,7 +717,7 @@ describe('typeIntoField typing one key at a time', function () {
     })
 
     it("finishes a slow phone's 24-key password, a key every 1.5 s, past SLOW_TYPING_MS", async function () {
-      // bern's iPhone 15 on iOS 26.5: WebDriverAgent takes about 1.5 s a key.
+      // An iPhone 15 on iOS 26.5: WebDriverAgent takes about 1.5 s a key.
       const { device, keys, held } = dropsWholeStrings(1500)
       const { failure, ms } = await onMockedClock(
         typeIntoField(device, PASSWORD, SECRET)
@@ -939,6 +953,230 @@ describe('typeIntoField under the keyboard', function () {
   })
 })
 
+describe('typeIntoField with the keyboard over the field, a tap not refused', function () {
+  const PASSWORD = { id: 'login-password', name: 'Password' }
+  const TIMING = { focusMs: 20, anyFocusMs: 10 }
+  const APP = { x: 0, y: 0, width: 1210, height: 834 }
+
+  /**
+   * An iPad in landscape as XCUITest lists it (the keyboard in the portrait
+   * axes, 370 wide and 1210 tall): the password field sits at `fieldY` until
+   * a swipe moves it up by the swipe's length.
+   */
+  function iPad(
+    fieldY: number,
+    keyboard = true,
+    extra: Array<Record<string, unknown>> = []
+  ): {
+    device: Record<string, any>
+    calls: unknown[]
+  } {
+    const calls: unknown[] = []
+    let y = fieldY
+    const device: Record<string, any> = {
+      platformInfo: async () => ({ platform: 'ios' }),
+      hierarchy: async () => ({
+        bounds: APP,
+        children: [
+          {
+            id: 'login-email',
+            type: 'TextField',
+            bounds: { x: 424, y: 374, width: 362, height: 45 }
+          },
+          {
+            id: 'login-password',
+            type: 'SecureTextField',
+            bounds: { x: 423, y, width: 364, height: 47 }
+          },
+          ...(keyboard
+            ? [
+                {
+                  type: 'Keyboard',
+                  bounds: { x: 3, y: 0, width: 370, height: 1210 }
+                }
+              ]
+            : []),
+          ...extra
+        ]
+      }),
+      swipe: async (args: { startY: number; endY: number }) => {
+        calls.push(['swipe', args])
+        y -= args.startY - args.endY
+      },
+      tapOn: async (selector: unknown) => {
+        calls.push(['tap', selector])
+      },
+      eraseText: async () => undefined,
+      inputText: async (value: unknown) => {
+        calls.push(['type', value])
+      }
+    }
+    return { device, calls }
+  }
+
+  it('reads a keyboard listed in the portrait axes as standing on the bottom of a landscape app', function () {
+    expect(
+      keyboardTop(APP, [
+        { type: 'Keyboard', bounds: { x: 3, y: 0, width: 370, height: 1210 } }
+      ])
+    ).equals(464)
+    expect(
+      keyboardTop({ x: 0, y: 0, width: 393, height: 852 }, [
+        { type: 'Keyboard', bounds: { x: 0, y: 516, width: 393, height: 336 } }
+      ])
+    ).equals(516)
+    expect(keyboardTop(APP, [{ type: 'Other', bounds: APP }])).equals(undefined)
+  })
+
+  it('reads no keyboard where its node is parked past the screen, as listed or in the portrait axes', function () {
+    for (const parked of [
+      { x: 834, y: 0, width: 370, height: 1210 },
+      { x: 3, y: 1210, width: 370, height: 1210 }
+    ])
+      expect(keyboardTop(APP, [{ type: 'Keyboard', bounds: parked }])).equals(
+        undefined
+      )
+    expect(
+      keyboardTop({ x: 0, y: 0, width: 393, height: 852 }, [
+        { type: 'Keyboard', bounds: { x: 0, y: 869, width: 393, height: 336 } },
+        { type: 'Keyboard', bounds: { x: 0, y: 516, width: 393, height: 336 } }
+      ])
+    ).equals(516)
+  })
+
+  it("counts a bar standing on the keyboard as covered: the iPad's shortcut bar, turned or not, and Safari's form toolbar", function () {
+    const keyboard = {
+      type: 'Keyboard',
+      bounds: { x: 3, y: 0, width: 370, height: 1210 }
+    }
+    expect(
+      coveredFrom(APP, [
+        { bounds: APP },
+        keyboard,
+        { type: 'Other', bounds: { x: 373, y: 0, width: 58, height: 1210 } }
+      ])
+    ).equals(406)
+    expect(
+      coveredFrom(APP, [
+        { bounds: APP },
+        keyboard,
+        { type: 'Other', bounds: { x: 0, y: 406, width: 1210, height: 58 } }
+      ])
+    ).equals(406)
+    const phone = { x: 0, y: 0, width: 393, height: 852 }
+    expect(
+      coveredFrom(phone, [
+        { bounds: phone },
+        { type: 'Keyboard', bounds: { x: 0, y: 516, width: 393, height: 336 } },
+        { id: 'Previous', bounds: { x: 8, y: 478, width: 30, height: 30 } },
+        { id: 'Next', bounds: { x: 48, y: 478, width: 30, height: 30 } },
+        { id: 'Done', bounds: { x: 340, y: 478, width: 45, height: 30 } }
+      ])
+    ).equals(478)
+    // A narrow node or one well above the keyboard is no bar.
+    expect(
+      coveredFrom(APP, [
+        { bounds: APP },
+        keyboard,
+        { type: 'Button', bounds: { x: 0, y: 420, width: 200, height: 44 } },
+        { type: 'Other', bounds: { x: 0, y: 100, width: 1210, height: 58 } }
+      ])
+    ).equals(464)
+    expect(coveredFrom(APP, [{ bounds: APP }])).equals(undefined)
+  })
+
+  it('drags a field clear of the keyboard but under its shortcut bar, then taps it', async function () {
+    const { device, calls } = iPad(400, true, [
+      { type: 'Other', bounds: { x: 373, y: 0, width: 58, height: 1210 } }
+    ])
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect((calls[0] as unknown[])[0]).equals('swipe')
+    expect(calls.slice(-2)).deep.equals([
+      ['tap', { id: 'login-password' }],
+      ['type', { text: 'pw' }]
+    ])
+  })
+
+  it('taps at once where the only keyboard node is parked, or on a cloud phone', async function () {
+    const parked = iPad(466, false, [
+      { type: 'Keyboard', bounds: { x: 834, y: 0, width: 370, height: 1210 } }
+    ])
+    await typeIntoField(parked.device, PASSWORD, 'pw', TIMING)
+    expect(parked.calls).deep.equals([
+      ['tap', { id: 'login-password' }],
+      ['type', { text: 'pw' }]
+    ])
+    const cloud = iPad(466)
+    markCloudPhone(cloud.device)
+    await typeIntoField(cloud.device, PASSWORD, 'pw', {
+      ...TIMING,
+      readBackMs: 0
+    })
+    expect(cloud.calls.some(call => (call as unknown[])[0] === 'swipe')).equals(
+      false
+    )
+  })
+
+  it('drags the form up until the password field is above the keyboard, then taps it (L110, iPad landscape)', async function () {
+    const { device, calls } = iPad(466)
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls[0]).deep.equals([
+      'swipe',
+      { startX: 605, startY: 186, endX: 605, endY: 43, duration: 1000 }
+    ])
+    expect(calls.slice(1)).deep.equals([
+      ['tap', { id: 'login-password' }],
+      ['type', { text: 'pw' }]
+    ])
+  })
+
+  it('taps at once a field already clear of the keyboard, or with no keyboard up', async function () {
+    for (const [y, keyboard] of [
+      [300, true],
+      [466, false]
+    ] as const) {
+      const { device, calls } = iPad(y, keyboard)
+      await typeIntoField(device, PASSWORD, 'pw', TIMING)
+      expect(calls).deep.equals([
+        ['tap', { id: 'login-password' }],
+        ['type', { text: 'pw' }]
+      ])
+    }
+  })
+
+  it('stops after three drags that leave the field covered, and taps it', async function () {
+    const { device, calls } = iPad(466)
+    device.swipe = async (args: unknown) => {
+      calls.push(['swipe', args])
+    }
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls.filter(call => (call as unknown[])[0] === 'swipe')).has.length(
+      3
+    )
+    expect(calls.slice(3)).deep.equals([
+      ['tap', { id: 'login-password' }],
+      ['type', { text: 'pw' }]
+    ])
+  })
+})
+
+describe('keysOf', function () {
+  it('types a decomposed accent as one key, and ASCII a key a character', function () {
+    expect(keysOf('Accent parity 9 e\u0301')).has.length(17)
+    expect(keysOf('Accent parity 9 e\u0301').at(-1)).equals('e\u0301')
+    expect(keysOf('Example8')).deep.equals([
+      'E',
+      'x',
+      'a',
+      'm',
+      'p',
+      'l',
+      'e',
+      '8'
+    ])
+  })
+})
+
 describe('textFieldState', function () {
   it("reads a field's value and the placeholder an empty one shows", function () {
     expect(
@@ -1102,10 +1340,10 @@ describe('typeIntoField on a cloud phone', function () {
     await typeIntoField(
       {
         hierarchy: async () => ({ children: [{ id: EMAIL.id }] }),
-        // The whole string reads back short, and the first key alone shows
+        // Empty before the typing. The whole string reads back short, and the first key alone shows
         // the whole string still; the keys one at a time land as typed.
         hierarchyRaw: async () =>
-          `<XCUIElementTypeTextField value="${keys.length > 2 ? keys.slice(2).join('') : reads++ === 0 ? 'ab' : 'abc'}" name="login-email"/>`,
+          `<XCUIElementTypeTextField value="${keys.length === 0 ? '' : keys.length > 2 ? keys.slice(2).join('') : reads++ === 0 ? 'ab' : 'abc'}" name="login-email"/>`,
         tapOn: async () => undefined,
         eraseText: async () => undefined,
         inputText: async ({ text }: { text: string }) => {
@@ -1119,5 +1357,662 @@ describe('typeIntoField on a cloud phone', function () {
     // The first key alone does not read back as itself, so the rest is
     // never sent whole: one key at a time.
     expect(keys).deep.equals(['abc', 'a', 'a', 'b', 'c'])
+  })
+})
+
+/** What a typing that may fail did: its failure, or nothing. */
+async function failureFrom(work: Promise<void>): Promise<Error | undefined> {
+  try {
+    await work
+  } catch (error) {
+    return error as Error
+  }
+  return undefined
+}
+
+describe('typeIntoField confirming the keyboard before the first key', function () {
+  const EMAIL = { id: 'login-email', name: 'E-mail address' }
+  const TIMING = { focusMs: 20, anyFocusMs: 10, keyboardMs: 0 }
+
+  /**
+   * A phone's e-mail field that takes keys only while the keyboard is up;
+   * `answers` is what `keyboardVisible` says, call by call, its last
+   * answer kept, or nothing for a device without it.
+   */
+  function phone(options: { simulator?: boolean; answers?: boolean[] }): {
+    device: Record<string, any>
+    taps: () => number
+    keys: string[]
+    asked: () => number
+  } {
+    let held = ''
+    let taps = 0
+    let asked = 0
+    const keys: string[] = []
+    const answers = options.answers
+    const device: Record<string, any> = {
+      platformInfo: async () => ({
+        platform: 'ios',
+        isSimulator: options.simulator === true
+      }),
+      hierarchy: async () => ({ children: [{ id: EMAIL.id }] }),
+      hierarchyRaw: async () =>
+        `<XCUIElementTypeTextField name="login-email" value="${held}"/>`,
+      tapOn: async () => {
+        taps++
+      },
+      eraseText: async () => {
+        held = ''
+      },
+      inputText: async ({ text }: { text: string }) => {
+        keys.push(text)
+        held += text
+      }
+    }
+    if (answers != null)
+      device.keyboardVisible = async () => ({
+        visible: answers[Math.min(asked++, answers.length - 1)]
+      })
+    return { device, taps: () => taps, keys, asked: () => asked }
+  }
+
+  it('taps the field again while no keyboard came up, and types once one is up', async function () {
+    const { device, taps, keys } = phone({ answers: [false, true] })
+    await typeIntoField(device, EMAIL, 'alex@example.com', TIMING)
+    expect(taps()).equals(2)
+    expect(keys).deep.equals(['alex@example.com'])
+  })
+
+  it('waits for a keyboard still rising after the tap, and types without tapping again', async function () {
+    const { device, taps, keys } = phone({ answers: [false, false, true] })
+    await typeIntoField(device, EMAIL, 'alex@example.com', {
+      ...TIMING,
+      keyboardMs: 1000
+    })
+    expect(taps()).equals(1)
+    expect(keys).deep.equals(['alex@example.com'])
+  })
+
+  it('types after three taps with no keyboard where the tree shows the field focused (a hardware keyboard)', async function () {
+    const { device, taps, keys } = phone({ answers: [false] })
+    device.hierarchy = async () => ({
+      children: [{ id: EMAIL.id, focused: true }]
+    })
+    await typeIntoField(device, EMAIL, 'alex@example.com', TIMING)
+    expect(taps()).equals(3)
+    expect(keys).deep.equals(['alex@example.com'])
+  })
+
+  it('fails after three taps with no keyboard, naming the field and not the text, typing nothing', async function () {
+    const { device, taps, keys } = phone({ answers: [false] })
+    const failure = await failureFrom(
+      typeIntoField(device, EMAIL, 'alex@example.com', TIMING)
+    )
+    expect(failure?.message).equals(
+      'E-mail address never took focus: no keyboard came up after three taps'
+    )
+    expect(failure?.message).not.contains('alex@example.com')
+    expect(taps()).equals(3)
+    expect(keys).deep.equals([])
+  })
+
+  it('types at once on a device that cannot tell whether a keyboard is up', async function () {
+    const { device, taps, keys } = phone({})
+    await typeIntoField(device, EMAIL, 'alex@example.com', TIMING)
+    expect(taps()).equals(1)
+    expect(keys).deep.equals(['alex@example.com'])
+  })
+
+  it("types after one tap on a simulator whose hardware keyboard hides the software one's", async function () {
+    const { device, taps, keys } = phone({ simulator: true, answers: [false] })
+    await typeIntoField(device, EMAIL, 'alex@example.com', TIMING)
+    expect(taps()).equals(1)
+    expect(keys).deep.equals(['alex@example.com'])
+  })
+
+  it('never asks a cloud phone for its keyboard, and types its empty secure field again as before', async function () {
+    let held = 0
+    let asked = 0
+    const keys: string[] = []
+    const device: Record<string, any> = {
+      keyboardVisible: async () => {
+        asked++
+        return { visible: false }
+      },
+      hierarchy: async () => ({ children: [{ id: 'login-password' }] }),
+      hierarchyRaw: async () =>
+        held === 0
+          ? '<XCUIElementTypeSecureTextField name="login-password"/>'
+          : `<XCUIElementTypeSecureTextField name="login-password" value="${'•'.repeat(held)}"/>`,
+      tapOn: async () => undefined,
+      eraseText: async () => undefined,
+      inputText: async ({ text }: { text: string }) => {
+        keys.push(text)
+        // The first whole string goes nowhere; the rest land.
+        if (keys.length > 1) held += text.length
+      }
+    }
+    markCloudPhone(device)
+    await typeIntoField(
+      device,
+      { id: 'login-password', name: 'Password' },
+      'pw-1',
+      {
+        ...TIMING,
+        readBackMs: 50,
+        slowTypingMs: 2000
+      }
+    )
+    expect(asked).equals(0)
+    expect(keys).deep.equals(['pw-1', 'p', 'w-1'])
+  })
+})
+
+describe('typeIntoField on a secure field it cannot read', function () {
+  const PASSWORD = { id: 'login-password', name: 'Password' }
+  const SECRET = 'pw-123456789'
+  const TIMING = { focusMs: 20, anyFocusMs: 10, readBackMs: 50 }
+
+  /**
+   * A tablet's sign-in form (L110): the e-mail field holds the address, and
+   * the password field is listed without a value whatever it holds. With
+   * `misdirected`, the keys go into the e-mail field.
+   */
+  function tablet(options: {
+    simulator?: boolean
+    keyboard?: boolean
+    misdirected?: boolean
+    focused?: boolean
+  }): { device: Record<string, any>; keys: string[] } {
+    let address = 'alex@example.com'
+    const keys: string[] = []
+    const device: Record<string, any> = {
+      platformInfo: async () => ({
+        platform: 'ios',
+        isSimulator: options.simulator === true
+      }),
+      hierarchy: async () => ({
+        children: [{ id: PASSWORD.id, focused: options.focused === true }]
+      }),
+      hierarchyRaw: async () =>
+        `<XCUIElementTypeTextField name="login-email" value="${address}"/>` +
+        '<XCUIElementTypeSecureTextField name="login-password"/>',
+      tapOn: async () => undefined,
+      eraseText: async () => undefined,
+      inputText: async ({ text }: { text: string }) => {
+        keys.push(text)
+        if (options.misdirected === true) address += text
+      }
+    }
+    if (options.keyboard != null)
+      device.keyboardVisible = async () => ({ visible: options.keyboard })
+    return { device, keys }
+  }
+
+  it('types once, with no retype, while the keyboard is up and no other field took the keys', async function () {
+    const { device, keys } = tablet({ keyboard: true })
+    await typeIntoField(device, PASSWORD, SECRET, TIMING)
+    expect(keys).deep.equals([SECRET])
+  })
+
+  it('fails naming the field that took the keys while the keyboard is up', async function () {
+    const { device, keys } = tablet({ keyboard: true, misdirected: true })
+    const failure = await failureFrom(
+      typeIntoField(device, PASSWORD, SECRET, TIMING)
+    )
+    expect(failure?.message).equals(
+      'Password never took the text typed into it: the keys went into login-email'
+    )
+    expect(failure?.message).not.contains(SECRET)
+    expect(keys).deep.equals([SECRET])
+  })
+
+  it('types once on a simulator whose keyboardVisible says no for its hardware keyboard while the tree shows the field focused, and fails where another field took the keys', async function () {
+    const quiet = tablet({ simulator: true, keyboard: false, focused: true })
+    await typeIntoField(quiet.device, PASSWORD, SECRET, TIMING)
+    expect(quiet.keys).deep.equals([SECRET])
+    const misdirected = tablet({
+      simulator: true,
+      keyboard: false,
+      misdirected: true,
+      focused: true
+    })
+    const failure = await failureFrom(
+      typeIntoField(misdirected.device, PASSWORD, SECRET, TIMING)
+    )
+    expect(failure?.message).equals(
+      'Password never took the text typed into it: the keys went into login-email'
+    )
+  })
+
+  it('types again on a simulator where neither the keyboard nor the field shows focus, and fails naming the field, not the text', async function () {
+    const { device, keys } = tablet({ simulator: true, keyboard: false })
+    const failure = await failureFrom(
+      typeIntoField(device, PASSWORD, SECRET, {
+        ...TIMING,
+        keyMs: 10,
+        slowTypingMs: 500
+      })
+    )
+    expect(failure?.message).matches(
+      /^Password never took the text typed into it/
+    )
+    expect(failure?.message).not.contains(SECRET)
+    expect(keys.length).greaterThan(1)
+  })
+
+  it('types once on a simulator whose tree shows the software keyboard on screen', async function () {
+    const { device, keys } = tablet({ simulator: true })
+    device.hierarchy = async () => ({
+      children: [{ id: PASSWORD.id }, { type: 'Keyboard' }]
+    })
+    await typeIntoField(device, PASSWORD, SECRET, TIMING)
+    expect(keys).deep.equals([SECRET])
+  })
+
+  it('types once where nothing can tell whether the keyboard is up', async function () {
+    const { device, keys } = tablet({})
+    await typeIntoField(device, PASSWORD, SECRET, TIMING)
+    expect(keys).deep.equals([SECRET])
+  })
+
+  it('goes on past a first key it cannot read in one-key typing, and finishes', async function () {
+    // The whole string reads back two bullets; the field is then listed
+    // without a value until it holds every key.
+    let held = 0
+    const keys: string[] = []
+    const device: Record<string, any> = {
+      hierarchy: async () => ({ children: [{ id: PASSWORD.id }] }),
+      hierarchyRaw: async () =>
+        held === 0 || (held < SECRET.length && keys.length > 1)
+          ? '<XCUIElementTypeSecureTextField name="login-password"/>'
+          : `<XCUIElementTypeSecureTextField name="login-password" value="${'•'.repeat(held)}"/>`,
+      tapOn: async () => undefined,
+      eraseText: async () => {
+        held = 0
+      },
+      inputText: async ({ text }: { text: string }) => {
+        keys.push(text)
+        held = text.length === 1 ? held + 1 : 2
+      }
+    }
+    await typeIntoField(device, PASSWORD, SECRET, {
+      ...TIMING,
+      keyMs: 300,
+      slowTypingMs: 2000
+    })
+    expect(keys).deep.equals([SECRET, 'p', ...SECRET.split('')])
+    expect(held).equals(SECRET.length)
+  })
+})
+
+describe('typeIntoField on a secure field that reports bullets', function () {
+  const PASSWORD = { id: 'login-password', name: 'Password' }
+  const TIMING = { focusMs: 20, anyFocusMs: 10, readBackMs: 50 }
+  /** password.e2e.ts's decomposed password: 18 code points, 17 composed. */
+  const DECOMPOSED = 'Accent parity 9 é'
+
+  /** A secure field that shows a bullet per composed character, `short` fewer for the first whole string. */
+  function composing(short: number): {
+    device: Record<string, any>
+    keys: string[]
+  } {
+    let held = 0
+    const keys: string[] = []
+    const device: Record<string, any> = {
+      hierarchy: async () => ({ children: [{ id: PASSWORD.id }] }),
+      hierarchyRaw: async () =>
+        `<XCUIElementTypeSecureTextField name="login-password" value="${'•'.repeat(held)}"/>`,
+      tapOn: async () => undefined,
+      eraseText: async () => {
+        held = 0
+      },
+      inputText: async ({ text }: { text: string }) => {
+        keys.push(text)
+        held +=
+          Array.from(text.normalize('NFC')).length -
+          (keys.length === 1 ? short : 0)
+      }
+    }
+    return { device, keys }
+  }
+
+  it('is done after the first write when the bullets number the characters typed', async function () {
+    const { device, keys } = composing(0)
+    await typeIntoField(device, PASSWORD, 'pw-123456789', TIMING)
+    expect(keys).deep.equals(['pw-123456789'])
+  })
+
+  it('is done after the first write when a decomposed password shows a bullet per composed character', async function () {
+    const { device, keys } = composing(0)
+    await typeIntoField(device, PASSWORD, DECOMPOSED, TIMING)
+    expect(keys).deep.equals([DECOMPOSED])
+  })
+
+  it('types a decomposed password again when it shows a bullet fewer than it composes to', async function () {
+    const { device, keys } = composing(1)
+    await typeIntoField(device, PASSWORD, DECOMPOSED, TIMING)
+    expect(keys).deep.equals([DECOMPOSED, 'A', DECOMPOSED.slice(1)])
+  })
+
+  it('compares bullets with the code points typed or composed, and text exactly', function () {
+    expect(fieldHolds('•'.repeat(18), DECOMPOSED)).equals(true)
+    expect(fieldHolds('•'.repeat(17), DECOMPOSED)).equals(true)
+    expect(fieldHolds('•'.repeat(16), DECOMPOSED)).equals(false)
+    expect(fieldHolds(DECOMPOSED, DECOMPOSED)).equals(true)
+    expect(fieldHolds('Accent parity 9 x', DECOMPOSED)).equals(false)
+  })
+})
+
+describe('typeIntoField in a browser', function () {
+  const EMAIL = { id: 'login-email', name: 'E-mail address' }
+  const PASSWORD = { id: 'login-password', name: 'Password' }
+  const TIMING = { focusMs: 20, anyFocusMs: 10, readBackMs: 50 }
+
+  /** A page's input as the scripts see it, its value behind the prototype's setter. */
+  class FakeInput {
+    held = ''
+    refusesSet = false
+    events: string[] = []
+    /** What the DOM gives a shown element; `null` for one on a hidden screen. */
+    offsetParent: object | null = {}
+    constructor(
+      readonly testId: string | undefined,
+      readonly label: string
+    ) {}
+
+    get value(): string {
+      return this.held
+    }
+
+    set value(next: string) {
+      if (!this.refusesSet) this.held = next
+    }
+
+    matches(): boolean {
+      return true
+    }
+
+    getAttribute(name: string): string | null {
+      return name === 'aria-label' ? this.label : null
+    }
+
+    querySelector(): null {
+      return null
+    }
+
+    dispatchEvent(event: { type: string; bubbles: boolean }): void {
+      this.events.push(`${event.type}${event.bubbles ? ' bubbles' : ''}`)
+    }
+  }
+
+  /** A textarea, whose prototype owns its value setter as the DOM's does. */
+  class FakeTextArea extends FakeInput {
+    get value(): string {
+      return this.held
+    }
+
+    set value(next: string) {
+      if (!this.refusesSet) this.held = next
+    }
+  }
+
+  class FakeEvent {
+    readonly bubbles: boolean
+    constructor(
+      readonly type: string,
+      init: { bubbles?: boolean } = {}
+    ) {
+      this.bubbles = init.bubbles === true
+    }
+  }
+
+  /**
+   * Mason's web device on a page of `inputs`: the tree gives fields no
+   * value, and the page's scripts run on the inputs. Keys typed go into
+   * `focused` (`focusOn` where given); `drops` says what a whole string loses (`last`), what every
+   * key loses (`all`), or nothing.
+   */
+  function browser(
+    inputs: FakeInput[],
+    drops: 'none' | 'last' | 'all',
+    focusOn?: FakeInput
+  ): {
+    device: Record<string, any>
+    keys: Array<{ text: string; at: number }>
+    scripts: string[]
+  } {
+    let focused: FakeInput | undefined
+    const keys: Array<{ text: string; at: number }> = []
+    const scripts: string[] = []
+    const document = {
+      get activeElement() {
+        return focused ?? null
+      },
+      querySelectorAll: (selector: string) => {
+        const id = /^\[data-testid="(.*)"\]$/.exec(selector)?.[1]
+        return id == null ? inputs : inputs.filter(input => input.testId === id)
+      }
+    }
+    const device: Record<string, any> = {
+      platformInfo: async () => ({ platform: 'web' }),
+      hierarchy: async () => ({
+        children: inputs.map(input => ({
+          id: input.testId,
+          accessibilityText: input.label
+        }))
+      }),
+      tapOn: async (selector: { id?: string; text?: string }) => {
+        focused =
+          focusOn ??
+          inputs.find(input =>
+            selector.id != null
+              ? input.testId === selector.id
+              : input.label === selector.text
+          )
+      },
+      eraseText: async () => {
+        if (focused != null) focused.held = ''
+      },
+      inputText: async ({ text }: { text: string }) => {
+        keys.push({ text, at: Date.now() })
+        if (focused == null || drops === 'all') return
+        focused.held +=
+          drops === 'last' && text.length > 1 ? text.slice(0, -1) : text
+      },
+      evalBrowserScript: async ({ script }: { script: string }) => {
+        scripts.push(script)
+        // The page's own script, run on the fake page as a browser runs it.
+        // eslint-disable-next-line no-new-func, @typescript-eslint/no-implied-eval
+        const run = new Function(
+          'document',
+          'HTMLInputElement',
+          'HTMLTextAreaElement',
+          'Event',
+          script
+        )
+        return {
+          data: run(document, FakeInput, FakeTextArea, FakeEvent) as unknown
+        }
+      }
+    }
+    return { device, keys, scripts }
+  }
+
+  it('reads the whole text back through the page and is done', async function () {
+    const email = new FakeInput(EMAIL.id, EMAIL.name)
+    const { device, keys, scripts } = browser([email], 'none')
+    await typeIntoField(device, EMAIL, 'alex@example.com', TIMING)
+    expect(keys.map(key => key.text)).deep.equals(['alex@example.com'])
+    expect(email.value).equals('alex@example.com')
+    expect(scripts).has.length(1)
+  })
+
+  it('types a short field again one key at a time, 25 ms apart, and is done', async function () {
+    const email = new FakeInput(EMAIL.id, EMAIL.name)
+    const { device, keys } = browser([email], 'last')
+    await inRun({}, async () => {
+      await typeIntoField(device, EMAIL, 'abcd', TIMING)
+      expect(takeShortfalls()).deep.equals([])
+    })
+    expect(keys.map(key => key.text)).deep.equals(['abcd', 'a', 'b', 'c', 'd'])
+    expect(email.value).equals('abcd')
+    const gaps = keys.slice(2).map((key, index) => key.at - keys[index + 1].at)
+    for (const gap of gaps) {
+      expect(gap).within(20, 140)
+    }
+  })
+
+  it('sets a field the keys never fill by value, with an input event that bubbles, and notes the shortfall naming the field', async function () {
+    const email = new FakeInput(EMAIL.id, EMAIL.name)
+    const { device } = browser([email], 'all')
+    await inRun({}, async () => {
+      await typeIntoField(device, EMAIL, 'alex@example.com', TIMING)
+      expect(takeShortfalls()).deep.equals([
+        {
+          step: 'typing E-mail address',
+          tool: 'mason-web-input',
+          why: 'E-mail address: Mason web inputText dropped keys; set by value',
+          issue: 'Mason web inputText drops keys in a controlled input'
+        }
+      ])
+    })
+    expect(email.value).equals('alex@example.com')
+    expect(email.events).deep.equals(['input bubbles'])
+  })
+
+  it('notes a shortfall row for each field it set', async function () {
+    const email = new FakeInput(EMAIL.id, EMAIL.name)
+    const password = new FakeTextArea(PASSWORD.id, PASSWORD.name)
+    const { device } = browser([email, password], 'all')
+    await inRun({}, async () => {
+      await typeIntoField(device, EMAIL, 'alex@example.com', TIMING)
+      await typeIntoField(device, PASSWORD, 'pw-1', TIMING)
+      const rows = takeShortfalls()
+      expect(rows.map(row => row.step)).deep.equals([
+        'typing E-mail address',
+        'typing Password'
+      ])
+      expect(rows.map(row => row.why).join(' ')).not.contains('pw-1')
+    })
+    expect(password.value).equals('pw-1')
+  })
+
+  it('fails, naming the field and not the text, when it still reads short after the set', async function () {
+    const email = new FakeInput(EMAIL.id, EMAIL.name)
+    email.refusesSet = true
+    const { device } = browser([email], 'all')
+    const failure = await failureFrom(
+      typeIntoField(device, EMAIL, 'alex@example.com', TIMING)
+    )
+    expect(failure?.message).equals(
+      'E-mail address never took the text typed into it: set by value it reads back 0 characters, not the 16 typed'
+    )
+  })
+
+  it('reads a field by its test id, before one that only shares its label', async function () {
+    const decoy = new FakeInput(undefined, EMAIL.name)
+    decoy.held = 'abcd'
+    const email = new FakeInput(EMAIL.id, EMAIL.name)
+    const { device, keys } = browser([decoy, email], 'last')
+    await typeIntoField(device, EMAIL, 'abcd', TIMING)
+    // Read by its test id, the field read short and was typed again.
+    expect(keys.map(key => key.text)).deep.equals(['abcd', 'a', 'b', 'c', 'd'])
+    expect(email.value).equals('abcd')
+  })
+
+  it('reads and sets the shown field, not one a hidden screen keeps mounted under the same test id or label', async function () {
+    for (const testId of [EMAIL.id, undefined]) {
+      const hidden = new FakeInput(testId, EMAIL.name)
+      hidden.offsetParent = null
+      const shown = new FakeInput(testId, EMAIL.name)
+      const { device } = browser([hidden, shown], 'all')
+      device.tapOn = async () => undefined
+      await inRun({}, async () => {
+        await typeIntoField(device, EMAIL, 'abcd', TIMING)
+        takeShortfalls()
+      })
+      expect(shown.value).equals('abcd')
+      expect(hidden.value).equals('')
+    }
+  })
+
+  it('reads the focused field before a shown one that shares its label', async function () {
+    const first = new FakeInput(undefined, EMAIL.name)
+    const second = new FakeInput(undefined, EMAIL.name)
+    const { device, keys } = browser([first, second], 'none', second)
+    await typeIntoField(device, EMAIL, 'abcd', TIMING)
+    expect(keys.map(key => key.text)).deep.equals(['abcd'])
+    expect(second.value).equals('abcd')
+    expect(first.value).equals('')
+  })
+
+  it('reads a field without a test id by its label', async function () {
+    const email = new FakeInput(undefined, EMAIL.name)
+    const { device, keys } = browser([email], 'last')
+    await typeIntoField(device, EMAIL, 'abcd', TIMING)
+    expect(keys.map(key => key.text)).deep.equals(['abcd', 'a', 'b', 'c', 'd'])
+    expect(email.value).equals('abcd')
+  })
+
+  it('takes a page that cannot be read as done, as a tree without values is', async function () {
+    const { device, keys } = browser([], 'all')
+    device.hierarchy = async () => ({ children: [{ id: EMAIL.id }] })
+    await typeIntoField(device, EMAIL, 'abcd', TIMING)
+    expect(keys.map(key => key.text)).deep.equals(['abcd'])
+    delete device.evalBrowserScript
+    await typeIntoField(device, EMAIL, 'abcd', TIMING)
+    device.evalBrowserScript = async () => {
+      throw new Error('no page')
+    }
+    await typeIntoField(device, EMAIL, 'abcd', TIMING)
+    expect(keys).has.length(3)
+  })
+})
+
+describe('typing outside typeIntoField, as the streaming freeze keeps it', function () {
+  it('typeKeys pauses 150 ms between keys', async function () {
+    const at: number[] = []
+    await typeKeys(
+      {
+        inputText: async () => {
+          at.push(Date.now())
+        }
+      },
+      'Password',
+      'abc'
+    )
+    expect(at).has.length(3)
+    for (let key = 1; key < at.length; key++) {
+      expect(at[key] - at[key - 1]).within(140, 400)
+    }
+  })
+
+  it('leaves the legacy typeInto as it was on an iOS password field it cannot read: no keyboard or platform asked, no read-back retype', async function () {
+    const keys: string[] = []
+    let asked = 0
+    await typeInto(
+      {
+        platformInfo: async () => {
+          asked++
+          return { platform: 'ios', isSimulator: false }
+        },
+        keyboardVisible: async () => {
+          asked++
+          return { visible: false }
+        },
+        hierarchyRaw: async () =>
+          '<XCUIElementTypeSecureTextField name="login-password"/>',
+        tapOn: async () => undefined,
+        eraseText: async () => undefined,
+        inputText: async ({ text }: { text: string }) => {
+          keys.push(text)
+        }
+      },
+      'login-password',
+      'pw-1'
+    )
+    expect(keys).deep.equals(['pw-1'])
+    expect(asked).equals(0)
   })
 })

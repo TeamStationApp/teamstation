@@ -688,7 +688,7 @@ describe('scorerSheets', function () {
   })
 
   it("keeps a phone browser's control clear of Safari's own bottom toolbar, wherever Safari 26 or 27 draws it", function () {
-    // iOS 27.2's Safari (iPhone15Gray, 12-03): the address bar at the top and
+    // iOS 27.2's Safari (an iPhone 15, 12-03): the address bar at the top and
     // a toolbar of its own at the foot, its buttons at y 776.
     const window = box(0, 0, 393, 852)!
     const placeholder: Node = {

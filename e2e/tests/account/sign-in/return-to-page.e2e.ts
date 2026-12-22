@@ -1,11 +1,13 @@
 import { expect } from 'chai'
 
+import { signedOutUnlessAs } from '../../../core/accountSession'
 import { retryWhileBusy } from '../../../core/busyRetry'
 import { BlockedError } from '../../../core/result'
 import { EMAIL_FIELD } from '../../../core/signIn'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
 import { openInSafari } from '../../../rigs/mobileWeb'
+import { nodePasswordKdf } from '../../../rigs/passwordKdfStub'
 
 /**
  * Signing in from a game's video returns to that game, on the camera the
@@ -26,13 +28,9 @@ async function sessionToken(
   account: { email: string; password: string }
 ): Promise<string> {
   const { TeamStationClient } = await import('../../../../src/common/api')
-  const { passwordBytes } =
-    await import('../../../../src/common/passwordProtocol')
-  const { nativeArgon } = await import('../../../../src/server/auth/passwords')
   const client = new TeamStationClient({
     baseUrl: `${ctx.stack.origin.replace(/\/+$/, '')}/api/v1`,
-    passwordKdf: async (password: string, parameters: any) =>
-      await nativeArgon(passwordBytes(password), parameters)
+    passwordKdf: nodePasswordKdf
   })
   const session = await retryWhileBusy(
     'signing the guest in on the API',
@@ -84,12 +82,14 @@ export default defineHarness({
       const gameId = games.ids.gameWithVideos
       const first = games.ids.videoA
       const second = games.ids.videoB
-      // A fresh stack's origin: Safari holds no session of it, so the page
-      // opens as a guest's.
-      const m = await ctx.mobileBrowser(
-        'phone',
-        `${origin}/games/${encodeURIComponent(gameId)}?tab=watch&video=${encodeURIComponent(first)}&t=42`
-      )
+      // Safari keeps its site data from run to run, and a pool stack's
+      // origin is another run's too: whoever Safari still holds there is
+      // signed out through the app's own Sign out, and the game page is
+      // opened again, so it shows as a guest's.
+      const gamePage = `${origin}/games/${encodeURIComponent(gameId)}?tab=watch&video=${encodeURIComponent(first)}&t=42`
+      const m = await ctx.mobileBrowser('phone', gamePage)
+      await signedOutUnlessAs(m, undefined)
+      await openInSafari(m, gamePage)
       await ctx.checkpoint('guest-game', {
         expect: [{ text: 'Play game video', timeout: 20000 }]
       })

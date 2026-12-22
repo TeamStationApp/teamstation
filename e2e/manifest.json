@@ -733,63 +733,6 @@
       "file": "e2e/tests/account/password/native-form.e2e.ts"
     },
     {
-      "id": "account/password/native-form#preparing-while-typing",
-      "title": "The app's password form checks a new password as it is typed, and saves one the server accepts",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/AccountScreen.tsx",
-        "src/app/components/NewPasswordFields.tsx",
-        "src/app/platform/passwordKdf.native.ts",
-        "src/app/platform/passwordKdfNative.ts",
-        "src/common/passwordCalibration.ts",
-        "src/common/passwordProtocol.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "team-with-roster"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "ios-app": {
-          "devices": [
-            {
-              "role": "user",
-              "needs": [
-                "ios-phone"
-              ],
-              "simulator": "allowed"
-            }
-          ]
-        },
-        "android-app": {
-          "devices": [
-            {
-              "role": "user",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "allowed"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-ios",
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 5,
-      "guards": [],
-      "faults": [
-        "app-crash"
-      ],
-      "manual": false,
-      "spec": "account/password/native-form",
-      "file": "e2e/tests/account/password/native-form.e2e.ts"
-    },
-    {
       "id": "account/password/native-form#set-password",
       "title": "The app's password form checks a new password as it is typed, and saves one the server accepts",
       "kind": "e2e",
@@ -1139,6 +1082,62 @@
       "manual": false,
       "spec": "account/password/native-parity",
       "file": "e2e/tests/account/password/native-parity.e2e.ts"
+    },
+    {
+      "id": "account/password/native-preparing#preparing-while-typing",
+      "title": "The app's password form shows that it is preparing password security as it opens",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AccountScreen.tsx",
+        "src/app/components/NewPasswordFields.tsx",
+        "src/app/platform/passwordKdf.native.ts",
+        "src/app/platform/passwordKdfNative.ts",
+        "src/common/passwordCalibration.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "user",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "user",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "app-crash"
+      ],
+      "manual": false,
+      "spec": "account/password/native-preparing",
+      "file": "e2e/tests/account/password/native-preparing.e2e.ts"
     },
     {
       "id": "account/rate-limits/password#refused-at-the-limit",
@@ -4016,17 +4015,6 @@
             "role": "browser",
             "needs": []
           }
-        },
-        "ios-app": {
-          "devices": [
-            {
-              "role": "user",
-              "needs": [
-                "ios-phone"
-              ],
-              "simulator": "allowed"
-            }
-          ]
         },
         "android-app": {
           "devices": [

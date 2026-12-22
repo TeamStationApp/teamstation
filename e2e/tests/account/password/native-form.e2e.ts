@@ -1,20 +1,17 @@
 import { expect } from 'chai'
 
 import { retryWhileBusy } from '../../../core/busyRetry'
-import { launchAppFresh, onCloudPhone } from '../../../core/cloudPhone'
 import type { FixtureAccount } from '../../../core/fixtures'
 import { masonCommand } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
+import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
-  defineHarness,
-  type HarnessContext,
-  type StackControl
-} from '../../../core/spec'
-import {
-  appLink,
-  openInApp,
-  pointAtStack
-} from '../../../rigs/app/pointAtStack'
+  fill,
+  focusField,
+  openPasswordForm,
+  PASSWORD_FORM_DEVICES
+} from '../../../rigs/app/passwordForm'
+import { nodePasswordKdf } from '../../../rigs/passwordKdfStub'
 
 /**
  * The password form on Account in the TeamStation app on iOS and Android
@@ -22,70 +19,13 @@ import {
  * which drove a password benchmark app, with no build recipe, on a pinned
  * simulator). Here it is the app's real form, on the caller's
  * build, against the stack: its requirements and match line as a password
- * is typed, the 17-character waiver, its preparing line, and a password set
- * on the phone that a sign-in from this process, hashing with Node's
- * Argon2id, then accepts. That sign-in is the old parity check: the phone's
- * native hash and this machine's agree, through the real API and database.
+ * is typed, the 17-character waiver, and a password set on the phone that a
+ * sign-in from this process, hashing with Node's Argon2id, then accepts.
+ * That sign-in is the old parity check: the phone's native hash and this
+ * machine's agree, through the real API and database. The form's preparing
+ * line, read from a screen recording, is account/password/native-preparing's,
+ * so these rows, which record nothing, keep cloud phones.
  */
-
-/**
- * The cloud Android phones this run attached. On one, Appium's hideKeyboard
- * sends the app behind the launcher (Device Farm Pixels), so the keyboard is
- * put away by dragging the page, which Screen's keyboardDismissMode="on-drag"
- * answers.
- */
-const cloudAndroid = new WeakSet<object>()
-
-/** Clears a field by its label, types `value`, and puts the keyboard away. */
-async function fill(m: any, label: string, value: string): Promise<void> {
-  await m.tapOn({ text: label })
-  await m.eraseText({ characters: 100 })
-  await m.inputText({ text: value })
-  if (cloudAndroid.has(m)) {
-    await m.swipe({ start: '50%,45%', end: '50%,35%', duration: 400 })
-  } else {
-    await m.hideKeyboard()
-  }
-}
-
-function controlOf(ctx: HarnessContext): StackControl {
-  const control = ctx.stack.control
-  if (control == null)
-    throw new BlockedError(
-      'this stack has no control routes to clear the password with'
-    )
-  return control
-}
-
-/**
- * The app signed in as the world's player, an account with no password yet
- * (as the benchmark's was), on Account with its password form open.
- */
-async function openPasswordForm(
-  ctx: HarnessContext
-): Promise<{ m: any; player: FixtureAccount }> {
-  const control = controlOf(ctx)
-  const world = await ctx.fixture('team-with-roster')
-  const player = world.accounts.player
-  const appId = ctx.app(
-    ctx.surface === 'ios-app' ? 'teamstation-ios' : 'teamstation-android'
-  )
-  const m = await ctx.attach('user', { appId })
-  if (ctx.surface === 'android-app' && onCloudPhone(m)) cloudAndroid.add(m)
-  await launchAppFresh(m, { appId })
-  await pointAtStack(m, ctx.stack.origin, appId)
-  await ctx.signIn('player')
-  await control.sql('UPDATE users SET password_hash = NULL WHERE id = $1', [
-    player.userId
-  ])
-  await openInApp(m, appId, appLink('account'))
-  await m.scrollUntilVisible({
-    element: { text: 'Set password' },
-    direction: 'DOWN'
-  })
-  await m.tapOn({ text: 'Set password' })
-  return { m, player }
-}
 
 /** Signs in from this process with `password`, hashing as Node does. */
 async function signsInWith(
@@ -94,18 +34,9 @@ async function signsInWith(
   password: string
 ): Promise<void> {
   const { TeamStationClient } = await import('../../../../src/common/api')
-  const { legacyPasswordBytes, passwordBytes } =
-    await import('../../../../src/common/passwordProtocol')
-  const { nativeArgon } = await import('../../../../src/server/auth/passwords')
   const client = new TeamStationClient({
     baseUrl: `${ctx.stack.origin.replace(/\/+$/, '')}/api/v1`,
-    passwordKdf: async (value, parameters, options) =>
-      await nativeArgon(
-        options?.asGiven === true
-          ? legacyPasswordBytes(value)
-          : passwordBytes(value),
-        parameters
-      )
+    passwordKdf: nodePasswordKdf
   })
   const session = await retryWhileBusy(
     'signing in with the password set on the phone',
@@ -123,7 +54,7 @@ async function signsInWith(
  * `iphone-clipboard`.
  */
 async function paste(m: any, label: string, value: string): Promise<void> {
-  await m.tapOn({ text: label })
+  await focusField(m, label)
   await m.eraseText({ characters: 100 })
   await masonCommand(
     'iphone-clipboard',
@@ -177,23 +108,6 @@ async function unicodeRow(
   })
 }
 
-const DEVICES = {
-  'ios-app': {
-    devices: [
-      { role: 'user', needs: ['ios-phone'], simulator: 'allowed' as const }
-    ]
-  },
-  'android-app': {
-    devices: [
-      {
-        role: 'user',
-        needs: ['android-phone'],
-        simulator: 'allowed' as const
-      }
-    ]
-  }
-}
-
 export default defineHarness({
   id: 'account/password/native-form',
   title:
@@ -210,7 +124,7 @@ export default defineHarness({
   stack: 'isolated',
   fixtures: ['team-with-roster'],
   exclusive: false,
-  surfaces: DEVICES,
+  surfaces: PASSWORD_FORM_DEVICES,
   services: [],
   apps: ['teamstation-ios', 'teamstation-android'],
   secrets: [],
@@ -273,31 +187,6 @@ export default defineHarness({
     // which signs in from Node however the password is typed.
     'unicode-password-pasted-decomposed': async ctx => {
       await unicodeRow(ctx, 'Argon2 parity: e\u0301', 'pasted')
-    },
-    'preparing-while-typing': async ctx => {
-      // The form calibrates the device's costs as it opens: the line shows
-      // until that ends, a few seconds on a phone. A cloud phone's every read
-      // is a round trip to AWS, which can outlast the line, so there a miss
-      // is blocked with the round trip it measured.
-      const { m } = await openPasswordForm(ctx)
-      try {
-        await ctx.checkpoint('preparing', {
-          expect: [
-            {
-              text: 'Preparing password security… You can keep typing.',
-              timeout: 3000
-            }
-          ]
-        })
-      } catch (error) {
-        if (!onCloudPhone(m)) throw error
-        const started = Date.now()
-        await m.hierarchy()
-        const seconds = ((Date.now() - started) / 1000).toFixed(1)
-        throw new BlockedError(
-          `physical phone only: the calibration line outlives no cloud read (one read of this phone's screen took ${seconds} s)`
-        )
-      }
     },
     'failed-preparation': async () => {
       throw new BlockedError(
