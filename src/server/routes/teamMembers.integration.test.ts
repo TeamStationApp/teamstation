@@ -1591,10 +1591,13 @@ describe('a team’s people by external id', function () {
         role: 'member'
       })
       expect(await linksOf(row.userId)).deep.equals(
-        [...players]
-          .sort((a, b) => a.localeCompare(b))
+        players
+          .map(fixtureUserId)
+          // In the database's order, byte by byte, as linksOf reads them:
+          // localeCompare ignores case, and ids differ by it.
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
           .map(id => ({
-            related_user_id: fixtureUserId(id),
+            related_user_id: id,
             kind: 'guardian',
             can_manage: true
           }))
