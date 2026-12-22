@@ -307,6 +307,105 @@ it('announces a new practice overlap once to staff of both teams and forgets it 
   }
 })
 
+it('titles a warning with TBD for an open side, and with Home or Away for a team it cannot read', async () => {
+  const start = new Date('2027-04-10T16:00:00Z')
+  const end = new Date('2027-04-10T17:00:00Z')
+  const cal = mock.method(calendar, 'teamEventHolds', async () => ({
+    teamHolds: [],
+    practiceDays: [],
+    fieldHolds: []
+  }))
+  const occupancy = mock.method(calendar, 'occupancy', async () => [])
+  const staff = mock.method(
+    rights,
+    'schedulingRecipientsEach',
+    async (_db: unknown, lists: unknown[][]) => lists.map(() => ['admin'])
+  )
+  const notice = mock.method(notices, 'recordNotices', async () => undefined)
+  /** The title of the one warning of a game on a field that is gone. */
+  const title = async (
+    home: string | null,
+    away: string | null
+  ): Promise<string | undefined> => {
+    notice.mock.resetCalls()
+    await withQueryReplies(
+      query => {
+        if (query.sql.startsWith('insert into "game_field_warnings"'))
+          return [{ game_id: 'game', kind: 'fieldDeleted', other_ref: '' }]
+        if (query.sql.includes('from "venue_fields"'))
+          return [
+            {
+              id: 'park',
+              field_id: 'field',
+              field_name: 'Diamond',
+              name: 'Park',
+              sizes: ['50/70'],
+              timezone: 'UTC',
+              size_switch_minutes: 0,
+              default_windows: [],
+              default_hours: [],
+              default_blackouts: [],
+              deleted_at: start
+            }
+          ]
+        if (query.sql.includes('left join "seasons"')) return []
+        if (query.sql.includes('from "games"'))
+          return [
+            {
+              id: 'game',
+              field_id: 'field',
+              field_size: '50/70',
+              status: 'scheduled',
+              start_at: start,
+              end_at: end,
+              home_team_id: home,
+              away_team_id: away,
+              timezone: 'UTC'
+            }
+          ]
+        if (query.sql.includes('from "teams"'))
+          return [
+            {
+              id: 'hawks',
+              name: 'Demo Hawks',
+              kind: 'full',
+              custodian_type: null,
+              custodian_id: null,
+              merged_into: null
+            }
+          ]
+        return []
+      },
+      async db => {
+        await refreshFieldWarnings(db, ['field'], {
+          now: () => new Date('2027-01-01')
+        })
+      }
+    )
+    expect(notice.mock.callCount()).equals(1)
+    return notice.mock.calls[0]?.arguments[1]?.[0]?.title
+  }
+  try {
+    expect(await title('hawks', null)).equals(
+      'Field warning: TBD at Demo Hawks'
+    )
+    expect(await title(null, 'hawks')).equals(
+      'Field warning: Demo Hawks at TBD'
+    )
+    expect(await title('gone', 'hawks')).equals(
+      'Field warning: Demo Hawks at Home'
+    )
+    expect(await title('hawks', 'gone')).equals(
+      'Field warning: Away at Demo Hawks'
+    )
+  } finally {
+    notice.mock.restore()
+    staff.mock.restore()
+    cal.mock.restore()
+    occupancy.mock.restore()
+  }
+})
+
 it('names a warning’s field with its venue, or by the venue alone for its venue’s only Main field', async () => {
   const start = new Date('2027-04-10T16:00:00Z')
   const end = new Date('2027-04-10T17:00:00Z')
