@@ -1899,8 +1899,6 @@ describe('an owner’s and another league’s builds on one field', function () 
         .values({
           division_id: f.divisionA,
           field_ids: fields,
-          practice_minutes: 90,
-          same_slot: true,
           blocks: JSON.stringify([
             {
               from: '2027-04-12',
@@ -1911,7 +1909,10 @@ describe('an owner’s and another league’s builds on one field', function () 
                 end: '19:00'
               })),
               weekdayPractices: 1,
-              weekendPractices: 0
+              weekendPractices: 0,
+              practiceMinutes: 90,
+              sameSlot: true,
+              shareTeams: 0
             }
           ]),
           blackouts: []

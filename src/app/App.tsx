@@ -3141,6 +3141,7 @@ function Shell(props: AppProps): React.ReactElement {
         client={client}
         leagueId={top.leagueId}
         divisionId={top.divisionId}
+        onNotice={notify}
       />
     ) : top.name === 'scheduleDivision' ? (
       <ScheduleDivisionScreen
