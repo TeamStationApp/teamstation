@@ -39,14 +39,6 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
-  // The reaction picker opens under the floating tab bar at phone width,
-  // covering its results.
-  quarantine: {
-    reason:
-      'The reaction picker sits under the floating tab bar at phone width: TeamStationApp/teamstation#449',
-    since: '2026-11-30',
-    scenarios: ['held-movement-cancels-reaction-and-pin-usable-narrow']
-  },
   scenarios: phoneWidthScenarios([
     'held-movement-cancels-reaction-and-pin-usable'
   ])
