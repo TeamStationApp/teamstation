@@ -46,6 +46,15 @@ describe('heroLabels', function () {
       'Score'
     ])
   })
+
+  it('offers nobody anything on a final game, whatever the device can do', function () {
+    const all = ['coach', 'scorekeeper', 'songkeeper', 'videographer']
+    expect(heroLabels(all, PHONE, 'final')).deep.equals([])
+    expect(heroLabels(all, WEB_DEVICE, 'final')).deep.equals([])
+    expect(heroLabels(all, PHONE, 'inProgress')).deep.equals(
+      heroLabels(all, PHONE)
+    )
+  })
 })
 
 describe('lineCount', function () {
