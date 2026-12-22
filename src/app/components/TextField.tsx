@@ -8,6 +8,7 @@ import {
   View
 } from 'react-native'
 
+import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
 import type { IconName } from './Icon'
@@ -164,8 +165,10 @@ export function TextField(props: TextFieldProps): React.ReactElement {
   const { locked } = props
   // Android leaves a disabled input's autofill hint and value out of what it
   // hands a password manager, so a locked username would name no account. It
-  // stays enabled there, and nothing can edit it: no touch reaches it, focus
-  // raises no keyboard, and text put in it is put back.
+  // stays enabled there, and nothing can edit it: the view around it keeps
+  // touches from it, focus from a screen reader raises no keyboard, and text
+  // put in it is put back. A screen reader is told in words that it is read
+  // only: `accessibilityState.disabled` would disable the input again.
   const lockedUsername =
     Platform.OS === 'android' &&
     locked === true &&
@@ -198,6 +201,75 @@ export function TextField(props: TextFieldProps): React.ReactElement {
     })
   }
 
+  const textInput = (
+    <TextInput
+      ref={setInput}
+      testID={props.testID}
+      accessibilityLabel={label}
+      value={value}
+      editable={
+        lockedUsername || (props.disabled !== true && props.locked !== true)
+      }
+      accessibilityHint={lockedUsername ? lstrings.field_read_only : undefined}
+      {...(lockedUsername ? LOCKED_USERNAME : {})}
+      multiline={props.multiline}
+      maxLength={props.maxLength}
+      onChangeText={onChangeText}
+      placeholder={placeholder}
+      placeholderTextColor={theme.placeholderTextColor}
+      secureTextEntry={secure}
+      autoFocus={autoFocus}
+      autoCapitalize={autoCapitalize}
+      autoCorrect={false}
+      keyboardType={keyboardType}
+      // `one-time-code` is iOS's name for it and Android's is `sms-otp`;
+      // give Android the wrong one and the code it has just received is
+      // not offered above the keyboard, which is the whole point of
+      // saying what the field is for.
+      autoComplete={
+        autoComplete === 'one-time-code'
+          ? Platform.select({
+              ios: 'one-time-code',
+              default: 'sms-otp' as const
+            })
+          : autoComplete
+      }
+      // A field with somewhere to submit to says so on the key. The
+      // default is a return arrow, which on a sign-in form looks like it
+      // will add a line to a single-line field.
+      returnKeyType={onSubmitEditing == null ? 'done' : 'go'}
+      onSubmitEditing={onSubmitEditing}
+      disableFullscreenUI={disableFullscreenUI}
+      onFocus={() => {
+        setFocused(true)
+        enter('input')
+        if (!heard.current) {
+          heard.current = true
+          props.onFocus?.()
+        }
+      }}
+      onBlur={event => {
+        setFocused(false)
+        leave('input', event)
+      }}
+      style={[
+        styles.input,
+        props.leadingIcon != null && { paddingLeft: theme.rem(3) },
+        props.multiline === true && {
+          minHeight: theme.rem(6),
+          paddingVertical: theme.rem(0.75),
+          textAlignVertical: 'top'
+        },
+        // Room for the Clear disc whether or not it shows, so the field
+        // keeps its size as the first key lands and when it is cleared.
+        props.locked !== true && styles.inputWithClear,
+        focused && styles.inputFocused,
+        error != null && styles.inputError,
+        props.locked === true && styles.inputLocked
+      ]}
+    />
+  )
+
   return (
     <View style={styles.field}>
       <View style={styles.labelRow}>
@@ -219,71 +291,13 @@ export function TextField(props: TextFieldProps): React.ReactElement {
             <ButtonIcon name={props.leadingIcon} size={1.25} />
           </View>
         )}
-        <TextInput
-          ref={setInput}
-          testID={props.testID}
-          accessibilityLabel={label}
-          value={value}
-          editable={
-            lockedUsername || (props.disabled !== true && props.locked !== true)
-          }
-          {...(lockedUsername ? LOCKED_USERNAME : {})}
-          multiline={props.multiline}
-          maxLength={props.maxLength}
-          onChangeText={onChangeText}
-          placeholder={placeholder}
-          placeholderTextColor={theme.placeholderTextColor}
-          secureTextEntry={secure}
-          autoFocus={autoFocus}
-          autoCapitalize={autoCapitalize}
-          autoCorrect={false}
-          keyboardType={keyboardType}
-          // `one-time-code` is iOS's name for it and Android's is `sms-otp`;
-          // give Android the wrong one and the code it has just received is
-          // not offered above the keyboard, which is the whole point of
-          // saying what the field is for.
-          autoComplete={
-            autoComplete === 'one-time-code'
-              ? Platform.select({
-                  ios: 'one-time-code',
-                  default: 'sms-otp' as const
-                })
-              : autoComplete
-          }
-          // A field with somewhere to submit to says so on the key. The
-          // default is a return arrow, which on a sign-in form looks like it
-          // will add a line to a single-line field.
-          returnKeyType={onSubmitEditing == null ? 'done' : 'go'}
-          onSubmitEditing={onSubmitEditing}
-          disableFullscreenUI={disableFullscreenUI}
-          onFocus={() => {
-            setFocused(true)
-            enter('input')
-            if (!heard.current) {
-              heard.current = true
-              props.onFocus?.()
-            }
-          }}
-          onBlur={event => {
-            setFocused(false)
-            leave('input', event)
-          }}
-          style={[
-            styles.input,
-            props.leadingIcon != null && { paddingLeft: theme.rem(3) },
-            props.multiline === true && {
-              minHeight: theme.rem(6),
-              paddingVertical: theme.rem(0.75),
-              textAlignVertical: 'top'
-            },
-            // Room for the Clear disc whether or not it shows, so the field
-            // keeps its size as the first key lands and when it is cleared.
-            props.locked !== true && styles.inputWithClear,
-            focused && styles.inputFocused,
-            error != null && styles.inputError,
-            props.locked === true && styles.inputLocked
-          ]}
-        />
+        {lockedUsername ? (
+          // No style: it stretches as the input does, so the field's layout
+          // is the same with it as without.
+          <View pointerEvents="none">{textInput}</View>
+        ) : (
+          textInput
+        )}
         {value !== '' && props.locked !== true && (
           <Pressable
             accessibilityRole="button"
@@ -357,9 +371,12 @@ function useScreenReaderWatch(): void {
   }, [])
 }
 
-/** What keeps an enabled input from being edited (Android's locked username). */
+/**
+ * What an enabled input that is not to be edited carries (Android's locked
+ * username). Touches are kept from it by the view around it: Android's text
+ * input ignores `pointerEvents`.
+ */
 const LOCKED_USERNAME = {
-  pointerEvents: 'none',
   showSoftInputOnFocus: false,
   caretHidden: true,
   contextMenuHidden: true

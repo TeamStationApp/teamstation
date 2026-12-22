@@ -11,6 +11,20 @@ const input = (): HTMLInputElement => document.querySelector('input')!
 const besideInput = (): Element[] =>
   [...input().parentElement!.children].filter(node => node !== input())
 
+/**
+ * What the field gives the platform's text input. The web draws no
+ * accessibilityHint, so it is read from React rather than from the page.
+ */
+const inputProps = (): Record<string, unknown> => {
+  const node = input() as unknown as Record<string, any>
+  const key = Object.keys(node).find(name => name.startsWith('__reactFiber$'))
+  let fiber = node[key!]
+  while (fiber != null && fiber.memoizedProps?.onChangeText == null)
+    fiber = fiber.return
+  expect(fiber, 'the text input').not.equals(null)
+  return fiber.memoizedProps
+}
+
 /** The input's styling, as a layout would size the field by it. */
 const geometry = (): {
   inputClass: string
@@ -212,9 +226,36 @@ describe('a locked username', function () {
     Platform.OS = 'android'
     await mount(locked('username'))
     expect(input().readOnly).equals(false)
+    expect(input().disabled).equals(false)
     expect(find('Clear Account email')).equals(undefined)
     await fill('Account email', 'someone@else.example')
     expect(input().value).equals('jose@example.com')
+  })
+
+  it('keeps touches from the input on Android by the view around it', async function () {
+    Platform.OS = 'android'
+    await mount(locked('username'))
+    const around = input().parentElement!
+    expect(around.children).has.length(1)
+    expect(getComputedStyle(around).pointerEvents).equals('none')
+    await unmount()
+    // Any other field has no such view.
+    await mount(locked('email'))
+    expect(getComputedStyle(input().parentElement!).pointerEvents).not.equals(
+      'none'
+    )
+  })
+
+  it('tells a screen reader in words that it is read only, on Android', async function () {
+    Platform.OS = 'android'
+    await mount(locked('username'))
+    expect(inputProps().accessibilityHint).equals('Read only')
+    // Android turns a disabled state into a disabled input.
+    expect(inputProps()).not.to.have.property('accessibilityState')
+    await unmount()
+    // A disabled input is already announced as one.
+    await mount(locked('email'))
+    expect(inputProps().accessibilityHint).equals(undefined)
   })
 
   it('is disabled on Android as any other locked field', async function () {

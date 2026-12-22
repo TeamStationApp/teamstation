@@ -10,6 +10,8 @@
  * Keys read as `area_thing`, and no screen contains a literal sentence.
  */
 export const enUs = {
+  /** A screen reader's word for a filled-in field that cannot be edited. */
+  field_read_only: 'Read only',
   header_menu_close: 'Close menu',
   header_menu_panel: 'Menu',
   header_account_label: 'Account, %s',
