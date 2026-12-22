@@ -65,7 +65,19 @@ async function coachGame(ctx: HarnessContext): Promise<FixtureManifest> {
   return world
 }
 
-/** What the stack holds, read as the scorekeeper reads it. */
+/** A roster entry as the scorekeeper reads it: the fields read here. */
+interface RosterRead {
+  userId?: string
+  gumboId?: number | null
+}
+
+/**
+ * What the stack holds, read as the scorekeeper reads it. The scorekeeper
+ * manages only the home team, where Create Player adds: its roster is read
+ * with full names, and the new player found by his last name. The away
+ * roster is read without them (full names are only the managed team's), and
+ * an entry there counts when it is one of the home entries found.
+ */
 async function serverView(
   ctx: HarnessContext,
   world: FixtureManifest
@@ -73,23 +85,21 @@ async function serverView(
   const account = world.accounts.scorekeeper
   const get = async (path: string): Promise<unknown> =>
     await apiAs(ctx, account, path)
-  const rosters = await Promise.all(
-    [world.ids.awayTeam, world.ids.homeTeam].map(
-      async team =>
-        (await get(`/teams/${team}/roster?includeFullNames=true`)) as unknown[]
-    )
+  const [away, home] = (await Promise.all([
+    get(`/teams/${world.ids.awayTeam}/roster`),
+    get(`/teams/${world.ids.homeTeam}/roster?includeFullNames=true`)
+  ])) as [RosterRead[], RosterRead[]]
+  const onHome = home.filter(entry =>
+    JSON.stringify(entry).includes(PLAYER.last)
   )
-  const named = rosters
-    .flat()
-    .filter(entry => JSON.stringify(entry).includes(PLAYER.last))
+  const userIds = new Set(onHome.map(entry => entry.userId))
+  const named = [...onHome, ...away.filter(entry => userIds.has(entry.userId))]
   const events = (await get(`/games/${world.ids.game}/events`)) as {
     plays?: Array<{ playEvents?: unknown[] }>
     currentPlay?: { playEvents?: unknown[] } | null
   }
   const lineups = JSON.stringify(await get(`/games/${world.ids.game}/lineups`))
-  const ids = named.map(entry =>
-    String((entry as { gumboId?: number }).gumboId)
-  )
+  const ids = named.map(entry => String(entry.gumboId))
   return {
     named: named.length,
     // A pitch that ends no at-bat is in the current play.
