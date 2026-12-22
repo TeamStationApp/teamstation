@@ -226,6 +226,9 @@ describe('what an API key may call', function () {
       ['DELETE', '/director/uploads/dup_1']
     ])
       expect(keyNeeds(method, path), `${method} ${path}`).equals('video:write')
+    // A merge is a change, and there is nothing of one to read.
+    for (const path of ['/me/merges', '/me/merges/codes'])
+      expect(keyNeeds('POST', path), path).equals('merge:write')
     // A child's guardians may be read, and not changed.
     expect(keyNeeds('GET', '/teams/tem_1/players/usr_1/guardians')).equals(
       'people:read'

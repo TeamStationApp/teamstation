@@ -50,6 +50,7 @@ import { locationRoutes } from './routes/location'
 import { manageRoutes } from './routes/manage'
 import { meRoutes } from './routes/me'
 import { mediaRoutes } from './routes/media'
+import { mergeRoutes } from './routes/merges'
 import { narrationRoutes } from './routes/narrations'
 import { nodeAdministrationRoutes } from './routes/nodeAdministration'
 import { nodeSampleVideoRoutes } from './routes/nodeSampleVideo'
@@ -267,6 +268,12 @@ describe('the API document', function () {
       ...routesOf(
         accountRoutes(db, { ...media, sendCode: async () => undefined })
       ),
+      ...routesOf(
+        mergeRoutes(db, {
+          sendMergeCode: async () => undefined,
+          sendMerged: async () => undefined
+        })
+      ),
       ...routesOf(apiKeyRoutes(db, { sessionSecret: 'secret' })),
       ...routesOf(pushRoutes(db, { webPushKey: null })),
       ...routesOf(graphqlRoutes({ db, origin: () => 'http://127.0.0.1' })),
@@ -343,6 +350,12 @@ describe('the API document', function () {
       ...routesOf(authRoutes(db, { sendCode: async () => undefined })),
       ...routesOf(
         accountRoutes(db, { ...media, sendCode: async () => undefined })
+      ),
+      ...routesOf(
+        mergeRoutes(db, {
+          sendMergeCode: async () => undefined,
+          sendMerged: async () => undefined
+        })
       ),
       ...routesOf(apiKeyRoutes(db, { sessionSecret: 'secret' })),
       ...routesOf(pushRoutes(db, { webPushKey: null })),

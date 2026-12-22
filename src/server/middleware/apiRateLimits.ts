@@ -71,6 +71,8 @@ export function apiCost(method: string, path: string): ApiCost {
     (method === 'POST' &&
       /^\/leagues\/[^/]+\/schedule-(clearings|sends)$/.test(p)) ||
     (method === 'POST' && /^\/teams\/[^/]+\/games$/.test(p)) ||
+    // Under the lock every scoring post waits for.
+    (method === 'POST' && p === '/me/merges') ||
     (method === 'DELETE' &&
       (p === '/me/account' || /^\/videos\/[^/]+$/.test(p))) ||
     (method === 'POST' && /^\/director\/uploads\/[^/]+\/finish$/.test(p)) ||

@@ -34,6 +34,7 @@ import { locationRoutes } from '../server/routes/location'
 import { manageRoutes } from '../server/routes/manage'
 import { meRoutes } from '../server/routes/me'
 import { mediaRoutes } from '../server/routes/media'
+import { mergeRoutes } from '../server/routes/merges'
 import { narrationRoutes } from '../server/routes/narrations'
 import { nodeAdministrationRoutes } from '../server/routes/nodeAdministration'
 import { nodeSampleVideoRoutes } from '../server/routes/nodeSampleVideo'
@@ -135,6 +136,9 @@ export function apiRoutes(): string[] {
     ...routesOf(timeRoutes()),
     ...routesOf(authRoutes(db, { sendCode })),
     ...routesOf(accountRoutes(db, { ...media, sendCode })),
+    ...routesOf(
+      mergeRoutes(db, { sendMergeCode: sendCode, sendMerged: sendCode })
+    ),
     ...routesOf(apiKeyRoutes(db, { sessionSecret: 'secret' })),
     ...routesOf(pushRoutes(db, { webPushKey: null })),
     ...routesOf(graphqlRoutes({ db, origin: () => 'http://127.0.0.1' })),

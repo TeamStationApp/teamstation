@@ -263,12 +263,19 @@ owner cannot. Its permissions are `<area>:read` for `GET` and `HEAD`, and
 | `video` | Recorded video and highlights, sending a recording in and downloading one |
 | `sponsor` | A league's logos, reels and sponsor rows |
 | `social` | Follows and notifications |
+| `merge` | Merging another account into the key's own |
 
 No key may call what `KEPT_REFUSED` lists there, whatever it holds: signing in
 and out, join codes, passwords, deleting the account, the keys themselves, age
 and SafeSport settings, linking or unlinking a guardian, relationship requests,
 chat, push registrations, Tess, and administering the node or its people. Chat
 is encrypted for the person's own devices, so a key has nothing to read there.
+
+Hold a key with `merge:write` like a password. It cannot sign in, but whoever
+has it can merge an account of their own into its owner's, and that account's
+email address then signs in to the owner's (below). The same goes for
+`account:write`: whoever holds such a key can add an email address of their own
+to its owner's account, and sign in with that.
 
 Every route is in exactly one place: an area, `ANY_READ`, `KEYLESS` or
 `KEPT_REFUSED`. `apiKeyFamilies.test.ts` fails on a new route that is in none.
@@ -279,6 +286,38 @@ decides, so `/teams/search` is not `/teams/{id}`.
 `gameEvents`, `schedule`, `league`, `season`, `team`, `umpire`) and of those
 `?areas=` names. An app built before an area existed cannot read a list that
 holds it, so a client names the areas it knows.
+
+## Merging another account into yours
+
+`POST /me/merges` closes another account into the caller's, which stays open.
+The caller is signed in, or uses a key with `merge:write`, and shows that the
+other account is theirs too, with exactly one of:
+
+- `{ apiKey }`: a live key of the other account holding every permission there
+  is. A key made before an area existed does not hold it, so it is refused.
+- `{ email, code }`: a code from `POST /me/merges/codes` `{ email }`, which
+  mails six digits to that address, good for 15 minutes, once. It answers 204
+  whether or not an account has the address.
+
+It answers `{ userId, mergedUserId }`. The closed account's teams, roles,
+history and follows become the caller's, its sessions and keys end, and signing
+in with its address opens the caller's account. The audit log gets a row for
+each. Nothing undoes it. When a node administrator has turned account mail on,
+the verified address of each of the two accounts is told of the merge, once it is
+done; a notice that fails to send changes nothing.
+
+A proof that opens nothing is 403, the same for each reason, and ten in 15
+minutes are allowed. After the proof: 409 for the caller's own account and one
+already merged or closed, 403 for a site administrator's account or that of
+somebody known to be under 13. The caller's own age counts too: 403 when they
+are known to be under 13, or known to be 13 to 17 and the other account is a
+guardian or adult family member of a player. An age that is not known refuses
+nothing. These refusals by age answer first. Where none applies, two accounts
+are 409 when one of them is the guardian or adult family member of the other,
+whichever would stay: a guardian and their player are two people. A 409 also
+refuses two people who cannot be one: they play for opposing teams of a game, or
+hold different places in one play. Its `details` names the game. A refused merge
+leaves the code unused.
 
 ## Sending a recording in, and downloading one
 

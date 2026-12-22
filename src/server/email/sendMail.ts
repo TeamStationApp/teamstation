@@ -95,6 +95,45 @@ export async function sendSignInCode(
 }
 
 /**
+ * The code that closes this address's account into somebody's. It says what
+ * the code does, because giving it away gives the account away, and it has no
+ * link: whoever asked types it where they asked.
+ */
+export async function sendMergeCode(
+  smtp: SmtpSettings,
+  to: string,
+  code: string
+): Promise<SentMail> {
+  const lead =
+    'Somebody asked to merge your TeamStation account into theirs. If that is you, this is your code:'
+  const effect =
+    'Using it closes the account you sign in to with this address. Its teams, roles and history move to the other account, and it cannot be undone.'
+  const life = 'It is good for the next 15 minutes and can be used once.'
+  const warning =
+    'If you did not ask for this, ignore it and do not give the code to anyone. Without the code nothing happens.'
+  const info = await transporterFor(smtp).sendMail({
+    from:
+      smtp.fromName === ''
+        ? smtp.fromAddress
+        : `${smtp.fromName} <${smtp.fromAddress}>`,
+    to,
+    subject: 'Your TeamStation account merge code',
+    text: [lead, '', code, '', effect, '', life, '', warning].join('\n'),
+    html: [
+      `<p>${lead}</p>`,
+      `<p style="font-size:28px;letter-spacing:4px;font-family:monospace"><strong>${code}</strong></p>`,
+      `<p>${effect}</p>`,
+      `<p>${life}</p>`,
+      `<p style="color:#666">${warning}</p>`
+    ].join('\n')
+  })
+  return {
+    accepted: Array.isArray(info.accepted) ? info.accepted.length : 0,
+    messageId: String(info.messageId ?? '')
+  }
+}
+
+/**
  * An invitation, addressed to one person by an administrator.
  *
  * Says who invited them and to what, because an unexplained link asking for
@@ -282,6 +321,84 @@ export function addedNoticeSender(
     const sent = await sendAddedNotice(smtp, email, notice)
     logger.log(
       `added notice sent to ${email}: ${sent.accepted} accepted, id ${sent.messageId}`
+    )
+  }
+}
+
+/** Where somebody writes about their account, as the privacy page says. */
+const CONTACT_ADDRESS = 'review@teamstation.app'
+
+/** Which of the two accounts of a merge: the one that closed, or that stayed. */
+export type MergedAccount = 'closed' | 'kept'
+
+/** What each account's owner is told of a merge. */
+const MERGED_NOTICES: Record<
+  MergedAccount,
+  { subject: string; lines: string[] }
+> = {
+  closed: {
+    subject: 'Your TeamStation account was merged into another',
+    lines: [
+      'Your TeamStation account with this email address was merged into another TeamStation account, and is closed. Its teams, roles and history went with it.',
+      'Signing in with the email address of either account now opens the one that stayed.',
+      'This cannot be undone from the app.',
+      `If you did not do this, write to ${CONTACT_ADDRESS}. It took a code sent to your email or an API key of the closed account, so make sure nobody else can read your email.`
+    ]
+  },
+  kept: {
+    subject: 'Another account was merged into your TeamStation account',
+    lines: [
+      'Another TeamStation account was merged into your account with this email address, and is closed. Its teams, roles and history are now yours.',
+      'Signing in with the email address of either account now opens yours.',
+      'This cannot be undone from the app.',
+      `If you did not do this, somebody else can now sign in to your account. Write to ${CONTACT_ADDRESS}, delete your API keys and change your password. It took being signed in to your account or an API key of it.`
+    ]
+  }
+}
+
+/**
+ * Tells the owner of one of the two accounts of a merge what happened to it.
+ * It names neither the other account nor its address: whoever reads this may
+ * not be the person who merged them.
+ */
+export async function sendMergedNotice(
+  smtp: SmtpSettings,
+  to: string,
+  account: MergedAccount
+): Promise<SentMail> {
+  const { subject, lines } = MERGED_NOTICES[account]
+  const info = await transporterFor(smtp).sendMail({
+    from:
+      smtp.fromName === ''
+        ? smtp.fromAddress
+        : `${smtp.fromName} <${smtp.fromAddress}>`,
+    to,
+    subject,
+    text: lines.join('\n\n'),
+    html: lines.map(line => `<p>${escapeHtml(line)}</p>`).join('\n')
+  })
+  return {
+    accepted: Array.isArray(info.accepted) ? info.accepted.length : 0,
+    messageId: String(info.messageId ?? '')
+  }
+}
+
+/**
+ * `sendMergedNotice` as the merge route calls it: logged when no relay is set
+ * up, and thrown on failure, which the route logs, since the merge stands.
+ */
+export function mergedNoticeSender(
+  smtp: SmtpSettings,
+  logger: Pick<Console, 'log'> = console
+): (email: string, account: MergedAccount) => Promise<void> {
+  return async (email, account) => {
+    if (!mailConfigured(smtp)) {
+      logger.log(`[no mail configured] merged notice (${account}) for ${email}`)
+      return
+    }
+    const sent = await sendMergedNotice(smtp, email, account)
+    logger.log(
+      `merged notice (${account}) sent to ${email}: ${sent.accepted} accepted, id ${sent.messageId}`
     )
   }
 }

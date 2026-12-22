@@ -6,9 +6,12 @@ import type { SmtpSettings } from '../serverConfig'
 import {
   addedNoticeSender,
   guardianInviteSender,
+  mergedNoticeSender,
   sendAddedNotice,
   sendGuardianInvitation,
-  sendInvitation
+  sendInvitation,
+  sendMergeCode,
+  sendMergedNotice
 } from './sendMail'
 
 const smtp: SmtpSettings = {
@@ -153,6 +156,20 @@ describe('the guardian invitation mail', () => {
     expect(mail.html).not.contains('<a href="https://evil')
   })
 
+  it('mails a merge code that says what it does, with no link and none of it in the subject', async () => {
+    await sendMergeCode(smtp, 'casey@example.com', '123456')
+    const mail = sent.at(-1)!
+    expect(mail.to).equals('casey@example.com')
+    expect(mail.subject).equals('Your TeamStation account merge code')
+    for (const body of [mail.text, mail.html]) {
+      expect(body).contains('123456')
+      expect(body).contains('closes the account you sign in to')
+      expect(body).contains('15 minutes')
+      expect(body).contains('do not give the code to anyone')
+      expect(body).not.contains('http')
+    }
+  })
+
   it('says who added somebody, as what and to what, linking to the notification', async () => {
     await sendAddedNotice(smtp, 'coach@example.com', {
       addedBy: 'Dana Lee',
@@ -201,6 +218,55 @@ describe('the guardian invitation mail', () => {
     expect(lines).deep.equals([
       'added notice sent to member@example.com: 1 accepted, id fixture-message',
       '[no mail configured] added notice for quiet@example.com: https://example.com/notifications/aud_two'
+    ])
+  })
+
+  it('tells the owner of a merged account what happened and what to do, naming nobody', async () => {
+    await sendMergedNotice(smtp, 'casey@example.com', 'closed')
+    const mail = sent.at(-1)!
+    const lines = [
+      'Your TeamStation account with this email address was merged into another TeamStation account, and is closed. Its teams, roles and history went with it.',
+      'Signing in with the email address of either account now opens the one that stayed.',
+      'This cannot be undone from the app.',
+      'If you did not do this, write to review@teamstation.app. It took a code sent to your email or an API key of the closed account, so make sure nobody else can read your email.'
+    ]
+    expect(mail.to).equals('casey@example.com')
+    expect(mail.subject).equals(
+      'Your TeamStation account was merged into another'
+    )
+    expect(mail.text).equals(lines.join('\n\n'))
+    expect(mail.html).equals(lines.map(line => `<p>${line}</p>`).join('\n'))
+  })
+
+  it('tells the owner of the account that stayed what was merged into it and what to do, naming nobody', async () => {
+    await sendMergedNotice(smtp, 'alex@example.com', 'kept')
+    const mail = sent.at(-1)!
+    const lines = [
+      'Another TeamStation account was merged into your account with this email address, and is closed. Its teams, roles and history are now yours.',
+      'Signing in with the email address of either account now opens yours.',
+      'This cannot be undone from the app.',
+      'If you did not do this, somebody else can now sign in to your account. Write to review@teamstation.app, delete your API keys and change your password. It took being signed in to your account or an API key of it.'
+    ]
+    expect(mail.to).equals('alex@example.com')
+    expect(mail.subject).equals(
+      'Another account was merged into your TeamStation account'
+    )
+    expect(mail.text).equals(lines.join('\n\n'))
+    expect(mail.html).equals(lines.map(line => `<p>${line}</p>`).join('\n'))
+  })
+
+  it('sends the merged notice through the relay when one is set up, and only logs it when not', async () => {
+    const lines: string[] = []
+    const logger = { log: (line: string) => lines.push(line) }
+    await mergedNoticeSender(smtp, logger)('casey@example.com', 'closed')
+    await mergedNoticeSender({ ...smtp, host: '' }, logger)(
+      'quiet@example.com',
+      'kept'
+    )
+    expect(sent.map(mail => mail.to)).not.includes('quiet@example.com')
+    expect(lines).deep.equals([
+      'merged notice (closed) sent to casey@example.com: 1 accepted, id fixture-message',
+      '[no mail configured] merged notice (kept) for quiet@example.com'
     ])
   })
 })

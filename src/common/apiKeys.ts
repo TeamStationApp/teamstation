@@ -20,7 +20,8 @@ export const API_KEY_AREAS = [
   'live',
   'video',
   'sponsor',
-  'social'
+  'social',
+  'merge'
 ] as const
 export type ApiKeyArea = (typeof API_KEY_AREAS)[number]
 export type ApiKeyAccess = 'read' | 'write'
@@ -68,7 +69,11 @@ export const API_KEY_AREA_LABELS: Record<
     title: 'Sponsors',
     subtext: 'League logos, reels, and sponsor rows'
   },
-  social: { title: 'Follows and notifications' }
+  social: { title: 'Follows and notifications' },
+  merge: {
+    title: 'Merge accounts',
+    subtext: 'Combine another account with yours, or two player records'
+  }
 }
 
 /** The longest name a key may have. */
@@ -102,6 +107,13 @@ export function normalizePermissions(
     if (access === 'write') held.add(`${area}:read`)
   }
   return PERMISSIONS.filter(permission => held.has(permission))
+}
+
+/** Whether a key holds every permission there is now, read and write. */
+export function holdsEveryPermission(
+  permissions: readonly ApiKeyPermission[]
+): boolean {
+  return PERMISSIONS.every(permission => permissions.includes(permission))
 }
 
 /** A key's name: trimmed, 1 to 80 characters. */

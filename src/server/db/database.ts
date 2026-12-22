@@ -769,7 +769,7 @@ export interface EmailCodesTable {
   id: string
   email: string
   code_hash: string
-  purpose: 'login' | 'verify' | 'reset'
+  purpose: 'login' | 'verify' | 'reset' | 'merge'
   attempts: Generated<number>
   created_at: Timestamp
   expires_at: Timestamp

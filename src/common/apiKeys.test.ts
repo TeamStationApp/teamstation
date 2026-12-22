@@ -120,7 +120,12 @@ describe('API key permissions', function () {
         'Watch, upload, download, and delete recordings'
       ],
       ['sponsor', 'Sponsors', 'League logos, reels, and sponsor rows'],
-      ['social', 'Follows and notifications', undefined]
+      ['social', 'Follows and notifications', undefined],
+      [
+        'merge',
+        'Merge accounts',
+        'Combine another account with yours, or two player records'
+      ]
     ])
   })
 

@@ -391,7 +391,7 @@ const apiKeyPaths = {
     post: {
       security: [{ bearer: [] }],
       summary: 'Create an API key (signed-in sessions only)',
-      description: `A key calls this API as you, within its permissions: \`<area>:read\` allows GET and HEAD on that area’s routes, \`<area>:write\` allows POST, PUT, PATCH and DELETE, and write is stored with read. The areas are ${API_KEY_AREAS.map(area => `\`${area}\``).join(', ')}. Any route outside the areas answers 403 to a key: signing in, passwords, deleting the account, API keys, age and SafeSport settings, linking guardians, chat, and administering the node are the person’s own. A key does not expire. An account holds at most ${MAX_API_KEYS} keys and may create ${API_KEY_CREATES_PER_WINDOW} per ${API_KEY_CREATE_WINDOW_MIN} minutes.`,
+      description: `A key calls this API as you, within its permissions: \`<area>:read\` allows GET and HEAD on that area’s routes, \`<area>:write\` allows POST, PUT, PATCH and DELETE, and write is stored with read. The areas are ${API_KEY_AREAS.map(area => `\`${area}\``).join(', ')}. Any route outside the areas answers 403 to a key: signing in, passwords, deleting the account, API keys, age and SafeSport settings, linking guardians, chat, and administering the node are the person’s own. Hold a key with \`merge:write\` like a password: it can give another person sign-in to your account, since the address of an account merged into yours opens it (\`POST /me/merges\`). A key does not expire. An account holds at most ${MAX_API_KEYS} keys and may create ${API_KEY_CREATES_PER_WINDOW} per ${API_KEY_CREATE_WINDOW_MIN} minutes.`,
       requestBody: {
         required: true,
         content: {
@@ -438,6 +438,101 @@ const apiKeyPaths = {
         204: { description: 'Revoked; the key is refused from now on' },
         403: { description: 'Not a signed-in session' },
         404: { description: 'No such active key on your account' }
+      }
+    }
+  }
+}
+const mergePaths = {
+  '/me/merges/codes': {
+    post: {
+      security: [{ bearer: [] }],
+      summary: 'Mail a code for merging another account into yours',
+      description:
+        'Sends six digits, good for 15 minutes and once, to `email` when an account signs in with it. The answer is 204 either way. Limited per caller and per address. A machine token and Tess are refused; an API key needs `merge:write`.',
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['email'],
+              properties: { email: { type: 'string', format: 'email' } }
+            }
+          }
+        }
+      },
+      responses: {
+        204: { description: 'Sent, if an account has the address' },
+        400: { description: 'Not an email address' },
+        401: { description: 'Not signed in' },
+        403: { description: 'A machine token, Tess, or a key without `merge`' },
+        429: { description: 'Too many codes asked for recently' }
+      }
+    }
+  },
+  '/me/merges': {
+    post: {
+      security: [{ bearer: [] }],
+      summary: 'Merge another account of yours into this one',
+      description:
+        'The caller’s account stays, and the other closes: its teams, roles, history and follows become the caller’s, its sessions and keys end, and signing in with its address opens the caller’s. It cannot be undone. When the node sends account mail (`/node/mail`), the address of each of the two accounts is told. Show that the other account is yours with exactly one of a live API key of it that holds every permission, or the code `POST /me/merges/codes` sent to its address. A machine token and Tess are refused; an API key needs `merge:write`. Hold such a key like a password: whoever has it can merge an account of their own into yours, and that account’s address then signs in to yours.',
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              oneOf: [
+                {
+                  type: 'object',
+                  required: ['apiKey'],
+                  properties: { apiKey: { type: 'string' } }
+                },
+                {
+                  type: 'object',
+                  required: ['email', 'code'],
+                  properties: {
+                    email: { type: 'string', format: 'email' },
+                    code: { type: 'string' }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      responses: {
+        200: {
+          description: 'Merged',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['userId', 'mergedUserId'],
+                properties: {
+                  userId: {
+                    type: 'string',
+                    description: 'The caller’s account, which stays'
+                  },
+                  mergedUserId: {
+                    type: 'string',
+                    description: 'The account that closed'
+                  }
+                }
+              }
+            }
+          }
+        },
+        400: { description: 'No proof, or both kinds' },
+        401: { description: 'Not signed in' },
+        403: {
+          description:
+            'The proof opens no account; or the account is a site administrator’s or of somebody known to be under 13; or the caller is known to be under 13, or known to be 13 to 17 and the account is a guardian or adult family member of a player; or the caller is a machine token, Tess, or a key without `merge`'
+        },
+        409: {
+          description:
+            'The caller’s own account; one already merged or closed; two accounts of which either is the other’s guardian or adult family member, since a guardian and their player are two people; or two people who cannot be one, such as players of opposing teams of a game'
+        },
+        429: { description: 'Too many proofs that opened nothing' }
       }
     }
   }
@@ -3799,6 +3894,7 @@ export function openApiDocument(version: string): OpenApiDocument {
       ...gamePlanPaths(errorResponse),
       ...accountPaths,
       ...apiKeyPaths,
+      ...mergePaths,
       ...pushPaths,
       ...graphqlPaths,
       '/me/builds': {
@@ -8091,9 +8187,9 @@ export function openApiDocument(version: string): OpenApiDocument {
       '/node/mail': {
         get: {
           summary:
-            'Whether a node administrator is sending invitations and added notices',
+            'Whether a node administrator is sending invitations, added notices and merged-account notices',
           description:
-            'Sign-in codes are not this setting. False, the default, sends none of the other mail.',
+            'Sign-in codes and merge codes are not this setting. False, the default, sends none of the other mail.',
           security: [{ bearer: [] }],
           responses: {
             200: {
@@ -8116,7 +8212,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         put: {
           summary: 'A node administrator turns account mail on or off',
           description:
-            'Invitations and notices that somebody was added follow this switch. Sign-in codes keep sending either way.',
+            'Invitations, notices that somebody was added, and the notices to the owners of two accounts that were merged follow this switch. Sign-in codes and merge codes keep sending either way.',
           security: [{ bearer: [] }],
           requestBody: {
             required: true,

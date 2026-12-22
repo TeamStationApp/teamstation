@@ -16,7 +16,7 @@ import { withoutNames } from '../../common/scoring/storedNames'
 import { userIdOfGumbo } from '../../common/userId'
 import { type AccountHarness, accountHarness } from '../../test/accountHarness'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
-import { closeInto } from '../admin/people'
+import { closeInto as mergeInto, type Merge } from '../admin/people'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { addPlayEvents } from '../events/playEventTimes'
@@ -33,6 +33,41 @@ function unnamed(game: StoredGame): StoredGame {
     plays: game.plays.map(play => withoutNames(play)),
     currentPlay: withoutNames(game.currentPlay)
   }
+}
+
+/** What a merge came to: what it did, or why it was refused. */
+async function outcomeOf(work: Promise<Merge>): Promise<unknown> {
+  return await work.catch((error: unknown) => {
+    if (!(error instanceof HttpError)) throw error
+    return { code: error.code, message: error.message, details: error.details }
+  })
+}
+
+/**
+ * The merge an operator runs, once the merge a request runs has given the
+ * same answer and been taken back. So every case here holds both the check of
+ * every game and the bounded one.
+ */
+async function closeInto(
+  db: Kysely<Database>,
+  closing: string,
+  keeping: string
+): Promise<Merge> {
+  if (db.isTransaction) return await mergeInto(db, closing, keeping)
+  const undo = new Error('Take the merge back')
+  let done: Merge | undefined
+  const bounded = await outcomeOf(
+    atomic(db, async trx => {
+      done = await mergeInto(trx, closing, keeping, { bounded: true })
+      throw undo
+    }).catch((error: unknown) => {
+      if (error !== undo || done == null) throw error
+      return done
+    })
+  )
+  const whole = mergeInto(db, closing, keeping)
+  expect(bounded).deep.equals(await outcomeOf(whole))
+  return await whole
 }
 
 describe('account merges preserve distinct physical scoring roles', function () {
@@ -1164,4 +1199,125 @@ describe('account merges preserve distinct physical scoring roles', function () 
           )
         }
       })
+
+  it('finds a player left out, and a cancelled game with an at-bat left behind', async () => {
+    await member(101, 'away')
+    await setRostered(fixture.db, actor, context.gamePk, {
+      side: 'away',
+      userId: userIdOfGumbo(101),
+      rostered: false
+    })
+    await post(await pitches(['B', 'B', 'B', 'B', 'B']))
+    await fixture.db.deleteFrom('memberships').execute()
+    await fixture.db.updateTable('games').set({ status: 'cancelled' }).execute()
+    await refusal(closeInto(fixture.db, userIdOfGumbo(102), userIdOfGumbo(101)))
+  })
+
+  it('checks every game for an operator, and for a request those with a play of either', async () => {
+    await post(
+      await pitches(
+        ['B', 'B', 'B', 'B'],
+        [{ type: 'gameFlow', kind: 'endGame' }]
+      )
+    )
+    await fixture.db.updateTable('games').set({ status: 'final' }).execute()
+    // Named in opposing lineups, and in no play.
+    const [closing, keeping] = [userIdOfGumbo(112), userIdOfGumbo(104)]
+    const error = await refusal(mergeInto(fixture.db, closing, keeping))
+    expect(error.message).includes('opposing teams')
+    expect(
+      (await mergeInto(fixture.db, closing, keeping, { bounded: true })).closed
+    ).equals(true)
+  })
+
+  it('reads no more games or plays when the node holds ten times as many', async () => {
+    await member(101, 'away')
+    await member(102, 'away')
+    await post(await pitches(['C', 'C', 'C', 'B']))
+    await fixture.db
+      .insertInto('teams')
+      .values([
+        { id: 'tem_far_home', name: 'Far Hawks' },
+        { id: 'tem_far_away', name: 'Far Owls' }
+      ])
+      .execute()
+    /** Finished games of two other teams, each with a play of theirs. */
+    const addGames = async (from: number, to: number): Promise<void> => {
+      await fixture.db.connection().execute(async db => {
+        // Vacuum marks a page all-visible only once its rows' commits are
+        // flushed, and an index-only scan counts no row of a marked page.
+        await sql`set synchronous_commit = on`.execute(db)
+        try {
+          await sql`insert into games (id, home_team_id, away_team_id, start_at, status, guests)
+            select 'gam_far_' || n, 'tem_far_home', 'tem_far_away',
+              '2025-01-01T00:00:00Z'::timestamptz + n * interval '1 minute', 'final',
+              '{"tem_far_home": [115], "tem_far_away": []}'::jsonb
+            from generate_series(${from}::int, ${to}::int) n`.execute(db)
+          await sql`insert into events (id, "gameId", gumbo)
+            select 'evt_far_' || n, 'gam_far_' || n,
+              '{"about": {"atBatIndex": 0}, "matchup": {"batter": {"id": 115}, "pitcher": {"id": 116}}}'::jsonb
+            from generate_series(${from}::int, ${to}::int) n`.execute(db)
+          for (const table of [
+            'games',
+            'events',
+            'event_players',
+            'memberships'
+          ])
+            await sql`vacuum (analyze) ${sql.table(table)}`.execute(db)
+        } finally {
+          await sql`reset synchronous_commit`.execute(db)
+        }
+      })
+    }
+    /** The rows this session has read of each table and not yet reported. */
+    const counted = async (
+      trx: AccountHarness['db']
+    ): Promise<Record<string, number>> => {
+      const { rows } = await sql<{ relname: string; read: string }>`
+        select relname, seq_tup_read + coalesce(idx_tup_fetch, 0) as read
+        from pg_stat_xact_user_tables
+        where relid in ('games'::regclass, 'events'::regclass,
+          'event_players'::regclass)`.execute(trx)
+      return Object.fromEntries(
+        rows.map(row => [row.relname, Number(row.read)])
+      )
+    }
+    /** The rows a merge, then taken back, read of each table. */
+    const rowsRead = async (): Promise<Record<string, number>> => {
+      const undo = new Error('Take the merge back')
+      let read: Record<string, number> = {}
+      await atomic(fixture.db, async trx => {
+        await sql`set local max_parallel_workers_per_gather = 0`.execute(trx)
+        // What the setup read on this connection may still be counted.
+        const before = await counted(trx)
+        const merged = await mergeInto(
+          trx,
+          userIdOfGumbo(102),
+          userIdOfGumbo(101),
+          { bounded: true }
+        )
+        expect(merged.closed).equals(true)
+        read = Object.fromEntries(
+          Object.entries(await counted(trx)).map(([table, rows]) => [
+            table,
+            rows - before[table]
+          ])
+        )
+        throw undo
+      }).catch((error: unknown) => {
+        if (error !== undo) throw error
+      })
+      return read
+    }
+    await addGames(1, 2000)
+    const few = await rowsRead()
+    await addGames(2001, 20000)
+    const many = await rowsRead()
+    // A scan of either node would read 2,000 rows of a table or more.
+    for (const table of ['games', 'events', 'event_players']) {
+      expect(few[table], `${table}, few`).within(1, 50)
+      expect(many[table], `${table}, many`).within(1, 50)
+      expect(many[table], table).at.most(few[table])
+    }
+  })
 })

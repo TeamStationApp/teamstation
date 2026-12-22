@@ -6,7 +6,11 @@ import { describe, it } from 'mocha'
 import { accountHarness } from '../../test/accountHarness'
 import { authRoutes } from '../routes/auth'
 import type { SmtpSettings } from '../serverConfig'
-import { accountCodeSender, deliverSignInCode } from './codeDelivery'
+import {
+  accountCodeSender,
+  deliverSignInCode,
+  mergeCodeSender
+} from './codeDelivery'
 
 const smtp: SmtpSettings = {
   host: 'mail.example.com',
@@ -112,6 +116,35 @@ describe('production sign-in code delivery adapter', function () {
     } finally {
       await h.close()
     }
+  })
+})
+
+describe('mergeCodeSender', function () {
+  it('logs who a code went to and never the code, mail configured or not', async function () {
+    const logged: string[] = []
+    const mailed: Array<[string, string]> = []
+    const options: Parameters<typeof mergeCodeSender>[1] = {
+      send: async (_smtp, to, code) => {
+        mailed.push([to, code])
+        return { accepted: 1, messageId: 'id' }
+      },
+      logger: {
+        log: (line: string) => logged.push(line),
+        error: (line: string) => logged.push(line)
+      }
+    }
+    await mergeCodeSender(smtp, options)('person@example.test', '123456')
+    expect(mailed).deep.equals([['person@example.test', '123456']])
+    expect(logged).deep.equals([
+      'merge code sent to person@example.test: 1 accepted, id id'
+    ])
+    const refused = await mergeCodeSender({ ...smtp, host: '' }, options)(
+      'person@example.test',
+      '123456'
+    ).catch((error: unknown) => String(error))
+    expect(refused).equals('Error: Email is not configured')
+    expect(mailed).length(1)
+    expect(logged).length(1)
   })
 })
 
