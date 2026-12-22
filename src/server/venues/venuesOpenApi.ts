@@ -137,7 +137,7 @@ export function venuePaths(errorResponse: unknown): Record<string, unknown> {
         summary: 'List or search venues',
         security: [{ bearer: [] }],
         description:
-          'With league, the venues those leagues own or are claiming. Without query: the caller’s leagues’ venues, then other claimed venues, nearest to near first. With query: matches the caller’s leagues own, then claimed, then unclaimed, then Google places not yet in the registry (id null). With place, the one venue for that Google place: the registry’s, or the place itself with id null; each item is then a full venue.',
+          'With league, the venues those leagues own, are claiming or, for a league the caller administers, use for scheduling come first, each with league true, and without query they are all that is listed. Without query: the caller’s leagues’ venues, then other claimed venues, nearest to near first. With query: matches the caller’s leagues own, then claimed, then unclaimed, then Google places not yet in the registry (id null). With place, the one venue for that Google place: the registry’s, or the place itself with id null; each item is then a full venue.',
         parameters: [
           {
             name: 'query',
@@ -156,7 +156,8 @@ export function venuePaths(errorResponse: unknown): Record<string, unknown> {
             name: 'league',
             in: 'query',
             schema: { type: 'array', items: { type: 'string' } },
-            description: 'Repeatable; omitted applies no league filter.'
+            description:
+              'Repeatable; the leagues whose venues come first. Omitted, no venue is marked as a league’s.'
           },
           {
             name: 'place',
@@ -167,7 +168,10 @@ export function venuePaths(errorResponse: unknown): Record<string, unknown> {
           }
         ],
         responses: {
-          200: { description: '{ items }: venue summaries, or full venues' },
+          200: {
+            description:
+              '{ items }: venue summaries, each with `league`, true for one of the asked leagues’ venues, or full venues'
+          },
           ...errors
         }
       },

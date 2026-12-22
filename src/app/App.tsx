@@ -122,6 +122,7 @@ import {
   parseRoute,
   type Route,
   routePath,
+  type RunContext,
   safeNext,
   venueLeagueContext,
   type When
@@ -221,7 +222,9 @@ import { clearHomeListExpanded } from './screens/homeListExpanded'
 import { HomeScreen } from './screens/HomeScreen'
 import { JoinScreen } from './screens/JoinScreen'
 import { LeagueFieldTimesScreen } from './screens/LeagueFieldTimesScreen'
+import { LeagueSearchScreen } from './screens/LeagueSearchScreen'
 import { LoginScreen } from './screens/LoginScreen'
+import { SeasonGate } from './screens/NeedsSeason'
 import { NewApiKeyScreen } from './screens/NewApiKeyScreen'
 import { NodeAdministrationScreen } from './screens/NodeAdministrationScreen'
 import {
@@ -238,6 +241,7 @@ import { PromoteExternalScreen } from './screens/PromoteExternalScreen'
 import { ScheduleDivisionScreen } from './screens/ScheduleDivisionScreen'
 import { SchedulePreviewScreen } from './screens/SchedulePreviewScreen'
 import { SearchScreen, type SearchSocketFactory } from './screens/SearchScreen'
+import { SeasonPickScreen } from './screens/SeasonPickScreen'
 import { SeasonScreen } from './screens/SeasonScreen'
 import { SeasonSettingsScreen } from './screens/SeasonSettingsScreen'
 import { SignInLinkScreen } from './screens/SignInLinkScreen'
@@ -3011,8 +3015,8 @@ function Shell(props: AppProps): React.ReactElement {
         onLink={choice => {
           push(linkFrame(choice))
         }}
-        onAutoScheduler={league => {
-          push({ name: 'autoScheduler', leagueId: league.id })
+        onAutoScheduler={(league, seasonId) => {
+          push({ name: 'autoScheduler', leagueId: league.id, seasonId })
         }}
       />
     ) : top.name === 'seasonSettings' ? (
@@ -3089,14 +3093,41 @@ function Shell(props: AppProps): React.ReactElement {
       />
     ) : top.name === 'autoScheduler' ? (
       <AutoSchedulerScreen
-        key={top.leagueId}
+        key={`${top.leagueId}:${top.seasonId ?? ''}`}
         client={client}
         leagueId={top.leagueId}
-        onFieldManager={() => {
-          push({ name: 'fieldManager', leagueId: top.leagueId })
+        seasonId={top.seasonId}
+        onBack={pop}
+        onOpenLeagueSearch={seasonId => {
+          push({
+            name: 'schedulerLeagues',
+            leagueId: top.leagueId,
+            ...runSeason(seasonId)
+          })
         }}
-        onOpenDivision={divisionId => {
-          push({ name: 'scheduleDivision', leagueId: top.leagueId, divisionId })
+        onOpenLeague={id => {
+          push({ name: 'group', kind: 'league', id })
+        }}
+        onOpenSeasons={(seasonLeagueId, seasonId) => {
+          push({
+            name: 'schedulerSeasons',
+            leagueId: top.leagueId,
+            seasonLeagueId,
+            ...runSeason(seasonId)
+          })
+        }}
+        onFieldManager={(leagueId, seasonId) => {
+          push({
+            name: 'fieldManager',
+            ...runLeague(top.leagueId, leagueId, seasonId)
+          })
+        }}
+        onOpenDivision={(leagueId, divisionId, seasonId) => {
+          push({
+            name: 'scheduleDivision',
+            ...runLeague(top.leagueId, leagueId, seasonId),
+            divisionId
+          })
         }}
         onOpenDivisionPage={divisionId => {
           // Its page, from which Back returns here.
@@ -3108,85 +3139,182 @@ function Shell(props: AppProps): React.ReactElement {
             })
             .catch(() => undefined)
         }}
-        onOpenPracticePreview={previewId => {
-          push({ name: 'practicePreview', leagueId: top.leagueId, previewId })
+        onOpenPracticePreview={(previewId, seasonId) => {
+          push({
+            name: 'practicePreview',
+            leagueId: top.leagueId,
+            previewId,
+            ...runSeason(seasonId)
+          })
         }}
-        onOpenPreview={previewId => {
-          push({ name: 'schedulePreview', leagueId: top.leagueId, previewId })
+        onOpenPreview={(previewId, seasonId) => {
+          push({
+            name: 'schedulePreview',
+            leagueId: top.leagueId,
+            previewId,
+            ...runSeason(seasonId)
+          })
         }}
-        onOpenRanks={(rankLeagueId, kind) => {
+        onOpenRanks={(rankLeagueId, kind, seasonId) => {
           push({
             name: 'schedulerRanks',
             leagueId: top.leagueId,
             rankLeagueId,
-            kind
+            kind,
+            ...runSeason(seasonId)
           })
         }}
       />
-    ) : top.name === 'schedulerRanks' ? (
-      <FieldRanksScreen
-        key={`${top.rankLeagueId}:${top.kind}`}
-        client={client}
-        leagueId={top.rankLeagueId}
-        kind={top.kind}
-        onBack={pop}
-        onNotice={notify}
-      />
-    ) : top.name === 'practicePreview' ? (
-      <PracticePreviewScreen
-        key={top.previewId}
-        client={client}
-        previewId={top.previewId}
-        onDiscarded={pop}
-      />
-    ) : top.name === 'schedulePreview' ? (
-      <SchedulePreviewScreen
-        key={top.previewId}
-        client={client}
-        leagueId={top.leagueId}
-        previewId={top.previewId}
-        onOpenPreview={previewId => {
-          replace({
-            name: 'schedulePreview',
-            leagueId: top.leagueId,
-            previewId
-          })
-        }}
-      />
-    ) : top.name === 'divisionPractices' ? (
-      <DivisionPracticesScreen
-        key={top.divisionId}
-        client={client}
-        leagueId={top.leagueId}
-        divisionId={top.divisionId}
-        onNotice={notify}
-      />
-    ) : top.name === 'scheduleDivision' ? (
-      <ScheduleDivisionScreen
-        onOpenPractices={() => {
-          push({
-            name: 'divisionPractices',
-            leagueId: top.leagueId,
-            divisionId: top.divisionId
-          })
-        }}
-        key={top.divisionId}
-        client={client}
-        leagueId={top.leagueId}
-        divisionId={top.divisionId}
-        onNotice={notify}
-      />
-    ) : top.name === 'fieldManager' ? (
-      <FieldManagerScreen
+    ) : top.name === 'schedulerLeagues' ? (
+      <SeasonGate
         key={top.leagueId}
         client={client}
-        onOpenVenue={venueId => {
-          push({ name: 'venue', venueId, leagueId: top.leagueId })
-        }}
-        onOpenPlace={placeId => {
-          push({ name: 'venuePlace', placeId, leagueId: top.leagueId })
-        }}
-      />
+        leagueId={top.leagueId}
+        onBack={pop}
+      >
+        <LeagueSearchScreen
+          key={top.leagueId}
+          client={client}
+          leagueId={top.leagueId}
+          runSeasonId={top.runSeasonId}
+          onOpenLeague={id => {
+            push({ name: 'group', kind: 'league', id })
+          }}
+        />
+      </SeasonGate>
+    ) : top.name === 'schedulerSeasons' ? (
+      <SeasonGate
+        key={top.leagueId}
+        client={client}
+        leagueId={top.leagueId}
+        onBack={pop}
+      >
+        <SeasonPickScreen
+          key={top.seasonLeagueId}
+          client={client}
+          leagueId={top.leagueId}
+          seasonLeagueId={top.seasonLeagueId}
+          runSeasonId={top.runSeasonId}
+          onDone={pop}
+        />
+      </SeasonGate>
+    ) : top.name === 'schedulerRanks' ? (
+      <SeasonGate
+        key={top.leagueId}
+        client={client}
+        leagueId={top.leagueId}
+        onBack={pop}
+      >
+        <FieldRanksScreen
+          key={`${top.rankLeagueId}:${top.kind}`}
+          client={client}
+          leagueId={top.rankLeagueId}
+          runLeagueId={top.leagueId}
+          runSeasonId={top.runSeasonId}
+          kind={top.kind}
+          onBack={pop}
+          onNotice={notify}
+        />
+      </SeasonGate>
+    ) : top.name === 'practicePreview' ? (
+      <SeasonGate
+        key={top.leagueId}
+        client={client}
+        leagueId={top.leagueId}
+        onBack={pop}
+      >
+        <PracticePreviewScreen
+          key={top.previewId}
+          client={client}
+          previewId={top.previewId}
+          onDiscarded={pop}
+        />
+      </SeasonGate>
+    ) : top.name === 'schedulePreview' ? (
+      <SeasonGate
+        key={top.leagueId}
+        client={client}
+        leagueId={top.leagueId}
+        onBack={pop}
+      >
+        <SchedulePreviewScreen
+          key={top.previewId}
+          client={client}
+          leagueId={top.leagueId}
+          previewId={top.previewId}
+          onOpenPreview={previewId => {
+            replace({
+              name: 'schedulePreview',
+              leagueId: top.leagueId,
+              previewId,
+              ...runSeason(top.runSeasonId)
+            })
+          }}
+        />
+      </SeasonGate>
+    ) : top.name === 'divisionPractices' ? (
+      <SeasonGate
+        key={top.runLeagueId ?? top.leagueId}
+        client={client}
+        leagueId={top.runLeagueId ?? top.leagueId}
+        onBack={pop}
+      >
+        <DivisionPracticesScreen
+          key={top.divisionId}
+          client={client}
+          leagueId={top.leagueId}
+          runLeagueId={top.runLeagueId}
+          divisionId={top.divisionId}
+          onNotice={notify}
+        />
+      </SeasonGate>
+    ) : top.name === 'scheduleDivision' ? (
+      <SeasonGate
+        key={top.runLeagueId ?? top.leagueId}
+        client={client}
+        leagueId={top.runLeagueId ?? top.leagueId}
+        onBack={pop}
+      >
+        <ScheduleDivisionScreen
+          onOpenPractices={() => {
+            push({
+              name: 'divisionPractices',
+              leagueId: top.leagueId,
+              divisionId: top.divisionId,
+              ...(top.runLeagueId == null
+                ? {}
+                : { runLeagueId: top.runLeagueId }),
+              ...runSeason(top.runSeasonId)
+            })
+          }}
+          key={top.divisionId}
+          client={client}
+          leagueId={top.leagueId}
+          runLeagueId={top.runLeagueId}
+          divisionId={top.divisionId}
+          onNotice={notify}
+        />
+      </SeasonGate>
+    ) : top.name === 'fieldManager' ? (
+      <SeasonGate
+        key={top.runLeagueId ?? top.leagueId}
+        client={client}
+        leagueId={top.runLeagueId ?? top.leagueId}
+        onBack={pop}
+      >
+        <FieldManagerScreen
+          key={top.leagueId}
+          client={client}
+          leagueId={top.leagueId}
+          runLeagueId={top.runLeagueId}
+          onOpenVenue={venueId => {
+            push({ name: 'venue', venueId, leagueId: top.leagueId })
+          }}
+          onOpenPlace={placeId => {
+            push({ name: 'venuePlace', placeId, leagueId: top.leagueId })
+          }}
+        />
+      </SeasonGate>
     ) : top.name === 'venue' || top.name === 'venuePlace' ? (
       <VenueScreen
         // The same screen once its place is registered and has its own address.
@@ -3378,9 +3506,6 @@ function Shell(props: AppProps): React.ReactElement {
         }}
         onCreateSeason={league => {
           push({ name: 'createSeason', leagueId: league.id })
-        }}
-        onAutoScheduler={league => {
-          push({ name: 'autoScheduler', leagueId: league.id })
         }}
         onCreateGame={group => {
           if (group.kind !== 'league')
@@ -4917,6 +5042,27 @@ function linkFrame(choice: GroupLinkChoice): Pushed {
   }
 }
 
+/** The season of a run, for the address of one of its screens. */
+function runSeason(seasonId: string | undefined): { runSeasonId?: string } {
+  return seasonId == null ? {} : { runSeasonId: seasonId }
+}
+
+/**
+ * The league a screen of `runLeagueId`'s Auto-Scheduler acts for, and the
+ * run it is a screen of.
+ */
+function runLeague(
+  runLeagueId: string,
+  leagueId: string,
+  seasonId: string | undefined
+): { leagueId: string } & RunContext {
+  return {
+    leagueId,
+    ...(leagueId === runLeagueId ? {} : { runLeagueId }),
+    ...runSeason(seasonId)
+  }
+}
+
 export /**
  * What a link opens on top of its tab.
  *
@@ -4947,21 +5093,32 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
   if (
     route.name === 'autoScheduler' ||
     route.name === 'fieldManager' ||
+    route.name === 'schedulerLeagues' ||
+    route.name === 'schedulerSeasons' ||
     route.name === 'schedulerRanks' ||
     route.name === 'divisionPractices' ||
     route.name === 'scheduleDivision' ||
     route.name === 'practicePreview' ||
     route.name === 'schedulePreview'
   ) {
+    // A screen acting for another league of a run is still that run's.
+    const runLeagueId =
+      ('runLeagueId' in route ? route.runLeagueId : undefined) ?? route.leagueId
     const league = {
       name: 'group' as const,
       kind: 'league' as const,
-      id: route.leagueId
+      id: runLeagueId
     }
-    const scheduler = {
-      name: 'autoScheduler' as const,
-      leagueId: route.leagueId
-    }
+    const scheduler =
+      route.name === 'autoScheduler'
+        ? route
+        : {
+            name: 'autoScheduler' as const,
+            leagueId: runLeagueId,
+            ...(route.runSeasonId == null
+              ? {}
+              : { seasonId: route.runSeasonId })
+          }
     // A division's practices open from its last step, so they sit over it.
     return {
       [tab]:
@@ -4971,11 +5128,7 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
             ? [
                 league,
                 scheduler,
-                {
-                  name: 'scheduleDivision' as const,
-                  leagueId: route.leagueId,
-                  divisionId: route.divisionId
-                },
+                { ...route, name: 'scheduleDivision' as const },
                 route
               ]
             : [league, scheduler, route]
