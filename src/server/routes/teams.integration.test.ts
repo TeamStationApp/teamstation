@@ -7,6 +7,13 @@ import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
 import {
+  ADVANCED_BATTING_RATES,
+  ADVANCED_PITCHING_RATES,
+  emptyAdvancedStats,
+  RISP_BATTING_RATES,
+  RISP_PITCHING_RATES
+} from '../../common/advancedStats'
+import {
   checkGameRulesForGame,
   type GameRulesForGame
 } from '../../common/gameRules/forGame'
@@ -18,6 +25,7 @@ import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
+import { advancedWorld } from '../../test/advancedWorld'
 import {
   type GuardianFixture,
   guardianFixture
@@ -1710,5 +1718,108 @@ describe('GET /teams/:teamId/stats with and without the flags', function () {
     for (const line of [...batting.lines, ...pitching.lines])
       for (const key of ['mbaAb', 'mbaH', 'mbaRoe'])
         expect(line).not.has.property(key)
+  })
+})
+
+describe('GET /teams/:teamId/stats?advanced=true, over posted plays', function () {
+  this.timeout(120000)
+  const world = advancedWorld('team_advanced')
+  const read = async (path: string): Promise<any[]> => {
+    const { status, body } = await world.ask(path)
+    expect(status, path).equals(200)
+    return body
+  }
+  /** The figures of `keys` that no line has above 0. */
+  const missing = (lines: any[], keys: readonly string[]): string[] =>
+    keys.filter(key => !lines.some(line => line[key] > 0))
+
+  it('answers every batting stat', async function () {
+    const lines = (await read(`/teams/${world.away}/stats?advanced=true`)).map(
+      line => line.advanced
+    )
+    const { risp, ...counts } = emptyAdvancedStats().batting
+    expect(
+      missing(lines, [...Object.keys(counts), 'ci', 'xbh', 'tb'])
+    ).deep.equals([])
+    expect(
+      missing(
+        lines.map(line => line.risp),
+        [...Object.keys(risp), 'tb']
+      )
+    ).deep.equals([])
+    expect(
+      missing(
+        lines.map(line => line.rates),
+        ADVANCED_BATTING_RATES
+      )
+    ).deep.equals([])
+    expect(
+      missing(
+        lines.map(line => line.risp.rates),
+        RISP_BATTING_RATES
+      )
+    ).deep.equals([])
+  })
+
+  it('answers every pitching stat, and one pitcher’s as his plays make them', async function () {
+    const table = await read(
+      `/teams/${world.home}/stats?kind=pitching&advanced=true`
+    )
+    const lines = table.map(line => line.advanced)
+    const { risp, ...counts } = emptyAdvancedStats().pitching
+    expect(missing(lines, Object.keys(counts))).deep.equals([])
+    // `strikes` and `pitches` are unknown over a game without its pitches.
+    expect(
+      missing(
+        lines.map(line => line.risp),
+        Object.keys(risp)
+      )
+    ).deep.equals([])
+    expect(
+      missing(
+        lines.map(line => line.rates),
+        ADVANCED_PITCHING_RATES
+      )
+    ).deep.equals([])
+    expect(
+      missing(
+        lines.map(line => line.risp.rates),
+        RISP_PITCHING_RATES
+      )
+    ).deep.equals([])
+
+    const [starter] = await read(
+      `/teams/${world.home}/stats?kind=pitching&divisionId=${world.divisions.full}&advanced=true`
+    )
+    expect(starter).deep.include({
+      userId: world.userId(11),
+      pitches: 56,
+      outs: 14
+    })
+    expect(starter.advanced.rates).deep.include({
+      pPerIp: 12,
+      pPerBf: 2.074,
+      bbPerInn: 0.857,
+      kPerBf: 0.111,
+      kPerBb: 0.75
+    })
+    // A total over games, so none here, one game or not.
+    for (const line of table) expect(line).not.has.property('lbfp')
+  })
+
+  it('answers it with the flags too, and not unless asked', async function () {
+    const path = `/teams/${world.away}/stats`
+    const { body } = await world.ask(`${path}?withFlags=true&advanced=true`)
+    expect(body.lines[0].advanced).an('object')
+    for (const line of await read(path))
+      expect(line).not.has.property('advanced')
+  })
+
+  it('refuses a reader outside the team as it did', async function () {
+    const refused = await world.ask(`/teams/${world.away}/stats`, 'stranger')
+    expect(refused.status).equals(403)
+    expect(
+      await world.ask(`/teams/${world.away}/stats?advanced=true`, 'stranger')
+    ).deep.equals(refused)
   })
 })

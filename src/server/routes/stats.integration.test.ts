@@ -16,6 +16,7 @@ import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
+import { advancedWorld } from '../../test/advancedWorld'
 import {
   type CrossDivisionWorld,
   crossDivisionWorld
@@ -1357,5 +1358,120 @@ describe('one player’s figures by the games’ rules', function () {
     ).deep.equals(['A', 'C'])
     for (const key of ['mbaAb', 'mbaH', 'mbaRoe'])
       expect(line).not.has.property(key)
+  })
+})
+
+describe('one player’s advanced figures', function () {
+  this.timeout(120000)
+  const world = advancedWorld('player_advanced')
+  const read = async (player: number, query = ''): Promise<any> => {
+    const { status, body } = await world.ask(
+      `/players/${world.userId(player)}/stats${query}`
+    )
+    expect(status, query).equals(200)
+    return body
+  }
+  /** Batter 1 in the game with pitches: a strikeout, a single after two
+   * strikes, a double and a ground out. */
+  const FULL = {
+    qab: 2,
+    pitchedPa: 4,
+    ps: 10,
+    twoStrikeThree: 1,
+    ld: 1,
+    gb: 2,
+    hhb: 1,
+    xbh: 1,
+    tb: 3
+  }
+  const FULL_RATES = {
+    qabPct: 0.5,
+    bbPerK: 0,
+    contactPct: 0.75,
+    ldPct: 0.333,
+    fbPct: 0,
+    gbPct: 0.667,
+    babip: 0.667,
+    psPerPa: 2.5,
+    twoStrikeThreePct: 0.25,
+    sixPitchPct: 0
+  }
+
+  it('sums a career, its rates over the plays that have what each needs', async function () {
+    const { batting, splits } = await read(1, '?advanced=true')
+    expect(batting.pa).equals(5)
+    // The walk whose pitches nobody recorded is a quality at-bat too.
+    expect(batting.advanced).deep.include({ ...FULL, qab: 3 })
+    expect(batting.advanced.rates).deep.equals({
+      ...FULL_RATES,
+      paPerBb: 5,
+      bbPerK: 1
+    })
+    expect(splits.by).equals('team')
+    expect(splits.batting[0].line.advanced).deep.equals(batting.advanced)
+
+    const { pitching } = await read(11, '?advanced=true')
+    expect(pitching.outs).equals(17)
+    expect(pitching.advanced).deep.include({
+      ipPitches: 56,
+      ipOuts: 14,
+      pitchedBf: 27,
+      cleanInnings: 1,
+      shortInnings: 2,
+      noWalkInnings: 1,
+      // One of them in the game without pitches.
+      leadoffWalks: 3,
+      leadoffWalksScored: 2,
+      walksScored: 2
+    })
+    expect(pitching.advanced.rates).deep.include({ pPerIp: 12, pPerBf: 2.074 })
+  })
+
+  it('narrows to a division, a team and a year, in the total and its games', async function () {
+    const full = `divisionId=${world.divisions.full}`
+    for (const filter of [full, 'year=2026']) {
+      const { batting, splits } = await read(1, `?${filter}&advanced=true`)
+      expect(batting.advanced, filter).deep.include(FULL)
+      expect(batting.advanced.rates, filter).deep.equals(FULL_RATES)
+      expect(splits.by).equals('game')
+      expect(splits.batting).to.have.length(1)
+      expect(splits.batting[0].line.advanced).deep.equals(batting.advanced)
+    }
+    const { batting, splits } = await read(
+      1,
+      `?teamId=${world.away}&advanced=true`
+    )
+    expect(batting.advanced.qab).equals(3)
+    expect(splits.batting.map((row: any) => row.line.advanced.qab)).deep.equals(
+      [2, 1]
+    )
+  })
+
+  it('answers none of it unless asked', async function () {
+    for (const query of ['', '?year=2026', '?advanced=false']) {
+      const { batting, pitching, splits } = await read(1, query)
+      for (const line of [
+        batting,
+        pitching,
+        ...[...splits.batting, ...splits.pitching].map((row: any) => row.line)
+      ])
+        expect(line, query).not.has.property('advanced')
+    }
+  })
+
+  it('has LBFP on a pitcher’s game rows, and on nothing else', async function () {
+    const games = await read(11, `?teamId=${world.home}`)
+    expect(
+      games.splits.pitching.map(({ line }: any) => [line.pitches, line.lbfp])
+    ).deep.equals([
+      [56, 55],
+      [null, null]
+    ])
+    expect(games.pitching).not.has.property('lbfp')
+    const career = await read(11)
+    expect(career.splits.pitching[0].line).not.has.property('lbfp')
+    expect(career.pitching).not.has.property('lbfp')
+    for (const row of games.splits.batting)
+      expect(row.line).not.has.property('lbfp')
   })
 })

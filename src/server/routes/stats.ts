@@ -26,6 +26,7 @@ import {
   statDivisionOn
 } from '../seasons/crossDivision'
 import {
+  advancedTotals,
   battingLines,
   battingRates,
   mbaCounts,
@@ -33,6 +34,8 @@ import {
   opponentSplitsByUser,
   pitchingLines,
   pitchingRates,
+  withAdvancedBatting,
+  withAdvancedPitching,
   withGameRules
 } from '../stats'
 import { divisionParticipants, divisionResults } from '../stats/divisionTeams'
@@ -94,12 +97,13 @@ export function statsRoutes(
       // The rows come back under whichever id was current when each game was
       // written, and a total grouped by that id would be one line per team
       // again. They are one person here, so they carry one id.
-      const read = (await statRows(db, { userIds: person.userIds })).map(
-        row => ({
-          ...row,
-          userId: person.userId
-        })
-      )
+      const advanced = req.query.advanced === 'true'
+      const read = (
+        await statRows(db, { userIds: person.userIds, advanced })
+      ).map(row => ({
+        ...row,
+        userId: person.userId
+      }))
       // Each game's locked rules, read once: the ERA basis, MBA, whether it
       // splits by opponent class, and the columns.
       const rules = await gameStatRules(
@@ -148,13 +152,15 @@ export function statsRoutes(
 
       const [batting] = battingLines(chosen)
       const [pitching] = pitchingLines(chosen)
+      const totals = advanced ? advancedTotals(chosen) : undefined
       // The rows the totals are the sum of: a team each for a career, a game
       // each once the page is narrowed to a division, a team or a year.
       const splits = await playerSplits(
         db,
         chosen,
         divisionId == null && teamId == null && year == null ? 'team' : 'game',
-        statFlags
+        statFlags,
+        advanced
       )
 
       const divisions = new Map<string, { name: string; year: number | null }>()
@@ -190,7 +196,8 @@ export function statsRoutes(
                   batting,
                   statFlags,
                   mbaCounts(chosen).get(batting.userId)
-                )
+                ),
+                ...withAdvancedBatting(batting, totals)
               },
         pitching:
           pitching == null
@@ -198,7 +205,8 @@ export function statsRoutes(
             : {
                 ...pitching,
                 ip: inningsPitched(pitching.outs),
-                rates: pitchingRates(pitching)
+                rates: pitchingRates(pitching),
+                ...withAdvancedPitching(pitching, totals)
               },
         // Newest division first, then teams by name: a list whose order is
         // whatever Postgres returned reshuffles itself between two readings of
