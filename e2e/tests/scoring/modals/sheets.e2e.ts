@@ -50,14 +50,17 @@ async function settled(run: Sheets, id: string): Promise<void> {
   )
 }
 
-/** The field's viewport and the camera the scoring screen opens with. */
+/**
+ * The field's viewport and the camera the scoring screen opens with. On the
+ * web the viewport is the field's canvas and the camera is fitted through
+ * `scoringFrame`, as the scoring screen fits it, so a press lands on the
+ * drawn fielder whichever end Safari's address bar is at. In the app the
+ * viewport is the window and the camera is frame-less.
+ */
 async function fieldOf(run: Sheets): Promise<{
   rect: NonNullable<Node['bounds']>
   project: (x: number, z: number, y?: number) => { x: number; y: number }
 }> {
-  const { PerspectiveCamera, Vector3 } = await import('three')
-  const { applyFieldCamera } =
-    await import('../../../../src/app/field/cameraModel')
   const nodes = await run.s.nodes()
   const all = flat((await run.s.m.hierarchy()) as Node)
   const rect = (
@@ -68,6 +71,14 @@ async function fieldOf(run: Sheets): Promise<{
         ) ?? all.find(node => node.type === 'WebView'))
   )?.bounds
   assert(rect != null, 'The field viewport must be measurable')
+  if (!run.s.native) {
+    const { fieldGeometry } =
+      await import('../../../rigs/scoring/phoneWebScorer')
+    return { rect, project: fieldGeometry(rect).project }
+  }
+  const { PerspectiveCamera, Vector3 } = await import('three')
+  const { applyFieldCamera } =
+    await import('../../../../src/app/field/cameraModel')
   const camera = new PerspectiveCamera()
   applyFieldCamera(camera, {
     width: rect.width,
