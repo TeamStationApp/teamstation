@@ -1,11 +1,15 @@
 import React from 'react'
 import { View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { HIDE_MOTION, SHOW_MOTION, useEasedOpacity } from './presenceMotion'
 
 export interface RadioMarkProps {
   /** Whether this is the chosen one. */
   on: boolean
+  /** The chosen ring and its dot fade in and out, rather than swap. */
+  eases?: boolean
 }
 
 /**
@@ -28,9 +32,27 @@ export interface RadioMarkProps {
 export function RadioMark(props: RadioMarkProps): React.ReactElement {
   const { on } = props
   const styles = getStyles(useTheme())
+  if (props.eases === true) return <EasingMark on={on} />
   return (
     <View style={[styles.ring, on && styles.ringOn]}>
       {on && <View style={styles.dot} />}
+    </View>
+  )
+}
+
+/** The chosen mark fades over the ring that is always there. */
+function EasingMark({ on }: { on: boolean }): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const fade = useEasedOpacity(on ? 1 : 0, on ? SHOW_MOTION : HIDE_MOTION)
+  return (
+    <View>
+      <View style={styles.ring} />
+      <Animated.View
+        testID="radio-mark-on"
+        style={[styles.ring, styles.ringOn, styles.over, fade]}
+      >
+        <View style={styles.dot} />
+      </Animated.View>
     </View>
   )
 }
@@ -52,6 +74,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   ringOn: {
     borderColor: theme.activeColor
   },
+  over: { position: 'absolute', top: 0, left: 0 },
   dot: {
     width: theme.rem(DOT_REM),
     height: theme.rem(DOT_REM),

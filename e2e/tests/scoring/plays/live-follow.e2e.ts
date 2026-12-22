@@ -4,6 +4,7 @@ import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
+import { checkChange } from '../../../rigs/plays/changeMotion'
 import {
   gamesOf,
   latestShown,
@@ -120,6 +121,9 @@ export default defineHarness({
     'src/app/screens/GameScreen.tsx',
     'src/app/components/pinnedHead.ts',
     'src/app/components/usePinnedHead*.ts',
+    'src/app/components/GlassTabs.tsx',
+    'src/app/components/stripPlaces.ts',
+    'src/app/components/TabPages.tsx',
     'src/server/dev/fixtures/playsGame.ts'
   ],
   stack: 'isolated',
@@ -444,16 +448,46 @@ export default defineHarness({
       const scorer = await openPlaysApp(ctx, 'scorer', PHONE)
       await openScoring(scorer, games.onePitch)
       const viewer = await openPlaysApp(ctx, 'member', PHONE)
-      await openGame(viewer, games.onePitch)
-      await openPlays(viewer)
+      const still = await openPlaysApp(ctx, 'member', PHONE, {
+        reducedMotion: true
+      })
+      for (const app of [viewer, still]) {
+        await openGame(app, games.onePitch)
+        await openPlays(app)
+      }
+      /** A scorer's tap, and how both viewers' pages draw what it changes. */
+      const recorded = async (
+        name: string,
+        what: string,
+        control: string,
+        shown: boolean
+      ): Promise<void> => {
+        await recordScreen(viewer.m, ctx.runDir, name, async () => {
+          await checkChange(
+            ctx,
+            what,
+            [
+              { app: viewer, reduced: false },
+              { app: still, reduced: true }
+            ],
+            async () => {
+              await tapControl(scorer, control)
+            },
+            async app => {
+              await app.until(what, async () =>
+                (await app.pills()).includes('Plays') === shown
+                  ? true
+                  : undefined
+              )
+            }
+          )
+        })
+      }
       note(
         `viewer on the onePitch game: pills ${(await viewer.pills()).join(', ')}; tab ${await viewer.selected()}`
       )
       const withPill = await viewer.screenshot('pill-before-undo.png')
-      await tapControl(scorer, 'Undo*')
-      await viewer.until('the pill gone', async () =>
-        (await viewer.pills()).includes('Plays') ? undefined : true
-      )
+      await recorded('plays-pill-leaves', 'the pill gone', 'Undo*', false)
       await ctx.checkpoint(
         'pill-gone',
         {
@@ -484,10 +518,8 @@ export default defineHarness({
       note(
         `scorer: Undo (the only pitch); viewer: pills ${(await viewer.pills()).join(', ')}; tab ${await viewer.selected()}; address ${(await viewer.address()).replace(games.onePitch, '<onePitch>')}`
       )
-      await tapControl(scorer, 'Ball')
-      await viewer.until('the pill back', async () =>
-        (await viewer.pills()).includes('Plays') ? true : undefined
-      )
+      await recorded('plays-pill-arrives', 'the pill back', 'Ball', true)
+      expect(await viewer.selected()).equals('Info')
       note(
         `scorer: Ball; viewer: pills ${(await viewer.pills()).join(', ')}; tab ${await viewer.selected()}`
       )

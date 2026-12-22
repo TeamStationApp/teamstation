@@ -414,6 +414,23 @@ describe('tab pages', function () {
       }
     })
 
+    it('fades in what takes another page’s place at once under reduced motion, when asked to', async function () {
+      const fading = (node: HTMLElement): boolean =>
+        node.style.visibility === 'hidden' || node.style.animationName !== ''
+      const page = (name: string, fades: boolean): React.ReactElement => (
+        <TabPages page={name} index={name === 'recap' ? 0 : 1} fades={fades}>
+          <Page key={name} name={name} />
+        </TabPages>
+      )
+      await render(page('recap', true), true)
+      expect(fading(frame('recap')!), 'the page it opens on').equals(false)
+      await render(page('info', true), true)
+      expect(keys()).deep.equals(['info'])
+      expect(fading(frame('info')!), 'the next').equals(true)
+      await render(page('recap', false), true)
+      expect(fading(frame('recap')!), 'not asked to').equals(false)
+    })
+
     it('hides a kept page outright under reduced motion', async function () {
       await render(kept('upcoming', 0), true)
       await render(kept('past', 1), true)
@@ -539,6 +556,24 @@ describe('tab pages', function () {
     beforeEach(() => {
       heads.clear()
       slidings.clear()
+    })
+
+    it('fades in only what is under the pills under reduced motion, when asked to', async function () {
+      const fading = (node: HTMLElement): boolean =>
+        node.style.visibility === 'hidden' || node.style.animationName !== ''
+      const swapped = (page: 'watch' | 'sections'): React.ReactElement =>
+        React.cloneElement(
+          screen(page) as React.ReactElement<{ fades?: boolean }>,
+          { fades: true }
+        )
+      await render(swapped('sections'), true)
+      expect(fading(carried())).equals(false)
+      await render(swapped('watch'), true)
+      expect(fading(content('watch'))).equals(true)
+      expect(fading(frame('watch')!)).equals(false)
+      await render(swapped('sections'), true)
+      expect(fading(carried())).equals(true)
+      expect(fading(frame('sections')!)).equals(false)
     })
 
     it('keeps both layouts in place and slides only what is under the pills', async function () {

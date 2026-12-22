@@ -3,7 +3,15 @@ import { describe, it } from 'mocha'
 
 import { asGameDetail, type GameDetail } from '../../common/api'
 import { defaultEventTab } from './eventTabPolicy'
-import { gameActions, gameTabs, heroCoachSides, heroReplay } from './gameTabs'
+import {
+  gameActions,
+  type GameTabPill,
+  gameTabs,
+  hasRecapPill,
+  heroCoachSides,
+  heroReplay,
+  sectionIndex
+} from './gameTabs'
 
 function gameWith(fields: Partial<GameDetail>): GameDetail {
   return {
@@ -96,6 +104,54 @@ describe('the pills across a game', function () {
       )
     ).deep.equals(['info', 'boxScore', 'watch'])
   })
+  it('puts Recap first on a game with a written recap, and on no event', () => {
+    const final = gameWith({
+      status: 'final',
+      homeScore: 3,
+      awayScore: 4,
+      hasScoringEvents: true,
+      hasRecap: true
+    })
+    const pills = gameTabs({ game: final })
+    expect(ids(pills)).deep.equals([
+      'recap',
+      'boxScore',
+      'watch',
+      'plays',
+      'info'
+    ])
+    expect(pills[0].label).equals('Recap')
+    expect(hasRecapPill(final)).equals(true)
+    for (const fields of [
+      { hasRecap: undefined },
+      { hasRecap: false },
+      { eventKind: 'event' as const }
+    ]) {
+      const game = { ...final, ...fields }
+      expect(hasRecapPill(game)).equals(false)
+      expect(ids(gameTabs({ game }))).not.includes('recap')
+    }
+  })
+
+  it('places a section beside a pill that has just gone, as the strip has them', () => {
+    const strip = (...of: Array<GameTabPill['id']>): GameTabPill[] =>
+      of.map(id => ({ id, label: id }))
+    const before = strip('recap', 'watch', 'boxScore', 'info')
+    const after = strip('watch', 'boxScore', 'info')
+    // Videos takes over from Recap: to its right, as a tap would have it.
+    expect(sectionIndex(before, before, 'recap')).equals(0)
+    expect(sectionIndex(before, after, 'watch')).equals(1)
+    // Plays goes, and the section before it takes over: to its left.
+    expect(
+      sectionIndex(
+        strip('boxScore', 'watch', 'plays', 'info'),
+        strip('info', 'boxScore', 'watch'),
+        'info'
+      )
+    ).equals(0)
+    expect(sectionIndex([], after, 'info')).equals(2)
+  })
+
   it('offers Score to a scorer of an unscored game', function () {
     const game = gameWith({ canScore: true })
     expect(ids(gameTabs({ game }))).deep.equals(['info', 'boxScore', 'watch'])

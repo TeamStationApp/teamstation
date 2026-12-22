@@ -111,7 +111,7 @@ export function teamRowText(row: {
 /** The API paths a non-member's page must never ask for. */
 export function membersOnlyAsks(paths: string[]): string[] {
   return paths.filter(path =>
-    /\/teams\/[^/]+\/stats|\/box-score|\/playback|\/still\?|\/players\//.test(
+    /\/teams\/[^/]+\/stats|\/box-score|\/recap|\/playback|\/still\?|\/players\//.test(
       path
     )
   )

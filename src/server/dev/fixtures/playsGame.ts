@@ -42,7 +42,7 @@ const PEOPLE = {
 const ACTION_STEP_MS = 20_000
 
 type Db = Kysely<Database>
-type Teams = Record<Side, { id: string; name: string }>
+export type Teams = Record<Side, { id: string; name: string }>
 
 /**
  * What the Plays tab's scenarios read: a league, a season and two teams
@@ -260,7 +260,7 @@ export async function runPlaysGame(
 }
 
 /** A rostered player of the team, made for this world, and their scoring id. */
-async function addPlayer(
+export async function addPlayer(
   db: Db,
   teamId: string,
   player: Player,
@@ -291,7 +291,10 @@ async function addPlayer(
 }
 
 /** The replay fixture's lineups, its players this world's and on its teams. */
-function gameSetup(gumboIds: Map<Player, number>, teams: Teams): GameSetup {
+export function gameSetup(
+  gumboIds: Map<Player, number>,
+  teams: Teams
+): GameSetup {
   const setup = replaySetup(player => gumboIds.get(player)!)
   for (const [side, players] of [
     ['away', AWAY_PLAYERS],
@@ -306,7 +309,7 @@ function gameSetup(gumboIds: Map<Player, number>, teams: Teams): GameSetup {
 }
 
 /** Scores the actions into this world's game, as the scoring screen would. */
-async function scored(
+export async function scored(
   gameId: string,
   actions: ScoringAction[],
   setup: GameSetup,
@@ -336,7 +339,7 @@ async function scored(
  * A session scored at one instant stamps every action alike, and then every
  * radar window would hold every reading.
  */
-function restamped(game: StoredGame, start: Date): StoredGame {
+export function restamped(game: StoredGame, start: Date): StoredGame {
   let step = 0
   const plays = [...game.plays]
     .sort((a, b) => a.about.atBatIndex - b.about.atBatIndex)
@@ -388,12 +391,13 @@ async function readRadar(
     .execute()
 }
 
-async function post(
+export async function post(
   db: Db,
   gameId: string,
   game: Pick<StoredGame, 'plays' | 'currentPlay'>,
   system: 'teamstation' | 'importer',
-  live = system === 'teamstation'
+  live = system === 'teamstation',
+  recap: 'queue' | 'forget' = 'forget'
 ): Promise<void> {
   // Posted as the app posts them, naming nobody.
   await postGamePlays(
@@ -414,6 +418,6 @@ async function post(
     }),
     undefined,
     undefined,
-    { answer: 'all' }
+    { answer: 'all', recap }
   )
 }

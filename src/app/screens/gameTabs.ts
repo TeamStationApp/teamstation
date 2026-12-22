@@ -1,4 +1,5 @@
 import type { GameDetail } from '../../common/api'
+import { withLeaving } from '../components/withLeaving'
 import { lstrings } from '../locales/strings'
 import { scoringEntry } from '../scoring/isUnscoredGame'
 import {
@@ -8,7 +9,7 @@ import {
 } from './eventTabPolicy'
 
 export type GameTab =
-  'info' | 'boxScore' | 'watch' | 'plays' | 'score' | 'coach' | 'dj'
+  'recap' | 'info' | 'boxScore' | 'watch' | 'plays' | 'score' | 'coach' | 'dj'
 
 export interface GameTabPill {
   id: GameTab
@@ -42,7 +43,7 @@ export interface GameTabsInput {
     | 'replayable'
     | 'nonMemberView'
   > &
-    EventTabState
+    EventTabState & { hasRecap?: boolean }
   /** Present when this device can record and the viewer may film the game. */
   onRecordGame?: () => void
   /** Present where the app can open Coach Game. */
@@ -59,7 +60,15 @@ export function hasPlaysPill(
   return game.eventKind !== 'event' && game.hasScoringEvents === true
 }
 
+/** A final game with plays has a written recap, its first pill. */
+export function hasRecapPill(
+  game: Pick<GameTabsInput['game'], 'eventKind' | 'hasRecap'>
+): boolean {
+  return game.eventKind !== 'event' && game.hasRecap === true
+}
+
 const sectionLabel: Record<GameSection, string> = {
+  recap: lstrings.game_recap,
   info: 'Info',
   boxScore: lstrings.game_box_score,
   watch: lstrings.game_videos
@@ -86,6 +95,22 @@ export function gameTabs(input: GameTabsInput): GameTabPill[] {
   if (hasPlaysPill(game))
     pills.splice(videos < 0 ? pills.length : videos + 1, 0, PLAYS_TAB)
   return pills
+}
+
+/**
+ * Where a section's pill stands in the strip, for which way its page slides.
+ * A pill that has just gone still counts, where it was among those `before`:
+ * the section that takes over from it then has a place of its own beside it,
+ * and slides in as for a tap.
+ */
+export function sectionIndex(
+  before: readonly GameTabPill[],
+  pills: readonly GameTabPill[],
+  id: GameTab
+): number {
+  return withLeaving(before, pills, pill => pill.id).findIndex(
+    pill => pill.id === id
+  )
 }
 
 /**

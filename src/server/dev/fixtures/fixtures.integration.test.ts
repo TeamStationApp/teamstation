@@ -46,6 +46,7 @@ import { NODE_SETTINGS, UNSET_SETTINGS } from './nodeSettings'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
 import { runPendingHistory } from './pendingHistory'
 import { runPlaysGame } from './playsGame'
+import { runRecapGame } from './recapGame'
 import { runRefreshNotices } from './refreshNotices'
 import { runReplayLeague } from './replayLeague'
 import { runScoringField } from './scoringField'
@@ -135,6 +136,7 @@ describe('the fixtures script', function () {
     expect(Object.keys(WORLDS)).includes('packed-league-limit')
     expect(Object.keys(WORLDS)).includes('sponsors')
     expect(Object.keys(WORLDS)).includes('plays-game')
+    expect(Object.keys(WORLDS)).includes('recap-game')
   })
 })
 
@@ -1620,6 +1622,92 @@ describe('fixture worlds', function () {
       serverConfig.testSettings = saved
       serverConfig.databaseUrl = savedUrl
     }
+  })
+
+  it('recap-game has final games with and without a recap to write, a live one a pitch from its end, and one of a score alone', async function () {
+    const run = async (): Promise<FixtureManifest> =>
+      await runRecapGame({ db: the(), mailbox: MAILBOX, nonce: makeNonce() })
+    const world = await run()
+    expect(Object.keys(world.accounts).sort()).deep.equals([
+      'member',
+      'outsider',
+      'scorer'
+    ])
+    const { ids } = world
+    const games = await the()
+      .selectFrom('games')
+      .select(['id', 'status', 'away_score', 'home_score', 'start_at'])
+      .where('id', 'in', [
+        ids.final,
+        ids.live,
+        ids.filming,
+        ids.scoreOnly,
+        ids.older
+      ])
+      .execute()
+    const game = (id: string): (typeof games)[number] =>
+      games.find(row => row.id === id)!
+    expect(games).length(5)
+    expect(game(ids.live).status).equals('inProgress')
+    for (const id of [ids.final, ids.filming, ids.scoreOnly, ids.older])
+      expect(game(id).status).equals('final')
+    // A recap waits to be written for the two that have just been played.
+    // The older one waits for its first reader, and a score alone is no story.
+    const recaps = await the()
+      .selectFrom('game_recaps')
+      .select(['game_id', 'status'])
+      .where(
+        'game_id',
+        'in',
+        games.map(row => row.id)
+      )
+      .execute()
+    expect(
+      recaps.map(row => `${row.game_id} ${row.status}`).sort()
+    ).deep.equals([`${ids.filming} pending`, `${ids.final} pending`].sort())
+    const typesOf = async (gameId: string): Promise<string[]> =>
+      (
+        await the()
+          .selectFrom('events')
+          .select('gumbo')
+          .where('gameId', '=', gameId)
+          .execute()
+      ).map(row => String((row.gumbo as any).result.eventType))
+    expect(await typesOf(ids.scoreOnly)).deep.equals(['final_score'])
+    expect(await typesOf(ids.live)).not.includes('final_score')
+    expect((await typesOf(ids.older)).length).greaterThan(20)
+    const videos = await the()
+      .selectFrom('videos')
+      .select(['id', 'game_id', 'status'])
+      .where(
+        'game_id',
+        'in',
+        games.map(row => row.id)
+      )
+      .execute()
+    expect(
+      videos.map(row => `${row.id} ${row.game_id} ${row.status}`).sort()
+    ).deep.equals(
+      [
+        `${ids.firstCamera} ${ids.final} ready`,
+        `${ids.secondCamera} ${ids.final} ready`,
+        `${ids.liveVideo} ${ids.live} live`,
+        `${ids.filmingVideo} ${ids.filming} live`
+      ].sort()
+    )
+    // The cameras start late: the game's first plays are on neither.
+    expect(new Date(ids.filmStart).getTime()).greaterThan(
+      new Date(game(ids.final).start_at).getTime()
+    )
+    const other = await run()
+    expect(
+      Object.entries(ids).filter(
+        ([key, id]) =>
+          !key.endsWith('Name') &&
+          key !== 'filmStart' &&
+          Object.values(other.ids).includes(id)
+      )
+    ).deep.equals([])
   })
 
   it('keeps the stats builder off stdout while plays-game drains its games', async function () {

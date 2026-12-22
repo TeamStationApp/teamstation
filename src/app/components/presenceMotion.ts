@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Platform } from 'react-native'
 import {
   type BaseAnimationBuilder,
@@ -6,7 +6,10 @@ import {
   FadeIn,
   FadeOut,
   FadingTransition,
-  ReduceMotion
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
 } from 'react-native-reanimated'
 
 import { useMotionPreference } from './useMotionPreference'
@@ -29,6 +32,45 @@ export const EASE_OUT = (progress: number): number => {
 // Each builder here is the motion the viewer's Reduce Motion setting already
 // chose (`useMotionPreference`), so Reanimated's own reading of that setting
 // must not skip it as well.
+
+/** A size easing to another, for `withTiming`. */
+export const SIZE_MOTION = {
+  duration: 220,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+
+/** An opacity as something comes, for `withTiming`. */
+export const SHOW_MOTION = {
+  duration: 160,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+
+/** An opacity as something goes, for `withTiming`. */
+export const HIDE_MOTION = {
+  duration: 120,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+
+/**
+ * The style of a view whose opacity eases to each `to` it is given, from
+ * where it stands. It starts at its first one.
+ */
+export function useEasedOpacity(
+  to: number,
+  motion: typeof SHOW_MOTION = SHOW_MOTION
+): ReturnType<typeof useAnimatedStyle> {
+  const opacity = useSharedValue(to)
+  const given = useRef(to)
+  useLayoutEffect(() => {
+    if (given.current === to) return
+    given.current = to
+    opacity.value = withTiming(to, motion)
+  }, [to, motion, opacity])
+  return useAnimatedStyle(() => ({ opacity: opacity.value }))
+}
 
 /** What comes in place fades in: an `Animated.View`'s `entering`. */
 export const FADE_IN = FadeIn.duration(160).reduceMotion(ReduceMotion.Never)

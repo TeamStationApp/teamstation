@@ -1,11 +1,13 @@
 import { expect } from 'chai'
 
+import { checkMotion } from '../../../core/motion'
 import { eventually } from '../../../core/readback'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
 import {
   apiAs,
   atPath,
@@ -140,7 +142,8 @@ async function guestPostersLogin(ctx: HarnessContext): Promise<void> {
  * Signed in, the follower sees the same posters; a highlight asks him to
  * request membership, and he asks to join Demo Hawks, one of the game's two
  * teams. The request waits for an administrator, the page still never asks
- * for the video, and the server still refuses it to him.
+ * for the video, and the server still refuses it to him. "Done" closes the
+ * sheet. Everything the sheet does eases, from opening to closing.
  */
 async function nonmemberRequest(ctx: HarnessContext): Promise<void> {
   const world = await guardiansWorld(ctx)
@@ -151,26 +154,81 @@ async function nonmemberRequest(ctx: HarnessContext): Promise<void> {
   const calls = playbackCalls(grant)
   await openWatch(ctx, grant, ids.game1, true)
   await nothingPlays(grant)
-  await grant.m.tapOn({ css: HIGHLIGHT, index: 0 })
-  await shown(grant, 'Request membership')
-  await ctx.checkpoint(
-    'nonmember-warning',
-    { expect: [{ text: literal('Request membership') }] },
-    grant.m
-  )
-  await grant.m.tapOn({ text: 'Request membership', role: 'button' })
-  await grant.page.waitForSelector('[role="radio"]', { timeout: 15000 })
-  // A radio is found by its whole accessible name: maestro-d matches text
-  // with a role exactly, never as a pattern.
-  await grant.m.tapOn({ text: ids.teamAName, role: 'radio' })
-  await grant.m.tapOn({ text: 'Send request', role: 'button' })
-  await shown(grant, 'Membership request sent')
+  /** A tap in the page, and a check that all it changed eased. */
+  const watched = async (
+    what: string,
+    tap: () => Promise<unknown>,
+    done: () => Promise<unknown>
+  ): Promise<void> => {
+    const report = await checkMotion(
+      grant.page,
+      what,
+      async () => {
+        await tap()
+        await done()
+      },
+      { dir: ctx.artifact('motion'), strict: true }
+    )
+    expect(report.changed, `${what}: something changed`).equals(true)
+  }
+  const press = (name: string) => async () =>
+    await grant.m.tapOn({ text: name, role: 'button' })
+  await recordScreen(grant.m, ctx.runDir, 'membership-sheet', async () => {
+    await watched(
+      'the sheet opens',
+      async () => await grant.m.tapOn({ css: HIGHLIGHT, index: 0 }),
+      async () => {
+        await shown(grant, 'Request membership')
+      }
+    )
+    await ctx.checkpoint(
+      'nonmember-warning',
+      { expect: [{ text: literal('Request membership') }] },
+      grant.m
+    )
+    await watched(
+      'the choices come',
+      press('Request membership'),
+      async () =>
+        await grant.page.waitForSelector('[role="radio"]', { timeout: 15000 })
+    )
+    // A radio is found by its whole accessible name: maestro-d matches text
+    // with a role exactly, never as a pattern.
+    await watched(
+      'a team chosen',
+      async () => await grant.m.tapOn({ text: ids.teamAName, role: 'radio' }),
+      async () =>
+        await grant.page.waitForSelector('[role="radio"][aria-checked="true"]')
+    )
+    await watched('the request sent', press('Send request'), async () => {
+      await shown(grant, 'Membership request sent')
+    })
+    await ctx.checkpoint(
+      'nonmember-request-sent',
+      {
+        expect: [
+          { text: literal('Membership request sent') },
+          { text: literal('Done') }
+        ]
+      },
+      grant.m
+    )
+    await watched(
+      'the sheet closes',
+      press('Done'),
+      async () =>
+        await grant.page.waitForFunction(
+          () => document.querySelector('[data-testid="warningSheet"]') === null,
+          { timeout: 15000 }
+        )
+    )
+  })
   expect(calls.asked).deep.equals([])
   const asFollower = await apiAs(ctx, follower)
   await ctx.checkpoint(
     'membership-request-sent',
     {
-      expect: [{ text: literal('Membership request sent') }],
+      expect: [{ text: literal('Membership request sent'), absent: true }],
       readBack: async () => {
         const pending = await sqlRows(
           ctx,

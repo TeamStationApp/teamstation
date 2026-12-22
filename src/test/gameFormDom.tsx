@@ -60,6 +60,18 @@ export function preferMotion(reduced: boolean): () => void {
   }
 }
 
+/**
+ * A hidden sheet slides down before it goes, and jsdom runs no CSS
+ * animation: its end is announced by hand.
+ */
+export async function animationsEnd(): Promise<void> {
+  await act(async () => {
+    for (const node of document.body.querySelectorAll('div'))
+      for (const name of ['animationend', 'webkitAnimationEnd'])
+        node.dispatchEvent(new window.Event(name, { bubbles: true }))
+  })
+}
+
 export function buttons(): HTMLElement[] {
   return [
     ...document.querySelectorAll<HTMLElement>(

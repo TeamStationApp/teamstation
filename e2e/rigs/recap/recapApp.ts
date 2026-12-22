@@ -1,0 +1,213 @@
+import { expect } from 'chai'
+
+import type { FixtureManifest } from '../../core/fixtures'
+import type { HarnessContext } from '../../core/spec'
+import { sql } from '../eventWeb'
+import { stackControl } from '../media/stackSpace'
+import type { PlaysApp } from '../plays/playsApp'
+
+/**
+ * What the Recap scenarios share: the `recap-game` world's games, the
+ * stand-in model that writes their recaps, and the pills and sections read on
+ * every frame.
+ */
+
+/** The world's game ids, by name, failing for a world without them. */
+export function recapGames(world: FixtureManifest): {
+  final: string
+  live: string
+  filming: string
+  scoreOnly: string
+  older: string
+} {
+  const { final, live, filming, scoreOnly, older } = world.ids
+  const games = { final, live, filming, scoreOnly, older }
+  for (const [name, id] of Object.entries(games))
+    expect(id, `the world's ${name} game`).to.be.a('string')
+  return games
+}
+
+const pause = async (ms: number): Promise<void> => {
+  await new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/** Checks twice a second until `check` answers, or fails naming `what`. */
+export async function waitFor<T>(
+  what: string,
+  check: () => Promise<T | undefined>,
+  ms = 60_000
+): Promise<T> {
+  const end = Date.now() + ms
+  for (;;) {
+    const value = await check()
+    if (value !== undefined) return value
+    if (Date.now() > end) expect.fail(`timed out waiting for ${what}`)
+    await pause(500)
+  }
+}
+
+/** A game as the stand-in was given it, to write its recap from. */
+export type RecapInput = Record<string, any>
+
+/** The stand-in model, as its recap requests go. */
+export interface RecapModel {
+  /** Holds every recap asked for until `release`. */
+  hold: () => Promise<void>
+  /** Fails every recap asked for with `status` until `release`. */
+  fail: (status: number) => Promise<void>
+  /** Answers what is held, and every one after it. */
+  release: () => Promise<void>
+  /** The recaps asked for since the world's own were written, oldest first. */
+  asked: () => Promise<RecapInput[]>
+}
+
+/**
+ * The stand-in, once the recaps the world asks for by itself (its final games
+ * just played) are written: whatever is asked of it after that, the scenario
+ * caused.
+ */
+export async function recapModel(
+  ctx: HarnessContext,
+  world: FixtureManifest
+): Promise<RecapModel> {
+  const { call } = stackControl(ctx)
+  const everyCall = async (): Promise<RecapInput[]> => {
+    const { calls } = (await call('GET', 'model/calls')) as {
+      calls: Array<{ recap?: RecapInput }>
+    }
+    return calls.flatMap(one => (one.recap == null ? [] : [one.recap]))
+  }
+  const release = async (): Promise<void> => {
+    await call('DELETE', 'model/recap')
+  }
+  await release()
+  const { final, filming } = recapGames(world)
+  await waitFor(
+    "the world's own recaps",
+    async () => {
+      const rows = await recapRows(ctx, [final, filming])
+      return rows.length === 2 && rows.every(row => row.status === 'ready')
+        ? true
+        : undefined
+    },
+    180_000
+  )
+  const before = (await everyCall()).length
+  return {
+    hold: async () => {
+      await call('PUT', 'model/recap', { hold: true })
+    },
+    fail: async status => {
+      await call('PUT', 'model/recap', { fail: status })
+    },
+    release,
+    asked: async () => (await everyCall()).slice(before)
+  }
+}
+
+/** The stored recaps of these games, read on the stack. */
+export async function recapRows(
+  ctx: HarnessContext,
+  games: string[]
+): Promise<Array<{ game_id: string; status: string; attempts: number }>> {
+  return (await sql(
+    ctx,
+    'select game_id, status, attempts from game_recaps where game_id = any($1)',
+    [games]
+  )) as never
+}
+
+/**
+ * Sets a video's status and announces the change of its game, as the server
+ * does when a camera's recording is ready.
+ */
+export async function setVideoStatus(
+  ctx: HarnessContext,
+  videoId: string,
+  status: 'live' | 'ready'
+): Promise<void> {
+  const told = await sql(
+    ctx,
+    `with changed as (
+       update videos set status = $2 where id = $1 returning game_id
+     )
+     select pg_notify(
+       'game_changes',
+       json_build_object('game', game_id, 'kind', 'game')::text
+     ) from changed`,
+    [videoId, status]
+  )
+  expect(told, `video ${videoId}`).length(1)
+}
+
+/** One frame of the game's page, as `watchPills` reads it. */
+export interface PillFrame {
+  /** Whether a section's page is drawn, on screen and with something in it. */
+  drawn: boolean
+  /** The selected pill's words, its edges and the strip's own. */
+  selected: string
+  left: number
+  right: number
+  stripLeft: number
+  stripRight: number
+}
+
+/** Starts reading the pills and the section under them on every frame. */
+export async function watchPills(app: PlaysApp): Promise<void> {
+  await app.web.page.evaluate(() => {
+    const page = window as unknown as {
+      pillFrames: PillFrame[]
+      pillWatch: number
+    }
+    page.pillFrames = []
+    const read = (): void => {
+      const strip = document.querySelector(
+        '[data-testid="gameSection"] [role="tablist"]'
+      )
+      const tab =
+        strip == null
+          ? null
+          : strip.querySelector('[role="tab"][aria-selected="true"]')
+      if (strip != null && tab != null) {
+        const words = tab.querySelector('[data-testid="glass-tab-label"]')
+        // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- Sucrase would compile `??` to a helper the page does not have.
+        const at = (words == null ? tab : words).getBoundingClientRect()
+        const around = strip.getBoundingClientRect()
+        page.pillFrames.push({
+          drawn: Array.from(document.querySelectorAll('[data-page]')).some(
+            node => {
+              const box = node.getBoundingClientRect()
+              return (
+                box.width > 0 &&
+                box.height > 0 &&
+                box.right > 0 &&
+                box.left < window.innerWidth &&
+                Number(getComputedStyle(node).opacity) > 0.02 &&
+                String(node.textContent) !== ''
+              )
+            }
+          ),
+          selected: String(tab.textContent),
+          left: at.left,
+          right: at.right,
+          stripLeft: around.left,
+          stripRight: around.right
+        })
+      }
+      page.pillWatch = requestAnimationFrame(read)
+    }
+    read()
+  })
+}
+
+/** Stops `watchPills`, and answers the frames it read. */
+export async function pillFrames(app: PlaysApp): Promise<PillFrame[]> {
+  return await app.web.page.evaluate(() => {
+    const page = window as unknown as {
+      pillFrames: PillFrame[]
+      pillWatch: number
+    }
+    cancelAnimationFrame(page.pillWatch)
+    return page.pillFrames
+  })
+}

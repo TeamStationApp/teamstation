@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Platform, StyleSheet } from 'react-native'
@@ -1246,5 +1246,442 @@ describe('the glass tab strip', function () {
     expect(opacity(face('Upcoming', 'active'))).equals(1)
     expect(opacity(face('Past', 'active'))).equals(0)
     expect(opacity(face('All', 'active'))).equals(0)
+  })
+
+  describe('with tabs that move (easesTabs)', function () {
+    /** Each label's width, as its target reports it. */
+    const WIDTH_OF: Record<string, number> = {
+      Recap: 90,
+      Past: 80,
+      Upcoming: 120,
+      All: 60,
+      Plays: 70
+    }
+    const RECAP: PillTab = { id: 'recap', label: 'Recap' }
+    const PLAYS: PillTab = { id: 'plays', label: 'Plays' }
+    const [PAST, UPCOMING, ALL] = TABS
+
+    /** The strip with these tabs, `selected` chosen by the screen. */
+    const strip = (
+      tabs: PillTab[],
+      selected: string,
+      { key, ...props }: Partial<PillTabsProps> & { key?: string } = {}
+    ): React.ReactElement => (
+      <PillTabs
+        key={key}
+        tabs={tabs}
+        selected={selected}
+        onSelect={id => {
+          selections.push(id)
+        }}
+        accessibilityLabel="Game sections"
+        easesTabs
+        {...props}
+      />
+    )
+    /** Every target says how wide it is, as each does once it is laid out. */
+    async function measure(): Promise<void> {
+      await act(async () => {
+        for (const target of targets()) {
+          const width = WIDTH_OF[target.getAttribute('aria-label')!]
+          ;(target as LayoutTarget).__reactLayoutHandler({
+            nativeEvent: { layout: { x: 0, y: 0, width, height: 48 } }
+          })
+        }
+      })
+    }
+    interface Seen {
+      left: number
+      width: number
+      opacity: number
+    }
+    const placeOf = (label: string): HTMLElement =>
+      tab(label).closest<HTMLElement>('[data-testid="glass-tab-place"]')!
+    function seen(label: string): Seen {
+      const { left, width } = placeOf(label).style
+      return {
+        left: parseFloat(left),
+        width: parseFloat(width),
+        opacity: opacity(placeOf(label))
+      }
+    }
+    const labels = (): string[] =>
+      targets().map(target => target.getAttribute('aria-label')!)
+    /** Where the tabs rest, side by side in this order. */
+    function resting(tabs: PillTab[]): Record<string, Seen> {
+      let left = 0
+      const at: Record<string, Seen> = {}
+      for (const { label } of tabs) {
+        at[label] = { left, width: WIDTH_OF[label], opacity: 1 }
+        left += WIDTH_OF[label]
+      }
+      return at
+    }
+    function expectAt(tabs: PillTab[], why: string): void {
+      expect(labels(), why).deep.equals(tabs.map(({ label }) => label))
+      for (const [label, at] of Object.entries(resting(tabs)))
+        expect(seen(label), `${why}: ${label}`).deep.equals(at)
+    }
+    /** The fill lies on its label, whatever is moving. */
+    function expectFilled(label: string, why: string): void {
+      const at = seen(label)
+      const [left, width] = placed().map(parseFloat)
+      expect(left, `${why}: fill`).closeTo(at.left + side - pad, 0.02)
+      expect(width, `${why}: fill`).closeTo(at.width - 2 * side + 2 * pad, 0.02)
+    }
+    /** Samples `label` while the strip goes to `tabs`, frame by frame. */
+    async function follow(
+      clock: ReturnType<typeof holdClock>,
+      watched: string[],
+      selected: string,
+      frames = 16
+    ): Promise<Array<Record<string, Seen>>> {
+      const samples: Array<Record<string, Seen>> = []
+      for (let i = 0; i < frames; i++) {
+        await clock.tick(16)
+        expectFilled(selected, `frame ${i}`)
+        samples.push(
+          Object.fromEntries(
+            watched
+              .filter(label => labels().includes(label))
+              .map(label => [label, seen(label)])
+          )
+        )
+      }
+      return samples
+    }
+    /** Values that go one way only, a part of the way each frame. */
+    function expectEased(values: number[], to: number, why: string): void {
+      const way = Math.sign(to - values[0])
+      for (let i = 1; i < values.length; i++) {
+        const step = (values[i] - values[i - 1]) * way
+        expect(step, `${why}: ${values.join(' ')}`).at.least(-0.01)
+        expect(Math.abs(step), `${why}: ${values.join(' ')}`).lessThan(
+          0.6 * Math.abs(to - values[0]) + 0.01
+        )
+      }
+      expect(values.at(-1), why).closeTo(to, 0.01)
+    }
+
+    beforeEach(function () {
+      freshStrips()
+    })
+
+    it('opens a place for a tab that comes, the others and the fill travelling with it from the first frame', async function () {
+      await render(strip(TABS, 'upcoming'))
+      await measure()
+      await settle(60)
+      expectAt(TABS, 'before')
+      const clock = holdClock()
+      const next = [RECAP, ...TABS]
+      await rerender(strip(next, 'upcoming'))
+      // Not measured yet: it is there, unseen, and nothing has moved.
+      expect(seen('Upcoming').left).equals(80)
+      await measure()
+      await clock.tick(0)
+      const first = seen('Upcoming').left
+      const samples = [
+        { Recap: seen('Recap'), Upcoming: seen('Upcoming') },
+        ...(await follow(clock, ['Recap', 'Upcoming'], 'Upcoming'))
+      ]
+      expect(first).closeTo(80, 1)
+      expectEased(
+        samples.map(at => at.Recap.width),
+        90,
+        'Recap opens'
+      )
+      expectEased(
+        samples.map(at => at.Recap.opacity),
+        1,
+        'Recap shows'
+      )
+      expectEased(
+        samples.map(at => at.Upcoming.left),
+        170,
+        'Upcoming travels'
+      )
+      expectAt(next, 'after')
+      clock.release()
+    })
+
+    it('closes the place of a tab that has gone, still drawn, which takes no press and is not read', async function () {
+      const tabs = [RECAP, ...TABS]
+      await render(strip(tabs, 'recap'))
+      await measure()
+      await settle(60)
+      const clock = holdClock()
+      // The section it was takes over in the same update.
+      await rerender(strip(TABS, 'past'))
+      expect(labels()).deep.equals(['Recap', 'Past', 'Upcoming', 'All'])
+      expect(placeOf('Recap').getAttribute('aria-hidden')).equals('true')
+      expect(tab('Recap').getAttribute('aria-disabled')).equals('true')
+      await act(async () => {
+        tab('Recap').click()
+      })
+      expect(selections).deep.equals([])
+      await clock.tick(0)
+      const samples: Array<Record<string, Seen>> = [
+        { Recap: seen('Recap'), Past: seen('Past') }
+      ]
+      for (let i = 0; i < 7; i++) {
+        await clock.tick(16)
+        samples.push({ Recap: seen('Recap'), Past: seen('Past') })
+      }
+      expectEased([...samples.map(at => at.Recap.width), 0], 0, 'Recap closes')
+      expectEased([...samples.map(at => at.Past.left), 0], 0, 'Past travels')
+      await clock.tick(200)
+      await clock.tick(16)
+      clock.release()
+      await settle(60)
+      expectAt(TABS, 'after')
+      expectFilled('Past', 'after')
+    })
+
+    it('carries every tab to a new order, with one that comes and one that goes, in one update', async function () {
+      const before = [RECAP, PAST, UPCOMING, ALL]
+      const after = [UPCOMING, PLAYS, ALL, PAST]
+      await render(strip(before, 'all'))
+      await measure()
+      await settle(60)
+      const clock = holdClock()
+      await rerender(strip(after, 'all'))
+      await measure()
+      await clock.tick(0)
+      const watched = ['Past', 'Upcoming', 'All', 'Plays']
+      const start = Object.fromEntries(watched.map(name => [name, seen(name)]))
+      const samples = [start, ...(await follow(clock, watched, 'All'))]
+      const rest = resting(after)
+      for (const name of watched)
+        expectEased(
+          samples.map(at => at[name].left),
+          rest[name].left,
+          name
+        )
+      clock.release()
+      await settle(60)
+      expectAt(after, 'after')
+    })
+
+    it('turns from where everything stands when the tabs change again midway', async function () {
+      await render(strip(TABS, 'all'))
+      await measure()
+      await settle(60)
+      const clock = holdClock()
+      await rerender(strip([RECAP, ...TABS], 'all'))
+      await measure()
+      await clock.tick(0)
+      await clock.tick(64)
+      const midway = { recap: seen('Recap'), all: seen('All') }
+      expect(midway.recap.width).greaterThan(0).and.lessThan(90)
+      await rerender(strip(TABS, 'all'))
+      await clock.tick(0)
+      expect(seen('Recap').width).closeTo(midway.recap.width, 1)
+      expect(seen('All').left).closeTo(midway.all.left, 1)
+      expectFilled('All', 'turned')
+      await follow(clock, ['All'], 'All', 6)
+      await clock.tick(200)
+      clock.release()
+      await settle(60)
+      expectAt(TABS, 'after')
+    })
+
+    it('goes on easing when a tab is measured again on the way', async function () {
+      await render(strip(TABS, 'all'))
+      await measure()
+      await settle(60)
+      const clock = holdClock()
+      await rerender(strip([RECAP, ...TABS], 'all'))
+      await measure()
+      await clock.tick(0)
+      await clock.tick(48)
+      const midway = seen('All').left
+      await act(async () => {
+        ;(tab('Recap') as LayoutTarget).__reactLayoutHandler({
+          nativeEvent: { layout: { x: 0, y: 0, width: 100, height: 48 } }
+        })
+      })
+      await clock.tick(0)
+      expect(seen('All').left).closeTo(midway, 2)
+      for (let i = 0; i < 16; i++) await clock.tick(16)
+      expect(seen('All').left).equals(300)
+      expectFilled('All', 'after')
+      clock.release()
+    })
+
+    it('scrolls a narrow strip with its tabs, keeping the selected one whole in view', async function () {
+      const scrolled = scrolls()
+      const before = [PAST, ALL, UPCOMING, PLAYS]
+      await render(strip(before, 'past'))
+      await stripOf(120)
+      await measure()
+      await settle(60)
+      await swipeTo(0)
+      const clock = holdClock()
+      const count = scrolled.length
+      await rerender(strip([UPCOMING, PLAYS, ALL, PAST], 'past'))
+      await clock.tick(0)
+      const lefts: number[] = []
+      const shows: number[] = []
+      for (let i = 0; i < 16; i++) {
+        await clock.tick(16)
+        expectFilled('Past', `frame ${i}`)
+        const at = scrolled.at(-1)!
+        lefts.push(at.left ?? 0)
+        shows.push(rowAt + seen('Past').left - (at.left ?? 0))
+      }
+      expect(scrolled.length).greaterThan(count + 5)
+      expect(
+        scrolled.slice(count).some(call => call.behavior === 'smooth')
+      ).equals(false)
+      // Past goes from the first place to the last, at 250: the strip ends
+      // as far on as it goes, with Past whole in it.
+      for (let i = 1; i < lefts.length; i++)
+        expect(lefts[i]).at.least(lefts[i - 1] - 0.01)
+      const end = lefts.at(-1)!
+      expect(rowAt + 250).at.least(end)
+      expect(rowAt + 250 + 80).at.most(end + 120)
+      for (const left of shows) {
+        expect(left, shows.join(' ')).at.least(-1)
+        expect(left + 80, shows.join(' ')).at.most(121)
+      }
+      clock.release()
+    })
+
+    it('leaves the scroll to a finger that lands on the strip as it moves', async function () {
+      const scrolled = scrolls()
+      await render(strip([PAST, ALL, UPCOMING, PLAYS], 'past'))
+      await stripOf(120)
+      await measure()
+      await settle(60)
+      await swipeTo(0)
+      const clock = holdClock()
+      await rerender(strip([UPCOMING, PLAYS, ALL, PAST], 'past'))
+      await clock.tick(0)
+      await clock.tick(48)
+      await act(async () => {
+        list().dispatchEvent(
+          new window.Event('touchstart', { bubbles: true, cancelable: true })
+        )
+      })
+      await clock.tick(16)
+      const count = scrolled.length
+      for (let i = 0; i < 14; i++) await clock.tick(16)
+      expect(scrolled.length).equals(count)
+      // The tabs go on to their places all the same.
+      expect(seen('Past').left).equals(250)
+      clock.release()
+    })
+
+    it('takes over by handover from where the other strip stands, a gone tab among them', async function () {
+      const before = [RECAP, ...TABS]
+      await render(strip(before, 'recap', { handover: 'moving', key: 'a' }))
+      await measure()
+      await settle(60)
+      const clock = holdClock()
+      // The other layout's strip replaces this one as Recap goes.
+      await rerender(strip(TABS, 'past', { handover: 'moving', key: 'b' }))
+      expect(labels()).deep.equals(['Recap', 'Past', 'Upcoming', 'All'])
+      expect(seen('Recap')).deep.equals({ left: 0, width: 90, opacity: 1 })
+      expect(seen('Past').left).equals(90)
+      expect(placed()).deep.equals(under(0, 90))
+      expect(opacity(face('Recap', 'active'))).equals(1)
+      await measure()
+      await clock.tick(0)
+      await clock.tick(48)
+      const midway = seen('Recap').width
+      expect(midway).greaterThan(0).and.lessThan(90)
+      // Midway, a third takes over from the second.
+      await rerender(strip(TABS, 'past', { handover: 'moving', key: 'c' }))
+      expect(seen('Recap').width).closeTo(midway, 1)
+      await measure()
+      await clock.tick(0)
+      expect(seen('Recap').width).closeTo(midway, 2)
+      for (let i = 0; i < 16; i++) await clock.tick(16)
+      clock.release()
+      await settle(60)
+      expectAt(TABS, 'after')
+      expectFilled('Past', 'after')
+      await act(async () => {
+        root?.unmount()
+      })
+    })
+
+    it('opens a strip that takes over a scrolled one where that was scrolled to', async function () {
+      const scrolled = scrolls()
+      await render(strip(TABS, 'all', { handover: 'scrolled', key: 'a' }))
+      await stripOf(120)
+      await measure()
+      await swipeTo(100)
+      await rerender(strip(TABS, 'all', { handover: 'scrolled', key: 'b' }))
+      expect(scrolled.at(-1)).deep.equals({ left: 100, behavior: 'auto' })
+      await act(async () => {
+        root?.unmount()
+      })
+    })
+
+    it('fades out and back in under Reduce Motion, nothing seen to move', async function () {
+      reduceMotion()
+      const scrolled = scrolls()
+      await render(strip([PAST, ALL, UPCOMING, PLAYS], 'past'))
+      await stripOf(120)
+      await measure()
+      await settle(60)
+      await swipeTo(0)
+      const clock = holdClock()
+      const count = scrolled.length
+      const row = (): HTMLElement => placeOf('Past').parentElement!
+      await rerender(strip([UPCOMING, ALL, PAST], 'past'))
+      const frames: Array<{ left: number; opacity: number }> = []
+      for (let i = 0; i < 16; i++) {
+        await clock.tick(16)
+        frames.push({ left: seen('Past').left, opacity: opacity(row()) })
+      }
+      for (const { left } of frames) expect([0, 180]).includes(left)
+      const moved = frames.findIndex(({ left }) => left === 180)
+      expect(moved).greaterThan(0)
+      expect(frames[moved].opacity).lessThan(0.3)
+      expect(frames.at(-1)!.opacity).equals(1)
+      expect(scrolled.length).greaterThan(count)
+      clock.release()
+      await settle(60)
+      expectAt([UPCOMING, ALL, PAST], 'after')
+      expectFilled('Past', 'after')
+    })
+
+    it('fades its fill away while the selection is none of its tabs, as the tabs move', async function () {
+      await render(strip(TABS, 'all'))
+      await measure()
+      await settle(60)
+      await rerender(strip([PAST, UPCOMING], 'all'))
+      await settle(500)
+      expect(opacity(pill())).equals(0)
+      expect(labels()).deep.equals(['Past', 'Upcoming'])
+      await rerender(strip([UPCOMING, PAST], 'past'))
+      await settle(500)
+      expect(opacity(pill())).equals(1)
+      expectAt([UPCOMING, PAST], 'after')
+      expectFilled('Past', 'after')
+    })
+
+    it('travels its fill to a tab that is tapped, and moves at once where it is not asked to ease', async function () {
+      await render(strip(TABS, 'past'))
+      await measure()
+      await settle(60)
+      await rerender(strip(TABS, 'all'))
+      await settle()
+      expect(placed()).deep.equals(under(200, WIDTHS[2]))
+      expectAt(TABS, 'still')
+      await act(async () => {
+        root?.unmount()
+      })
+      await render(strip(TABS, 'past', { easesTabs: undefined }))
+      await measure()
+      await settle(60)
+      expect(placeOf('Past')).equals(null)
+      await rerender(strip([UPCOMING, PAST], 'past', { easesTabs: undefined }))
+      expect(labels()).deep.equals(['Upcoming', 'Past'])
+      await settle(60)
+      expect(placed()).deep.equals(under(120, WIDTHS[0]))
+    })
   })
 })

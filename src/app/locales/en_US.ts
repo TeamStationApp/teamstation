@@ -235,6 +235,22 @@ export const enUs = {
   plan_delete: 'Delete',
   game_replay: 'Replay',
   game_live: 'Live',
+  /** A final game's first pill: what was written of it. */
+  game_recap: 'Recap',
+  /** A non-member's Recap, in place of the article. */
+  recap_members_only:
+    'You need to be a member of one of these teams to read the game recap.',
+  /** The same once a membership request has been sent. */
+  recap_members_after_request:
+    'A team administrator will review your request. Recaps become available after approval.',
+  recap_loading: 'Loading recap',
+  /** Under the spinner while the recap is being written. */
+  recap_waiting: 'Waiting for recap',
+  /** The server gave up writing it. */
+  recap_failed: 'The recap could not be written.',
+  /** The Recap section when its read failed, above Try again. */
+  recap_unavailable: 'The recap could not be loaded.',
+  recap_retry: 'Try again',
   /** A game's pill for its stream of plays, after Videos. */
   game_plays: 'Plays',
   /** A non-member's Plays tab, in place of the stream. */

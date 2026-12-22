@@ -112,10 +112,11 @@ const selected = (): string | null =>
   document.querySelector('[role="tab"][aria-selected="true"]')?.textContent ??
   null
 
+/** The pills that stand, not one still closing its place. */
 const pills = (): string[] =>
-  [...document.querySelectorAll('[role="tab"]')].map(
-    tab => tab.textContent ?? ''
-  )
+  [...document.querySelectorAll('[role="tab"]')]
+    .filter(tab => tab.closest('[aria-hidden="true"]') == null)
+    .map(tab => tab.textContent ?? '')
 
 async function choose(label: string): Promise<void> {
   await act(async () => {

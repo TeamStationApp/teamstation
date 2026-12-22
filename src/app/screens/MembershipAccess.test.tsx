@@ -1,12 +1,25 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
-import React from 'react'
+import { afterEach, beforeEach, describe, it } from 'mocha'
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
 
 import { TeamStationClient } from '../../common/api'
 import { asGroupDetail } from '../../common/publicGroups'
-import { find, mount, press, text, unmount } from '../../test/gameFormDom'
+import {
+  animationsEnd,
+  find,
+  layOutAll,
+  mount,
+  preferMotion,
+  press,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
 import { lstrings } from '../locales/strings'
+import { ThemeProvider } from '../theme/ThemeContext'
 import { MembershipAccess } from './MembershipAccess'
+import { VideoMembershipSheet } from './VideoMembershipSheet'
 
 const teams = [
   { id: 'owls', name: 'Demo Owls' },
@@ -277,5 +290,191 @@ describe('membership access requests', () => {
     )
     await press('Log in / Sign up')
     expect(signIns).equals(1)
+  })
+})
+
+describe('the membership wall’s motion', function () {
+  let root: Root | undefined
+  let restore: () => void = () => undefined
+
+  async function draw(element: React.ReactElement): Promise<void> {
+    if (root == null) {
+      const host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+    }
+    await act(async () => {
+      root!.render(<ThemeProvider>{element}</ThemeProvider>)
+    })
+  }
+
+  beforeEach(() => {
+    restore = preferMotion(false)
+  })
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    document.body.replaceChildren()
+    restore()
+  })
+
+  /** The view whose height eases about `node` (`Reveal`). */
+  function roomOf(node: HTMLElement): HTMLElement {
+    let at: HTMLElement | null = node.parentElement
+    while (at?.style.height === '') at = at.parentElement
+    return at!
+  }
+  const alerts = (): HTMLElement[] => [
+    ...document.querySelectorAll<HTMLElement>('[role="alert"]')
+  ]
+  const requests = (): TeamStationClient => {
+    const api = client()
+    api.inviteRelationship = async () => ({
+      id: 'request-demo',
+      status: 'pending'
+    })
+    return api
+  }
+
+  for (const [where, resource] of [
+    ['on the Recap', 'recap'],
+    ['on the team page’s Stats tab', 'stats']
+  ] as const)
+    it(`${where}, opens its choices, fades its mark, and closes both and the button once sent`, async () => {
+      await draw(
+        <MembershipAccess
+          client={requests()}
+          signedIn
+          teams={teams}
+          resource={resource}
+          onSignIn={() => undefined}
+        />
+      )
+      await layOutAll()
+      await settle(300)
+      await press('Request membership')
+      const choice = find('Demo Hawks')!
+      expect(roomOf(choice).style.height).equals('0px')
+      await layOutAll()
+      await settle(80)
+      const midway = parseFloat(roomOf(choice).style.height)
+      expect(midway).greaterThan(0).and.lessThan(40)
+      await settle(300)
+      expect(roomOf(choice).style.height).equals('auto')
+
+      const mark = choice.querySelector<HTMLElement>(
+        '[data-testid="radio-mark-on"]'
+      )!
+      expect(Number(getComputedStyle(mark).opacity)).equals(0)
+      await press('Demo Hawks')
+      await settle(60)
+      expect(Number(getComputedStyle(mark).opacity))
+        .greaterThan(0)
+        .and.lessThan(1)
+      await settle(250)
+      expect(Number(getComputedStyle(mark).opacity)).equals(1)
+
+      await press('Send request')
+      // The words change in place: the old ones over the new, unread.
+      expect(
+        alerts().map(node => [
+          node.textContent,
+          node.closest('[aria-hidden="true"]') != null
+        ])
+      ).deep.equals([
+        ['Membership request sent', false],
+        [
+          resource === 'recap'
+            ? lstrings.recap_members_only
+            : lstrings.box_score_members_only,
+          true
+        ]
+      ])
+      expect(find('Demo Hawks')!.closest('[aria-hidden="true"]')).not.equals(
+        null
+      )
+      await settle(500)
+      expect(alerts()).length(1)
+      expect(find('Demo Hawks')).equals(undefined)
+      expect(document.querySelector('[role="button"]')).equals(null)
+      expect(text()).includes(
+        resource === 'recap'
+          ? lstrings.recap_members_after_request
+          : 'Individual player stats become available after approval.'
+      )
+    })
+
+  it('eases an error in where its hint was, and cross-fades the two', async () => {
+    await draw(
+      <MembershipAccess
+        client={requests()}
+        signedIn
+        teams={teams}
+        resource="recap"
+        onSignIn={() => undefined}
+      />
+    )
+    await press('Request membership')
+    await layOutAll()
+    await settle(300)
+    await press('Send request')
+    const error = [...document.querySelectorAll<HTMLElement>('[dir="auto"]')]
+      .filter(node => node.children.length === 0)
+      .find(node => node.textContent === 'Choose the team you want to join.')!
+    expect(text()).includes('Choose a team. Its administrators')
+    await settle(60)
+    let faded = 1
+    for (
+      let at: HTMLElement | null = error;
+      at != null;
+      at = at.parentElement
+    ) {
+      const { opacity } = getComputedStyle(at)
+      if (opacity !== '') faded *= Number(opacity)
+    }
+    expect(faded).greaterThan(0).and.lessThan(1)
+    await settle(300)
+    expect(text()).not.includes('Choose a team. Its administrators')
+  })
+
+  it('in its sheet, stays drawn as last seen while it slides away, and starts afresh when opened again', async () => {
+    const api = requests()
+    const sheet = (
+      opening: number,
+      visible: boolean,
+      resource: 'videos' | 'replay'
+    ): React.ReactElement => (
+      <VideoMembershipSheet
+        key={opening}
+        visible={visible}
+        client={api}
+        signedIn
+        teams={teams}
+        resource={resource}
+        onSignIn={() => undefined}
+        onClose={() => undefined}
+      />
+    )
+    await draw(sheet(1, true, 'replay'))
+    await settle(400)
+    await press('Request membership')
+    await layOutAll()
+    await settle(300)
+    expect(find('Demo Owls')).not.equals(undefined)
+    await press('Demo Owls')
+    await press('Send request')
+    await settle(500)
+    expect(find('Demo Owls')).equals(undefined)
+    expect(find('Done')).not.equals(undefined)
+    await draw(sheet(1, false, 'replay'))
+    expect(text()).includes(lstrings.game_replay_members_after_request)
+    await animationsEnd()
+    expect(text()).not.includes('Membership request sent')
+    await draw(sheet(2, true, 'videos'))
+    await settle(400)
+    expect(text()).includes(lstrings.game_videos_members_only)
+    expect(find('Request membership')).not.equals(undefined)
   })
 })

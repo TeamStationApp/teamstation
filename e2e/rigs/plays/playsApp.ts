@@ -34,7 +34,7 @@ export interface PlaysApp {
   requests: () => Promise<string[]>
   /** Opens a page of the app by its path. */
   go: (path: string) => Promise<void>
-  /** The game's pills, as they read, left to right. */
+  /** The game's pills, as they read, left to right, none still closing. */
   pills: () => Promise<string[]>
   /** The selected pill's words. */
   selected: () => Promise<string | null>
@@ -69,11 +69,12 @@ export interface PlaysApp {
 export async function openPlaysApp(
   ctx: HarnessContext,
   role: string | null,
-  size: { width: number; height: number } = PHONE
+  size: { width: number; height: number } = PHONE,
+  emulation?: { reducedMotion?: boolean }
 ): Promise<PlaysApp> {
   const origin = ctx.stack.origin
   if (role != null) await clearSignInLimits(ctx)
-  const web = await ctx.browser(size)
+  const web = await ctx.browser(size, emulation)
   const { m, page } = web
   const earlier: string[] = []
   const current = async (): Promise<string[]> =>
@@ -115,9 +116,9 @@ export async function openPlaysApp(
   const pills = async (): Promise<string[]> =>
     await page.evaluate(
       (pill: string) =>
-        Array.from(document.querySelectorAll(pill)).map(tab =>
-          String(tab.textContent)
-        ),
+        Array.from(document.querySelectorAll(pill))
+          .filter(tab => tab.closest('[aria-hidden="true"]') == null)
+          .map(tab => String(tab.textContent)),
       ANY_PILL
     )
   const app: PlaysApp = {

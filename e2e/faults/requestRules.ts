@@ -57,7 +57,9 @@ export const REQUEST_CLASSES: RequestClassRow[] = [
     method: 'GET',
     path: /^\/api\/v1\/chat\/attachments\/[^/]+$/
   },
-  { name: 'socket', method: 'GET', path: /^\/socket$/, actions: ['fail'] }
+  { name: 'socket', method: 'GET', path: /^\/socket$/, actions: ['fail'] },
+  // A game's written recap, alone: the game's other reads go through.
+  { name: 'recap', method: 'GET', path: /^\/api\/v1\/games\/[^/]+\/recap$/ }
 ]
 
 export const RULE_ACTIONS = [

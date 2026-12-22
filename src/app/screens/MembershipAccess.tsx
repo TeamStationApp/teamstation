@@ -3,7 +3,10 @@ import { Pressable, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { Button } from '../components/Button'
+import { CrossFade } from '../components/CrossFade'
+import { useMovedTransition } from '../components/presenceMotion'
 import { RadioMark } from '../components/RadioMark'
+import { Reveal } from '../components/Reveal'
 import { WarningSheet } from '../components/WarningSheet'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
@@ -14,7 +17,12 @@ const resourceName = {
   plays: 'Plays'
 } as const
 
-/** A request is explicit and names one team; it never grants access itself. */
+/**
+ * A request is explicit and names one team; it never grants access itself.
+ *
+ * What it says changes in place: its words cross-fade as their height eases,
+ * and the teams to choose from and the button open and close.
+ */
 export function MembershipAccess({
   client,
   signedIn,
@@ -22,6 +30,7 @@ export function MembershipAccess({
   onSignIn,
   onClose,
   presentation = 'inline',
+  visible = true,
   resource = 'stats'
 }: {
   client: TeamStationClient
@@ -30,7 +39,9 @@ export function MembershipAccess({
   onSignIn: () => void
   onClose?: () => void
   presentation?: 'inline' | 'sheet'
-  resource?: 'stats' | 'videos' | 'plays' | 'replay'
+  /** Whether the sheet is up: closing, it slides away still drawn. */
+  visible?: boolean
+  resource?: 'stats' | 'videos' | 'plays' | 'replay' | 'recap'
 }): React.ReactElement {
   const theme = useTheme()
   const [choices, setChoices] = useState<typeof teams>()
@@ -102,15 +113,19 @@ export function MembershipAccess({
         ? lstrings.game_replay_members_only
         : resource === 'plays'
           ? lstrings.plays_members_only
-          : teams.length === 1
-            ? 'You need to be a member of this team to see individual player stats.'
-            : lstrings.box_score_members_only
+          : resource === 'recap'
+            ? lstrings.recap_members_only
+            : teams.length === 1
+              ? 'You need to be a member of this team to see individual player stats.'
+              : lstrings.box_score_members_only
   const detail =
     error ??
     (sent
       ? resource === 'replay'
         ? lstrings.game_replay_members_after_request
-        : `A team administrator will review your request. ${resourceName[resource]} become available after approval.`
+        : resource === 'recap'
+          ? lstrings.recap_members_after_request
+          : `A team administrator will review your request. ${resourceName[resource]} become available after approval.`
       : !signedIn
         ? 'Log in or create an account first to request membership.'
         : choices != null
@@ -126,46 +141,50 @@ export function MembershipAccess({
   const onAction = (): void => {
     action().catch(() => undefined)
   }
-  const choicesView =
-    !sent &&
-    choices?.map(team => (
-      <Pressable
-        key={team.id}
-        accessibilityRole="radio"
-        accessibilityLabel={team.name}
-        accessibilityState={{ checked: selected === team.id }}
-        disabled={busy}
-        onPress={() => {
-          setSelected(team.id)
-        }}
+  const choosing = choices != null && !sent
+  // What is below something that came or went, for Reduce Motion.
+  const moved = useMovedTransition(
+    `${message}\n${detail ?? ''}\n${choosing}\n${sent}`
+  )
+  const rows = choices?.map(team => (
+    <Pressable
+      key={team.id}
+      accessibilityRole="radio"
+      accessibilityLabel={team.name}
+      accessibilityState={{ checked: selected === team.id }}
+      disabled={busy}
+      onPress={() => {
+        setSelected(team.id)
+      }}
+      style={{
+        padding: theme.rem(0.75),
+        minHeight: 48,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: theme.rem(0.75),
+        borderBottomWidth: 1,
+        borderBottomColor:
+          presentation === 'sheet' ? '#806100' : theme.secondaryTextColor
+      }}
+    >
+      <Text
         style={{
-          padding: theme.rem(0.75),
-          minHeight: 48,
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: theme.rem(0.75),
-          borderBottomWidth: 1,
-          borderBottomColor:
-            presentation === 'sheet' ? '#806100' : theme.secondaryTextColor
+          flex: 1,
+          color: presentation === 'sheet' ? '#211B00' : theme.primaryTextColor,
+          fontFamily: theme.semiBoldTextFont,
+          fontSize: theme.rem(1)
         }}
       >
-        <Text
-          style={{
-            flex: 1,
-            color:
-              presentation === 'sheet' ? '#211B00' : theme.primaryTextColor,
-            fontFamily: theme.semiBoldTextFont,
-            fontSize: theme.rem(1)
-          }}
-        >
-          {team.name}
-        </Text>
-        <RadioMark on={selected === team.id} />
-      </Pressable>
-    ))
+        {team.name}
+      </Text>
+      <RadioMark on={selected === team.id} eases />
+    </Pressable>
+  ))
+  const gap = theme.rem(1)
   if (presentation === 'sheet')
     return (
       <WarningSheet
+        visible={visible}
         message={message}
         detail={detail}
         actionLabel={actionLabel}
@@ -173,39 +192,46 @@ export function MembershipAccess({
         onClose={() => onClose?.()}
         busy={busy}
       >
-        {choicesView}
+        <Reveal shown={choosing} layout={moved}>
+          {rows}
+        </Reveal>
       </WarningSheet>
     )
   return (
-    <View
-      testID="statsMembershipAccess"
-      style={{ gap: theme.rem(1), padding: theme.rem(1) }}
-    >
-      <Text
-        accessibilityRole="alert"
-        style={{
-          color: theme.primaryTextColor,
-          fontFamily: theme.semiBoldTextFont,
-          fontSize: theme.rem(1.125),
-          textAlign: 'center'
-        }}
-      >
-        {message}
-      </Text>
-      {detail != null && (
-        <Text
-          style={{
-            color: theme.primaryTextColor,
-            fontFamily: theme.regularTextFont,
-            fontSize: theme.rem(1),
-            textAlign: 'center'
-          }}
-        >
-          {detail}
-        </Text>
-      )}
-      {choicesView}
-      {!sent && (
+    <View testID="statsMembershipAccess" style={{ gap, padding: gap }}>
+      <Reveal resizes>
+        <CrossFade change={message}>
+          <Text
+            accessibilityRole="alert"
+            style={{
+              color: theme.primaryTextColor,
+              fontFamily: theme.semiBoldTextFont,
+              fontSize: theme.rem(1.125),
+              textAlign: 'center'
+            }}
+          >
+            {message}
+          </Text>
+        </CrossFade>
+      </Reveal>
+      <Reveal shown={detail != null} resizes gapBefore={gap} layout={moved}>
+        <CrossFade change={detail ?? ''}>
+          <Text
+            style={{
+              color: theme.primaryTextColor,
+              fontFamily: theme.regularTextFont,
+              fontSize: theme.rem(1),
+              textAlign: 'center'
+            }}
+          >
+            {detail}
+          </Text>
+        </CrossFade>
+      </Reveal>
+      <Reveal shown={choosing} gapBefore={gap} layout={moved}>
+        {rows}
+      </Reveal>
+      <Reveal shown={!sent} gapBefore={gap} layout={moved}>
         <Button
           label={actionLabel}
           onPress={onAction}
@@ -213,8 +239,9 @@ export function MembershipAccess({
           color="#1565C0"
           textColor="#FFFFFF"
           style={{ alignSelf: 'center' }}
+          eases
         />
-      )}
+      </Reveal>
     </View>
   )
 }

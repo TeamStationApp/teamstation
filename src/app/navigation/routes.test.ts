@@ -793,7 +793,7 @@ describe('addresses', function () {
       videoId: undefined,
       at: undefined
     })
-    for (const tab of ['info', 'boxScore', 'watch'] as const) {
+    for (const tab of ['recap', 'info', 'boxScore', 'watch'] as const) {
       expect(parseRoute('/games/gam_1', `?tab=${tab}`)).includes({ tab })
       expect(routePath({ name: 'game', gameId: 'gam_1', tab })).equals(
         `/games/gam_1?tab=${tab}`

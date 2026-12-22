@@ -33491,6 +33491,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/CrossFade.tsx",
         "src/app/screens/PublicTeamContent.tsx",
         "src/app/screens/GameScreen.tsx",
         "src/app/screens/LoginScreen.tsx",
@@ -33549,6 +33551,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/CrossFade.tsx",
         "src/app/screens/PublicTeamContent.tsx",
         "src/app/screens/GameScreen.tsx",
         "src/app/screens/LoginScreen.tsx",
@@ -33607,6 +33611,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/CrossFade.tsx",
         "src/app/screens/PublicTeamContent.tsx",
         "src/app/screens/GameScreen.tsx",
         "src/app/screens/LoginScreen.tsx",
@@ -72972,6 +72978,9 @@
         "src/app/screens/GameScreen.tsx",
         "src/app/components/pinnedHead.ts",
         "src/app/components/usePinnedHead*.ts",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
         "src/server/dev/fixtures/playsGame.ts"
       ],
       "stack": "isolated",
@@ -73018,6 +73027,9 @@
         "src/app/screens/GameScreen.tsx",
         "src/app/components/pinnedHead.ts",
         "src/app/components/usePinnedHead*.ts",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
         "src/server/dev/fixtures/playsGame.ts"
       ],
       "stack": "isolated",
@@ -73523,6 +73535,456 @@
       "sendsNoMail": true,
       "spec": "scoring/prior-runner/send-back",
       "file": "e2e/tests/scoring/prior-runner/send-back.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#corrected-score",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#failed-then-rewritten",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#members-only",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#older-final-queued-once",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#pills-move",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#read-fails",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#reopened",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#tab-rules",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#writes-and-shows",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
     },
     {
       "id": "scoring/return-outs/tag-up-reasons#cancel-keeps-runner-on-first",

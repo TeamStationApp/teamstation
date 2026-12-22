@@ -142,20 +142,29 @@ import { cacheStyles, useTheme } from '../theme/ThemeContext'
 import type { Theme } from '../theme/types'
 import { BoxScore } from './BoxScore'
 import { EventInfoTab } from './EventInfoTab'
-import { defaultEventTab, eventEndTime } from './eventTabPolicy'
+import {
+  defaultEventTab,
+  eventEndTime,
+  openingEventTab
+} from './eventTabPolicy'
 import { gameStatusLine, winnerOf } from './format'
+import { GameRecapSection } from './GameRecapSection'
 import {
   gameActions,
+  type GameTabPill,
   gameTabs,
   hasPlaysPill,
+  hasRecapPill,
   heroCoachSides,
-  heroReplay
+  heroReplay,
+  sectionIndex
 } from './gameTabs'
 import { GameWatchLayout } from './GameWatchLayout'
 import { watchHandoff } from './gameWatchLayoutProps'
 import { showVideoLivePill } from './livePillPolicy'
 import { MembershipAccess } from './MembershipAccess'
 import { openableTeams as teamsWithAPage } from './openableTeams'
+import { useGameRecap } from './useGameRecap'
 import { VideoMembershipSheet } from './VideoMembershipSheet'
 
 export interface GamePlaybackReturn {
@@ -291,7 +300,26 @@ export interface GameScreenProps {
   onNotice?: (message: string, tone?: 'error') => void
 }
 
-type Tab = 'info' | 'boxScore' | 'watch' | 'plays'
+type Tab = 'recap' | 'info' | 'boxScore' | 'watch' | 'plays'
+
+const NO_VIDEOS: VideoSummary[] = []
+
+/**
+ * The section a page nobody has chosen one on turns to when its game is
+ * read: the one it `opens` on, or the game's default one. A viewer on Recap
+ * stays there while its pill stands.
+ */
+function sectionFor(
+  game: GameDetail,
+  current: Tab,
+  opens: boolean,
+  now = Date.now()
+): Tab {
+  if (opens) return openingEventTab(game, now)
+  return current === 'recap' && hasRecapPill(game)
+    ? current
+    : defaultEventTab(game, now)
+}
 
 /**
  * What each of a game's videos is called on the strip under the picture.
@@ -490,13 +518,14 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     (angles?.length ?? 0) > 0
       ? 'watch'
       : undefined)
-  const [tab, setTab] = useState<Tab>(requestedTab ?? 'info')
+  /** The section chosen, by the viewer or for them; `tab` is the one shown. */
+  const [heldTab, setTab] = useState<Tab>(requestedTab ?? 'info')
   /** An explicit Videos entry requests play once its source is ready. */
   const watchPlayRequest = useRef<string | null>(null)
   const explicitSelection = useRef(requestedTab != null)
   /**
-   * The tab the screen last fell back to from a missing Plays, and for which
-   * game. The address that reports it comes back as `initialTab`; that is
+   * The tab the screen last fell back to from a missing Plays or Recap, and
+   * for which game. The address that reports it comes back as `initialTab`; that is
    * still the screen's choice, not the viewer's.
    */
   const fallbackTab = useRef<{ gameId: string; tab: Tab } | null>(null)
@@ -528,11 +557,13 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const gameRequest = useRef(0)
   /** Whether this game has been shown since it was opened. */
   const shown = useRef(false)
+  /** The game the server has first answered here: that answer opens the page. */
+  const openedGame = useRef<string | undefined>(undefined)
   const videoHints = useRef({ onTitle, initialVideoId })
   videoHints.current = { onTitle, initialVideoId }
   /** Shows `found`, unless a newer read of this game has started since. */
   const showGame = useCallback(
-    (found: GameDetail, request: number): void => {
+    (found: GameDetail, request: number, answered: boolean): void => {
       if (
         !live.current ||
         currentGameId.current !== gameId ||
@@ -540,6 +571,14 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       )
         return
       setGame(found)
+      // Set with the game, so the page first draws the section it opens on.
+      // Recap only then, by the server's first answer: a stored copy painted
+      // before it does not open the page, and a recap that comes later is
+      // put in front of nobody.
+      const opens = answered && openedGame.current !== gameId
+      if (opens) openedGame.current = gameId
+      if (!explicitSelection.current)
+        setTab(current => sectionFor(found, current, opens))
       // The video playing takes its fresh entry: a camera that ended reads
       // as no longer live, and a start the phone corrected is the one an
       // angle switch maps through.
@@ -597,7 +636,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       try {
         const found = await client.game(gameId)
         storedGame.current.answered()
-        showGame(found, request)
+        showGame(found, request, true)
       } catch (error) {
         if (
           live.current &&
@@ -621,7 +660,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       `/games/${encodeURIComponent(gameId)}`,
       asGameDetail,
       stored => {
-        showGame(stored, gameRequest.current)
+        showGame(stored, gameRequest.current, false)
       }
     )
   }, [client, gameId, showGame])
@@ -670,7 +709,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   useEffect(() => {
     if (game == null) return
     if (game.eventKind === 'event') setTab('info')
-    else if (!explicitSelection.current) setTab(defaultEventTab(game, clockNow))
+    else if (!explicitSelection.current)
+      setTab(current => sectionFor(game, current, false, clockNow))
   }, [game, clockNow, requestedTab])
   useEffect(() => {
     if (game == null) return
@@ -797,9 +837,19 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [video, setVideo] = useState<VideoSummary | undefined>(undefined)
   // Which members-only thing a viewer reached for: the game's videos, or its
   // live game and replay from the hero's button.
-  const [membershipWarning, setMembershipWarning] = useState<
-    'videos' | 'replay' | null
-  >(null)
+  // Closed, its sheet slides away still drawn; opened again, it is a new one.
+  const [membershipSheet, setMembershipSheet] = useState<{
+    resource: 'videos' | 'replay'
+    opening: number
+    visible: boolean
+  }>()
+  const askMembership = (resource: 'videos' | 'replay'): void => {
+    setMembershipSheet(last => ({
+      resource,
+      opening: (last?.opening ?? 0) + 1,
+      visible: true
+    }))
+  }
   const [highlights, setHighlights] = useState<Highlight[]>([])
   const [withheld, setWithheld] = useState<string | null>(null)
   const [dropped, setDropped] = useState(0)
@@ -951,17 +1001,43 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const shortWindow = useRef(false)
   const progress = handoff.progress
   const pinnedHandoff = watchHandoff(handoff, shortWindow)
-  // Plays asked for where there is no Plays pill — an address's `?tab=plays`
-  // on a game nobody has pitched in, or the pill gone after an undo took the
-  // game's last pitch away — is the game's default section instead, and the
-  // address says so (`below` shows nothing for it meanwhile).
-  const playsMissing = game != null && tab === 'plays' && !hasPlaysPill(game)
+  const { read: recap, retry: retryRecap } = useGameRecap({
+    client,
+    gameId,
+    enabled:
+      heldTab === 'recap' &&
+      game != null &&
+      hasRecapPill(game) &&
+      props.signedIn === true &&
+      !game.nonMemberView,
+    videos: game?.videos ?? NO_VIDEOS,
+    socket: props.socket
+  })
+  // A section asked for whose pill is not there — an address's `?tab=plays`
+  // on a game nobody has pitched in, `?tab=recap` on one still being played,
+  // or a pill gone after an undo took the game's last pitch away or the game
+  // was reopened — is the game's default section instead, from this very
+  // render on, and the address says so. So is a recap the server says there
+  // is none of.
+  const sectionGone =
+    game != null &&
+    ((heldTab === 'plays' && !hasPlaysPill(game)) ||
+      (heldTab === 'recap' &&
+        (!hasRecapPill(game) || recap.state === 'absent')))
+  const tab: Tab = sectionGone ? defaultEventTab(game, clockNow) : heldTab
+  // The pills as last drawn: one that goes still counts in which way the
+  // section that takes over from it slides in.
+  const pillsNow = useRef<GameTabPill[]>([])
+  const drawnPills = useRef<GameTabPill[]>([])
+  useLayoutEffect(() => {
+    drawnPills.current = pillsNow.current
+  })
+  if (game == null) pillsNow.current = []
   // A game being scored, on its Plays, follows its newest play down the
   // page, for a viewer who may read the plays.
   const followPlays =
     game != null &&
     tab === 'plays' &&
-    !playsMissing &&
     game.status === 'inProgress' &&
     props.signedIn === true &&
     !game.nonMemberView
@@ -1005,13 +1081,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     if (followPlays) stopPlays()
   }, [followPlays, stopPlays])
   useEffect(() => {
-    if (game == null || !playsMissing) return
+    if (!sectionGone) return
     explicitSelection.current = false
-    const next = defaultEventTab(game, clockNow)
-    fallbackTab.current = { gameId, tab: next }
-    setTab(next)
-    onTab?.(next)
-  }, [game, gameId, playsMissing, clockNow, onTab])
+    fallbackTab.current = { gameId, tab }
+    setTab(tab)
+    onTab?.(tab)
+  }, [gameId, sectionGone, tab, onTab])
   const headerScore = useMemo(
     () =>
       game == null ? null : game.eventKind === 'event' ? (
@@ -1977,7 +2052,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const jumpTo = (highlight: Highlight): void => {
     if (props.signedIn === null) return
     if (nonMemberView || !props.signedIn) {
-      setMembershipWarning('videos')
+      askMembership('videos')
       return
     }
     setActiveEventId(highlight.eventId)
@@ -2316,7 +2391,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const openReplay = (): void => {
     if (props.signedIn === null) return
     if (nonMemberView || !props.signedIn) {
-      setMembershipWarning('replay')
+      askMembership('replay')
       return
     }
     props.onReplay?.()
@@ -2438,13 +2513,15 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
 
   const pills = gameTabs({ game, now: clockNow })
   // Which way a section change slides: by the pills' order.
-  const tabIndex = pills.findIndex(item => item.id === tab)
+  const tabIndex = sectionIndex(drawnPills.current, pills, tab)
+  pillsNow.current = pills
   const tabs = (
     <PillTabs
       tabs={pills}
       selected={tab}
       onSelect={next => {
         if (
+          next !== 'recap' &&
           next !== 'info' &&
           next !== 'boxScore' &&
           next !== 'watch' &&
@@ -2457,6 +2534,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       accessibilityLabel="Game sections"
       // The sections and the Videos layout each draw this strip.
       handover={sectionsHandover}
+      easesTabs
     />
   )
 
@@ -2544,7 +2622,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             busy: props.signedIn === null
           }}
           onPress={() => {
-            if (props.signedIn !== null) setMembershipWarning('videos')
+            if (props.signedIn !== null) askMembership('videos')
           }}
           style={{
             width: layout.videoWidth,
@@ -2967,19 +3045,27 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             }
           />
         )
+      ) : tab === 'recap' ? (
+        <GameRecapSection
+          key={gameId}
+          client={client}
+          game={game}
+          signedIn={props.signedIn}
+          onSignIn={() => props.onSignIn?.()}
+          read={recap}
+          onRetry={retryRecap}
+        />
       ) : tab === 'plays' ? (
-        playsMissing ? null : (
-          <PlaysTab
-            key={gameId}
-            client={client}
-            game={game}
-            signedIn={props.signedIn}
-            onSignIn={() => props.onSignIn?.()}
-            socket={props.socket}
-            onLayout={onPlaysLayout}
-            onToggleLine={onPlaysLineToggle}
-          />
-        )
+        <PlaysTab
+          key={gameId}
+          client={client}
+          game={game}
+          signedIn={props.signedIn}
+          onSignIn={() => props.onSignIn?.()}
+          socket={props.socket}
+          onLayout={onPlaysLayout}
+          onToggleLine={onPlaysLineToggle}
+        />
       ) : (
         <BoxScore
           membershipAccess={
@@ -3025,6 +3111,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           */}
             <TabPages
               fill
+              fades
               keepHead={!short}
               page={tab === 'watch' ? 'watch' : 'sections'}
               index={tabIndex}
@@ -3076,7 +3163,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
                 >
                   <CardBand part={pinned.cardBand}>{scoreboard}</CardBand>
                   <PillBand part={pinned.pillBand}>{tabs}</PillBand>
-                  <TabPages page={tab} index={tabIndex}>
+                  <TabPages fades page={tab} index={tabIndex}>
                     <PinnedContent
                       key={tab}
                       part={pinned.content}
@@ -3098,10 +3185,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           </View>
         </View>
       </LivePillHeld>
-      {membershipWarning != null && props.signedIn !== null && (
+      {membershipSheet != null && props.signedIn !== null && (
         <VideoMembershipSheet
+          key={membershipSheet.opening}
+          visible={membershipSheet.visible}
           client={client}
-          resource={membershipWarning}
+          resource={membershipSheet.resource}
           signedIn={props.signedIn}
           teams={[
             { id: game.homeTeamId, name: game.homeTeamName },
@@ -3111,7 +3200,9 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             props.onSignIn?.()
           }}
           onClose={() => {
-            setMembershipWarning(null)
+            setMembershipSheet(last =>
+              last == null ? last : { ...last, visible: false }
+            )
           }}
         />
       )}

@@ -227,10 +227,10 @@ export default defineHarness({
           expect: [{ text: 'Plays', timeout: 60000 }],
           readBack: async () => {
             expect(await app.pills()).deep.equals([
+              'Recap',
               'Box score',
               'Videos',
               'Plays',
-              'Replay',
               'Info'
             ])
           }
