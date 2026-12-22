@@ -1,5 +1,5 @@
-import React from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, { useId } from 'react'
+import { Platform, Pressable, Text, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Badge, type BadgeTone } from './Badge'
@@ -8,6 +8,7 @@ import { Emblem } from './Emblem'
 import { GroupEmblem, type GroupEmblemProps } from './GroupEmblem'
 import type { IconName } from './Icon'
 import { PersonEmblem, type PersonEmblemProps } from './PersonEmblem'
+import { spacePress } from './spacePress'
 
 export interface ListRowProps {
   /** Custom leading identity mark, before the name. */
@@ -80,6 +81,14 @@ export interface ListRowProps {
   onPress?: () => void
   /** False for a row that opens on a tap but draws no chevron. */
   chevron?: boolean
+  /**
+   * The row flips the switch in `end` rather than opening something: the
+   * whole row is the switch, with no chevron, and `end` only shows its state.
+   * It is named by its title, its subtitle said after it.
+   */
+  toggle?: boolean
+  /** Whether a `toggle` row's switch is on. */
+  checked?: boolean
 }
 
 /**
@@ -89,7 +98,8 @@ export interface ListRowProps {
  * One component rather than three near-identical ones, because the designs drew
  * this row on the home screen, the roster and the league hub with nothing
  * different but the words. The chevron appears only when `onPress` does, so a
- * row that goes nowhere does not advertise that it does.
+ * row that goes nowhere does not advertise that it does, and never on a row
+ * that flips a switch.
  */
 export function ListRow(props: ListRowProps): React.ReactElement {
   const {
@@ -108,6 +118,9 @@ export function ListRow(props: ListRowProps): React.ReactElement {
   } = props
   const theme = useTheme()
   const styles = getListRowStyles(theme)
+  const toggle = props.toggle === true && onPress != null
+  const ownID = useId()
+  const subtitleID = props.subtitleID ?? (toggle ? ownID : undefined)
 
   const content = (
     <>
@@ -139,7 +152,7 @@ export function ListRow(props: ListRowProps): React.ReactElement {
         </Text>
         {subtitle != null && (
           <Text
-            id={props.subtitleID}
+            id={subtitleID}
             style={[styles.subtitle, props.muted === true && styles.muted]}
             numberOfLines={subtitleNumberOfLines}
           >
@@ -163,8 +176,19 @@ export function ListRow(props: ListRowProps): React.ReactElement {
         </Text>
       )}
       {badgeLabel != null && <Badge label={badgeLabel} tone={badgeTone} />}
-      {end}
-      {onPress != null && props.chevron !== false && (
+      {toggle ? (
+        <View
+          style={styles.passive}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          {...webInert}
+        >
+          {end}
+        </View>
+      ) : (
+        end
+      )}
+      {onPress != null && props.chevron !== false && !toggle && (
         <ButtonIcon
           name="chevron_right"
           color={
@@ -178,6 +202,31 @@ export function ListRow(props: ListRowProps): React.ReactElement {
   )
 
   if (onPress == null) return <View style={styles.row}>{content}</View>
+
+  if (toggle)
+    return (
+      <Pressable
+        testID={props.testID}
+        accessibilityRole="switch"
+        accessibilityState={{
+          checked: props.checked === true,
+          disabled: props.disabled
+        }}
+        // react-native-web does not render `aria-checked` from the state above.
+        aria-checked={props.checked === true}
+        disabled={props.disabled}
+        accessibilityLabel={props.accessibilityLabel ?? title}
+        accessibilityHint={props.accessibilityHint ?? subtitle}
+        aria-describedby={
+          props.describedBy ?? (subtitle == null ? undefined : subtitleID)
+        }
+        onPress={onPress}
+        {...spacePress(onPress, props.disabled)}
+        style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+      >
+        {content}
+      </Pressable>
+    )
 
   return (
     <Pressable
@@ -203,6 +252,13 @@ export function ListRow(props: ListRowProps): React.ReactElement {
   )
 }
 
+/**
+ * Keeps a toggle row's own switch out of the tab order and unread on the web,
+ * where the row is the switch; native has no such prop.
+ */
+const webInert: Record<string, boolean> =
+  Platform.OS === 'web' ? { inert: true } : {}
+
 /** A row's styles; exported for the kept title column's test. */
 export const getListRowStyles = cacheStyles((theme: Theme) => ({
   row: {
@@ -212,6 +268,8 @@ export const getListRowStyles = cacheStyles((theme: Theme) => ({
     padding: theme.rem(theme.cardContentInsetRem)
   },
   muted: { color: theme.tertiaryTextColor },
+  // A press on the switch is a press on its row.
+  passive: { pointerEvents: 'none' as const },
   pressed: {
     backgroundColor: theme.highlightRowActiveBackground
   },
