@@ -6,11 +6,11 @@ import {
   type Box,
   centre,
   cssColor,
-  openRosters,
   overlaps,
   type Rosters,
   WORLD
 } from '../../../rigs/scoring/port/rosters-and-defense'
+import { openShortRosters } from '../../../rigs/scoring/shortWindow'
 
 /**
  * The roster sheet's Defense tab on a short phone window (390 × 500, a phone
@@ -94,7 +94,7 @@ export default defineHarness({
   fixtures: [WORLD],
   exclusive: false,
   surfaces: {
-    // The field draws in 3D: a GPU, so the Mac's Chrome.
+    // The field draws in 3D: a browser with a GPU.
     'web-chromium': {
       devices: [],
       browser: { role: 'browser', needs: ['gpu'] }
@@ -112,7 +112,7 @@ export default defineHarness({
   scenarios: {
     'short-phone-portrait': async ctx => {
       const viewport = { width: 390, height: 500 }
-      const r = await openRosters(ctx, viewport)
+      const r = await openShortRosters(ctx, viewport)
       await r.rosters('Defense')
       await r.until(
         'the defensive field drawn',

@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { preferMotion, restoreMotion } from '../../test/heldSheets'
+import { onSteadyClock } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { Checkbox } from './Checkbox'
@@ -63,6 +64,7 @@ function alpha(color: string): number {
 }
 
 describe('checkbox motion', function () {
+  onSteadyClock()
   afterEach(async function () {
     await act(async () => root?.unmount())
     root = undefined

@@ -23,6 +23,7 @@ import { boxOf, flatten, type Node } from './app/keyboardDock'
 import { appLink, openInApp } from './app/pointAtStack'
 import { labelOf } from './coach/coachApp'
 import { APP_OF, openPhoneScorer } from './scoring/phoneScorer'
+import { backFromRosters } from './scoring/rosterFooter'
 import { apiPeer } from './scoringLayout'
 import { freshReading, type Reading, type ViewportBox } from './scoringViewport'
 import { signOutApp } from './streaming/soakSignIn'
@@ -773,7 +774,8 @@ async function exercise(
             .failedReads
         ).greaterThan(0)
       }, 30000)
-      await tap('Cancel')
+      if (ctx.surface === 'web-chrome-android') await tap('Back')
+      else await backFromRosters(m)
       const disconnected = await wait(
         l => /Offline/i.test(l.noticeText ?? '') && noticeHasArrived(l)
       )

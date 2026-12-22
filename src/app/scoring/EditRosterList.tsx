@@ -1,4 +1,10 @@
-import React, { useCallback, useLayoutEffect, useRef } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import {
   ActivityIndicator,
   Platform,
@@ -7,10 +13,13 @@ import {
   Text,
   View
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { AddPersonGlyph } from '../components/AddPersonGlyph'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { Reveal, useLeaving } from '../components/Reveal'
 import { lstrings } from '../locales/strings'
+import { EasedMessage } from './EasedMessage'
 import { LineupQrGlyph } from './LineupQrGlyph'
 import { ScoringPlayerCard } from './ScoringPlayerCard'
 import type { EditRosterRow, LineupQrOffer } from './scoringRosterEdit'
@@ -21,7 +30,15 @@ import {
 } from './scoringRosterEdit'
 import { ScoringButton, ScoringError } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
+import { SettledList } from './SettledList'
 import { ShimmerText } from './ShimmerText'
+import { useSettledCards } from './useSettledCards'
+
+/** The gap between the list's cards, and between the messages above it. */
+const GAP = 8
+/** Longer than a row takes to fade in. */
+const RESTORED_MS = 250
+const rowKey = (row: EditRosterRow): string => row.key
 
 export function EditRosterList({
   rows,
@@ -114,6 +131,18 @@ export function EditRosterList({
   const initialOffset = useRef({ x: 0, y: initialScrollOffset ?? 0 })
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const restorePending = useRef(true)
+  // Whether the list as last drawn could not put its position back yet. Not
+  // `restorePending`, which on the phones waits for a layout that may not come.
+  const waiting = useRef(true)
+  // Whether what is drawn now may lose the position. A browser drops it with
+  // `display: none`. On the phones it stands on the return: iOS takes the
+  // hidden views away and makes the scroll view again at the offset in its own
+  // state, and Android leaves it as it was, only not visible. Neither tells of
+  // the return by a layout, as the list's own frame is the same.
+  const losing =
+    Platform.OS === 'web'
+      ? !visible || loading === true
+      : visible && loading === true
   const restoreScroll = useCallback(() => {
     if (!visible || loading === true || !restorePending.current) return
     if (rows.length === 0 && initialOffset.current.y !== 0) return
@@ -121,30 +150,69 @@ export function EditRosterList({
     restorePending.current = false
   }, [visible, loading, rows.length])
   useLayoutEffect(() => {
-    if (!visible || loading === true) restorePending.current = true
+    if (losing) restorePending.current = true
     else if (Platform.OS === 'web') restoreScroll()
-  }, [visible, loading, restoreScroll])
+    if (!visible || loading === true) waiting.current = true
+    else if (rows.length > 0 || initialOffset.current.y === 0)
+      waiting.current = false
+  }, [losing, visible, loading, rows.length, restoreScroll])
+  // The rows a read brings while a scroll position waits to be put back stand
+  // at their full height as they fade in, so it is put back in their commit.
+  // Rows that change while another tab is on show stand there when this one
+  // comes, which only fades in.
+  const { entries, gone } = useLeaving(rows, rowKey, !visible)
+  // Asked only as the rows change, so that it ends however often the list is
+  // drawn while its position waits, as behind another tab.
+  const [seen, setSeen] = useState(rows)
+  const [restoring, setRestoring] = useState<readonly EditRosterRow[]>()
+  if (rows !== seen) {
+    setSeen(rows)
+    if (
+      waiting.current &&
+      initialOffset.current.y !== 0 &&
+      entries.some(entry => entry.fresh)
+    )
+      setRestoring(rows)
+  }
+  useEffect(() => {
+    if (restoring == null) return
+    const timer = setTimeout(() => {
+      setRestoring(undefined)
+    }, RESTORED_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [restoring])
   return (
-    <View style={{ flex: 1, minHeight: 0, gap: 8 }}>
-      {loading === true && (
+    <View style={{ flex: 1, minHeight: 0, gap: GAP }}>
+      <Reveal shown={loading === true} gapAfter={GAP}>
         <ActivityIndicator
           accessibilityLabel="Loading team roster"
           color={theme.scoringSurface.accent}
         />
-      )}
-      {loading !== true &&
-        onEdit == null &&
-        rows.some(row => row.userId != null) && (
-          <Text style={text}>{lstrings.scoring_roster_edit_unavailable}</Text>
+      </Reveal>
+      <Reveal
+        shown={
+          loading !== true &&
+          onEdit == null &&
+          rows.some(row => row.userId != null)
+        }
+        gapAfter={GAP}
+      >
+        <Text style={text}>{lstrings.scoring_roster_edit_unavailable}</Text>
+      </Reveal>
+      <EasedMessage
+        message={error}
+        gapAfter={GAP}
+        draw={words => (
+          <View style={{ gap: GAP }}>
+            <ScoringError message={words} />
+            {onRetry != null && (
+              <ScoringButton label="Retry loading roster" onPress={onRetry} />
+            )}
+          </View>
         )}
-      {error != null && (
-        <>
-          <ScoringError message={error} />
-          {onRetry != null && (
-            <ScoringButton label="Retry loading roster" onPress={onRetry} />
-          )}
-        </>
-      )}
+      />
       <ScrollView
         ref={scroll}
         contentOffset={initialOffset.current}
@@ -152,13 +220,13 @@ export function EditRosterList({
         onContentSizeChange={restoreScroll}
         scrollEventThrottle={100}
         onScroll={event => {
-          if (!visible || loading === true || restorePending.current) return
+          if (losing || restorePending.current) return
           initialOffset.current = { x: 0, y: event.nativeEvent.contentOffset.y }
           onScrollOffset?.(event.nativeEvent.contentOffset.y)
         }}
         testID="Edit roster players"
         style={{ flex: 1 }}
-        contentContainerStyle={{ gap: 8, padding: 8 }}
+        contentContainerStyle={{ gap: GAP, padding: 8 }}
         keyboardShouldPersistTaps="handled"
       >
         {onShareLineup != null && (
@@ -192,65 +260,89 @@ export function EditRosterList({
             {chevron}
           </ScoringPlayerCard>
         )}
-        {rows.length === 0 && loading !== true && (
+        <Reveal shown={rows.length === 0 && loading !== true} gapAfter={GAP}>
           <Text style={text}>{lstrings.scoring_roster_empty}</Text>
-        )}
-        {rows.map(row => (
-          <ScoringPlayerCard
-            key={row.key}
-            label={editRosterLabel(row)}
-            trailing={
-              row.userId == null || onRosteredChange == null ? undefined : (
-                <Switch
-                  accessibilityLabel="Rostered for this game"
-                  testID={`Rostered ${row.userId}`}
-                  value={!unrostered.includes(row.id)}
-                  disabled={rosterBusy}
-                  onValueChange={value => {
-                    onRosteredChange(row.userId!, value)
+        </Reveal>
+        <SettledList>
+          {entries.map(({ key, item: row, shown, fresh }) => (
+            <Reveal
+              key={key}
+              shown={shown}
+              appear={fresh}
+              still={restoring != null}
+              gapAfter={GAP}
+              onGone={() => {
+                gone(key)
+              }}
+            >
+              <SettledRow>
+                <ScoringPlayerCard
+                  label={editRosterLabel(row)}
+                  trailing={
+                    row.userId == null ||
+                    onRosteredChange == null ? undefined : (
+                      <Switch
+                        accessibilityLabel="Rostered for this game"
+                        testID={`Rostered ${row.userId}`}
+                        value={!unrostered.includes(row.id)}
+                        disabled={rosterBusy}
+                        onValueChange={value => {
+                          onRosteredChange(row.userId!, value)
+                        }}
+                      />
+                    )
+                  }
+                  disabled={
+                    row.userId == null ? onEditLocal == null : onEdit == null
+                  }
+                  onPress={() => {
+                    if (row.userId != null)
+                      onEdit?.(row.userId, row.navigationTitle)
+                    else onEditLocal?.(row.id)
                   }}
-                />
-              )
-            }
-            disabled={row.userId == null ? onEditLocal == null : onEdit == null}
-            onPress={() => {
-              if (row.userId != null) onEdit?.(row.userId, row.navigationTitle)
-              else onEditLocal?.(row.id)
-            }}
-          >
-            <View testID={`Jersey badge ${row.key}`} style={badgeStyle}>
-              <Text
-                style={{
-                  ...text,
-                  fontSize: 21,
-                  color: badge.text,
-                  fontFamily: theme.semiBoldTextFont
-                }}
-              >
-                {row.jersey === '' ? '—' : `#${row.jersey}`}
-              </Text>
-            </View>
-            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-              <Text style={title}>{row.name}</Text>
-              <Text
-                style={{ ...text, color: theme.scoringSurface.secondaryText }}
-              >
-                {[
-                  `B:${rosterHand(row.bats)}`,
-                  `T:${rosterHand(row.throws)}`,
-                  ...row.positions
-                ].join(' · ')}
-              </Text>
-              {row.userId == null && (
-                <Text
-                  style={{ ...text, color: theme.scoringSurface.mutedText }}
                 >
-                  Game-only player
-                </Text>
-              )}
-            </View>
-          </ScoringPlayerCard>
-        ))}
+                  <View testID={`Jersey badge ${row.key}`} style={badgeStyle}>
+                    <Text
+                      style={{
+                        ...text,
+                        fontSize: 21,
+                        color: badge.text,
+                        fontFamily: theme.semiBoldTextFont
+                      }}
+                    >
+                      {row.jersey === '' ? '—' : `#${row.jersey}`}
+                    </Text>
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                    <Text style={title}>{row.name}</Text>
+                    <Text
+                      style={{
+                        ...text,
+                        color: theme.scoringSurface.secondaryText
+                      }}
+                    >
+                      {[
+                        `B:${rosterHand(row.bats)}`,
+                        `T:${rosterHand(row.throws)}`,
+                        ...row.positions
+                      ].join(' · ')}
+                    </Text>
+                    {row.userId == null && (
+                      <Text
+                        style={{
+                          ...text,
+                          color: theme.scoringSurface.mutedText
+                        }}
+                      >
+                        Game-only player
+                      </Text>
+                    )}
+                  </View>
+                </ScoringPlayerCard>
+              </SettledRow>
+            </Reveal>
+          ))}
+        </SettledList>
         {onCreatePlayer != null && (
           <>
             <ScoringPlayerCard
@@ -293,5 +385,15 @@ export function EditRosterList({
         )}
       </ScrollView>
     </View>
+  )
+}
+
+/** A row that eases to a new place in jersey order. */
+function SettledRow(props: { children: React.ReactNode }): React.ReactElement {
+  const { measured, style } = useSettledCards()
+  return (
+    <Animated.View ref={measured} style={style}>
+      {props.children}
+    </Animated.View>
   )
 }

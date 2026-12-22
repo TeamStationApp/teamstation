@@ -17,7 +17,8 @@ import {
   Text,
   type TextStyle,
   useWindowDimensions,
-  View
+  View,
+  type ViewStyle
 } from 'react-native'
 import Animated, {
   interpolateColor,
@@ -34,9 +35,10 @@ import {
 } from 'react-native-safe-area-context'
 
 import { ButtonIcon } from '../components/ButtonIcon'
-import { Modal } from '../components/Modal'
+import { Modal, useHoldVisible, useModalShown } from '../components/Modal'
 import { EASE_OUT } from '../components/presenceMotion'
 import { Swapped } from '../components/Swapped'
+import { useEased } from '../components/useEased'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { ScopedThemeProvider, useTheme } from '../theme/ThemeContext'
 import { MODAL_ORIENTATIONS } from './modalOrientations'
@@ -87,7 +89,9 @@ function OptionShell({
     const { press, hover, focus } = holds.current
     lit.value = withTiming(press || hover || focus ? 1 : 0, LIGHT)
   }
+  const enabled = useEased(!disabled)
   const fill = useAnimatedStyle(() => ({
+    opacity: 0.4 + 0.6 * enabled.value,
     backgroundColor: interpolateColor(
       lit.value,
       [0, 1],
@@ -116,8 +120,7 @@ function OptionShell({
           // Clear of the round ends of a pill two lines tall.
           paddingHorizontal: theme.rem(1.875),
           justifyContent: 'center',
-          borderRadius: theme.radiusPill,
-          opacity: disabled ? 0.4 : 1
+          borderRadius: theme.radiusPill
         },
         fill
       ]}
@@ -127,11 +130,12 @@ function OptionShell({
   )
 }
 
+/** A button of a sheet. Once its sheet is leaving, pressing it does nothing. */
 export function ScoringButton({
   label,
   text,
   secondaryLabel,
-  onPress,
+  onPress: act,
   disabled = false,
   color,
   option = false,
@@ -141,6 +145,7 @@ export function ScoringButton({
   shape,
   submenu = false,
   swapsText = false,
+  stacked = false,
   hint
 }: {
   label: string
@@ -161,14 +166,29 @@ export function ScoringButton({
   submenu?: boolean
   /** Its `text` changes while it is on show: the new words fade in. */
   swapsText?: boolean
+  /** Of the size of the option it is stacked with (`OptionShell`). */
+  stacked?: boolean
 }): React.ReactElement {
   const theme = useTheme()
+  const onShow = useModalShown()
+  const onPress = (): void => {
+    if (onShow) act()
+  }
+  const [pressed, setPressed] = useState(false)
+  const enabled = useEased(!disabled)
+  const lit = useAnimatedStyle(() => ({ opacity: 0.4 + 0.6 * enabled.value }))
   const pill = shape != null || theme.scoringSheet === true
   const words: TextStyle = {
     fontFamily: theme.semiBoldTextFont,
-    fontSize: decision ? 21 : menuText ? 16.8 : option ? 16 : undefined,
+    fontSize: decision
+      ? 21
+      : menuText
+        ? 16.8
+        : option || stacked
+          ? 16
+          : undefined,
     // Leaves whole pixels above and below it in a 48-point pill.
-    lineHeight: option ? 20 : undefined,
+    lineHeight: option || stacked ? 20 : undefined,
     fontWeight: decision || menuText ? '700' : undefined,
     color:
       color != null
@@ -238,30 +258,42 @@ export function ScoringButton({
       </OptionShell>
     )
   return (
-    <Pressable
+    <AnimatedPressable
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint={hint}
       disabled={disabled}
-      style={({ pressed }) => ({
-        shadowColor: theme.buttonShadowColor,
-        shadowOpacity: 1,
-        shadowRadius: pressed ? 4 : 8,
-        shadowOffset: { width: 0, height: pressed ? 1 : 3 },
-        elevation: pressed ? 1 : 3,
-        minHeight: decision ? 66 : 44,
-        padding: 10,
-        paddingHorizontal: pill && shape !== 'circle' ? 22 : 10,
-        justifyContent: 'center',
-        borderRadius: pill ? theme.radiusPill : theme.rem(theme.radiusRem),
-        width: shape === 'circle' ? 44 : undefined,
-        backgroundColor: color ?? theme.primaryButtonColor,
-        opacity: disabled ? 0.4 : 1
-      })}
+      onPressIn={() => {
+        setPressed(true)
+      }}
+      onPressOut={() => {
+        setPressed(false)
+      }}
+      style={[
+        {
+          shadowColor: theme.buttonShadowColor,
+          shadowOpacity: 1,
+          shadowRadius: pressed ? 4 : 8,
+          shadowOffset: { width: 0, height: pressed ? 1 : 3 },
+          elevation: pressed ? 1 : 3,
+          minHeight: decision ? 66 : stacked ? 48 : 44,
+          padding: 10,
+          paddingHorizontal: stacked
+            ? theme.rem(1.875)
+            : pill && shape !== 'circle'
+              ? 22
+              : 10,
+          justifyContent: 'center',
+          borderRadius: pill ? theme.radiusPill : theme.rem(theme.radiusRem),
+          width: shape === 'circle' ? 44 : undefined,
+          backgroundColor: color ?? theme.primaryButtonColor
+        },
+        lit
+      ]}
       onPress={onPress}
     >
       {content}
-    </Pressable>
+    </AnimatedPressable>
   )
 }
 export const ScoringSheetHeight = createContext<number | undefined>(undefined)
@@ -275,6 +307,9 @@ export function swipeCloses(dy: number, vy: number): boolean {
 }
 // eslint-disable-next-line @typescript-eslint/no-deprecated -- Web implementation uses CSS env() and avoids measuring a sliding portal. Native uses safe-area-context.
 const SheetArea = Platform.OS === 'web' ? WebSafeAreaView : SafeAreaView
+
+/** The room of a browser's scroll bar, kept whether or not there is one. */
+const BAR_ROOM = { scrollbarGutter: 'stable' } as unknown as ViewStyle
 
 /** A pull let go too short goes back to rest, never past it. */
 const PULL_BACK = {
@@ -295,7 +330,7 @@ export function ScoringSheet(
 }
 
 function SheetContent({
-  visible = true,
+  visible: asked = true,
   compact = false,
   placement = 'bottom',
   title,
@@ -311,10 +346,11 @@ function SheetContent({
   done = false,
   swipeToDismiss = false,
   scroll = true,
+  barRoom = false,
   scrollReset = 0,
   onShow,
   onBackdropPress,
-  onClose,
+  onClose: closes,
   onDismiss,
   keyboardVerticalOffset,
   notice,
@@ -366,6 +402,12 @@ function SheetContent({
   /** Pulled down by its handle or its title, it closes. */
   swipeToDismiss?: boolean
   scroll?: boolean
+  /**
+   * For content that grows while on show: a scroll bar that takes room, as
+   * some browsers' do, has it from the start, so what is in the sheet does
+   * not narrow as the bar comes. The phones' bars take none.
+   */
+  barRoom?: boolean
   /** Increment to return a repeated-entry form to its first field. */
   scrollReset?: number
   onShow?: () => void
@@ -384,6 +426,13 @@ function SheetContent({
 }): React.ReactElement {
   const theme = useTheme()
   const window = useWindowDimensions()
+  // Held (`HeldSheet`), it leaves when its holder says, `asked` or not.
+  const held = useHoldVisible()
+  const visible = asked && held
+  // Asked to close again as it leaves, it is closed already.
+  const onClose = (): void => {
+    if (visible) closes()
+  }
   const narrowed =
     fullScreenAsked && maxWidth != null && window.width > maxWidth
   const fullScreen = fullScreenAsked && !narrowed
@@ -528,7 +577,7 @@ function SheetContent({
                     <Pressable
                       accessibilityLabel="Dismiss sheet"
                       onPress={() => {
-                        ;(onBackdropPress ?? onClose)()
+                        if (visible) (onBackdropPress ?? closes)()
                       }}
                       style={{
                         position: 'absolute',
@@ -660,17 +709,20 @@ function SheetContent({
                       <Content
                         testID="Scoring sheet content"
                         ref={scroll ? contentScroll : undefined}
-                        style={{
-                          flex:
-                            fullScreen || tall || height != null
-                              ? 1
-                              : undefined,
-                          minHeight: 0,
-                          paddingBottom:
-                            !scroll && footer != null
-                              ? footerHeight + 12
-                              : undefined
-                        }}
+                        style={[
+                          {
+                            flex:
+                              fullScreen || tall || height != null
+                                ? 1
+                                : undefined,
+                            minHeight: 0,
+                            paddingBottom:
+                              !scroll && footer != null
+                                ? footerHeight + 12
+                                : undefined
+                          },
+                          barRoom && Platform.OS === 'web' && BAR_ROOM
+                        ]}
                         onLayout={event => {
                           setContentHeight(event.nativeEvent.layout.height)
                         }}

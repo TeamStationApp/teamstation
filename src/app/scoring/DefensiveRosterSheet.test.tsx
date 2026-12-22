@@ -3,11 +3,20 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { expectEases, layOutAll, pass } from '../../test/easedIn'
+import {
+  endModalAnimations,
+  preferMotion,
+  restoreMotion
+} from '../../test/heldSheets'
 import { scoringSession } from '../../test/scoringSession'
+import { steadily } from '../../test/steadyClock'
+import { ModalPresenceProvider } from '../components/modalPresence'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { DefensiveRosterSheet } from './DefensiveRosterSheet'
 import { gameFixture } from './isUnscoredGame.test'
 import { POSITIONS } from './scoringTypes'
+import { HeldSheet } from './useHeldSheet'
 
 let root: Root | undefined
 const node = (label: string): HTMLElement =>
@@ -16,6 +25,8 @@ async function click(label: string): Promise<void> {
   await act(async () => {
     node(label).click()
   })
+  // A held sheet closed by this has gone.
+  await pass(20)
 }
 async function mount(
   overrides: Partial<Parameters<typeof DefensiveRosterSheet>[0]> = {}
@@ -41,6 +52,21 @@ async function mount(
     )
   })
 }
+async function drawHeld(child: React.ReactElement | null): Promise<void> {
+  if (root == null) {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+  }
+  await act(async () => {
+    root!.render(
+      <ThemeProvider>
+        <ModalPresenceProvider>{child}</ModalPresenceProvider>
+      </ThemeProvider>
+    )
+  })
+}
+
 describe('defensive roster sheet', function () {
   afterEach(async () => {
     await act(async () => {
@@ -164,6 +190,7 @@ describe('defensive roster sheet', function () {
         .at(-1)!
         .click()
     })
+    await pass(20)
     expect(node('First Name')).equals(null)
     expect(document.body.textContent).includes('Assign first base')
     expect(refreshed).equals(1)
@@ -203,4 +230,173 @@ describe('defensive roster sheet', function () {
     )
     expect(document.body.textContent).includes('Refreshing game...')
   })
+  const sheet = (
+    overrides: Partial<Parameters<typeof DefensiveRosterSheet>[0]> = {}
+  ): React.ReactElement => (
+    <DefensiveRosterSheet
+      session={scoringSession(gameFixture)}
+      side="home"
+      position="P"
+      onClose={() => undefined}
+      onChoose={() => undefined}
+      onRefresh={() => undefined}
+      onAddPlayer={async () => undefined}
+      onAddPlaceholders={async () => undefined}
+      {...overrides}
+    />
+  )
+  for (const reduced of [false, true])
+    it(
+      `${reduced ? 'only fades' : 'eases'} its refusal and refresh line, and dims its cards, with Reduce Motion ${reduced ? 'on' : 'off'}`,
+      steadily(async () => {
+        preferMotion(reduced)
+        const putBack = layOutAll()
+        try {
+          await drawHeld(sheet())
+          const cards = document.querySelector<HTMLElement>(
+            '[data-testid="Defensive Fielders"]'
+          )!.lastElementChild as HTMLElement
+          const opacity = (): number => Number(cards.style.opacity)
+          const leaf = (words: string) => (): Element | null =>
+            [...document.querySelectorAll('div')].find(
+              one => one.childElementCount === 0 && one.textContent === words
+            ) ?? null
+          await expectEases({
+            find: leaf('Refreshing game...'),
+            side: 'marginBottom',
+            gap: 12,
+            reduced,
+            show: async () => {
+              await drawHeld(sheet({ busy: true }))
+              expect(opacity(), 'easing').greaterThan(0.4)
+            },
+            hide: async () => {
+              expect(opacity()).closeTo(0.4, 0.001)
+              await drawHeld(sheet())
+              expect(opacity(), 'easing').lessThan(1)
+            }
+          })
+          expect(opacity()).equals(1)
+          await expectEases({
+            find: leaf('Try again.'),
+            side: 'marginBottom',
+            gap: 12,
+            reduced,
+            show: async () => {
+              await drawHeld(sheet({ problem: 'Try again.' }))
+            },
+            hide: async () => {
+              await drawHeld(sheet())
+            }
+          })
+        } finally {
+          putBack()
+          restoreMotion()
+        }
+      })
+    )
+  it('assigns nobody on its way out, and takes an open player sheet away first', async () => {
+    const choices: number[] = []
+    const choosing = sheet({
+      onChoose: id => {
+        choices.push(id)
+      }
+    })
+    await drawHeld(<HeldSheet>{choosing}</HeldSheet>)
+    await act(async () => {
+      node('Create Player').click()
+    })
+    expect(node('First Name')).not.equals(null)
+    const card = document.querySelector<HTMLElement>(
+      '[data-testid^="Defensive player "]'
+    )!
+    await drawHeld(<HeldSheet>{null}</HeldSheet>)
+    const ended = async (): Promise<void> => {
+      await act(async () => {
+        endModalAnimations()
+      })
+    }
+    await ended()
+    expect(node('First Name'), 'the inner one first').equals(null)
+    expect(card.isConnected, 'then the outer').equals(true)
+    await act(async () => {
+      card.click()
+    })
+    expect(choices).deep.equals([])
+    await ended()
+    expect(card.isConnected).equals(false)
+  })
+  it(
+    'eases a player to the other group as the game changes under it, and their fill as they are pressed',
+    steadily(async () => {
+      preferMotion(false)
+      const proto = window.HTMLElement.prototype
+      // Each card, group and list where its place among its siblings puts it.
+      Object.defineProperty(proto, 'getBoundingClientRect', {
+        configurable: true,
+        value(this: HTMLElement) {
+          const depth = (node: HTMLElement): number => {
+            const over = node.parentElement
+            if (over == null) return 0
+            return depth(over) + [...over.children].indexOf(node) * 50
+          }
+          const y = depth(this)
+          return { x: 0, y, top: y, left: 0, width: 300, height: 40 }
+        }
+      })
+      try {
+        const session = scoringSession(gameFixture)
+        await drawHeld(sheet({ session }))
+        const pitcher = session.liveData.boxscore.teams.home.defense.P!
+        const cards = (): HTMLElement[] => [
+          ...document.querySelectorAll<HTMLElement>(
+            `[data-testid="Defensive player ${pitcher}"]`
+          )
+        ]
+        const group = (card: HTMLElement): string =>
+          card
+            .closest(
+              '[data-testid^="Defensive "]:not([data-testid*="player"])'
+            )!
+            .getAttribute('data-testid')!
+        expect(cards().map(group)).deep.equals(['Defensive Fielders'])
+        const moved = structuredClone(session)
+        moved.liveData.boxscore.teams.home.defense.P = null
+        const next = document.querySelector<HTMLElement>(
+          `[data-testid="Defensive player ${session.liveData.boxscore.teams.home.defense.C!}"]`
+        )!
+        await drawHeld(sheet({ session: moved }))
+        await pass(48)
+        // Fading out of one group as it fades in to the other.
+        expect(cards().map(group)).deep.equals([
+          'Defensive Bench',
+          'Defensive Fielders'
+        ])
+        expect(cards()[1].closest('[aria-hidden="true"]')).not.equals(null)
+        expect(next.isConnected, 'the others are kept').equals(true)
+        await pass(400)
+        expect(cards().map(group)).deep.equals(['Defensive Bench'])
+
+        const fill = (): string => getComputedStyle(cards()[0]).backgroundColor
+        const idle = fill()
+        await act(async () => {
+          cards()[0].dispatchEvent(
+            new window.MouseEvent('mousedown', { bubbles: true, button: 0 })
+          )
+        })
+        await pass(400)
+        expect(fill()).not.equals(idle)
+        await act(async () => {
+          cards()[0].dispatchEvent(
+            new window.MouseEvent('mouseup', { bubbles: true, button: 0 })
+          )
+        })
+        await pass(500)
+        expect(fill()).equals(idle)
+      } finally {
+        Reflect.deleteProperty(proto, 'getBoundingClientRect')
+        restoreMotion()
+      }
+    })
+  )
 })

@@ -6,8 +6,15 @@ import {
   useWindowDimensions,
   View
 } from 'react-native'
+import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 
+import { useHoldVisible } from '../components/Modal'
+import { Reveal } from '../components/Reveal'
+import { CrossFade } from '../components/Swapped'
+import { useEased, usePressedFill } from '../components/useEased'
+import { CardGrid } from './CardGrid'
 import { defensiveRosterLabel, defensiveRosterName } from './currentSetup'
+import { EasedMessage } from './EasedMessage'
 import type { PlayerDraft } from './playerDraft'
 import { PlayerEntrySheet } from './PlayerEntrySheet'
 import { byJersey } from './rosterOrder'
@@ -20,6 +27,10 @@ import {
   type ScoringSessionState,
   type Side
 } from './scoringTypes'
+import { SettledItem, SettledList } from './SettledList'
+import { HeldSheet } from './useHeldSheet'
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
 
 export const DEFENSIVE_POSITION_NAMES: Record<Position, string> = {
   P: 'pitcher',
@@ -60,10 +71,15 @@ export function DefensiveRosterSheet({
 }): React.ReactElement {
   const theme = useScoringSheetTheme()
   const surface = theme.scoringSurface
-  const badge = surface.badges.green
   const { height } = useWindowDimensions()
   const [adding, setAdding] = useState(false)
   const shown = useRef(false)
+  // On its way out it assigns nobody: the first choice closed it.
+  const held = useHoldVisible()
+  const refreshing = useEased(busy)
+  const dimmed = useAnimatedStyle(() => ({
+    opacity: 1 - 0.6 * refreshing.value
+  }))
   const team = session.liveData.boxscore.teams[side]
   const names = session.gameData.players
   const fieldPosition = (id: number): Position | undefined =>
@@ -90,102 +106,70 @@ export function DefensiveRosterSheet({
       onClose={onClose}
     >
       <View style={{ flex: 1, gap: 12 }}>
-        {problem != null && (
-          <Text accessibilityRole="alert" style={{ color: surface.danger }}>
-            {problem}
-          </Text>
-        )}
-        {busy && (
+        <EasedMessage
+          message={problem}
+          gapAfter={12}
+          draw={words => (
+            <Text accessibilityRole="alert" style={{ color: surface.danger }}>
+              {words}
+            </Text>
+          )}
+        />
+        <Reveal shown={busy} gapAfter={12}>
           <Text style={{ color: surface.text }}>Refreshing game...</Text>
-        )}
+        </Reveal>
         <ScrollView
           accessibilityLabel="Defensive roster"
           style={{ flex: 1, minHeight: 0 }}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ gap: 18, paddingBottom: 8 }}
         >
-          {groups.map(group => (
-            <View
-              key={group.title}
-              testID={`Defensive ${group.title}`}
-              style={{ gap: 8 }}
-            >
-              <Text
-                accessibilityRole="header"
-                style={{
-                  color: surface.text,
-                  fontFamily: theme.boldTextFont,
-                  fontSize: 16,
-                  textAlign: 'left'
-                }}
+          {/* A change of the game under the open sheet eases the cards to their
+              places, and the fielders with them as the bench grows. */}
+          <SettledList>
+            {groups.map(group => (
+              <SettledItem
+                key={group.title}
+                testID={`Defensive ${group.title}`}
+                style={{ gap: 8 }}
               >
-                {group.title}
-              </Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                {group.ids.map(id => {
-                  const player = names[id]
-                  const slot = fieldPosition(id)
-                  const name = defensiveRosterName(player)
-                  const jersey = player.jersey.trim()
-                  return (
-                    <Pressable
-                      key={id}
-                      testID={`Defensive player ${id}`}
-                      accessibilityRole="button"
-                      disabled={busy}
-                      accessibilityLabel={`Assign ${position} ${defensiveRosterLabel(player)}`}
-                      onPress={() => {
-                        onChoose(id)
-                      }}
-                      style={({ pressed }) => ({
-                        ...scoringPlayerCardStyle(theme, pressed),
-                        width: '48%',
-                        opacity: busy ? 0.4 : 1
-                      })}
-                    >
-                      {slot != null && (
-                        <View
-                          testID={`Defensive position ${id}`}
-                          style={{
-                            width: 28,
-                            minHeight: 28,
-                            borderRadius: 6,
-                            borderWidth: 1,
-                            borderColor: badge.border,
-                            backgroundColor: badge.background,
-                            justifyContent: 'center',
-                            alignItems: 'center'
+                <Text
+                  accessibilityRole="header"
+                  style={{
+                    color: surface.text,
+                    fontFamily: theme.boldTextFont,
+                    fontSize: 16,
+                    textAlign: 'left'
+                  }}
+                >
+                  {group.title}
+                </Text>
+                <Animated.View style={dimmed}>
+                  <CardGrid
+                    ids={group.ids}
+                    atOnce={false}
+                    gap={8}
+                    cardWidth="48%"
+                  >
+                    {id => (
+                      <SettledItem style={{ flexGrow: 1 }}>
+                        <DefensiveCard
+                          id={id}
+                          player={names[id]}
+                          position={position}
+                          slot={fieldPosition(id)}
+                          disabled={busy}
+                          onPress={() => {
+                            if (held) onChoose(id)
                           }}
-                        >
-                          <Text
-                            style={{
-                              color: badge.text,
-                              fontFamily: theme.boldTextFont,
-                              fontSize: 12
-                            }}
-                          >
-                            {slot}
-                          </Text>
-                        </View>
-                      )}
-                      <Text
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          color: surface.text,
-                          fontFamily: theme.semiBoldTextFont,
-                          fontSize: 13
-                        }}
-                      >
-                        {name}
-                        {jersey === '' ? '' : ` #${jersey}`}
-                      </Text>
-                    </Pressable>
-                  )
-                })}
-              </View>
-            </View>
-          ))}
+                        />
+                      </SettledItem>
+                    )}
+                  </CardGrid>
+                </Animated.View>
+              </SettledItem>
+            ))}
+          </SettledList>
         </ScrollView>
         <ScoringButton
           label="Create Player"
@@ -197,22 +181,101 @@ export function DefensiveRosterSheet({
           }}
         />
       </View>
-      {adding && (
-        <PlayerEntrySheet
-          onClose={() => {
-            setAdding(false)
-          }}
-          onCancel={() => {
-            onCancelCreate?.()
-            setAdding(false)
-            onRefresh()
-          }}
-          onAdd={async draft => {
-            await onAddPlayer(draft)
-          }}
-          onAddPlaceholders={onAddPlaceholders}
-        />
-      )}
+      <HeldSheet>
+        {adding && (
+          <PlayerEntrySheet
+            onClose={() => {
+              setAdding(false)
+            }}
+            onCancel={() => {
+              onCancelCreate?.()
+              setAdding(false)
+              onRefresh()
+            }}
+            onAdd={async draft => {
+              await onAddPlayer(draft)
+            }}
+            onAddPlaceholders={onAddPlaceholders}
+          />
+        )}
+      </HeldSheet>
     </ScoringSheet>
+  )
+}
+
+/** A player who may take the position, with the one they play now. */
+function DefensiveCard({
+  id,
+  player,
+  position,
+  slot,
+  disabled,
+  onPress
+}: {
+  id: number
+  player: ScoringSessionState['gameData']['players'][number]
+  /** The position being assigned. */
+  position: Position
+  /** The one they play. */
+  slot: Position | undefined
+  disabled: boolean
+  onPress: () => void
+}): React.ReactElement {
+  const theme = useScoringSheetTheme()
+  const surface = theme.scoringSurface
+  const badge = surface.badges.green
+  const { press, fill } = usePressedFill(false, [surface.idle, surface.active])
+  const jersey = player.jersey.trim()
+  return (
+    <AnimatedPressable
+      {...press}
+      testID={`Defensive player ${id}`}
+      accessibilityRole="button"
+      disabled={disabled}
+      accessibilityLabel={`Assign ${position} ${defensiveRosterLabel(player)}`}
+      onPress={onPress}
+      // As tall as the other card of its row.
+      style={[scoringPlayerCardStyle(theme), { flexGrow: 1 }, fill]}
+    >
+      {slot != null && (
+        <View
+          testID={`Defensive position ${id}`}
+          style={{
+            width: 28,
+            minHeight: 28,
+            borderRadius: 6,
+            borderWidth: 1,
+            borderColor: badge.border,
+            backgroundColor: badge.background,
+            justifyContent: 'center'
+          }}
+        >
+          <CrossFade swapKey={slot}>
+            <Text
+              style={{
+                color: badge.text,
+                fontFamily: theme.boldTextFont,
+                fontSize: 12,
+                textAlign: 'center'
+              }}
+            >
+              {slot}
+            </Text>
+          </CrossFade>
+        </View>
+      )}
+      <Text
+        style={{
+          flex: 1,
+          minWidth: 0,
+          color: surface.text,
+          fontFamily: theme.semiBoldTextFont,
+          fontSize: 13
+        }}
+      >
+        {defensiveRosterName(player)}
+        {jersey === '' ? '' : ` #${jersey}`}
+      </Text>
+    </AnimatedPressable>
   )
 }

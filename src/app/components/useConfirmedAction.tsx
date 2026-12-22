@@ -5,6 +5,8 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { CancelAction } from './CancelAction'
 import { Modal } from './Modal'
+import { Reveal } from './Reveal'
+import { useMotionPreference } from './useMotionPreference'
 
 export interface ConfirmedAction {
   title: string
@@ -15,7 +17,8 @@ export interface ConfirmedAction {
   testID?: string
   label: string
   accessibilityLabel?: string
-  run: (current: () => boolean) => Promise<void>
+  /** Its button waits, busy, for the promise it returns; for none, it does not. */
+  run: (current: () => boolean) => void | Promise<void>
 }
 /** One owner/visit, one confirmed write; obsolete responses cannot affect a new visit. */
 export function useConfirmedAction(
@@ -24,13 +27,18 @@ export function useConfirmedAction(
 ): {
   open: (action: ConfirmedAction) => void
   busy: boolean
-  sheet: React.ReactNode
+  /** The question, or none; a `HeldSheet` around it has it leave as it came. */
+  sheet: React.ReactElement | null
 } {
   const theme = useTheme()
   const styles = getStyles(theme)
   const [action, setAction] = useState<
     ConfirmedAction & { visit: { owner: unknown; identity: string } }
   >()
+  // The question on show: one on its way out is answered no more.
+  const asked = useRef(action)
+  asked.current = action
+  const reduced = useMotionPreference(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const lock = useRef(false)
@@ -63,15 +71,27 @@ export function useConfirmedAction(
     setError('')
   }
   const confirm = async (): Promise<void> => {
-    if (lock.current || action?.visit !== visit.current) return
+    if (
+      lock.current ||
+      asked.current !== action ||
+      action?.visit !== visit.current
+    )
+      return
     lock.current = true
     const token = ++generation.current
     const current = (): boolean => alive.current && generation.current === token
-    setBusy(true)
     setError('')
     try {
-      await action.run(current)
-      if (current()) setAction(undefined)
+      const running = action.run(current)
+      if (running != null) {
+        setBusy(true)
+        await running
+      }
+      if (current()) {
+        // Answered: a second press before the next render does nothing.
+        asked.current = undefined
+        setAction(undefined)
+      }
     } catch (caught) {
       if (current())
         setError(
@@ -96,7 +116,12 @@ export function useConfirmedAction(
     },
     sheet:
       action?.visit !== visit.current ? null : (
-        <Modal visible transparent animationType="slide" onRequestClose={close}>
+        <Modal
+          visible
+          transparent
+          animationType={reduced ? 'fade' : 'slide'}
+          onRequestClose={close}
+        >
           <View style={styles.scrim}>
             <Pressable
               accessibilityRole="button"
@@ -111,11 +136,11 @@ export function useConfirmedAction(
             >
               <Text style={styles.title}>{action.title}</Text>
               <Text style={styles.detail}>{action.detail}</Text>
-              {error !== '' && (
+              <Reveal shown={error !== ''} gapBefore={theme.rem(0.75)}>
                 <Text accessibilityRole="alert" style={styles.error}>
                   {error}
                 </Text>
-              )}
+              </Reveal>
               <Button
                 testID={action.testID}
                 label={action.label}

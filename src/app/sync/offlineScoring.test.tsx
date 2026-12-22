@@ -8,18 +8,28 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
+import type { Lineup, RosterEntry } from '../../common/api'
+import type { GamePlan } from '../../common/gamePlan'
 import type { GameSocketEvent } from '../../common/gameSocket'
+import { EMPTY_PLAN_SAME_DAY } from '../../common/planWarnings'
+import type { ScoringAction } from '../../common/scoring/actions'
 import type { ScoringMutation } from '../../common/scoring/scoringMutation'
 import { ScoringSession } from '../../common/scoring/session'
-import type { Side } from '../../common/scoring/state'
+import {
+  type GameState,
+  POSITIONS,
+  setupOf,
+  type Side
+} from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import { revealOf } from '../../test/easedIn'
 import {
   fieldServer,
   memoryStorage,
   SERVER_GUMBO
 } from '../../test/offlineFieldServer'
 import { prepareOffline } from '../../test/offlineSetTesting'
-import { scoringSession } from '../../test/scoringSession'
+import { scoringRoster, scoringSession } from '../../test/scoringSession'
 import {
   sql,
   testSqliteExecutor,
@@ -99,8 +109,15 @@ async function settle(ms = 20): Promise<void> {
 const hasLabel = (label: string): boolean =>
   document.querySelector(`[aria-label="${label}"]`) != null
 
-const status = (): string | null | undefined =>
-  document.querySelector('[data-testid="scoringNotice"]')?.textContent
+/** The bar's words, without those still fading out under the new ones. */
+const status = (): string | null | undefined => {
+  const bar = document
+    .querySelector('[data-testid="scoringNotice"]')
+    ?.cloneNode(true) as Element | undefined
+  for (const gone of bar?.querySelectorAll('[aria-hidden="true"]') ?? [])
+    gone.remove()
+  return bar?.textContent
+}
 
 interface Fiber {
   type?: { name?: string } | string | null
@@ -191,25 +208,33 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
   /** A phone that read ahead for `g1` while it had signal. */
   async function preparedPhone(
     /** How long a request may go unanswered before the phone gives it up. */
-    requestDeadlineMs?: number
+    requestDeadlineMs?: number,
+    /** Whether the game has begun: one pitch in, as its last scorer left it. */
+    pitched = true
   ): Promise<{
     client: CachingClient
     net: ReturnType<typeof fieldServer>
+    /** The game on the server, as its last scorer holds it. */
+    first: ScoringSession
+    stored: ReturnType<typeof memoryStore>
     rows: () => Promise<Array<Record<string, unknown>>>
     document: (
       key: string
     ) => Promise<{ body: unknown; pending: number } | undefined>
   }> {
-    // The game as the last scorer left it: one pitch in.
     const started = memoryStore()
     const first = ScoringSession.start(
       started,
       'g1',
       scoringSession(gameFixture)
     )
-    first.apply({ type: 'pitch', call: 'B' })
-    await first.flush()
-    const net = fieldServer(started.games.get('g1')!)
+    if (pitched) {
+      first.apply({ type: 'pitch', call: 'B' })
+      await first.flush()
+    }
+    const net = fieldServer(
+      started.games.get('g1') ?? { plays: [], currentPlay: null }
+    )
     const openCache = async (
       userId: string,
       apiBaseUrl: string
@@ -239,6 +264,8 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
     return {
       client,
       net,
+      first,
+      stored: started,
       rows: async () =>
         await sql(executors.at(-1)!, 'SELECT * FROM outbox ORDER BY seq'),
       document: async key => {
@@ -353,6 +380,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
     await input('Last Name', 'Betts')
     await click('Create Player')
     await settle()
+    await click('Lineup')
     await click('Add Mookie B to Lineup')
     await click('Save Rosters')
     await settle()
@@ -526,6 +554,8 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       'offered, though a stale lineup parks again'
     ).equals(true)
     await click('Cancel')
+    // The sheet slides out first.
+    for (let i = 0; i < 100 && hasLabel(USE_SERVER_COPY); i++) await settle()
     expect(hasLabel(USE_SERVER_COPY)).equals(false)
     expect(await rows()).length(1)
 
@@ -690,6 +720,11 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
     expect(
       document.querySelector('[data-testid="heldGameMessage"]')?.textContent
     ).equals('Not sent: Only the head coach.')
+    revealOf(
+      document.querySelector('[data-testid="heldGameMessage"]')!,
+      'marginTop',
+      8
+    )
     const before = reads
     await click('Unsent changes')
     await click(USE_SERVER_COPY)
@@ -723,6 +758,11 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
     expect(
       document.querySelector('[data-testid="coachOffline"]')?.textContent
     ).equals(OFFLINE_BANNER)
+    revealOf(
+      document.querySelector('[data-testid="coachOffline"]')!,
+      'marginTop',
+      8
+    )
 
     await click('Lineup')
     // A pitch is in: no removal, so he moves his leadoff man down a place.
@@ -783,6 +823,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       await click('Create Player')
       await settle()
       // A lineup change: he bats at the end, saved and shown at once.
+      await click('Lineup')
       await click('Add Mookie B to Lineup')
       await click('Save Rosters')
       await settle()
@@ -790,6 +831,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       await click('Open scoring menu')
       await click('Set Team Rosters')
       expect(hasLabel('Refreshing game')).equals(false)
+      await click('Lineup')
       expect(hasLabel('Add Mookie B to Lineup')).equals(false)
       expect(document.body.textContent).includes('Mookie B')
       // A defense change: the whole defense cleared, and the field waits
@@ -931,6 +973,1012 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
     await settle(100)
     expect(await rows()).deep.equals([])
     expect(document.body.textContent).includes(NEWER_LINEUP_MESSAGE)
+  })
+
+  describe('around a save of rosters still in the queue', function () {
+    const EVENTS = '/games/g1/events'
+
+    interface Gate {
+      wait: Promise<void>
+      open: () => void
+    }
+    function gate(): Gate {
+      let open: () => void = () => undefined
+      const wait = new Promise<void>(resolve => {
+        open = resolve
+      })
+      return { wait, open }
+    }
+
+    /** The game's socket, as a test makes it speak. */
+    function gameSocket(): GameChanges & {
+      plays: () => Promise<void>
+      /** Another device saved a lineup. */
+      lineups: (digest: string) => Promise<void>
+      /** Another device saved the Hawks' plan. */
+      plan: () => Promise<void>
+      /** The socket was down, and is back. */
+      resync: () => Promise<void>
+    } {
+      const listeners = new Set<(event: GameSocketEvent) => void>()
+      const tell = async (event: object): Promise<void> => {
+        await act(async () => {
+          for (const listener of [...listeners])
+            listener(event as unknown as GameSocketEvent)
+        })
+      }
+      return {
+        subscribe: (_gameId, listener) => {
+          listeners.add(listener)
+          return () => {
+            listeners.delete(listener)
+          }
+        },
+        plays: async () => {
+          await tell({
+            type: 'change',
+            gameId: 'g1',
+            kind: 'playEdits',
+            at: '2026-10-22T18:00:00Z',
+            data: { digest: 'another' }
+          })
+        },
+        lineups: async digest => {
+          await tell({
+            type: 'change',
+            gameId: 'g1',
+            kind: 'lineups',
+            at: '2026-10-22T18:00:00Z',
+            data: { digest }
+          })
+        },
+        plan: async () => {
+          await tell({
+            type: 'change',
+            gameId: 'g1',
+            kind: 'plans',
+            at: '2026-10-22T18:00:00Z',
+            data: { teamId: 'home' }
+          })
+        },
+        resync: async () => {
+          await tell({ type: 'resync', gameId: 'g1' })
+        }
+      }
+    }
+
+    const order = (): string =>
+      [...document.querySelectorAll('[aria-label^="Reorder "]')]
+        .map(row => row.getAttribute('aria-label')!.slice('Reorder '.length))
+        .join(' ')
+
+    /** Every batting order drawn while `during` runs, however briefly. */
+    async function ordersDrawn(during: () => Promise<void>): Promise<string[]> {
+      const drawn: string[] = []
+      const note = (): void => {
+        const now = order()
+        if (now !== '' && now !== drawn.at(-1)) drawn.push(now)
+      }
+      const watch = new window.MutationObserver(note)
+      watch.observe(document.body, {
+        attributes: true,
+        characterData: true,
+        childList: true,
+        subtree: true
+      })
+      note()
+      await during()
+      note()
+      watch.disconnect()
+      return drawn
+    }
+
+    /** Moves the leadoff man down a place, and answers the order this makes. */
+    async function moveLeadoff(): Promise<string> {
+      const before = order()
+      const leadoff = document.querySelector<HTMLElement>(
+        '[aria-label^="Reorder "]'
+      )!
+      for (const key of ['Enter', 'ArrowDown', 'Enter'])
+        await act(async () => {
+          leadoff.dispatchEvent(
+            new window.KeyboardEvent('keydown', { key, bubbles: true })
+          )
+        })
+      await settle()
+      expect(order(), 'the leadoff man moved').not.equals(before)
+      return order()
+    }
+
+    interface CoachedPhone {
+      client: CachingClient
+      net: ReturnType<typeof fieldServer>
+      rows: () => Promise<Array<Record<string, unknown>>>
+      socket: ReturnType<typeof gameSocket>
+      /** The next save waits on it at the server, when set. */
+      hold: (until: Promise<void> | undefined) => void
+      /** How often the game's plays were asked for since `from`. */
+      reads: (from?: number) => number
+      /** The queue sent as far as it goes, and what it leads to drawn. */
+      drain: () => Promise<void>
+      /** Another device scores `next`, and the server has it. */
+      elsewhere: (next: ScoringAction) => Promise<void>
+      /** The game as the server has it. */
+      game: () => GameState
+      /** The next pitch, a ball, scored on another device. */
+      pitch: () => Promise<void>
+    }
+
+    /** A server that keeps the lineups it is sent. */
+    async function keepingPhone(pitched = true): Promise<CoachedPhone> {
+      const { client, net, rows, first, stored } = await preparedPhone(
+        undefined,
+        pitched
+      )
+      const elsewhere = async (next: ScoringAction): Promise<void> => {
+        expect(first.apply(next).problems).deep.equals([])
+        await first.flush()
+        const { plays, currentPlay } = stored.games.get('g1')!
+        const answer = await net.fetch(`http://x/api/v1${EVENTS}`, {
+          method: 'POST',
+          body: JSON.stringify({ plays, currentPlay, remove: [] })
+        })
+        expect(answer.status).equals(200)
+      }
+      let until: Promise<void> | undefined
+      net.lineupSaved = async body => {
+        await until
+        const players = body.players as Array<{ gumboId: number }>
+        expect(
+          first.apply({
+            type: 'lineup',
+            kind: 'battingOrder',
+            side: body.side as Side,
+            order: (body.battingOrder as number[]).map(
+              at => players[at].gumboId
+            )
+          }).problems
+        ).deep.equals([])
+        await first.flush()
+        return stored.games.get('g1')!
+      }
+      return {
+        client,
+        net,
+        rows,
+        socket: gameSocket(),
+        hold: next => {
+          until = next
+        },
+        reads: (from = 0) =>
+          net.requested.slice(from).filter(path => path === EVENTS).length,
+        drain: async () => {
+          client.wakeOutbox(true)
+          await act(async () => {
+            await client.drainOutbox()
+          })
+          await settle(100)
+        },
+        elsewhere,
+        game: () => first.state,
+        pitch: async () => {
+          await elsewhere({ type: 'pitch', call: 'B' })
+        }
+      }
+    }
+
+    /** The coach's screen, on its Lineup tab. */
+    async function coached(pitched = true): Promise<CoachedPhone> {
+      const phone = await keepingPhone(pitched)
+      await openCoach(phone)
+      return phone
+    }
+
+    async function openCoach(phone: CoachedPhone): Promise<void> {
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <GestureHandlerRootView>
+              <CoachGameScreen
+                client={phone.client}
+                gameId="g1"
+                teamId="home"
+                socket={phone.socket}
+                onExit={() => undefined}
+              />
+            </GestureHandlerRootView>
+          </ThemeProvider>
+        )
+      })
+      for (let i = 0; i < 100 && !hasLabel('Save Rosters'); i++)
+        await settle(10)
+      await click('Lineup')
+    }
+
+    it('never draws the order a coach’s save replaced, and reads the game once the server has it', async function () {
+      const { net, rows, hold, reads, drain } = await coached()
+      const mine = await moveLeadoff()
+      const server = gate()
+      hold(server.wait)
+      const from = net.requested.length
+      const drawn = await ordersDrawn(async () => {
+        await click('Save Rosters')
+        await settle(100)
+        expect(
+          net.posts.filter(post => post.path === '/games/g1/lineups')
+        ).has.length(1)
+        expect(await rows(), 'the save still out').has.length(1)
+        expect(reads(from), 'read before the server has it').equals(0)
+        server.open()
+        await drain()
+        expect(await rows()).deep.equals([])
+      })
+      expect(reads(from), 'read after it').greaterThan(0)
+      expect(drawn).deep.equals([mine])
+    })
+
+    it('waits for a save the phone is slow to queue, with plays heard while it was edited', async function () {
+      const { client, net, socket, hold, reads, drain } = await coached()
+      const mine = await moveLeadoff()
+      await socket.plays()
+      const file = gate()
+      const saveLineups = client.saveLineups.bind(client)
+      client.saveLineups = async (...args) => {
+        await file.wait
+        return await saveLineups(...args)
+      }
+      const server = gate()
+      hold(server.wait)
+      const from = net.requested.length
+      const drawn = await ordersDrawn(async () => {
+        await click('Save Rosters')
+        await settle(100)
+        expect(reads(from), 'read before it is queued').equals(0)
+        file.open()
+        await settle(100)
+        expect(reads(from), 'read before the server has it').equals(0)
+        server.open()
+        await drain()
+      })
+      expect(reads(from), 'read after it').greaterThan(0)
+      expect(drawn).deep.equals([mine])
+    })
+
+    it('draws nothing of a read asked before a save and answered while it is out', async function () {
+      const { net, rows, hold, reads, drain } = await coached()
+      const late = gate()
+      await moveLeadoff()
+      net.lateRead = { path: EVENTS, until: late.wait }
+      const from = net.requested.length
+      // Cancel reads the game again, whatever is staged meanwhile.
+      await click('Cancel')
+      await settle(50)
+      expect(reads(from), 'the early read').equals(1)
+      net.lateRead = undefined
+      const mine = await moveLeadoff()
+      const server = gate()
+      hold(server.wait)
+      const drawn = await ordersDrawn(async () => {
+        await click('Save Rosters')
+        await settle(50)
+        late.open()
+        await settle(100)
+        expect(await rows(), 'the save still out').has.length(1)
+        server.open()
+        await drain()
+      })
+      expect(drawn).deep.equals([mine])
+    })
+
+    it('keeps the later of two saves on screen as each is sent', async function () {
+      const { rows, hold, drain } = await coached()
+      const server = gate()
+      hold(server.wait)
+      await moveLeadoff()
+      await click('Save Rosters')
+      await settle(50)
+      const mine = await moveLeadoff()
+      const drawn = await ordersDrawn(async () => {
+        await click('Save Rosters')
+        await settle(50)
+        expect(await rows()).has.length(2)
+        server.open()
+        await drain()
+        expect(await rows()).deep.equals([])
+      })
+      expect(drawn).deep.equals([mine])
+    })
+
+    for (const signal of [false, true])
+      it(`keeps a change staged while a save ${signal ? 'is out' : 'waits for the signal'}, and comes to the saved order once it is cancelled`, async function () {
+        const { net, rows, hold, reads, drain } = await coached()
+        const server = gate()
+        hold(server.wait)
+        net.offline = !signal
+        const saved = await moveLeadoff()
+        const from = net.requested.length
+        await click('Save Rosters')
+        await settle(50)
+        const staged = await moveLeadoff()
+        expect(staged).not.equals(saved)
+        const drawn = await ordersDrawn(async () => {
+          net.offline = false
+          server.open()
+          await drain()
+          expect(await rows()).deep.equals([])
+          expect(reads(from), 'the game read back').greaterThan(0)
+        })
+        expect(drawn).deep.equals([staged])
+        expect(
+          document
+            .querySelector('[aria-label="Save Rosters"]')
+            ?.getAttribute('aria-disabled')
+        ).not.equals('true')
+        await click('Cancel')
+        await settle(100)
+        expect(order()).equals(saved)
+      })
+
+    it('keeps a coach’s save in view with no signal, and once it is sent', async function () {
+      const { net, rows, drain } = await coached()
+      net.offline = true
+      const mine = await moveLeadoff()
+      const drawn = await ordersDrawn(async () => {
+        await click('Save Rosters')
+        await settle(200)
+        expect(await rows()).has.length(1)
+        net.offline = false
+        await drain()
+        expect(await rows()).deep.equals([])
+      })
+      expect(drawn).deep.equals([mine])
+    })
+
+    const REFUSAL = 'Only the team’s head coach'
+    const heldMessage = (): string | null | undefined =>
+      document.querySelector('[data-testid="heldGameMessage"]')?.textContent
+
+    /** A coach whose save the server has refused, and the order he saved. */
+    async function refusedCoach(
+      pitched = true,
+      prepare: (phone: CoachedPhone) => void = () => undefined
+    ): Promise<CoachedPhone & { served: string; mine: string }> {
+      const phone = await keepingPhone(pitched)
+      prepare(phone)
+      await openCoach(phone)
+      const served = order()
+      phone.net.refuseLineups = REFUSAL
+      const mine = await moveLeadoff()
+      await click('Save Rosters')
+      await phone.drain()
+      expect((await phone.rows()).map(row => row.state)).deep.equals(['dead'])
+      expect(heldMessage()).equals(`Not sent: ${REFUSAL}`)
+      return { ...phone, served, mine }
+    }
+
+    /** The screen left, and opened again on its Lineup tab. */
+    async function openAgain(phone: CoachedPhone): Promise<void> {
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+      document.body.replaceChildren()
+      await openCoach(phone)
+      await settle(100)
+    }
+
+    /** `among` without `name`: the order once he is out of it. */
+    const without = (among: string, name: string): string => {
+      const left = among
+        .split(/ (?=Player )/)
+        .filter(each => !new RegExp(`^${name}(?! ?\\d)`).test(each))
+        .join(' ')
+      expect(left, `${name} was in it`).not.equals(among)
+      return left
+    }
+    /** Turns a player's switch for this game, on the Roster tab. */
+    async function flip(gumboId: number): Promise<void> {
+      await click('Roster')
+      await act(async () => {
+        document
+          .querySelector<HTMLElement>(
+            `[data-testid="Rostered ${userIdOfGumbo(gumboId)}"] input`
+          )!
+          .click()
+      })
+      await settle(100)
+      await click('Lineup')
+      await settle(400)
+    }
+    /** The next pitch, heard and read. */
+    async function play(phone: CoachedPhone): Promise<void> {
+      const from = phone.net.requested.length
+      await phone.pitch()
+      await phone.socket.plays()
+      await settle(400)
+      expect(phone.reads(from), 'the play read').greaterThan(0)
+    }
+
+    it('keeps a batter switched off under a refused lineup out of it as plays are read, on the bench once he is on again, and out of the next save', async function () {
+      const phone = await refusedCoach()
+      const left = without(phone.mine, 'Player 5')
+      await flip(14)
+      expect(order()).equals(left)
+      const drawn = await ordersDrawn(async () => {
+        await play(phone)
+      })
+      expect(drawn).deep.equals([left])
+      await moveLeadoff()
+      await click('Save Rosters')
+      await settle(100)
+      const lineups = (await phone.rows()).filter(row =>
+        String(row.path).endsWith('/lineups')
+      )
+      expect(lineups).has.length(2)
+      const { players } = JSON.parse(String(lineups[1].body)) as {
+        players: Array<{ gumboId: number }>
+      }
+      expect(players.map(each => each.gumboId)).not.includes(14)
+      expect(players).has.length(8)
+      const saved = order()
+      await flip(14)
+      await play(phone)
+      expect(order()).equals(saved)
+      expect(hasLabel('Add Player 5 to Lineup')).equals(true)
+    })
+
+    it('puts a batter switched off and on again before the next play on the bench, not back in the refused lineup', async function () {
+      const phone = await refusedCoach()
+      const left = without(phone.mine, 'Player 5')
+      await flip(14)
+      await flip(14)
+      const drawn = await ordersDrawn(async () => {
+        await play(phone)
+      })
+      expect(drawn).deep.equals([left])
+    })
+
+    for (const who of ['a roster player', 'a game-only player'])
+      it(`leaves ${who} taken off elsewhere out of a refused lineup at the next play`, async function () {
+        let gone = false
+        const guest: RosterEntry = {
+          ...scoringRoster(10)[0],
+          userId: userIdOfGumbo(30),
+          gumboId: 30,
+          shortName: 'Player 30',
+          jersey: '30'
+        }
+        const phone = await refusedCoach(true, ({ client }) => {
+          const game = client.game.bind(client)
+          const roster = client.roster.bind(client)
+          if (who === 'a roster player')
+            client.roster = async (...asked) =>
+              (await roster(...asked)).filter(
+                row => !gone || row.gumboId !== 14
+              )
+          else
+            client.game = async (...asked) => ({
+              ...(await game(...asked)),
+              guestPlayers: { away: [], home: gone ? [] : [guest] }
+            })
+        })
+        let mine = phone.mine
+        if (who === 'a game-only player') {
+          await click('Add Player 30 to Lineup')
+          await settle(400)
+          await click('Save Rosters')
+          await phone.drain()
+          mine = order()
+          expect(mine).includes('Player 30')
+        }
+        gone = true
+        await play(phone)
+        expect(order()).equals(
+          without(mine, who === 'a roster player' ? 'Player 5' : 'Player 30')
+        )
+      })
+
+    it('numbers a roster player as the game now does under a refused lineup, and saves him so', async function () {
+      const phone = await refusedCoach()
+      const setup = setupOf(phone.game())
+      setup.players[14].jersey = '50'
+      await phone.elsewhere({ type: 'lineup', kind: 'roster', setup })
+      await phone.socket.plays()
+      await settle(400)
+      expect(order()).equals(phone.mine)
+      await moveLeadoff()
+      await click('Save Rosters')
+      await settle(100)
+      const { players } = JSON.parse(
+        String((await phone.rows()).at(-1)!.body)
+      ) as { players: Array<{ gumboId: number; jersey: string }> }
+      expect(players.find(each => each.gumboId === 14)?.jersey).equals('50')
+    })
+
+    async function chooseServerCopy(): Promise<void> {
+      await click('Unsent changes')
+      await click(USE_SERVER_COPY)
+      await settle(400)
+      await click('Lineup')
+      await settle(50)
+    }
+
+    it('keeps the coach’s lineup on screen when the server refuses it', async function () {
+      const { net, drain } = await coached()
+      net.refuseLineups = REFUSAL
+      const mine = await moveLeadoff()
+      const drawn = await ordersDrawn(async () => {
+        await click('Save Rosters')
+        await drain()
+        await settle(600)
+      })
+      expect(heldMessage()).equals(`Not sent: ${REFUSAL}`)
+      expect(drawn).deep.equals([mine])
+    })
+
+    it('draws nothing over a refused lineup for a play, another device’s lineup, a resync or the signal back', async function () {
+      const { net, socket, mine, drain, pitch, reads } = await refusedCoach()
+      const from = net.requested.length
+      const drawn = await ordersDrawn(async () => {
+        await pitch()
+        await socket.plays()
+        await settle(50)
+        expect(reads(from), 'the play read').greaterThan(0)
+        await socket.lineups('another-device')
+        await settle(50)
+        await socket.resync()
+        await settle(50)
+        net.offline = true
+        await socket.plays()
+        await settle(50)
+        net.offline = false
+        await drain()
+      })
+      expect(drawn).deep.equals([mine])
+    })
+
+    it('comes back to the refused lineup when an edit over it is cancelled', async function () {
+      const { socket, mine } = await refusedCoach()
+      const staged = await moveLeadoff()
+      await socket.lineups('another-device')
+      const drawn = await ordersDrawn(async () => {
+        await click('Cancel')
+        await settle(200)
+      })
+      expect(drawn).deep.equals([staged, mine])
+    })
+
+    it('keeps the latest save made behind a refused one, and draws it once Try Again lands', async function () {
+      const { net, rows, reads, drain } = await refusedCoach()
+      const latest = await moveLeadoff()
+      const drawn = await ordersDrawn(async () => {
+        await click('Save Rosters')
+        await drain()
+        expect(await rows()).has.length(2)
+        await moveLeadoff()
+        await click('Cancel')
+        await settle(100)
+      })
+      expect(order()).equals(latest)
+      expect(drawn[0]).equals(latest)
+      expect(drawn).has.length(3)
+      net.refuseLineups = undefined
+      const from = net.requested.length
+      const sent = await ordersDrawn(async () => {
+        await click('Unsent changes')
+        await click(TRY_AGAIN)
+        await drain()
+      })
+      expect(await rows()).deep.equals([])
+      expect(reads(from), 'the server’s copy read').greaterThan(0)
+      expect(sent).deep.equals([latest])
+    })
+
+    it('keeps the lineup when Try Again is refused again, and reads the server’s copy once it lands', async function () {
+      const { net, rows, reads, mine, drain } = await refusedCoach()
+      let from = 0
+      const drawn = await ordersDrawn(async () => {
+        await click('Unsent changes')
+        await click(TRY_AGAIN)
+        await drain()
+        expect((await rows()).map(row => row.state)).deep.equals(['dead'])
+        net.refuseLineups = undefined
+        from = net.requested.length
+        await click('Unsent changes')
+        await click(TRY_AGAIN)
+        await drain()
+      })
+      expect(await rows()).deep.equals([])
+      expect(reads(from), 'the server’s copy read').greaterThan(0)
+      expect(drawn).deep.equals([mine])
+    })
+
+    it('shows the server’s lineup once Use Server’s Copy is chosen', async function () {
+      const { rows, served, mine } = await refusedCoach()
+      expect(order()).equals(mine)
+      await chooseServerCopy()
+      expect(await rows()).deep.equals([])
+      expect(order()).equals(served)
+    })
+
+    it('draws the game as read when the screen is opened again over a refused lineup', async function () {
+      const phone = await refusedCoach()
+      await openAgain(phone)
+      expect(heldMessage()).equals(`Not sent: ${REFUSAL}`)
+      expect(order()).equals(phone.served)
+      const drawn = await ordersDrawn(async () => {
+        await phone.socket.plays()
+        await settle(100)
+      })
+      expect(drawn).deep.equals([phone.served])
+      await chooseServerCopy()
+      expect(await phone.rows()).deep.equals([])
+      expect(order()).equals(phone.served)
+    })
+
+    /** Another device's plan: the first two Hawks trade P and C in inning 1. */
+    async function planSwapping(phone: CoachedPhone): Promise<void> {
+      const { client, socket } = phone
+      const plan: GamePlan = {
+        enabled: true,
+        innings: 6,
+        rows: scoringRoster(10).map((row, at) => ({
+          player: {
+            gumboId: row.gumboId!,
+            fullName: row.shortName,
+            jersey: row.jersey ?? ''
+          },
+          cells: [
+            (['C', 'P', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF'] as const)[at],
+            '',
+            '',
+            '',
+            '',
+            ''
+          ]
+        }))
+      }
+      const home = {
+        teamId: 'home',
+        plan,
+        rules: null,
+        sameDay: EMPTY_PLAN_SAME_DAY
+      }
+      client.gamePlans = async () => ({ away: null, home })
+      client.saveGamePlan = async (_gameId, _teamId, saved) => ({
+        ...home,
+        plan: saved
+      })
+      await socket.plan()
+      await settle(50)
+    }
+    /** Who the `at`th queued lineup has at P and C, by gumbo id. */
+    async function battery(
+      phone: CoachedPhone,
+      at: number
+    ): Promise<Array<number | undefined>> {
+      const body = JSON.parse(String((await phone.rows())[at].body)) as {
+        players: Array<{ gumboId: number }>
+        defense: Record<string, number>
+      }
+      return ['P', 'C'].map(
+        position => body.players[body.defense[position]]?.gumboId
+      )
+    }
+
+    for (const heard of ['a play', 'a resync'] as const)
+      it(`sets no defence from the plan’s inning 1 once ${heard} says the game began under a refused lineup`, async function () {
+        const phone = await refusedCoach(false)
+        const { rows, socket, mine, pitch } = phone
+        const before = await battery(phone, 0)
+        const drawn = await ordersDrawn(async () => {
+          await planSwapping(phone)
+          await pitch()
+          await (heard === 'a play' ? socket.plays() : socket.resync())
+          await settle(100)
+        })
+        expect(drawn, 'the lineup on screen').deep.equals([mine])
+        await moveLeadoff()
+        await click('Save Rosters')
+        await settle(100)
+        expect(await rows()).has.length(2)
+        expect(await battery(phone, 1)).deep.equals(before)
+      })
+
+    it('sets the plan’s inning 1 in a lineup saved over a refused one before the first pitch', async function () {
+      const phone = await refusedCoach(false)
+      const before = await battery(phone, 0)
+      await planSwapping(phone)
+      await moveLeadoff()
+      await click('Save Rosters')
+      await settle(100)
+      expect(await battery(phone, 1)).deep.equals([...before].reverse())
+    })
+
+    it('keeps a player added here in view once his create lands under a refused lineup, once', async function () {
+      const phone = await coached(false)
+      const { net, socket, drain } = phone
+      net.offline = true
+      await click('Roster')
+      await click('Create Player')
+      await input('First Name', 'Mookie')
+      await input('Last Name', 'Betts')
+      await click('Create Player')
+      await settle(400)
+      await click('Lineup')
+      const add = document.querySelector<HTMLElement>(
+        '[aria-label^="Add Mookie"]'
+      )!
+      await act(async () => {
+        add.click()
+      })
+      await settle(400)
+      expect(order()).includes('Mookie')
+      await click('Save Rosters')
+      await settle(100)
+      net.offline = false
+      net.refuseLineups = REFUSAL
+      await drain()
+      expect(heldMessage()).equals(`Not sent: ${REFUSAL}`)
+      await socket.plays()
+      await settle(100)
+      expect(order()).includes('Mookie')
+      const players = [...document.querySelectorAll('[aria-label*="Mookie"]')]
+        .map(each => each.getAttribute('aria-label')!)
+        .filter(label => /^(Add|Remove) /.test(label))
+      expect(players).has.length(1)
+      expect(players[0]).match(/^Remove /)
+    })
+
+    it('reads the game as it is once its own lineup has landed, though the other side’s is refused', async function () {
+      const phone = await coached()
+      const { client, net, rows, socket, drain } = phone
+      // His own save is taken, and every one after it refused.
+      const taken = net.lineupSaved!
+      net.lineupSaved = async body => {
+        net.refuseLineups = REFUSAL
+        return await taken(body)
+      }
+      net.offline = true
+      await moveLeadoff()
+      await click('Save Rosters')
+      await settle(50)
+      await act(async () => {
+        await client.saveLineups(
+          'g1',
+          {
+            side: 'away',
+            base: 'lineups-1',
+            players: [{ gumboId: 1, fullName: 'Player 1', jersey: '1' }],
+            battingOrder: [0],
+            defense: { P: 0 },
+            changedAt: '2026-10-22T18:00:00.000Z'
+          },
+          { background: true }
+        )
+      })
+      expect(await rows()).has.length(2)
+      net.offline = false
+      await drain()
+      expect((await rows()).map(row => row.state)).deep.equals(['dead'])
+      // Another device changes this side's order, and the server has it.
+      const theirs = [
+        ...phone.game().liveData.boxscore.teams.home.battingOrder
+      ].reverse()
+      await phone.elsewhere({
+        type: 'lineup',
+        kind: 'battingOrder',
+        side: 'home',
+        order: theirs
+      })
+      const before = order()
+      await socket.lineups('another-device')
+      await settle(100)
+      expect(order()).not.equals(before)
+      expect(order().startsWith(`Player ${theirs[0] - 9} `)).equals(true)
+    })
+
+    it('lights no Save for the coach’s own lineup while the server refuses it', async function () {
+      const phone = await keepingPhone(false)
+      const { client, net, drain } = phone
+      const rows = [...scoringRoster(10)].reverse()
+      const person = (
+        row: RosterEntry
+      ): { gumboId: number; name: string; jersey: string } => ({
+        gumboId: row.gumboId!,
+        name: row.shortName,
+        jersey: row.jersey ?? ''
+      })
+      client.defaultLineup = async () => ({
+        lineup: {
+          batters: rows.map(person),
+          defense: Object.fromEntries(
+            POSITIONS.map((position, at) => [position, person(rows[at])])
+          ) as Lineup['defense']
+        },
+        fromGameId: 'earlier',
+        setAt: '2026-01-01T00:00:00.000Z'
+      })
+      await phone.elsewhere({
+        type: 'lineup',
+        kind: 'roster',
+        setup: setupOf(phone.game()),
+        unseen: ['home']
+      })
+      await openCoach(phone)
+      const lit = (): boolean =>
+        document
+          .querySelector('[aria-label="Save Rosters"]')
+          ?.getAttribute('aria-disabled') !== 'true'
+      expect(lit(), 'his default waits').equals(true)
+      net.refuseLineups = REFUSAL
+      await click('Save Rosters')
+      await drain()
+      expect(heldMessage()).equals(`Not sent: ${REFUSAL}`)
+      await phone.socket.plays()
+      await settle(100)
+      expect(lit(), 'saved already').equals(false)
+    })
+
+    /** How often the screen asked for the game's lineups, from now on. */
+    function lineupReads(client: CachingClient): () => number {
+      let count = 0
+      const gameLineups = client.gameLineups.bind(client)
+      client.gameLineups = async (...asked) => {
+        count++
+        return await gameLineups(...asked)
+      }
+      return () => count
+    }
+
+    it('reads the game once for all the saves and Cancels that waited for the signal', async function () {
+      const { client, net, rows, drain } = await coached()
+      net.offline = true
+      for (let save = 0; save < 3; save++) {
+        await moveLeadoff()
+        await click('Save Rosters')
+        await settle(50)
+      }
+      await moveLeadoff()
+      await click('Cancel')
+      await settle(50)
+      expect(await rows()).has.length(3)
+      const mine = order()
+      const reads = lineupReads(client)
+      net.offline = false
+      const drawn = await ordersDrawn(drain)
+      expect(await rows()).deep.equals([])
+      expect(reads()).equals(1)
+      expect(drawn).deep.equals([mine])
+    })
+
+    it('reads the game no more than once for a play and once for the Cancels, after edits under a waiting save', async function () {
+      const { client, net, socket, drain } = await coached()
+      net.offline = true
+      const mine = await moveLeadoff()
+      await click('Save Rosters')
+      await settle(50)
+      await socket.plays()
+      for (let edit = 0; edit < 2; edit++) {
+        await moveLeadoff()
+        await click('Cancel')
+        await settle(50)
+      }
+      const reads = lineupReads(client)
+      net.offline = false
+      await drain()
+      expect(reads()).equals(2)
+      expect(order()).equals(mine)
+    })
+
+    it('still reads the game when a player is added while the read waits', async function () {
+      const { client, hold, drain } = await coached()
+      const server = gate()
+      hold(server.wait)
+      await moveLeadoff()
+      await click('Save Rosters')
+      await settle(50)
+      const reads = lineupReads(client)
+      await click('Roster')
+      await click('Create Player')
+      await input('First Name', 'Mookie')
+      await input('Last Name', 'Betts')
+      await click('Create Player')
+      await settle(50)
+      expect(reads(), 'read before the server has it').equals(0)
+      server.open()
+      await drain()
+      expect(reads(), 'read after it').greaterThan(0)
+    })
+
+    it('reads nothing for a screen left while its save waits', async function () {
+      const { net, rows, reads, drain } = await coached()
+      net.offline = true
+      await moveLeadoff()
+      await click('Save Rosters')
+      await settle(50)
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+      net.offline = false
+      const from = net.requested.length
+      await drain()
+      expect(await rows()).deep.equals([])
+      expect(reads(from)).equals(0)
+    })
+
+    it('stages nothing again of a dictated lineup change cancelled before the server’s game is read behind it', async function () {
+      const { client, net, socket, elsewhere } = await keepingPhone()
+      await open(client, socket)
+      const late = gate()
+      net.lateRead = { path: EVENTS, until: late.wait }
+      // Another device's order, so that read differs from this screen's game.
+      await elsewhere({
+        type: 'lineup',
+        kind: 'battingOrder',
+        side: 'home',
+        order: [11, 10, 12, 13, 14, 15, 16, 17, 18]
+      })
+      const lit = (): boolean =>
+        document
+          .querySelector('[aria-label="Save Rosters"]')
+          ?.getAttribute('aria-disabled') !== 'true'
+      await act(async () => {
+        dictateTo(
+          [...document.body.querySelectorAll<HTMLElement>('div')].find(host =>
+            Object.keys(host).some(key => key.startsWith('__reactContainer$'))
+          )!,
+          'Number 2 pitches',
+          [],
+          [
+            {
+              type: 'setPositions',
+              places: [{ player: { jersey: '2' }, position: 'P' }]
+            }
+          ]
+        )
+      })
+      await settle(400)
+      expect(lit(), 'staged').equals(true)
+      await click('Cancel')
+      await settle(400)
+      expect(lit(), 'cancelled').equals(false)
+      late.open()
+      await settle(400)
+      expect(lit(), 'after the late read').equals(false)
+    })
+
+    it('never draws the order a scorer’s Save Rosters replaced, for plays heard while it is out', async function () {
+      const { client, net, socket, reads, drain } = await keepingPhone()
+      const lineup = async (): Promise<void> => {
+        await click('Open scoring menu')
+        await click('Set Team Rosters')
+        await click('Lineup')
+      }
+      await open(client, socket)
+      await lineup()
+      const mine = await moveLeadoff()
+      const server = gate()
+      net.holdPlays = server.wait
+      await click('Save Rosters')
+      await settle(50)
+      const from = net.requested.length
+      const drawn = await ordersDrawn(async () => {
+        await lineup()
+        await socket.plays()
+        await settle(100)
+        server.open()
+        await drain()
+        await socket.plays()
+        await settle(100)
+      })
+      expect(reads(from), 'the game read meanwhile').greaterThan(0)
+      expect(drawn).deep.equals([mine])
+    })
   })
 
   it('says on the scoring screen when another device changed a lineup queued here later (newer)', async function () {
@@ -1179,6 +2227,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       await input('Last Name', 'Betts')
       await click('Create Player')
       await settle()
+      await click('Lineup')
       await click('Add Mookie B to Lineup')
       await click('Save Rosters')
       await settle()
@@ -1961,7 +3010,10 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       await settle(50)
       expect(hasLabel('Save Rosters')).equals(true)
       expect(disabled('Save Rosters')).equals(false)
+      // Cancel drops what was said and stays; Back leaves the rosters.
       await click('Cancel')
+      await settle()
+      await click('Back')
       await settle()
 
       expect(disabled('Ball')).equals(false)

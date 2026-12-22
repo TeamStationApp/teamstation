@@ -15,6 +15,11 @@ import {
   windowAs
 } from '../../../rigs/app-shell/gameHero'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import {
+  installRequestWatch,
+  openLines,
+  requestsNow
+} from '../../../rigs/requestWatch'
 
 /** A phone-sized browser window. */
 const WINDOW: HeroWindow = {
@@ -33,7 +38,7 @@ function controlOf(ctx: HarnessContext, what: string): StackControl {
 /** The administrator's window, signed in, and a way to open a page in it. */
 async function adminWindow(
   ctx: HarnessContext,
-  emulation: { observeNetwork?: boolean } = {}
+  emulation: { timeZone?: string } = {}
 ): Promise<{
   session: WebSession
   ids: Record<string, string>
@@ -79,28 +84,23 @@ async function contains(page: WebSession['page'], text: string): Promise<void> {
 }
 
 /**
- * Follows the page's writes (every request but a read), and gives a wait
- * for none to be on its way for a moment. The coach's saves are queued
+ * Follows the open page's writes from now until its next load, and gives a
+ * wait for none to be on its way for a moment. The coach's saves are queued
  * behind the screen, which asks before the page unloads while one is out,
  * so the coach is opened again only once they have all been answered.
- * The window must observe its network.
  */
-function followWrites(page: WebSession['page']): () => Promise<void> {
-  const out = new Set<unknown>()
-  let changed = Date.now()
-  page.on('request', request => {
-    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method())) return
-    out.add(request)
-    changed = Date.now()
-  })
-  const answered = (request: unknown): void => {
-    if (out.delete(request)) changed = Date.now()
-  }
-  page.on('requestfinished', answered)
-  page.on('requestfailed', answered)
+async function followWrites(session: WebSession): Promise<() => Promise<void>> {
+  await session.page.evaluate(installRequestWatch)
   return async () => {
+    let writes = -1
+    let changed = Date.now()
     await eventually(async () => {
-      expect(out.size, 'writes still on their way').equals(0)
+      const now = await requestsNow(session.web)
+      const out = openLines(now, true)
+      if (out.length > 0 || now.writes !== writes) changed = Date.now()
+      writes = now.writes
+      expect(now.unseen, 'requests the watch missed').deep.equals([])
+      expect(out, 'writes still on their way').deep.equals([])
       expect(Date.now() - changed, 'ms since the last write').at.least(1000)
     }, 30000)
   }
@@ -329,11 +329,11 @@ export default defineHarness({
     },
     'coach-roster': async ctx => {
       const control = controlOf(ctx, 'read the roster back')
+      // It reads no date.
       const { session, ids, open } = await adminWindow(ctx, {
-        observeNetwork: true
+        timeZone: undefined
       })
       const { m, page } = session
-      const settled = followWrites(page)
       const coach = `/games/${ids.scheduledGame}/coach/${ids.wolves}`
       const members = async (): Promise<number> =>
         Number(
@@ -347,6 +347,7 @@ export default defineHarness({
       try {
         // The coach opens on the box score; Create Player is the Roster tab's.
         await open(coach, 'Roster')
+        const settled = await followWrites(session)
         await m.tapOn({ text: 'Roster', role: 'tab' })
         await contains(page, 'Create Player')
         const before = await members()

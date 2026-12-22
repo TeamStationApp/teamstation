@@ -3871,6 +3871,56 @@ describe('a scoring session', function () {
       )
     })
 
+    it('keeps both sides’ lineups through rebases over a roster a read brought in, stored under its pitch', async function () {
+      const store = new LineupStore()
+      let at = '2026-09-25T12:00:10.000Z'
+      let grown = false
+      const clock = new Clock()
+      clock.options.now = () => new Date(at)
+      const ours = await ScoringSession.open(store, 'g1', context, {
+        ...clock.options,
+        reconcileSetup: setup => {
+          if (!grown || setup.sides.home.players.includes(9001)) return setup
+          const next = copyState(setup)
+          const like = next.players[next.sides.home.players[0]]
+          next.players[9001] = { ...like, id: 9001, jersey: '99' }
+          next.sides.home.players.push(9001)
+          next.tagOrder.push(9001)
+          return next
+        }
+      })
+      grown = true
+      expect(await ours.reload()).equals(true)
+      expect(ours.scoredActions).deep.equals([])
+      expect(ours.apply(ball).problems).deep.equals([])
+      await ours.flush()
+      // Twice, so the second weighs what the first took up.
+      for (const [index, [theirs, mine]] of (
+        [
+          [swapAwayLeadoff, reverseHome],
+          [reverseAway, swapLeadoff]
+        ] as const
+      ).entries()) {
+        const coach = await openAt(store, `2026-09-25T12:0${index + 1}:20.000Z`)
+        stage(coach, theirs)
+        const away = setupOf(coach.state).sides.away.battingOrder
+        at = `2026-09-25T12:0${index + 1}:10.000Z`
+        const home = stage(ours, mine)
+        store.moveTo = `coach ${index}`
+        await coach.flush()
+        at = `2026-09-25T12:0${index + 1}:30.000Z`
+        await ours.flush()
+        expect(ours.rebases).equals(index + 1)
+        expect(ours.problem).equals(null)
+        const kept = setupOf((await openAt(store, at)).state)
+        for (const setup of [setupOf(ours.state), kept]) {
+          expect(setup.sides.away.battingOrder).deep.equals(away)
+          expect(setup.sides.home.battingOrder).deep.equals(home)
+          expect(setup.sides.home.players).includes(9001)
+        }
+      }
+    })
+
     it("puts back another device's stored run after a third out, as stored", async function () {
       const store = new LineupStore()
       const { session } = await open(store)

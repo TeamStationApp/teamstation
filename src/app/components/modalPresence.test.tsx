@@ -4,7 +4,8 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { View } from 'react-native'
 
-import { Modal } from './Modal'
+import { endModalAnimations } from '../../test/heldSheets'
+import { Modal, ModalHoldContext, useHoldVisible } from './Modal'
 import {
   createModalPresence,
   ModalPresenceProvider,
@@ -164,5 +165,73 @@ describe('the count of modals on show', function () {
     })
     expect(document.querySelector('[data-testid="alone"]')).not.equals(null)
     expect(read.at(-1)).equals(0)
+  })
+
+  it('is on show only while both it and what holds it are, tells both once it has gone, and holds none inside it', async function () {
+    const presence = createModalPresence(1000)
+    const told: string[] = []
+    const inside: boolean[] = []
+    const around: boolean[] = []
+    const onDismiss = (): void => {
+      told.push('holder')
+    }
+    function Reader(props: { seen: boolean[] }): null {
+      props.seen.push(useHoldVisible())
+      return null
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const draw = async (
+      held: boolean | undefined,
+      own: boolean
+    ): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ModalPresenceProvider presence={presence}>
+            <ModalHoldContext.Provider
+              value={held == null ? undefined : { visible: held, onDismiss }}
+            >
+              <Reader seen={around} />
+              <Modal
+                transparent
+                animationType="fade"
+                visible={own}
+                onDismiss={() => {
+                  told.push('own')
+                }}
+              >
+                <View testID="held" />
+                <Reader seen={inside} />
+              </Modal>
+            </ModalHoldContext.Provider>
+          </ModalPresenceProvider>
+        )
+      })
+    }
+    const drawn = (): Element | null =>
+      document.querySelector('[data-testid="held"]')
+    await draw(false, true)
+    expect(drawn(), 'its holder is off').equals(null)
+    await draw(true, false)
+    expect(drawn(), 'it is off itself').equals(null)
+    await draw(true, true)
+    expect(drawn()).not.equals(null)
+    expect(presence.open()).equals(1)
+    await draw(false, true)
+    expect(drawn(), 'on its way out').not.equals(null)
+    expect(around.at(-1)).equals(false)
+    expect(inside.at(-1), 'nothing inside is held').equals(true)
+    expect(told).deep.equals([])
+    await act(async () => {
+      endModalAnimations()
+    })
+    expect(drawn()).equals(null)
+    expect(told).deep.equals(['own', 'holder'])
+    expect(presence.open()).equals(0)
+    // With nothing holding it, its own `visible` alone decides.
+    await draw(undefined, true)
+    expect(drawn()).not.equals(null)
+    expect(around.at(-1)).equals(true)
   })
 })

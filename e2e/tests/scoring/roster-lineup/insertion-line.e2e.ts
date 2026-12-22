@@ -132,6 +132,8 @@ export default defineHarness({
         ).includes('#00 Jordan K.')
       })
       await r.tap('Cancel')
+      await r.tap('Back')
+      await r.gone('[aria-label="Save Rosters"]')
       await r.tap('More')
       await r.tap('Put Batter on Base')
       await r.shown('[aria-label="First"]')

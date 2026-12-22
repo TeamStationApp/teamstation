@@ -4,6 +4,7 @@ import { expect } from 'chai'
 import { defineHarness } from '../../../core/spec'
 import { falling, of, rising } from '../../../rigs/app-shell/stackMotionLogic'
 import {
+  gateNow,
   measure,
   navigationWindow,
   originOf,
@@ -14,7 +15,7 @@ import {
 
 /**
  * The scoring cover rises over the game and falls away again, measured
- * frame by frame in a phone-sized touch window (402 by 874) signed in as
+ * frame by frame in a phone-sized window (402 by 874) signed in as
  * the `stack-transitions` world's reader, Demo Hawks' scorekeeper. Score
  * (the hero's action for him) and Full game scoring raise it from the
  * bottom edge; held half way, it covers the tab bar, and the game's header
@@ -66,12 +67,13 @@ export default defineHarness({
       const world = await ctx.fixture('stack-transitions')
       const { ids } = world
       const session = await navigationWindow(ctx, ids.readerRole, {
-        gate: true
+        touch: false
       })
       const { page } = session
       try {
         await session.m.openLink({ link: `${originOf(ctx)}/games/${ids.game}` })
         await settle(page, ids.visitorsName)
+        await gateNow(page)
         // Score is the game hero's action for an assigned scorekeeper.
         await tapText(session, 'Score')
         await settle(page, 'Full game scoring')
@@ -84,12 +86,14 @@ export default defineHarness({
             await tapText(session, 'Full game scoring')
           },
           {
-            screenshot: 'web-cover-after.png',
             log: LOG,
             // While held: the navbar is under the cover, and the header is
             // over the game and under the cover.
-            check: async held =>
-              await held.evaluate(() => {
+            check: async held => {
+              await session.m.takeScreenshot({
+                path: ctx.artifact('web-cover-after.png')
+              })
+              return await held.evaluate(() => {
                 const inside = (x: number, y: number): boolean => {
                   const hit = document.elementFromPoint(x, y)
                   const rising = document.querySelector(
@@ -109,6 +113,7 @@ export default defineHarness({
                   node === null ? NaN : Number(getComputedStyle(node).zIndex)
                 return `navbar under cover=${box === null ? 'missing' : inside(box.x + box.width / 2, box.y + box.height / 2)} header over the game=${chrome !== null && z(chrome) > z(beneath)} under the cover=${chrome !== null && z(chrome) < z(document.querySelector('[data-scene-role="incoming"]'))}`
               })
+            }
           }
         )
         await page.waitForSelector('[aria-label="Open scoring menu"]', {

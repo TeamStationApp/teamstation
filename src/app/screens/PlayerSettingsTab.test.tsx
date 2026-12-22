@@ -13,6 +13,15 @@ import type {
   PlayerSettings
 } from '../../common/playerSettings'
 import { userIdOfGumbo } from '../../common/userId'
+import { layOutAll, preferMotion } from '../../test/gameFormDom'
+import { endModalAnimations } from '../../test/heldSheets'
+import { takeTime } from '../../test/realTimings'
+import { steadily } from '../../test/steadyClock'
+import { Modal } from '../components/Modal'
+import {
+  createModalPresence,
+  ModalPresenceProvider
+} from '../components/modalPresence'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { changesOf, PlayerSettingsTab } from './PlayerSettingsTab'
 
@@ -33,7 +42,11 @@ async function render(element: React.ReactElement): Promise<void> {
   document.body.appendChild(host)
   root = createRoot(host)
   await act(async () => {
-    root!.render(<ThemeProvider>{element}</ThemeProvider>)
+    root!.render(
+      <ModalPresenceProvider presence={createModalPresence(1000)}>
+        <ThemeProvider>{element}</ThemeProvider>
+      </ModalPresenceProvider>
+    )
     await delay(10)
   })
 }
@@ -391,6 +404,56 @@ describe('a player’s settings form', function () {
     // The next change clears the note.
     await press('Player position P')
     expect(text()).not.includes('Saved.')
+  })
+
+  it('saves nothing once the sheet it is in is leaving', async function () {
+    const saves: Saved[] = []
+    let ages = 0
+    const client = Object.assign(settingsClient([jordan], saves), {
+      player: async () => ({
+        userId: userIdOfGumbo(7),
+        name: 'Jordan P',
+        bats: 'right',
+        throws: null,
+        birthMonth: '2014-03',
+        mayClearAge: true
+      }),
+      setAge: async () => {
+        ages++
+        throw new Error('never asked')
+      }
+    }) as unknown as TeamStationClient
+    let close: () => void = () => undefined
+    function Page(): React.ReactElement {
+      const [shown, setShown] = React.useState(true)
+      close = () => {
+        setShown(false)
+      }
+      return (
+        <Modal visible={shown} animationType="slide">
+          <PlayerSettingsTab
+            client={client}
+            teamId="t1"
+            userId={userIdOfGumbo(7)}
+          />
+        </Modal>
+      )
+    }
+    await render(<Page />)
+    await act(async () => {
+      await delay(10)
+    })
+    await type('Jersey number', '12')
+    await press('Month May')
+    await act(async () => {
+      close()
+    })
+    expect(saveDisabled()).equals(false)
+    await press('Save')
+    await press('Save birth month')
+    await press('Clear birth month')
+    expect(saves).deep.equals([])
+    expect(ages).equals(0)
   })
 
   it('edits how they bat and throw away from a team, and nothing else', async function () {
@@ -792,6 +855,11 @@ describe('a player’s settings form', function () {
         .click()
       await delay(10)
     })
+    // Held, it fades out as it came.
+    expect(text()).includes('Guardians and family of Jordan P')
+    await act(async () => {
+      endModalAnimations()
+    })
     expect(text()).not.includes('Guardians and family of Jordan P')
   })
 
@@ -826,4 +894,96 @@ describe('a player’s settings form', function () {
     })
     expect(text()).includes('Nobody is linked yet.')
   })
+
+  for (const reduced of [false, true])
+    it(
+      `eases from the loading line to the form, its messages and its sections${reduced ? ', only fading with Reduce Motion' : ''}`,
+      steadily(async () => {
+        const restore = preferMotion(reduced)
+        const atOnce = takeTime()
+        try {
+          const settle = async (ms: number): Promise<void> => {
+            await act(async () => {
+              await delay(ms)
+            })
+          }
+          let answer: (roster: RosterEntry[]) => void = () => undefined
+          const client = Object.assign(settingsClient([jordan], []), {
+            roster: async () =>
+              await new Promise<RosterEntry[]>(resolve => {
+                answer = resolve
+              }),
+            player: async () => ({
+              userId: userIdOfGumbo(7),
+              name: 'Jordan P',
+              bats: 'right',
+              throws: null,
+              birthMonth: null,
+              ageBand: 'minor'
+            })
+          }) as unknown as TeamStationClient
+          const view = (
+            <PlayerSettingsTab
+              client={client}
+              teamId="t1"
+              userId={userIdOfGumbo(7)}
+            />
+          )
+          await render(view)
+          await act(async () => root?.unmount())
+          await render(view)
+          /** What eases around the words: its height, and whether it goes. */
+          const around = (words: string): HTMLElement | undefined => {
+            let node = [...document.querySelectorAll<HTMLElement>('*')].find(
+              one => one.children.length === 0 && one.textContent === words
+            )
+            while (node?.style.opacity === '')
+              node = node.parentElement ?? undefined
+            return node
+          }
+          expect(text()).includes('Loading')
+          expect(document.querySelector('[aria-label="Save"]')).equals(null)
+          await layOutAll(80)
+          await act(async () => {
+            answer([jordan])
+            await delay(0)
+          })
+          expect(labelled('Save')).not.equals(null)
+          await layOutAll(80)
+          await settle(60)
+          // What eases around the form: with Reduce Motion nothing is sized.
+          let form: HTMLElement | null = labelled('Jersey number')
+          while (form?.style.height === '') form = form.parentElement
+          if (reduced) expect(form).equals(null)
+          else {
+            expect(Number(form!.style.opacity)).greaterThan(0)
+            expect(parseFloat(form!.style.height))
+              .greaterThan(0)
+              .and.lessThan(80)
+          }
+          await settle(300)
+          if (!reduced) expect(form!.style.height).equals('auto')
+          expect(text().toLowerCase()).includes('birth month')
+
+          await type('Jersey number', 'x')
+          const wrong = document.querySelector('[aria-label="Save"]')!
+          expect(wrong.getAttribute('aria-disabled')).equals('true')
+          await type('Jersey number', '9')
+          await layOutAll(40)
+          await settle(300)
+          await press('Save')
+          expect(text()).includes('Saved.')
+          await layOutAll(40)
+          await settle(300)
+          await type('Jersey number', '10')
+          expect(text(), 'drawn as it goes').includes(reduced ? '' : 'Saved.')
+          await settle(300)
+          expect(around('Saved.')).equals(undefined)
+        } finally {
+          await act(async () => root?.unmount())
+          atOnce()
+          restore()
+        }
+      })
+    )
 })

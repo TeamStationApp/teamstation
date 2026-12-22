@@ -1,8 +1,12 @@
 import React from 'react'
 import { Pressable, Text, View, type ViewStyle } from 'react-native'
+import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 
+import { useEased, usePressedFill } from '../components/useEased'
 import type { Theme } from '../theme/types'
 import { useScoringSheetTheme } from './scoringSheetTheme'
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
 
 /** Shared by selectable player cards and cards hosted by a roster drag target. */
 export function scoringPlayerCardStyle(
@@ -45,28 +49,26 @@ export function ScoringPlayerCard({
   width?: ViewStyle['width']
 }): React.ReactElement {
   const theme = useScoringSheetTheme()
+  const { idle, active } = theme.scoringSurface
+  // Over the box of a card with a trailing control, in that box's own fill.
+  const { press, fill } = usePressedFill(selected, [idle, active])
+  const box = usePressedFill(selected, [idle, active]).fill
+  const enabled = useEased(!disabled)
+  const lit = useAnimatedStyle(() => ({ opacity: 0.4 + 0.6 * enabled.value }))
   const card = (
-    <Pressable
+    <AnimatedPressable
+      {...press}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected, disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => ({
-        ...scoringPlayerCardStyle(theme, pressed || selected),
-        ...(trailing == null
-          ? { width }
-          : {
-              flex: 1,
-              minWidth: 0,
-              borderWidth: 0,
-              backgroundColor:
-                pressed || selected
-                  ? theme.scoringSurface.active
-                  : 'transparent'
-            }),
-        opacity: disabled ? 0.4 : 1
-      })}
+      style={[
+        scoringPlayerCardStyle(theme),
+        trailing == null ? { width } : { flex: 1, minWidth: 0, borderWidth: 0 },
+        fill,
+        lit
+      ]}
     >
       {children ?? (
         <Text
@@ -81,21 +83,24 @@ export function ScoringPlayerCard({
           {name ?? label}
         </Text>
       )}
-    </Pressable>
+    </AnimatedPressable>
   )
   return trailing == null ? (
     card
   ) : (
-    <View
+    <Animated.View
       testID={`Player card ${label}`}
-      style={{
-        ...scoringPlayerCardStyle(theme, selected),
-        width,
-        paddingHorizontal: 0,
-        paddingVertical: 0,
-        gap: 0,
-        overflow: 'hidden'
-      }}
+      style={[
+        {
+          ...scoringPlayerCardStyle(theme),
+          width,
+          paddingHorizontal: 0,
+          paddingVertical: 0,
+          gap: 0,
+          overflow: 'hidden'
+        },
+        box
+      ]}
     >
       {card}
       <View
@@ -109,6 +114,6 @@ export function ScoringPlayerCard({
       >
         {trailing}
       </View>
-    </View>
+    </Animated.View>
   )
 }

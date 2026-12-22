@@ -6,16 +6,18 @@ import {
   type ViewProps
 } from 'react-native'
 
+import { useSwappedOut } from '../components/Swapped'
 import { useTheme } from '../theme/ThemeContext'
 import { RosterCardSlot, useRosterLifted } from './RosterCardSlot'
 import {
   measureRosterView,
   RosterClipContext,
+  RosterGoingContext,
   RosterGripContext,
   useRosterGesture
 } from './RosterDragContext'
 import type { RosterDragProps, RosterGripProps } from './rosterDragProps'
-import type { RosterGesture } from './rosterGesture'
+import type { RosterGesture, RosterTarget } from './rosterGesture'
 import { RosterHold } from './rosterHold'
 import { ROSTER_CARD_GAP } from './rosterLayout'
 export { RosterDragGroup, RosterScrollArea } from './RosterDragContext'
@@ -207,10 +209,12 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       engine.sources.delete(source)
     }
   }, [engine, source, clip, props.playerId, props.children])
-  const token = props.targetId
+  const swappedOut = useSwappedOut()
+  const going = useContext(RosterGoingContext) || swappedOut
+  const token = going ? undefined : props.targetId
   useEffect(() => {
     if (token == null || props.onDropPlayer == null) return
-    engine.targets.set(token, {
+    const target: RosterTarget = {
       measure: async () => await measureRosterView(ref.current),
       clip,
       insertion: props.insertion,
@@ -218,14 +222,16 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       drop: (id, edge) => {
         latest.current.onDropPlayer?.(id, edge)
       }
-    })
+    }
+    engine.targets.set(token, target)
     const timer = setInterval(() => {
       const preview = engine.preview
       setHover(preview?.target === token ? (preview.edge ?? 'row') : false)
     }, 40)
     return () => {
       clearInterval(timer)
-      engine.targets.delete(token)
+      // A card that took this one's place may have it by now.
+      if (engine.targets.get(token) === target) engine.targets.delete(token)
     }
   }, [engine, clip, token, props.onDropPlayer, props.insertion, props.fixed])
   return (
@@ -274,6 +280,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
             source={source}
             target={props.targetId}
             player={props.playerId}
+            fixed={props.fixed}
           >
             {props.children}
           </RosterCardSlot>

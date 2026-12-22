@@ -303,11 +303,17 @@ export async function searchCandidate(
   )
 }
 
-/** Closes the search and the roster sheet without saving. */
+/**
+ * Closes the search and the roster sheet without saving: Cancel for the
+ * search, then the clean roster's Back. Fails if the roster is still open.
+ */
 export async function cancelRosters(phone: OfflinePhone): Promise<void> {
   await phone.m.hideKeyboard().catch(() => undefined)
   await phone.tryTap(/^Cancel$/, 5000)
-  await phone.tryTap(/^Cancel$/, 5000)
+  await phone.gone(/^Search players$/, 5000)
+  await phone.tryTap(/^Back$/, 5000)
+  if ((await phone.gone(/^Save Rosters$/, 5000)) == null)
+    throw new Error('Set Team Rosters is still open')
 }
 
 /**
@@ -365,8 +371,10 @@ export async function addCandidate(phone: OfflinePhone): Promise<boolean> {
 /** Save Rosters, and the sheet closed. */
 export async function saveRosters(phone: OfflinePhone): Promise<void> {
   if (!(await phone.tryTap(/^Save Rosters$/, 5000))) return
-  if ((await phone.gone(/^Save Rosters$/, 5000)) == null)
-    await phone.tryTap(/^Cancel$/, 3000)
+  if ((await phone.gone(/^Save Rosters$/, 5000)) != null) return
+  // Not saved: Cancel drops the change and stays, and Back then closes.
+  await phone.tryTap(/^Cancel$/, 3000)
+  await phone.tryTap(/^Back$/, 3000)
 }
 
 /** Confirm Swap on the swap sheet, unrecorded; leaves the sheet closed. */

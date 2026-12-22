@@ -10,6 +10,7 @@ import {
   preferMotion,
   restoreMotion
 } from '../../test/heldSheets'
+import { onSteadyClock } from '../../test/steadyClock'
 import {
   createModalPresence,
   ModalPresenceProvider
@@ -295,6 +296,7 @@ describe('a decision option', function () {
 })
 
 describe('the scoring sheet’s pull', function () {
+  onSteadyClock()
   const pulled = (): number =>
     Number(/translateY\(([-\d.]+)px\)/.exec(sheet().style.transform)?.[1] ?? 0)
 

@@ -10,6 +10,7 @@ import {
 } from '../../../core/spec'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import { safeSwipe } from '../../../rigs/scoring/phoneScorer'
+import { leaveRosters } from '../../../rigs/scoring/rosterFooter'
 import {
   type Book,
   bookReader,
@@ -858,7 +859,7 @@ async function names(run: Roster, persistedOnly: boolean): Promise<void> {
     await hasPitch(run),
     "Editing the created player's settings must retain the scored pitch"
   )
-  await s.tap('Cancel')
+  await leaveRosters(s.m)
   await reopen()
   await rowOf('Jose Altuve')
   await tapPlayer(run, 'Jose Altuve')
@@ -1105,7 +1106,7 @@ async function settings(run: Roster, name: string): Promise<boolean> {
       "insert into scope_roles (id, user_id, scope_type, scope_id, role, granted_at) values ($1, $2, 'team', $3, 'scorekeeper', now())",
       [makeId('scopeRole'), run.world.accounts.scorer.userId, team]
     )
-  await s.tap('Cancel')
+  await leaveRosters(s.m)
   await s.tap('Open scoring menu')
   await s.tap('Set Team Rosters')
   await press(run, 'Roster')
@@ -1241,7 +1242,7 @@ async function regressions(run: Roster): Promise<void> {
     duration: 1000
   })
   await shown(run, 'Clear P')
-  await s.tap('Cancel')
+  await leaveRosters(s.m)
   // The server refuses the pitch: the screen says so and keeps it to undo.
   await refuseScoring(run, true)
   try {
@@ -1280,7 +1281,7 @@ async function regressions(run: Roster): Promise<void> {
       throw error
     }
   }
-  await s.tap('Cancel')
+  await leaveRosters(s.m)
   await undoBall()
   await s.tap('Undo Ball')
   await shown(run, 'Nothing to undo')
@@ -1386,7 +1387,7 @@ function section(name: string): HarnessScenario {
     await shown(run, 'Mookie Betts')
     await s.tap('Away Team')
     if (name !== 'm1' && (await settings(run, name))) return
-    await s.tap('Cancel')
+    await leaveRosters(s.m)
     if (name === 'all') await teamPlayerSettings(run)
     await linkedPlayerSettings(run)
     if (name === 'm1') await s.capture('player-settings')

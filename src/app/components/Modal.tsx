@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react'
+import React, { createContext, useContext, useEffect, useRef } from 'react'
 import { Modal as NativeModal, type ModalProps, Platform } from 'react-native'
 
 import {
@@ -22,6 +22,40 @@ export interface AppModalProps extends ModalProps {
  */
 const REPORTS_DISMISS = Platform.OS !== 'android'
 
+/** What holds a modal mounted until it has gone, from outside its owner. */
+export interface ModalHold {
+  /** The modal is on show only while this and its own `visible` are on. */
+  visible: boolean
+  /** Called with the modal's own `onDismiss`. */
+  onDismiss: () => void
+}
+
+/**
+ * Given to the first modal inside it, and to none inside that one
+ * (`HeldSheet` in `scoring/useHeldSheet`).
+ */
+export const ModalHoldContext = createContext<ModalHold | undefined>(undefined)
+
+/**
+ * Whether what holds the modal this is read outside of (a sheet's own
+ * component, around its `Modal`) keeps it on show: off once it is leaving.
+ * On where nothing holds it.
+ */
+export function useHoldVisible(): boolean {
+  return useContext(ModalHoldContext)?.visible !== false
+}
+
+const ModalShownContext = createContext(true)
+
+/**
+ * Whether the modal this is drawn in is on show: off once it is leaving,
+ * while it is still drawn. In a browser its buttons keep the keyboard until
+ * it has gone, so a press then is for nothing. On outside any modal.
+ */
+export function useModalShown(): boolean {
+  return useContext(ModalShownContext)
+}
+
 /**
  * React Native's `Modal`, counted while on show (`modalPresence`), so the
  * app knows whether any modal is up, whichever screen drew it. Every modal
@@ -36,10 +70,11 @@ const REPORTS_DISMISS = Platform.OS !== 'android'
  * it went where nothing reports that.
  */
 export function Modal(props: AppModalProps): React.ReactElement {
-  const { claims = false, visible = true, onDismiss, ...rest } = props
+  const { claims = false, visible = true, onDismiss, children, ...rest } = props
+  const hold = useContext(ModalHoldContext)
   const presence = useModalPresence()
   const claimed = useScreenClaimed()
-  const shown = visible && (claims || !claimed)
+  const shown = visible && hold?.visible !== false && (claims || !claimed)
   const dismissing = useHeldUntilDismissed(presence, shown, claims)
   return (
     <NativeModal
@@ -48,8 +83,15 @@ export function Modal(props: AppModalProps): React.ReactElement {
       onDismiss={() => {
         dismissing.current?.()
         onDismiss?.()
+        hold?.onDismiss()
       }}
-    />
+    >
+      <ModalHoldContext.Provider value={undefined}>
+        <ModalShownContext.Provider value={shown}>
+          {children}
+        </ModalShownContext.Provider>
+      </ModalHoldContext.Provider>
+    </NativeModal>
   )
 }
 

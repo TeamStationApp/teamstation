@@ -9,10 +9,13 @@ import {
 } from '../../common/scoring/session'
 import { Button } from '../components/Button'
 import { CancelAction } from '../components/CancelAction'
+import { Reveal } from '../components/Reveal'
+import { Swapped } from '../components/Swapped'
 import { useInsets } from '../platform/safeArea'
 import { useTheme } from '../theme/ThemeContext'
 import { ScoringSheet } from './ScoringSheet'
 import type { ScoringEvent, ScoringState } from './scoringTypes'
+import { HeldSheet } from './useHeldSheet'
 
 export function usePriorRunnerCorrection(
   game: ScoringSession,
@@ -32,6 +35,9 @@ export function usePriorRunnerCorrection(
     context: typeof context
     runner: PriorRunner
   } | null>(null)
+  // The question on show: its sheet, on its way out, answers nothing.
+  const asked = useRef(proposal)
+  asked.current = proposal
   const [notice, setNotice] = useState<string | null>(null)
   const candidates = useMemo(
     () =>
@@ -117,7 +123,8 @@ export function usePriorRunnerCorrection(
         confirm={
           proposal != null && valid(proposal.context)
             ? () => {
-                commit(proposal.context, proposal.runner)
+                if (asked.current === proposal)
+                  commit(proposal.context, proposal.runner)
               }
             : undefined
         }
@@ -144,20 +151,20 @@ export function PriorRunnerOverlay({
   const insets = useInsets()
   return (
     <>
-      {notice != null && (
-        <View
-          pointerEvents="box-none"
-          style={{
-            position: 'absolute',
-            top: insets.top + 8,
-            left: 12,
-            right: 12,
-            zIndex: 20
-          }}
-        >
+      <View
+        pointerEvents="box-none"
+        style={{
+          position: 'absolute',
+          top: insets.top + 8,
+          left: 12,
+          right: 12,
+          zIndex: 20
+        }}
+      >
+        <Reveal still shown={notice != null}>
           <Pressable
             accessibilityRole="alert"
-            accessibilityLabel={notice}
+            accessibilityLabel={notice ?? undefined}
             onPress={dismiss}
             style={{
               backgroundColor: '#FFD54F',
@@ -166,50 +173,54 @@ export function PriorRunnerOverlay({
               paddingVertical: 9
             }}
           >
-            <Text
-              style={{
-                color: '#212121',
-                fontFamily: theme.regularTextFont,
-                fontSize: 14
-              }}
-            >
-              {notice}
-            </Text>
+            <Swapped swapKey={notice ?? ''}>
+              <Text
+                style={{
+                  color: '#212121',
+                  fontFamily: theme.regularTextFont,
+                  fontSize: 14
+                }}
+              >
+                {notice}
+              </Text>
+            </Swapped>
           </Pressable>
-        </View>
-      )}
-      {confirm != null && (
-        <ScoringSheet title="Correct prior play" headerless onClose={cancel}>
-          <View
-            style={{
-              gap: theme.rem(1),
-              paddingHorizontal: theme.rem(1),
-              paddingBottom: theme.rem(1)
-            }}
-          >
-            <Text
-              accessibilityRole="header"
+        </Reveal>
+      </View>
+      <HeldSheet>
+        {confirm != null && (
+          <ScoringSheet title="Correct prior play" headerless onClose={cancel}>
+            <View
               style={{
-                textAlign: 'left',
-                fontFamily: theme.semiBoldTextFont,
-                fontSize: theme.rem(1.125),
-                lineHeight: theme.rem(1.5),
-                color: theme.scoringSurface.text
+                gap: theme.rem(1),
+                paddingHorizontal: theme.rem(1),
+                paddingBottom: theme.rem(1)
               }}
             >
-              Pitch events have occurred since the runner advanced. Are you sure
-              you want to send back the runner from the prior play?
-            </Text>
-            <Button
-              label="Yes, send back runner"
-              accessibilityLabel="Yes, send back runner"
-              style={{ alignSelf: 'center', maxWidth: '100%' }}
-              onPress={confirm}
-            />
-            <CancelAction accessibilityLabel="Cancel" onPress={cancel} />
-          </View>
-        </ScoringSheet>
-      )}
+              <Text
+                accessibilityRole="header"
+                style={{
+                  textAlign: 'left',
+                  fontFamily: theme.semiBoldTextFont,
+                  fontSize: theme.rem(1.125),
+                  lineHeight: theme.rem(1.5),
+                  color: theme.scoringSurface.text
+                }}
+              >
+                Pitch events have occurred since the runner advanced. Are you
+                sure you want to send back the runner from the prior play?
+              </Text>
+              <Button
+                label="Yes, send back runner"
+                accessibilityLabel="Yes, send back runner"
+                style={{ alignSelf: 'center', maxWidth: '100%' }}
+                onPress={confirm}
+              />
+              <CancelAction accessibilityLabel="Cancel" onPress={cancel} />
+            </View>
+          </ScoringSheet>
+        )}
+      </HeldSheet>
     </>
   )
 }

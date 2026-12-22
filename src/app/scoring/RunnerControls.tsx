@@ -1,8 +1,10 @@
 import React from 'react'
 import { Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { hasEligiblePitch, homeBackProposal } from '../../common/scoring/rules'
 import { CancelAction } from '../components/CancelAction'
+import { useFade } from '../components/FadeLayers'
 import type { BaseProjection } from '../field/fieldTypes'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
@@ -196,62 +198,13 @@ function FieldDecisions({
 }: RunnerProps): React.ReactElement | null {
   const theme = useTheme()
   const action = state.runnerAction
-  const choiceRunners =
-    state.pendingPlay?.fieldersChoice?.runners.filter(
-      move => move.decision == null
-    ) ?? []
   if (state.phase === 'fieldersChoice')
-    return projection == null ||
-      state.pendingPlay?.fieldersChoice?.choosingPutout != null ? null : (
-      <View pointerEvents="box-none" style={{ position: 'absolute', inset: 0 }}>
-        {choiceRunners.map((move, index) => {
-          const name = state.session.gameData.players[move.playerId].fullName
-          const slot = choiceRunners
-            .slice(0, index)
-            .filter(other => other.to % 4 === move.to % 4).length
-          const count = choiceRunners.filter(
-            other => other.to % 4 === move.to % 4
-          ).length
-          const horizontal =
-            move.to % 4 === 2 || (move.to % 4 === 0 && count > 1)
-          return (
-            <View
-              key={move.playerId}
-              accessibilityLabel={`Fielder's choice decision for ${name}`}
-              style={{
-                ...choiceDecisionFrame(projection, move.to, slot, count),
-                flexDirection: horizontal ? 'row' : 'column',
-                gap: 8
-              }}
-            >
-              {(['safe', 'out'] as const).map(decision => (
-                <View
-                  key={decision}
-                  style={horizontal ? { flex: 1 } : undefined}
-                >
-                  <ScoringButton
-                    label={`${decision === 'safe' ? 'Safe' : 'Out'} ${name}`}
-                    text={decision === 'safe' ? 'Safe' : 'Out'}
-                    color={
-                      decision === 'safe'
-                        ? theme.scoringSafeColor
-                        : theme.scoringOutColor
-                    }
-                    onPress={() => {
-                      dispatch({
-                        type: 'CHOICE_DECIDE',
-                        id: move.playerId,
-                        decision,
-                        generation: state.generation
-                      })
-                    }}
-                  />
-                </View>
-              ))}
-            </View>
-          )
-        })}
-      </View>
+    return (
+      <ChoiceDecisions
+        state={state}
+        projection={projection}
+        dispatch={dispatch}
+      />
     )
   if (state.phase === 'chainDecision') {
     // Every pushed runner still to answer, each beside the base he was
@@ -475,5 +428,81 @@ function FieldDecisions({
       </View>
       <ScoringError message={error} />
     </View>
+  )
+}
+
+/**
+ * Safe and Out beside each runner of a fielder's choice still to be called.
+ * While a sheet over them asks who put one out they are away: they fade out
+ * where they stand, taking no taps, and back in once it is answered or left.
+ */
+function ChoiceDecisions({
+  state,
+  projection,
+  dispatch
+}: Omit<RunnerProps, 'anchor'>): React.ReactElement | null {
+  const theme = useTheme()
+  const choice = state.pendingPlay?.fieldersChoice
+  const asking = choice?.choosingPutout != null
+  const { faded, away } = useFade(!asking)
+  const choiceRunners =
+    choice?.runners.filter(move => move.decision == null) ?? []
+  if (projection == null || away) return null
+  return (
+    <Animated.View
+      testID="Fielder's choice decisions"
+      aria-hidden={asking}
+      pointerEvents={asking ? undefined : 'box-none'}
+      style={[
+        { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
+        asking && { pointerEvents: 'none' },
+        faded
+      ]}
+    >
+      {choiceRunners.map((move, index) => {
+        const name = state.session.gameData.players[move.playerId].fullName
+        const slot = choiceRunners
+          .slice(0, index)
+          .filter(other => other.to % 4 === move.to % 4).length
+        const count = choiceRunners.filter(
+          other => other.to % 4 === move.to % 4
+        ).length
+        const horizontal = move.to % 4 === 2 || (move.to % 4 === 0 && count > 1)
+        return (
+          <View
+            key={move.playerId}
+            accessibilityLabel={`Fielder's choice decision for ${name}`}
+            style={{
+              ...choiceDecisionFrame(projection, move.to, slot, count),
+              flexDirection: horizontal ? 'row' : 'column',
+              gap: 8
+            }}
+          >
+            {(['safe', 'out'] as const).map(decision => (
+              <View key={decision} style={horizontal ? { flex: 1 } : undefined}>
+                <ScoringButton
+                  label={`${decision === 'safe' ? 'Safe' : 'Out'} ${name}`}
+                  text={decision === 'safe' ? 'Safe' : 'Out'}
+                  color={
+                    decision === 'safe'
+                      ? theme.scoringSafeColor
+                      : theme.scoringOutColor
+                  }
+                  onPress={() => {
+                    if (asking) return
+                    dispatch({
+                      type: 'CHOICE_DECIDE',
+                      id: move.playerId,
+                      decision,
+                      generation: state.generation
+                    })
+                  }}
+                />
+              </View>
+            ))}
+          </View>
+        )
+      })}
+    </Animated.View>
   )
 }

@@ -26,6 +26,7 @@ import {
   teamName
 } from '../../../rigs/platform/existingPlayerNative'
 import { seedGolden } from '../../../rigs/platform/seedMasks'
+import { backFromRosters } from '../../../rigs/scoring/rosterFooter'
 
 /**
  * Adding players who already exist, on the TeamStation app: the scoring
@@ -228,7 +229,7 @@ export default defineHarness({
       await ctx.checkpoint('away-roster-saved', {
         expect: [{ text: 'Freddie F, .*game-only player.*' }]
       })
-      await tap(m, 'Cancel')
+      await backFromRosters(m)
     },
 
     'team-settings-create-and-add': async ctx => {

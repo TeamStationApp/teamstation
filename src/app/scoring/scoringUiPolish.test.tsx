@@ -4,6 +4,8 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Platform, Text } from 'react-native'
 
+import { expectCrosses, pass } from '../../test/easedIn'
+import { steadily } from '../../test/steadyClock'
 import { ScopedThemeProvider, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { PlaceholderPlayersSheet } from './PlaceholderPlayersSheet'
@@ -118,8 +120,58 @@ describe('scoring UI polish', () => {
       node('Unavailable').click()
     })
     expect(taps).equals(1)
+    await pass(300)
     expect(css(node('Unavailable')).opacity).equals('0.4')
   })
+
+  for (const trailing of [false, true])
+    it(
+      `eases a player card’s fill as it is pressed and as it is chosen${trailing ? ', a control beside it' : ''}`,
+      steadily(async () => {
+        const card = (selected: boolean): React.ReactElement => (
+          <ScoringPlayerCard
+            label="Mike Trout"
+            selected={selected}
+            trailing={trailing ? <Text>Edit</Text> : undefined}
+            onPress={() => undefined}
+          />
+        )
+        await mount(card(false))
+        const fill = (): string => css(node('Mike Trout')).backgroundColor
+        const box = (): string =>
+          css(
+            document.querySelector<HTMLElement>(
+              '[data-testid="Player card Mike Trout"]'
+            )!
+          ).backgroundColor
+        const idle = fill()
+        const press = (type: string) => async (): Promise<void> => {
+          await act(async () => {
+            node('Mike Trout').dispatchEvent(
+              new window.MouseEvent(type, { bubbles: true, button: 0 })
+            )
+          })
+          // A press shows once it is not the start of a scroll.
+          await pass(60)
+        }
+        await press('mousedown')()
+        await pass(300)
+        const active = fill()
+        expect(active, 'pressed').not.equals(idle)
+        await press('mouseup')()
+        await pass(500)
+        expect(fill(), 'let go').equals(idle)
+        for (const selected of [true, false]) {
+          await expectCrosses(trailing ? box : fill, async () => {
+            await act(async () => {
+              root!.render(<ThemeProvider>{card(selected)}</ThemeProvider>)
+            })
+          })
+          expect(fill()).equals(selected ? active : idle)
+          if (trailing) expect(box()).equals(fill())
+        }
+      })
+    )
 
   it('uses equal position targets in overhead field order and a lower centered DH/EH pair', async () => {
     let chosen = ''

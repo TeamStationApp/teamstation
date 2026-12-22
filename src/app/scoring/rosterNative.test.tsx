@@ -9,6 +9,8 @@ import {
   type ViewProps
 } from 'react-native'
 
+import { pass } from '../../test/easedIn'
+import { PhoneDefensiveField } from '../../test/phoneDefensiveField'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   rosterAccessibilityAction,
@@ -22,6 +24,7 @@ import { RosterGesture } from './rosterGesture'
 import { ROSTER_CARD_GAP } from './rosterLayout'
 import { RosterRemoveButton } from './RosterRemoveButton'
 import { rosterSegmentAt } from './RosterSelector'
+import { POSITIONS } from './scoringTypes'
 
 const event = (x: number, y: number): GestureResponderEvent =>
   // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
@@ -113,6 +116,111 @@ describe('native roster responder', function () {
       handler(activation as Parameters<typeof handler>[0])
     })
     expect(activated).equals(2)
+  })
+  it('gives VoiceOver each defensive card as one element, its position the label and its fielder the value', async function () {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const engine = new RosterGesture(() => undefined)
+    const draw = async (defense: Record<string, number>): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <RosterContext.Provider value={engine}>
+              <PhoneDefensiveField
+                defense={defense}
+                display={id => `Short ${id}`}
+                spoken={id => `#${id} Full Name ${id}`}
+                onPlace={() => undefined}
+                onClear={() => undefined}
+              />
+            </RosterContext.Provider>
+          </ThemeProvider>
+        )
+      })
+    }
+    interface Fiber {
+      memoizedProps: ViewProps | null
+      stateNode: unknown
+      child: Fiber | null
+      sibling: Fiber | null
+    }
+    interface Card {
+      hidden: boolean
+      given: ViewProps[]
+    }
+    /** What the drawn cards of `position` give the phone, before the web drops it. */
+    const cards = (position: string): Card[] => {
+      const key = Object.keys(host).find(one =>
+        one.startsWith('__reactContainer$')
+      )!
+      const { stateNode } = Reflect.get(host, key) as Fiber
+      const found: Card[] = []
+      // Down from the tree now on show: a node's own fiber can be the last one.
+      const walk = (fiber: Fiber | null, above: Card): void => {
+        for (let at = fiber; at != null; at = at.sibling) {
+          const { memoizedProps: props, stateNode: drawn } = at
+          let { hidden, given } = above
+          if (props != null && typeof props === 'object') {
+            // React Native's View hides all in it from both phones' readers.
+            if (props['aria-hidden'] === true) hidden = true
+            if (props.accessible === true && props.accessibilityActions != null)
+              given = [...given.filter(one => one !== props), props]
+          }
+          if (
+            drawn instanceof window.HTMLElement &&
+            drawn.dataset.testid === `Defense ${position} card`
+          )
+            found.push({ hidden, given })
+          walk(at.child, { hidden, given })
+        }
+      }
+      walk((stateNode as { current: Fiber }).current, {
+        hidden: false,
+        given: []
+      })
+      return found
+    }
+    /** The one card of `position` that is read, and how many fade out unread. */
+    const read = (position: string): { props: ViewProps; fading: number } => {
+      const all = cards(position)
+      const shown = all.filter(({ hidden }) => !hidden)
+      expect(shown.length, position).equals(1)
+      expect(shown[0].given.length, position).equals(1)
+      for (const { hidden, given } of all)
+        if (hidden) expect(given, `${position}, fading`).deep.equals([])
+      return { props: shown[0].given[0], fading: all.length - 1 }
+    }
+    const nine = Object.fromEntries(
+      POSITIONS.map((position, index) => [position, index + 1])
+    )
+    await draw(nine)
+    for (const [position, id] of Object.entries(nine)) {
+      const { props, fading } = read(position)
+      expect(props.accessibilityLabel).equals(`Clear ${position}`)
+      expect(props.accessibilityRole).equals('button')
+      expect(props.accessibilityValue).deep.equals({
+        text: `#${id} Full Name ${id}`
+      })
+      expect(fading).equals(0)
+    }
+    // Another player at short: he is read at once, the one before not at all.
+    await draw({ ...nine, SS: 12 })
+    const changed = read('SS')
+    expect(changed.props.accessibilityValue).deep.equals({
+      text: '#12 Full Name 12'
+    })
+    expect(changed.fading).equals(1)
+    // Nobody there: the position asks for a player, and names none.
+    const { SS, ...eight } = nine
+    expect(SS).a('number')
+    await draw(eight)
+    const empty = read('SS')
+    expect(empty.props.accessibilityLabel).equals('Assign SS')
+    expect(empty.props.accessibilityValue).equals(undefined)
+    expect(empty.fading).greaterThan(0)
+    await pass(350)
+    expect(read('SS').fading).equals(0)
   })
   it('keeps reorder containers ungrouped so their nested Remove remains accessible', async function () {
     const host = document.createElement('div')

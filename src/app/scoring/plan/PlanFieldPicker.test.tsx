@@ -5,6 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { GestureResponderEvent } from 'react-native'
 
 import type { PlanCell } from '../../../common/gamePlan'
+import { preferMotion, restoreMotion } from '../../../test/heldSheets'
+import { onSteadyClock } from '../../../test/steadyClock'
 import { ThemeProvider } from '../../theme/ThemeContext'
 import { DEFENSE_LOCATIONS } from '../DefensiveField'
 import {
@@ -16,9 +18,15 @@ import {
   PICKER_LOCATIONS,
   pickerFieldWidth,
   pickerLocations,
-  PlanFieldPicker
+  PlanFieldPicker,
+  targetRect
 } from './PlanFieldPicker'
-import { ENLARGED_LIFT, ENLARGED_SCALE, type PlanPoint } from './planGesture'
+import {
+  ENLARGED_LIFT,
+  ENLARGED_SCALE,
+  type PickerTarget,
+  type PlanPoint
+} from './planGesture'
 import { PLAN_PICKER_WIDTH } from './planLayout'
 
 let root: Root | undefined
@@ -30,6 +38,7 @@ afterEach(async () => {
   root = undefined
   host?.remove()
   host = undefined
+  restoreMotion()
 })
 
 interface Calls {
@@ -225,5 +234,164 @@ describe('the game plan picker', function () {
     })
     expect(calls.held).deep.equals([['', { x: 12, y: 34 }]])
     expect(calls.ended).equals(1)
+  })
+})
+
+describe('the game plan picker, moving', function () {
+  onSteadyClock()
+  const wait = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+  let gone = 0
+  let picked = 0
+  const measure: React.RefObject<(() => Promise<PickerTarget[]>) | null> = {
+    current: null
+  }
+  const draw = async (
+    shown: boolean,
+    over: PlanCell | null = null
+  ): Promise<void> => {
+    if (root == null) {
+      host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+    }
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <PlanFieldPicker
+            title="Assign: Babe Ruth #3 (Inn 2)"
+            value="C"
+            over={over}
+            shown={shown}
+            origin={{ x: 40, y: -20 }}
+            measureRef={measure}
+            onGone={() => {
+              gone++
+            }}
+            onPick={() => {
+              picked++
+            }}
+            onClose={() => undefined}
+          />
+        </ThemeProvider>
+      )
+    })
+  }
+  const start = async (reduced: boolean): Promise<HTMLElement> => {
+    gone = picked = 0
+    preferMotion(reduced)
+    // The answer is remembered: a card drawn after it starts from it.
+    await draw(false)
+    await wait(200)
+    await act(async () => {
+      root!.unmount()
+    })
+    root = undefined
+    host!.remove()
+    gone = 0
+    await draw(true)
+    return byId('Plan field picker')
+  }
+  const scale = (node: HTMLElement): number =>
+    Number(/scale\(([\d.]+)\)/.exec(node.style.transform)![1])
+
+  it('grows from its cell as it fades in, and goes back the same way, taking no taps', async function () {
+    const card = await start(false)
+    expect(scale(card)).lessThan(0.95)
+    expect(Number(card.style.opacity)).lessThan(0.5)
+    expect(card.style.transformOrigin).equals('40px -20px')
+    await wait(250)
+    expect(scale(card)).equals(1)
+    expect(Number(card.style.opacity)).equals(1)
+    await draw(false)
+    expect(getComputedStyle(card.parentElement!).pointerEvents).equals('none')
+    expect(measure.current).equals(null)
+    await act(async () => {
+      for (const button of card.querySelectorAll<HTMLElement>(
+        '[role="button"]'
+      ))
+        button.click()
+    })
+    expect(picked).equals(0)
+    await wait(50)
+    expect(scale(card)).lessThan(1)
+    expect(scale(card)).greaterThan(0.9)
+    expect(gone).equals(0)
+    await wait(200)
+    expect(gone).equals(1)
+    expect(scale(card)).equals(0.9)
+    expect(Number(card.style.opacity)).equals(0)
+  })
+
+  it('reports its targets where they come to rest while it grows', async function () {
+    const card = await start(false)
+    card.parentElement!.getBoundingClientRect = () =>
+      // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+      ({
+        x: 100,
+        y: 50,
+        left: 100,
+        top: 50,
+        width: PLAN_PICKER_WIDTH,
+        height: 300
+      }) as DOMRect
+    expect(scale(card)).lessThan(1)
+    const targets = await measure.current!()
+    expect(targets).has.length(12)
+    for (const { value, rect } of targets) {
+      const at = targetRect(
+        value,
+        pickerFieldWidth(PLAN_PICKER_WIDTH),
+        PICKER_LOCATIONS
+      )
+      // Inside the card's border of 1.
+      expect(rect).deep.equals({ ...at, x: 101 + at.x, y: 51 + at.y })
+    }
+  })
+
+  it('only fades with Reduce Motion on', async function () {
+    const card = await start(true)
+    expect(scale(card)).equals(1)
+    expect(Number(card.style.opacity)).lessThan(0.5)
+    await wait(250)
+    expect(Number(card.style.opacity)).equals(1)
+    await draw(false)
+    await wait(50)
+    expect(scale(card)).equals(1)
+    expect(Number(card.style.opacity)).lessThan(1)
+    await wait(200)
+    expect(gone).equals(1)
+  })
+
+  it('eases a lit chip’s colors, and its enlarged copy in and out', async function () {
+    await start(false)
+    await wait(250)
+    const fill = (): string => byId('Plan pick SS').style.backgroundColor
+    const border = (): number =>
+      parseFloat(byId('Plan pick SS').style.borderTopWidth)
+    const off = fill()
+    expect(border()).equals(1)
+    await draw(true, 'SS')
+    const enlarged = byId('Plan pick enlarged')
+    const layer = enlarged.parentElement!
+    expect(Number(layer.style.opacity)).lessThan(0.5)
+    await wait(60)
+    const midway = fill()
+    expect(border()).greaterThan(1).and.lessThan(2)
+    await wait(250)
+    expect(border()).equals(2)
+    expect(Number(layer.style.opacity)).equals(1)
+    expect([off, fill()]).not.includes(midway)
+    await draw(true)
+    expect(enlarged.isConnected).equals(true)
+    await wait(40)
+    expect(border()).greaterThan(1).and.lessThan(2)
+    await wait(210)
+    expect(enlarged.isConnected).equals(false)
+    expect(fill()).equals(off)
+    expect(border()).equals(1)
   })
 })

@@ -20,6 +20,7 @@ import {
 import { asGumboId, userIdOfGumbo } from '../userId'
 import type { ScoringAction } from './actions'
 import { freshGame } from './lineup'
+import { lineupOf } from './lineupHistory'
 import {
   appearedBySide,
   appearedIn,
@@ -28,7 +29,6 @@ import {
 } from './rosterAvailability'
 import {
   defaultPending,
-  defaultsUnaccepted,
   shownWithDefault,
   startingSetup,
   teamsOf,
@@ -37,6 +37,7 @@ import {
 import {
   type GameSetup,
   type GameState,
+  lineupsOf,
   type Position,
   POSITIONS,
   setupOf,
@@ -744,9 +745,9 @@ describe('a reader who can see a side left unseen', function () {
     })
     expect(arranged(setupOf(both), 'away').order[0]).equals(109)
     expect(arranged(setupOf(both), 'home').order[0]).equals(201)
-    expect(defaultsUnaccepted([blind], { away: reversed })).equals(true)
-    expect(defaultsUnaccepted([blind], { home: reversed })).equals(false)
-    expect(defaultsUnaccepted([blind], {})).equals(false)
+    // A default that is the stored order has nothing to apply.
+    const stands = lineupOf(lineupsOf(state), 'away', state.gameData.players)
+    expect(defaultPending(state, [blind], 'away', stands)).equals(false)
   })
 
   it('shows the stored lineup once it is no longer that order', function () {

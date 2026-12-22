@@ -1803,6 +1803,28 @@ export class Outbox {
     return summary
   }
 
+  /**
+   * While a lineup saved for `side` of `gameId` is still queued, sent or
+   * refused: the players the phone made, by the ids it gave them, each with
+   * the server's id once his create has landed. Nothing once none is queued.
+   */
+  async heldLineup(
+    gameId: string,
+    side: 'away' | 'home'
+  ): Promise<ReadonlyMap<number, number | null> | undefined> {
+    const store = await this.options.store()
+    return await store?.atomically(async tx => {
+      const queued = (await tx.outbox()).some(row => {
+        if (row.chain !== `game:${gameId}`) return false
+        const call = callOfRow(row)
+        return call.kind === 'lineups' && parsed(row.body).side === side
+      })
+      if (!queued) return undefined
+      const made = await tx.localPlayers()
+      return new Map(made.map(player => [player.localId, player.serverId]))
+    })
+  }
+
   private notify(): void {
     if (this.listeners.size === 0) return
     this.summary().then(

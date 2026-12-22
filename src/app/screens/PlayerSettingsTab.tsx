@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import {
   type AgeBand,
@@ -16,10 +17,18 @@ import {
   type PlayerSettings
 } from '../../common/playerSettings'
 import { Button, Card, SectionHeader } from '../components'
+import { DisabledFade } from '../components/DisabledFade'
 import { GuardiansModal, kindLabel } from '../components/GuardiansModal'
+import { useModalShown } from '../components/Modal'
 import { PlayerForm, type PlayerFormFields } from '../components/PlayerForm'
+import { Reveal } from '../components/Reveal'
+import { Swapped } from '../components/Swapped'
+import { useEasedPill } from '../components/useEased'
 import { lstrings, sprintf } from '../locales/strings'
+import { HeldSheet } from '../scoring/useHeldSheet'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
 
 export interface PlayerSettingsTabProps {
   client: TeamStationClient
@@ -82,20 +91,18 @@ export function PlayerSettingsTab(
   props: PlayerSettingsTabProps
 ): React.ReactElement {
   const { client, teamId, userId, fullNames = true, onSaved } = props
-  const theme = useTheme()
-  const styles = getStyles(theme)
+  const styles = getStyles(useTheme())
 
-  const [saved, setSaved] = useState<Saved | undefined>(undefined)
-  const [draft, setDraft] = useState<Draft | undefined>(undefined)
+  // What was read, numbered: each read's form starts afresh.
+  const [read, setRead] = useState<{ visit: number; entry: Saved } | undefined>(
+    undefined
+  )
+  const visits = useRef(0)
   const [loadError, setLoadError] = useState<string | undefined>(undefined)
-  const [error, setError] = useState<string | undefined>(undefined)
-  const [busy, setBusy] = useState(false)
-  const [done, setDone] = useState(false)
 
   useEffect(() => {
     let cancelled = false
-    setSaved(undefined)
-    setDraft(undefined)
+    setRead(undefined)
     setLoadError(undefined)
     const loaded: Promise<Saved | undefined> =
       teamId == null
@@ -119,8 +126,7 @@ export function PlayerSettingsTab(
           setLoadError(lstrings.player_settings_not_on_team)
           return
         }
-        setSaved(entry)
-        setDraft(draftOf(entry))
+        setRead({ visit: ++visits.current, entry })
       })
       .catch(() => {
         if (!cancelled) setLoadError(lstrings.player_settings_cannot_load)
@@ -130,20 +136,54 @@ export function PlayerSettingsTab(
     }
   }, [client, teamId, userId, fullNames])
 
-  if (loadError != null) {
-    return (
-      <Card>
-        <Text style={styles.error}>{loadError}</Text>
-      </Card>
-    )
-  }
-  if (saved == null || draft == null) {
-    return (
-      <Card>
-        <Text style={styles.muted}>{lstrings.player_loading}</Text>
-      </Card>
-    )
-  }
+  // One of the three at a time: the one that comes grows as the last
+  // shrinks.
+  return (
+    <View>
+      <Reveal shown={read == null && loadError == null}>
+        <Card>
+          <Text style={styles.muted}>{lstrings.player_loading}</Text>
+        </Card>
+      </Reveal>
+      <Reveal shown={loadError != null}>
+        <Card>
+          <Text style={styles.error}>{loadError}</Text>
+        </Card>
+      </Reveal>
+      <Reveal shown={read != null}>
+        {read != null && (
+          <SettingsForm
+            key={read.visit}
+            client={client}
+            teamId={teamId}
+            userId={userId}
+            entry={read.entry}
+            onSaved={onSaved}
+          />
+        )}
+      </Reveal>
+    </View>
+  )
+}
+
+/** The player's form, once read, and the sections under it. */
+function SettingsForm({
+  client,
+  teamId,
+  userId,
+  entry,
+  onSaved
+}: Omit<PlayerSettingsTabProps, 'fullNames'> & {
+  /** What was read: the form starts from it. */
+  entry: Saved
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const [saved, setSaved] = useState(entry)
+  const [draft, setDraft] = useState(() => draftOf(entry))
+  const [error, setError] = useState<string | undefined>(undefined)
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false)
 
   const changes = changesOf(saved, draft)
   const changed = Object.keys(changes).length > 0
@@ -153,10 +193,12 @@ export function PlayerSettingsTab(
     setDone(false)
   }
 
+  const onShow = useModalShown()
   const save = (): void => {
+    if (!onShow) return
     setBusy(true)
     setError(undefined)
-    const stored: Promise<{ saved: Saved; entry?: RosterEntry }> =
+    const saving: Promise<{ saved: Saved; entry?: RosterEntry }> =
       teamId == null
         ? client
             .setPlayerBatsThrows(userId, changes)
@@ -164,12 +206,12 @@ export function PlayerSettingsTab(
         : client
             .setPlayerSettings(teamId, userId, changes)
             .then(entry => ({ saved: entry, entry }))
-    stored
-      .then(({ saved: now, entry }) => {
+    saving
+      .then(({ saved: now, entry: stored }) => {
         setSaved(now)
         setDraft(draftOf(now))
         setDone(true)
-        onSaved?.({ bats: now.bats, throws: now.throws }, entry)
+        onSaved?.({ bats: now.bats, throws: now.throws }, stored)
       })
       .catch((caught: unknown) => {
         setError(
@@ -188,7 +230,7 @@ export function PlayerSettingsTab(
       ? { name: 'hidden', hands: 'edit', jersey: false, positions: false }
       : {
           name: draft.name == null ? 'hidden' : 'edit',
-          hands: saved?.ownIdentity === true ? 'readOnly' : 'edit',
+          hands: saved.ownIdentity === true ? 'readOnly' : 'edit',
           jersey: true,
           positions: true
         }
@@ -232,20 +274,21 @@ export function PlayerSettingsTab(
           }}
         />
 
-        {(error ?? (changed ? problem : undefined)) != null && (
-          <Text style={styles.error}>{error ?? problem}</Text>
-        )}
-        {done && !changed && (
-          <Text style={styles.muted}>{lstrings.player_settings_saved}</Text>
-        )}
-
-        <Button
-          label={lstrings.player_settings_save}
-          accessibilityLabel={lstrings.player_settings_save}
-          busy={busy}
-          disabled={!changed || problem != null}
-          onPress={save}
+        <Message text={error ?? (changed ? problem : undefined)} error />
+        <Message
+          text={done && !changed ? lstrings.player_settings_saved : undefined}
         />
+
+        <DisabledFade disabled={busy || !changed || problem != null}>
+          <Button
+            label={lstrings.player_settings_save}
+            accessibilityLabel={lstrings.player_settings_save}
+            busy={busy}
+            disabled={!changed || problem != null}
+            style={styles.lit}
+            onPress={save}
+          />
+        </DisabledFade>
       </Card>
       <BirthMonthSection client={client} userId={userId} />
       {teamId != null && saved.ownIdentity !== true && (
@@ -260,13 +303,37 @@ export function PlayerSettingsTab(
   )
 }
 
+/**
+ * A line of a form's card that comes and goes with the card's gap; new words
+ * take the last ones' place.
+ */
+function Message({
+  text,
+  error = false
+}: {
+  text: string | undefined
+  error?: boolean
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  return (
+    <Reveal shown={text != null} gapBefore={theme.rem(theme.spaceMdRem)}>
+      <Swapped swapKey={text ?? ''}>
+        <Text style={error ? styles.error : styles.muted}>{text}</Text>
+      </Swapped>
+    </Reveal>
+  )
+}
+
 /** A month and a year of birth, never a day, with the age it makes today. */
 function BirthMonthSection(props: {
   client: TeamStationClient
   userId: string
-}): React.ReactElement | null {
+}): React.ReactElement {
   const { client, userId } = props
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const formGap = theme.rem(theme.spaceMdRem)
   /** Undefined while loading, and for somebody not shown it at all. */
   const [saved, setSaved] = useState<BirthMonth | null | undefined>(undefined)
   const [month, setMonth] = useState<number | null>(null)
@@ -299,12 +366,12 @@ function BirthMonthSection(props: {
     }
   }, [client, userId])
 
-  if (saved === undefined) return null
-
   const thisYear = new Date().getUTCFullYear()
   const changed =
     month != null && (saved?.month !== month || saved?.year !== year)
+  const onShow = useModalShown()
   const send = (birth: BirthMonth | null): void => {
+    if (!onShow) return
     setBusy(true)
     setError(undefined)
     setNote(undefined)
@@ -331,120 +398,132 @@ function BirthMonthSection(props: {
       })
   }
 
+  const held =
+    saved == null
+      ? band === 'adult'
+        ? lstrings.player_birth_adult
+        : lstrings.player_birth_none
+      : sprintf(
+          lstrings.player_birth_shown,
+          monthName(saved.month),
+          saved.year,
+          ageOn(saved.year, saved.month, new Date())
+        )
+  // A guardian changes an age the person gave, among the bands a guardian
+  // may move it to (13 to 17 and under 13); a site administrator changes any.
+  const editable = mayClear || band === 'minor' || band === 'under13'
+
   return (
-    <View style={styles.section}>
+    <Reveal
+      shown={saved !== undefined}
+      gapBefore={theme.rem(theme.spaceLgRem)}
+      style={styles.section}
+    >
       <SectionHeader title={lstrings.player_birth} />
       <Card style={styles.form}>
-        <Text style={styles.muted}>
-          {saved == null
-            ? band === 'adult'
-              ? lstrings.player_birth_adult
-              : lstrings.player_birth_none
-            : sprintf(
-                lstrings.player_birth_shown,
-                monthName(saved.month),
-                saved.year,
-                ageOn(saved.year, saved.month, new Date())
-              )}
-        </Text>
+        <Swapped swapKey={held}>
+          <Text style={styles.muted}>{held}</Text>
+        </Swapped>
         <Text style={styles.muted}>{lstrings.player_birth_detail}</Text>
-        {/*
-         * A guardian changes an age the person gave, among the bands a
-         * guardian may move it to (13 to 17 and under 13); a site
-         * administrator changes any.
-         */}
-        {mayClear || band === 'minor' || band === 'under13' ? (
-          <>
-            <Text style={styles.label}>
-              {lstrings.player_birth_month.toUpperCase()}
-            </Text>
-            <View
-              style={styles.chips}
-              accessibilityRole="radiogroup"
-              accessibilityLabel={lstrings.player_birth_month}
+        <Reveal shown={editable} gapBefore={formGap} style={styles.form}>
+          <Text style={styles.label}>
+            {lstrings.player_birth_month.toUpperCase()}
+          </Text>
+          <View
+            style={styles.chips}
+            accessibilityRole="radiogroup"
+            accessibilityLabel={lstrings.player_birth_month}
+          >
+            {MONTHS.map(number => (
+              <Chip
+                key={number}
+                label={monthName(number).slice(0, 3)}
+                accessibilityLabel={`${lstrings.player_birth_month} ${monthName(number)}`}
+                role="radio"
+                on={month === number}
+                disabled={busy}
+                onPress={() => {
+                  setMonth(number)
+                  setNote(undefined)
+                }}
+              />
+            ))}
+          </View>
+
+          <Text style={styles.label}>
+            {lstrings.player_birth_year.toUpperCase()}
+          </Text>
+          <View style={styles.stepper}>
+            <Chip
+              label="−"
+              accessibilityLabel={lstrings.player_birth_year_earlier}
+              role="button"
+              on={false}
+              disabled={busy || year <= EARLIEST_YEAR}
+              onPress={() => {
+                setYear(year - 1)
+                setNote(undefined)
+              }}
+            />
+            <Text
+              style={styles.year}
+              accessibilityLabel={`${lstrings.player_birth_year} ${year}`}
             >
-              {MONTHS.map(number => (
-                <Chip
-                  key={number}
-                  label={monthName(number).slice(0, 3)}
-                  accessibilityLabel={`${lstrings.player_birth_month} ${monthName(number)}`}
-                  role="radio"
-                  on={month === number}
-                  disabled={busy}
-                  onPress={() => {
-                    setMonth(number)
-                    setNote(undefined)
-                  }}
-                />
-              ))}
-            </View>
-
-            <Text style={styles.label}>
-              {lstrings.player_birth_year.toUpperCase()}
+              {year}
             </Text>
-            <View style={styles.stepper}>
-              <Chip
-                label="−"
-                accessibilityLabel={lstrings.player_birth_year_earlier}
-                role="button"
-                on={false}
-                disabled={busy || year <= EARLIEST_YEAR}
-                onPress={() => {
-                  setYear(year - 1)
-                  setNote(undefined)
-                }}
-              />
-              <Text
-                style={styles.year}
-                accessibilityLabel={`${lstrings.player_birth_year} ${year}`}
-              >
-                {year}
-              </Text>
-              <Chip
-                label="+"
-                accessibilityLabel={lstrings.player_birth_year_later}
-                role="button"
-                on={false}
-                disabled={busy || year >= thisYear}
-                onPress={() => {
-                  setYear(year + 1)
-                  setNote(undefined)
-                }}
-              />
-            </View>
+            <Chip
+              label="+"
+              accessibilityLabel={lstrings.player_birth_year_later}
+              role="button"
+              on={false}
+              disabled={busy || year >= thisYear}
+              onPress={() => {
+                setYear(year + 1)
+                setNote(undefined)
+              }}
+            />
+          </View>
 
-            {error != null && <Text style={styles.error}>{error}</Text>}
-            {note != null && <Text style={styles.muted}>{note}</Text>}
+          <Message text={error} error />
+          <Message text={note} />
+          <DisabledFade disabled={busy || !changed}>
             <Button
               label={lstrings.player_birth_save}
               accessibilityLabel={lstrings.player_birth_save}
               busy={busy}
               disabled={!changed}
+              style={styles.lit}
               onPress={() => {
                 if (month != null) send({ year, month })
               }}
             />
-            {mayClear && (
+          </DisabledFade>
+          {mayClear && (
+            <DisabledFade disabled={busy || band === 'unknown'}>
               <Button
                 label={lstrings.player_birth_clear}
                 accessibilityLabel={lstrings.player_birth_clear}
                 kind="text"
                 disabled={busy || band === 'unknown'}
+                style={styles.lit}
                 onPress={() => {
                   send(null)
                 }}
               />
-            )}
-          </>
-        ) : (
-          <Text style={styles.muted}>
-            {band === 'unknown'
-              ? lstrings.player_birth_unknown
-              : lstrings.player_birth_adult_fixed}
-          </Text>
-        )}
+            </DisabledFade>
+          )}
+        </Reveal>
+        <Message
+          text={
+            editable
+              ? undefined
+              : band === 'unknown'
+                ? lstrings.player_birth_unknown
+                : lstrings.player_birth_adult_fixed
+          }
+        />
       </Card>
-    </View>
+    </Reveal>
   )
 }
 
@@ -486,29 +565,37 @@ function GuardiansSection(props: {
       live = false
     }
   }, [client, teamId, userId])
+  /** What stands in the list's place, and who is listed. */
+  const listed = failed
+    ? 'failed'
+    : guardians == null
+      ? 'loading'
+      : ['listed', ...guardians.map(guardian => guardian.userId)].join(' ')
 
   return (
     <View style={styles.section}>
       <SectionHeader title={lstrings.guardians_title} />
       <Card style={styles.form}>
-        {failed ? (
-          <Text style={styles.error}>{lstrings.guardians_cannot_load}</Text>
-        ) : guardians == null ? (
-          <Text style={styles.muted}>{lstrings.player_loading}</Text>
-        ) : guardians.length === 0 ? (
-          <Text style={styles.muted}>{lstrings.guardians_none}</Text>
-        ) : (
-          guardians.map(guardian => (
-            <View key={guardian.userId}>
-              <Text style={styles.name}>{guardian.name}</Text>
-              <Text style={styles.muted}>
-                {[kindLabel(guardian.kind), guardian.email]
-                  .filter(item => item != null)
-                  .join(' \u00b7 ')}
-              </Text>
-            </View>
-          ))
-        )}
+        <Swapped swapKey={listed} style={styles.form}>
+          {failed ? (
+            <Text style={styles.error}>{lstrings.guardians_cannot_load}</Text>
+          ) : guardians == null ? (
+            <Text style={styles.muted}>{lstrings.player_loading}</Text>
+          ) : guardians.length === 0 ? (
+            <Text style={styles.muted}>{lstrings.guardians_none}</Text>
+          ) : (
+            guardians.map(guardian => (
+              <View key={guardian.userId}>
+                <Text style={styles.name}>{guardian.name}</Text>
+                <Text style={styles.muted}>
+                  {[kindLabel(guardian.kind), guardian.email]
+                    .filter(item => item != null)
+                    .join(' \u00b7 ')}
+                </Text>
+              </View>
+            ))
+          )}
+        </Swapped>
         <Button
           label={lstrings.guardians_manage}
           accessibilityLabel={lstrings.guardians_manage}
@@ -518,18 +605,20 @@ function GuardiansSection(props: {
           }}
         />
       </Card>
-      {open && (
-        <GuardiansModal
-          client={client}
-          teamId={teamId}
-          playerId={userId}
-          playerName={playerName}
-          onChanged={setGuardians}
-          onClose={() => {
-            setOpen(false)
-          }}
-        />
-      )}
+      <HeldSheet>
+        {open && (
+          <GuardiansModal
+            client={client}
+            teamId={teamId}
+            playerId={userId}
+            playerName={playerName}
+            onChanged={setGuardians}
+            onClose={() => {
+              setOpen(false)
+            }}
+          />
+        )}
+      </HeldSheet>
     </View>
   )
 }
@@ -604,9 +693,15 @@ function Chip(props: {
   onPress: () => void
 }): React.ReactElement {
   const { label, role, on, disabled, onPress } = props
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const eased = useEasedPill(
+    on,
+    [theme.pillBackground, theme.pillActiveBackground],
+    [theme.pillTextColor, theme.pillActiveTextColor]
+  )
   return (
-    <Pressable
+    <AnimatedPressable
       accessibilityRole={role}
       accessibilityLabel={props.accessibilityLabel ?? label}
       accessibilityState={{
@@ -620,12 +715,12 @@ function Chip(props: {
       aria-pressed={role === 'button' ? on : undefined}
       disabled={disabled}
       onPress={onPress}
-      style={[styles.chip, on ? styles.chipOn : styles.chipOff]}
+      style={[styles.chip, eased.fill]}
     >
-      <Text style={[styles.chipLabel, on ? styles.chipLabelOn : undefined]}>
+      <Animated.Text style={[styles.chipLabel, eased.label]}>
         {label}
-      </Text>
-    </Pressable>
+      </Animated.Text>
+    </AnimatedPressable>
   )
 }
 
@@ -678,21 +773,13 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'center',
     borderRadius: theme.radiusPill
   },
-  chipOff: {
-    backgroundColor: theme.pillBackground
-  },
-  chipOn: {
-    backgroundColor: theme.pillActiveBackground
-  },
   chipLabel: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.875),
-    fontWeight: '600',
-    color: theme.pillTextColor
+    fontWeight: '600'
   },
-  chipLabelOn: {
-    color: theme.pillActiveTextColor
-  },
+  /** In a `DisabledFade`, which owns the button's opacity. */
+  lit: { opacity: 1 },
   muted: {
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.9375),

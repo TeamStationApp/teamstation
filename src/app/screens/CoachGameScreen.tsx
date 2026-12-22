@@ -44,15 +44,19 @@ import {
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { Modal } from '../components/Modal'
+import { Reveal, type ToLose } from '../components/Reveal'
 import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
+import { Swapped } from '../components/Swapped'
 import { useHardwareBack } from '../hooks/useHardwareBack'
 import { edgeMarginRem } from '../layout/margins'
 import { lstrings, sprintf } from '../locales/strings'
 import type { Route } from '../navigation/routes'
 import { useInsets } from '../platform/safeArea'
 import { candidateNames } from '../scoring/candidateNames'
+import { EasedMessage } from '../scoring/EasedMessage'
 import { guestRenames, sendGuestRenames } from '../scoring/guestRenames'
 import { HeldGameNotice } from '../scoring/HeldGameNotice'
+import { HeldLayers } from '../scoring/HeldLayers'
 import type { PlanContext } from '../scoring/plan/PlanTab'
 import { rosterPlayerBody } from '../scoring/playerDraft'
 import type { RosterDictationOptions } from '../scoring/rosterDictation'
@@ -62,16 +66,16 @@ import {
   planOrderStale,
   sameValue
 } from '../scoring/rosterDirty'
-import { RosterEditor, type RosterEditorDraft } from '../scoring/RosterEditor'
+import {
+  RosterEditor,
+  type RosterEditorDraft,
+  sameRosterRoom
+} from '../scoring/RosterEditor'
 import { type GameChanges, listen, useRosterLive } from '../scoring/rosterLive'
 import { resumedScoringState } from '../scoring/scoringMachine'
 import { scoringPreferences } from '../scoring/scoringPreferences'
 import { withoutPrivateNames } from '../scoring/scoringRosterCache'
-import {
-  ScoringError,
-  ScoringSheet,
-  ScoringSheetHeight
-} from '../scoring/ScoringSheet'
+import { ScoringSheet, ScoringSheetHeight } from '../scoring/ScoringSheet'
 import { useScoringSheetTheme } from '../scoring/scoringSheetTheme'
 import {
   type ScoringSource,
@@ -80,10 +84,13 @@ import {
 import type { ScoringState } from '../scoring/scoringTypes'
 import { type GameReplaced, useGameReplaced } from '../scoring/sidesSwapped'
 import { dictationUrl } from '../scoring/useDictation'
+import { HeldSheet, HeldSheets } from '../scoring/useHeldSheet'
 import { useScoringExit } from '../scoring/useScoringExit'
 import {
+  heldLineup,
   OFFLINE_BANNER,
   SERVER_COPY_PENDING,
+  useGameSent,
   useHeldGameControl,
   useOutboxNotice,
   usePhoneOffline
@@ -224,6 +231,61 @@ function presented(
   }
 }
 
+/** `game` with only the players `stays` keeps on `side`, at bat and in the field too. */
+function withOnly(
+  game: GameState,
+  side: Side,
+  stays: (id: number) => boolean
+): GameState {
+  const kept = copyState(game)
+  const team = kept.liveData.boxscore.teams[side]
+  team.players = team.players.filter(stays)
+  team.battingOrder = team.battingOrder.filter(stays)
+  for (const position of POSITIONS) {
+    const id = team.defense[position]
+    if (id != null && !stays(id)) team.defense[position] = null
+  }
+  return kept
+}
+
+/**
+ * The game as `read`, with the coach's saved lineup that the server refused
+ * laid over his side as his screen shows it (`own`): the order and the
+ * defence, in the batting slot the game is at, of the players the read still
+ * has on that side. One switched off for the game or taken off the roster
+ * since stays out. A roster player is as read, his number too; a game-only
+ * one as the coach corrected him. `made` are the players the phone made: one
+ * whose create has landed is on the roster read under the server's id, and
+ * stays the one shown.
+ */
+function withRefused(
+  read: ScoringState,
+  side: Side,
+  own: GameState,
+  made: ReadonlyMap<number, number | null>
+): ScoringState {
+  const session = copyState(read.session)
+  const team = session.liveData.boxscore.teams[side]
+  const listed = new Set(team.players)
+  const mine = withOnly(own, side, id => listed.has(id) || made.has(id))
+    .liveData.boxscore.teams[side]
+  const kept = mine.players
+  const shown = new Set([...kept, ...kept.map(id => made.get(id))])
+  team.players = [...kept, ...team.players.filter(id => !shown.has(id))]
+  team.battingOrder = mine.battingOrder
+  team.defense = mine.defense
+  team.battingIndex = Math.min(
+    team.battingIndex,
+    Math.max(0, team.battingOrder.length - 1)
+  )
+  for (const id of kept) {
+    if (session.gameData.players[id]?.local ?? true)
+      session.gameData.players[id] = own.gameData.players[id]
+    if (!session.meta.tagOrder.includes(id)) session.meta.tagOrder.push(id)
+  }
+  return { ...read, session }
+}
+
 interface Opened {
   game: GameDetail
   side: Side
@@ -275,7 +337,9 @@ export function CoachGameScreen(
   const theme = useScoringSheetTheme()
   return (
     <ScopedThemeProvider theme={theme}>
-      <CoachGame {...props} />
+      <HeldSheets>
+        <CoachGame {...props} />
+      </HeldSheets>
     </ScopedThemeProvider>
   )
 }
@@ -313,12 +377,14 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   // under a clean draft, after a save, and after Cancel takes another
   // device's change; the tab shown is kept.
   const [read, setRead] = useState(0)
+  /** Counts the editors: a game read again draws a new one. */
+  const [openings, setOpenings] = useState(0)
   const [held, setHeld] = useState<RosterEditorDraft>()
   /** Guests made on this screen, whose accounts a rename finds too. */
   const createdGuests = useRef<RosterEntry[]>([])
   const mountedOn = useRef<GameState | undefined>(undefined)
   const [dirty, setDirty] = useState(false)
-  const [unaccepted, setUnaccepted] = useState(false)
+  const [defaultWaiting, setDefaultWaiting] = useState(false)
   // Whether the game holds the opponent's lineup, which the box score lists.
   const [theirsHeld, setTheirsHeld] = useState(false)
   const [problem, setProblem] = useState<string>()
@@ -346,13 +412,34 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   // why.
   const phoneOffline = usePhoneOffline(client)
   const heldGame = useHeldGameControl(client, gameId)
-  const heldQueue = heldGame?.text
+  // "Unsent Changes" can outlast its notice, as using the server's copy ends
+  // the hold: the notice stays, as it last was, until that sheet has gone.
+  const [heldSheetDrawn, setHeldSheetDrawn] = useState(false)
+  const shownHeld = useRef(heldGame)
+  if (heldGame != null) shownHeld.current = heldGame
+  const noticeHeld = heldGame != null || heldSheetDrawn
+  // What each notice over the editor has still to ease.
+  const problemToLose = useRef<ToLose>(null)
+  const replacedToLose = useRef<ToLose>(null)
+  const heldToLose = useRef<ToLose>(null)
+  const offlineToLose = useRef<ToLose>(null)
   // Read the game again once the phone gave its held edits up.
   const [reopened, setReopened] = useState(0)
   /** The phone gave up its edits, and the server's copy has not come. */
   const copyPending = useRef(false)
   /** Counts lineup saves: only the latest one's refusal is put back. */
   const saves = useRef(0)
+  /** Settles once the latest lineup save is queued, or could not be. */
+  const queuedSave = useRef<Promise<unknown> | undefined>(undefined)
+  /**
+   * The game with the lineup the coach saved here, until the server's copy
+   * holds it: refused, it stays on screen until Try Again lands or the
+   * server's copy is chosen.
+   */
+  const ownLineup = useRef<GameState | undefined>(undefined)
+  const gameSent = useGameSent(client, gameId)
+  /** The game is to be read again once no edit is staged. */
+  const playRefreshPending = useRef(false)
   /** Counts availability changes: only the latest answer is the game's. */
   const rosteredRequests = useRef(0)
   // A save already shown that the server would not take once it was sent
@@ -372,28 +459,33 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   }, [outboxNotice])
 
   /**
-   * What the server's lineups say: the digest, and which are held. His own
-   * side is not accepted while a save that could not see it left the roster
-   * order, before the first pitch, so Save Rosters is lit on the default he
-   * is shown. After the game has begun, that order is the one being scored,
-   * and Save waits for an edit.
+   * While a save that could not see his side left it the roster order, before
+   * the first pitch, Save Rosters is lit on the default he is shown, if that
+   * differs: saving is the only way to apply it. After the game has begun,
+   * that order is the one being scored, and Save waits for an edit. A lineup
+   * of his own on screen is no default, sent or not.
    */
-  const heard = useCallback((lineups: GameLineupsResponse, of: Side): void => {
-    digest.current = lineups.digest
+  const judgeDefault = useCallback((of: Side): void => {
     const resumed = sessionRef.current?.resumable()
-    setUnaccepted(
-      lineups[of].current == null ||
-        (resumed != null &&
-          !begun(resumed.state) &&
-          defaultPending(
-            resumed.state,
-            resumed.actions,
-            of,
-            ownDefault.current
-          ))
+    setDefaultWaiting(
+      ownLineup.current == null &&
+        resumed != null &&
+        !begun(resumed.state) &&
+        defaultPending(resumed.state, resumed.actions, of, ownDefault.current)
     )
-    setTheirsHeld(lineups[of === 'home' ? 'away' : 'home'].current != null)
   }, [])
+  /**
+   * What the server's lineups say: the digest, whether his side waits on his
+   * default, and whether the opponent's is held.
+   */
+  const heard = useCallback(
+    (lineups: GameLineupsResponse, of: Side): void => {
+      digest.current = lineups.digest
+      judgeDefault(of)
+      setTheirsHeld(lineups[of === 'home' ? 'away' : 'home'].current != null)
+    },
+    [judgeDefault]
+  )
   const sideRef = useRef<Side | undefined>(undefined)
   sideRef.current = side
 
@@ -455,13 +547,41 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     reopenedFrom.current = openedNow.current
     setReopened(value => value + 1)
   }, [])
-  const reload = useCallback(
+  /**
+   * Reads the open game again, once its queue is sent; `reading` hears that
+   * the wait is over. Answers false for a read `canAdopt` turned down, or one
+   * older than a save made since: the game is still to be read.
+   */
+  const readAgain = useCallback(
     async (
-      remount = false,
-      canAdopt: () => boolean = () => true
-    ): Promise<void> => {
+      canAdopt: () => boolean,
+      reading: () => void = () => undefined
+    ): Promise<boolean> => {
       const session = opened?.session
-      if (session == null) return
+      if (session == null) return true
+      // A player added, or a switch flipped, makes another `opened` of the
+      // same game: the session tells which game is open.
+      const here = (): boolean => openedNow.current?.session === session
+      // A save is answered as it is queued, before the server has it: read
+      // now, the game would come back as it was before that save.
+      let savedBefore: number
+      try {
+        do {
+          savedBefore = saves.current
+          await queuedSave.current?.catch(() => undefined)
+          if (!(await gameSent())) return true
+        } while (savedBefore !== saves.current)
+      } finally {
+        reading()
+      }
+      if (!here()) return true
+      if (!canAdopt()) return false
+      const { side } = opened!
+      // Refused, his lineup is on screen and not in the game read.
+      const made =
+        ownLineup.current == null
+          ? undefined
+          : await heldLineup(client, gameId, side)
       // And whether the game holds his side's lineup now, which somebody
       // else's save may have given it.
       const [, lineups] = await Promise.all([
@@ -469,7 +589,10 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         client.gameLineups(gameId)
       ])
       // The screen moved on to another read of the game meanwhile.
-      if (openedNow.current !== opened || !canAdopt()) return
+      if (!here()) return true
+      // Asked before a save made since, it may answer with what that save
+      // replaced: it is not drawn, and the game is read again.
+      if (savedBefore !== saves.current || !canAdopt()) return false
       sessionRef.current = session
       // Home and away swapped under it: the session now replays on the new
       // teams, and his side is no longer the one the screen opened on.
@@ -482,30 +605,27 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           swapped: true,
           reset: replacedGeneration(lineups.generation, opened!.game.generation)
         })
-        return
+        return true
       }
       // A reset that left the sides as they were.
       if (replacedGeneration(lineups.generation, opened!.game.generation)) {
         reopenSwapped({ swapped: false, reset: true })
-        return
+        return true
       }
-      heard(lineups, opened!.side)
-      const next = presented(session, opened!.side, ownDefault.current)
+      if (made == null) ownLineup.current = undefined
+      heard(lineups, side)
+      const read = presented(session, side, ownDefault.current)
+      const next =
+        made == null || ownLineup.current == null
+          ? read
+          : withRefused(read, side, ownLineup.current, made)
       setState(next)
       // A reload that leaves the setup as the editor was drawn from leaves
       // the editor, so its scroll and gestures stay. The state prop above
       // still updates validation for the current batter and runners.
-      // A save draws it again even
-      // then: a pinch runner keeps the order and the players, and the editor
-      // would otherwise keep the runner it staged and stay dirty.
       const shown = mountedOn.current
-      if (
-        !remount &&
-        shown != null &&
-        sameValue(setupOf(shown), setupOf(next.session))
-      )
-        return
-      const side = opened!.side
+      if (shown != null && sameValue(setupOf(shown), setupOf(next.session)))
+        return true
       const redraw = (): void => {
         mountedOn.current = next.session
         setHeld(last => ({
@@ -521,13 +641,52 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       heldRedraw.current = undefined
       if (editorHeld.current) heldRedraw.current = redraw
       else redraw()
+      return true
     },
-    [opened, client, gameId, heard, reopenSwapped]
+    [opened, client, gameId, gameSent, heard, reopenSwapped]
+  )
+  /** The reload waiting for the queue, whom everybody who asks then shares. */
+  const waitingReload = useRef<{
+    session: ScoringSession
+    /** One for each who asked: it is drawn for any of them. */
+    asked: Array<() => boolean>
+    done: Promise<void>
+  }>(undefined)
+  const reload = useCallback(
+    async (canAdopt: () => boolean = () => true): Promise<void> => {
+      const session = opened?.session
+      if (session == null) return
+      const waiting = waitingReload.current
+      if (waiting?.session === session) {
+        waiting.asked.push(canAdopt)
+        await waiting.done
+        return
+      }
+      const asked = [canAdopt]
+      const done = readAgain(
+        () => asked.some(ask => ask()),
+        () => {
+          if (waitingReload.current?.asked === asked)
+            waitingReload.current = undefined
+        }
+      ).then(
+        // Read again as the next play or the next clean draft comes.
+        adopted => {
+          if (!adopted) playRefreshPending.current = true
+        },
+        (caught: unknown) => {
+          playRefreshPending.current = true
+          throw caught
+        }
+      )
+      waitingReload.current = { session, asked, done }
+      await done
+    },
+    [opened, readAgain]
   )
 
   // Plays change who may bat or run even when the lineup digest is unchanged.
   // Keep clean validation current, but never adopt a read over a staged edit.
-  const playRefreshPending = useRef(false)
   useEffect(() => {
     if (socket == null || opened == null) return
     let live = true
@@ -539,18 +698,21 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       if (reading || !canAdopt() || !playRefreshPending.current) return
       reading = true
       playRefreshPending.current = false
+      // Once replaced, its read is the replacement's to make (see the
+      // cleanup below).
       try {
-        await reload(false, canAdopt)
-        if (!canAdopt()) playRefreshPending.current = true
+        const adopted = await readAgain(canAdopt)
+        if (live && !adopted) playRefreshPending.current = true
       } catch {
-        playRefreshPending.current = true
         // Asked again once the network or the app comes back, or on the
         // next play frame; never on a timer.
-        if (live)
+        if (live) {
+          playRefreshPending.current = true
           retry = whenBack(() => {
             retry = undefined
             refresh().catch(() => undefined)
           })
+        }
       } finally {
         reading = false
       }
@@ -575,7 +737,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       stop()
       retry?.()
     }
-  }, [socket, gameId, opened, unsaved, reload])
+  }, [socket, gameId, opened, unsaved, readAgain])
 
   const live = useRosterLive({
     socket,
@@ -651,6 +813,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       )
       if (!current) return
       sessionRef.current = session
+      ownLineup.current = undefined
       heard(lineups, of)
       const next = presented(session, of, kept)
       mountedOn.current = next.session
@@ -663,6 +826,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       setSavedPlan(stored)
       setDetail(game)
       copyPending.current = false
+      setOpenings(value => value + 1)
       setOpened({
         game,
         side: of,
@@ -771,12 +935,16 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     return client.onStoredChanged(gameId, () => {
       refreshBox()
       rereadPlan().catch(() => undefined)
-      reload(
-        false,
-        () => !dirtyNow.current && openedNow.current === opened
-      ).catch(() => undefined)
+      reload(() => !dirtyNow.current).catch(() => undefined)
     })
   }, [client, gameId, opened, refreshBox, rereadPlan, reload])
+  // A refused lineup sent again, or given up: the game is read once the queue
+  // is done with it.
+  const stopped = heldGame != null
+  useEffect(() => {
+    if (!stopped && ownLineup.current != null)
+      reload(() => !dirtyNow.current).catch(() => undefined)
+  }, [stopped, reload])
 
   // The dictation model the coach chose in the scoring screen's Settings.
   const [model, setModel] = useState<RosterDictationOptions['model']>()
@@ -848,8 +1016,12 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     // changes who plays any position from the Defense tab's, by putting
     // someone else there or by benching its fielder (a blank is the bench).
     // Later innings are the scorekeeper's, at each inning's end.
+    // The game may have begun since the editor was drawn from it.
     const first =
-      plan != null && planHasPositions(plan) && !begun(edited)
+      plan != null &&
+      planHasPositions(plan) &&
+      !begun(edited) &&
+      !begun(state.session)
         ? inningDefense(
             plan,
             1,
@@ -909,8 +1081,11 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           const stored = answer.plan ?? planned
           setSidePlan(answer)
           setSavedPlan(stored)
-          // An edit made while the save was out stays to be saved.
-          setPlan(shown => (shown === plan ? stored : shown))
+          // An edit made while the save was out stays to be saved. A Cancel
+          // left the plan this save replaced.
+          setPlan(shown =>
+            shown === plan || shown === savedPlan ? stored : shown
+          )
           notify(
             warningSummary(
               planWarnings({
@@ -928,12 +1103,14 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         })
     }
     // Only the plan changed, and not the defence it starts: the lineup is
-    // not saved again.
-    if (!dirty && !unaccepted && applied == null && planned != null) {
+    // not saved with it, unless he is shown a default the game does not hold.
+    if (!dirty && !defaultWaiting && applied == null && planned != null) {
       sendPlan()
       return
     }
     const saveNumber = ++saves.current
+    const ownBefore = ownLineup.current
+    ownLineup.current = draft
     // When the change was made: the latest change of a side wins.
     const changedAt = new Date().toISOString()
     // A game-only player's corrected name is his account's: renamed first,
@@ -970,6 +1147,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           { background: true }
         )
     )
+    queuedSave.current = posted
     live.saving(posted.then(lineups => lineups.digest))
     // Shown at once: the game as saved, and the editor drawn again over it,
     // clean. The server's answer is read in behind it. A refusal puts the
@@ -1020,6 +1198,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           setReopened(value => value + 1)
           return
         }
+        ownLineup.current = ownBefore
+        judgeDefault(saving.side)
         mountedOn.current = shownBefore.mountedOn
         setState(shownBefore.state)
         redraw(edited, openedOver, true)
@@ -1056,6 +1236,11 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     color: theme.primaryTextColor,
     fontFamily: theme.regularTextFont
   }
+  const noticesToLose = (): number =>
+    [problemToLose, replacedToLose, heldToLose, offlineToLose].reduce(
+      (sum, toLose) => sum + (toLose.current?.() ?? 0),
+      0
+    )
   return (
     <View
       testID="Coach game"
@@ -1106,300 +1291,347 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           {team}
         </Text>
       </View>
-      {problem != null && <ScoringError message={problem} />}
-      {replaced != null && (
-        <View style={{ padding: 12, gap: 8 }}>
-          <Text accessibilityRole="alert" style={text}>
-            {replacedBanner(replaced)}
-          </Text>
-          <Button
-            label="Read the game again"
-            accessibilityLabel="Read the game again"
-            onPress={() => {
-              setReplaced(undefined)
+      <EasedMessage message={problem} gapBefore={8} toLose={problemToLose} />
+      <Reveal shown={replaced != null} gapBefore={8} toLose={replacedToLose}>
+        {replaced != null && (
+          <View style={{ padding: 12, gap: 8 }}>
+            <Text accessibilityRole="alert" style={text}>
+              {replacedBanner(replaced)}
+            </Text>
+            <Button
+              label="Read the game again"
+              accessibilityLabel="Read the game again"
+              onPress={() => {
+                setReplaced(undefined)
+                setReopened(value => value + 1)
+              }}
+            />
+          </View>
+        )}
+      </Reveal>
+      <Reveal shown={noticeHeld} gapBefore={8} toLose={heldToLose}>
+        {shownHeld.current != null && (
+          <HeldGameNotice
+            held={shownHeld.current}
+            onSheetChange={setHeldSheetDrawn}
+            onSettled={arrived => {
+              copyPending.current = !arrived
               setReopened(value => value + 1)
             }}
-          />
-        </View>
-      )}
-      {heldGame != null ? (
-        <HeldGameNotice
-          held={heldGame}
-          onSettled={arrived => {
-            copyPending.current = !arrived
-            setReopened(value => value + 1)
-          }}
-        >
-          <Text
-            accessibilityRole="alert"
-            testID="heldGameMessage"
-            style={{ ...text, color: theme.dangerColor }}
           >
-            {heldQueue}
-          </Text>
-        </HeldGameNotice>
-      ) : (
-        phoneOffline && (
-          <Text accessibilityRole="text" testID="coachOffline" style={text}>
-            {OFFLINE_BANNER}
-          </Text>
-        )
-      )}
-      {failed != null ? (
-        <Text accessibilityRole="alert" style={{ ...text, padding: 16 }}>
-          {failed}
+            <Swapped swapKey={shownHeld.current.text}>
+              <Text
+                accessibilityRole="alert"
+                testID="heldGameMessage"
+                style={{ ...text, color: theme.dangerColor }}
+              >
+                {shownHeld.current.text}
+              </Text>
+            </Swapped>
+          </HeldGameNotice>
+        )}
+      </Reveal>
+      <Reveal
+        shown={phoneOffline && !noticeHeld}
+        gapBefore={8}
+        toLose={offlineToLose}
+      >
+        <Text accessibilityRole="text" testID="coachOffline" style={text}>
+          {OFFLINE_BANNER}
         </Text>
-      ) : opened == null || state == null || side == null ? (
-        <ActivityIndicator
-          accessibilityLabel="Loading game"
-          color={theme.primaryTextColor}
-        />
-      ) : (
-        <View
-          style={{ flex: 1, minHeight: 0 }}
-          onLayout={event => {
-            setHeight(event.nativeEvent.layout.height)
-          }}
-        >
-          <ScoringSheetHeight.Provider value={height}>
-            <RosterEditor
-              key={read}
-              state={state}
-              audience="coach"
-              fixedSide={side}
-              initialDraft={held}
-              onDraftChange={setHeld}
-              rosters={opened.rosters}
-              guests={[
-                ...Object.values((detail ?? opened.game).guestPlayers).flat(),
-                ...createdGuests.current
-              ]}
-              unrostered={(detail ?? opened.game).unrostered}
-              onRosteredChange={async (side, userId, rostered) => {
-                const posted = client.setRostered(
+      </Reveal>
+      {/* The game read again takes the editor away: the three fade into each
+          other in one place. */}
+      <HeldLayers
+        layerKey={
+          failed != null
+            ? 'failed'
+            : opened == null || state == null || side == null
+              ? 'loading'
+              : `editor:${openings}`
+        }
+        style={{ flex: 1, minHeight: 0 }}
+      >
+        {failed != null ? (
+          <Text accessibilityRole="alert" style={{ ...text, padding: 16 }}>
+            {failed}
+          </Text>
+        ) : opened == null || state == null || side == null ? (
+          <ActivityIndicator
+            accessibilityLabel="Loading game"
+            color={theme.primaryTextColor}
+          />
+        ) : (
+          <View
+            style={{ flex: 1, minHeight: 0 }}
+            onLayout={event => {
+              // A notice above eases it: kept as it changes the editor.
+              const now = event.nativeEvent.layout.height
+              setHeight(held =>
+                held != null && sameRosterRoom(held, now) ? held : now
+              )
+            }}
+          >
+            <ScoringSheetHeight.Provider value={height}>
+              <RosterEditor
+                redraws={read}
+                aboveToLose={noticesToLose}
+                state={state}
+                audience="coach"
+                fixedSide={side}
+                initialDraft={held}
+                onDraftChange={setHeld}
+                rosters={opened.rosters}
+                guests={[
+                  ...Object.values((detail ?? opened.game).guestPlayers).flat(),
+                  ...createdGuests.current
+                ]}
+                unrostered={(detail ?? opened.game).unrostered}
+                onRosteredChange={async (side, userId, rostered) => {
+                  const posted = client.setRostered(
+                    gameId,
+                    { side, userId, rostered },
+                    { background: true }
+                  )
+                  live.saving(
+                    posted
+                      .then(async () => {
+                        const lineups = await client.gameLineups(gameId)
+                        heard(lineups, side)
+                        return lineups.digest
+                      })
+                      .catch(() => digest.current)
+                  )
+                  const request = ++rosteredRequests.current
+                  const unrostered = await posted
+                  // He leaves the saved lineup too, as he left the editor's:
+                  // switched on again, he is on the bench.
+                  if (ownLineup.current != null)
+                    ownLineup.current = withOnly(
+                      ownLineup.current,
+                      side,
+                      id => !unrostered[side].includes(id)
+                    )
+                  // A change made since answers for the game itself: the
+                  // editor takes this answer's own player from it.
+                  if (request !== rosteredRequests.current) return unrostered
+                  setDetail(current => ({
+                    ...(current ?? opened.game),
+                    unrostered
+                  }))
+                  setOpened(current =>
+                    current == null
+                      ? current
+                      : { ...current, game: { ...current.game, unrostered } }
+                  )
+                  return unrostered
+                }}
+                onEditPlayer={(userId, name, id) => {
+                  if (id === teamId)
+                    setEditingPlayer({ userId, name, teamId: id })
+                }}
+                onCreatePlayer={async (id, player) => {
+                  const entry = await client.createRosterPlayer(
+                    id,
+                    rosterPlayerBody(player),
+                    { background: true }
+                  )
+                  holdRosterEntry(id, entry)
+                  return entry
+                }}
+                client={client}
+                onAddExistingRosterPlayer={async (id, body, candidate) => {
+                  const answer = await client.addExistingRosterPlayer(
+                    id,
+                    body,
+                    {
+                      background: true,
+                      deviceNames: candidateNames(candidate)
+                    }
+                  )
+                  if ('entry' in answer) holdRosterEntry(id, answer.entry)
+                  return answer
+                }}
+                onAddExistingGuest={async (side, body, candidate) => {
+                  const answer = await client.addExistingGuest(
+                    gameId,
+                    side,
+                    body,
+                    teamId,
+                    { background: true, deviceNames: candidateNames(candidate) }
+                  )
+                  if ('entry' in answer)
+                    createdGuests.current.push(answer.entry)
+                  return answer
+                }}
+                onCreateGuest={async (side, player) => {
+                  const entry = await client.createGuestPlayer(
+                    gameId,
+                    side,
+                    rosterPlayerBody(player),
+                    teamId,
+                    { background: true }
+                  )
+                  createdGuests.current.push(entry)
+                  return entry
+                }}
+                defaultWaiting={defaultWaiting}
+                conflict={live.conflict}
+                onDirtyChange={setDirty}
+                onHeldChange={onEditorHeld}
+                renderBoxScore={() => (
+                  // No page's end below the pane: its last line keeps the
+                  // card margin a page keeps above the tab bar.
+                  <ScrollView
+                    testID="Coach box score"
+                    contentContainerStyle={{
+                      paddingBottom: theme.rem(edgeMarginRem(theme, 'phone'))
+                    }}
+                  >
+                    <BoxScore
+                      game={detail ?? opened.game}
+                      box={box}
+                      theme={theme}
+                      sideBySide={false}
+                      first={side}
+                      lineups={battingOrders(
+                        state.session,
+                        theirsHeld ? ['away', 'home'] : [opened.side],
+                        [
+                          ...Object.values(opened.rosters).flat(),
+                          ...Object.values(
+                            (detail ?? opened.game).guestPlayers
+                          ).flat()
+                        ]
+                      )}
+                    />
+                  </ScrollView>
+                )}
+                dictate={{
+                  health,
+                  url,
+                  token: client.token,
                   gameId,
-                  { side, userId, rostered },
-                  { background: true }
-                )
-                live.saving(
-                  posted
-                    .then(async () => {
-                      const lineups = await client.gameLineups(gameId)
-                      heard(lineups, side)
-                      return lineups.digest
-                    })
-                    .catch(() => digest.current)
-                )
-                const request = ++rosteredRequests.current
-                const unrostered = await posted
-                // A change made since answers for the game itself: the
-                // editor takes this answer's own player from it.
-                if (request !== rosteredRequests.current) return unrostered
-                setDetail(current => ({
-                  ...(current ?? opened.game),
-                  unrostered
-                }))
+                  model,
+                  log: state.log,
+                  ...props.dictation
+                }}
+                plan={plan}
+                planContext={planContext}
+                {...(planRefused
+                  ? { planMessage: lstrings.coach_plan_coaches_only }
+                  : {})}
+                planChanged={planChanged}
+                onPlanChange={setPlan}
+                onReload={() => {
+                  setProblem(undefined)
+                  setPlan(savedPlan)
+                  live.clear()
+                  reload().catch(() => undefined)
+                }}
+                onSave={save}
+              />
+            </ScoringSheetHeight.Provider>
+          </View>
+        )}
+      </HeldLayers>
+      <HeldSheet>
+        {editingPlayer != null && (
+          <ScoringSheet
+            key={editingPlayer.userId}
+            title={`${editingPlayer.name} — Settings`}
+            barRoom
+            onClose={() => {
+              setEditingPlayer(undefined)
+            }}
+          >
+            <PlayerSettingsTab
+              client={client}
+              userId={String(editingPlayer.userId)}
+              teamId={editingPlayer.teamId}
+              onSaved={(_hands, entry) => {
+                if (entry == null) return
+                const id = editingPlayer.teamId
                 setOpened(current =>
                   current == null
                     ? current
-                    : { ...current, game: { ...current.game, unrostered } }
-                )
-                return unrostered
-              }}
-              onEditPlayer={(userId, name, id) => {
-                if (id === teamId)
-                  setEditingPlayer({ userId, name, teamId: id })
-              }}
-              onCreatePlayer={async (id, player) => {
-                const entry = await client.createRosterPlayer(
-                  id,
-                  rosterPlayerBody(player),
-                  { background: true }
-                )
-                holdRosterEntry(id, entry)
-                return entry
-              }}
-              client={client}
-              onAddExistingRosterPlayer={async (id, body, candidate) => {
-                const answer = await client.addExistingRosterPlayer(id, body, {
-                  background: true,
-                  deviceNames: candidateNames(candidate)
-                })
-                if ('entry' in answer) holdRosterEntry(id, answer.entry)
-                return answer
-              }}
-              onAddExistingGuest={async (side, body, candidate) => {
-                const answer = await client.addExistingGuest(
-                  gameId,
-                  side,
-                  body,
-                  teamId,
-                  { background: true, deviceNames: candidateNames(candidate) }
-                )
-                if ('entry' in answer) createdGuests.current.push(answer.entry)
-                return answer
-              }}
-              onCreateGuest={async (side, player) => {
-                const entry = await client.createGuestPlayer(
-                  gameId,
-                  side,
-                  rosterPlayerBody(player),
-                  teamId,
-                  { background: true }
-                )
-                createdGuests.current.push(entry)
-                return entry
-              }}
-              unaccepted={unaccepted}
-              conflict={live.conflict}
-              onDirtyChange={setDirty}
-              onHeldChange={onEditorHeld}
-              renderBoxScore={() => (
-                // No page's end below the pane: its last line keeps the
-                // card margin a page keeps above the tab bar.
-                <ScrollView
-                  testID="Coach box score"
-                  contentContainerStyle={{
-                    paddingBottom: theme.rem(edgeMarginRem(theme, 'phone'))
-                  }}
-                >
-                  <BoxScore
-                    game={detail ?? opened.game}
-                    box={box}
-                    theme={theme}
-                    sideBySide={false}
-                    first={side}
-                    lineups={battingOrders(
-                      state.session,
-                      theirsHeld ? ['away', 'home'] : [opened.side],
-                      [
-                        ...Object.values(opened.rosters).flat(),
-                        ...Object.values(
-                          (detail ?? opened.game).guestPlayers
-                        ).flat()
-                      ]
-                    )}
-                  />
-                </ScrollView>
-              )}
-              dictate={{
-                health,
-                url,
-                token: client.token,
-                gameId,
-                model,
-                log: state.log,
-                ...props.dictation
-              }}
-              plan={plan}
-              planContext={planContext}
-              {...(planRefused
-                ? { planMessage: lstrings.coach_plan_coaches_only }
-                : {})}
-              planChanged={planChanged}
-              onPlanChange={setPlan}
-              onReload={() => {
-                setProblem(undefined)
-                setPlan(savedPlan)
-                live.clear()
-                reload().catch(() => undefined)
-              }}
-              onSave={save}
-            />
-          </ScoringSheetHeight.Provider>
-        </View>
-      )}
-      {editingPlayer != null && (
-        <ScoringSheet
-          title={`${editingPlayer.name} — Settings`}
-          onClose={() => {
-            setEditingPlayer(undefined)
-          }}
-        >
-          <PlayerSettingsTab
-            client={client}
-            userId={String(editingPlayer.userId)}
-            teamId={editingPlayer.teamId}
-            onSaved={(_hands, entry) => {
-              if (entry == null) return
-              const id = editingPlayer.teamId
-              setOpened(current =>
-                current == null
-                  ? current
-                  : {
-                      ...current,
-                      rosters: {
-                        ...current.rosters,
-                        [id]: current.rosters[id].map(row =>
-                          row.userId === entry.userId ? entry : row
-                        )
+                    : {
+                        ...current,
+                        rosters: {
+                          ...current.rosters,
+                          [id]: current.rosters[id].map(row =>
+                            row.userId === entry.userId ? entry : row
+                          )
+                        }
                       }
-                    }
-              )
-            }}
-          />
-        </ScoringSheet>
-      )}
+                )
+              }}
+            />
+          </ScoringSheet>
+        )}
+      </HeldSheet>
       <SuccessToast notice={planNotice} />
-      {asking != null && (
-        <Modal
-          transparent
-          visible
-          animationType="fade"
-          onRequestClose={() => {
-            answer(false)
-          }}
-        >
-          <View
-            style={{
-              flex: 1,
-              justifyContent: 'center',
-              padding: 24,
-              backgroundColor: theme.overlayBackgroundColor
+      <HeldSheet>
+        {asking != null && (
+          <Modal
+            transparent
+            visible
+            animationType="fade"
+            onRequestClose={() => {
+              answer(false)
             }}
           >
             <View
-              accessibilityViewIsModal
-              testID="Coach discard"
               style={{
-                gap: 12,
-                padding: 16,
-                borderRadius: theme.rem(theme.radiusLargeRem),
-                backgroundColor: theme.scoringSurface.background,
-                borderWidth: 1,
-                borderColor: theme.scoringSurface.border
+                flex: 1,
+                justifyContent: 'center',
+                padding: 24,
+                backgroundColor: theme.overlayBackgroundColor
               }}
             >
-              <Text
-                accessibilityRole="header"
+              <View
+                accessibilityViewIsModal
+                testID="Coach discard"
                 style={{
-                  ...text,
-                  fontFamily: theme.boldTextFont,
-                  fontSize: 18
+                  gap: 12,
+                  padding: 16,
+                  borderRadius: theme.rem(theme.radiusLargeRem),
+                  backgroundColor: theme.scoringSurface.background,
+                  borderWidth: 1,
+                  borderColor: theme.scoringSurface.border
                 }}
               >
-                {lstrings.coach_discard_title}
-              </Text>
-              <Button
-                label={lstrings.coach_discard}
-                accessibilityLabel={lstrings.coach_discard}
-                color={theme.dangerColor}
-                onPress={() => {
-                  answer(true)
-                }}
-              />
-              <Button
-                label={lstrings.coach_keep_editing}
-                accessibilityLabel={lstrings.coach_keep_editing}
-                kind="secondary"
-                onPress={() => {
-                  answer(false)
-                }}
-              />
+                <Text
+                  accessibilityRole="header"
+                  style={{
+                    ...text,
+                    fontFamily: theme.boldTextFont,
+                    fontSize: 18
+                  }}
+                >
+                  {lstrings.coach_discard_title}
+                </Text>
+                <Button
+                  label={lstrings.coach_discard}
+                  accessibilityLabel={lstrings.coach_discard}
+                  color={theme.dangerColor}
+                  onPress={() => {
+                    answer(true)
+                  }}
+                />
+                <Button
+                  label={lstrings.coach_keep_editing}
+                  accessibilityLabel={lstrings.coach_keep_editing}
+                  kind="secondary"
+                  onPress={() => {
+                    answer(false)
+                  }}
+                />
+              </View>
             </View>
-          </View>
-        </Modal>
-      )}
+          </Modal>
+        )}
+      </HeldSheet>
     </View>
   )
 }

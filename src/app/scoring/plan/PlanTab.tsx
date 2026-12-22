@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import {
   type GestureResponderEvent,
   Platform,
@@ -10,6 +10,10 @@ import {
   View,
   type ViewProps
 } from 'react-native'
+import Animated, {
+  interpolateColor,
+  useAnimatedStyle
+} from 'react-native-reanimated'
 
 import type { LineupPlayer } from '../../../common/api'
 import {
@@ -36,8 +40,11 @@ import {
 import { type PlanSameDay, planWarnings } from '../../../common/planWarnings'
 import type { PlayingTimeRules } from '../../../common/playingTimeRules'
 import { ButtonIcon } from '../../components/ButtonIcon'
+import { Reveal, useLeaving } from '../../components/Reveal'
 import { TickerText } from '../../components/TickerText'
 import { useConfirmedAction } from '../../components/useConfirmedAction'
+import { useEased } from '../../components/useEased'
+import { useMotionPreference } from '../../components/useMotionPreference'
 import { lstrings, sprintf } from '../../locales/strings'
 import { HelpSheet } from '../HelpSheet'
 import { RosterDrag, RosterDragGroup } from '../RosterDrag'
@@ -47,10 +54,17 @@ import {
   useRosterGesture
 } from '../RosterDragContext'
 import { useScoringSheetTheme } from '../scoringSheetTheme'
-import { NativePlanCell, PLAN_REFUSAL_MS, WebPlanCell } from './PlanCell'
+import { HeldSheet } from '../useHeldSheet'
+import { SettledListContext } from '../useSettledCards'
+import {
+  NativePlanCell,
+  PLAN_REFUSAL_MS,
+  type PlanCellActions,
+  WebPlanCell
+} from './PlanCell'
+import { PlanColumnBox, usePlanColumns } from './PlanColumnBox'
 import { printPlanDocument, sharePlanDocument } from './planDocument'
 import type { PlanDocumentAnchor } from './planDocumentAnchor'
-import { PlanFieldPicker } from './PlanFieldPicker'
 import {
   type AssignDrag,
   moveAssignDrag,
@@ -72,8 +86,19 @@ import {
   planColumnWidth,
   planPickerTop
 } from './planLayout'
+import { PLAN_TAB_GAP } from './PlanMessages'
+import { CrossFade, FadeMark, LeavingContext, useIsLeaving } from './planMotion'
+import { PlanPickers } from './PlanPickers'
 import { PlanPositionErrors } from './PlanPositionErrors'
+import {
+  PlanInningsRow,
+  PlanNameRow,
+  type PlanRowMove,
+  usePlanRowKeys
+} from './planRows'
 import { PlanWarnings } from './PlanWarnings'
+
+const AnimatedText = Animated.createAnimatedComponent(Text)
 
 /**
  * What the plan's warnings are judged by: the rules and the day's other
@@ -247,6 +272,8 @@ export function PlanTab(props: {
    * so a row shows no insertion edge.
    */
   locked?: boolean
+  /** Counts the editor's redraws in place: with a new one the picker closes. */
+  redraws?: number
   /**
    * On a phone, the picker's close while it is open, and undefined once it
    * shuts: the screen around the sheet takes a tap outside it to close it,
@@ -263,6 +290,108 @@ export function PlanTab(props: {
   )
 }
 
+/** A batter's row of the sheet, as it stands or as it last did. */
+interface PlanSheetRow {
+  key: string
+  batter: PlanBatter
+  index: number
+  cells: GamePlan['rows'][number]['cells']
+  fullName: string
+}
+const rowKeyOf = (row: PlanSheetRow): string => row.key
+
+/** Words whose colour eases as their row or inning is marked, and back. */
+function MarkedText({
+  marked,
+  style,
+  children
+}: {
+  marked: boolean
+  style: React.ComponentProps<typeof Text>['style']
+  children: React.ReactNode
+}): React.ReactElement {
+  const {
+    scoringSurface: { accent, mutedText }
+  } = useScoringSheetTheme()
+  const lit = useEased(marked)
+  const color = useAnimatedStyle(
+    () => ({
+      color: interpolateColor(lit.value, [0, 1], [mutedText, accent])
+    }),
+    [lit, mutedText, accent]
+  )
+  return (
+    <AnimatedText selectable={false} style={[style, color]}>
+      {children}
+    </AnimatedText>
+  )
+}
+
+/** A batter's name, which is dragged up and down the order. */
+function PlanName({
+  batter,
+  index,
+  fullName,
+  lifted,
+  locked,
+  onDrop,
+  onReorder
+}: {
+  batter: PlanBatter
+  index: number
+  fullName: string
+  lifted: boolean
+  locked: boolean
+  onDrop: (id: number, index: number, edge?: 'before' | 'after') => void
+  onReorder: (id: number, delta: number) => void
+}): React.ReactElement {
+  const theme = useScoringSheetTheme()
+  const surface = theme.scoringSurface
+  // On his way out he is no row to drop on: another has his place.
+  const leaving = useIsLeaving()
+  return (
+    <RosterDrag
+      playerId={batter.id}
+      targetId={leaving ? undefined : `plan-${index}`}
+      insertion={locked ? undefined : 'row'}
+      fixed
+      immediate
+      immediateMouseDrag
+      label={`Reorder ${fullName}`}
+      onDropPlayer={(player, edge) => {
+        onDrop(player, index, edge)
+      }}
+      onReorder={delta => {
+        onReorder(batter.id, delta)
+      }}
+    >
+      <View
+        testID={leaving ? undefined : `Plan player ${index + 1}`}
+        style={{
+          height: PLAN_ROW_HEIGHT - 1,
+          justifyContent: 'center',
+          paddingLeft: 6,
+          paddingRight: 4,
+          borderRadius: 6,
+          backgroundColor: lifted ? surface.active : undefined
+        }}
+      >
+        {/* A name wider than the column pans. */}
+        <TickerText
+          selectable={false}
+          style={{
+            color: surface.text,
+            fontFamily: theme.regularTextFont,
+            fontSize: 15
+          }}
+        >
+          {planBatterLabel(batter)}
+        </TickerText>
+      </View>
+    </RosterDrag>
+  )
+}
+
 const pointOf = (event: GestureResponderEvent): PlanPoint => ({
   x: event.nativeEvent.pageX,
   y: event.nativeEvent.pageY
@@ -276,6 +405,7 @@ function PlanSheet({
   onDrop,
   onReorder,
   locked = false,
+  redraws = 0,
   onPicker,
   os
 }: {
@@ -286,6 +416,7 @@ function PlanSheet({
   onDrop: (id: number, index: number, edge?: 'before' | 'after') => void
   onReorder: (id: number, delta: number) => void
   locked?: boolean
+  redraws?: number
   onPicker?: (close: (() => void) | undefined) => void
   os: string
 }): React.ReactElement {
@@ -297,6 +428,35 @@ function PlanSheet({
   const column = planColumnWidth(useWindowDimensions().width)
   const players = useMemo(() => batters.map(batter => batter.player), [batters])
   const aligned = useMemo(() => alignPlan(plan, players), [plan, players])
+  // The rows as they come, go and move: his name and his innings are two
+  // panes, which move as one.
+  const ids = useMemo(() => batters.map(({ id }) => id), [batters])
+  const rowKeys = usePlanRowKeys(ids)
+  const sheetRows = useMemo(
+    () =>
+      batters.map((batter, index): PlanSheetRow => ({
+        key: rowKeys[index],
+        batter,
+        index,
+        cells: aligned.rows[index].cells,
+        fullName: aligned.rows[index].player.fullName
+      })),
+    [batters, rowKeys, aligned]
+  )
+  const { entries: rows, gone: rowGone } = useLeaving(sheetRows, rowKeyOf)
+  const names = useRef<React.ComponentRef<typeof View>>(null)
+  const settling = useMemo(() => ({ list: names, atOnce: false }), [])
+  const moves = useRef(new Map<string, PlanRowMove>())
+  // A row just dropped is drawn in its new place, as the others ease.
+  const [dropped, setDropped] = useState<number>()
+  useEffect(() => {
+    if (dropped != null) setDropped(undefined)
+  }, [dropped])
+  const reduced = useMotionPreference(true)
+  const { columns, removing } = usePlanColumns(
+    aligned,
+    aligned.innings < MAX_PLAN_INNINGS
+  )
   // Live: every cell and every move of a player is judged again at once.
   const warnings = useMemo(
     () =>
@@ -391,10 +551,10 @@ function PlanSheet({
   const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const offset = useRef(0)
   const content = useRef(0)
-  const [area, setArea] = useState({ width: 0, height: 0 })
-  const visible = useRef(0)
-  visible.current = area.height
-  const [scrollY, setScrollY] = useState(0)
+  // Its size and how far it is scrolled only place the picker: they change by
+  // the frame, and the sheet is drawn for them only while a picker is open.
+  const area = useRef({ width: 0, height: 0 })
+  const [, place] = useReducer((count: number) => count + 1, 0)
   const [sheetTop, setSheetTop] = useState(0)
   const measure = useRef(
     async () => await measureRosterView(port.current)
@@ -406,7 +566,10 @@ function PlanSheet({
       scroll: delta => {
         offset.current = Math.max(
           0,
-          Math.min(content.current - visible.current, offset.current + delta)
+          Math.min(
+            content.current - area.current.height,
+            offset.current + delta
+          )
         )
         scroller.current?.scrollTo({ y: offset.current, animated: false })
       }
@@ -427,6 +590,20 @@ function PlanSheet({
   const [highlight, setHighlight] = useState<PlanCellAddress>()
   const [editing, setEditing] = useState('')
   const [refused, setRefused] = useState<PlanCellAddress>()
+  // Another lineup or plan drawn in the same rows: what was open, lit or
+  // being typed was for whoever stood there before.
+  const read = useRef(redraws)
+  const [drawn, setDrawn] = useState(redraws)
+  if (drawn !== redraws) {
+    setDrawn(redraws)
+    read.current = redraws
+    setPicking(undefined)
+    setHighlight(undefined)
+    setEditing('')
+    setRefused(undefined)
+    dragging.current = undefined
+    setDrag(undefined)
+  }
   useEffect(() => {
     if (refused == null) return
     const timer = setTimeout(() => {
@@ -598,6 +775,29 @@ function PlanSheet({
     }
   }, [web])
 
+  // A press on a name may lift it, and every row is then measured where it
+  // stands: rows still easing to their places are put there first.
+  useEffect(() => {
+    const node = names.current as unknown as WebTarget<{
+      pointerdown: WebEvent
+      touchstart: WebEvent
+    }> | null
+    if (!web || !listens(node)) return
+    const settle = (): void => {
+      for (const { end } of moves.current.values()) end()
+    }
+    const taken = node as unknown as WebTarget<{
+      pointerdown: WebEvent
+      touchstart: WebEvent
+    }>
+    taken.addEventListener('pointerdown', settle, true)
+    taken.addEventListener('touchstart', settle, true)
+    return () => {
+      taken.removeEventListener('pointerdown', settle, true)
+      taken.removeEventListener('touchstart', settle, true)
+    }
+  }, [web])
+
   // A web click anywhere but the picker and the grid closes the picker,
   // changing nothing: the click that follows the press is stopped before
   // what it landed on sees it, as the phone's backdrop takes its tap, so a
@@ -670,8 +870,10 @@ function PlanSheet({
       const point = pointOf(event)
       endDrag()
       if (finished == null) return
+      const under = read.current
       remeasure()
         .then(found => {
+          if (under !== read.current) return
           const { write, close } = releaseAssignDrag(finished, point, found)
           if (write != null) pick(finished.cell, write)
           if (close) setPicking(undefined)
@@ -703,6 +905,37 @@ function PlanSheet({
       if (web) focusGrid()
     }, 0)
   }
+
+  const cellDoes: PlanCellActions = {
+    press: web ? highlightCell : setPicking,
+    hold: (at, event) => {
+      setPicking(at)
+      const start = startAssignDrag(at, pointOf(event))
+      dragging.current = start
+      rootOwns.current = false
+      setDrag(start)
+    },
+    release: () => {
+      // A hold let go where it was, with no move the root took: the picker
+      // stays open for a tap.
+      setTimeout(() => {
+        if (!rootOwns.current && dragging.current != null) endDrag()
+      }, 0)
+    }
+  }
+  const cellDoesNow = useRef(cellDoes)
+  cellDoesNow.current = cellDoes
+  const actions = useRef<PlanCellActions>({
+    press: at => {
+      cellDoesNow.current.press(at)
+    },
+    hold: (at, event) => {
+      cellDoesNow.current.hold(at, event)
+    },
+    release: () => {
+      cellDoesNow.current.release()
+    }
+  }).current
 
   const header = {
     color: surface.mutedText,
@@ -738,21 +971,25 @@ function PlanSheet({
   // The cell the sheet marks: the highlighted one on the web, else the one
   // the picker is open for.
   const marked = web ? lit : picking
-  const pickerWidth = Math.min(PLAN_PICKER_WIDTH, area.width)
+  const { width: areaWidth, height: areaHeight } = area.current
+  const scrollY = offset.current
+  const pickerWidth = Math.min(PLAN_PICKER_WIDTH, areaWidth)
   const rowTop =
     picking == null
       ? 0
       : sheetTop + PLAN_HEADER_HEIGHT + picking.row * PLAN_ROW_HEIGHT - scrollY
+  const pickerLeft = Math.max(0, (areaWidth - pickerWidth) / 2)
+  /** How far the innings are scrolled sideways. */
+  const across = useRef(0)
   const pickerTop = planPickerTop({
     rowTop,
     rowBottom: rowTop + PLAN_ROW_HEIGHT,
     height: PLAN_PICKER_HEIGHT,
     areaTop: Math.max(0, sheetTop + PLAN_HEADER_HEIGHT - scrollY),
-    areaBottom: area.height
+    areaBottom: areaHeight
   })
   const confirming = useConfirmedAction('plan', 'confirm')
   const [helping, setHelping] = useState(false)
-  const innings = Array.from({ length: aligned.innings }, (_, at) => at + 1)
   const deleteInning = (inning: number): void => {
     const title = sprintf(lstrings.plan_delete_inning_title, inning)
     confirming.open({
@@ -761,9 +998,10 @@ function PlanSheet({
       sheetLabel: title,
       label: lstrings.plan_delete,
       testID: 'Plan delete inning confirm',
-      run: async () => {
+      run: () => {
         const { aligned: shown, onChange: change } = current.current
         setPicking(undefined)
+        removing(inning - 1)
         change(removeInning(shown, inning))
       }
     })
@@ -843,7 +1081,8 @@ function PlanSheet({
       }}
       onLayout={event => {
         const { width, height } = event.nativeEvent.layout
-        setArea({ width, height })
+        area.current = { width, height }
+        if (picking != null) place()
       }}
       {...(web ? {} : assignResponder)}
     >
@@ -866,10 +1105,10 @@ function PlanSheet({
             }}
             onScroll={event => {
               offset.current = event.nativeEvent.contentOffset.y
-              setScrollY(offset.current)
+              if (picking != null) place()
             }}
             scrollEventThrottle={16}
-            contentContainerStyle={{ gap: 12, paddingBottom: 8 }}
+            contentContainerStyle={{ gap: PLAN_TAB_GAP, paddingBottom: 8 }}
           >
             <View
               testID="Plan help row"
@@ -910,7 +1149,7 @@ function PlanSheet({
                     sheetLabel: lstrings.plan_clear_title,
                     label: lstrings.plan_clear,
                     testID: 'Plan clear confirm',
-                    run: async () => {
+                    run: () => {
                       const { aligned: shown, onChange: change } =
                         current.current
                       change(clearPlan(shown))
@@ -969,98 +1208,103 @@ function PlanSheet({
                     {lstrings.plan_player_header.toUpperCase()}
                   </Text>
                 </View>
-                {aligned.rows.map((row, index) => {
-                  const batter = batters[index]
-                  const active = marked?.row === index
-                  return (
-                    <View
-                      key={batter.id}
-                      style={{
-                        ...rule,
-                        height: PLAN_ROW_HEIGHT,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        backgroundColor: active ? surface.idle : undefined
-                      }}
-                    >
-                      <Text
-                        style={{
-                          width: PLAN_SLOT_WIDTH,
-                          textAlign: 'center',
-                          color: active ? surface.accent : surface.mutedText,
-                          fontFamily: theme.regularTextFont,
-                          fontSize: 14
-                        }}
-                      >
-                        {index + 1}
-                      </Text>
-                      {/* A fixed height, so a lifted card's closing slot
-                          never pulls the rows under it out of line with
-                          their innings. */}
-                      <View
-                        style={{ flex: 1, height: PLAN_ROW_HEIGHT - 1 }}
-                        {...(web
-                          ? {}
-                          : {
-                              // Its touches are the row's: the sheet holds
-                              // still under a finger on a player.
-                              onTouchStart: () => {
-                                setTouching(true)
-                              },
-                              onTouchEnd: () => {
-                                setTouching(false)
-                              },
-                              onTouchCancel: () => {
-                                setTouching(false)
-                              }
-                            })}
-                      >
-                        <RosterDrag
-                          playerId={batter.id}
-                          targetId={`plan-${index}`}
-                          insertion={locked ? undefined : 'row'}
-                          fixed
-                          immediate
-                          immediateMouseDrag
-                          label={`Reorder ${row.player.fullName}`}
-                          onDropPlayer={(player, edge) => {
-                            onDrop(player, index, edge)
-                          }}
-                          onReorder={delta => {
-                            onReorder(batter.id, delta)
-                          }}
-                        >
-                          <View
-                            testID={`Plan player ${index + 1}`}
-                            style={{
-                              height: PLAN_ROW_HEIGHT - 1,
-                              justifyContent: 'center',
-                              paddingLeft: 6,
-                              paddingRight: 4,
-                              borderRadius: 6,
-                              backgroundColor:
-                                lifted === batter.id
-                                  ? surface.active
-                                  : undefined
+                <SettledListContext.Provider value={settling}>
+                  <View ref={names} collapsable={false}>
+                    {rows.map(({ key, item, shown, fresh }) => {
+                      const { batter, index, fullName } = item
+                      const active = shown && marked?.row === index
+                      return (
+                        <LeavingContext.Provider key={key} value={!shown}>
+                          <Reveal
+                            shown={shown}
+                            appear={fresh}
+                            onGone={() => {
+                              rowGone(key)
                             }}
                           >
-                            {/* A name wider than the column pans. */}
-                            <TickerText
-                              selectable={false}
+                            <PlanNameRow
+                              rowKey={key}
+                              moves={moves}
+                              still={dropped === batter.id}
                               style={{
-                                color: surface.text,
-                                fontFamily: theme.regularTextFont,
-                                fontSize: 15
+                                ...rule,
+                                height: PLAN_ROW_HEIGHT,
+                                flexDirection: 'row',
+                                alignItems: 'center'
                               }}
                             >
-                              {planBatterLabel(batter)}
-                            </TickerText>
-                          </View>
-                        </RosterDrag>
-                      </View>
-                    </View>
-                  )
-                })}
+                              <FadeMark
+                                shown={active}
+                                style={{
+                                  top: 0,
+                                  bottom: 0,
+                                  left: 0,
+                                  right: 0,
+                                  backgroundColor: surface.idle
+                                }}
+                              />
+                              <View style={{ width: PLAN_SLOT_WIDTH }}>
+                                <CrossFade swapKey={`${index}`}>
+                                  <MarkedText
+                                    marked={active}
+                                    style={{
+                                      textAlign: 'center',
+                                      fontFamily: theme.regularTextFont,
+                                      fontSize: 14
+                                    }}
+                                  >
+                                    {index + 1}
+                                  </MarkedText>
+                                </CrossFade>
+                              </View>
+                              {/* A fixed height, so a lifted card's closing
+                                  slot never pulls the rows under it out of
+                                  line with their innings. */}
+                              <View
+                                style={{ flex: 1, height: PLAN_ROW_HEIGHT - 1 }}
+                                {...(web
+                                  ? {}
+                                  : {
+                                      // Its touches are the row's: the sheet
+                                      // holds still under a finger on a
+                                      // player, and rows still easing to
+                                      // their places are put there, for the
+                                      // drag to measure.
+                                      onTouchStart: () => {
+                                        for (const move of moves.current.values())
+                                          move.end()
+                                        setTouching(true)
+                                      },
+                                      onTouchEnd: () => {
+                                        setTouching(false)
+                                      },
+                                      onTouchCancel: () => {
+                                        setTouching(false)
+                                      }
+                                    })}
+                              >
+                                <CrossFade swapKey={`${batter.id}`}>
+                                  <PlanName
+                                    batter={batter}
+                                    index={index}
+                                    fullName={fullName}
+                                    lifted={lifted === batter.id}
+                                    locked={locked}
+                                    onDrop={(player, at, edge) => {
+                                      setDropped(player)
+                                      onDrop(player, at, edge)
+                                    }}
+                                    onReorder={onReorder}
+                                  />
+                                </CrossFade>
+                              </View>
+                            </PlanNameRow>
+                          </Reveal>
+                        </LeavingContext.Provider>
+                      )
+                    })}
+                  </View>
+                </SettledListContext.Provider>
               </View>
               <ScrollView
                 horizontal
@@ -1069,6 +1313,10 @@ function PlanSheet({
                 // No scrollbar track under the dark grid on the web: the sheet
                 // still scrolls by wheel, trackpad and finger.
                 showsHorizontalScrollIndicator={false}
+                onScroll={event => {
+                  across.current = event.nativeEvent.contentOffset.x
+                }}
+                scrollEventThrottle={16}
                 style={{ flex: 1 }}
                 // The rows' rules run to the sheet's edge past the last inning.
                 contentContainerStyle={{ flexGrow: 1 }}
@@ -1087,179 +1335,223 @@ function PlanSheet({
                   <View
                     style={{ height: PLAN_HEADER_HEIGHT, flexDirection: 'row' }}
                   >
-                    {innings.map(inning => {
-                      const active = marked?.inning === inning - 1
+                    {columns.map(each => {
+                      if (each.inning == null)
+                        return (
+                          <PlanColumnBox
+                            key={each.key}
+                            column={each}
+                            width={column}
+                            reduced={reduced}
+                          >
+                            <Pressable
+                              testID={
+                                each.going ? undefined : 'Plan add inning'
+                              }
+                              accessibilityRole="button"
+                              accessibilityLabel={lstrings.plan_add_inning}
+                              hitSlop={8}
+                              disabled={each.going}
+                              onPress={() => {
+                                emit(addInning(aligned))
+                              }}
+                              style={{
+                                width: column,
+                                height: PLAN_HEADER_HEIGHT,
+                                alignItems: 'center',
+                                justifyContent: 'center'
+                              }}
+                            >
+                              <ButtonIcon name="add">
+                                <Text
+                                  selectable={false}
+                                  style={{
+                                    color: surface.accent,
+                                    fontFamily: theme.semiBoldTextFont,
+                                    fontSize: 20
+                                  }}
+                                >
+                                  +
+                                </Text>
+                              </ButtonIcon>
+                            </Pressable>
+                          </PlanColumnBox>
+                        )
+                      const inning = each.inning + 1
+                      const active =
+                        !each.going && marked?.inning === each.inning
                       // An added inning's number is red, and deletes it.
                       const added = inning > DEFAULT_PLAN_INNINGS
-                      const number = (
-                        <Text
-                          selectable={false}
-                          style={{
-                            ...header,
-                            fontSize: 13,
-                            color: added
-                              ? surface.danger
-                              : active
-                                ? surface.accent
-                                : surface.mutedText
-                          }}
-                        >
-                          {inning}
-                        </Text>
+                      const numbered = { ...header, fontSize: 13 }
+                      const heading = (
+                        <>
+                          <CrossFade swapKey={`${inning}`}>
+                            {added ? (
+                              <Text
+                                selectable={false}
+                                style={{ ...numbered, color: surface.danger }}
+                              >
+                                {inning}
+                              </Text>
+                            ) : (
+                              <MarkedText marked={active} style={numbered}>
+                                {inning}
+                              </MarkedText>
+                            )}
+                          </CrossFade>
+                          <FadeMark
+                            shown={active}
+                            style={{
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              height: 2,
+                              backgroundColor: surface.accent
+                            }}
+                          />
+                        </>
                       )
                       const style = {
                         width: column,
                         height: PLAN_HEADER_HEIGHT,
                         alignItems: 'center' as const,
                         justifyContent: 'center' as const,
-                        borderBottomWidth: 2,
-                        borderColor: active ? surface.accent : 'transparent'
+                        // Clear of the rule under a marked inning.
+                        paddingBottom: 2
                       }
-                      return added ? (
-                        <Pressable
-                          key={inning}
-                          testID={`Plan inning ${inning}`}
-                          accessibilityRole="button"
-                          accessibilityLabel={sprintf(
-                            lstrings.plan_delete_inning_label,
-                            inning
+                      return (
+                        <PlanColumnBox
+                          key={each.key}
+                          column={each}
+                          width={column}
+                          reduced={reduced}
+                        >
+                          {added ? (
+                            <Pressable
+                              testID={
+                                each.going ? undefined : `Plan inning ${inning}`
+                              }
+                              accessibilityRole="button"
+                              accessibilityLabel={sprintf(
+                                lstrings.plan_delete_inning_label,
+                                inning
+                              )}
+                              disabled={each.going}
+                              onPress={() => {
+                                deleteInning(inning)
+                              }}
+                              style={style}
+                            >
+                              {heading}
+                            </Pressable>
+                          ) : (
+                            <View
+                              testID={
+                                each.going ? undefined : `Plan inning ${inning}`
+                              }
+                              style={style}
+                            >
+                              {heading}
+                            </View>
                           )}
-                          onPress={() => {
-                            deleteInning(inning)
-                          }}
-                          style={style}
-                        >
-                          {number}
-                        </Pressable>
-                      ) : (
-                        <View
-                          key={inning}
-                          testID={`Plan inning ${inning}`}
-                          style={style}
-                        >
-                          {number}
-                        </View>
+                        </PlanColumnBox>
                       )
                     })}
-                    {aligned.innings < MAX_PLAN_INNINGS && (
-                      <Pressable
-                        testID="Plan add inning"
-                        accessibilityRole="button"
-                        accessibilityLabel={lstrings.plan_add_inning}
-                        hitSlop={8}
-                        onPress={() => {
-                          emit(addInning(aligned))
-                        }}
-                        style={{
-                          width: column,
-                          alignItems: 'center',
-                          justifyContent: 'center'
-                        }}
-                      >
-                        <ButtonIcon name="add">
-                          <Text
-                            selectable={false}
-                            style={{
-                              color: surface.accent,
-                              fontFamily: theme.semiBoldTextFont,
-                              fontSize: 20
-                            }}
-                          >
-                            +
-                          </Text>
-                        </ButtonIcon>
-                      </Pressable>
-                    )}
                   </View>
-                  {aligned.rows.map((row, index) => (
-                    <View
-                      key={batters[index].id}
-                      style={{
-                        ...rule,
-                        height: PLAN_ROW_HEIGHT,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        opacity: lifted === batters[index].id ? 0.35 : 1
-                      }}
-                    >
-                      {row.cells.map((cell, inning) => {
-                        const at = { row: index, inning }
-                        const selected =
-                          marked?.row === index && marked.inning === inning
-                        const label = sprintf(
-                          lstrings.plan_cell_label,
-                          row.player.fullName,
-                          inning + 1
-                        )
-                        const testID = `Plan cell ${index + 1}-${inning + 1}`
-                        const duplicated = doubled.has(`${index}-${inning}`)
-                        return (
-                          <View
-                            key={inning}
-                            style={{
-                              width: column,
-                              height: PLAN_ROW_HEIGHT - 1,
-                              borderRightWidth: StyleSheet.hairlineWidth,
-                              borderColor: surface.divider
-                            }}
-                          >
-                            {web ? (
-                              <WebPlanCell
-                                testID={testID}
-                                label={label}
-                                value={cell}
-                                duplicated={duplicated}
-                                highlighted={selected}
-                                editing={
-                                  selected && editing !== ''
-                                    ? editing
-                                    : undefined
-                                }
-                                refused={
-                                  refused?.row === index &&
-                                  refused.inning === inning
-                                }
-                                onPress={() => {
-                                  highlightCell(at)
-                                }}
-                              />
-                            ) : (
-                              <NativePlanCell
-                                testID={testID}
-                                label={label}
-                                value={cell}
-                                duplicated={duplicated}
-                                selected={selected}
-                                onPress={() => {
-                                  setPicking(at)
-                                }}
-                                onLongPress={event => {
-                                  setPicking(at)
-                                  const start = startAssignDrag(
-                                    at,
-                                    pointOf(event)
-                                  )
-                                  dragging.current = start
-                                  rootOwns.current = false
-                                  setDrag(start)
-                                }}
-                                onPressOut={() => {
-                                  // A hold let go where it was, with no move the
-                                  // root took: the picker stays open for a tap.
-                                  setTimeout(() => {
-                                    if (
-                                      !rootOwns.current &&
-                                      dragging.current != null
-                                    )
-                                      endDrag()
-                                  }, 0)
-                                }}
-                              />
-                            )}
-                          </View>
-                        )
-                      })}
-                    </View>
+                  {rows.map(({ key, item, shown, fresh }) => (
+                    <LeavingContext.Provider key={key} value={!shown}>
+                      <Reveal shown={shown} appear={fresh}>
+                        <PlanInningsRow
+                          rowKey={key}
+                          moves={moves}
+                          lifted={lifted === item.batter.id}
+                          style={{
+                            ...rule,
+                            height: PLAN_ROW_HEIGHT,
+                            flexDirection: 'row',
+                            alignItems: 'center'
+                          }}
+                        >
+                          {columns.map(each => {
+                            if (each.inning == null) return null
+                            const { index } = item
+                            const inning = each.inning
+                            const cell =
+                              (each.kept == null
+                                ? item.cells[inning]
+                                : each.kept.rows.find(
+                                    row => row.player.fullName === item.fullName
+                                  )?.cells[inning]) ?? ''
+                            const selected =
+                              !each.going &&
+                              marked?.row === index &&
+                              marked.inning === inning
+                            const label = sprintf(
+                              lstrings.plan_cell_label,
+                              item.fullName,
+                              inning + 1
+                            )
+                            // One going has given its name to the one after it.
+                            const testID = each.going
+                              ? undefined
+                              : `Plan cell ${index + 1}-${inning + 1}`
+                            const duplicated =
+                              !each.going && doubled.has(`${index}-${inning}`)
+                            return (
+                              <PlanColumnBox
+                                key={each.key}
+                                column={each}
+                                width={column}
+                                reduced={reduced}
+                              >
+                                <View
+                                  style={{
+                                    width: column,
+                                    height: PLAN_ROW_HEIGHT - 1,
+                                    borderRightWidth: StyleSheet.hairlineWidth,
+                                    borderColor: surface.divider
+                                  }}
+                                >
+                                  {web ? (
+                                    <WebPlanCell
+                                      row={index}
+                                      inning={inning}
+                                      testID={testID}
+                                      label={label}
+                                      value={cell}
+                                      duplicated={duplicated}
+                                      highlighted={selected}
+                                      editing={
+                                        selected && editing !== ''
+                                          ? editing
+                                          : undefined
+                                      }
+                                      refused={
+                                        !each.going &&
+                                        refused?.row === index &&
+                                        refused.inning === inning
+                                      }
+                                      actions={each.going ? undefined : actions}
+                                    />
+                                  ) : (
+                                    <NativePlanCell
+                                      row={index}
+                                      inning={inning}
+                                      testID={testID}
+                                      label={label}
+                                      value={cell}
+                                      duplicated={duplicated}
+                                      selected={selected}
+                                      actions={each.going ? undefined : actions}
+                                    />
+                                  )}
+                                </View>
+                              </PlanColumnBox>
+                            )
+                          })}
+                        </PlanInningsRow>
+                      </Reveal>
+                    </LeavingContext.Provider>
                   ))}
                 </View>
               </ScrollView>
@@ -1306,7 +1598,7 @@ function PlanSheet({
                 </Text>
               </Pressable>
             </View>
-            {documentFailed && (
+            <Reveal shown={documentFailed} gapBefore={PLAN_TAB_GAP}>
               <Text
                 testID="Plan document failed"
                 accessibilityLiveRegion="polite"
@@ -1319,7 +1611,7 @@ function PlanSheet({
               >
                 {lstrings.plan_document_failed}
               </Text>
-            )}
+            </Reveal>
             {/* Said to a screen reader when a cell refuses what was typed. */}
             <Text
               accessibilityLiveRegion="assertive"
@@ -1357,55 +1649,64 @@ function PlanSheet({
           }}
         />
       )}
-      {picking != null && chosen != null && (
-        <View
-          ref={pickerNode}
-          style={{
-            position: 'absolute',
-            top: pickerTop,
-            left: Math.max(0, (area.width - pickerWidth) / 2),
-            zIndex: 20
-          }}
-        >
-          <PlanFieldPicker
-            // Measured afresh for each cell: the card moves with its row.
-            key={`${picking.row}-${picking.inning}`}
-            title={sprintf(
-              lstrings.plan_assign_title,
-              planBatterLabel(batters[picking.row]),
-              picking.inning + 1
-            )}
-            value={chosen.cells[picking.inning]}
-            over={drag?.over}
-            width={pickerWidth}
-            onTargets={found => {
-              targets.current = found
-            }}
-            measureRef={measureTargets}
-            onPick={value => {
-              pick(picking, value)
-              setPicking(undefined)
-              // The web's keys go back to the highlighted cell.
-              if (web) focusGrid()
-            }}
+      <PlanPickers
+        node={pickerNode}
+        card={
+          picking == null || chosen == null
+            ? undefined
+            : {
+                key: `${picking.row}-${picking.inning}`,
+                top: pickerTop,
+                left: pickerLeft,
+                props: {
+                  title: sprintf(
+                    lstrings.plan_assign_title,
+                    planBatterLabel(batters[picking.row]),
+                    picking.inning + 1
+                  ),
+                  value: chosen.cells[picking.inning],
+                  over: drag?.over,
+                  width: pickerWidth,
+                  origin: {
+                    x:
+                      PLAN_SLOT_WIDTH +
+                      PLAN_PLAYER_WIDTH +
+                      (picking.inning + 0.5) * column -
+                      across.current -
+                      pickerLeft,
+                    y: rowTop + PLAN_ROW_HEIGHT / 2 - pickerTop
+                  },
+                  onTargets: found => {
+                    targets.current = found
+                  },
+                  measureRef: measureTargets,
+                  onPick: value => {
+                    pick(picking, value)
+                    setPicking(undefined)
+                    // The web's keys go back to the highlighted cell.
+                    if (web) focusGrid()
+                  },
+                  onClose: () => {
+                    setPicking(undefined)
+                    if (web) focusGrid()
+                  },
+                  onHold: holdTarget,
+                  onHoldEnd: releaseTarget
+                }
+              }
+        }
+      />
+      <HeldSheet>{confirming.sheet}</HeldSheet>
+      <HeldSheet>
+        {helping && (
+          <HelpSheet
+            text={lstrings.plan_help}
             onClose={() => {
-              setPicking(undefined)
-              if (web) focusGrid()
+              setHelping(false)
             }}
-            onHold={holdTarget}
-            onHoldEnd={releaseTarget}
           />
-        </View>
-      )}
-      {confirming.sheet}
-      {helping && (
-        <HelpSheet
-          text={lstrings.plan_help}
-          onClose={() => {
-            setHelping(false)
-          }}
-        />
-      )}
+        )}
+      </HeldSheet>
     </View>
   )
 }

@@ -38,6 +38,17 @@ export function fieldServer(stored: {
   stale: boolean
   /** Another device changed the lineups later: lineup saves are refused. */
   newer: boolean
+  /** While set, lineup saves are refused for good, with this reason. */
+  refuseLineups?: string
+  /**
+   * While set, a lineup save waits on it for the game it leaves, which reads
+   * answer with from then on. Otherwise a save changes no play.
+   */
+  lineupSaved?: (
+    body: Record<string, unknown>
+  ) => Promise<{ plays: GumboPlay[]; currentPlay: unknown }>
+  /** While set, a read of its path answers as of when it was asked, late. */
+  lateRead?: { path: string; until: Promise<void> }
   superseded: boolean
   refuseRenames: boolean
   /** While set, a play's save waits on it before it is answered. */
@@ -245,6 +256,9 @@ export function fieldServer(stored: {
     offline: false,
     stale: false,
     newer: false,
+    refuseLineups: undefined as string | undefined,
+    lineupSaved: undefined as ReturnType<typeof fieldServer>['lineupSaved'],
+    lateRead: undefined as { path: string; until: Promise<void> } | undefined,
     superseded: false,
     refuseRenames: false,
     holdPlays: undefined as Promise<void> | undefined,
@@ -376,6 +390,17 @@ export function fieldServer(stored: {
             message: 'Another device changed this lineup later',
             details: { stale: true, newer: true }
           })
+        if (path === '/games/g1/lineups' && state.refuseLineups != null)
+          return json(403, {
+            code: 'forbidden',
+            message: state.refuseLineups
+          })
+        if (path === '/games/g1/lineups' && state.lineupSaved != null) {
+          const saved = await state.lineupSaved(body)
+          plays.clear()
+          for (const play of saved.plays) plays.set(play.about.atBatIndex, play)
+          currentPlay = saved.currentPlay
+        }
         if (path === '/games/g1/lineups')
           return json(200, {
             away: side('away', 'Owls'),
@@ -437,9 +462,12 @@ export function fieldServer(stored: {
       if (state.external && path.startsWith('/teams/away/'))
         return json(404, { code: 'notFound', message: 'Not found' })
       const route = routes[path]
-      return route == null
-        ? json(404, { code: 'notFound', message: 'Not found' })
-        : json(200, route())
+      const answer =
+        route == null
+          ? json(404, { code: 'notFound', message: 'Not found' })
+          : json(200, route())
+      if (state.lateRead?.path === path) await state.lateRead.until
+      return answer
     }) as unknown as typeof globalThis.fetch
   }
   return state

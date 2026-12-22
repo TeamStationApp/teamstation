@@ -30,6 +30,7 @@ import {
 import { fakeMicrophone } from '../../../rigs/fakeMicrophone'
 import { dragLineupRow } from '../../../rigs/rosterDrag'
 import { maestroPage, playClip } from '../../../rigs/scoring/maestroPage'
+import { micAtRest } from '../../../rigs/scoring/rosterFooter'
 import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
@@ -328,8 +329,8 @@ export function lineupScreen(ctx: HarnessContext): Suite {
   const tap = async (label: string, role?: string): Promise<void> => {
     const css =
       role == null
-        ? `[aria-label="${label}"]`
-        : `[aria-label="${label}"][role="${role}"]`
+        ? `[aria-label="${label}"]:not([aria-hidden="true"] *)`
+        : `[aria-label="${label}"][role="${role}"]:not([aria-hidden="true"] *)`
     await page.waitForSelector(css)
     await session.m.tapOn({ css, timeout: 15000 })
   }
@@ -352,18 +353,22 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       disabled
     )
   }
-  /** The batting order shown, as each row's text. */
-  const lineup = async (): Promise<string[]> =>
-    await page.$$eval(
+  /** The batting order shown, as each row's text, once its fades are over. */
+  const lineup = async (): Promise<string[]> => {
+    await session.m.waitForAnimationToEnd()
+    return await page.$$eval(
       '[data-roster-target^="lineup-"][data-roster-player]',
       nodes => nodes.map(node => String(node.textContent))
     )
+  }
   /** The names on the roster column or grid beside the lineup or field. */
-  const bench = async (): Promise<string[]> =>
-    await page.$$eval(
+  const bench = async (): Promise<string[]> => {
+    await session.m.waitForAnimationToEnd()
+    return await page.$$eval(
       '[data-roster-target="roster"] [data-roster-player]',
       nodes => nodes.map(node => String(node.textContent))
     )
+  }
   /** The scoring screen for this game, its help dismissed. */
   const scoreGame = async (gameId: string): Promise<void> => {
     await page.goto(`${APP}/games/${gameId}/score`, {
@@ -388,17 +393,10 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await session.m.waitForAnimationToEnd()
     if (side != null) await tap(side, 'tab')
   }
-  /**
-   * Saves the lineups the fixture's fresh game opens on, as they stand. The
-   * game holds none yet, so Save Rosters is lit with no change; once they
-   * are saved it waits for one.
-   */
-  const acceptLineups = async (): Promise<void> => {
-    await openRosters()
-    await waitSave(false)
-    await tap('Save Rosters')
+  /** Closes the sheet, which holds no change, with its Back. */
+  const closeRosters = async (): Promise<void> => {
+    await tap('Back')
     await page.waitForSelector('[aria-label="Save Rosters"]', { hidden: true })
-    await waitSaved()
   }
   const dragRow = async (
     source: string,
@@ -408,11 +406,11 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await dragLineupRow(session.m, page, source, target, edge)
   }
 
-  it('E1: labels the tabs Roster, Lineup and Defense over a bar of Cancel, a round mic and a dim Save, Create Player the last roster row', async function () {
+  it('E1: labels the tabs Roster, Lineup and Defense over a bar of Back, a round mic and a dim Save, Create Player the last roster row', async function () {
     const fixture = await lineupFixture()
     await scoreGame(fixture.gameId)
-    await acceptLineups()
     await openRosters('Home Team')
+    await micAtRest(page)
     const tabs = await page.$$eval('[role="tab"]', nodes =>
       nodes.map(node => node.getAttribute('aria-label'))
     )
@@ -431,7 +429,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       await tap(tab, 'tab')
       await page.waitForSelector(`[aria-label="${tab}"][aria-selected="true"]`)
       // Create Player is the Roster tab's last row, not the bar's (develop
-      // c86e67394): the bar is Cancel, the mic and Save Rosters.
+      // c86e67394): the bar is Back, the mic and Save Rosters.
       if (tab === 'Roster')
         expect(
           await page.$eval('[aria-label="Create Player"]', node => ({
@@ -448,7 +446,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       const bar = await box('[data-testid="Roster footer bar"]')
       const mic = await box('[data-testid="Roster mic"]')
       const save = await box('[aria-label="Save Rosters"]')
-      const cancel = await box('[aria-label="Cancel"]')
+      const back = await box('[data-testid="Roster back"]')
       // Round, centred, and twelve points taller than Save Rosters.
       expect(mic.width).closeTo(mic.height, 0.5)
       expect(
@@ -462,28 +460,35 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       expect(await saveDisabled()).equals(true)
       expect(
         Number(
-          await page.$eval(
-            '[aria-label="Save Rosters"]',
-            node => getComputedStyle(node).opacity
-          )
+          await page.$eval('[aria-label="Save Rosters"]', node => {
+            // What dims it is a view around it.
+            let drawn = 1
+            for (
+              let over: Element | null = node;
+              over != null;
+              over = over.parentElement
+            )
+              drawn *= Number(getComputedStyle(over).opacity)
+            return drawn
+          })
         )
       ).lessThan(1)
-      // Cancel sits in the bar, left of the mic, on Save Rosters' row.
-      expect(cancel.y).at.least(bar.y - 0.5)
-      expect(cancel.bottom).at.most(bar.bottom + 0.5)
-      expect(cancel.x + cancel.width).at.most(mic.x + 0.5)
-      expect(cancel.y + cancel.height / 2).closeTo(save.y + save.height / 2, 4)
-      expect(cancel.bottom).at.most(HEIGHT)
+      // Back sits in the bar, left of the mic, on Save Rosters' row.
+      expect(back.y).at.least(bar.y - 0.5)
+      expect(back.bottom).at.most(bar.bottom + 0.5)
+      expect(back.x + back.width).at.most(mic.x + 0.5)
+      expect(back.y + back.height / 2).closeTo(save.y + save.height / 2, 4)
+      expect(back.bottom).at.most(HEIGHT)
+      expect(await page.$('[data-testid="Roster cancel"]')).equals(null)
       if (tab === 'Lineup') await shot('roster-lineup-after.png')
       if (tab === 'Defense') await shot('roster-defense-after.png')
     }
-    await tap('Cancel')
+    await tap('Back')
   })
 
   it('E2: lights Save Rosters for a moved batter, dims it when he is moved back, and keeps a saved order', async function () {
     const fixture = await lineupFixture()
     await scoreGame(fixture.gameId)
-    await acceptLineups()
     await openRosters('Home Team')
     await tap('Lineup', 'tab')
     const original = await lineup()
@@ -523,7 +528,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await tap('Lineup', 'tab')
     expect(await lineup()).deep.equals(saved)
     expect(await saveDisabled()).equals(true)
-    await tap('Cancel')
+    await closeRosters()
     // Saved before the game, when nobody is due: the new leadoff, not
     // Ohtani, bats first once the visitors' half is over.
     const scoreboardSays = async (text: string): Promise<void> => {
@@ -606,7 +611,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await tap('Lineup', 'tab')
     expect(await lineup()).deep.equals(kept)
     expect((await bench()).join()).includes('Bregman')
-    await tap('Cancel')
+    await tap('Back')
   })
 
   it('E4: places a bench player at short, clears center and moves a fielder, and keeps the field', async function () {
@@ -686,13 +691,14 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     expect(await slot('SS')).includes('Soto')
     expect(await slot('LF')).includes('Canha')
     expect(await page.$('[aria-label="Assign CF"]')).not.equals(null)
-    await tap('Cancel')
+    await tap('Back')
   })
 
   it('E5: keeps the bar inside the screen, clear of the lists and of itself, on every tab and under the player sheet', async function () {
     const fixture = await lineupFixture()
     await scoreGame(fixture.gameId)
     await openRosters('Home Team')
+    await micAtRest(page)
     const inside = (b: Box): void => {
       expect(b.x).at.least(-0.5)
       expect(b.y).at.least(-0.5)
@@ -716,15 +722,15 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       await new Promise(resolve => setTimeout(resolve, 300))
       const footer = await box('[data-testid="Roster footer"]')
       inside(footer)
-      // The bar is Cancel, the mic and Save Rosters; Create Player is the
+      // The bar is Back, the mic and Save Rosters; Create Player is the
       // Roster list's last row, which scrolls (develop c86e67394).
       const mic = await box('[data-testid="Roster mic"]')
       const save = await box('[aria-label="Save Rosters"]')
-      const cancel = await box('[aria-label="Cancel"]')
-      for (const each of [mic, save, cancel]) inside(each)
-      apart(cancel, mic)
+      const back = await box('[data-testid="Roster back"]')
+      for (const each of [mic, save, back]) inside(each)
+      apart(back, mic)
       apart(mic, save)
-      apart(cancel, save)
+      apart(back, save)
       for (const selector of lists[tab]) {
         const list = await box(selector)
         // The list ends above the bar, and scrolls under it rather than
@@ -784,8 +790,8 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     })
     await session.m.tapOnPoint(tapPoint(at))
     await page.waitForSelector('[aria-label="First Name"]', { hidden: true })
-    expect(await page.$('[aria-label="Cancel"]')).not.equals(null)
-    await tap('Cancel')
+    expect(await page.$('[data-testid="Roster back"]')).not.equals(null)
+    await tap('Back')
   })
 
   /** The roster screen's own microphone, not the scoring screen's under it. */
@@ -976,10 +982,13 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       await snapshot.dispose()
     }
   }
-  const slot = async (position: string): Promise<string> =>
-    await page.$eval(`[data-roster-target="defense-${position}"]`, node =>
-      String(node.textContent)
+  const slot = async (position: string): Promise<string> => {
+    await session.m.waitForAnimationToEnd()
+    return await page.$eval(
+      `[data-roster-target="defense-${position}"]`,
+      node => String(node.textContent)
     )
+  }
   /** A lineup's names: each row is its handle, `3. #1 Judge`, and its ×. */
   const names = (rows: string[]): string[] =>
     rows.map(row => row.replace(/^\D*\d+\. (#\d+ )?/, '').replace(/×$/, ''))
@@ -1005,7 +1014,6 @@ export function lineupScreen(ctx: HarnessContext): Suite {
   it('R1, R3, R6: stages a dictated lineup change and then a whole lineup, and saves both', async function () {
     const fixture = await lineupFixture()
     await scoreGame(fixture.gameId)
-    await acceptLineups()
     // The scoring screen's microphone, switched on, goes to the sheet on.
     await scoringMicOn()
     // maestro-d records the screen, where it can.
@@ -1111,14 +1119,14 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await openRosters('Away Team')
     await tap('Lineup', 'tab')
     expect(names(await lineup())).deep.equals(NINE)
-    await tap('Cancel')
+    await tap('Back')
   })
 
   it('R2: stages three positions on the Defense tab of the team said, leaving the order', async function () {
     const fixture = await lineupFixture()
     await scoreGame(fixture.gameId)
     // The scoring screen's microphone goes to the sheet on, and comes back
-    // on after Cancel as it does after Save (R6).
+    // on after Cancel and Back as it does after Save (R6).
     await scoringMicOn()
     await openRosters('Home Team')
     await tap('Lineup', 'tab')
@@ -1144,13 +1152,13 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await tap('Lineup', 'tab')
     expect(await lineup()).deep.equals(order)
     await tap('Cancel')
+    await closeRosters()
     await scoringMicBackOn()
   })
 
   it('R4: refuses a lineup change and a defense change in one sentence, staging nothing', async function () {
     const fixture = await lineupFixture()
     await scoreGame(fixture.gameId)
-    await acceptLineups()
     await openRosters('Away Team')
     await tap('Lineup', 'tab')
     const order = await lineup()
@@ -1166,13 +1174,12 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     expect(await saveDisabled()).equals(true)
     await tap('Lineup', 'tab')
     expect(await lineup()).deep.equals(order)
-    await tap('Cancel')
+    await tap('Back')
   })
 
   it('R5: asks which team’s Freeman in the chat, and stages Home’s at first', async function () {
     const fixture = await lineupFixture()
     await scoreGame(fixture.gameId)
-    await acceptLineups()
     await openRosters('Away Team')
     await tap('Roster', 'tab')
     await tabOn('Roster')
@@ -1199,7 +1206,10 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await tabOn('Defense')
     await tabOn('Home Team')
     expect(await slot('1B')).includes('Freeman')
-    expect(await page.$('[aria-label="Dictation question"]')).equals(null)
+    // Answered, the question shrinks out of the chat.
+    await page.waitForSelector('[aria-label="Dictation question"]', {
+      hidden: true
+    })
     await waitSave(false)
     await tap('Cancel')
   })
@@ -1370,6 +1380,8 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await page.waitForSelector('[aria-label="Save Rosters"]', {
       timeout: 30000
     })
+    // As in `openRosters`: a tap waits for the sheet to come to rest.
+    await session.m.waitForAnimationToEnd()
   }
 
   it('S1: opens the sheet on Defense of the side in the field with a substitution said on the scoring screen by a jersey both teams wear, and saves it', async function () {
@@ -1418,6 +1430,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     expect(await slot('P')).includes('Soto')
     await waitSave(false)
     await tap('Cancel')
+    await closeRosters()
     await scoringMicBackOn()
     expect(await page.$('[aria-label="Undo Set team roster"]')).equals(null)
     await waitSaved()
@@ -1617,7 +1630,7 @@ export async function runLineupScenario(
 
 export const LINEUP_SCENARIOS = {
   roster: [
-    'E1: labels the tabs Roster, Lineup and Defense over a bar of Cancel, a round mic and a dim Save, Create Player the last roster row',
+    'E1: labels the tabs Roster, Lineup and Defense over a bar of Back, a round mic and a dim Save, Create Player the last roster row',
     'E2: lights Save Rosters for a moved batter, dims it when he is moved back, and keeps a saved order',
     'E3: builds the lineup by dragging from the roster, reordering and removing, and keeps it',
     'E4: places a bench player at short, clears center and moves a fielder, and keeps the field',

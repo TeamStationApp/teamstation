@@ -23,6 +23,7 @@ import {
   sleep,
   until
 } from '../../../rigs/scoring/phoneScorer'
+import { backFromRosters } from '../../../rigs/scoring/rosterFooter'
 
 /**
  * The roster editor's defense and its player form on a phone, in the app
@@ -250,7 +251,7 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
     await tap('Set Team Rosters')
     await tap('Defense')
     await m.assertVisible({ text: actionPattern('Clear P') })
-    await tap('Cancel')
+    await backFromRosters(m)
     await shot('reopened-cancelled')
     await tap('Undo Set team roster')
     log('PASS Save/reopen and Undo')
@@ -300,7 +301,9 @@ async function acceptance(ctx: HarnessContext): Promise<void> {
     await m.assertVisible({ text: actionPattern('Clear P') })
     await noRosterCard('Player 14')
     log('PASS scroll lower roster and drag upward to field')
+    // Cancel puts the defense back in the sheet, which stays open.
     await tap('Cancel')
+    await backFromRosters(m)
     await tap('Open scoring menu')
     await tap('Set Team Rosters')
     await tap('Defense')

@@ -1,6 +1,7 @@
 import React from 'react'
 import { Pressable, Text, View } from 'react-native'
 
+import { FadeLayers } from '../components/FadeLayers'
 import type { BaseProjection } from '../field/fieldTypes'
 import { useTheme } from '../theme/ThemeContext'
 import { defensiveRosterLabel, defensiveRosterName } from './currentSetup'
@@ -181,13 +182,18 @@ function RunnerOption({
   )
 }
 
-/** Native views and web views use the same camera-projected base coordinates. */
+/**
+ * The bases to choose on the field, fading in and out as they are `shown`.
+ * Native views and web views use the same camera-projected base coordinates.
+ */
 export function TiebreakerBases({
+  shown,
   projection,
   occupied,
   onChoose,
   onCancel
 }: {
+  shown: boolean
   projection?: BaseProjection
   occupied: ReadonlyArray<number | null>
   onChoose: (base: number) => void
@@ -198,8 +204,8 @@ export function TiebreakerBases({
   return (
     // The field's controls are drawn after it, and on a phone Cancel lies over
     // their second row, so it draws above them; elsewhere touches pass through.
-    <View
-      pointerEvents="box-none"
+    <FadeLayers
+      layerKey={shown ? 'bases' : null}
       style={{ position: 'absolute', inset: 0, zIndex: 1 }}
     >
       {[1, 2, 3].map(base => {
@@ -272,6 +278,6 @@ export function TiebreakerBases({
           Cancel
         </Text>
       </Pressable>
-    </View>
+    </FadeLayers>
   )
 }

@@ -16,12 +16,14 @@ import { baseIds, freshGame, overrideOf } from '../../common/scoring/rules'
 import { applyAction, ScoringSession } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import { pass } from '../../test/easedIn'
 import { stubFieldInsets } from '../../test/fieldInsetsStub'
 import { mintedRosterEntry } from '../../test/mintedRosterEntry'
 import {
   priorRunnerFixture,
   priorRunnerRoster
 } from '../../test/priorRunnerFixture'
+import { leaveRosters } from '../../test/rosterSheet'
 import { F } from '../../test/scoringGames'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
 import { testCachingClient } from '../../test/testCachingClient'
@@ -1198,8 +1200,11 @@ describe('scoring screen field wiring', function () {
         null
       )
       expect(fullNamesShown()).deep.equals([])
+      // The picker's Cancel, and once that has gone the sheet's.
       await click('Cancel')
+      await pass(50)
       await click('Cancel')
+      await pass(50)
       await step(() => field().onPlayerTap?.('empty-P'))
       expect(
         document.querySelector(
@@ -1295,6 +1300,7 @@ describe('scoring screen field wiring', function () {
           if (route === 'menu') {
             await click('Open scoring menu')
             await click('Set Team Rosters')
+            await click('Lineup')
           } else
             await step(() => {
               props().setupToast?.onSetLineup?.()
@@ -1305,15 +1311,14 @@ describe('scoring screen field wiring', function () {
           jersey == null ? '1. Mike T' : '1. #99 Mike T'
         )
         expect(live.state.gameData.players[id]).deep.equals(savedPlayer)
-        // The game has recorded nothing, so Save Rosters is lit to accept
-        // its lineups. The roster's current labels are shown, not saved:
-        // Cancel logs no roster.
+        // The roster's current labels are shown, not saved: they change
+        // nothing, so Save Rosters is dark, and Back logs no roster.
         expect(
           document
             .querySelector('[aria-label="Save Rosters"]')!
             .getAttribute('aria-disabled')
-        ).equals(null)
-        await click('Cancel')
+        ).equals('true')
+        await leaveRosters()
         expect(
           live.actions.some(
             action => action.type === 'lineup' && action.kind === 'roster'
@@ -1770,6 +1775,14 @@ describe('scoring screen field wiring', function () {
         await step(() => field().onPlayerTap?.('empty-RF'))
       if (route === 'lineup') {
         await step(() => props().setupToast?.onSetLineup?.())
+        // An edit: an unchanged roster has nothing to save.
+        await step(() => {
+          document
+            .querySelector<HTMLElement>(
+              '[aria-label="Add Player 9 to Lineup"]'
+            )!
+            .click()
+        })
         await step(() => {
           document
             .querySelector<HTMLElement>('[aria-label="Save Rosters"]')!
@@ -1811,6 +1824,10 @@ describe('scoring screen field wiring', function () {
       await first.flush()
       const saved = await ScoringSession.open(store, 'g1', context)
       expect(saved.state.liveData.linescore.balls).equals(2)
+      if (route === 'lineup')
+        expect(
+          saved.state.liveData.boxscore.teams.away.battingOrder
+        ).has.length(9)
       if (route === 'defender')
         expect(saved.state.liveData.linescore.defense.P?.id).equals(
           prepared.liveData.boxscore.teams.home.defense.C

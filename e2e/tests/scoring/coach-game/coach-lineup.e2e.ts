@@ -8,6 +8,9 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { stackSql } from '../../../rigs/coach/coachApp'
+import { rest, sampleStep, slowMotion } from '../../../rigs/scoring/motionSteps'
+import { micAtRest, swapLastBatters } from '../../../rigs/scoring/rosterFooter'
 
 /**
  * Coach Game end to end on the web: a head coach's own team in a game, in
@@ -75,14 +78,26 @@ const VISITORS = [
   'Valdez'
 ]
 
-/** Every API response's method, path and status, from before the page runs. */
+/**
+ * Every API response's method, path and status, from before the page runs.
+ * With `window.__holdHealth` set, the server's word on what it offers waits
+ * for `window.__releaseHealth()`, and is then the server's own.
+ */
 const RESPONSES = `
+  const healthWaiting = [];
+  window.__releaseHealth = () => {
+    window.__holdHealth = false;
+    healthWaiting.splice(0).forEach(go => { go() });
+  };
   window.__responses = [];
   const ownFetch = window.fetch.bind(window);
   window.fetch = (input, init) => {
     const url = typeof input === 'string' ? input : String(input && input.url ? input.url : input);
     const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
-    return ownFetch(input, init).then(answer => {
+    const held = window.__holdHealth === true && new URL(url, location.href).pathname === '/api/v1/health'
+      ? new Promise(resolve => { healthWaiting.push(resolve) })
+      : Promise.resolve();
+    return held.then(() => ownFetch(input, init)).then(answer => {
       window.__responses.push({ method, url, status: answer.status });
       return answer;
     });
@@ -330,8 +345,9 @@ class Web {
     await this.page.waitForSelector('[data-roster-target="lineup-0"]')
   }
 
-  /** The batting order shown, by name. */
+  /** The batting order shown, by name, once its fades are over. */
   async lineup(): Promise<string[]> {
+    await this.m.waitForAnimationToEnd()
     return await this.page.$$eval(
       '[data-roster-target^="lineup-"][data-roster-player]',
       nodes =>
@@ -436,6 +452,8 @@ class Web {
         )
       }
     }
+    // A tab just opened is still easing its line in above the rows.
+    await this.m.waitForAnimationToEnd()
     const start = await at(source, 'middle')
     const bottom = await at(target, 'bottom')
     // The old run read the target once the row had lifted, when the rows
@@ -498,15 +516,197 @@ class Web {
 }
 
 async function setUp(
-  ctx: HarnessContext
+  ctx: HarnessContext,
+  { reducedMotion = false, holdHealth = false } = {}
 ): Promise<{ fixture: Lineup; coach: Web }> {
   const fixture = await lineupWorld(ctx)
   const session = await ctx.browser(
     { width: WIDTH, height: HEIGHT },
-    { beforeLoad: RESPONSES }
+    {
+      reducedMotion,
+      beforeLoad: `${holdHealth ? 'window.__holdHealth = true;' : ''}${RESPONSES}`
+    }
   )
   session.page.setDefaultTimeout(30000)
   return { fixture, coach: new Web(ctx, session, fixture) }
+}
+
+/** One change of a walk: made as it is, measured, or filmed. */
+type Step = (label: string, act: () => Promise<void>) => Promise<void>
+
+/**
+ * The other scorekeeper saves under a coach's edit, and Cancel takes theirs:
+ * the message grows in over his lineup, and shrinks away.
+ */
+async function conflictWalk(
+  ctx: HarnessContext,
+  { fixture, coach }: { fixture: Lineup; coach: Web },
+  begin: () => Promise<void>,
+  step: Step
+): Promise<void> {
+  await coach.as('headCoach')
+  await coach.coachGame()
+  await coach.tap('Lineup', 'tab')
+  await coach.page.waitForSelector('[data-roster-target="lineup-0"]')
+  const before = await coach.lineup()
+  await coach.tap('Remove Canha')
+  await coach.page.waitForSelector('[aria-label="Remove Canha"]', {
+    hidden: true
+  })
+  const mine = await coach.lineup()
+  expect(mine).not.includes('Canha')
+  // The scorekeeper's session moves his leadoff to third and saves it.
+  const theirs = [before[1], before[2], before[0], ...before.slice(3)]
+  await begin()
+  await step('the message grows in', async () => {
+    await score(ctx, fixture, game => {
+      const order = [...game.liveData.boxscore.teams.home.battingOrder]
+      order.splice(2, 0, order.shift())
+      return [{ type: 'lineup', kind: 'battingOrder', side: 'home', order }]
+    })
+    await coach.page.waitForSelector('[data-testid="Roster conflict"]', {
+      timeout: 15000
+    })
+  })
+  expect(
+    await coach.page.$eval('[data-testid="Roster conflict"]', node =>
+      String(node.textContent)
+    )
+  ).equals(BANNER)
+  expect(await coach.lineup()).deep.equals(mine)
+  await step('Cancel takes theirs and the message shrinks away', async () => {
+    await coach.tap('Cancel')
+    await coach.waitLineup(theirs)
+    await coach.page.waitForSelector('[data-testid="Roster conflict"]', {
+      hidden: true
+    })
+  })
+  expect(await coach.saveDisabled()).equals(true)
+}
+
+/** The footer's left button and microphone, and Save Rosters as it is drawn. */
+interface CoachFooter {
+  left: 'Cancel' | 'Back' | 'nothing'
+  mic: number
+  save: { width: number; opacity: number; label: string }
+}
+
+async function coachFooter(coach: Web): Promise<CoachFooter> {
+  return await coach.page.evaluate(() => {
+    const shown = (name: string): boolean =>
+      document.querySelector(
+        `[data-testid="Roster ${name}"]:not([aria-hidden="true"], [aria-hidden="true"] *)`
+      ) != null
+    const mic = document.querySelector('[data-testid="Roster mic"]')
+    const save = document.querySelector('[aria-label="Save Rosters"]')!
+    // What dims it is a view around it.
+    let opacity = 1
+    for (
+      let over: Element | null = save;
+      over != null;
+      over = over.parentElement
+    )
+      opacity *= Number(getComputedStyle(over).opacity)
+    return {
+      left: shown('cancel')
+        ? ('Cancel' as const)
+        : shown('back')
+          ? ('Back' as const)
+          : ('nothing' as const),
+      mic: mic == null ? 0 : mic.getBoundingClientRect().width,
+      save: {
+        width: save.getBoundingClientRect().width,
+        opacity,
+        label: getComputedStyle(save.querySelector('[dir="auto"]')!).fontSize
+      }
+    }
+  })
+}
+
+/** Waits until Cancel has come, or has gone. */
+async function cancelShown(coach: Web, shown: boolean): Promise<void> {
+  await coach.page.waitForFunction(
+    (wanted: boolean) =>
+      (document.querySelector(
+        '[data-testid="Roster cancel"]:not([aria-hidden="true"], [aria-hidden="true"] *)'
+      ) !=
+        null) ===
+      wanted,
+    { timeout: 15000 },
+    shown
+  )
+}
+
+/** C11's footer: the microphone comes, then Cancel comes and goes twice. */
+async function footerWalk(
+  { coach }: { coach: Web },
+  begin: () => Promise<void>,
+  step: Step,
+  keep: (name: string) => Promise<void>
+): Promise<void> {
+  await coach.as('headCoach')
+  await coach.coachGame()
+  await coach.tap('Lineup', 'tab')
+  await coach.page.waitForSelector('[data-roster-target="lineup-0"]')
+  await coach.m.waitForAnimationToEnd()
+  // Nothing edited, and no word yet on whether the server dictates.
+  const clean = await coachFooter(coach)
+  expect(clean.left).equals('nothing')
+  expect(clean.mic).lessThan(1)
+  expect(await coach.saveDisabled()).equals(true)
+  expect(clean.save.opacity).lessThan(1)
+  // The way back is the header's.
+  expect((await coach.box('[aria-label="Back"]')).x).lessThan(40)
+  await begin()
+  await step('the microphone eases in', async () => {
+    await coach.page.evaluate(() => {
+      ;(window as any).__releaseHealth()
+    })
+    await micAtRest(coach.page)
+  })
+  const heard = await coachFooter(coach)
+  expect(heard.mic).greaterThan(40)
+  expect(heard.save.width).lessThan(clean.save.width)
+  expect(heard.save.label).equals(clean.save.label)
+  expect(heard.left).equals('nothing')
+  await keep('after-coach-clean.png')
+  const before = await coach.lineup()
+  const edit = async (): Promise<void> => {
+    await coach.tap('Remove Canha')
+    await cancelShown(coach, true)
+    await coach.waitSave(false)
+  }
+  await step('an edit brings Cancel', edit)
+  expect(await coach.lineup()).not.includes('Canha')
+  const edited = await coachFooter(coach)
+  expect(edited.left).equals('Cancel')
+  expect(edited.save.opacity).closeTo(1, 0.01)
+  expect(edited.save.width).closeTo(heard.save.width, 0.5)
+  await keep('after-coach-edited.png')
+  await step('Cancel drops the edit and goes', async () => {
+    await coach.tap('Cancel')
+    await cancelShown(coach, false)
+    await coach.waitLineup(before)
+  })
+  expect(new URL(coach.page.url()).pathname).includes('/coach/')
+  expect(await coach.saveDisabled()).equals(true)
+  await step('a second edit brings it again', edit)
+  const mine = await coach.lineup()
+  await step('a save takes Cancel away and dims Save Rosters', async () => {
+    await coach.tapEnabled('Save Rosters')
+    await coach.waitSave(true)
+    await cancelShown(coach, false)
+  })
+  expect(await coach.lineup()).deep.equals(mine)
+  expect((await coachFooter(coach)).save.opacity).lessThan(1)
+}
+
+/** The home lineup on screen, by gumbo id. */
+async function orderShown(coach: Web): Promise<number[]> {
+  return await coach.page.$$eval(
+    '[data-roster-target^="lineup-"][data-roster-player]',
+    nodes => nodes.map(node => Number(node.getAttribute('data-roster-player')))
+  )
 }
 
 export default defineHarness({
@@ -560,6 +760,10 @@ export default defineHarness({
       }
       await coach.as('headCoach')
       await coach.coachGame()
+      // An edit first, or there is nothing to save.
+      await swapLastBatters(coach.page, async label => {
+        await coach.tap(label)
+      })
       let since = await coach.responses()
       await coach.tapEnabled('Save Rosters')
       expect((await coach.response(since, 'POST', '/lineups')).status).equals(
@@ -753,22 +957,23 @@ export default defineHarness({
       const roster = await coach.box('[aria-label="Roster"][role="tab"]')
       expect(pill.y + pill.height).lessThan(roster.y + 1)
       // The bar, as the scorekeeper's: the round mic in the middle and
-      // taller than Save, and Cancel, a red button as large as Save, left of
-      // it on Save's row.
+      // taller than Save, and left of it the room Cancel takes, as wide as
+      // Save, empty while nothing is edited.
+      await micAtRest(coach.page)
       const bar = await coach.box('[data-testid="Roster footer bar"]')
       const add = await coach.box('[aria-label="Create Player"]')
       const mic = await coach.box('[data-testid="Roster mic"]')
       const save = await coach.box('[aria-label="Save Rosters"]')
-      const cancel = await coach.box('[aria-label="Cancel"]')
+      const room = await coach.box('[data-testid="Roster cancel box"]')
+      expect(await coach.page.$('[data-testid="Roster cancel"]')).equals(null)
+      expect(await coach.page.$('[data-testid="Roster back"]')).equals(null)
       expect(await coach.text()).includes('Create Player')
       expect(add.x).lessThan(mic.x)
       expect(mic.x + mic.width).lessThan(save.x + 1)
       expect(mic.x + mic.width / 2).closeTo(bar.x + bar.width / 2, 1)
       expect(mic.height).closeTo(save.height + 12, 0.5)
-      expect(cancel.x + cancel.width).lessThan(mic.x + 1)
-      expect(cancel.y + cancel.height / 2).closeTo(save.y + save.height / 2, 4)
-      expect(cancel.width).closeTo(save.width, 1)
-      expect(cancel.height).closeTo(save.height, 1)
+      expect(room.x + room.width).lessThan(mic.x + 1)
+      expect(room.width).closeTo(save.width, 1)
       expect(bar.y + bar.height).lessThan(HEIGHT + 1)
     },
 
@@ -899,8 +1104,8 @@ export default defineHarness({
       await coach.coachGame()
       await coach.tap('Lineup', 'tab')
       await coach.page.waitForSelector('[data-roster-target="lineup-0"]')
-      // The game holds no lineup for his side yet: Save is lit as it stands.
-      expect(await coach.saveDisabled()).equals(false)
+      // The game holds no lineup for his side yet, but he has edited nothing.
+      expect(await coach.saveDisabled()).equals(true)
       await coach.dragAfter(0, 2)
       const mine = await coach.lineup()
       expect(mine.slice(0, 3)).deep.equals(['Lindor', 'Alonso', 'Ohtani'])
@@ -915,7 +1120,7 @@ export default defineHarness({
       await coach.scoreGame()
       await coach.openRosters()
       expect(await coach.lineup()).deep.equals(mine)
-      await coach.tap('Cancel')
+      await coach.tap('Back')
       // Not started by it: still scheduled, not live.
       const game = await (
         await clientAs(ctx, fixture, 'headCoach')
@@ -976,35 +1181,147 @@ export default defineHarness({
     },
 
     'c7-warns-when-scorekeeper-saves-under-him': async ctx => {
-      const { fixture, coach } = await setUp(ctx)
-      await coach.as('headCoach')
-      await coach.coachGame()
-      await coach.tap('Lineup', 'tab')
-      await coach.page.waitForSelector('[data-roster-target="lineup-0"]')
-      const before = await coach.lineup()
-      await coach.tap('Remove Canha')
-      const mine = await coach.lineup()
-      expect(mine).not.includes('Canha')
-      // The scorekeeper's session moves his leadoff to third and saves it.
-      const theirs = [before[1], before[2], before[0], ...before.slice(3)]
-      await score(ctx, fixture, game => {
-        const order = [...game.liveData.boxscore.teams.home.battingOrder]
-        order.splice(2, 0, order.shift())
-        return [{ type: 'lineup', kind: 'battingOrder', side: 'home', order }]
-      })
-      await coach.page.waitForSelector('[data-testid="Roster conflict"]', {
-        timeout: 15000
-      })
-      expect(
-        await coach.page.$eval('[data-testid="Roster conflict"]', node =>
-          String(node.textContent)
+      const measured = await setUp(ctx)
+      await conflictWalk(
+        ctx,
+        measured,
+        async () => {
+          await slowMotion(measured.coach.page)
+        },
+        async (label, act) => {
+          await sampleStep(ctx, measured.coach.page, label, act, {
+            // Up with the message as it shrinks away above him, then down to
+            // his place once the scorekeeper's order has been read.
+            ignore: [/Ohtani$/, '×']
+          })
+        }
+      )
+      const seen = await setUp(ctx)
+      const path = ctx.artifact('message-motion.mp4')
+      await conflictWalk(
+        ctx,
+        seen,
+        async () => {
+          await seen.coach.m.startRecording({ path })
+        },
+        async (_, act) => {
+          await act()
+          await rest()
+        }
+      )
+      await seen.coach.m.stopRecording({ path })
+    },
+
+    // E7: nothing edited, the coach's bar is Save Rosters, dark, and the
+    // microphone once the server says it dictates.
+    'c11-clean-footer-has-no-cancel': async ctx => {
+      for (const reducedMotion of [false, true]) {
+        const world = await setUp(ctx, { reducedMotion, holdHealth: true })
+        const { coach } = world
+        await footerWalk(
+          world,
+          async () => {
+            await slowMotion(coach.page)
+          },
+          async (label, act) => {
+            await sampleStep(ctx, coach.page, label, act, { reducedMotion })
+          },
+          async name => {
+            if (!reducedMotion) await coach.shot(name)
+          }
         )
-      ).equals(BANNER)
-      expect(await coach.lineup()).deep.equals(mine)
-      await coach.tap('Cancel')
-      await coach.waitLineup(theirs)
-      expect(await coach.page.$('[data-testid="Roster conflict"]')).equals(null)
-      expect(await coach.saveDisabled()).equals(true)
+      }
+      const seen = await setUp(ctx, { holdHealth: true })
+      const path = ctx.artifact('coach-footer-motion.mp4')
+      await footerWalk(
+        seen,
+        async () => {
+          await seen.coach.m.startRecording({ path })
+          await rest()
+        },
+        async (_, act) => {
+          await act()
+          await rest()
+        },
+        async () => undefined
+      )
+      await seen.coach.m.stopRecording({ path })
+    },
+
+    // E8: the visitors' coach, who cannot see the coach's team, saves first
+    // and leaves its side in roster order. The coach's own default waits for
+    // his save, but is no edit of his to cancel.
+    'c12-own-default-can-be-saved': async ctx => {
+      for (const differs of [true, false]) {
+        const { fixture, coach } = await setUp(ctx)
+        const home = fixture.teams.home
+        // His default is not there yet: the visitors' save is to leave roster
+        // order, whatever he has.
+        await coach.as('awayCoach')
+        await coach.coachGame()
+        await swapLastBatters(coach.page, async label => {
+          await coach.tap(label)
+        })
+        await coach.tapEnabled('Save Rosters')
+        await coach.waitSave(true)
+        // The team's default, made of what the save left on its side.
+        const client = await clientAs(ctx, fixture, 'headCoach')
+        const stored = async (): Promise<any> =>
+          (await client.gameLineups(fixture.gameId)).home.current
+        const until = Date.now() + 15000
+        while ((await stored()) == null && Date.now() < until) await sleep(300)
+        const left = await stored()
+        const rosterOrder: number[] = left.batters.map(
+          (player: any) => player.gumboId
+        )
+        const person = (
+          player: { gumboId: number; jersey: string } | null
+        ): unknown =>
+          player == null
+            ? null
+            : { gumboId: player.gumboId, jersey: player.jersey }
+        const batters: unknown[] = left.batters.map(person)
+        if (differs) batters.splice(1, 0, batters.shift())
+        await stackSql(
+          ctx,
+          'update teams set default_lineup = $1::jsonb where id = $2',
+          [
+            JSON.stringify({
+              lineup: {
+                batters,
+                defense: Object.fromEntries(
+                  Object.entries(left.defense).map(([position, player]) => [
+                    position,
+                    person(player as never)
+                  ])
+                )
+              },
+              fromGameId: null,
+              setAt: new Date().toISOString()
+            }),
+            home
+          ]
+        )
+        const his = differs
+          ? [rosterOrder[1], rosterOrder[0], ...rosterOrder.slice(2)]
+          : rosterOrder
+        await coach.as('headCoach')
+        await coach.coachGame()
+        await coach.tap('Lineup', 'tab')
+        await coach.page.waitForSelector('[data-roster-target="lineup-0"]')
+        await coach.m.waitForAnimationToEnd()
+        expect(await orderShown(coach)).deep.equals(his)
+        expect((await coachFooter(coach)).left).equals('nothing')
+        expect(await coach.saveDisabled()).equals(!differs)
+        if (!differs) continue
+        await coach.shot('after-coach-own-default.png')
+        await coach.tapEnabled('Save Rosters')
+        await coach.waitSave(true)
+        await coach.as('scorekeeper')
+        await coach.scoreGame()
+        await coach.openRosters()
+        expect(await orderShown(coach)).deep.equals(his)
+      }
     },
 
     'c8-keeps-staged-change-refused-mid-play': async ctx => {
@@ -1032,7 +1349,7 @@ export default defineHarness({
       )
       // Kept as saved on the screen, and held for the coach to send again or
       // drop, as on the phone (Intake 9 of #358); the server's is unchanged.
-      expect(await coach.lineup()).deep.equals(staged)
+      await coach.waitLineup(staged)
       expect(
         (await client.gameLineups(fixture.gameId)).home.current
       ).deep.equals(before)

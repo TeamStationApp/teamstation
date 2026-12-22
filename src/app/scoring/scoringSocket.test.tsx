@@ -37,6 +37,7 @@ import {
   withoutNames
 } from '../../common/scoring/storedNames'
 import { dictatingHealth, FakeDictationSocket } from '../../test/dictationFakes'
+import { cancelRosters, leaveRosters } from '../../test/rosterSheet'
 import { PLAN_SWAPPED } from '../../test/scoringPlans'
 import { scoringRoster } from '../../test/scoringSession'
 import { testCachingClient } from '../../test/testCachingClient'
@@ -429,8 +430,21 @@ async function scoring(
   const client = testCachingClient()
   if (options.dictation === true) client.health = dictatingHealth
   client.game = async () => gameFixture
-  client.roster = async teamId =>
-    scoringRoster(teamId === gameFixture.awayTeamId ? 1 : 10)
+  client.roster = async teamId => {
+    const away = teamId === gameFixture.awayTeamId
+    return (
+      rosters?.value[away ? 'away' : 'home'] ?? scoringRoster(away ? 1 : 10)
+    )
+  }
+  // Rosters are read for those who manage them, which the scorekeeper does.
+  if (rosters != null)
+    client.myRoles = async () => ({
+      teams: {
+        [gameFixture.awayTeamId]: ['scorekeeper'],
+        [gameFixture.homeTeamId]: ['scorekeeper']
+      },
+      guardianOf: []
+    })
   client.gameLineups = async () =>
     ({ digest: digest.value }) as unknown as GameLineupsResponse
   const inningReads: string[] = []
@@ -829,6 +843,8 @@ describe('the scoring screen on the game socket', function () {
     await click('Ball')
     await click('Open scoring menu')
     await click('Set Team Rosters')
+    await settle()
+    await click('Lineup')
     await settle()
     const last = [
       ...document.querySelectorAll<HTMLElement>('[aria-label^="Reorder "]')
@@ -1772,6 +1788,8 @@ describe('the scoring screen on the game socket', function () {
     await click('Open scoring menu')
     await click('Set Team Rosters')
     await settle()
+    await click('Lineup')
+    await settle()
     // A pitch is in: the last two batters change places.
     const last = [
       ...document.querySelectorAll<HTMLElement>('[aria-label^="Reorder "]')
@@ -1862,6 +1880,201 @@ describe('the scoring screen on the game socket', function () {
     expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
   })
 
+  it('offers no Undo of a roster only a read brought in, before a pitch or after its Undo', async function () {
+    const rosters = {
+      value: { away: scoringRoster(1), home: scoringRoster(10) }
+    }
+    const { changes, session } = await scoring({ rosters })
+    expect(shown('Nothing to undo')).equals(true)
+    rosters.value = grownRosters()
+    await changes.plays()
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+    expect(shown('Nothing to undo')).equals(true)
+    expect(shown('Undo Last play')).equals(false)
+    expect(document.body.textContent).not.includes('Roster changed')
+    await click('Ball')
+    expect(shown('Undo Ball')).equals(true)
+    await click('Undo Ball')
+    await settle()
+    expect(shown('Nothing to undo')).equals(true)
+    expect(shown('Undo Last play')).equals(false)
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+  })
+
+  it('offers no Undo of a roster a read brought in once a pitch saved with it is read back and undone', async function () {
+    const rosters = {
+      value: { away: scoringRoster(1), home: scoringRoster(10) }
+    }
+    // The server names the stored roster's players in its own form, so the
+    // read after the save is taken up.
+    const { adopted, changes, session } = await scoring({
+      rosters,
+      namesInParts: true
+    })
+    rosters.value = grownRosters()
+    await changes.plays()
+    expect(shown('Nothing to undo')).equals(true)
+    await click('Ball')
+    await settle()
+    await session().flush()
+    await changes.plays()
+    expect(adopted.at(-1)).equals(true)
+    expect(shown('Undo Ball')).equals(true)
+    await click('Undo Ball')
+    await settle()
+    expect(document.body.textContent).includes('0 balls 0 strikes')
+    expect(shown('Nothing to undo')).equals(true)
+    expect(shown('Undo Last play')).equals(false)
+    expect(session().scoredActions).deep.equals([])
+    expect(session().state.gameData.players[30]).not.equals(undefined)
+  })
+
+  it('recovers no lineup in the save after a read that took up a roster nobody scored, and does in the one after a roster save', async function () {
+    const rosters = {
+      value: { away: scoringRoster(1), home: scoringRoster(10) }
+    }
+    const { adopted, changes, session, store } = await scoring({
+      rosters,
+      namesInParts: true
+    })
+    const sent: SaveChange[] = []
+    const { save } = store
+    store.save = async (gameId, change) => {
+      sent.push(change)
+      return await save(gameId, change)
+    }
+    rosters.value = grownRosters()
+    await changes.plays()
+    await click('Ball')
+    await settle()
+    await session().flush()
+    await changes.plays()
+    expect(adopted.at(-1)).equals(true)
+    const before = sent.length
+    await click('Called Strike')
+    await settle()
+    await session().flush()
+    expect(sent.length).greaterThan(before)
+    for (const change of sent.slice(before)) {
+      expect(change.scoringMutation).not.equals(undefined)
+      expect(change.deviceLineupRecovery).equals(undefined)
+    }
+    // Undone, the roster is no more a change of this device's than it was.
+    const undone = sent.length
+    await click('Undo Called Strike')
+    await settle()
+    await session().flush()
+    expect(sent.length).greaterThan(undone)
+    for (const change of sent.slice(undone))
+      expect(change.deviceLineupRecovery).equals(undefined)
+    // One somebody scored here is sent with what recovers it.
+    const scored = sent.length
+    await saveRosters(session)
+    expect(
+      sent.slice(scored).some(change => change.deviceLineupRecovery != null)
+    ).equals(true)
+  })
+
+  it('still offers the Undo of a roster saved here over one a read brought in, once both are read back', async function () {
+    const rosters = {
+      value: { away: scoringRoster(1), home: scoringRoster(10) }
+    }
+    const { adopted, changes, other, session } = await scoring({
+      rosters,
+      namesInParts: true
+    })
+    rosters.value = grownRosters()
+    await changes.plays()
+    await click('Ball')
+    await settle()
+    await session().flush()
+    const orders = (): number[][] => {
+      const { away, home } = setupOf(session().state).sides
+      return [away.battingOrder, home.battingOrder]
+    }
+    const before = orders()
+    await saveRosters(session)
+    expect(shown('Undo Set team roster')).equals(true)
+    const saved = orders()
+    expect(saved).not.deep.equals(before)
+    // Another device's pitch has the whole log read back over ours.
+    const peer = await other()
+    expect(peer.apply({ type: 'pitch', call: 'C' }).problems).deep.equals([])
+    await peer.flush()
+    await changes.plays()
+    expect(adopted.at(-1)).equals(true)
+    expect(document.body.textContent).includes('1 balls 1 strikes')
+    expect(session().scoredActions).length(4)
+    await click('Undo Last play')
+    await settle()
+    expect(document.body.textContent).includes('1 balls 0 strikes')
+    expect(document.body.textContent).includes('Roster changed')
+    expect(orders()).deep.equals(saved)
+    await click('Undo Last play')
+    await settle()
+    expect(orders()).deep.equals(before)
+    await click('Undo Last play')
+    await settle()
+    expect(document.body.textContent).includes('0 balls 0 strikes')
+    expect(shown('Nothing to undo')).equals(true)
+  })
+
+  it('still offers the Undo of a roster another device saved over one a read brought in', async function () {
+    const rosters = {
+      value: { away: scoringRoster(1), home: scoringRoster(10) }
+    }
+    const { changes, other, session } = await scoring({
+      rosters,
+      namesInParts: true
+    })
+    rosters.value = grownRosters()
+    await changes.plays()
+    expect(shown('Nothing to undo')).equals(true)
+    const coach = await other()
+    const setup = setupOf(coach.state)
+    const [first, second, ...rest] = setup.sides.home.battingOrder
+    setup.sides.home.battingOrder = [second, first, ...rest]
+    expect(
+      coach.apply({ type: 'lineup', kind: 'roster', setup }).problems
+    ).deep.equals([])
+    await coach.flush()
+    await changes.plays()
+    // Read once more: what is marked now came through a read already.
+    await changes.plays()
+    expect(setupOf(session().state).sides.home.battingOrder).deep.equals(
+      setup.sides.home.battingOrder
+    )
+    expect(session().scoredActions).length(2)
+    expect(shown('Undo Last play')).equals(true)
+    expect(document.body.textContent).includes('Roster changed')
+    await click('Undo Last play')
+    await settle()
+    expect(setupOf(session().state).sides.home.battingOrder).deep.equals([
+      first,
+      second,
+      ...rest
+    ])
+    expect(shown('Nothing to undo')).equals(true)
+  })
+
+  it('names the pitch an Undo takes back when the game opens with a roster read in after it', async function () {
+    const rosters = {
+      value: { away: scoringRoster(1), home: scoringRoster(10) }
+    }
+    const { session, reopen } = await scoring({ rosters })
+    await click('Ball')
+    await session().flush()
+    rosters.value = grownRosters()
+    await reopen()
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+    expect(shown('Undo Last play')).equals(true)
+    expect(document.body.textContent).not.includes('Roster changed')
+    await click('Undo Last play')
+    await settle()
+    expect(document.body.textContent).includes('0 balls 0 strikes')
+    expect(shown('Nothing to undo')).equals(true)
+  })
+
   it('keeps the Undo of its roster save when a read reconciles the team rosters', async function () {
     const rosters = {
       value: { away: scoringRoster(1), home: scoringRoster(10) }
@@ -1870,6 +2083,8 @@ describe('the scoring screen on the game socket', function () {
     await click('Ball')
     await click('Open scoring menu')
     await click('Set Team Rosters')
+    await settle()
+    await click('Lineup')
     await settle()
     const last = [
       ...document.querySelectorAll<HTMLElement>('[aria-label^="Reorder "]')
@@ -1896,6 +2111,8 @@ describe('the scoring screen on the game socket', function () {
   async function saveRosters(session: () => GameSession): Promise<void> {
     await click('Open scoring menu')
     await click('Set Team Rosters')
+    await settle()
+    await click('Lineup')
     await settle()
     const last = [
       ...document.querySelectorAll<HTMLElement>('[aria-label^="Reorder "]')
@@ -2694,9 +2911,11 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
     await click('Open scoring menu')
     await click('Set Team Rosters')
     await settle()
+    await click('Lineup')
+    await settle()
     // Reading the digest does not hold up reading the game.
     expect(reloads).deep.equals([false])
-    await click('Cancel')
+    await leaveRosters()
     await settle()
     expect(document.body.textContent).includes('1 balls 0 strikes')
   })
@@ -2705,6 +2924,8 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
     const { changes, other, digest } = await scoring()
     await click('Open scoring menu')
     await click('Set Team Rosters')
+    await settle()
+    await click('Lineup')
     await settle()
     const before = order()
     expect(before).length(9)
@@ -2719,13 +2940,15 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
     // Its echo, heard again, changes nothing.
     await changes.lineups('d2')
     expect(order()).deep.equals(theirs)
-    await click('Cancel')
+    await leaveRosters()
   })
 
   it('refreshes a clean roster when its first remote reload is deferred', async () => {
     const { changes, other, digest, session } = await scoring()
     await click('Open scoring menu')
     await click('Set Team Rosters')
+    await settle()
+    await click('Lineup')
     await settle()
     const before = order()
     const theirs = await swapLeadoff(await other())
@@ -2755,6 +2978,8 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
     await click('Open scoring menu')
     await click('Set Team Rosters')
     await settle()
+    await click('Lineup')
+    await settle()
     const before = order()
     // A scorer without roster rights makes placeholders from Create Player.
     const sheet = 'Number of placeholder players'
@@ -2781,10 +3006,38 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
     expect(document.querySelector('[data-testid="scoringNotice"]')).equals(null)
   })
 
-  it('warns over a dirty draft and keeps it; Cancel takes theirs', async function () {
-    const { changes, other, digest } = await scoring()
+  it('reads the rosters again on Cancel, so that a player made on the sheet is on its roster', async function () {
+    const rosters = {
+      value: { away: scoringRoster(1), home: scoringRoster(10) }
+    }
+    await scoring({ rosters })
     await click('Open scoring menu')
     await click('Set Team Rosters')
+    await settle()
+    // Made since the sheet opened: the server's roster has him.
+    const made = { ...scoringRoster(40)[0], shortName: 'Shohei O' }
+    rosters.value = {
+      away: [...rosters.value.away, made],
+      home: [...rosters.value.home, made]
+    }
+    const rows = (): string =>
+      document.querySelector('[data-testid="Edit roster players"]')!
+        .textContent!
+    expect(rows()).not.includes('Shohei O')
+    await click('Lineup')
+    await settle()
+    await click(`Remove ${order()[8]}`)
+    await cancelRosters()
+    await settle()
+    expect(rows()).includes('Shohei O')
+  })
+
+  it('warns over a dirty draft and keeps it; Cancel takes theirs', async function () {
+    const { changes, other, digest, reloads } = await scoring()
+    await click('Open scoring menu')
+    await click('Set Team Rosters')
+    await settle()
+    await click('Lineup')
     await settle()
     const removed = order()[8]
     await click(`Remove ${removed}`)
@@ -2810,21 +3063,56 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
     expect(lstrings.scoring_roster_conflict).equals(
       'Someone else edited this roster. Saving may overwrite their changes. Cancel takes theirs.'
     )
-    await click('Cancel')
+    // The sheet stays open, on the order the other device saved, with one
+    // more read of the server at most.
+    const reads = reloads.length
+    await cancelRosters()
     await settle()
-    expect(shown('Save Rosters')).equals(false)
+    expect(shown('Save Rosters')).equals(true)
+    expect(order()).deep.equals(theirs)
+    expect(reloads.length).lessThan(reads + 2)
+    expect(document.querySelector('[data-testid="scoringNotice"]')).equals(null)
+    // An edit after it goes on top of the new order.
+    const benched = order()[8]
+    await click(`Remove ${benched}`)
+    await click('Save Rosters')
+    await settle()
+    const stored = await other()
+    expect(
+      stored.state.liveData.boxscore.teams.away.battingOrder.map(
+        id => stored.state.gameData.players[id].fullName
+      )
+    ).deep.equals(theirs.filter(each => each !== benched))
+  })
+
+  it('shows theirs on Cancel when it was read in under a dirty draft with no conflict shown', async function () {
+    const { changes, other, digest } = await scoring()
     await click('Open scoring menu')
     await click('Set Team Rosters')
     await settle()
-    expect(order()).deep.equals(theirs)
+    await click('Lineup')
+    await settle()
+    await click(`Remove ${order()[8]}`)
+    const mine = order()
+    const theirs = await swapLeadoff(await other())
+    digest.value = 'd2'
+    // Read with the plays: no lineups notice names it.
+    await changes.plays()
+    await settle()
+    expect(order()).deep.equals(mine)
     expect(document.querySelector('[data-testid="scoringNotice"]')).equals(null)
-    await click('Cancel')
+    await cancelRosters()
+    await settle()
+    expect(shown('Save Rosters')).equals(true)
+    expect(order()).deep.equals(theirs)
   })
 
   it('saves over theirs from a dirty draft: the last save wins', async function () {
     const { changes, other, digest } = await scoring()
     await click('Open scoring menu')
     await click('Set Team Rosters')
+    await settle()
+    await click('Lineup')
     await settle()
     const removed = order()[8]
     await click(`Remove ${removed}`)

@@ -18,6 +18,7 @@ import {
   offWindow,
   open,
   openScorer,
+  outOfList,
   PAGE_TEXT,
   safariChromeTop,
   scorerOn,
@@ -404,6 +405,63 @@ describe('scorerSheets', function () {
       under.reach('Create Player'),
       'Create Player never came clear on screen'
     )
+  })
+
+  it('scrolls to a roster row its list grew down under the footer, rather than press the microphone there', async function () {
+    // An iPhone's roster sheet, its Create Player row at `y`.
+    const roster = (y: number): Node => ({
+      type: 'Window',
+      bounds: box(0, 0, 393, 852),
+      children: [
+        {
+          id: 'Edit roster players',
+          bounds: box(16, 231, 361, 501),
+          children: [
+            {
+              text: 'Create Player',
+              type: 'Button',
+              bounds: box(24, y, 345, 79)
+            }
+          ]
+        },
+        { text: 'Dictation', type: 'Button', bounds: box(172, 740, 49, 48) },
+        { text: 'Save Rosters', type: 'Button', bounds: box(232, 746, 145, 36) }
+      ]
+    })
+    const on = (screens: Node[]): ReturnType<typeof device> & { s: any } => {
+      const made = device(screens)
+      return {
+        ...made,
+        s: scorerOn(made.m, 'ios-app', 'https://stack.example.test', artifact)
+      }
+    }
+    const taps = (steps: unknown[][]): unknown[] =>
+      steps.filter(([name]) => name === 'tapOn').map(([, options]) => options)
+    const swipes = (steps: unknown[][]): number =>
+      steps.filter(([name]) => name === 'swipe').length
+
+    const nodes = flat(roster(712))
+    expect(outOfList(nodes, named(nodes, 'Create Player')!)).equals(true)
+    expect(outOfList(nodes, named(nodes, 'Dictation')!)).equals(false)
+    expect(outOfList(nodes, named(nodes, 'Edit roster players')!)).equals(false)
+    const clear = flat(roster(559))
+    expect(outOfList(clear, named(clear, 'Create Player')!)).equals(false)
+
+    // Its middle, 197,752, is the microphone's: scrolled to, then pressed.
+    const grown = on([roster(712), roster(712), roster(559)])
+    await grown.s.tap('Create Player')
+    expect(swipes(grown.steps)).equals(1)
+    expect(taps(grown.steps)).deep.equals([{ point: '197,599' }])
+
+    // In its list, it is pressed where it is; so is the footer's own.
+    const still = on([roster(559)])
+    await still.s.tap('Create Player')
+    await still.s.tap('Dictation')
+    expect(swipes(still.steps)).equals(0)
+    expect(taps(still.steps)).deep.equals([
+      { point: '197,599' },
+      { point: '197,764' }
+    ])
   })
 
   it("never presses Safari's own Back for a page's Back the page has not drawn", async function () {

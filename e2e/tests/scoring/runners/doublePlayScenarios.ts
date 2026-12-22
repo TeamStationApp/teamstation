@@ -7,14 +7,10 @@ import type { GameState } from '../../../../src/common/scoring/state'
 import { eventually } from '../../../core/readback'
 import type { HarnessContext } from '../../../core/spec'
 import { screenshotText } from '../../../core/video'
-import {
-  atRest,
-  maestroDriver,
-  runnerAt,
-  setTrajectory
-} from '../../../rigs/fieldPointer'
+import { atRest, runnerAt, setTrajectory } from '../../../rigs/fieldPointer'
 import { nativeRunnerGeometry } from '../../../rigs/scoring/runnerFieldGeometry'
 import { windowOf } from '../../../rigs/scoring/scorerSheets'
+import { fieldDriver } from '../../../rigs/scoring/scoringPage'
 import { tapPoint } from '../../../rigs/tapPoint'
 import type { ScoringField } from './runnerField'
 import { plateOf } from './runnerObservations'
@@ -216,7 +212,7 @@ export async function dragTrajectory(
   if (field.web) {
     await setTrajectory(
       {
-        ...maestroDriver(field.m),
+        ...fieldDriver(field.m),
         drag: async (from, to) => {
           await field.m.dragPath({
             points: [from, to].map(
@@ -268,7 +264,7 @@ export async function holdRunnerOut(
   field: ScoringField,
   base: number
 ): Promise<void> {
-  const driver = field.web ? maestroDriver(field.m) : null
+  const driver = field.web ? fieldDriver(field.m) : null
   if (driver != null) await atRest(driver)
   const shape = await field.field()
   const runner = driver == null ? null : await runnerAt(driver, base)

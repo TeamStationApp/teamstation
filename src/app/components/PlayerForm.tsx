@@ -1,11 +1,15 @@
 import React, { useRef } from 'react'
 import { Pressable, Text, type TextInput, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { PlayerFormValue } from '../../common/playerForm'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { PositionFieldPicker } from './PositionFieldPicker'
 import { TextField } from './TextField'
+import { useEasedPill } from './useEased'
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
 
 /** How the form treats a field: the user's to set, shown greyed, or not shown. */
 export type PlayerFormFieldMode = 'edit' | 'readOnly' | 'hidden'
@@ -128,45 +132,18 @@ export function PlayerForm({
               padding: 2
             }}
           >
-            {choices.map(choice => {
-              const on = hand === choice
-              return (
-                <Pressable
-                  key={choice}
-                  accessibilityRole="radio"
-                  accessibilityLabel={`${title} ${HAND_WORDS[choice]}`}
-                  accessibilityState={{ checked: on, disabled }}
-                  // react-native-web does not render `aria-checked` from
-                  // `accessibilityState`, so the web says it directly.
-                  aria-checked={on}
-                  disabled={disabled}
-                  onPress={() => {
-                    pick(choice)
-                  }}
-                  style={{
-                    flex: 1,
-                    minHeight: 36,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    borderRadius: theme.radiusPill,
-                    backgroundColor: on
-                      ? theme.pillActiveBackground
-                      : 'transparent'
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontFamily: theme.semiBoldTextFont,
-                      color: on
-                        ? theme.pillActiveTextColor
-                        : theme.pillTextColor
-                    }}
-                  >
-                    {HAND_LETTERS[choice]}
-                  </Text>
-                </Pressable>
-              )
-            })}
+            {choices.map(choice => (
+              <HandChoice
+                key={choice}
+                label={`${title} ${HAND_WORDS[choice]}`}
+                letter={HAND_LETTERS[choice]}
+                on={hand === choice}
+                disabled={disabled}
+                onPress={() => {
+                  pick(choice)
+                }}
+              />
+            ))}
           </View>
         )}
       </View>
@@ -274,5 +251,56 @@ export function PlayerForm({
         </View>
       )}
     </View>
+  )
+}
+
+/** One hand of a capsule, whose colours ease as it is chosen and let go. */
+function HandChoice({
+  label,
+  letter,
+  on,
+  disabled,
+  onPress
+}: {
+  label: string
+  letter: string
+  on: boolean
+  disabled: boolean
+  onPress: () => void
+}): React.ReactElement {
+  const theme = useTheme()
+  const eased = useEasedPill(
+    on,
+    // Not chosen, it shows the capsule's own fill.
+    [`${theme.pillActiveBackground}00`, theme.pillActiveBackground],
+    [theme.pillTextColor, theme.pillActiveTextColor]
+  )
+  return (
+    <AnimatedPressable
+      accessibilityRole="radio"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: on, disabled }}
+      // react-native-web does not render `aria-checked` from
+      // `accessibilityState`, so the web says it directly.
+      aria-checked={on}
+      disabled={disabled}
+      onPress={onPress}
+      style={[
+        {
+          flex: 1,
+          minHeight: 36,
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderRadius: theme.radiusPill
+        },
+        eased.fill
+      ]}
+    >
+      <Animated.Text
+        style={[{ fontFamily: theme.semiBoldTextFont }, eased.label]}
+      >
+        {letter}
+      </Animated.Text>
+    </AnimatedPressable>
   )
 }

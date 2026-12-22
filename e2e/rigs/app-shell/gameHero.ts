@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import { scriptLiteral } from '../pageScript'
+import { withReader } from '../readerSession'
 import type { HeroCard, PillFit, RowMeasurement } from './gameHeroLogic'
 
 /**
@@ -53,19 +54,26 @@ export async function clearSignInLimits(ctx: HarnessContext): Promise<void> {
 /**
  * A browser window of `window`'s size, in UTC so a date reads the same
  * everywhere, signed in as `role` of the world seeded last through the
- * real password form; or signed out, for `role` undefined.
+ * real password form; or signed out, for `role` undefined. A spec that reads
+ * no date passes `timeZone: undefined`, for a browser that cannot be set to one.
  */
 export async function windowAs(
   ctx: HarnessContext,
   role: string | undefined,
   window: HeroWindow,
-  emulation: { h264?: boolean; observeNetwork?: boolean } = {}
+  emulation: {
+    h264?: boolean
+    observeNetwork?: boolean
+    timeZone?: string
+  } = {}
 ): Promise<WebSession> {
-  const session = await ctx.browser(window.size, {
-    timeZone: 'UTC',
-    ...emulation,
-    ...(window.touch ? { touch: window.size } : {})
-  })
+  const session = withReader(
+    await ctx.browser(window.size, {
+      timeZone: 'UTC',
+      ...emulation,
+      ...(window.touch ? { touch: window.size } : {})
+    })
+  )
   try {
     await session.m.openLink({ link: `${originOf(ctx)}/` })
     if (role != null) {

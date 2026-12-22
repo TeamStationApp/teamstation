@@ -1,11 +1,27 @@
 import { expect } from 'chai'
-import { describe, it } from 'mocha'
+import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { Platform } from 'react-native'
 
 import { asRosterEntry } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
+import {
+  expectEases,
+  layOutAll,
+  pass,
+  revealOf,
+  untilGone
+} from '../../test/easedIn'
+import {
+  layOutAll as tellLayouts,
+  mount,
+  preferMotion,
+  unmount
+} from '../../test/gameFormDom'
 import { scoringSession } from '../../test/scoringSession'
+import { onSteadyClock } from '../../test/steadyClock'
+import { KeptLayer } from '../components/FadeLayers'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { EditRosterList } from './EditRosterList'
 import { gameFixture } from './isUnscoredGame.test'
@@ -391,7 +407,7 @@ describe('Roster tab cards and selector', function () {
       })
       expect(document.body.textContent).includes('Edit Player')
       await click('Cancel')
-      expect(document.querySelector('[aria-label="Save Player"]')).equals(null)
+      await untilGone('Save Player')
       await act(async () => {
         card().click()
       })
@@ -506,5 +522,253 @@ describe('Roster tab cards and selector', function () {
       })
       host.remove()
     }
+  })
+})
+
+describe('Roster tab motion', function () {
+  onSteadyClock()
+  let restores: Array<() => void> = []
+  let set: (props: Partial<React.ComponentProps<typeof EditRosterList>>) => void
+  function Page(
+    props: React.ComponentProps<typeof EditRosterList>
+  ): React.ReactElement {
+    const [more, setMore] = React.useState<
+      Partial<React.ComponentProps<typeof EditRosterList>>
+    >({})
+    set = next => {
+      setMore(held => ({ ...held, ...next }))
+    }
+    const drawn = { ...props, ...more }
+    // In the layer that hides it, once it has faded, while it is not `visible`.
+    return (
+      <KeptLayer shown={drawn.visible !== false}>
+        <EditRosterList {...drawn} />
+      </KeptLayer>
+    )
+  }
+  const draw = async (
+    reduced: boolean,
+    props: React.ComponentProps<typeof EditRosterList>
+  ): Promise<void> => {
+    restores = [preferMotion(reduced), layOutAll()]
+    await mount(<Page {...props} />)
+  }
+  const update = async (
+    props: Partial<React.ComponentProps<typeof EditRosterList>>
+  ): Promise<void> => {
+    await act(async () => {
+      set(props)
+    })
+  }
+  const badge = (id: number): Element | null =>
+    document.querySelector(`[data-testid="Jersey badge player:${id}"]`)
+  const words = (text: string) => (): Element | null =>
+    [...document.querySelectorAll('[dir="auto"]')].find(
+      node => node.textContent === text
+    ) ?? null
+  afterEach(async function () {
+    await unmount()
+    for (const restore of restores) restore()
+    restores = []
+  })
+
+  for (const reduced of [false, true]) {
+    const how = reduced ? 'only fading with Reduce Motion' : 'with its gap'
+
+    it(`brings a player's row and takes it away, ${how}`, async function () {
+      await draw(reduced, { rows: [row(1, '1')], onEdit: () => undefined })
+      await expectEases({
+        find: () => badge(2),
+        side: 'marginBottom',
+        gap: 8,
+        reduced,
+        show: async () => {
+          await update({ rows: [row(1, '1'), row(2, '2')] })
+        },
+        hide: async () => {
+          await update({ rows: [row(1, '1')] })
+        }
+      })
+      expect(badge(1)).not.equals(null)
+    })
+
+    it(`brings the empty line and takes it away, ${how}`, async function () {
+      await draw(reduced, { rows: [row(1, '1')], onEdit: () => undefined })
+      await expectEases({
+        find: words('No players on this team.'),
+        side: 'marginBottom',
+        gap: 8,
+        reduced,
+        show: async () => {
+          await update({ rows: [] })
+        },
+        hide: async () => {
+          await update({ rows: [row(1, '1')] })
+        }
+      })
+    })
+
+    it(`brings the load error with its Retry and takes both away, ${how}`, async function () {
+      await draw(reduced, {
+        rows: [row(1, '1')],
+        onEdit: () => undefined,
+        onRetry: () => undefined
+      })
+      await expectEases({
+        find: () =>
+          document.querySelector('[aria-label="Retry loading roster"]'),
+        side: 'marginBottom',
+        gap: 8,
+        reduced,
+        show: async () => {
+          await update({ error: 'Unable to refresh the roster.' })
+          expect(document.body.textContent).includes(
+            'Unable to refresh the roster.'
+          )
+        },
+        hide: async () => {
+          await update({ error: undefined })
+        }
+      })
+    })
+  }
+
+  it('draws the rows a read brings at their full height while a scroll position waits', async function () {
+    const list = (): Element =>
+      document.querySelector('[data-testid="Edit roster players"]')!
+    await draw(false, {
+      rows: [],
+      loading: true,
+      initialScrollOffset: 240,
+      onEdit: () => undefined
+    })
+    expect(list().scrollTop).equals(0)
+    await update({ rows: [row(1, '1'), row(2, '2')], loading: false })
+    const box = revealOf(badge(2)!, 'marginBottom', 8)
+    expect(['', 'auto']).includes(box.style.height)
+    expect(list().scrollTop).equals(240)
+  })
+
+  it('stands the rows that came or went behind another tab, and grows none as it is shown', async function () {
+    await draw(false, {
+      rows: [row(1, '1')],
+      visible: false,
+      onEdit: () => undefined
+    })
+    await update({ rows: [row(2, '2'), row(3, '3')] })
+    expect(badge(1)).equals(null)
+    await update({ visible: true })
+    for (const id of [2, 3]) {
+      const box = revealOf(badge(id)!, 'marginBottom', 8)
+      expect(['', 'auto']).includes(box.style.height)
+      expect(['', '1']).includes(box.style.opacity)
+    }
+    // Shown, a row that comes grows in.
+    await update({ rows: [row(2, '2'), row(3, '3'), row(4, '4')] })
+    const box = revealOf(badge(4)!, 'marginBottom', 8)
+    expect(parseFloat(box.style.height)).lessThan(40)
+  })
+
+  for (const os of ['web', 'ios'] as const)
+    it(`grows the next row in after a row was added to a scrolled list and its tab left, on ${os}`, async function () {
+      const was = Platform.OS
+      Platform.OS = os
+      try {
+        const first = [row(1, '1')]
+        await draw(false, {
+          rows: first,
+          initialScrollOffset: 240,
+          onEdit: () => undefined
+        })
+        const second = [...first, row(2, '2')]
+        await update({ rows: second })
+        await pass(350)
+        await update({ visible: false })
+        // Drawn again behind the other tab, as by any change to the game.
+        await update({ rosterBusy: true })
+        await pass(350)
+        await update({ rosterBusy: false })
+        await update({ visible: true })
+        await pass(350)
+        await update({ rows: [...second, row(3, '3')] })
+        const box = revealOf(badge(3)!, 'marginBottom', 8)
+        expect(parseFloat(box.style.height)).lessThan(40)
+      } finally {
+        Platform.OS = was
+      }
+    })
+
+  const list = (): HTMLElement =>
+    document.querySelector<HTMLElement>('[data-testid="Edit roster players"]')!
+  const hidden = (): boolean => {
+    let node: HTMLElement | null = list()
+    while (node != null && node.style.display !== 'none')
+      node = node.parentElement
+    return node != null
+  }
+  /** The list scrolled there by hand, until its scroll has ended. */
+  const scrollListTo = async (top: number): Promise<void> => {
+    await act(async () => {
+      list().scrollTop = top
+      list().dispatchEvent(new window.Event('scroll'))
+    })
+    await pass(150)
+  }
+  /** A scrolled list on this platform, laid out, and what it reports. */
+  const drawScrolled = async (): Promise<number[]> => {
+    const reported: number[] = []
+    await draw(false, {
+      rows: [row(1, '1')],
+      initialScrollOffset: 240,
+      onScrollOffset: offset => reported.push(offset),
+      onEdit: () => undefined
+    })
+    await tellLayouts()
+    expect(list().scrollTop).equals(240)
+    return reported
+  }
+
+  for (const slow of [false, true])
+    it(`keeps a phone's list where it is scrolled after a ${
+      slow ? 'return to its hidden tab' : 'return before its tab has faded'
+    }, with no layout told`, async function () {
+      const was = Platform.OS
+      Platform.OS = 'ios'
+      try {
+        const reported = await drawScrolled()
+        await update({ visible: false })
+        await pass(slow ? 350 : 48)
+        expect(hidden()).equals(slow)
+        if (slow) {
+          // Read again behind the other tab.
+          await update({ loading: true })
+          await update({ loading: false })
+        }
+        await update({ visible: true })
+        expect(hidden()).equals(false)
+        expect(list().scrollTop).equals(240)
+        await scrollListTo(500)
+        expect(reported.at(-1)).equals(500)
+        await update({ rows: [row(1, '1'), row(2, '2')] })
+        await tellLayouts()
+        await pass(350)
+        await tellLayouts()
+        expect(list().scrollTop).equals(500)
+        expect(reported.at(-1)).equals(500)
+      } finally {
+        Platform.OS = was
+      }
+    })
+
+  it('puts the position back in a browser, whose hidden tab lost it', async function () {
+    const reported = await drawScrolled()
+    await scrollListTo(300)
+    await update({ visible: false })
+    await pass(350)
+    expect(hidden()).equals(true)
+    await scrollListTo(0)
+    expect(reported.at(-1)).equals(300)
+    await update({ visible: true })
+    expect(list().scrollTop).equals(300)
   })
 })

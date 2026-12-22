@@ -4,6 +4,8 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { emptyPlayerForm, type PlayerFormValue } from '../../common/playerForm'
+import { expectCrosses } from '../../test/easedIn'
+import { steadily } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { PlayerForm, type PlayerFormFields } from './PlayerForm'
 
@@ -213,4 +215,29 @@ describe('PlayerForm', function () {
       undefined
     )
   })
+
+  it(
+    'eases a hand’s fill and letter as it is chosen, and the other’s back',
+    steadily(async () => {
+      await show()
+      const fill = (label: string): string =>
+        getComputedStyle(node(label)!).backgroundColor
+      const letter = (label: string): string =>
+        getComputedStyle(node(label)!.firstElementChild!).color
+      const idle = fill('Throws Left')
+      await expectCrosses(
+        () => `${fill('Throws Left')} ${letter('Throws Left')}`,
+        async () => {
+          await click('Throws Left')
+        }
+      )
+      await expectCrosses(
+        () => fill('Throws Left'),
+        async () => {
+          await click('Throws Right')
+        }
+      )
+      expect(fill('Throws Left')).equals(idle)
+    })
+  )
 })

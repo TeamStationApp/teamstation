@@ -14,9 +14,12 @@ import {
   type SaidRosterCommand
 } from '../../common/scoring/rosterCommands'
 import { FakeDictationSocket } from '../../test/dictationFakes'
+import { expectCrosses, pass, untilGone } from '../../test/easedIn'
+import { preferMotion } from '../../test/gameFormDom'
 import { endModalAnimations } from '../../test/heldSheets'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { steadily } from '../../test/steadyClock'
 import {
   createModalPresence,
   ModalPresenceProvider
@@ -265,6 +268,62 @@ describe('the dictation control', function () {
     await new Promise(resolve => setTimeout(resolve, 1100))
     expect(h.sockets).to.have.length(1)
   })
+
+  for (const shape of ['pill', 'round'] as const)
+    it(
+      `eases the ${shape} microphone’s colours, and cross-fades its glyph and its status, as it goes on, is held and goes off`,
+      steadily(async () => {
+        const h = harness(fresh(), { shape, tapMs: 100 })
+        await h.render()
+        const look = (): string => {
+          const { backgroundColor, borderTopColor } = getComputedStyle(
+            find('Dictation')!
+          )
+          return `${backgroundColor} ${borderTopColor}`
+        }
+        const off = look()
+        await expectCrosses(look, async () => {
+          await tap()
+        })
+        // Not connected yet, it is dimmed.
+        expect(find('Dictation')!.style.opacity).equals('0.7')
+        expect(text('Dictation status')).equals('Connecting…')
+        await expectCrosses(
+          () => find('Dictation')!.style.opacity,
+          async () => {
+            await opened(h.socket())
+            // One status at a time by name, the other fading out under it.
+            expect(
+              document.querySelectorAll('[aria-label="Dictation status"]')
+            ).has.length(1)
+            expect(text('Dictation status')).equals('Push to talk')
+            expect(document.body.textContent).includes('Connecting…')
+          }
+        )
+        expect(document.body.textContent).not.includes('Connecting…')
+        const region = find('Dictation status')!.closest('[aria-live]')
+        expect(region?.getAttribute('aria-live')).equals('polite')
+        const on = look()
+        await expectCrosses(look, async () => {
+          await pointer('pointerdown')
+          await pass(110)
+        })
+        expect(text('Dictation status')).equals('Listening…')
+        expect(
+          find('Dictation status')!.closest('[aria-live]'),
+          'the same region'
+        ).equals(region)
+        await expectCrosses(look, async () => {
+          await pointer('pointerup')
+        })
+        expect(look()).equals(on)
+        await expectCrosses(look, async () => {
+          await tap()
+        })
+        expect(look()).equals(off)
+        expect(find('Dictation status')).equals(null)
+      })
+    )
 
   it('retargets on a new at-bat and a lineup change, and on nothing else', async function () {
     let state = fresh()
@@ -548,7 +607,7 @@ describe('the dictation control', function () {
     expect(find('Chase L.')).not.equal(null)
     await press('Chase M.')
     expect(socket.frames.at(-1)).deep.equals({ kind: 'answer', id, option: 1 })
-    expect(find('Dictation question')).equals(null)
+    await untilGone('Dictation question')
     expect(text('Dictation status')).not.equal('Push to talk')
     await server(socket, {
       kind: 'actions',
@@ -562,9 +621,57 @@ describe('the dictation control', function () {
     id = await ask()
     await press('Dismiss question')
     expect(socket.frames.at(-1)).deep.equals({ kind: 'dismiss', id })
-    expect(find('Dictation question')).equals(null)
+    await untilGone('Dictation question')
     expect(text('Dictation status')).equals('Push to talk')
   })
+
+  for (const reduced of [false, true])
+    it(
+      `${reduced ? 'only fades' : 'grows from its button'} as the LLM asks, and goes back the same way, answering once`,
+      steadily(async () => {
+        const restore = preferMotion(reduced)
+        try {
+          const h = harness()
+          await h.render()
+          const socket = await enable(h)
+          await pointer('pointerdown')
+          const id = socket.frames.at(-1)!.id as string
+          await pointer('pointerup')
+          const box = (): HTMLElement =>
+            document.querySelector('[data-testid="Dictation ask"]')!
+          const scale = (): number =>
+            Number(/scale\(([\d.]+)\)/.exec(box().style.transform)?.[1])
+          const part = async (): Promise<void> => {
+            await pass(48)
+            expect(Number(box().style.opacity)).greaterThan(0).and.lessThan(1)
+            if (reduced) expect(scale()).equals(1)
+            else expect(scale()).greaterThan(0.9).and.lessThan(1)
+          }
+          await server(socket, {
+            kind: 'ask',
+            id,
+            question: 'Which Chase?',
+            options: [{ label: 'Chase L.' }, { label: 'Chase M.' }]
+          })
+          await part()
+          await pass(300)
+          expect(box().style.opacity).equals('1')
+          expect(scale()).equals(1)
+          expect(box().style.transformOrigin).equals('bottom right')
+          await press('Chase M.')
+          const answered = socket.frames.length
+          await part()
+          expect(box().getAttribute('aria-hidden')).equals('true')
+          expect(getComputedStyle(box()).pointerEvents).equals('none')
+          await press('Chase L.')
+          await press('Dismiss question')
+          expect(socket.frames.length, 'answers once').equals(answered)
+          await untilGone('Dictation question')
+        } finally {
+          restore()
+        }
+      })
+    )
 
   it('reopens a dropped socket after one second, then two, key terms first', async function () {
     this.timeout(10000)
@@ -1406,6 +1513,27 @@ describe('a question the screen asks', function () {
       expect(look(label).backgroundColor, label).equals('rgb(102, 102, 102)')
     for (const label of ['Nobody', 'Dismiss question', 'Record'])
       expect(look(label).borderTopLeftRadius, label).equals('9999px')
+    // Record is as large as Dismiss under it.
+    const size = (label: string): string[] => {
+      const { minHeight, paddingLeft, paddingRight } = look(label)
+      const { style: words } = [
+        ...find(label)!.querySelectorAll<HTMLElement>('[dir]')
+      ].find(one => one.childElementCount === 0)!
+      return [
+        minHeight,
+        paddingLeft,
+        paddingRight,
+        words.fontSize,
+        words.lineHeight
+      ]
+    }
+    expect(size('Record')).deep.equals(size('Dismiss question'))
+    expect(size('Record').slice(0, 4)).deep.equals([
+      '48px',
+      '30px',
+      '30px',
+      '16px'
+    ])
     expect(find('End Game')).equals(null)
     // It scrolls, a rem between its rows, once it fills 80% of the window.
     const scroller = find('Dictation question')!

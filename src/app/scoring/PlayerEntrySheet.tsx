@@ -4,7 +4,11 @@ import { Pressable, Text, type TextInput, View } from 'react-native'
 import type { RosterCandidate } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { Button } from '../components/Button'
+import { DisabledFade } from '../components/DisabledFade'
+import { useHoldVisible } from '../components/Modal'
+import { Reveal } from '../components/Reveal'
 import { PENDING_APPROVAL_MESSAGE } from '../sync/outbox'
+import { EasedMessage } from './EasedMessage'
 import { PlaceholderPlayersSheet } from './PlaceholderPlayersSheet'
 import {
   emptyPlayerDraft,
@@ -13,9 +17,10 @@ import {
 } from './playerDraft'
 import { PlayerPositionField } from './PlayerPositionField'
 import { RosterSelector } from './RosterSelector'
-import { ScoringError, ScoringSheet } from './ScoringSheet'
+import { ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 import { ScoringTextInput } from './ScoringTextInput'
+import { HeldSheet } from './useHeldSheet'
 
 /** What Add to Roster and Add as Pool Player send for an existing player. */
 export interface ExistingChoice {
@@ -112,6 +117,11 @@ export function PlayerEntrySheet({
       if (focusFrame.current != null) cancelAnimationFrame(focusFrame.current)
     }
   }, [])
+  // Drawn while it slides away, it is gone to an answer that comes then: a
+  // sheet asked for again meanwhile is not this one's to close.
+  const held = useRef(true)
+  held.current = useHoldVisible()
+  const here = (): boolean => mounted.current && held.current
   const focus = (): void => {
     const field = fromJersey ? jersey : first
     field.current?.focus()
@@ -122,7 +132,7 @@ export function PlayerEntrySheet({
     })
   }
   const add = async (another: boolean): Promise<void> => {
-    if (saving.current) return
+    if (saving.current || !here()) return
     setSubmitted(true)
     if (playerDraftError(draft) != null) return
     saving.current = true
@@ -131,7 +141,7 @@ export function PlayerEntrySheet({
     let added = false
     try {
       await onAdd?.(draft)
-      if (!mounted.current) return
+      if (!here()) return
       added = true
       if (another) {
         setDraft(emptyPlayerDraft())
@@ -153,7 +163,7 @@ export function PlayerEntrySheet({
   const addExisting = async (
     send: (choice: ExistingChoice) => Promise<ExistingOutcome>
   ): Promise<void> => {
-    if (saving.current) return
+    if (saving.current || !here()) return
     setSubmitted(true)
     if (playerDraftError(draft) != null) return
     saving.current = true
@@ -165,11 +175,10 @@ export function PlayerEntrySheet({
         jersey: draft.jersey.trim(),
         positions: draft.positions
       })
-      if (!mounted.current) return
-      if (outcome === 'added') {
-        added = true
-        onClose()
-      } else setPending(true)
+      added = outcome === 'added'
+      if (!here()) return
+      if (added) onClose()
+      else setPending(true)
     } catch (error) {
       setProblem(
         error instanceof HttpError
@@ -233,44 +242,50 @@ export function PlayerEntrySheet({
     const { onAddToRoster, onAddAsPool } = entry
     return (
       <>
-        {pending && (
+        <Reveal shown={pending} gapBefore={16}>
           <Text accessibilityRole="alert" style={text}>
             {PENDING_APPROVAL_MESSAGE}
           </Text>
-        )}
+        </Reveal>
         {onAddToRoster != null && (
-          <Button
-            color={theme.scoringMenuActiveBackground}
-            textColor={theme.scoringMenuActiveText}
-            accessibilityLabel="Add to Roster"
-            label="Add to Roster"
-            disabled={busy || pending}
-            onPress={() => {
-              addExisting(onAddToRoster).catch(() => undefined)
-            }}
-          />
+          <DisabledFade disabled={busy || pending}>
+            <Button
+              color={theme.scoringMenuActiveBackground}
+              textColor={theme.scoringMenuActiveText}
+              accessibilityLabel="Add to Roster"
+              label="Add to Roster"
+              style={{ opacity: 1 }}
+              disabled={busy || pending}
+              onPress={() => {
+                addExisting(onAddToRoster).catch(() => undefined)
+              }}
+            />
+          </DisabledFade>
         )}
         {onAddToRoster != null ? (
           textAction('Add as Pool Player', () => {
             if (!pending) addExisting(onAddAsPool).catch(() => undefined)
           })
         ) : (
-          <Button
-            color={theme.scoringMenuActiveBackground}
-            textColor={theme.scoringMenuActiveText}
-            accessibilityLabel="Add as Pool Player"
-            label="Add as Pool Player"
-            disabled={busy || pending}
-            onPress={() => {
-              addExisting(onAddAsPool).catch(() => undefined)
-            }}
-          />
+          <DisabledFade disabled={busy || pending}>
+            <Button
+              color={theme.scoringMenuActiveBackground}
+              textColor={theme.scoringMenuActiveText}
+              accessibilityLabel="Add as Pool Player"
+              label="Add as Pool Player"
+              style={{ opacity: 1 }}
+              disabled={busy || pending}
+              onPress={() => {
+                addExisting(onAddAsPool).catch(() => undefined)
+              }}
+            />
+          </DisabledFade>
         )}
-        {pending &&
-          onAddPlaceholders != null &&
-          textAction('Create Placeholder', () => {
+        <Reveal shown={pending && onAddPlaceholders != null} gapBefore={16}>
+          {textAction('Create Placeholder', () => {
             setPlaceholders(true)
           })}
+        </Reveal>
       </>
     )
   }
@@ -397,23 +412,27 @@ export function PlayerEntrySheet({
             />
           </View>
         </View>
-        <ScoringError
+        <EasedMessage
           message={problem ?? (submitted ? playerDraftError(draft) : undefined)}
+          gapBefore={16}
         />
         {existing != null ? (
           existingActions(existing)
         ) : (
           <>
-            <Button
-              color={theme.scoringMenuActiveBackground}
-              textColor={theme.scoringMenuActiveText}
-              accessibilityLabel={editing ? 'Save Player' : 'Create Player'}
-              label={editing ? 'Save Player' : 'Create Player'}
-              disabled={busy}
-              onPress={() => {
-                add(false).catch(() => undefined)
-              }}
-            />
+            <DisabledFade disabled={busy}>
+              <Button
+                color={theme.scoringMenuActiveBackground}
+                textColor={theme.scoringMenuActiveText}
+                accessibilityLabel={editing ? 'Save Player' : 'Create Player'}
+                label={editing ? 'Save Player' : 'Create Player'}
+                style={{ opacity: 1 }}
+                disabled={busy}
+                onPress={() => {
+                  add(false).catch(() => undefined)
+                }}
+              />
+            </DisabledFade>
             {!editing && (
               <Pressable
                 accessibilityRole="button"
@@ -467,17 +486,19 @@ export function PlayerEntrySheet({
           </>
         )}
       </View>
-      {placeholders && onAddPlaceholders != null && (
-        <PlaceholderPlayersSheet
-          onClose={() => {
-            setPlaceholders(false)
-          }}
-          onAdd={async count => {
-            await onAddPlaceholders(count)
-            if (mounted.current) onClose()
-          }}
-        />
-      )}
+      <HeldSheet>
+        {placeholders && onAddPlaceholders != null && (
+          <PlaceholderPlayersSheet
+            onClose={() => {
+              setPlaceholders(false)
+            }}
+            onAdd={async count => {
+              await onAddPlaceholders(count)
+              if (here()) onClose()
+            }}
+          />
+        )}
+      </HeldSheet>
     </ScoringSheet>
   )
 }

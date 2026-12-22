@@ -22,7 +22,6 @@ import {
   emptyPositions,
   fielderRefOf,
   lineupCountMessage,
-  lineupsHeld,
   missingDefense,
   setupEditable,
   shortPlayerNames,
@@ -247,28 +246,6 @@ describe('current scoring setup', function () {
     expect(moved.liveData.boxscore.teams.home.players).deep.equals(
       original.liveData.boxscore.teams.home.players
     )
-  })
-  it('holds the lineups once a roster is saved or a pitch made, and not before or after Undo', function () {
-    const fresh = initialScoringState(game())
-    expect(lineupsHeld(fresh)).equals(false)
-    // Saved as it stands, the lineup the game opened on is the game's.
-    const saved = scoringReducer(fresh, {
-      type: 'ROSTER',
-      draft: copyState(fresh.session)
-    })
-    expect(saved.log.map(action => action.type)).deep.equals(['lineup'])
-    expect(lineupsHeld(saved)).equals(true)
-    expect(lineupsHeld(scoringReducer(saved, { type: 'UNDO' }))).equals(false)
-    expect(
-      lineupsHeld(scoringReducer(fresh, { type: 'PITCH', kind: 'ball' }))
-    ).equals(true)
-    // A game read back with plays and no actions of its own holds them too.
-    const played = copyState(fresh.session)
-    played.liveData.plays.allPlays.push(
-      applyAction(fresh.session, { type: 'pitch', call: 'B' }).state.liveData
-        .plays.currentPlay!
-    )
-    expect(lineupsHeld(initialScoringState(played))).equals(true)
   })
   it('formats actual lineup counts, stable acceptance keys and roster names', function () {
     expect(lineupCountMessage(0)).equals('No players in lineup')

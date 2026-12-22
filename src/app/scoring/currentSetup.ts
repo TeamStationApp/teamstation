@@ -1,11 +1,9 @@
 import type { RosterEntry } from '../../common/api'
 import { shortName } from '../../common/names'
 import { gamePlayerNames } from '../../common/replay/replayNames'
-import { begun } from '../../common/scoring/lineup'
 import { awaitingResult, battingLineupKey } from '../../common/scoring/rules'
 import {
   type DefaultLineups,
-  defaultsUnaccepted,
   withVisibleDefaults
 } from '../../common/scoring/startingSetup'
 import { copyState, isPosition } from '../../common/scoring/state'
@@ -61,18 +59,6 @@ export function setupEditable(state: ScoringState): boolean {
   )
 }
 /**
- * Whether the game holds its lineups: it has recorded something, a roster
- * saved or a pitch, or has plays. Before that the screen shows the lineups
- * the game would start with, from the teams' default lineups or rosters, and
- * the scorekeeper accepts them by saving them, changed or not.
- */
-export function lineupsHeld(state: ScoringState): boolean {
-  return (
-    state.log.length > 0 || state.session.liveData.plays.allPlays.length > 0
-  )
-}
-
-/**
  * The screen's game with each default he can read standing in for a side
  * that is still an unseen roster order, before the first pitch.
  */
@@ -84,20 +70,6 @@ export function withVisibleLineups(
   return session === state.session ? state : { ...state, session }
 }
 
-/**
- * Whether Save Rosters accepts the lineup as it stands. A new game is not
- * accepted yet. Before the first pitch, neither is a side still held as the
- * roster order a save left when he can read that team's default.
- */
-export function lineupsUnaccepted(
-  state: ScoringState,
-  defaults: DefaultLineups
-): boolean {
-  return (
-    !lineupsHeld(state) ||
-    (!begun(state.session) && defaultsUnaccepted(state.log, defaults))
-  )
-}
 export function battingWarningKey(session: ScoringSessionState): string {
   return battingLineupKey(session)
 }

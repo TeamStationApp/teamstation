@@ -3,14 +3,17 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, Platform, Text } from 'react-native'
+import { AccessibilityInfo, Platform, Pressable, Text } from 'react-native'
 import {
   type BaseAnimationBuilder,
   LinearTransition
 } from 'react-native-reanimated'
 
+import { onSteadyClock, steadily } from '../../test/steadyClock'
+import { LeavingCards } from '../scoring/RosterLists'
 import { useMovedTransition } from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
+import { Swapped } from './Swapped'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
 const subscribe = AccessibilityInfo.addEventListener
@@ -61,13 +64,15 @@ async function layOut(height: number, testID = 'r'): Promise<void> {
 }
 
 /**
- * Has the page lay out the children of each view named (by its test id) at
- * the height given, in the commit that draws them, as a browser does, and as
- * React Native does on the phones; jsdom lays out nothing. Change a height
- * before a render to lay them out anew. The function returned puts jsdom's
- * own back.
+ * Has the page lay out the children of each view named (by its test id, or
+ * its first child's where it has none) at the height given, in the commit
+ * that draws them, as a browser does, and as React Native does on the phones;
+ * jsdom lays out nothing. Change a height before a render to lay them out
+ * anew. The function returned puts jsdom's own back.
  */
-function laidOutAsDrawn(heights: Record<string, number>): () => void {
+function laidOutAsDrawn(
+  heights: Record<string, number | (() => number)>
+): () => void {
   const proto = window.HTMLElement.prototype
   const parent = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
   const height = Object.getOwnPropertyDescriptor(proto, 'offsetHeight')!
@@ -75,8 +80,23 @@ function laidOutAsDrawn(heights: Record<string, number>): () => void {
     window.Element.prototype,
     'getBoundingClientRect'
   )!
-  const sizeOf = (node: HTMLElement): number | undefined =>
-    heights[node.parentElement?.dataset.testid ?? '']
+  const sizeOf = (node: HTMLElement): number | undefined => {
+    const first = node.firstElementChild as HTMLElement | null
+    const given =
+      heights[node.parentElement?.dataset.testid ?? first?.dataset.testid ?? '']
+    if (given == null) return undefined
+    const size = typeof given === 'number' ? given : given()
+    if (Platform.OS === 'web') return size
+    // On the phones a text in a box of a set height, however far around it,
+    // is laid out no taller than the box, unless the box scrolls (Yoga's own
+    // rule).
+    for (let box = node.parentElement; box != null; box = box.parentElement) {
+      const most = parseFloat(box.style.height)
+      if (Number.isNaN(most)) continue
+      return box.style.overflowY === 'scroll' ? size : Math.min(size, most)
+    }
+    return size
+  }
   // The view named, and its children's own view, are laid out.
   Object.defineProperty(proto, 'offsetParent', {
     configurable: true,
@@ -291,7 +311,8 @@ describe('Reveal, moving', () => {
   })
 })
 
-describe('Reveal, on a page laid out as it is drawn', () => {
+describe('Reveal, on a page laid out as it is drawn', function () {
+  onSteadyClock()
   let restore: () => void = () => undefined
   afterEach(() => {
     restore()
@@ -370,6 +391,64 @@ describe('Reveal, on a page laid out as it is drawn', () => {
     expect(heightOf()).equals('auto')
   })
 
+  it('stands at its height as what hid it shows it again, its size observed as nothing meanwhile', async () => {
+    const page = globalThis as { ResizeObserver?: unknown }
+    const real = page.ResizeObserver
+    const observers = new Map<Element, (entries: unknown[]) => void>()
+    page.ResizeObserver = class {
+      private readonly told: (entries: unknown[]) => void
+      constructor(told: (entries: unknown[]) => void) {
+        this.told = told
+      }
+
+      observe(node: Element, options?: { box?: string }): void {
+        if (options?.box === 'border-box') observers.set(node, this.told)
+      }
+
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    const observed = async (height: number): Promise<void> => {
+      await act(async () => {
+        observers.get(outer()!.firstElementChild!)!([
+          { borderBoxSize: [{ blockSize: height }], contentRect: { height } }
+        ])
+      })
+    }
+    try {
+      await prefer(false)
+      const heights: Record<string, number> = { r: 86 }
+      restore = laidOutAsDrawn(heights)
+      const view = (label: string, shown = true): React.ReactElement => (
+        <Reveal testID="r" shown={shown}>
+          <Text>{label}</Text>
+        </Reveal>
+      )
+      await render(view('Judge'))
+      await observed(86)
+      // Its tab is hidden, then on show again.
+      delete heights.r
+      await observed(0)
+      heights.r = 86
+      await render(view('Judge, on show'))
+      expect(heightOf()).equals('auto')
+      // On show, a change made in a render eases as ever.
+      heights.r = 120
+      await render(view('Judge, two lines'))
+      expect(parseFloat(heightOf())).lessThan(110)
+      await wait(40)
+      // Hidden as it goes, and on again there, it stands at its height.
+      await render(view('Judge', false))
+      delete heights.r
+      await observed(0)
+      await render(view('Judge'))
+      await wait(40)
+      expect(heightOf()).equals('auto')
+    } finally {
+      page.ResizeObserver = real
+    }
+  })
+
   it('shrinks from the height its children were last laid out at, though no layout reached it', async () => {
     await prefer(false)
     restore = laidOutAsDrawn({ r: 52 })
@@ -403,6 +482,425 @@ describe('Reveal, on the phones', () => {
   afterEach(() => {
     restore()
   })
+
+  /**
+   * The look its box has in the render that draws it, before the commit's own
+   * effects: what a phone may show for a frame.
+   */
+  function FirstLook({ seen }: { seen: string[][] }): React.ReactElement {
+    React.useLayoutEffect(() => {
+      const { height, opacity } = outer()!.style
+      seen.push([height, opacity])
+    }, [seen])
+    return <Text>Offline</Text>
+  }
+
+  for (const resizes of [false, true])
+    it(`first shown after it was drawn hidden, is nothing in the render that brings it, and each time after${resizes ? ', asked to resize' : ''}`, async () => {
+      await prefer(false)
+      const drawn = laidOutAsDrawn({ r: 40 })
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      const seen: string[][] = []
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown} resizes={resizes}>
+          <FirstLook seen={seen} />
+        </Reveal>
+      )
+      await render(view(false))
+      await wait(40)
+      for (const time of ['first', 'second']) {
+        await render(view(true))
+        expect(seen.at(-1), `the ${time} time`).deep.equals(['0px', '0'])
+        await wait(400)
+        expect(heightOf()).equals(resizes ? '40px' : 'auto')
+        expect(opacityOf()).equals(1)
+        await render(view(false))
+        await wait(400)
+        expect(outer()).equals(null)
+      }
+      expect(seen).has.length(2)
+    })
+
+  it(
+    'grows to its children’s whole height when a layout reaches it on the way',
+    steadily(async () => {
+      await prefer(false)
+      const drawn = laidOutAsDrawn({ r: 40 })
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown}>
+          <Text>Offline</Text>
+        </Reveal>
+      )
+      await render(view(false))
+      await render(view(true))
+      const grown: number[] = []
+      while (heightOf() !== 'auto') {
+        grown.push(parseFloat(heightOf()))
+        // The height its children have just been laid out at.
+        const inner = outer()!.firstElementChild!
+        await layOut(inner.getBoundingClientRect().height)
+        await wait(16)
+      }
+      expect(grown.length).lessThan(20)
+      expect(grown.at(-1)).greaterThan(38)
+    })
+  )
+
+  it(
+    'on again while it goes, eases back to its children’s whole height, though a layout reached it on the way, and shrinks from it after',
+    steadily(async () => {
+      await prefer(false)
+      const drawn = laidOutAsDrawn({ r: 40 })
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown}>
+          <Text>Offline</Text>
+        </Reveal>
+      )
+      const relaid = async (): Promise<void> => {
+        await layOut(outer()!.firstElementChild!.getBoundingClientRect().height)
+      }
+      await render(view(true))
+      await wait(32)
+      await render(view(false))
+      await wait(64)
+      await relaid()
+      const least = parseFloat(heightOf())
+      expect(least).greaterThan(0)
+      expect(least).lessThan(30)
+      await render(view(true))
+      const back: number[] = []
+      while (heightOf() !== 'auto') {
+        back.push(parseFloat(heightOf()))
+        await relaid()
+        await wait(16)
+      }
+      expect(back.length).lessThan(20)
+      expect(back.at(-1)).greaterThan(38)
+      expect(opacityOf()).equals(1)
+      await render(view(false))
+      await wait(16)
+      expect(parseFloat(heightOf())).greaterThan(20)
+      await wait(300)
+      expect(outer()).equals(null)
+    })
+  )
+
+  it(
+    'asked to resize, eases to all that its children grow to while it stands, laid out in a render or after one',
+    steadily(async () => {
+      await prefer(false)
+      const heights: Record<string, number> = { r: 40 }
+      const drawn = laidOutAsDrawn(heights)
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      const view = (label: string): React.ReactElement => (
+        <Reveal testID="r" resizes>
+          <Text>{label}</Text>
+        </Reveal>
+      )
+      await render(view('One line'))
+      await wait(32)
+      expect(heightOf()).equals('40px')
+      expect(outer()!.style.overflowY).equals('scroll')
+      heights.r = 100
+      await render(view('Three lines'))
+      await wait(300)
+      expect(heightOf()).equals('100px')
+      heights.r = 130
+      await layOut(outer()!.firstElementChild!.getBoundingClientRect().height)
+      await wait(300)
+      expect(heightOf()).equals('130px')
+      heights.r = 60
+      await render(view('Two lines'))
+      await wait(300)
+      expect(heightOf()).equals('60px')
+    })
+  )
+
+  it(
+    'holds another, each growing to its own whole height',
+    steadily(async () => {
+      await prefer(false)
+      const drawn = laidOutAsDrawn({ r: 80, inside: 30 })
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      const view = (outside: boolean, inside: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={outside}>
+          <Text>Offline</Text>
+          <Reveal testID="inside" shown={inside}>
+            <Text>One edit</Text>
+          </Reveal>
+        </Reveal>
+      )
+      await render(view(false, false))
+      await render(view(true, false))
+      await wait(300)
+      expect(heightOf()).equals('auto')
+      await render(view(true, true))
+      await layOut(
+        outer('inside')!.firstElementChild!.getBoundingClientRect().height,
+        'inside'
+      )
+      await wait(48)
+      const midway = parseFloat(heightOf('inside'))
+      expect(midway).greaterThan(5)
+      expect(midway).lessThan(30)
+      expect(heightOf()).equals('auto')
+      await wait(300)
+      expect(heightOf('inside')).equals('auto')
+    })
+  )
+
+  it(
+    'around words that swap in a box of their own, both come to stand at the words’ whole height, though the words were laid out cut on the way',
+    steadily(async () => {
+      await prefer(false)
+      // The box `Swapped` draws, named as it is first drawn.
+      function Words(): React.ReactElement {
+        React.useLayoutEffect(() => {
+          const press = host.querySelector('[data-testid="held"]')!
+          ;(press.firstElementChild as HTMLElement).dataset.testid = 'words'
+        }, [])
+        return <Text>Not sent</Text>
+      }
+      const drawn = laidOutAsDrawn({
+        words: 40,
+        r: () => {
+          const own = parseFloat(heightOf('words'))
+          return Number.isNaN(own) ? 40 : own
+        }
+      })
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown}>
+          <Pressable testID="held">
+            <Swapped swapKey="refused">
+              <Words />
+            </Swapped>
+          </Pressable>
+        </Reveal>
+      )
+      await render(view(false))
+      await render(view(true))
+      await wait(48)
+      // A layout as the phone made it: the words no taller than the box
+      // around them all had grown.
+      const cut = parseFloat(heightOf())
+      expect(cut).greaterThan(0)
+      expect(cut).lessThan(38)
+      await layOut(cut, 'words')
+      const told = { words: cut, r: 40 }
+      for (let frame = 0; frame < 60; frame++) {
+        await wait(16)
+        for (const box of ['words', 'r'] as const) {
+          const inner = outer(box)!.firstElementChild!
+          const size = inner.getBoundingClientRect().height
+          if (size === told[box]) continue
+          told[box] = size
+          await layOut(size, box)
+        }
+      }
+      expect(heightOf('words')).equals('40px')
+      expect(heightOf()).equals('auto')
+      expect(opacityOf()).equals(1)
+    })
+  )
+
+  for (const by of ['Reduce Motion', 'still'])
+    it(
+      `hidden as ${by} is turned on, then shown, stands whole as it only fades, and moves again once it is off`,
+      steadily(async () => {
+        const drawn = laidOutAsDrawn({ r: 40 })
+        const web = onPhone()
+        restore = () => {
+          web()
+          drawn()
+        }
+        await prefer(false)
+        const heard: Array<(reduced: boolean) => void> = []
+        AccessibilityInfo.addEventListener = ((
+          _event: string,
+          hear: (reduced: boolean) => void
+        ) => {
+          heard.push(hear)
+          return { remove: () => undefined }
+        }) as unknown as typeof AccessibilityInfo.addEventListener
+        const seen: string[][] = []
+        const view = (shown: boolean, still: boolean): React.ReactElement => (
+          <Reveal testID="r" shown={shown} still={still}>
+            <FirstLook seen={seen} />
+          </Reveal>
+        )
+        const only = async (on: boolean): Promise<void> => {
+          if (by === 'still') await render(view(false, on))
+          else
+            await act(async () => {
+              for (const hear of heard) hear(on)
+            })
+          await wait(48)
+        }
+        await render(view(false, false))
+        await wait(48)
+        await only(true)
+        await render(view(true, by === 'still'))
+        // Nothing said of its opacity: Reanimated's own fade has it.
+        expect(seen.at(-1)![0]).equals('auto')
+        expect(['', '1']).contains(seen.at(-1)![1])
+        await wait(300)
+        expect(heightOf()).equals('auto')
+        expect(opacityOf()).equals(1)
+        await render(view(false, by === 'still'))
+        expect(outer()).equals(null)
+        await only(false)
+        await render(view(true, false))
+        expect(seen.at(-1)).deep.equals(['0px', '0'])
+        await wait(300)
+        expect(heightOf()).equals('auto')
+        expect(opacityOf()).equals(1)
+      })
+    )
+
+  it(
+    'a card that comes back to the top of a list pushes the others down as it grows, not in one frame',
+    steadily(async () => {
+      await prefer(false)
+      const drawn = laidOutAsDrawn({ 'card 3': 70, 'card 4': 70, 'card 5': 70 })
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      const view = (ids: number[]): React.ReactElement => (
+        <LeavingCards ids={ids} atOnce={false} gap={16}>
+          {id => <Text testID={`card ${id}`}>{id}</Text>}
+        </LeavingCards>
+      )
+      const boxOf = (id: number): HTMLElement =>
+        outer(`card ${id}`)!.parentElement!.parentElement!
+      await render(view([4, 5]))
+      await render(view([3, 4, 5]))
+      expect(boxOf(3).nextElementSibling).equals(boxOf(4))
+      const heights: number[] = []
+      while (boxOf(3).style.height !== 'auto') {
+        heights.push(parseFloat(boxOf(3).style.height))
+        await wait(16)
+      }
+      // The room it takes above the others, frame by frame.
+      expect(heights.length).greaterThan(8)
+      expect(heights[0]).lessThan(35)
+      expect(heights.at(-1)).greaterThan(68)
+      for (const [at, tall] of heights.entries())
+        expect(tall).least(heights[at - 1] ?? 0)
+      expect(boxOf(3).style.opacity).equals('1')
+    })
+  )
+
+  it(
+    'shown in the render that has it only fade, does not stay at nothing',
+    steadily(async () => {
+      await prefer(false)
+      const drawn = laidOutAsDrawn({ r: 40 })
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown} still={shown}>
+          <Text>Offline</Text>
+        </Reveal>
+      )
+      await render(view(false))
+      await wait(48)
+      await render(view(true))
+      await wait(48)
+      expect(heightOf()).equals('auto')
+      expect(opacityOf()).equals(1)
+    })
+  )
+
+  it('hidden as Reduce Motion is turned off, is nothing in the render that brings it', async () => {
+    const drawn = laidOutAsDrawn({ r: 40 })
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    await prefer(true)
+    const heard: Array<(reduced: boolean) => void> = []
+    AccessibilityInfo.addEventListener = ((
+      _event: string,
+      hear: (reduced: boolean) => void
+    ) => {
+      heard.push(hear)
+      return { remove: () => undefined }
+    }) as unknown as typeof AccessibilityInfo.addEventListener
+    const seen: string[][] = []
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <FirstLook seen={seen} />
+      </Reveal>
+    )
+    await render(view(false))
+    await wait(60)
+    await act(async () => {
+      for (const hear of heard) hear(false)
+    })
+    await wait(60)
+    await render(view(true))
+    expect(seen).deep.equals([['0px', '0']])
+    await wait(400)
+    expect(heightOf()).equals('auto')
+    expect(opacityOf()).equals(1)
+  })
+
+  for (const still of [false, true])
+    it(`first shown ${still ? 'still' : 'with Reduce Motion on'}, is as tall as its children from the render that brings it`, async () => {
+      const drawn = laidOutAsDrawn({ r: 40 })
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      await prefer(!still)
+      const seen: string[][] = []
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown} still={still}>
+          <FirstLook seen={seen} />
+        </Reveal>
+      )
+      await render(view(false))
+      await wait(60)
+      await render(view(true))
+      expect(seen).deep.equals([['auto', '']])
+      await wait(300)
+      expect(heightOf()).equals('auto')
+      expect(opacityOf()).equals(1)
+    })
 
   it('asked to resize, stands at its children’s height, so that a render that changes it is drawn at the old one and eases to the new, then moves with them between renders', async () => {
     await prefer(false)
@@ -518,7 +1016,7 @@ describe('Reveal, on the phones', () => {
     await render(view('One line'))
     await wait(40)
     expect(heightOf()).equals('40px')
-    expect(outer()!.style.overflowY).equals('hidden')
+    expect(outer()!.style.overflowY).equals('scroll')
     reduced = true
     await act(async () => {
       for (const hear of heard) hear(true)
@@ -624,15 +1122,17 @@ describe('Reveal, with Reduce Motion on', () => {
 describe('useLeaving', () => {
   function List({
     items,
+    atOnce,
     seen
   }: {
     items: string[]
+    atOnce?: boolean
     seen: (
       entries: Array<LeavingEntry<string>>,
       gone: (key: string) => void
     ) => void
   }): React.ReactElement {
-    const { entries, gone } = useLeaving(items, item => item)
+    const { entries, gone } = useLeaving(items, item => item, atOnce)
     seen(entries, gone)
     return <Text>{entries.map(entry => entry.key).join(' ')}</Text>
   }
@@ -681,6 +1181,22 @@ describe('useLeaving', () => {
       ['c', true],
       ['d', true],
       ['a', true]
+    ])
+  })
+
+  it('has the items of a drop stand at once, with none going', async () => {
+    let last: Array<LeavingEntry<string>> = []
+    const seen = (entries: Array<LeavingEntry<string>>): void => {
+      last = entries
+    }
+    await render(<List items={['a', 'b', 'c']} seen={seen} />)
+    await render(<List items={['a', 'c']} seen={seen} />)
+    await render(<List items={['d', 'c']} atOnce seen={seen} />)
+    expect(
+      last.map(entry => [entry.key, entry.shown, entry.fresh])
+    ).deep.equals([
+      ['d', true, false],
+      ['c', true, false]
     ])
   })
 })

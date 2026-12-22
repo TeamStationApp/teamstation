@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type {
   Guardian,
@@ -11,8 +12,20 @@ import { HttpError } from '../../common/errors'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
-import { Modal } from './Modal'
+import { DialogCard } from './DialogCard'
+import { DisabledFade } from './DisabledFade'
+import { Modal, useHoldVisible } from './Modal'
+import { Reveal, useLeaving } from './Reveal'
+import { Swapped } from './Swapped'
 import { TextField } from './TextField'
+import { useEasedPill } from './useEased'
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
+
+/** No rows, as one list: `useLeaving` tells a list by its identity. */
+const NO_GUARDIANS: Guardian[] = []
+const NO_PEOPLE: RosterEntry[] = []
+const idOf = (row: Guardian | RosterEntry): string => row.userId
 
 export interface GuardiansModalProps {
   client: TeamStationClient
@@ -41,7 +54,12 @@ const KINDS: Array<{ id: RelativeKind; label: string }> = [
  */
 export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
   const { client, teamId, playerId, playerName, onClose, onChanged } = props
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  // Held (`HeldSheet`), it shrinks as its modal fades out.
+  const held = useHoldVisible()
+  /** The gap of the sheet's own column, which what comes and goes carries. */
+  const gap = theme.rem(theme.spaceSmRem)
 
   const [guardians, setGuardians] = useState<Guardian[] | undefined>(undefined)
   const [team, setTeam] = useState<RosterEntry[]>([])
@@ -81,6 +99,8 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
   }, [client, playerId, teamId])
 
   const run = (work: () => Promise<void>): void => {
+    // Leaving, it is still drawn, and changes nobody.
+    if (!held) return
     setBusy(true)
     setError(undefined)
     setNote(undefined)
@@ -95,18 +115,20 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
 
   const wanted = text.trim()
   const byEmail = wanted.includes('@')
-  const linked = new Set((guardians ?? []).map(guardian => guardian.userId))
-  const matches =
-    byEmail || wanted.length < 2
-      ? []
-      : team
-          .filter(
-            entry =>
-              String(entry.userId) !== String(playerId) &&
-              !linked.has(entry.userId) &&
-              entry.shortName.toLowerCase().includes(wanted.toLowerCase())
-          )
-          .slice(0, 6)
+  const matches = useMemo(() => {
+    if (byEmail || wanted.length < 2) return NO_PEOPLE
+    const linked = new Set((guardians ?? []).map(guardian => guardian.userId))
+    return team
+      .filter(
+        entry =>
+          String(entry.userId) !== String(playerId) &&
+          !linked.has(entry.userId) &&
+          entry.shortName.toLowerCase().includes(wanted.toLowerCase())
+      )
+      .slice(0, 6)
+  }, [byEmail, wanted, guardians, team, playerId])
+  const linkedRows = useLeaving(guardians ?? NO_GUARDIANS, idOf)
+  const foundRows = useLeaving(matches, idOf)
 
   const addEmail = (): void => {
     run(async () => {
@@ -158,127 +180,190 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
           accessibilityRole="button"
           accessibilityLabel={lstrings.guardians_done}
         />
-        <ScrollView
-          style={styles.sheetScroll}
-          contentContainerStyle={styles.sheet}
-        >
-          <Text style={styles.title}>
-            {sprintf(lstrings.guardians_title_for, playerName)}
-          </Text>
-          <Text style={styles.detail}>{lstrings.guardians_detail}</Text>
-
-          <View accessibilityLabel={lstrings.guardians_title}>
-            {guardians == null ? null : guardians.length === 0 ? (
-              <Text style={styles.detail}>{lstrings.guardians_none}</Text>
-            ) : (
-              guardians.map(guardian => (
-                <View key={guardian.userId} style={styles.row}>
-                  <View style={styles.rowText}>
-                    <Text style={styles.name}>{guardian.name}</Text>
-                    <Text style={styles.detail}>
-                      {[kindLabel(guardian.kind), guardian.email]
-                        .filter(item => item != null)
-                        .join(' · ')}
-                    </Text>
-                  </View>
-                  <Button
-                    label={lstrings.guardians_remove}
-                    accessibilityLabel={sprintf(
-                      lstrings.guardians_remove_label,
-                      guardian.name
-                    )}
-                    kind="text"
-                    disabled={busy}
-                    onPress={() => {
-                      remove(guardian)
-                    }}
-                  />
-                </View>
-              ))
-            )}
-          </View>
-
-          <Text style={styles.heading}>{lstrings.guardians_add}</Text>
-          <View
-            style={styles.kinds}
-            accessibilityRole="radiogroup"
-            accessibilityLabel={lstrings.guardians_add}
+        <DialogCard visible={held} style={styles.card}>
+          <ScrollView
+            style={styles.sheetScroll}
+            contentContainerStyle={styles.sheet}
           >
-            {KINDS.map(choice => {
-              const on = kind === choice.id
-              return (
-                <Pressable
+            <Text style={styles.title}>
+              {sprintf(lstrings.guardians_title_for, playerName)}
+            </Text>
+            <Text style={styles.detail}>{lstrings.guardians_detail}</Text>
+
+            <View accessibilityLabel={lstrings.guardians_title}>
+              <Reveal shown={guardians?.length === 0}>
+                <Text style={styles.detail}>{lstrings.guardians_none}</Text>
+              </Reveal>
+              {linkedRows.entries.map(
+                ({ key, item: guardian, shown, fresh }) => (
+                  <Reveal
+                    key={key}
+                    shown={shown}
+                    appear={fresh}
+                    onGone={() => {
+                      linkedRows.gone(key)
+                    }}
+                  >
+                    <View style={styles.row}>
+                      <View style={styles.rowText}>
+                        <Text style={styles.name}>{guardian.name}</Text>
+                        <Text style={styles.detail}>
+                          {[kindLabel(guardian.kind), guardian.email]
+                            .filter(item => item != null)
+                            .join(' · ')}
+                        </Text>
+                      </View>
+                      <DisabledFade disabled={busy}>
+                        <Button
+                          label={lstrings.guardians_remove}
+                          accessibilityLabel={sprintf(
+                            lstrings.guardians_remove_label,
+                            guardian.name
+                          )}
+                          kind="text"
+                          disabled={busy}
+                          style={styles.lit}
+                          onPress={() => {
+                            remove(guardian)
+                          }}
+                        />
+                      </DisabledFade>
+                    </View>
+                  </Reveal>
+                )
+              )}
+            </View>
+
+            <Text style={styles.heading}>{lstrings.guardians_add}</Text>
+            <View
+              style={styles.kinds}
+              accessibilityRole="radiogroup"
+              accessibilityLabel={lstrings.guardians_add}
+            >
+              {KINDS.map(choice => (
+                <KindPill
                   key={choice.id}
-                  accessibilityRole="radio"
-                  accessibilityLabel={choice.label}
-                  accessibilityState={{ checked: on, disabled: busy }}
-                  aria-checked={on}
+                  label={choice.label}
+                  on={kind === choice.id}
                   disabled={busy}
                   onPress={() => {
                     setKind(choice.id)
                   }}
-                  style={[styles.kind, on ? styles.kindOn : styles.kindOff]}
-                >
-                  <Text
-                    style={[styles.kindLabel, on ? styles.kindLabelOn : null]}
-                  >
-                    {choice.label}
-                  </Text>
-                </Pressable>
-              )
-            })}
-          </View>
-          <TextField
-            label={lstrings.guardians_add_field}
-            value={text}
-            onChangeText={next => {
-              setText(next)
-              setNote(undefined)
-            }}
-            placeholder={lstrings.guardians_add_placeholder}
-            keyboardType="email-address"
-            autoComplete="off"
-            onSubmitEditing={() => {
-              if (byEmail && !busy) addEmail()
-            }}
-          />
-          {matches.map(entry => (
-            <View key={entry.userId} style={styles.row}>
-              <Text style={[styles.name, styles.rowText]}>
-                {entry.shortName}
-              </Text>
-              <Button
-                label={kindLabel(kind)}
-                accessibilityLabel={sprintf(
-                  lstrings.guardians_pick,
-                  entry.shortName
-                )}
-                kind="text"
-                disabled={busy}
-                onPress={() => {
-                  addPerson(entry)
-                }}
-              />
+                />
+              ))}
             </View>
-          ))}
-          <Button
-            label={lstrings.guardians_add_submit}
-            accessibilityLabel={lstrings.guardians_add_submit}
-            busy={busy}
-            disabled={!byEmail}
-            onPress={addEmail}
-          />
-          {note != null && <Text style={styles.detail}>{note}</Text>}
-          {error != null && <Text style={styles.error}>{error}</Text>}
-          <Button
-            label={lstrings.guardians_done}
-            accessibilityLabel={lstrings.guardians_done}
-            kind="text"
-            onPress={onClose}
-          />
-        </ScrollView>
+            <TextField
+              label={lstrings.guardians_add_field}
+              value={text}
+              onChangeText={next => {
+                setText(next)
+                setNote(undefined)
+              }}
+              placeholder={lstrings.guardians_add_placeholder}
+              keyboardType="email-address"
+              autoComplete="off"
+              onSubmitEditing={() => {
+                if (byEmail && !busy) addEmail()
+              }}
+            />
+            {foundRows.entries.map(({ key, item: entry, shown, fresh }) => (
+              <Reveal
+                key={key}
+                shown={shown}
+                appear={fresh}
+                gapBefore={gap}
+                onGone={() => {
+                  foundRows.gone(key)
+                }}
+              >
+                <View style={styles.row}>
+                  <Text style={[styles.name, styles.rowText]}>
+                    {entry.shortName}
+                  </Text>
+                  <DisabledFade disabled={busy}>
+                    <Button
+                      label={kindLabel(kind)}
+                      accessibilityLabel={sprintf(
+                        lstrings.guardians_pick,
+                        entry.shortName
+                      )}
+                      kind="text"
+                      disabled={busy}
+                      style={styles.lit}
+                      onPress={() => {
+                        addPerson(entry)
+                      }}
+                    />
+                  </DisabledFade>
+                </View>
+              </Reveal>
+            ))}
+            <DisabledFade disabled={busy || !byEmail}>
+              <Button
+                label={lstrings.guardians_add_submit}
+                accessibilityLabel={lstrings.guardians_add_submit}
+                busy={busy}
+                disabled={!byEmail}
+                style={styles.lit}
+                onPress={addEmail}
+              />
+            </DisabledFade>
+            <Reveal shown={note != null} gapBefore={gap}>
+              <Swapped swapKey={note ?? ''}>
+                <Text style={styles.detail}>{note}</Text>
+              </Swapped>
+            </Reveal>
+            <Reveal shown={error != null} gapBefore={gap}>
+              <Swapped swapKey={error ?? ''}>
+                <Text style={styles.error}>{error}</Text>
+              </Swapped>
+            </Reveal>
+            <Button
+              label={lstrings.guardians_done}
+              accessibilityLabel={lstrings.guardians_done}
+              kind="text"
+              onPress={onClose}
+            />
+          </ScrollView>
+        </DialogCard>
       </View>
     </Modal>
+  )
+}
+
+/** Which kind the person added will be: its colours ease as it is chosen. */
+function KindPill({
+  label,
+  on,
+  disabled,
+  onPress
+}: {
+  label: string
+  on: boolean
+  disabled: boolean
+  onPress: () => void
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const eased = useEasedPill(
+    on,
+    [theme.pillBackground, theme.pillActiveBackground],
+    [theme.pillTextColor, theme.pillActiveTextColor]
+  )
+  return (
+    <AnimatedPressable
+      accessibilityRole="radio"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: on, disabled }}
+      aria-checked={on}
+      disabled={disabled}
+      onPress={onPress}
+      style={[styles.kind, eased.fill]}
+    >
+      <Animated.Text style={[styles.kindLabel, eased.label]}>
+        {label}
+      </Animated.Text>
+    </AnimatedPressable>
   )
 }
 
@@ -317,9 +402,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
     left: 0,
     backgroundColor: theme.overlayBackgroundColor
   },
-  sheetScroll: {
+  card: {
     width: '100%',
     maxWidth: theme.rem(30),
+    flexShrink: 1
+  },
+  sheetScroll: {
     flexGrow: 0
   },
   sheet: {
@@ -385,19 +473,11 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'center',
     borderRadius: theme.radiusPill
   },
-  kindOff: {
-    backgroundColor: theme.pillBackground
-  },
-  kindOn: {
-    backgroundColor: theme.pillActiveBackground
-  },
   kindLabel: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.875),
-    fontWeight: '600',
-    color: theme.pillTextColor
+    fontWeight: '600'
   },
-  kindLabelOn: {
-    color: theme.pillActiveTextColor
-  }
+  /** In a `DisabledFade`, which owns the button's opacity. */
+  lit: { opacity: 1 }
 }))

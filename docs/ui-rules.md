@@ -262,10 +262,15 @@ touch target stay large enough. Dense tab strips reduce gaps and scroll.
   beneath a red destructive primary, red text otherwise. Header and toolbar Cancels
   retain their header alignment; the team picker places its visible text on the
   right content margin. Cancel is never a filled or pale button.
-- **Exception: the roster editor's footer.** Its bar reads Cancel, the
-  microphone, Save Rosters: a red filled Cancel and a green filled Save Rosters,
-  each with white text, the same height and width, either side of the
-  microphone, on the coach's screen and the scorekeeper's sheet alike.
+- **Exception: the roster editor's footer.** Its bar reads Back or Cancel, the
+  microphone, Save Rosters. With nothing to cancel, the scorekeeper's sheet shows
+  a hollow Back: white text and a chevron in a white outline, with no fill, also
+  while pressed. The coach's screen has its own back chevron, so that place stays
+  empty there. With changes to discard, both show a red filled Cancel, which
+  discards them and stays on the screen. Save Rosters is filled green, and dark
+  until there is something to save. All have white text and the same height and
+  width, either side of the microphone, and Back and Cancel fade into each other
+  in one place.
 - **A long label gets smaller type, not a smaller target.** Use
   `Button small`, which keeps the 48-point height.
 

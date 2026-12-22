@@ -1,4 +1,10 @@
-import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import {
   type LayoutChangeEvent,
   Platform,
@@ -27,6 +33,15 @@ const AUTO = -1
  * otherwise cut.
  */
 const ROOM = 8
+
+/**
+ * How a box eased to a height cuts its children. On the phones, `scroll`,
+ * which draws as `hidden` does: inside any other box of a set height, a text
+ * is laid out no taller than the box, so its children would measure as tall
+ * as it had grown so far, and it would stop there.
+ */
+const cutting = (): 'hidden' | 'scroll' =>
+  Platform.OS === 'web' ? 'hidden' : 'scroll'
 
 // The motion picks itself from the viewer's setting (`useMotionPreference`),
 // so Reanimated's own reading of it must not skip the motion as well.
@@ -101,6 +116,12 @@ function pin(
   if (opacity != null) box.style.opacity = String(opacity)
 }
 
+/**
+ * How much taller a box that eases stands now than it will once it has:
+ * negative while it grows, nothing at rest.
+ */
+export type ToLose = () => number
+
 export interface RevealProps {
   /**
    * Whether its children are on show; on by default. Turned off, they go,
@@ -137,8 +158,12 @@ export interface RevealProps {
    * leaves around them there.
    */
   resizes?: boolean
+  /** On the web, going still, it fades out under its neighbours. */
+  under?: boolean
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
+  /** Given a function that answers how much of its height it has still to lose. */
+  toLose?: React.Ref<ToLose>
   /** The children's own look: padding and gaps. */
   style?: StyleProp<ViewStyle>
   testID?: string
@@ -163,7 +188,9 @@ export function Reveal({
   gapBefore = 0,
   gapAfter = 0,
   layout,
+  under = false,
   onGone,
+  toLose,
   style,
   testID,
   children
@@ -214,6 +241,15 @@ export function Reveal({
   // Whether, on the web, an observer keeps `natural` frame by frame.
   const observing = useRef(false)
   const height = useSharedValue(appear && moving ? 0 : AUTO)
+  useImperativeHandle(
+    toLose,
+    () => () => {
+      const at = height.value
+      if (at === AUTO || !movingNow.current) return 0
+      return at - (showing.current ? (natural.current ?? at) : 0)
+    },
+    [height]
+  )
   const opacity = useSharedValue(appear && moving ? 0 : 1)
   // On the phones its style stays on while it only fades, as tall as its
   // children: Reanimated keeps drawing what it last gave a view it no longer
@@ -222,12 +258,13 @@ export function Reveal({
   // web the style is on only while moving, so it never only fades there.
   const fades = useSharedValue(Platform.OS !== 'web' && !moving)
   const fading = useRef(!moving)
+  const cut = cutting()
   const animated = useAnimatedStyle(() =>
     fades.value
       ? { height: 'auto', overflow: 'visible' }
       : height.value === AUTO
         ? { opacity: opacity.value, height: 'auto', overflow: 'visible' }
-        : { opacity: opacity.value, height: height.value, overflow: 'hidden' }
+        : { opacity: opacity.value, height: height.value, overflow: cut }
   )
   const gone = useCallback(() => {
     setOut(true)
@@ -255,7 +292,9 @@ export function Reveal({
         !showing.current ||
         !movingNow.current ||
         growing.current ||
-        height.value === AUTO
+        // One that never stands at auto goes by what it was last given: on
+        // the phones a height just given may not read back yet.
+        (autoAtRest ? height.value === AUTO : target.current == null)
       )
         return
       if (sizing.current && was != null) {
@@ -268,7 +307,7 @@ export function Reveal({
       }
       if (Math.abs((target.current ?? next) - next) >= 1) ease(next)
     },
-    [ease, height]
+    [ease, height, autoAtRest]
   )
   const grow = useCallback(
     (to: number) => {
@@ -299,6 +338,12 @@ export function Reveal({
         })
     }
     if (!drawn) {
+      // On the phones the render that brings it is drawn as these stand by
+      // then: from nothing, rather than whole for a frame.
+      if (moving && Platform.OS !== 'web') {
+        height.value = 0
+        opacity.value = 0
+      }
       // Drawn first already gone (an item that left while its list was not
       // drawn), there is nothing to wait for; gone at once, it has gone.
       if (was == null) ended.current?.()
@@ -335,7 +380,9 @@ export function Reveal({
         // On again while it was going: back to its height.
         sizing.current = false
         opacity.value = withTiming(1, SHOW)
-        ease(now ?? natural.current!)
+        const back = now ?? natural.current
+        if (back == null) height.value = AUTO
+        else ease(back)
         return
       }
       if (now == null) return
@@ -399,7 +446,12 @@ export function Reveal({
       return
     observing.current = true
     const observer = new ResizeObserver(([entry]) => {
-      follow(entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height)
+      const next =
+        entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height
+      // Hidden with what holds it (a kept tab), it has no height to ease from
+      // when it is on show again.
+      if (next === 0 && node.offsetParent == null) natural.current = undefined
+      else follow(next)
     })
     observer.observe(node, { box: 'border-box' })
     return () => {
@@ -440,6 +492,7 @@ export function Reveal({
         },
         !shown && { pointerEvents: 'none' },
         leaving,
+        leaving != null && under && { zIndex: -1 },
         (moving || Platform.OS !== 'web') && animated
       ]}
     >
@@ -474,11 +527,14 @@ export interface LeavingEntry<T> {
 /**
  * The items to draw, each in a `Reveal`: those given, in their order, and
  * each one no longer given kept in its place, not shown, until its `Reveal`
- * has gone (`gone`).
+ * has gone (`gone`). Items given `atOnce` stand there with none leaving: a
+ * drop has already made room for them. The items are a list whose identity
+ * changes only with what is in it.
  */
 export function useLeaving<T>(
   items: readonly T[],
-  keyOf: (item: T) => string
+  keyOf: (item: T) => string,
+  atOnce = false
 ): { entries: Array<LeavingEntry<T>>; gone: (key: string) => void } {
   const [given, setGiven] = useState(items)
   const [drawn, setDrawn] = useState<Array<LeavingEntry<T>>>(() =>
@@ -486,7 +542,14 @@ export function useLeaving<T>(
   )
   let entries = drawn
   if (items !== given) {
-    entries = merged(drawn, items, keyOf)
+    entries = atOnce
+      ? items.map(item => ({
+          key: keyOf(item),
+          item,
+          shown: true,
+          fresh: false
+        }))
+      : merged(drawn, items, keyOf)
     setGiven(items)
     setDrawn(entries)
   }

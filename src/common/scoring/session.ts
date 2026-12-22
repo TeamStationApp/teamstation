@@ -1102,6 +1102,26 @@ export class ScoringSession {
     return length
   }
 
+  /**
+   * How many actions of `log`, a screen's own copy of the log, an Undo can take
+   * back: all but the rosters a read added at its end (`scoredActions`). A
+   * screen that kept its log over a later read holds its own copies of those
+   * rosters, so they are told by their place in the log as well.
+   */
+  scoredCount(log: readonly ScoringAction[]): number {
+    let length = log.length
+    while (length > 0) {
+      const action = log[length - 1]
+      const held = this.log[length - 1]
+      const read =
+        this.readActions.has(action) ||
+        (held != null && this.readActions.has(held) && sameAction(held, action))
+      if (!read) break
+      length--
+    }
+    return length
+  }
+
   /** A play is entered and not yet closed: its result, or its close, is still to come. */
   get playUnderWay(): boolean {
     return this.game.pending != null || awaitingResult(this.game)
@@ -1909,6 +1929,14 @@ export class ScoringSession {
     this.mutationPending = false
     this.context = fresh.context
     this.readSwap = fresh.readSwap
+    // A roster a read brought in is stored under the pitch scored on top of
+    // it, and reads back like a lineup somebody saved: it is still nobody's,
+    // so no Undo comes to offer it.
+    for (const [index, action] of fresh.log.entries()) {
+      const held = this.log[index]
+      if (held == null || !samePlayAction(held, action)) break
+      if (this.readActions.has(held)) fresh.readActions.add(action)
+    }
     this.readActions = fresh.readActions
     this.lineupsBase = fresh.lineupsBase
     this.heldPlays = fresh.heldPlays

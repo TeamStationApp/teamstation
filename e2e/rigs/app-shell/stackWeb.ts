@@ -5,6 +5,7 @@ import { expect } from 'chai'
 
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, WebSession } from '../../core/spec'
+import { withReader } from '../readerSession'
 import { heldCheckFailed, type Sample } from './stackMotionLogic'
 
 /**
@@ -123,19 +124,22 @@ function installGate(): void {
 /**
  * A phone-sized touch window signed in as `role` through the real password
  * form, on Home. With `gate`, the page's animation clock can be held
- * (`measure`), and motion is wanted whatever the browser prefers.
+ * (`measure`), and motion is wanted whatever the browser prefers. A spec that
+ * needs no touch passes `touch: false`, and gates its page with `gateNow`.
  */
 export async function navigationWindow(
   ctx: HarnessContext,
   role: string,
-  options: { gate?: boolean } = {}
+  options: { gate?: boolean; touch?: boolean } = {}
 ): Promise<WebSession> {
-  const session = await ctx.browser(PHONE, {
-    touch: PHONE,
-    ...(options.gate === true
-      ? { beforeLoad: `(${installGate.toString()})()` }
-      : {})
-  })
+  const session = withReader(
+    await ctx.browser(PHONE, {
+      ...(options.touch === false ? {} : { touch: PHONE }),
+      ...(options.gate === true
+        ? { beforeLoad: `(${installGate.toString()})()` }
+        : {})
+    })
+  )
   try {
     if (options.gate === true)
       await session.page.emulateMediaFeatures([
@@ -149,6 +153,22 @@ export async function navigationWindow(
     await session.close()
     throw error
   }
+}
+
+/**
+ * Lets the open page's animation clock be held (`measure`) until its next
+ * load, in a browser that runs no script before a page's own. Such a browser
+ * cannot be told to want motion either, so it must already.
+ */
+export async function gateNow(page: Page): Promise<void> {
+  const reduced = await page.evaluate(
+    () => matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+  if (reduced)
+    throw new BlockedError(
+      'mason-gap:reduced-motion: this browser asks for reduced motion'
+    )
+  await page.evaluate(installGate)
 }
 
 /** A line of the scenario's log, in the run directory. */
@@ -176,9 +196,10 @@ export async function contains(page: Page, text: string): Promise<void> {
  */
 export async function settle(page: Page, text: string): Promise<void> {
   await contains(page, text)
-  await page
-    .waitForNetworkIdle({ idleTime: 150, timeout: 10000 })
-    .catch(() => undefined)
+  // A moment's grace, never a claim: a leased Mason browser has no such wait.
+  try {
+    await page.waitForNetworkIdle({ idleTime: 150, timeout: 10000 })
+  } catch {}
   await page.waitForFunction(
     () =>
       document.querySelector(
