@@ -6002,6 +6002,8 @@ describe('practice preview client', () => {
       'phase-start preparing',
       'phase preparing',
       'phase-start practices',
+      // Its one week.
+      'phase-start practices',
       'phase practices',
       'phase-start upload',
       'phase upload'

@@ -21,6 +21,7 @@ const reasons = {
   teamBusy: 'team or head coach busy',
   noFieldTime: 'no field time'
 }
+const STOPPED = 'stopped at the build’s time limit'
 
 /** A practice of the preview, with the names of the teams that share its slot. */
 type SharedPractice = PracticePreview['practices'][number] & {
@@ -252,7 +253,9 @@ export function PracticePreviewScreen({
                           (line.part === 'weekdays' ? ' weekday' : ' weekend') +
                           (line.wanted === 1 ? ' practice' : ' practices') +
                           ' (' +
-                          reasons[line.cause] +
+                          (line.timeLimit === true
+                            ? STOPPED
+                            : reasons[line.cause]) +
                           ')'
                         }
                         subtitleNumberOfLines={0}
