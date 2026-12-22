@@ -3,7 +3,6 @@ import React, {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -42,7 +41,11 @@ import {
   useHeldOpenCell
 } from './GridNumberCell'
 import { useListOrder, useMovedAround, useNudge } from './Moved'
-import { EASE_OUT, useReorderedTransition } from './presenceMotion'
+import {
+  EASE_OUT,
+  useReorderedTransition,
+  withPacedTiming
+} from './presenceMotion'
 import { Reveal, useLeaving } from './Reveal'
 import { useBreakpoint } from './useBreakpoint'
 import { useMotionPreference } from './useMotionPreference'
@@ -597,8 +600,9 @@ export interface SpreadsheetTableProps<R extends SpreadsheetRow> {
   onPressRow?: (row: R) => void
   /**
    * Names which of its lines a table shows, and their order where it changes,
-   * when its columns come, go and change places. One that goes narrows to nothing as it fades, and one that comes
-   * widens; with Reduce Motion on, a new name cross-fades the table whole.
+   * when its columns come, go and change places. A column that goes narrows
+   * to nothing as it fades, and one that comes widens; with Reduce Motion on,
+   * a new name cross-fades the table whole.
    */
   view?: string
   testID?: string
@@ -633,7 +637,8 @@ function useColumns(columns: readonly SpreadsheetColumn[]): Array<{
     }
     return { column: item, shown, share: at.share }
   })
-  useLayoutEffect(() => {
+  // After the cells' own effects, by which a new one follows its share.
+  useEffect(() => {
     const keys = new Set(entries.map(({ key }) => key))
     for (const key of shares.keys()) if (!keys.has(key)) shares.delete(key)
     for (const { key, shown } of entries) {
@@ -647,7 +652,7 @@ function useColumns(columns: readonly SpreadsheetColumn[]): Array<{
         if (shown) at.share.value = 1
         else gone(key)
       } else
-        at.share.value = withTiming(
+        at.share.value = withPacedTiming(
           to,
           shown ? COLUMN_COMES : COLUMN_GOES,
           done => {
@@ -885,7 +890,10 @@ function TableFrame<R extends SpreadsheetRow>({
       <Reveal
         key={key}
         shown={shown}
-        appear={fresh}
+        // With Reduce Motion on, a named view cross-fades whole.
+        appear={fresh && (view == null || !reduced)}
+        fadesOut={view == null}
+        paced
         layout={shown ? reordered : undefined}
         onGone={() => {
           onGone?.(key)
@@ -1014,26 +1022,29 @@ function TableFrame<R extends SpreadsheetRow>({
       </View>
     </View>
   )
+  const card = (
+    <Animated.View
+      layout={resized.has(TABLE) ? undefined : moved}
+      style={styles.card}
+      testID={testID}
+    >
+      {table}
+      <Reveal resizes shown={why !== ''}>
+        <CrossFade id={why} hold>
+          <Text accessibilityRole="alert" style={styles.error}>
+            {why}
+          </Text>
+        </CrossFade>
+      </Reveal>
+    </Animated.View>
+  )
   return (
     <TableContext.Provider value={actions}>
-      <Animated.View
-        layout={resized.has(TABLE) ? undefined : moved}
-        style={styles.card}
-        testID={testID}
-      >
-        {view == null ? (
-          table
-        ) : (
-          <CrossFade id={reduced ? view : 'moving'}>{table}</CrossFade>
-        )}
-        <Reveal resizes shown={why !== ''}>
-          <CrossFade id={why} hold>
-            <Text accessibilityRole="alert" style={styles.error}>
-              {why}
-            </Text>
-          </CrossFade>
-        </Reveal>
-      </Animated.View>
+      {view == null ? (
+        card
+      ) : (
+        <CrossFade id={reduced ? view : 'moving'}>{card}</CrossFade>
+      )}
     </TableContext.Provider>
   )
 }

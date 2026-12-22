@@ -359,6 +359,22 @@ describe('the field priority table', () => {
     expect(drawn()).length(7)
   })
 
+  it('fades the old table out with every row and its height in it, with Reduce Motion on', async () => {
+    undo.push(
+      preferMotion(true),
+      layOutEach(() => 64)
+    )
+    await mount(<Table />)
+    await press(place('F1'))
+    const tables = [
+      ...document.querySelectorAll('[data-testid="field-ranks"]')
+    ].map(table => table.querySelectorAll('[data-testid^="rank-"]').length)
+    expect(tables.sort((a, b) => a - b)).deep.equals([3, 7])
+    await endLeavingDialogs()
+    await settle(400)
+    expect(document.querySelectorAll('[data-testid="field-ranks"]')).length(1)
+  })
+
   it('cross-fades a new order with Reduce Motion on, the focus staying on the cell typed last', async () => {
     undo.push(
       preferMotion(true),

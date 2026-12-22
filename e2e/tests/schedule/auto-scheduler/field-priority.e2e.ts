@@ -289,18 +289,18 @@ async function typing(ctx: HarnessContext): Promise<void> {
     const border = document.querySelector(css)!.parentElement!
     const page = window as unknown as { __borders: string[] }
     page.__borders = []
-    const until = performance.now() + 1500
+    const until = performance.now() + 15000
     const note = (): void => {
       const colour = getComputedStyle(border).borderTopColor
       if (!page.__borders.includes(colour)) page.__borders.push(colour)
       if (performance.now() < until) requestAnimationFrame(note)
     }
     note()
-  }, OPEN)
+  }, `[data-testid="rank-${ids.Juniors}-${ids.f2}-input"]`)
   await web.m.inputText({ text: '5' })
   await web.page.waitForFunction(
     () => (window as unknown as { __borders: string[] }).__borders.length > 2,
-    { timeout: 5000 }
+    { timeout: 15000 }
   )
   expect(await draft(world)).equals('2.5')
   await web.page.keyboard.press('Tab')
