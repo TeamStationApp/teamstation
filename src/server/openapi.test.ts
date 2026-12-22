@@ -890,12 +890,16 @@ describe('the API document', function () {
     })
     expect(view.description).includes('{ group, parents, canSeePeople }')
     expect(view.description).includes('400')
-    for (const kind of ['leagues', 'teams'])
+    // A league alone too, for a page that only names it.
+    for (const [kind, names] of [
+      ['leagues', ['id', 'view']],
+      ['teams', ['id']]
+    ] as const)
       expect(
         paths[`/${kind}/{id}`].get.parameters.map(
           (one: { name: string }) => one.name
         )
-      ).deep.equals(['id'])
+      ).deep.equals(names)
     // Every division of a league, for Add existing division.
     const league = paths['/divisions'].get.parameters.find(
       (one: { name: string }) => one.name === 'league'

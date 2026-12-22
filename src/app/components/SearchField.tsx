@@ -30,6 +30,7 @@ export function SearchField({
   disabled = false,
   autoCapitalize = 'none',
   onKeyPress,
+  onKey,
   inputRef
 }: {
   testID: string
@@ -46,6 +47,11 @@ export function SearchField({
    * it unless it calls `preventDefault`.
    */
   onKeyPress?: (event: TextInputKeyPressEvent) => void
+  /**
+   * A key pressed in the field; true when it was taken, and the field then
+   * does nothing with it: Enter neither submits nor drops the cursor.
+   */
+  onKey?: (key: string) => boolean
   /** The input, so a caller can focus it again. */
   inputRef?: React.Ref<React.ComponentRef<typeof TextInput>>
 }): React.ReactElement {
@@ -76,6 +82,7 @@ export function SearchField({
           if (event.isDefaultPrevented()) return
           if (event.nativeEvent.key === 'Backspace' && value === '')
             handleRemove?.()
+          if (onKey?.(event.nativeEvent.key) === true) event.preventDefault()
         }}
         autoCorrect={false}
         autoCapitalize={autoCapitalize}
