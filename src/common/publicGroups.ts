@@ -238,7 +238,10 @@ export const asGroupDetail = asObject({
 })
 export type GroupDetail = ReturnType<typeof asGroupDetail>
 
-/** A division alone (`view=brief`): these three as `GroupDetail` has them. */
+/**
+ * A division or a league alone (`view=brief`): these three as `GroupDetail` has
+ * them.
+ */
 export const asGroupBrief = asObject({
   group: asPublicGroup,
   parents: asArray(asPublicGroup),

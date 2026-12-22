@@ -86,7 +86,7 @@ export default defineHarness({
           }
         ).settings
       await visit(ctx, admin, screen)
-      await shown(page, 'Step 2: Select division schedule constraints')
+      await shown(page, 'Step 4: Select division schedule constraints')
       await ctx.checkpoint(
         'default-maximums',
         {

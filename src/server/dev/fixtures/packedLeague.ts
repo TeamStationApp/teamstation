@@ -7,10 +7,12 @@ import {
   type FixtureManifest,
   type WorldContext
 } from './accounts'
+import { insertSeason } from './runLeagues'
 
 /**
  * The Auto-Scheduler's packed league (`src/test/packedLeagueRun.ts`) as a
- * league a person can open: an `admin` who administers it, its six divisions
+ * league a person can open: an `admin` who administers it, its one season,
+ * Spring (`season`), its six divisions
  * with their teams, every team's head coach (six of them coaching in two
  * divisions), the park's five fields with their hours, and the scheduler's
  * setup and settings saved, every division and field chosen. Building it with
@@ -156,7 +158,13 @@ export async function runPackedLeague(
     }
     return userId
   }
-  const ids: Record<string, string> = { league, venue }
+  const season = await insertSeason(db, league, {
+    name: 'Spring',
+    startsOn: '2027-03-01',
+    endsOn: '2027-05-31',
+    timezone: park.timezone
+  })
+  const ids: Record<string, string> = { league, venue, season }
   const divisionIds: string[] = []
   for (const division of run.divisions) {
     const divisionId = makeId('division')
@@ -167,6 +175,7 @@ export async function runPackedLeague(
       .values({
         id: divisionId,
         league_id: league,
+        season_id: season,
         name: division.name,
         timezone: park.timezone,
         year: 2027,
