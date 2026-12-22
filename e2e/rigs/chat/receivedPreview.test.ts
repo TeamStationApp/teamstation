@@ -12,7 +12,8 @@ import {
   awayFromApp,
   browserInFront,
   chromeBarForm,
-  oldPageCovered
+  oldPageCovered,
+  openedTab
 } from './receivedPreview'
 import {
   appId,
@@ -291,5 +292,42 @@ describe('oldPageCovered', function () {
     )
     expect(error).to.be.instanceOf(BlockedError)
     expect((error as Error).message).to.match(/^mason-gap:background-tab: /)
+  })
+})
+
+describe('openedTab', function () {
+  const chat = 'https://app.example.test/chat/1'
+  function chatPage(
+    opens: 'new-tab' | 'same-tab'
+  ): Parameters<typeof openedTab>[0] & { tab: object } {
+    const tab = {}
+    const own = { url: () => (opens === 'same-tab' ? url : chat) }
+    const opened = { url: () => url, page: async () => tab }
+    const targets: Array<{ url: () => string }> =
+      opens === 'same-tab' ? [own] : [own, opened]
+    return {
+      tab,
+      url: () => own.url(),
+      target: (() => own) as any,
+      browser: (() => ({
+        waitForTarget: async (predicate: (target: any) => boolean) =>
+          targets.find(predicate)
+      })) as any
+    }
+  }
+
+  it('returns the new tab that holds the URL', async function () {
+    const page = chatPage('new-tab')
+    expect(await openedTab(page, url, chat)).to.equal(page.tab)
+  })
+
+  it('fails, not Blocked, when the chat tab itself navigated to the URL', async function () {
+    const error = await openedTab(chatPage('same-tab'), url, chat).then(
+      () => undefined,
+      (e: unknown) => e
+    )
+    expect(error).to.be.instanceOf(Error)
+    expect(error).not.to.be.instanceOf(BlockedError)
+    expect((error as Error).message).to.match(/in the chat tab itself/)
   })
 })

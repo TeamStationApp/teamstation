@@ -261,6 +261,29 @@ export async function oldPageCovered(
 }
 
 /**
+ * The tab the chat page opened `url` in: a new target, with the chat page
+ * itself still on `original`. A card that navigated the chat page to `url`
+ * fails here rather than reaching the background-tab check.
+ */
+export async function openedTab(
+  page: Pick<Page, 'browser' | 'target' | 'url'>,
+  url: string,
+  original: string,
+  timeout = 12000
+): Promise<Page> {
+  const target = await page
+    .browser()
+    .waitForTarget(target => target.url() === url, { timeout })
+  assert(
+    target !== page.target() && page.url() === original,
+    `The preview opened ${url} in the chat tab itself, not in a new tab`
+  )
+  const tab = await target.page()
+  assert(tab != null)
+  return tab
+}
+
+/**
  * Exercise the card itself and read the member's authoritative cursor while
  * it is covered. `appId` is the app under test, `shows` what the opened
  * page puts on screen and `evidence` where the Android browser check writes
@@ -289,11 +312,7 @@ export async function checkCoveredPreview(
     await m.tapOn({
       css: '[data-testid="' + row.id + '"] [data-testid="chat-link-preview"] a'
     })
-    const target = await web.page
-      .browser()
-      .waitForTarget(target => target.url() === url, { timeout: 12000 })
-    const tab = await target.page()
-    assert(tab != null)
+    const tab = await openedTab(web.page, url, original!)
     await tab.bringToFront()
     await m.switchTab({ url })
     await oldPageCovered(web.page)
