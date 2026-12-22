@@ -979,7 +979,6 @@ const OPEN_SIDE_DOC =
  * apart means a careless change to a cleaner cannot silently rewrite the
  * contract. The route tests check the two agree.
  */
-
 export interface OpenApiDocument {
   openapi: string
   info: { title: string; version: string; description: string }
