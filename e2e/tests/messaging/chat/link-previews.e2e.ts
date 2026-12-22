@@ -493,7 +493,8 @@ async function send(ctx: HarnessContext): Promise<void> {
         peer,
         received,
         platform === 'web' ? '' : ctx.app(chatAppKind(platform)),
-        page.title
+        page.title,
+        ctx.artifact('android-browser-hierarchy-preview.json')
       )
     } finally {
       peer.engine.stop()
@@ -546,13 +547,5 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
-  // In a narrow browser window Go to latest covers the newest message's
-  // More message actions until the app hides it at the live edge.
-  quarantine: {
-    reason:
-      'Go to latest covers the newest message’s actions in a narrow window: TeamStationApp/teamstation#439',
-    since: '2026-11-29',
-    scenarios: ['send']
-  },
   scenarios: { send }
 })
