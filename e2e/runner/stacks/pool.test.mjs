@@ -2772,6 +2772,44 @@ describe('an e2e stack', () => {
     assert.deepEqual(left(), [])
   })
 
+  // A process saves its stack `up` as its last act, then ends: a reap that
+  // read the ledger just before finds the process gone and the stack in use.
+  for (const [when, answers] of [
+    ['as the ledgers are gone through', [false]],
+    ['as the live ones are listed', [true, false]]
+  ])
+    it(`leaves a stack another run finishes bringing up ${when}`, async () => {
+      const { exec } = fakeExec()
+      await up(contextOf(deps({ exec, say: () => {} })), {
+        devSpace: DEV_SPACE,
+        ref: 'develop'
+      })
+      const { ledger: file } = filesOf(dirs(), ID)
+      const finished = { ...ledgerOf(ID), pid: 4711 }
+      writePrivate(file, { ...finished, state: 'creating' })
+      const before = left()
+      const said = []
+      const gone = await reap(
+        contextOf(
+          deps({
+            exec,
+            alive: pid => {
+              assert.equal(pid, 4711)
+              const alive = answers.shift()
+              if (alive === false) writePrivate(file, finished)
+              return alive
+            },
+            say: line => said.push(line)
+          })
+        )
+      )
+      assert.deepEqual(gone, [])
+      assert.deepEqual(said, [])
+      assert.equal(ledgerOf(ID).state, 'up')
+      assert.deepEqual(left(), before)
+      assert.deepEqual(answers, [])
+    })
+
   it('lists the pool from Mason, then ledgers, nameless stack machines and Spaces', async () => {
     const { exec } = fakeExec()
     await up(contextOf(deps({ exec, say: () => {} })), {
