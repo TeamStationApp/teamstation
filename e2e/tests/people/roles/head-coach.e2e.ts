@@ -58,8 +58,8 @@ interface Division {
 
 /**
  * Seeds the world and signs its league admin in on a window of `size`.
- * `observeNetwork` is for the scenario that waits for the scheduler's saves
- * and reads the publication's answer, which an unobserved page never sees.
+ * `observeNetwork` is for the scenario that reads the publication's answer,
+ * which an unobserved page never sees.
  */
 async function division(
   ctx: HarnessContext,
@@ -238,13 +238,35 @@ function schedulerPath(s: Division): string {
 
 async function constraintChecked(web: WebPage): Promise<boolean> {
   return await web.web.evaluate((css: string) => {
-    const box = document.querySelector<HTMLInputElement>(css)
+    const box = document.querySelector<HTMLElement>(css)
     if (box === null) throw new Error(`No switch at ${css}`)
-    return box.checked
+    return box.getAttribute('aria-checked') === 'true'
   }, CONSTRAINT)
 }
 
-/** The scheduler's constraint: on, readable at phone width, and kept off once turned off. */
+/** The constraint's save is stored, and its row takes a press again. */
+async function constraintSaved(s: Division, on: boolean): Promise<void> {
+  await eventually(async () => {
+    const setup = await s.api(
+      s.world.accounts.admin,
+      'GET',
+      `/leagues/${s.ids.leagueA}/schedule-setup`
+    )
+    expect(setup.json().avoidHeadCoachConflicts).equals(on)
+    expect(
+      await s.web.web.evaluate((css: string) => {
+        const row = document.querySelector(css)
+        return row === null ? null : row.getAttribute('aria-disabled')
+      }, CONSTRAINT)
+    ).not.equals('true')
+  }, 20000)
+  expect(await constraintChecked(s.web)).equals(on)
+}
+
+/**
+ * The scheduler's constraint: on, readable at phone width, flipped by a tap
+ * on its words and by Space, and kept off once turned off.
+ */
 async function constraintToggle(ctx: HarnessContext): Promise<void> {
   const s = await division(ctx)
   const { web } = s
@@ -263,17 +285,18 @@ async function constraintToggle(ctx: HarnessContext): Promise<void> {
     return label != null && label.scrollWidth <= label.clientWidth
   }, CONSTRAINT_LABEL)
   expect(readable, 'The full constraint label fits at phone width').equals(true)
+  // The words are the switch as much as the switch is. Nothing here waits for
+  // an idle network, which at phone width this page never reaches in time: the
+  // stored setup says it saved.
+  await web.m.tapOn({ text: CONSTRAINT_LABEL, timeout: 15000 })
+  await constraintSaved(s, false)
+  await web.m.evalBrowserScript({
+    script: `document.querySelector(${JSON.stringify(CONSTRAINT)}).focus()`
+  })
+  await web.m.pressKey({ key: 'Space' })
+  await constraintSaved(s, true)
   await press(web, CONSTRAINT)
-  // The save has landed once the stored setup reads it off. (An idle network
-  // is no sign here: at phone width this page's never settles in time.)
-  await eventually(async () => {
-    const setup = await s.api(
-      s.world.accounts.admin,
-      'GET',
-      `/leagues/${s.ids.leagueA}/schedule-setup`
-    )
-    expect(setup.json().avoidHeadCoachConflicts).equals(false)
-  }, 20000)
+  await constraintSaved(s, false)
   await web.m.openLink({ link: await web.web.url() })
   await waitForCss(web, CONSTRAINT)
   await ctx.checkpoint('constraint-off', {
@@ -325,8 +348,7 @@ async function avoidOutsideGames(ctx: HarnessContext): Promise<void> {
   await web.visit(schedulerPath(s))
   await waitForCss(web, CONSTRAINT)
   await press(web, CONSTRAINT)
-  await web.session.page.waitForNetworkIdle()
-  expect(await constraintChecked(web)).equals(false)
+  await constraintSaved(s, false)
 
   const managed = (game: PreviewGame): boolean =>
     [game.homeTeamId, game.awayTeamId].includes(ids.teamA)
@@ -370,8 +392,7 @@ async function avoidOutsideGames(ctx: HarnessContext): Promise<void> {
   await web.visit(schedulerPath(s))
   await waitForCss(web, CONSTRAINT)
   await press(web, CONSTRAINT)
-  await web.session.page.waitForNetworkIdle()
-  expect(await constraintChecked(web)).equals(true)
+  await constraintSaved(s, true)
   const protectedPreview = await generate(s)
   for (const option of protectedPreview.options)
     for (const game of option.games.filter(managed))
