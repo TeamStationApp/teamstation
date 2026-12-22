@@ -6,6 +6,7 @@ import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import { apiToken } from '../../../rigs/media/recordingSeek'
 import { recordGame } from '../../../rigs/media/sponsorRecordings'
 import { stackApi, stackControl } from '../../../rigs/media/stackSpace'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * What the `schedule/sponsors/*` admin specs share, on the web, the iPhone
@@ -84,9 +85,102 @@ export async function phoneSettings(
   return device
 }
 
+/** A node of the device's hierarchy, as far as the photo picker goes. */
+interface PickerNode {
+  text?: string
+  accessibilityText?: string
+  bounds?: { x: number; y: number; width: number; height: number }
+  children?: PickerNode[]
+}
+
+type Placed = PickerNode & { bounds: NonNullable<PickerNode['bounds']> }
+
+/** Every node of `tree` that has bounds, in tree order. */
+function placed(tree: PickerNode | undefined): Placed[] {
+  if (tree == null) return []
+  const own = tree.bounds == null ? [] : [tree as Placed]
+  return [...own, ...(tree.children ?? []).flatMap(placed)]
+}
+
+/** The labels a node reads as, its accessibility label first. */
+function labels(node: PickerNode): string[] {
+  return [node.accessibilityText, node.text].filter(
+    (label): label is string => label != null && label !== ''
+  )
+}
+
+/** The picker's own wording of a grid cell: "Photo taken on …", "Video taken on …". */
+const CELL = /^(Photo|Video) taken on /
+/** The title of iOS 27's limited-access card above the grid. */
+const IOS_CARD_TITLE = 'Private Access to Photos'
+/** The limited-access card's lines, on iOS and on Android ("only the photos you select"). */
+const CARD_LINE = /Private Access to Photos|only the photos you select/i
+/** What a card's close control reads as. */
+const CLOSE = /^(Close|Dismiss|xmark|×)$/i
+
+const middle = (node: Placed): { x: number; y: number } => ({
+  x: node.bounds.x + node.bounds.width / 2,
+  y: node.bounds.y + node.bounds.height / 2
+})
+
+/** The bottom of the limited-access card, or nothing when none is drawn. */
+function cardBottom(nodes: Placed[]): number | undefined {
+  const lines = nodes.filter(n => labels(n).some(l => CARD_LINE.test(l)))
+  if (lines.length === 0) return undefined
+  return Math.max(...lines.map(n => n.bounds.y + n.bounds.height))
+}
+
+/**
+ * The grid's first cell, first by y then x: a node the picker labels as a
+ * photo or video, below the limited-access card when one is drawn. The
+ * picker's tabs and headings never read "… taken on …".
+ */
+function firstCell(nodes: Placed[]): Placed | undefined {
+  const below = cardBottom(nodes) ?? -Infinity
+  return nodes
+    .filter(n => labels(n).some(l => CELL.test(l)) && middle(n).y >= below)
+    .sort((a, b) =>
+      a.bounds.y !== b.bounds.y
+        ? a.bounds.y - b.bounds.y
+        : a.bounds.x - b.bounds.x
+    )[0]
+}
+
+/**
+ * The close control of iOS 27's "Private Access to Photos" card: a node
+ * labelled as a close button in the title's row, else the rightmost small
+ * node in that row to the title's right.
+ */
+function cardClose(nodes: Placed[]): Placed | undefined {
+  const title = nodes.find(n =>
+    labels(n).some(l => l.startsWith(IOS_CARD_TITLE))
+  )
+  if (title == null) return undefined
+  const row = nodes.filter(n => {
+    if (n === title) return false
+    const { y } = middle(n)
+    return (
+      Math.abs(y - middle(title).y) <= Math.max(title.bounds.height, 24) &&
+      n.bounds.height <= Math.max(title.bounds.height * 2, 48)
+    )
+  })
+  const named = row.find(n => labels(n).some(l => CLOSE.test(l)))
+  if (named != null) return named
+  return row
+    .filter(
+      n =>
+        n.bounds.x >= title.bounds.x + title.bounds.width &&
+        n.bounds.width <= 64
+    )
+    .sort((a, b) => b.bounds.x - a.bounds.x)[0]
+}
+
 /**
  * Picks the album's newest item, the first cell of the system photo
- * picker's grid, tapping again while the picker is still up.
+ * picker's grid as its hierarchy names it, after closing iOS 27's
+ * limited-access card when that hides the grid; tapping again while the
+ * picker is still up. It never taps a fixed point: a picker that words its
+ * cells otherwise fails with the labels it showed.
  */
 export async function pickNewest(
   device: any,
@@ -94,16 +188,34 @@ export async function pickNewest(
 ): Promise<void> {
   const shown = platform === 'ios' ? 'Collections' : 'Photos'
   await device.assertVisible({ text: shown, timeout: 30_000 })
+  let seen: string[] = []
+  let tapped = 0
   for (let attempt = 0; attempt < 4; attempt++) {
     // The grid's cells fill in after the picker slides up.
     await new Promise(resolve => setTimeout(resolve, 2500))
-    // Android's picker first shows its "only the photos you select" card
-    // above the grid, which a fresh install always has.
-    await device.tapOn({ point: platform === 'ios' ? '16%,23%' : '16%,58%' })
+    let nodes = placed(await device.hierarchy())
+    if (platform === 'ios' && firstCell(nodes) == null) {
+      const close = cardClose(nodes)
+      if (close != null) {
+        await device.tapOn(tapPoint(middle(close)))
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        nodes = placed(await device.hierarchy())
+      }
+    }
+    seen = [...new Set(nodes.flatMap(labels))]
+    const cell = firstCell(nodes)
+    if (cell == null) continue
+    tapped++
+    await device.tapOn(tapPoint(middle(cell)))
     const still: boolean = await device
       .assertVisible({ text: shown, timeout: 2_000 })
       .then(() => true)
       .catch(() => false)
     if (!still) return
   }
+  throw new Error(
+    tapped === 0
+      ? `The ${platform} photo picker showed no photo cell ("Photo taken on …"); its labels: ${JSON.stringify(seen)}`
+      : `The ${platform} photo picker stayed up after ${tapped} taps on its first cell; its labels: ${JSON.stringify(seen)}`
+  )
 }
