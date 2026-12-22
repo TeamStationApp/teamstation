@@ -25,12 +25,31 @@ export type EngineSettings = Omit<ScheduleSettings, 'exhibitionGames'>
 export interface EngineDivision {
   id: string
   name: string
+  /** Its league, an index into the run's `leagues`; the first when left out. */
+  league?: number
   settings: EngineSettings
   /**
    * Every active team of the division, flagged as an exhibition team or not:
    * each plays `regularGames`.
    */
   participants: string[]
+}
+
+/**
+ * Divisions, of one league or several, whose teams also play each other. A
+ * division is in one group at most.
+ */
+export interface EngineGroup {
+  id: string
+  /** What its unmet lines call it; its divisions' names when left out. */
+  name?: string
+  divisionIds: string[]
+  /**
+   * The crossovers each of its teams plays, out of its division's
+   * `regularGames`: each on the home team's division's fields, at its
+   * league's field times.
+   */
+  interleagueGames: number
 }
 
 /** A chosen field, with its effective availability. */
@@ -44,7 +63,13 @@ export interface EngineField {
    */
   byVenue: boolean
   sizes: FieldSize[]
+  /** The driving league's times; the only ones of a one-league run. */
   availability: Availability
+  /**
+   * Each run league's times, by its index in `leagues`: null (or left out)
+   * for a league that does not use the field. Absent in a one-league run.
+   */
+  availabilityByLeague?: Array<Availability | null>
   /** Time a field needs between games of different sizes. */
   switchMinutes: number
 }
@@ -104,6 +129,10 @@ export interface FixedGame {
 export interface EngineInput {
   /** Teams sharing a manager in this run, including their teams outside the league. */
   headCoaches?: Record<string, string>
+  /** The run's league ids; a run without them is one league's. */
+  leagues?: string[]
+  /** The division groups whose teams play crossovers. */
+  groups?: EngineGroup[]
   divisions: EngineDivision[]
   fields: EngineField[]
   bookings: EngineBooking[]
@@ -147,7 +176,10 @@ export interface EngineInput {
 export interface PlannedGame {
   /** Stable within the option, e.g. `sea_a:tem_x:tem_y:2`. */
   key: string
+  /** Its division; a crossover's is its home team's. */
   divisionId: string
+  /** The division group of a crossover; absent for a division's own game. */
+  groupId?: string
   homeTeamId: string
   awayTeamId: string
   exhibition: boolean
@@ -162,7 +194,7 @@ export interface PlannedGame {
 export interface FairnessRow {
   teamId: string
   divisionId: string
-  /** Its games in the option, fixed ones included, exhibitions not. */
+  /** Its games in the option, crossovers and fixed ones included, exhibitions not. */
   regularGames: number
   /** Games starting before 12:00, from 12:00 to 17:00, and after. */
   mornings: number
@@ -174,11 +206,18 @@ export interface FairnessRow {
   shortestGapDays: number | null
   longestGapDays: number | null
   doubleheaders: number
+  /** Its crossovers, at home and away; absent for a team in no group. */
+  interleague?: number
+  crossHome?: number
+  crossAway?: number
 }
 
 /** A count the option couldn't give, and why. */
 export interface UnmetConstraint {
+  /** The division it shows under; a group's line has its team's own. */
   divisionId: string
+  /** The division group of a line about a team's crossovers. */
+  groupId?: string
   /** "every team gets 11 of the 12 requested regular-season games" */
   message: string
   /** "not enough 50/70 field time to give every team 12 games" */
@@ -196,6 +235,14 @@ export interface ScheduleOption {
   score: number[]
 }
 
+/** A group's crossovers in the best option, fixed ones included. */
+export interface GroupResult {
+  groupId: string
+  /** The games its teams ask for together. */
+  wanted: number
+  placed: number
+}
+
 export interface EngineResult {
   /** Up to three options, the recommended one first. */
   options: ScheduleOption[]
@@ -211,4 +258,6 @@ export interface EngineResult {
    * proven.
    */
   provenOptimal?: boolean
+  /** Each division group's crossovers; absent for a run without groups. */
+  groups?: GroupResult[]
 }
