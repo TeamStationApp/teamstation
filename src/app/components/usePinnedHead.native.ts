@@ -29,7 +29,10 @@ import {
   glassFloor,
   glassGrowth,
   type HeadState,
+  IN_STEP,
+  leading,
   pillsOffset,
+  pinnedBandRef,
   type PinnedHead,
   type PinnedHeadOptions,
   rowAnchored,
@@ -131,6 +134,14 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
    * the page stops following its end.
    */
   const releasing = useSharedValue(false)
+  /**
+   * The room the page keeps for Android's keyboard (`KeyboardRoom`), which
+   * the page's layout writes: 0 and false wherever it makes none.
+   */
+  const keyboardHeld = useSharedValue(0)
+  const keyboardShrinking = useSharedValue(false)
+  /** Where the keyboard takes the page next (`KeyboardRoom`). */
+  const lead = useSharedValue<number | undefined>(undefined)
 
   /** The head as a tab was selected, until that tab has been anchored. */
   const pending = useRef<HeadState | undefined>(AT_REST)
@@ -158,6 +169,16 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
    */
   const rowFrom = useRef<{ y: number; collapse: number } | undefined>(undefined)
   const holdRow = useSharedValue(false)
+  // The room opens for a field the page then scrolls to: a jump still being
+  // kept would send the page back from it, so it ends, as for a finger.
+  useAnimatedReaction(
+    () => keyboardHeld.value,
+    (now, before) => {
+      if (before == null || now <= before) return
+      jumpTo.value = -1
+      holdRow.value = false
+    }
+  )
   /** `tryAnchor`, for the callbacks written above it. */
   const anchorAgain = useRef<() => void>(() => undefined)
   /** Still held on its row: anchor on it again, as it is laid out now. */
@@ -184,13 +205,21 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
    * The page was taken in hand before its tab was anchored, and has come to
    * rest: the room shrinks now, sized for wherever the finger left it.
    */
-  const settleRoom = useCallback((at: number): void => {
-    const sizes = lastAnchor.current
-    if (sizes == null) return
-    setSpace(
-      spacerFor(Math.max(sizes.reach, at), sizes.contentBottom, sizes.viewport)
-    )
-  }, [])
+  const settleRoom = useCallback(
+    (at: number): void => {
+      const sizes = lastAnchor.current
+      if (sizes == null) return
+      setSpace(
+        spacerFor(
+          // Less the keyboard's room, which goes with the keyboard.
+          Math.max(sizes.reach, at - keyboardHeld.value),
+          sizes.contentBottom,
+          sizes.viewport
+        )
+      )
+    },
+    [keyboardHeld]
+  )
   const settleSoon = useCallback((): void => {
     timers.current.push(
       setTimeout(() => {
@@ -362,6 +391,9 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         releasing.value = false
       if (
         shrank &&
+        // The keyboard's room closing under a page scrolled into it: the
+        // page comes down with its end, the head in step.
+        !keyboardShrinking.value &&
         !followEase.value &&
         !releasing.value &&
         !holding.value &&
@@ -416,8 +448,13 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   })
 
   const cardStyle = useAnimatedStyle(() => ({
+    ...(lead.value == null ? undefined : IN_STEP),
     transform: [
-      { translateY: cardOffset({ y: y.value, collapse: collapse.value }) }
+      {
+        translateY: cardOffset(
+          leading({ y: y.value, collapse: collapse.value }, lead.value)
+        )
+      }
     ]
   }))
   // Whether the band carries the header's glass (`glassCarried`,
@@ -465,6 +502,15 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     [glassKey]
   )
   const bandHeight = useSharedValue(0)
+  const keyboardRoom = useMemo(
+    () => ({
+      held: keyboardHeld,
+      shrinking: keyboardShrinking,
+      lead,
+      pinned: bandHeight
+    }),
+    [bandHeight, keyboardHeld, keyboardShrinking, lead]
+  )
   const headerHeight = useSharedValue(options.headerHeight)
   useEffect(() => {
     headerHeight.value = options.headerHeight
@@ -472,7 +518,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   useAnimatedReaction(
     () =>
       glassCarried(
-        { y: y.value, collapse: collapse.value },
+        leading({ y: y.value, collapse: collapse.value }, lead.value),
         pinAt.value,
         bandHeight.value
       ),
@@ -486,7 +532,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const glassStyle = useAnimatedStyle(() => {
     const band = bandHeight.value
     const { reach, progress } = glassGrowth(
-      { y: y.value, collapse: collapse.value },
+      leading({ y: y.value, collapse: collapse.value }, lead.value),
       pinAt.value,
       band
     )
@@ -501,7 +547,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     return {
       top: glassFloor(
         glassGrowth(
-          { y: y.value, collapse: collapse.value },
+          leading({ y: y.value, collapse: collapse.value }, lead.value),
           pinAt.value,
           band
         ),
@@ -510,10 +556,11 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     }
   })
   const pillStyle = useAnimatedStyle(() => ({
+    ...(lead.value == null ? undefined : IN_STEP),
     transform: [
       {
         translateY: pillsOffset(
-          { y: y.value, collapse: collapse.value },
+          leading({ y: y.value, collapse: collapse.value }, lead.value),
           pinAt.value
         )
       }
@@ -546,14 +593,15 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       viewport
     }
     contentEnd.value = Math.max(anchor.offset + pin, contentBottom - viewport)
-    // And room for where the page is, so shrinking content cannot pull it.
+    // And room for where the page is, so shrinking content cannot pull it;
+    // the keyboard's room holds its own part of that.
     setSpace(
       Math.max(
         spacerFor(anchor.offset + pin, contentBottom, viewport),
-        spacerFor(y.value, contentBottom, viewport)
+        spacerFor(y.value - keyboardHeld.value, contentBottom, viewport)
       )
     )
-  }, [contentEnd, reanchor, roomAfterDrag, y])
+  }, [contentEnd, keyboardHeld, reanchor, roomAfterDrag, y])
 
   /** The hand-off's ref, forwarded as it is now, whatever it was before. */
   const cardRef = useCallback((node: unknown): void => {
@@ -948,6 +996,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       screen: {
         onScroll,
         scrollRef,
+        keyboardRoom,
         onLayout: (event: LayoutChangeEvent) => {
           measured.current.viewport = event.nativeEvent.layout.height
           tryAnchor()
@@ -955,6 +1004,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       },
       cardBand: { ref: cardRef, style: cardStyle },
       pillBand: {
+        ref: pinnedBandRef,
         style: pillStyle,
         glassKey,
         glassStyle,
@@ -1023,6 +1073,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       floorStyle,
       glassKey,
       glassStyle,
+      keyboardRoom,
       onScroll,
       pillStyle,
       pinAt,

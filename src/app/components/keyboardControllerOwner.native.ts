@@ -12,12 +12,14 @@ const owners = new Set<object>()
 /**
  * Holds react-native-keyboard-controller enabled on Android while `active`.
  *
- * Android resizes the window for the keyboard unless the controller is
- * enabled, and every other screen relies on that resize, so the root
- * provider starts disabled there (`ChatKeyboardProvider`) and a screen that
- * moves with the keyboard itself enables it only while it is on show. Two
- * such screens (a conversation over Search) share it: it stays enabled until
- * the last lets go. iOS never resizes its window; the root keeps it on.
+ * Android's window does not shrink for the keyboard, and the page layouts
+ * make room for it themselves (`usePageKeyboard`), from the window's own
+ * keyboard events. An enabled controller changes how the window treats the
+ * keyboard, so the root provider starts disabled there
+ * (`ChatKeyboardProvider`) and a screen that moves with the keyboard itself
+ * enables it only while it is on show. Two such screens (a conversation over
+ * Search) share it: it stays enabled until the last lets go. On iOS the root
+ * keeps it on.
  *
  * A screen lets go only once the keyboard has finished going away: leaving
  * Search, by a push, its back chevron or another tab, puts the keyboard away

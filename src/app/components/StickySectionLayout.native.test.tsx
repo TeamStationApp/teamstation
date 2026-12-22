@@ -2,9 +2,17 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Text, View } from 'react-native'
+import {
+  AccessibilityInfo,
+  Keyboard,
+  Platform,
+  Text,
+  TextInput,
+  View
+} from 'react-native'
 
 import { transitionOf } from '../../test/handbackTransition'
+import { hearPlaces, standInLayout } from '../../test/placedPage'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { HeaderSlotProvider } from './headerSlot'
 import { usePinned } from './pinnedGlass'
@@ -310,6 +318,235 @@ describe('the native season layout', () => {
         for (const task of held) task()
       })
       expect(carried).equals(false)
+    })
+
+    describe('with Android’s keyboard', () => {
+      const os = Platform.OS
+      const real = Object.getOwnPropertyDescriptors(Keyboard)
+      const proto = window.HTMLElement.prototype
+      const rect = Object.getOwnPropertyDescriptor(
+        proto,
+        'getBoundingClientRect'
+      )
+      const state = TextInput.State as unknown as {
+        currentlyFocusedInput?: () => unknown
+      }
+      const focused = state.currentlyFocusedInput
+      const reduced = Object.getOwnPropertyDescriptors(AccessibilityInfo)
+      let undo = (): void => undefined
+      afterEach(() => {
+        undo()
+        Platform.OS = os
+        Object.defineProperties(AccessibilityInfo, reduced)
+        delete (Keyboard as { metrics?: unknown }).metrics
+        Object.defineProperties(Keyboard, real)
+        state.currentlyFocusedInput = focused
+        if (rect == null)
+          delete (proto as { getBoundingClientRect?: unknown })
+            .getBoundingClientRect
+        else Object.defineProperty(proto, 'getBoundingClientRect', rect)
+      })
+
+      it('makes room for it, scrolls the field once it is laid out, stays pinned, and closes the room', async () => {
+        Platform.OS = 'android'
+        // jsdom has no media queries, which reads as Reduce Motion on.
+        AccessibilityInfo.isReduceMotionEnabled = async () => false
+        const listeners: Record<string, () => void> = {}
+        let up = false
+        Object.assign(Keyboard, {
+          metrics: () =>
+            up
+              ? { screenX: 0, screenY: 500, width: 390, height: 300 }
+              : undefined,
+          isVisible: () => up,
+          addListener: (event: string, listener: () => void) => {
+            listeners[event] = listener
+            return { remove: () => undefined }
+          }
+        })
+        state.currentlyFocusedInput = () => document.activeElement
+        // The page fills the window; the note is at its foot.
+        Object.defineProperty(proto, 'getBoundingClientRect', {
+          configurable: true,
+          value(this: HTMLElement) {
+            return this.dataset.testid === 'note'
+              ? { top: 892, left: 0, width: 80, height: 48 }
+              : this === byId('page-keyboard-column')?.parentElement
+                ? { top: 0, left: 0, width: 390, height: 1300 }
+                : { top: 0, left: 0, width: 390, height: 800 }
+          }
+        })
+        host = document.createElement('div')
+        document.body.append(host)
+        root = createRoot(host)
+        await act(async () => {
+          root!.render(
+            <ThemeProvider>
+              <HeaderSlotProvider
+                headerHeight={HEADER}
+                onHandoff={() => undefined}
+              >
+                <StickySectionLayout
+                  hero={<Text>Season identity</Text>}
+                  sections={<Text>Season sections</Text>}
+                  onScroll={() => undefined}
+                >
+                  <TextInput testID="note" />
+                </StickySectionLayout>
+              </HeaderSlotProvider>
+            </ThemeProvider>
+          )
+        })
+        await layOut(SECTION_TOP - HEADER, SECTION)
+        const room = byId('page-keyboard-room') as HTMLElement & {
+          __reactLayoutHandler?: (event: object) => void
+        }
+        const place = async (): Promise<void> => {
+          await act(async () => {
+            room.__reactLayoutHandler?.({
+              nativeEvent: {
+                layout: {
+                  x: 0,
+                  y: 1000,
+                  width: 390,
+                  height:
+                    room.style.height === '' ? 0 : parseFloat(room.style.height)
+                }
+              }
+            })
+          })
+          await frames()
+        }
+        const view = room.parentElement!.parentElement!
+        undo = standInLayout(node =>
+          node.dataset.testid === 'note' ? { top: 892, height: 48 } : undefined
+        )
+        // Each place the page is given, with the section's own as the frame
+        // that gives it ends.
+        const rise: number[] = []
+        const off: number[] = []
+        const by = (): number =>
+          parseFloat(
+            byId('sticky-season-sections').style.transform.replace(
+              /^.*translateY\(/,
+              ''
+            )
+          )
+        hearPlaces(view, y => {
+          rise.push(y)
+          queueMicrotask(() => {
+            requestAnimationFrame(() => {
+              const now = by() + PIN_AT
+              if (now > PIN_AT)
+                off.push(Math.min(...rise.map(one => Math.abs(one - now))))
+            })
+          })
+        })
+        const stuck = async (): Promise<string> => {
+          await scroll(PIN_AT + 200)
+          return byId('sticky-season-sections').style.transform
+        }
+        const resize = props(
+          byId('sticky-season-sections'),
+          'onContentSizeChange'
+        )[0] as (width: number, height: number) => void
+        await act(async () => {
+          resize(390, 1000)
+        })
+        expect(await stuck()).equals('translateY(200px)')
+        await act(async () => {
+          byId('note').focus()
+        })
+        up = true
+        await act(async () => {
+          listeners.keyboardDidShow()
+        })
+        for (
+          let turn = 0;
+          turn < 50 && parseFloat(room.style.height) !== 300;
+          turn++
+        )
+          await frames()
+        expect(room.style.height).equals('300px')
+        await place()
+        for (let turn = 0; turn < 80 && rise.at(-1) !== 488; turn++)
+          await frames()
+        // Past where the section pins.
+        expect(rise.at(-1)).equals(488)
+        expect(rise).length.greaterThan(2)
+        // It goes by the places given: no scroll was heard of on the way.
+        expect(off).length.greaterThan(0)
+        expect(Math.max(...off)).lessThan(1)
+        for (let turn = 0; turn < 8; turn++) await frames()
+        await act(async () => {
+          resize(390, 1300)
+        })
+        expect(await stuck()).equals('translateY(200px)')
+        // The page scrolled to its end, over the room; from here the section
+        // hears of no scroll, and goes by where the closing takes the page.
+        view.scrollTop = 500
+        await act(async () => {
+          view.dispatchEvent(new window.Event('scroll'))
+        })
+        await scroll(500)
+        expect(byId('sticky-season-sections').style.transform).equals(
+          `translateY(${500 - PIN_AT}px)`
+        )
+        const unheard = (event: Event): void => {
+          event.stopImmediatePropagation()
+        }
+        window.addEventListener('scroll', unheard, true)
+        const pinned: Array<{ by: number; page: number }> = []
+        /** How far off its place the glass was, where it moves at all. */
+        const glass: number[] = []
+        const watch = setInterval(() => {
+          const { transform } = byId('sticky-season-sections').style
+          // The phone puts the page at its end as it lays the room out.
+          const end = 1000 + parseFloat(room.style.height) - 800
+          view.scrollTop = Math.min(view.scrollTop, end)
+          pinned.push({
+            by: parseFloat(transform.replace(/^.*translateY\(/, '')),
+            page: Math.max(0, view.scrollTop - PIN_AT)
+          })
+          const left = PIN_AT - view.scrollTop
+          if (left > 0 && left < 3 * SECTION)
+            glass.push(Math.abs(-parseFloat(pane().top) - HEADER - left))
+        }, 4)
+        up = false
+        await act(async () => {
+          listeners.keyboardDidHide()
+        })
+        for (
+          let turn = 0;
+          turn < 50 && room.__reactLayoutHandler != null;
+          turn++
+        )
+          await place()
+        expect(parseFloat(room.style.height)).equals(0)
+        expect(room.__reactLayoutHandler).equals(undefined)
+        clearInterval(watch)
+        window.removeEventListener('scroll', unheard, true)
+        expect(view.scrollTop).equals(200)
+        // In every frame the section stands where that room puts the page.
+        const closing = pinned.filter(({ page }) => page > 0)
+        expect(
+          closing.filter(({ by, page }) => Math.abs(by - page) > 0.5)
+        ).deep.equals([])
+        expect(
+          closing.filter(({ by }) => by > 0 && by < 500 - PIN_AT)
+        ).length.greaterThan(1)
+        expect(Math.min(...pinned.map(({ by }) => by))).equals(0)
+        // And its glass over the last of the way to its pin.
+        expect(glass).length.greaterThan(1)
+        expect(Math.max(...glass)).lessThan(1)
+        // And goes by the scroll again, the room's last place never heard of:
+        // that is waited for a few frames, no more.
+        for (let turn = 0; turn < 5; turn++) await frames()
+        await scroll(PIN_AT + 200)
+        expect(byId('sticky-season-sections').style.transform).equals(
+          'translateY(200px)'
+        )
+      })
     })
   })
 })

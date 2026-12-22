@@ -21,13 +21,13 @@ import {
 import { CardThemeScope } from '../components/ActionRow'
 import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
 import { DateWindowsEditor } from '../components/DateWindowsEditor'
-import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import {
   FADE_IN,
   FADE_OUT,
   useMovedTransition
 } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
+import { scrollPageToKeyboard } from '../components/revealAboveKeyboard'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'

@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Linking,
+  type NativeSyntheticEvent,
   Platform,
   Pressable,
   ScrollView,
   Switch,
   Text,
+  type TextInput,
   useWindowDimensions,
   View
 } from 'react-native'
@@ -49,7 +51,10 @@ import { PillButton, PillTabs } from '../components/PillTabs'
 import { useSceneShown } from '../components/sceneShown'
 import { StickySectionLayout } from '../components/StickySectionLayout'
 import { TickerText } from '../components/TickerText'
+import { useMotionPreference } from '../components/useMotionPreference'
+import type { FadeWith } from '../components/usePageKeyboard'
 import { useTitleHandoff } from '../components/useTitleHandoff'
+import { offsetShowing } from '../components/WideTable'
 import { usePagedList } from '../hooks/usePagedList'
 import { lstrings } from '../locales/strings'
 import type { UmpireScheduleRoute } from '../navigation/routes'
@@ -377,6 +382,9 @@ export function UmpireScheduleScreen({
   // ever, swapping them every frame. Until a finger takes one (always, on the
   // web, which has no drag events) either leads.
   const horizontalLeader = useRef<'header' | 'body'>(undefined)
+  const bodyWidth = useRef(0)
+  const fadeWith = useRef<FadeWith>(undefined)
+  const reduced = useMotionPreference(true)
   const showsSchedule = schedule != null && route.pill !== 'leaderboard'
   useEffect(() => {
     // Reset for remounts, not inline note saves that preserve the scroll views.
@@ -397,6 +405,39 @@ export function UmpireScheduleScreen({
     }
     horizontalOffset.current = x
     other.current?.scrollTo({ x, animated: false })
+  }
+  /**
+   * On Android the page scrolls what takes focus into its space itself
+   * (`usePageKeyboard`), and here the table goes sideways as far as it must
+   * to show the whole of it: with Reduce Motion, while the page is out.
+   */
+  const showAcross = (
+    view: Pick<React.ComponentRef<typeof View>, 'measureLayout'>
+  ): void => {
+    const table = bodyScroll.current?.getInnerViewRef()
+    if (table == null) return
+    view.measureLayout(table, (x, _y, width) => {
+      const from = horizontalOffset.current
+      const to = offsetShowing(from, bodyWidth.current, { x, width })
+      if (Math.abs(to - from) < 0.5) return
+      const go = (): void => {
+        horizontalLeader.current = 'body'
+        bodyScroll.current?.scrollTo({ x: to, animated: !reduced })
+      }
+      if (reduced && fadeWith.current != null) fadeWith.current(go)
+      else go()
+    })
+  }
+  /** A button of the table: Android gives one focus only for a key. */
+  const showFocused = (event: NativeSyntheticEvent<unknown>): void => {
+    if (Platform.OS !== 'android') return
+    const target = event.target as unknown as Partial<
+      React.ComponentRef<typeof TextInput>
+    > | null
+    // The note's own input is told of by its editor.
+    if (typeof target?.isFocused === 'function') return
+    if (typeof target?.measureLayout === 'function')
+      showAcross(target as React.ComponentRef<typeof View>)
   }
   // The opening row moves as rows above it are measured, so it is followed
   // until somebody takes the page from it.
@@ -642,7 +683,11 @@ export function UmpireScheduleScreen({
     types: schedule?.noteTypes ?? [],
     editable: schedule?.isAdmin === true,
     onFocus: input => {
-      if (Platform.OS === 'web') return
+      if (Platform.OS === 'android') {
+        showAcross(input)
+        return
+      }
+      if (Platform.OS !== 'ios') return
       scroll.current?.scrollResponderScrollNativeHandleToKeyboard(
         input,
         16,
@@ -941,6 +986,7 @@ export function UmpireScheduleScreen({
       wide
       pagedList
       scrollRef={scroll}
+      fadeRef={fadeWith}
       onScroll={handoff.handleScroll}
       contentStyle={{ gap: 0 }}
       hero={
@@ -1205,7 +1251,15 @@ export function UmpireScheduleScreen({
               ref={bodyScroll}
               testID="umpire-table-body-scroll"
               keyboardShouldPersistTaps="handled"
+              // Android's own scroll to a field that takes focus as it is
+              // mounted, before it has a place, runs to the table's start
+              // and back: `showAcross` does it instead.
+              scrollsChildToFocus={false}
+              onFocus={showFocused}
               scrollEventThrottle={16}
+              onLayout={e => {
+                bodyWidth.current = e.nativeEvent.layout.width
+              }}
               onScrollBeginDrag={() => {
                 horizontalLeader.current = 'body'
               }}

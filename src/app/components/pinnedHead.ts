@@ -51,6 +51,49 @@ export function scrolled(state: HeadState, y: number): HeadState {
   return { y, collapse: Math.min(state.collapse + up, Math.max(0, y)) }
 }
 
+/**
+ * The head as it is to be drawn: where the page last scrolled to, or, while
+ * Android's keyboard moves the page (up to its focused field, or down as its
+ * room closes), where it goes next, which the page's own scroll reports a
+ * frame late.
+ */
+export function leading(state: HeadState, lead: number | undefined): HeadState {
+  'worklet'
+  return lead == null ? state : scrolled(state, lead)
+}
+
+/**
+ * Set beside a head's transform while it goes by a lead. It changes nothing
+ * to see, but a transform alone goes to the phone by a shorter way than the
+ * page's own place, which waits for a commit of React's in progress: with
+ * this, the two always go together.
+ */
+export const IN_STEP = { position: 'relative' } as const
+
+/** The views a transform keeps pinned under the header, while they live. */
+const bands = new WeakSet<object>()
+
+/**
+ * The ref of a band pinned under the header, for a page that must know what
+ * is in one (`inPinnedBand`): on the phone neither the band's layout nor its
+ * measured place says where its transform draws it now.
+ */
+export function pinnedBandRef(node: object | null): void {
+  if (node != null) bands.add(node)
+}
+
+/** Whether a view, given by its parent, is in a band pinned that way. */
+export function inPinnedBand(parent: ParentNode | null): boolean {
+  for (let node = parent; node != null; node = node.parentElement)
+    if (bands.has(node)) return true
+  return false
+}
+
+/** What is read of a host node, on the phone as in the DOM. */
+interface ParentNode {
+  parentElement: ParentNode | null
+}
+
 /** How far the card is drawn below where the page would put it. */
 export function cardOffset(state: HeadState): number {
   'worklet'
@@ -254,6 +297,8 @@ export interface PinnedHead {
   screen: {
     onScroll: ScreenProps['onScroll']
     scrollRef?: ScreenProps['scrollRef']
+    /** The phone's: the room the page keeps for Android's keyboard. */
+    keyboardRoom?: ScreenProps['keyboardRoom']
     onLayout?: (event: LayoutChangeEvent) => void
   }
   /** The band holding the card, and the band holding the pills. */
