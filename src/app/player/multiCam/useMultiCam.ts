@@ -249,6 +249,11 @@ const JOIN_POLL_MS = 30
  * started: about what a player takes from being told to play to moving.
  */
 const START_LEAD_MS = 150
+/**
+ * How long after a tile's pictures stop at a hole the grid looks to park it:
+ * a timer's lateness, so the look lands inside the hole.
+ */
+const HOLE_EDGE_MARGIN_MS = 40
 
 /** How far past the seekable end a tile's place may be and still count. */
 const SEEKABLE_SLACK_SEC = 0.25
@@ -2310,12 +2315,47 @@ export function useMultiCam(
     const leaderStuck = leader != null && stuckNow.get(leader) === true
     if (!leaderStuck) alignTo(wallMs, undefined, undefined, 'settle')
   }
+  /**
+   * When the next playing tile's pictures stop at one of its holes, if that
+   * comes before the watchdog's next look, measured from where the game is.
+   * A reconnect its recording closed runs straight on into the footage after
+   * the hole, so the grid looks again at that moment and parks the tile under
+   * the hole's notice there, rather than letting it play up to a second of
+   * what came after. Null when no tile reaches a hole that soon.
+   */
+  const nextHoleEdge = useRef((): number | null => null)
+  nextHoleEdge.current = () => {
+    const at = atWallRef.current
+    if (at == null || crawl.current != null) return null
+    let soonest: number | null = null
+    for (const video of chosen) {
+      const element = elements.current.get(video.id)
+      if (element == null || element.paused) continue
+      const angle = angleOf(gameClockRef.current, video.id)
+      const where = spanAt(angle, at)
+      if (where.kind !== 'inside' || angle == null) continue
+      // Its last span ends at its end, not at a hole.
+      if (where.span === angle.spans[angle.spans.length - 1]) continue
+      const edge = where.span[1] - at
+      if (edge < WATCHDOG_MS && (soonest == null || edge < soonest))
+        soonest = edge
+    }
+    return soonest
+  }
   useEffect(() => {
-    const timer = setInterval(() => {
+    let edgeTimer: ReturnType<typeof setTimeout> | undefined
+    const look = (): void => {
+      clearTimeout(edgeTimer)
+      edgeTimer = undefined
       watchdog.current()
-    }, WATCHDOG_MS)
+      const edge = nextHoleEdge.current()
+      if (edge != null)
+        edgeTimer = setTimeout(look, Math.max(0, edge) + HOLE_EDGE_MARGIN_MS)
+    }
+    const timer = setInterval(look, WATCHDOG_MS)
     return () => {
       clearInterval(timer)
+      clearTimeout(edgeTimer)
     }
   }, [])
 

@@ -3860,6 +3860,47 @@ describe('useMultiCam on the game clock (M4)', function () {
     )
   })
 
+  it('parks a tile that plays into its hole at the hole, not a watchdog look later', async function () {
+    fakeTime()
+    const { mc, tiles } = await grid(
+      {
+        client: clocked(
+          clockOf(angle('A', [[T0, T0 + 600_000]]), angle('B', holedSpans))
+        ),
+        gameId: 'clocked',
+        videos: [video('A', 0), video('B', 0)],
+        order: ['A', 'B'],
+        audioId: 'A',
+        atMs: T0 + 90_000
+      },
+      { fallbackMapping: id => (id === 'B' ? holed : null) }
+    )
+    const both = [tiles.A, tiles.B]
+    await act(async () => {
+      mc().scrub(T0 + 97_000)
+    })
+    await advance(2000, both)
+    expect(tiles.B.paused).equals(false)
+    expect(mc().tiles.B?.parked ?? null).equals(null)
+    // On past T0 + 100 s, where B's pictures stop and its recording runs
+    // straight on into the footage after its hole.
+    let furthest = 0
+    await act(async () => {
+      for (let done = 0; done < 1200; done += 50) {
+        now += 50
+        for (const tile of both)
+          if (!tile.paused) tile.currentTime += 0.05 * tile.playbackRate
+        furthest = Math.max(furthest, tiles.B.currentTime)
+        mock.timers.tick(50)
+      }
+    })
+    expect(mc().tiles.B?.parked).equals('hole')
+    expect(tiles.B.paused).equals(true)
+    // Parked at the hole: no more than the look's margin of what came after.
+    expect(furthest).below(100.15)
+    expect(tiles.A.paused).equals(false)
+  })
+
   it('scrubs the game’s window, reads from its start, and draws each angle’s spans with their holes', async function () {
     const clock = clockOf(
       angle('A', holedSpans),
