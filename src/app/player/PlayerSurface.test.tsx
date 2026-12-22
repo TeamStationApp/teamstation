@@ -1581,7 +1581,8 @@ describe('the card on the game clock (M4)', function () {
       videoId: string,
       mapping: WallMapping,
       at: number,
-      duration: number
+      duration: number,
+      holdWallMs?: number | null
     ) => Promise<void>
   }
 
@@ -1611,6 +1612,7 @@ describe('the card on the game clock (M4)', function () {
     const ref = { current: video as VideoHandle }
     const handle: { current: CardHandle | null } = { current: null }
     let selected = { videoId: options.videoId, mapping: options.mapping }
+    let hold: number | null = null
     const view = (): React.ReactElement => (
       <ThemeProvider>
         <GestureHandlerRootView>
@@ -1631,6 +1633,7 @@ describe('the card on the game clock (M4)', function () {
             gameId="g1"
             mapping={() => selected.mapping}
             handle={handle}
+            holdWallMs={hold}
           >
             <div data-testid="picture" />
           </PlayerSurface>
@@ -1693,8 +1696,9 @@ describe('the card on the game clock (M4)', function () {
         await press(W * 0.5, 10)
         await press(W * fraction, H * 0.9)
       },
-      select: async (videoId, mapping, at, duration) => {
+      select: async (videoId, mapping, at, duration, holdWallMs = null) => {
         selected = { videoId, mapping }
+        hold = holdWallMs
         video = fakeVideo()
         video.currentTime = at
         Object.assign(video, { duration })
@@ -1741,6 +1745,27 @@ describe('the card on the game clock (M4)', function () {
     expect(card.left()).equals('0:00:40')
     expect(card.head()).equals(head)
     expect(card.right()).equals('0:04:00')
+  })
+
+  it('holds its label at the moment an angle switch is taking it to while the new player still shows its first frame', async function () {
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'a',
+      mapping: aClosed,
+      at: 100,
+      duration: 210
+    })
+    expect(card.left()).equals('0:00:40')
+    const head = card.head()
+    // `b`'s player is mounted at its first frame, 0:30, before it is sent on.
+    await card.select('b', bMapping, 0, 210, Z + 40_000)
+    expect(card.left()).equals('0:00:40')
+    expect(card.head()).equals(head)
+    // Sent there, the switch lets go: the label is the player's again.
+    await card.select('b', bMapping, 10, 210, null)
+    expect(card.left()).equals('0:00:40')
+    await card.select('b', bMapping, 0, 210, null)
+    expect(card.left()).equals('0:00:30')
   })
 
   it('draws the selected angle’s hole as a gap in its row of the track', async function () {

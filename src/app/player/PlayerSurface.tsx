@@ -184,6 +184,12 @@ export interface PlayerSurfaceProps {
   onClock?: (clock: GameClock | null) => void
   /** Filled with the card's hold on the game clock (`CardHandle`). */
   handle?: React.RefObject<CardHandle | null>
+  /**
+   * The moment a switch of angle is taking the card to, on the wall clock,
+   * until the new angle's player has been sent there: the label and the
+   * playhead hold it, rather than reading the new player's opening frame.
+   */
+  holdWallMs?: number | null
   children: React.ReactNode
 }
 
@@ -228,6 +234,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     mapping,
     onClock,
     handle,
+    holdWallMs = null,
     children
   } = props
   const theme = useTheme()
@@ -882,7 +889,8 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       : parked != null
         ? (cursor.at() ?? lineWindow.fromMs)
         : (onGame.mapping.wallAt(place.at) ?? lineWindow.fromMs)
-  const shownAt = aimed ?? lineNow
+  const shownAt =
+    aimed ?? (onGame != null && holdWallMs != null ? holdWallMs : lineNow)
   const leftLabel =
     onGame == null ? clock(shownAt) : gameLabel(shownAt - onGame.zeroMs)
   const rightLabel =

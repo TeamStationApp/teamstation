@@ -2682,6 +2682,11 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           mapping={cardMapping}
           onClock={setCardClock}
           handle={cardRef}
+          holdWallMs={
+            resumeAt != null && resumeAt.videoId === videoId
+              ? (resumeAt.wallMs ?? null)
+              : null
+          }
           playable={playback?.url != null && playable}
           onOpen={
             playback?.url == null || !playable
