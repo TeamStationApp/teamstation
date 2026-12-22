@@ -46,6 +46,7 @@ import { listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEnd } from '../components/PagedListEnd'
 import { ReducedCrossFade } from '../components/ReducedCrossFade'
+import { Reveal } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
 import { TabPages } from '../components/TabPages'
 import { usePagedList } from '../hooks/usePagedList'
@@ -387,6 +388,9 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   const [denied, setDenied] = useState(false)
   const [withoutVideo, setWithoutVideo] = useState(0)
   const [stats, setStats] = useState<PlayerStats | undefined>(undefined)
+  // The filter the stats on show answer, which a new filter changes only
+  // once its own answer comes.
+  const [answered, setAnswered] = useState<StatFilter>({})
   // Each tab keeps a filter of its own, starting from what the address or
   // the tap asked for, else the team the page was opened for, else a career.
   const [filter, setFilter] = useState<StatFilter>(() =>
@@ -395,7 +399,8 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   const [videoFilter, setVideoFilter] = useState<StatFilter>(() =>
     startingFilter(initialVideoFilter, forTeam)
   )
-  const narrowed = isNarrowed(filter)
+  // The gap between the stat cards, which comes and goes with a card.
+  const gap = theme.rem(theme.spaceMdRem)
   /** Which tab's filter the sheet is open for. */
   const [filtering, setFiltering] = useState<'stats' | 'videos' | undefined>(
     undefined
@@ -573,7 +578,9 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
     client
       .playerStats(userId, filter)
       .then(loaded => {
-        if (!cancelled) setStats(loaded)
+        if (cancelled) return
+        setStats(loaded)
+        setAnswered(filter)
       })
       .catch(() => {
         if (!cancelled) setStats(undefined)
@@ -955,20 +962,32 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                   style={styles.section}
                   testID="player-stats-cards"
                 >
-                  {stats.batting == null && stats.pitching == null && (
+                  {/*
+                    A filter change that takes a card away or brings one
+                    shrinks it out or grows it in, its gap with it, moving
+                    what is below (`Reveal`). Each card that can come first
+                    carries the gap after it; the pitching card, never first,
+                    the gap before it.
+                  */}
+                  <Reveal
+                    shown={stats.batting == null && stats.pitching == null}
+                    gapAfter={gap}
+                  >
                     <Card>
                       {/*
                       Two different silences. "Nothing under this filter" is a
                       narrowing the reader chose and can undo; "no stats yet"
                       is about the player. Saying the second when the first is
-                      true reads as a boy with twelve games having none.
+                      true reads as a boy with twelve games having none. Said
+                      of the filter these stats answer, not the one asked for:
+                      cleared, it still says the first until the answer comes.
                     */}
                       <Text style={styles.muted}>
-                        {narrowed
+                        {isNarrowed(answered)
                           ? lstrings.player_filter_empty
                           : lstrings.player_stats_empty}
                       </Text>
-                      {narrowed && (
+                      {isNarrowed(answered) && (
                         <Button
                           label={lstrings.player_filter_clear}
                           kind="secondary"
@@ -979,16 +998,16 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                         />
                       )}
                     </Card>
-                  )}
+                  </Reveal>
 
-                  {stats.batting != null && (
+                  <Reveal shown={stats.batting != null} gapAfter={gap}>
                     <Card>
                       <Text style={styles.cardTitle}>
                         {lstrings.player_batting}
                       </Text>
                       <PlayerStatsTable stats={stats} kind="batting" />
                     </Card>
-                  )}
+                  </Reveal>
 
                   {/*
                   A card that says why it is empty, rather than one that is not
@@ -996,7 +1015,10 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                   have no figures for look identical when the card is simply
                   dropped.
                 */}
-                  {stats.batting == null && stats.pitching != null && (
+                  <Reveal
+                    shown={stats.batting == null && stats.pitching != null}
+                    gapAfter={gap}
+                  >
                     <Card>
                       <Text style={styles.cardTitle}>
                         {lstrings.player_batting}
@@ -1005,16 +1027,16 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                         {lstrings.player_no_batting}
                       </Text>
                     </Card>
-                  )}
+                  </Reveal>
 
-                  {stats.pitching != null && (
+                  <Reveal shown={stats.pitching != null} gapBefore={gap}>
                     <Card>
                       <Text style={styles.cardTitle}>
                         {lstrings.player_pitching}
                       </Text>
                       <PlayerStatsTable stats={stats} kind="pitching" />
                     </Card>
-                  )}
+                  </Reveal>
                 </ReducedCrossFade>
               )}
             </View>
