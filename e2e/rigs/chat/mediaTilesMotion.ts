@@ -27,7 +27,7 @@ import { MotionAudit, watchForWords } from './motionAudit'
 const BLOCKS = '/api/v1/chat/blocks'
 /** What floats over the history: its own changes, not the scroll beneath. */
 const OVER_THE_HISTORY =
-  /^(chat-(jump-latest|latest-surface|attention|history-notice)|Go to latest|Checking mentions|Retry|\d+( unread|$|:))/
+  /^(chat-(jump-latest|latest-surface|attention|history-notice)|Go to latest|Checking mentions|Try again|Retry|\d+( unread|$|:))/
 /** What stays as it was while its conversation is covered or slides. */
 const KEPT_IN_PLACE = /^chat-(pinned|composer-band|attachment-panel)/
 const TWELVE_LINES = Array.from(
@@ -1163,15 +1163,15 @@ async function motionSteps(
         1,
         async () => {
           await openScreen()
-          await chat.shown({ text: '^Retry$' })
+          await chat.shown({ text: '^Try again$' })
         },
-        { about: /^(Blocked people|Loading…|Done|Retry|.*could not)/ }
+        { about: /^(Blocked people|Loading…|Done|Try again|Chat could not)/ }
       )
       await web.page.evaluate(() => {
         Reflect.set(window, 'failBlocks', false)
       })
       await audit.change('list-retried', 1, async () => {
-        await chat.tap('Retry')
+        await chat.tap('Try again')
         await chat.shown({ text: '^You have not blocked anyone\\.$' })
       })
       await chat.tap('Done')
