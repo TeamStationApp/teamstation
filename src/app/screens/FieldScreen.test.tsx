@@ -358,9 +358,10 @@ describe('the field screen', () => {
   })
 
   it('fades its dates’ calendar out after a Cancel and after a choice', async () => {
+    const record = fakeClient(owned())
     await mount(
       <FieldScreen
-        client={fakeClient(owned()).client}
+        client={record.client}
         venueId="ven_demo"
         fieldId="fld_one"
       />
@@ -378,7 +379,12 @@ describe('the field screen', () => {
       await leave()
       expect(visibleOf(DateRangeDialog)).deep.equals([false])
     }
-    expect(find('Dates: Mar 1, 2027 – Mar 20, 2027')).not.equals(undefined)
+    await settle()
+    expect(record.updates).length(1)
+    expect(record.updates[0]).deep.include({
+      startsOn: '2027-03-01',
+      endsOn: '2027-03-20'
+    })
   })
 
   it('lets a venue editor opened for a league edit the field, saying nothing is dimmed', async () => {
