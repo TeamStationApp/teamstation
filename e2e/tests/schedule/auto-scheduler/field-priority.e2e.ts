@@ -484,7 +484,8 @@ export default defineHarness({
   ],
   stack: 'isolated',
   fixtures: [WORLD],
-  exclusive: false,
+  // `save-fails` has the whole stack refuse settings.
+  exclusive: true,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
   },

@@ -51628,7 +51628,7 @@
       "fixtures": [
         "npll-practices"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -51668,7 +51668,7 @@
       "fixtures": [
         "npll-practices"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -51708,7 +51708,7 @@
       "fixtures": [
         "npll-practices"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
