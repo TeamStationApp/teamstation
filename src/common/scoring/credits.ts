@@ -230,14 +230,18 @@ export function strikeoutBatter(
 /**
  * The hits and at-bats one finished plate appearance adds, and the batter
  * they count for. Nothing when the play is not a plate appearance, or names
- * no batter. A strikeout is charged the way `statLines` charges it.
+ * no batter. A strikeout is charged the way `statLines` charges it, one
+ * strike short of the game's `strikesForOut` (Baseball's 3 when not given).
  */
-export function finishedPlateLine(play: {
-  result: { eventType: string }
-  source?: { teamstation?: { outcome?: string } }
-  matchup?: { batter?: { id: number } | null } | null
-  playEvents?: GamePlay['playEvents']
-}): { id: number; hits: number; atBats: number } | undefined {
+export function finishedPlateLine(
+  play: {
+    result: { eventType: string }
+    source?: { teamstation?: { outcome?: string } }
+    matchup?: { batter?: { id: number } | null } | null
+    playEvents?: GamePlay['playEvents']
+  },
+  strikesForOut = 3
+): { id: number; hits: number; atBats: number } | undefined {
   const batter = play.matchup?.batter
   if (batter == null) return undefined
   const type = storedEventType(
@@ -247,10 +251,10 @@ export function finishedPlateLine(play: {
   const counts = battingCounts(type)
   if (!counts.pa) return undefined
   const id = counts.k
-    ? strikeoutBatter({
-        matchup: { batter },
-        playEvents: play.playEvents ?? []
-      })
+    ? strikeoutBatter(
+        { matchup: { batter }, playEvents: play.playEvents ?? [] },
+        strikesForOut
+      )
     : batter.id
   return { id, hits: HITS.has(type) ? 1 : 0, atBats: counts.ab ? 1 : 0 }
 }

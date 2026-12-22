@@ -16,7 +16,13 @@ import { PRESETS } from '../gameRules/presets'
 import { userIdOfGumbo } from '../userId'
 import { type ScoringAction, usesRunnerChain } from './actions'
 import { applyAction } from './apply'
-import { fielderOf, positionOf, statLines, strikeoutBatter } from './credits'
+import {
+  fielderOf,
+  finishedPlateLine,
+  positionOf,
+  statLines,
+  strikeoutBatter
+} from './credits'
 import { BASEBALL_GAME_RULES } from './gameRules'
 import { freshGame, newSetup } from './lineup'
 import {
@@ -468,6 +474,12 @@ describe('stat lines by the game’s rules', function () {
     const play = plays.find(each => each.result.eventType === 'strikeout')!
     expect(strikeoutBatter(play)).equals(19)
     expect(strikeoutBatter(play, 2)).equals(1)
+    expect(finishedPlateLine(play)).deep.equals({ id: 19, hits: 0, atBats: 1 })
+    expect(finishedPlateLine(play, 2)).deep.equals({
+      id: 1,
+      hits: 0,
+      atBats: 1
+    })
     expect(
       statLines(plays, { ...BASEBALL_GAME_RULES.rules, strikesForOut: 2 })
         .batting[1]
