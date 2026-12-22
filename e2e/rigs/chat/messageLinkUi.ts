@@ -150,6 +150,9 @@ async function waitForComposer(
   // Signing in types on the phone and can take most of a minute on its own;
   // the conversation then gets its own minute to open.
   let deadline = Date.now() + 60000
+  // An app that keeps returning to the sign-in form fails here, bounded,
+  // rather than signing in until the scenario's ceiling.
+  let signIns = 0
   while (Date.now() < deadline) {
     const nodes = flattenPublicHierarchy(await m.hierarchy())
     const labels = nodes.map(node => node.text ?? '')
@@ -177,7 +180,14 @@ async function waitForComposer(
     ) {
       await m.tapOn({ text: '^Later$', timeout: 5000 })
     } else if (labels.includes('Use a password instead')) {
+      assert(
+        signIns < 2,
+        'The app asked to sign in again after ' +
+          signIns +
+          ' sign-ins; the conversation never opened'
+      )
       await signInOnAnySurface(m, observer.person)
+      signIns++
       deadline = Date.now() + 60000
     } else if (labels.includes('I’m 18 or Older')) {
       await m.tapOn({ id: 'chat-age-adult' })
