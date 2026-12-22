@@ -3,8 +3,14 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 
+import {
+  MOTION_FRAMES_GAP,
+  pageFor,
+  REQUEST_HOLD_GAP
+} from '../../core/masonGap'
 import { checkMotion, type MotionReport } from '../../core/motion'
 import type { HarnessContext, WebSession } from '../../core/spec'
+import { expression } from '../../core/webReads'
 import { until } from '../people/creationWeb'
 import { foundTwice, type MotionFinding } from './motionFindings'
 
@@ -73,13 +79,15 @@ export function motionPass(
   web: WebSession,
   reduced: boolean
 ): MotionPass {
+  // A browser with no page to sample is Blocked here, before any step.
+  const page = pageFor(web, MOTION_FRAMES_GAP)
   const reports: MotionReport[] = []
   const { found, again } = runs.get(ctx) ?? { found: [], again: false }
   const pass: MotionFinding['pass'] = reduced ? 'reduced' : 'moving'
   // Scrollbars overlay the page and scroll anchoring is off, as on a phone:
   // a page that grows past the window moves nothing sideways.
   const overlay = async (on: boolean): Promise<void> => {
-    await web.page.evaluate(
+    await web.web.evaluate(
       (id: string, wanted: boolean) => {
         const old = document.getElementById(id)
         if (old !== null) old.remove()
@@ -100,7 +108,7 @@ export function motionPass(
       await overlay(true)
       try {
         const report = await checkMotion(
-          web.page,
+          page,
           reduced ? `${label}-reduced` : label,
           act,
           {
@@ -141,8 +149,10 @@ export interface ScriptedAnswer {
   method: string
   /** A pattern of its path, under `/api/v1`. */
   path: string
-  /** Refused with this status; left out, the server answers. */
+  /** Answered with this status, a refusal's; left out, the server answers. */
   status?: number
+  /** What it is answered with, in place of a refusal's words. */
+  body?: unknown
   /** Kept waiting until `release`. */
   hold?: boolean
 }
@@ -165,7 +175,7 @@ const SCRIPT = `(function (first) {
     var answer = function () {
       if (!scripted.status) return real.apply(window, given)
       return Promise.resolve(new Response(
-        JSON.stringify({ code: 'internal', message: 'Refused by the test' }),
+        JSON.stringify(scripted.body || { code: 'internal', message: 'Refused by the test' }),
         { status: scripted.status, headers: { 'content-type': 'application/json' } }
       ))
     }
@@ -181,7 +191,9 @@ export async function scriptRequests(
   web: WebSession,
   first: ScriptedAnswer[] = []
 ): Promise<void> {
-  await web.page.evaluateOnNewDocument(`${SCRIPT}(${JSON.stringify(first)})`)
+  await pageFor(web, REQUEST_HOLD_GAP).evaluateOnNewDocument(
+    `${SCRIPT}(${JSON.stringify(first)})`
+  )
 }
 
 /** Answers one more request of the page now open as scripted. */
@@ -189,17 +201,17 @@ export async function answerNext(
   web: WebSession,
   answer: ScriptedAnswer
 ): Promise<void> {
-  await web.page.evaluate(`window.__answers.push(${JSON.stringify(answer)})`)
+  await expression(web, `window.__answers.push(${JSON.stringify(answer)})`)
 }
 
 /** Lets the one request held go on, once the page has made it. */
 export async function release(web: WebSession): Promise<void> {
   await until('a held request', async () =>
-    (await web.page.evaluate('window.__held.length > 0')) === true
+    (await expression<boolean>(web, 'window.__held.length > 0'))
       ? true
       : undefined
   )
-  await web.page.evaluate('window.__held.shift()()')
+  await expression(web, 'window.__held.shift()()')
 }
 
 /** Where a line of words is drawn: the text itself, not the box around it. */
@@ -214,7 +226,7 @@ export async function textBox(web: WebSession, text: string): Promise<TextBox> {
   return await until(
     `the words "${text}"`,
     async () =>
-      await web.page.evaluate((wanted: string) => {
+      await web.web.evaluate((wanted: string) => {
         const shown = [...document.querySelectorAll('*')].filter(
           node =>
             node.children.length === 0 &&

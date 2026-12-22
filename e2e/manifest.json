@@ -11261,13 +11261,17 @@
       "file": "e2e/tests/app-shell/settings/rows-phone.e2e.ts"
     },
     {
-      "id": "app-shell/settings/state-motion#create-flow",
+      "id": "app-shell/settings/state-motion#age-sheet",
       "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
       "kind": "e2e",
       "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
         "src/app/components/CrossFade.tsx",
         "src/app/components/GroupPictureChooser.tsx",
         "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
         "src/app/components/MutedText.tsx",
         "src/app/components/RadioMark.tsx",
         "src/app/components/RadioRows.tsx",
@@ -11277,14 +11281,68 @@
         "src/app/screens/CreateGroupScreen.tsx",
         "src/app/screens/NodeAdministrationScreen.tsx",
         "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
         "src/app/screens/ParentChooser.tsx",
         "src/app/screens/SafesportRow.tsx",
         "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
         "src/app/umpires/UmpireSettingsCard.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "league-pair"
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#create-flow",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
       ],
       "exclusive": false,
       "surfaces": {
@@ -11309,9 +11367,13 @@
       "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
       "kind": "e2e",
       "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
         "src/app/components/CrossFade.tsx",
         "src/app/components/GroupPictureChooser.tsx",
         "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
         "src/app/components/MutedText.tsx",
         "src/app/components/RadioMark.tsx",
         "src/app/components/RadioRows.tsx",
@@ -11321,14 +11383,17 @@
         "src/app/screens/CreateGroupScreen.tsx",
         "src/app/screens/NodeAdministrationScreen.tsx",
         "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
         "src/app/screens/ParentChooser.tsx",
         "src/app/screens/SafesportRow.tsx",
         "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
         "src/app/umpires/UmpireSettingsCard.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "league-pair"
+        "league-pair",
+        "age-gate"
       ],
       "exclusive": false,
       "surfaces": {
@@ -11353,9 +11418,13 @@
       "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
       "kind": "e2e",
       "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
         "src/app/components/CrossFade.tsx",
         "src/app/components/GroupPictureChooser.tsx",
         "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
         "src/app/components/MutedText.tsx",
         "src/app/components/RadioMark.tsx",
         "src/app/components/RadioRows.tsx",
@@ -11365,14 +11434,68 @@
         "src/app/screens/CreateGroupScreen.tsx",
         "src/app/screens/NodeAdministrationScreen.tsx",
         "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
         "src/app/screens/ParentChooser.tsx",
         "src/app/screens/SafesportRow.tsx",
         "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
         "src/app/umpires/UmpireSettingsCard.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "league-pair"
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#request-card",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
       ],
       "exclusive": false,
       "surfaces": {
@@ -11397,9 +11520,13 @@
       "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
       "kind": "e2e",
       "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
         "src/app/components/CrossFade.tsx",
         "src/app/components/GroupPictureChooser.tsx",
         "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
         "src/app/components/MutedText.tsx",
         "src/app/components/RadioMark.tsx",
         "src/app/components/RadioRows.tsx",
@@ -11409,14 +11536,17 @@
         "src/app/screens/CreateGroupScreen.tsx",
         "src/app/screens/NodeAdministrationScreen.tsx",
         "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
         "src/app/screens/ParentChooser.tsx",
         "src/app/screens/SafesportRow.tsx",
         "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
         "src/app/umpires/UmpireSettingsCard.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "league-pair"
+        "league-pair",
+        "age-gate"
       ],
       "exclusive": false,
       "surfaces": {
@@ -11441,9 +11571,13 @@
       "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
       "kind": "e2e",
       "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
         "src/app/components/CrossFade.tsx",
         "src/app/components/GroupPictureChooser.tsx",
         "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
         "src/app/components/MutedText.tsx",
         "src/app/components/RadioMark.tsx",
         "src/app/components/RadioRows.tsx",
@@ -11453,14 +11587,17 @@
         "src/app/screens/CreateGroupScreen.tsx",
         "src/app/screens/NodeAdministrationScreen.tsx",
         "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
         "src/app/screens/ParentChooser.tsx",
         "src/app/screens/SafesportRow.tsx",
         "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
         "src/app/umpires/UmpireSettingsCard.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "league-pair"
+        "league-pair",
+        "age-gate"
       ],
       "exclusive": false,
       "surfaces": {
@@ -11485,9 +11622,13 @@
       "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
       "kind": "e2e",
       "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
         "src/app/components/CrossFade.tsx",
         "src/app/components/GroupPictureChooser.tsx",
         "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
         "src/app/components/MutedText.tsx",
         "src/app/components/RadioMark.tsx",
         "src/app/components/RadioRows.tsx",
@@ -11497,14 +11638,68 @@
         "src/app/screens/CreateGroupScreen.tsx",
         "src/app/screens/NodeAdministrationScreen.tsx",
         "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
         "src/app/screens/ParentChooser.tsx",
         "src/app/screens/SafesportRow.tsx",
         "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
         "src/app/umpires/UmpireSettingsCard.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "league-pair"
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#tv-login",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
       ],
       "exclusive": false,
       "surfaces": {
@@ -11529,9 +11724,13 @@
       "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
       "kind": "e2e",
       "covers": [
+        "src/app/chat/AgeEntry.tsx",
+        "src/app/chat/AgeGate.tsx",
+        "src/app/chat/AgeSheet.tsx",
         "src/app/components/CrossFade.tsx",
         "src/app/components/GroupPictureChooser.tsx",
         "src/app/components/ListRow.tsx",
+        "src/app/components/MovingCardList.tsx",
         "src/app/components/MutedText.tsx",
         "src/app/components/RadioMark.tsx",
         "src/app/components/RadioRows.tsx",
@@ -11541,14 +11740,17 @@
         "src/app/screens/CreateGroupScreen.tsx",
         "src/app/screens/NodeAdministrationScreen.tsx",
         "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
         "src/app/screens/ParentChooser.tsx",
         "src/app/screens/SafesportRow.tsx",
         "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx",
         "src/app/umpires/UmpireSettingsCard.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "league-pair"
+        "league-pair",
+        "age-gate"
       ],
       "exclusive": false,
       "surfaces": {

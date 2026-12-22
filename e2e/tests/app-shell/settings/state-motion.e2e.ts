@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { expression } from '../../../core/webReads'
 import {
   answerNext,
   judged,
@@ -100,7 +101,7 @@ async function createFlow(ctx: HarnessContext): Promise<void> {
         await page.press('Previous step')
       })
       expect(
-        await page.web.page.evaluate(
+        await page.web.web.evaluate(
           () => document.querySelectorAll('[role="alert"]').length
         ),
         'the refused save’s line went'
@@ -357,7 +358,7 @@ async function seasonSettings(ctx: HarnessContext): Promise<void> {
 /** Brings what `css` names to the middle of its screen, clear of its bars. */
 async function centre(page: CreationPage, css: string): Promise<void> {
   await page.present(css)
-  await page.web.page.evaluate((wanted: string) => {
+  await page.web.web.evaluate((wanted: string) => {
     const node = document.querySelector(wanted)
     if (node !== null) node.scrollIntoView({ block: 'center' })
   }, css)
@@ -430,7 +431,7 @@ async function schedulerConstraint(ctx: HarnessContext): Promise<void> {
     const { web } = page
     const { moves, done } = motionPass(ctx, web, reduced)
     const checked = async (): Promise<string | null> =>
-      await web.page.evaluate((named: string) => {
+      await web.web.evaluate((named: string) => {
         const row = document.querySelector(`[aria-label="${named}"]`)
         return row === null ? null : row.getAttribute('aria-checked')
       }, label)
@@ -450,14 +451,16 @@ async function schedulerConstraint(ctx: HarnessContext): Promise<void> {
       await page.present(`[aria-label="${label}"][aria-disabled="true"]`)
       expect(await checked(), 'the switch goes at once').not.equals(was)
       // A second press while that save is out sends nothing.
-      await web.page.evaluate((named: string) => {
+      await web.web.evaluate((named: string) => {
         const row = document.querySelector<HTMLElement>(
           `[aria-label="${named}"]`
         )
         if (row !== null) row.click()
       }, label)
-      expect(await web.page.evaluate('window.__held.length')).equals(1)
-      await web.page.evaluate('window.scrollTo(0, 0)')
+      expect(await expression(web, 'window.__held.length')).equals(1)
+      await web.web.evaluate(() => {
+        window.scrollTo(0, 0)
+      })
       await moves('scheduler-error', async () => {
         await release(web)
       })
@@ -493,7 +496,7 @@ async function nodeAdmin(ctx: HarnessContext): Promise<void> {
       await answerNext(web, { method: 'PUT', path: '/node/mail$', status: 500 })
       // The switch stands far above the line its refusal brings.
       const mail = async (): Promise<void> => {
-        await web.page.evaluate(() => {
+        await web.web.evaluate(() => {
           const row = document.querySelector<HTMLElement>(
             '[aria-label="Account emails"]'
           )
@@ -588,15 +591,305 @@ async function safesport(ctx: HarnessContext): Promise<void> {
   }
 }
 
+/** The team page's Videos tab, which stands behind the sheet as it leaves. */
+const BEHIND_THE_SHEET = [
+  'pinnedSpacer',
+  'teamTabContent',
+  'GAME VIDEO LIBRARY',
+  'settings-pill-count',
+  '0 with video',
+  'No game has a video attached yet.',
+  'Loading'
+]
+
+/**
+ * The age sheet: an answer that did not save, its steps, the line under the
+ * fields, an answer under 13 that turns it into the notice, and its closing.
+ * Each pass asks a parent of its own, since an answer is kept.
+ */
+async function ageSheet(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture('age-gate')
+  const year = Number(CREATION_CLOCK.slice(0, 4))
+  const sheet = '[data-testid="chat-age-sheet"]'
+  for (const reduced of [false, true]) {
+    const page = await openPage(ctx, reduced ? 'secondParent' : 'parent', {
+      ...PINNED,
+      reducedMotion: reduced
+    })
+    const { m, web } = page
+    const { moves: judge, done } = motionPass(ctx, web, reduced)
+    // With Reduce Motion the sheet's own surface takes its new height at once
+    // as what it holds fades. Close and OK also name the dimmed page behind.
+    const moves = async (
+      label: string,
+      act: () => Promise<unknown>,
+      ignore: string[] = []
+    ): Promise<void> => {
+      await judge(
+        label,
+        async () => {
+          await act()
+        },
+        reduced ? ['chat-age-sheet', ...ignore] : ignore
+      )
+    }
+    const type = async (id: string, value: string): Promise<void> => {
+      await m.tapOn({ id })
+      await m.eraseText({ characters: 6 })
+      await m.inputText({ text: value })
+    }
+    try {
+      await scriptRequests(web, [
+        { method: 'PUT', path: '/me/account/age$', status: 500 }
+      ])
+      await page.go(`/teams/${world.ids.team}?tab=chats`)
+      await page.present(sheet)
+      await m.waitForAnimationToEnd()
+      // A button gives its word up to its own spinner while it saves.
+      await moves(
+        'age-failed',
+        async () => {
+          await m.tapOn({ id: 'chat-age-adult' })
+        },
+        ['chat-age-adult', 'I’m 18 or Older']
+      )
+      await page.text('That didn’t save')
+      await moves('age-birth', async () => {
+        await m.tapOn({ id: 'chat-age-enter' })
+      })
+      await page.present('[data-testid="chat-age-year"]')
+      await type('chat-age-year', String(year + 1))
+      await m.tapOn({ id: 'chat-age-month' })
+      await moves('age-invalid', async () => {
+        await m.inputText({ text: '1' })
+      })
+      await page.present(`${sheet} [role="alert"]`)
+      await moves('age-back', async () => {
+        await m.tapOn({ id: 'chat-age-back' })
+      })
+      await page.gone('[data-testid="chat-age-year"]')
+      await m.tapOn({ id: 'chat-age-enter' })
+      await page.present('[data-testid="chat-age-year"]')
+      await type('chat-age-year', String(year - 10))
+      await type('chat-age-month', '1')
+      await moves(
+        'age-notice',
+        async () => {
+          await m.tapOn({ id: 'chat-age-save' })
+        },
+        ['chat-age-save', 'Save', 'Close', 'OK']
+      )
+      await page.present('[data-testid="chat-age-ok"]')
+      // The page behind goes back to the tab before Chats as the sheet leaves.
+      await moves(
+        'age-close',
+        async () => {
+          await m.tapOn({ id: 'chat-age-ok' })
+        },
+        BEHIND_THE_SHEET
+      )
+      await page.gone(sheet)
+      done()
+    } finally {
+      await page.close()
+    }
+  }
+}
+
+/**
+ * The bell in the menu, whose dot comes and goes with what is pending, and
+ * the button pressed, which gives its word up to its own spinner: neither is
+ * the list's.
+ */
+const NOT_THE_LIST = [
+  'Notifications',
+  'Notifications waiting',
+  'notification-pending-dot',
+  'notification-reject',
+  'Reject'
+]
+
+/**
+ * Pending's cards: one refused, its line; the middle of three decided, the
+ * one below moving up; the last gone, the empty line; and one that arrives.
+ */
+async function requestCard(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture(WORLD)
+  const { ids } = world
+  const invite = async (key: string): Promise<string> =>
+    await participation(ctx, world, 'hostAdmin', `${key}-invited`, {
+      sender: { kind: 'division', id: ids.divisionB },
+      teamId: ids.teamA,
+      divisionId: ids.divisionB
+    })
+  const ask = async (
+    key: string,
+    by: string,
+    teamId: string
+  ): Promise<string> =>
+    await participation(ctx, world, by, `${key}-${teamId}`, {
+      sender: { kind: 'team', id: teamId },
+      teamId,
+      divisionId: ids.divisionA
+    })
+  for (const reduced of [false, true]) {
+    const pass = reduced ? 'still' : 'moving'
+    const first = await invite(`${pass}-first`)
+    const middle = await ask(pass, 'standaloneAdmin', ids.standaloneTeam)
+    const last = await ask(pass, 'teamOnly', ids.onlyTeam)
+    const page = await openPage(ctx, 'leagueAdmin', { reducedMotion: reduced })
+    const { web } = page
+    const { moves, done } = motionPass(ctx, web, reduced)
+    const card = (id: string): string =>
+      `[data-testid="notification-row-${id}"]`
+    const reject = async (id: string): Promise<void> => {
+      const label = await web.web.evaluate(
+        (at: string) => document.querySelector(at)!.getAttribute('aria-label')!,
+        `${card(id)} [data-testid="notification-reject"]`
+      )
+      await page.press(label)
+    }
+    try {
+      await scriptRequests(web, [
+        {
+          method: 'POST',
+          path: '/relationship-requests/[^/]+/decline$',
+          status: 500
+        }
+      ])
+      await page.go('/notifications')
+      await page.present(card(last))
+      await page.m.waitForAnimationToEnd()
+      await moves(
+        'card-error',
+        async () => {
+          await reject(middle)
+        },
+        NOT_THE_LIST
+      )
+      await page.text(REFUSED)
+      await moves(
+        'card-gone',
+        async () => {
+          await reject(middle)
+        },
+        NOT_THE_LIST
+      )
+      await page.gone(card(middle))
+      await reject(first)
+      await page.gone(card(first))
+      await moves(
+        'card-last',
+        async () => {
+          await reject(last)
+        },
+        NOT_THE_LIST
+      )
+      await page.gone(card(last))
+      await page.text('No approvals are waiting for you.')
+      const next: { id?: string } = {}
+      await moves(
+        'card-arrives',
+        async () => {
+          next.id = await invite(`${pass}-second`)
+          // The page hears of it a while after it is sent.
+          await page.present(card(next.id))
+        },
+        NOT_THE_LIST
+      )
+      await page.present(card(next.id!))
+      await reject(next.id!)
+      await page.gone(card(next.id!))
+      done()
+    } finally {
+      await page.close()
+    }
+  }
+}
+
+/** Sends a request between a team and a division; answers its id. */
+async function participation(
+  ctx: HarnessContext,
+  { accounts, nonce }: Awaited<ReturnType<HarnessContext['fixture']>>,
+  by: string,
+  key: string,
+  request: object
+): Promise<string> {
+  const api = await apiAs(ctx, accounts[by])
+  const { id } = await answer<{ id: string }>(
+    await api('POST', '/relationship-requests', {
+      kind: 'participation',
+      ...request,
+      idempotencyKey: `motion-${key}-${nonce}`
+    }),
+    201,
+    'The request'
+  )
+  return id
+}
+
+/** TV login: another server's link, then a code approved in the page. */
+async function tvLogin(ctx: HarnessContext): Promise<void> {
+  await ctx.fixture(WORLD)
+  const server = encodeURIComponent('https://web.teamstation.app')
+  for (const reduced of [false, true]) {
+    const page = await openPage(ctx, 'leagueAdmin', { reducedMotion: reduced })
+    const { m, web } = page
+    const { moves, done } = motionPass(ctx, web, reduced)
+    try {
+      await scriptRequests(web, [
+        {
+          method: 'POST',
+          path: '/auth/tv/approve$',
+          hold: true,
+          status: 200,
+          body: { ok: true }
+        }
+      ])
+      await page.go(`/account/tv?token=${'a'.repeat(43)}&server=${server}`)
+      await page.text('Open in browser')
+      await m.waitForAnimationToEnd()
+      await m.tapOn({ id: 'tv-code' })
+      await m.inputText({ text: 'ABCDEFG' })
+      await page.textGone('This TV uses a different TeamStation server.')
+      await m.waitForAnimationToEnd()
+      // The eighth letter sends the code.
+      await moves(
+        'tv-connecting',
+        async () => {
+          await m.inputText({ text: 'H' })
+        },
+        ['H', 'tv-code', 'Eight-letter TV login code']
+      )
+      await page.text('Connecting…')
+      await moves('tv-signed-in', async () => {
+        await release(web)
+      })
+      await page.text('Your TV is signed in')
+      await moves('tv-another', async () => {
+        await page.press('Connect another TV')
+      })
+      await page.present('[data-testid="tv-code"]')
+      done()
+    } finally {
+      await page.close()
+    }
+  }
+}
+
 export default defineHarness({
   id: 'app-shell/settings/state-motion',
   title:
     'Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on',
   kind: 'e2e',
   covers: [
+    'src/app/chat/AgeEntry.tsx',
+    'src/app/chat/AgeGate.tsx',
+    'src/app/chat/AgeSheet.tsx',
     'src/app/components/CrossFade.tsx',
     'src/app/components/GroupPictureChooser.tsx',
     'src/app/components/ListRow.tsx',
+    'src/app/components/MovingCardList.tsx',
     'src/app/components/MutedText.tsx',
     'src/app/components/RadioMark.tsx',
     'src/app/components/RadioRows.tsx',
@@ -606,13 +899,15 @@ export default defineHarness({
     'src/app/screens/CreateGroupScreen.tsx',
     'src/app/screens/NodeAdministrationScreen.tsx',
     'src/app/screens/NodeSettingsCard.tsx',
+    'src/app/screens/NotificationsScreen.tsx',
     'src/app/screens/ParentChooser.tsx',
     'src/app/screens/SafesportRow.tsx',
     'src/app/screens/SeasonSettingsScreen.tsx',
+    'src/app/screens/TeamStationTvScreen.tsx',
     'src/app/umpires/UmpireSettingsCard.tsx'
   ],
   stack: 'isolated',
-  fixtures: [WORLD],
+  fixtures: [WORLD, 'age-gate'],
   exclusive: false,
   surfaces: { 'web-chromium': { devices: [] } },
   services: [],
@@ -625,12 +920,15 @@ export default defineHarness({
   manual: false,
   sendsNoMail: true,
   scenarios: {
+    'age-sheet': judged(ageSheet),
     'create-flow': judged(createFlow),
     'create-team': judged(createTeam),
     'node-admin': judged(nodeAdmin),
+    'request-card': judged(requestCard),
     safesport: judged(safesport),
     'scheduler-constraint': judged(schedulerConstraint),
     'season-settings': judged(seasonSettings),
+    'tv-login': judged(tvLogin),
     'umpire-card': judged(umpireCard)
   }
 })

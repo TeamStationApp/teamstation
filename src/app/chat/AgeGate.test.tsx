@@ -7,7 +7,11 @@ import type { AgeView } from '../../common/age'
 import type { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { chatAgeSheet, pressChatAge } from '../../test/chatAgeTesting'
+import { propsAbove } from '../../test/fiberProps'
 import { filledButtons } from '../../test/filledButtons'
+import { layOutAll, preferMotion } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
@@ -381,6 +385,60 @@ describe('chat age', () => {
       })
       expect(left).equals(1)
       expect(writes).deep.equals([])
+    })
+
+    it('slides away as it last was, answers nothing as it goes, and opens again at the choice', async () => {
+      const { client, writes } = fakeClient({})
+      const seen: { state?: ChatAgeState } = {}
+      let left = 0
+      const at = async (chatSurface: boolean): Promise<void> => {
+        await draw(
+          <Harness
+            client={client}
+            userId="usr_a"
+            apple="none"
+            chatSurface={chatSurface}
+            onLeave={() => {
+              left += 1
+            }}
+            seen={seen}
+          />
+        )
+      }
+      const drawn = (): Element | null =>
+        document.querySelector('[data-testid="chat-age-sheet"]')
+      await at(false)
+      expect(drawn(), 'nothing is drawn until it opens').equals(null)
+      await at(true)
+      await settle(() => {
+        pressChatAge('enter')
+      })
+      expect(chatAgeSheet()).not.equals(null)
+      await at(false)
+      expect(chatAgeSheet()).equals(null)
+      expect(drawn()?.textContent).includes('Your Age')
+      expect(
+        drawn()?.querySelector('[data-testid="chat-age-year"]')
+      ).not.equals(null)
+      await settle(() => {
+        pressChatAge('back')
+        pressChatAge('save')
+      })
+      await at(true)
+      await at(false)
+      await settle(() => {
+        pressChatAge('adult')
+        pressChatAge('close')
+      })
+      expect(writes).deep.equals([])
+      expect(left).equals(0)
+      await at(true)
+      expect(
+        document.querySelector('[data-testid="chat-age-enter"]')
+      ).not.equals(null)
+      expect(document.querySelector('[data-testid="chat-age-year"]')).equals(
+        null
+      )
     })
 
     it('also leaves on the backdrop', async () => {
@@ -1117,6 +1175,110 @@ describe('chat age', () => {
       expect(answered).equals(1)
     })
 
+    it('asks from the choice again after the notice, never drawing it on the way there', async () => {
+      const putBack = preferMotion(false)
+      try {
+        const sheet = async (mode: 'ask' | 'notice'): Promise<void> => {
+          await draw(
+            <AgeSheet
+              mode={mode}
+              apple="none"
+              onAnswer={() => undefined}
+              onDecline={() => undefined}
+            />
+          )
+        }
+        /** Whether a step is on show, by a button of its own. */
+        const shows = (id: string): boolean => {
+          const node = document.querySelector(`[data-testid="${id}"]`)
+          return (
+            node != null &&
+            propsAbove<RevealProps>(node, Reveal)[0].shown === true
+          )
+        }
+        const steps = (): boolean[] =>
+          ['chat-age-enter', 'chat-age-save', 'chat-age-ok'].map(shows)
+        await sheet('ask')
+        await settle(() => {
+          pressChatAge('enter')
+        })
+        expect(steps()).deep.equals([false, true, false])
+        await settle(async () => {
+          await delay(400)
+        })
+        await sheet('notice')
+        expect(steps()).deep.equals([false, false, true])
+        expect(
+          document.querySelector('[data-testid="chat-age-enter"]'),
+          'the choice is not drawn'
+        ).equals(null)
+        await sheet('ask')
+        expect(steps()).deep.equals([true, false, false])
+      } finally {
+        putBack()
+      }
+    })
+
+    it(
+      'grows in the line under the fields, and swaps each step for the next',
+      steadily(async () => {
+        const putBack = preferMotion(false)
+        try {
+          const { client } = fakeClient({
+            write: async () => bandOf('under13')
+          })
+          const seen: { state?: ChatAgeState } = {}
+          await draw(
+            <Harness
+              client={client}
+              userId="usr_a"
+              apple="none"
+              chatSurface
+              seen={seen}
+            />
+          )
+          const around = (node: Element, up = 0): RevealProps =>
+            propsAbove<RevealProps>(node, Reveal)[up]
+          const byId = (id: string): Element =>
+            document.querySelector(`[data-testid="${id}"]`)!
+          await layOutAll()
+          const choice = byId('chat-age-enter')
+          await settle(() => {
+            pressChatAge('enter')
+          })
+          expect(around(choice).shown).equals(false)
+          expect(around(byId('chat-age-save')).shown).equals(true)
+          // Both on one gentle clock, as a phone draws the wheels meanwhile.
+          expect(around(choice).gentle).equals(true)
+          expect(around(byId('chat-age-save')).gentle).equals(true)
+          const year = new Date().getUTCFullYear()
+          await type('chat-age-year', String(year + 1))
+          await type('chat-age-month', '1')
+          const line = [
+            ...document.querySelectorAll('[data-testid="chat-age-sheet"] *')
+          ].find(node => node.textContent === lstrings.chat_age_invalid)!
+          expect(around(line).shown).equals(true)
+          await layOutAll()
+          await settle(async () => {
+            await delay(300)
+          })
+          await type('chat-age-year', String(year - 10))
+          expect(around(line).shown).equals(false)
+          const save = byId('chat-age-save')
+          await settle(() => {
+            pressChatAge('save')
+          })
+          expect(around(save).shown).equals(false)
+          expect(around(byId('chat-age-ok')).shown).equals(true)
+          expect(document.body.textContent).includes(
+            'Chat Is for Ages 13 and Up'
+          )
+        } finally {
+          putBack()
+        }
+      })
+    )
+
     it('shows the notice after an answer under 13, and goes back from the fields', async () => {
       const { client } = fakeClient({ write: async () => bandOf('under13') })
       const seen: { state?: ChatAgeState } = {}
@@ -1358,9 +1520,7 @@ describe('chat age', () => {
       })
       expect(seen.state?.access).equals('allowed')
       expect(document.body.textContent).not.includes(lstrings.chat_age_failed)
-      expect(document.querySelector('[data-testid="chat-age-sheet"]')).equals(
-        null
-      )
+      expect(chatAgeSheet()).equals(null)
       expect(answered).equals(1)
     })
   })

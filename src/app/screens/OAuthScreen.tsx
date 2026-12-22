@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import type { Approval } from '../../common/distribution'
 import { Button } from '../components/Button'
+import { useMovedTransition } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
 import { lstrings, sprintf } from '../locales/strings'
 import { approvalClient } from '../oauth/approvalClient'
 import {
@@ -28,7 +31,8 @@ export function OAuthScreen({
   onLogin: () => void
   onSwitchAccount?: () => Promise<void>
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const browser = useMemo(
     () => (uid == null ? undefined : approvalClient(uid)),
     [uid]
@@ -131,136 +135,157 @@ export function OAuthScreen({
       setFailed(true)
     }
   }
+  const asking = !failed && !done
+  const asked = asking && info != null
+  // With Reduce Motion, what these move cross-fades to its new place.
+  const moved = useMovedTransition(
+    JSON.stringify([
+      failed,
+      done,
+      asked,
+      accountName == null,
+      appUrl != null,
+      waiting
+    ])
+  )
+  const part = {
+    gapBefore: theme.rem(CARD_GAP_REM),
+    layout: moved,
+    style: styles.part
+  }
   return (
     <View style={styles.page}>
       <View style={styles.card}>
-        <Text accessibilityRole="header" style={styles.title}>
-          {lstrings.oauth_title}
-        </Text>
-        {failed ? (
+        <Animated.View layout={moved}>
+          <Text accessibilityRole="header" style={styles.title}>
+            {lstrings.oauth_title}
+          </Text>
+        </Animated.View>
+        <Reveal {...part} shown={failed}>
           <Text accessibilityRole="alert" style={styles.text}>
             {lstrings.oauth_failed}
           </Text>
-        ) : done ? (
-          <>
-            <Text style={styles.text}>{lstrings.oauth_done}</Text>
-            {info?.resumeUrl != null && (
-              <Button
-                label={lstrings.oauth_return}
-                onPress={() => {
-                  returnToBrowser().catch(() => undefined)
-                }}
-              />
-            )}
-          </>
-        ) : (
-          <>
-            {info != null && (
-              <>
-                <Text style={styles.text}>
-                  {sprintf(lstrings.oauth_request, info.clientName)}
-                </Text>
-                {accountName != null && (
-                  <Text style={styles.text}>
-                    {sprintf(lstrings.oauth_identity, accountName)}
-                  </Text>
-                )}
-                {info.scopes.map(scope => (
-                  <Text key={scope} style={styles.text}>
-                    {scope === 'email'
-                      ? lstrings.oauth_email
-                      : scope === 'profile'
-                        ? lstrings.oauth_profile
-                        : lstrings.oauth_signin}
-                  </Text>
-                ))}
-              </>
-            )}
-            {info != null && accountName != null && onSwitchAccount != null && (
-              <Button
-                label={lstrings.oauth_switch}
-                kind="text"
-                busy={busy}
-                onPress={() => {
-                  setBusy(true)
-                  onSwitchAccount()
-                    .catch(() => {
-                      setFailed(true)
-                    })
-                    .finally(() => {
-                      setBusy(false)
-                    })
-                }}
-              />
-            )}
-            {accountName == null ? (
-              <Button label={lstrings.oauth_login} onPress={onLogin} />
-            ) : (
-              info != null && (
-                <Button
-                  label={lstrings.oauth_approve}
-                  busy={busy}
-                  onPress={() => {
-                    decide(true).catch(() => undefined)
-                  }}
-                />
-              )
-            )}
-            {info != null && (
-              <Button
-                label={lstrings.oauth_deny}
-                kind="secondary"
-                busy={busy}
-                onPress={() => {
-                  decide(false).catch(() => undefined)
-                }}
-              />
-            )}
-            {browser != null && !nativeBrowser && info != null && (
-              <Button
-                label={lstrings.oauth_app}
-                kind="text"
-                disabled={waiting || appUrl != null}
-                onPress={() => {
-                  browser
-                    .native()
-                    .then(url => {
-                      setAppUrl(url)
-                    })
-                    .catch(() => {
-                      setFailed(true)
-                    })
-                }}
-              />
-            )}
-            {appUrl != null && !waiting && (
-              <Button
-                label={lstrings.oauth_open_app}
-                kind="secondary"
-                onPress={() => {
-                  resumeBrowser(appUrl)
-                    .then(() => {
-                      setWaiting(true)
-                    })
-                    .catch(() => {
-                      setFailed(true)
-                    })
-                }}
-              />
-            )}
-            {waiting && (
-              <Text accessibilityLiveRegion="polite" style={styles.text}>
-                {lstrings.oauth_waiting}
+        </Reveal>
+        <Reveal {...part} shown={!failed && done}>
+          <Text style={styles.text}>{lstrings.oauth_done}</Text>
+          {info?.resumeUrl != null && (
+            <Button
+              label={lstrings.oauth_return}
+              onPress={() => {
+                returnToBrowser().catch(() => undefined)
+              }}
+            />
+          )}
+        </Reveal>
+        <Reveal {...part} shown={asked}>
+          {info != null && (
+            <>
+              <Text style={styles.text}>
+                {sprintf(lstrings.oauth_request, info.clientName)}
               </Text>
-            )}
-          </>
-        )}
+              {accountName != null && (
+                <Text style={styles.text}>
+                  {sprintf(lstrings.oauth_identity, accountName)}
+                </Text>
+              )}
+              {info.scopes.map(scope => (
+                <Text key={scope} style={styles.text}>
+                  {scope === 'email'
+                    ? lstrings.oauth_email
+                    : scope === 'profile'
+                      ? lstrings.oauth_profile
+                      : lstrings.oauth_signin}
+                </Text>
+              ))}
+            </>
+          )}
+          {info != null && accountName != null && onSwitchAccount != null && (
+            <Button
+              label={lstrings.oauth_switch}
+              kind="text"
+              busy={busy}
+              onPress={() => {
+                setBusy(true)
+                onSwitchAccount()
+                  .catch(() => {
+                    setFailed(true)
+                  })
+                  .finally(() => {
+                    setBusy(false)
+                  })
+              }}
+            />
+          )}
+        </Reveal>
+        <Reveal {...part} shown={asking && accountName == null}>
+          <Button label={lstrings.oauth_login} onPress={onLogin} />
+        </Reveal>
+        <Reveal {...part} shown={asked}>
+          {accountName != null && (
+            <Button
+              label={lstrings.oauth_approve}
+              busy={busy}
+              onPress={() => {
+                decide(true).catch(() => undefined)
+              }}
+            />
+          )}
+          <Button
+            label={lstrings.oauth_deny}
+            kind="secondary"
+            busy={busy}
+            onPress={() => {
+              decide(false).catch(() => undefined)
+            }}
+          />
+          {browser != null && !nativeBrowser && info != null && (
+            <Button
+              label={lstrings.oauth_app}
+              kind="text"
+              disabled={waiting || appUrl != null}
+              onPress={() => {
+                browser
+                  .native()
+                  .then(url => {
+                    setAppUrl(url)
+                  })
+                  .catch(() => {
+                    setFailed(true)
+                  })
+              }}
+            />
+          )}
+        </Reveal>
+        <Reveal {...part} shown={asking && appUrl != null && !waiting}>
+          <Button
+            label={lstrings.oauth_open_app}
+            kind="secondary"
+            onPress={() => {
+              resumeBrowser(appUrl!)
+                .then(() => {
+                  setWaiting(true)
+                })
+                .catch(() => {
+                  setFailed(true)
+                })
+            }}
+          />
+        </Reveal>
+        <Reveal {...part} shown={asking && waiting}>
+          <Text accessibilityLiveRegion="polite" style={styles.text}>
+            {lstrings.oauth_waiting}
+          </Text>
+        </Reveal>
       </View>
     </View>
   )
 }
 
+/** Between the card's parts, and between what each of them holds. */
+const CARD_GAP_REM = 1
+
 const getStyles = cacheStyles((theme: Theme) => ({
+  part: { gap: theme.rem(CARD_GAP_REM) },
   page: {
     flex: 1,
     padding: theme.rem(2),
@@ -270,7 +295,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   card: {
     width: '100%',
     maxWidth: theme.rem(30),
-    gap: theme.rem(1),
+    gap: theme.rem(CARD_GAP_REM),
     padding: theme.rem(theme.cardContentInsetRem),
     backgroundColor: theme.cardBackgroundColor,
     borderRadius: theme.rem(theme.radiusRem)

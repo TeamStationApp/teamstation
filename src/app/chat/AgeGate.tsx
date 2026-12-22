@@ -476,6 +476,11 @@ export function ChatAgeHost(props: {
     setBusy(false)
   }
   const open = owner != null
+  // Each opening starts at the first choice.
+  const openings = useRef(0)
+  const wasOpen = useRef(false)
+  if (open && !wasOpen.current) openings.current++
+  wasOpen.current = open
   // Whom the modal is drawn for: the Shell's chat surface or a held request.
   const ownerKey = !open ? undefined : chatSurface ? '' : held?.id
   const { failed: readFailed, retry } = state
@@ -491,12 +496,17 @@ export function ChatAgeHost(props: {
     // A modal that opens after a failed read asks the server again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ownerKey])
-  if (owner == null) return null
+  // Drawn from its first opening on, it slides away as it last was.
+  const drawn = useRef<'ask' | 'notice'>(undefined)
+  if (open) drawn.current = access === 'blocked' ? 'notice' : 'ask'
+  if (drawn.current == null) return null
   const finish = (): void => {
     if (!chatSurface && held != null) state.settle(held.id)
   }
   const send = (body: AgeAnswer): void => {
-    if (pressing.current) return
+    // Leaving, it answers nothing: what slides away is as it was last drawn
+    // open, its buttons too, so this reads whether it is open now.
+    if (owner == null || !wasOpen.current || pressing.current) return
     pressing.current = true
     const mine = ++attempt.current
     const current = (): boolean => attempt.current === mine
@@ -521,12 +531,15 @@ export function ChatAgeHost(props: {
   }
   return (
     <AgeSheet
-      mode={access === 'blocked' ? 'notice' : 'ask'}
+      visible={open}
+      opening={openings.current}
+      mode={drawn.current}
       apple={state.apple}
       busy={busy}
       failed={failed}
       onAnswer={send}
       onDecline={() => {
+        if (owner == null || !wasOpen.current) return
         // Closing while the answer saves withdraws it: its answer then opens
         // nothing here (an answer that lands still opens chat).
         withdraw()
