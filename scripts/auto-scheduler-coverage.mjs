@@ -491,7 +491,10 @@ if (!reuseUnitRuns) {
           'react-native-web/dist/modules/AssetRegistry'
       },
       stdin: {
-        contents: `import './${suite}'`,
+        // In a suite of its own, as build-scoring-tests.mjs loads it: a hook the
+        // file declares outside its describe blocks then runs before the shared
+        // clean-up empties the page, so it can still unmount what it drew.
+        contents: `import { describe } from 'mocha'\ndescribe('', () => {\n  require('./${suite}')\n})`,
         resolveDir: process.cwd(),
         sourcefile: `auto-scheduler-test-${index}.ts`
       },
