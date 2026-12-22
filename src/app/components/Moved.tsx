@@ -13,7 +13,8 @@ import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
 
 import type { TimedBlackout } from '../../common/blackouts'
 import type { WindowPeriod } from '../../common/windowPeriods'
-import { CROSS_FADE, MOVE_FADE, MOVE_FADE_MS } from './presenceMotion'
+import { CrossFade } from './CrossFade'
+import { CROSS_FADE, FADE_OUT, MOVE_FADE, MOVE_FADE_MS } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 interface Scope {
@@ -262,6 +263,172 @@ export function Moved({
     </Animated.View>
   )
 }
+
+type CarriedFadeProps = Omit<React.ComponentProps<typeof CrossFade>, 'appear'>
+
+/**
+ * A `CrossFade` in a view that a change elsewhere on the page may move
+ * (`useMoved`). On the web with Reduce Motion on, words that change as their
+ * card moves have no fade of their own, which would play at the card's new
+ * place while the card still fades out at its old one: the card's fade
+ * carries them. The old words stand over the new until the card can't be
+ * seen, then go. The new ones are laid out, pressed and read from the start.
+ * In a card that stays where it is, and anywhere else, it is a `CrossFade`.
+ */
+export function CarriedFade(props: CarriedFadeProps): React.ReactElement {
+  return Platform.OS === 'web' ? (
+    <WebCarriedFade {...props} />
+  ) : (
+    <CrossFade {...props} />
+  )
+}
+
+/** `MOVE_FADE` hides a view from 20% to 60% of the way: halfway between. */
+const HIDDEN_MS = MOVE_FADE_MS * 0.4
+
+/** Reanimated's name for the latest move of whatever holds a view, if any. */
+function moveOf(view: React.ComponentRef<typeof View> | null): string {
+  let node = view as unknown as HTMLElement | null
+  while (node != null) {
+    const name = node.style.animationName
+    if (name?.startsWith('REA-LAYOUT')) return name
+    node = node.parentElement
+  }
+  return ''
+}
+
+/** What a `WebCarriedFade` draws. */
+interface Carried {
+  id: string
+  arrangement: string
+  /** Names the view the words are in: a new one stands with no fade. */
+  view: number
+  /** That view fades in, its card having stayed where it is. */
+  appear: boolean
+  /** The view of the words before, over them, until they go. */
+  old?: {
+    view: number
+    id: string
+    node: React.ReactNode
+    width?: number
+    /** Fades out: the card has not moved. */
+    fades: boolean
+  }
+}
+
+function WebCarriedFade({
+  id,
+  anchor,
+  style,
+  children,
+  ...props
+}: CarriedFadeProps): React.ReactElement {
+  const reduced = useMotionPreference(true)
+  const { arrangement } = useContext(MoveScopeContext)
+  const box = useRef<React.ComponentRef<typeof View>>(null)
+  const width = useRef<number | undefined>(undefined)
+  // What the last commit drew.
+  const last = useRef(children)
+  const [drawn, setDrawn] = useState<Carried>({
+    id,
+    arrangement,
+    view: 0,
+    appear: false
+  })
+  const { old } = drawn
+  const covered = old?.fades === false
+  if (drawn.id !== id || drawn.arrangement !== arrangement) {
+    const next = { ...drawn, id, arrangement }
+    // Words that change again under the old ones have nothing to fade from.
+    if (drawn.id !== id && covered) next.view++
+    else if (drawn.id !== id && reduced && drawn.arrangement !== arrangement) {
+      next.view++
+      next.appear = false
+      next.old = {
+        view: drawn.view,
+        id: drawn.id,
+        node: last.current,
+        width: width.current,
+        fades: false
+      }
+    }
+    setDrawn(next)
+  }
+  useLayoutEffect(() => {
+    last.current = children
+  })
+  const before = useRef('')
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  // Effects run from the inside out: a move of the card has not started yet.
+  useLayoutEffect(() => {
+    if (covered) before.current = moveOf(box.current)
+  }, [arrangement, covered])
+  // By now it has, if the change moved the card.
+  useEffect(() => {
+    if (!covered) return
+    if (moveOf(box.current) !== before.current) {
+      clearTimeout(timer.current)
+      timer.current = setTimeout(() => {
+        timer.current = undefined
+        setDrawn(now => ({ ...now, old: undefined }))
+      }, HIDDEN_MS)
+    } else if (timer.current == null)
+      setDrawn(now => ({
+        ...now,
+        view: now.view + 1,
+        appear: true,
+        old: now.old == null ? undefined : { ...now.old, fades: true }
+      }))
+  }, [arrangement, covered])
+  // Drawn once with its exit, the old view is taken away for it to play.
+  const fades = old?.fades === true
+  useEffect(() => {
+    if (fades) setDrawn(now => ({ ...now, old: undefined }))
+  }, [fades])
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current)
+    },
+    []
+  )
+  // One list, so the old words keep their view as others take their place.
+  const views = [
+    <Animated.View key={drawn.view} style={covered && UNSEEN}>
+      <CrossFade {...props} id={id} anchor={anchor} appear={drawn.appear}>
+        {children}
+      </CrossFade>
+    </Animated.View>
+  ]
+  if (old != null)
+    views.unshift(
+      <Animated.View
+        key={old.view}
+        exiting={old.fades ? FADE_OUT : undefined}
+        aria-hidden
+        pointerEvents="none"
+        style={anchor === 'end' ? [OVER_END, { width: old.width }] : OVER}
+      >
+        <CrossFade {...props} id={old.id} anchor={anchor}>
+          {old.node}
+        </CrossFade>
+      </Animated.View>
+    )
+  return (
+    <View
+      ref={box}
+      style={style}
+      onLayout={event => {
+        width.current = event.nativeEvent.layout.width
+      }}
+    >
+      {views}
+    </View>
+  )
+}
+
+const UNSEEN: ViewStyle = { opacity: 0 }
+const OVER: ViewStyle = { position: 'absolute', top: 0, left: 0, right: 0 }
+const OVER_END: ViewStyle = { position: 'absolute', top: 0, right: 0 }
 
 /** The order of a list's items, and what the last change did to it. */
 export interface ListOrder {

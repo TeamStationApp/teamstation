@@ -1,13 +1,20 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Text, View } from 'react-native'
+import { Pressable, Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import { mount, preferMotion, settle, unmount } from '../../test/gameFormDom'
 import { onPhone } from '../../test/revealDom'
-import { GoesWhole, MoveScope, nextFrame, useErrorLine } from './Moved'
-import { FADE_OUT } from './presenceMotion'
+import {
+  CarriedFade,
+  GoesWhole,
+  Moved,
+  MoveScope,
+  nextFrame,
+  useErrorLine
+} from './Moved'
+import { FADE_OUT, MOVE_FADE_MS } from './presenceMotion'
 
 describe('what moves with a page', () => {
   let undo: Array<() => void> = []
@@ -123,5 +130,220 @@ describe('what moves with a page', () => {
     undo.push(onPhone())
     nextFrame(() => ran.push('phone'))
     expect(ran).deep.equals(['web', 'phone'])
+  })
+
+  describe('words in a card', () => {
+    /** Where every view on the page is laid out. */
+    let place = 0
+    let pressed: string[] = []
+    /** What waits for a card that fades out to be out of sight. */
+    let waiting: Map<object, () => void>
+    let draw: (words: string, arrangement: string) => void
+
+    function Page({ anchor }: { anchor?: 'end' }): React.ReactElement {
+      const [[words, arrangement], set] = React.useState(['one', ''])
+      draw = (next, around) => {
+        set([next, around])
+      }
+      return (
+        <MoveScope arrangement={arrangement}>
+          <Moved>
+            <CarriedFade id={words} anchor={anchor}>
+              <Pressable
+                testID={words}
+                onPress={() => {
+                  pressed.push(words)
+                }}
+              >
+                <Text>{words}</Text>
+              </Pressable>
+            </CarriedFade>
+          </Moved>
+        </MoveScope>
+      )
+    }
+
+    async function open(reduced = true, anchor?: 'end'): Promise<void> {
+      place = 0
+      pressed = []
+      holdWaits()
+      HTMLElement.prototype.getBoundingClientRect = () =>
+        new window.DOMRect(0, place, 300, 40)
+      undo.push(() => {
+        Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+      })
+      undo.push(preferMotion(reduced))
+      await mount(<Page anchor={anchor} />)
+    }
+
+    /** Keeps each wait until the card is hidden until `hide`. */
+    function holdWaits(): void {
+      const waits = (waiting = new Map<object, () => void>())
+      const { setTimeout: start, clearTimeout: stop } = globalThis
+      globalThis.setTimeout = ((
+        then: () => void,
+        delay?: number,
+        ...rest: unknown[]
+      ) => {
+        if (delay !== MOVE_FADE_MS * 0.4)
+          return (start as (...all: unknown[]) => unknown)(then, delay, ...rest)
+        const key = {}
+        waits.set(key, then)
+        return key
+      }) as typeof setTimeout
+      globalThis.clearTimeout = ((key: NodeJS.Timeout | undefined) => {
+        if (key == null || !waits.delete(key)) stop(key)
+      }) as typeof clearTimeout
+      undo.push(() => {
+        globalThis.setTimeout = start
+        globalThis.clearTimeout = stop
+      })
+    }
+
+    /** The card that moves is out of sight. */
+    async function hide(): Promise<void> {
+      const due = [...waiting.values()]
+      expect(due).length(1)
+      waiting.clear()
+      await act(async () => {
+        due[0]()
+      })
+    }
+
+    /** New words, in a change that puts the card `to`, or leaves it. */
+    async function change(
+      words: string,
+      arrangement: string,
+      to = place
+    ): Promise<void> {
+      await act(async () => {
+        draw(words, arrangement)
+        // Laid out anew only once the change is drawn.
+        const before = place
+        let reads = 0
+        HTMLElement.prototype.getBoundingClientRect = () =>
+          new window.DOMRect(0, reads++ === 0 ? before : to, 300, 40)
+      })
+      place = to
+    }
+
+    /** The words that can be seen, as far as their own styles say. */
+    const seen = (): string[] =>
+      [...document.querySelectorAll<HTMLElement>('[dir="auto"]')]
+        .filter(node => {
+          for (
+            let at: HTMLElement | null = node;
+            at != null;
+            at = at.parentElement
+          )
+            if (getComputedStyle(at).opacity === '0') return false
+          return true
+        })
+        .map(node => node.textContent!)
+    const fadesAlone = (words: string): boolean => {
+      for (
+        let at: HTMLElement | null = find(words);
+        at != null;
+        at = at.parentElement
+      )
+        if (at.style.animationName === 'FadeIn') return true
+      return false
+    }
+
+    it('stay the old ones until the card that moves can’t be seen, the new pressed at once', async () => {
+      await open()
+      await change('two', 'a', 100)
+      expect(seen()).deep.equals(['one'])
+      expect(find('one').closest('[aria-hidden="true"]')).not.equals(null)
+      expect(find('two').closest('[aria-hidden="true"]')).equals(null)
+      await act(async () => {
+        find('two').click()
+      })
+      expect(pressed).deep.equals(['two'])
+      expect(seen()).deep.equals(['one'])
+      await hide()
+      expect(seen()).deep.equals(['two'])
+      expect(find('one')).equals(null)
+      expect(fadesAlone('two')).equals(false)
+    })
+
+    it('fade on their own in a card that stays, and with motion on', async () => {
+      for (const reduced of [true, false]) {
+        await open(reduced)
+        await change('two', 'a', reduced ? 0 : 100)
+        await settle(40)
+        expect(seen()).includes('two')
+        expect(fadesAlone('two')).equals(true)
+        // So do words that change with nothing else on the page.
+        await settle(300)
+        await change('three', 'a')
+        await settle(40)
+        expect(fadesAlone('three')).equals(true)
+        await unmount()
+      }
+    })
+
+    it('are the latest once the card is out of sight, whatever changes meanwhile', async () => {
+      await open()
+      await change('two', 'a', 100)
+      // Another change that leaves the card where it is going.
+      await change('three', 'b')
+      expect(seen()).deep.equals(['one'])
+      await change('four', 'b')
+      expect(seen()).deep.equals(['one'])
+      await hide()
+      expect(seen()).deep.equals(['four'])
+    })
+
+    it('wait for the card’s new move when it moves again', async () => {
+      await open()
+      await change('two', 'a', 100)
+      const [first] = waiting.keys()
+      await change('three', 'b', 200)
+      // The first move's wait gives way to the second's.
+      expect(waiting.has(first)).equals(false)
+      expect(seen()).deep.equals(['one'])
+      await hide()
+      expect(seen()).deep.equals(['three'])
+    })
+
+    it('fade on their own when they change again as the card comes back in', async () => {
+      await open()
+      await change('two', 'a', 100)
+      await hide()
+      await change('three', 'b')
+      await settle(40)
+      expect(seen()).includes('three')
+      expect(fadesAlone('three')).equals(true)
+    })
+
+    it('leave with a page that goes as its card moves', async () => {
+      await open()
+      await change('two', 'a', 100)
+      expect(waiting.size).equals(1)
+      await unmount()
+      expect(waiting.size).equals(0)
+      expect(find('one')).equals(null)
+      expect(find('two')).equals(null)
+    })
+
+    it('stand at the end of their row', async () => {
+      await open(true, 'end')
+      await change('two', 'a', 100)
+      const box = getComputedStyle(find('one').closest('[aria-hidden="true"]')!)
+      expect([box.position, box.right, box.left]).deep.equals([
+        'absolute',
+        '0px',
+        'auto'
+      ])
+    })
+
+    it('fade on their own on the phones', async () => {
+      undo.push(onPhone())
+      await open()
+      await change('two', 'a', 100)
+      expect(seen()).includes('two')
+      expect(find('two').closest('[aria-hidden="true"]')).equals(null)
+    })
   })
 })
