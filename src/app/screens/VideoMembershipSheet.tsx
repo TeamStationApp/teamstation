@@ -4,7 +4,7 @@ import { MembershipAccess } from './MembershipAccess'
 
 /**
  * Video access, and the hero's Live / Replay, are explained only when they
- * are tried.
+ * are tried. Closed by `visible`, it slides back down still drawn.
  */
 export function VideoMembershipSheet({
   resource = 'videos',

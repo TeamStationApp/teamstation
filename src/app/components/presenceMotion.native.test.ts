@@ -80,15 +80,16 @@ describe('what fades in place, by platform', () => {
   const callsOf = (fade: unknown): Call[] => (fade as Builder).calls
 
   for (const os of ['ios', 'android'])
-    it(`keeps the phone's own curve on ${os}`, () => {
-      const { FADE_IN, FADE_OUT } = loadedOn(os)
+    it(`keeps the phone's own curve coming and ends early going on ${os}`, () => {
+      const { ENDS_EARLY, FADE_IN, FADE_OUT } = loadedOn(os)
       assert.deepEqual(callsOf(FADE_IN), [
         ['duration', 160],
         ['reduceMotion', 'never']
       ])
       assert.deepEqual(callsOf(FADE_OUT), [
         ['duration', 120],
-        ['reduceMotion', 'never']
+        ['reduceMotion', 'never'],
+        ['easing', ENDS_EARLY]
       ])
     })
 

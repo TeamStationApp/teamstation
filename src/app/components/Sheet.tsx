@@ -1,5 +1,11 @@
-import React, { useEffect, useRef } from 'react'
-import { Pressable, type StyleProp, View, type ViewStyle } from 'react-native'
+import React, { useEffect, useRef, useState } from 'react'
+import {
+  Platform,
+  Pressable,
+  type StyleProp,
+  View,
+  type ViewStyle
+} from 'react-native'
 import Animated, {
   useAnimatedStyle,
   useSharedValue
@@ -51,10 +57,17 @@ export interface SheetProps {
  * notifications are drawn in. With Reduce Motion on it fades in and out.
  */
 export function Sheet({ visible, ...props }: SheetProps): React.ReactElement {
-  return visible === undefined ? (
+  const reduced = useMotionPreference(true)
+  // Android's own setting turns its windows' animations off, the fade among
+  // them, so there the fade is the sheet's own. Chosen once: a sheet that is
+  // up stays the one it is.
+  const [native] = useState(
+    visible === undefined && !(reduced && Platform.OS === 'android')
+  )
+  return native ? (
     <NativeSlideSheet {...props} />
   ) : (
-    <KeptSheet {...props} visible={visible} />
+    <KeptSheet {...props} visible={visible ?? true} />
   )
 }
 
@@ -116,7 +129,9 @@ function NativeSlideSheet(
 /**
  * Kept drawn while it leaves: the sheet slides up and back down while its
  * backdrop fades (`ui-state-animation`), on the UI thread, and the modal
- * goes once the sheet has had its exit.
+ * goes once the sheet has had its exit. Both start once the modal is on the
+ * screen, which may have to wait for another; hidden before that, it goes
+ * with nothing shown.
  */
 function KeptSheet(
   props: Omit<SheetProps, 'visible'> & { visible: boolean }
@@ -137,22 +152,18 @@ function KeptSheet(
   const theme = useTheme()
   const styles = getStyles(theme)
   const insets = useInsets()
-  const close = closable ? onClose : undefined
-  const motion = useStateMotion()
+  // Going, it answers no more taps and no Back: its choices are made.
+  const close = closable && visible ? onClose : undefined
   const present = useSheetPresence(visible)
+  const drawn = useRef(false)
   // What it showed goes on showing while it leaves.
   const shown = useRef(children)
   if (visible) shown.current = children
-  const dim = useSharedValue(0)
-  useEffect(() => {
-    dim.value = motion.timing(visible ? 1 : 0)
-  }, [visible, dim, motion])
-  const dimmed = useAnimatedStyle(() => ({ opacity: dim.value }))
   return (
     <Modal
       transparent
       animationType="none"
-      visible={present}
+      visible={visible || (present && drawn.current)}
       leaving={!visible}
       claims={claims}
       onDismiss={onDismiss}
@@ -161,14 +172,14 @@ function KeptSheet(
       }}
     >
       <View style={styles.scrim}>
-        <Animated.View style={[styles.behind, dimmed]}>
+        <Dimming up={visible} drawn={drawn}>
           <Pressable
             accessibilityLabel={closeLabel}
             accessibilityRole={closeRole}
             style={styles.fill}
             onPress={close}
           />
-        </Animated.View>
+        </Dimming>
         <RisingSheet
           up={visible}
           style={[
@@ -183,6 +194,37 @@ function KeptSheet(
         </RisingSheet>
       </View>
     </Modal>
+  )
+}
+
+/**
+ * What dims the screen behind a `KeptSheet`, from when its modal draws it.
+ * `drawn` is on while it does.
+ */
+function Dimming({
+  up,
+  drawn,
+  children
+}: {
+  up: boolean
+  drawn: React.RefObject<boolean>
+  children: React.ReactNode
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const motion = useStateMotion()
+  const dim = useSharedValue(0)
+  useEffect(() => {
+    dim.value = motion.timing(up ? 1 : 0)
+  }, [up, dim, motion])
+  useEffect(() => {
+    drawn.current = true
+    return () => {
+      drawn.current = false
+    }
+  }, [drawn])
+  const dimmed = useAnimatedStyle(() => ({ opacity: dim.value }))
+  return (
+    <Animated.View style={[styles.behind, dimmed]}>{children}</Animated.View>
   )
 }
 

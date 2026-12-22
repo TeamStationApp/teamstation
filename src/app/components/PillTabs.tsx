@@ -63,6 +63,15 @@ export interface PillTabsProps<Id extends string = string> {
    * with the same tabs starts its pill in place.
    */
   handover?: string
+  /**
+   * For a strip whose tabs change order while it shows, or change as another
+   * strip takes over from it (`handover`): they all travel to their new
+   * places, the selected pill and the strip's scroll with them, and a strip
+   * that takes over goes on from the tabs as the other drew them. Without
+   * it, a tab that comes or goes opens or closes its own room (`TabSlot`),
+   * and the rest only follow that.
+   */
+  easesTabs?: boolean
 }
 
 /**

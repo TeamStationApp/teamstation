@@ -34,7 +34,7 @@ export interface PlaysApp {
   requests: () => Promise<string[]>
   /** Opens a page of the app by its path. */
   go: (path: string) => Promise<void>
-  /** The game's pills, as they read, left to right. */
+  /** The game's pills, as they read, left to right, none still closing. */
   pills: () => Promise<string[]>
   /** The selected pill's words. */
   selected: () => Promise<string | null>
@@ -69,12 +69,16 @@ export interface PlaysApp {
 export async function openPlaysApp(
   ctx: HarnessContext,
   role: string | null,
-  size: { width: number; height: number } = PHONE
+  size: { width: number; height: number } = PHONE,
+  emulation?: { reducedMotion?: boolean }
 ): Promise<PlaysApp> {
   const origin = ctx.stack.origin
   if (role != null) await clearSignInLimits(ctx)
-  const web = await ctx.browser(size)
-  const { m, page } = web
+  const web = await ctx.browser(size, emulation)
+  const { m } = web
+  // Read through Mason, which every browser serves: a mesh browser has no
+  // puppeteer page.
+  const page = web.web
   const earlier: string[] = []
   const current = async (): Promise<string[]> =>
     (
@@ -115,9 +119,9 @@ export async function openPlaysApp(
   const pills = async (): Promise<string[]> =>
     await page.evaluate(
       (pill: string) =>
-        Array.from(document.querySelectorAll(pill)).map(tab =>
-          String(tab.textContent)
-        ),
+        Array.from(document.querySelectorAll(pill))
+          .filter(tab => tab.closest('[aria-hidden="true"]') == null)
+          .map(tab => String(tab.textContent)),
       ANY_PILL
     )
   const app: PlaysApp = {
@@ -256,7 +260,7 @@ export interface PagePosition {
 
 /** The page under the game's pills: the scroller that holds the stream. */
 export async function pagePosition(app: PlaysApp): Promise<PagePosition> {
-  return await app.web.page.evaluate(() => {
+  return await app.web.web.evaluate(() => {
     const content = document.querySelector('[data-testid="eventTabContent"]')
     let page: Element | null = content
     while (page != null) {
@@ -283,7 +287,7 @@ export async function pagePosition(app: PlaysApp): Promise<PagePosition> {
 
 /** Whether the Latest play button is drawn and not faded out. */
 export async function latestShown(app: PlaysApp): Promise<boolean> {
-  return await app.web.page.evaluate(() => {
+  return await app.web.web.evaluate(() => {
     const button = document.querySelector('[data-testid="plays-latest"]')
     if (button == null) return false
     let node: Element | null = button
@@ -390,7 +394,7 @@ export async function tapControlAt(
   app: PlaysApp,
   name: string
 ): Promise<number> {
-  await app.web.page.evaluate(() => {
+  await app.web.web.evaluate(() => {
     const page = window as unknown as { tappedAt?: number }
     page.tappedAt = undefined
     document.addEventListener(
@@ -403,7 +407,7 @@ export async function tapControlAt(
   })
   await tapControl(app, name)
   // No `??` in the page: it has no sucrase helpers.
-  const at = await app.web.page.evaluate(() => {
+  const at = await app.web.web.evaluate(() => {
     const tapped = (window as unknown as { tappedAt?: number }).tappedAt
     return typeof tapped === 'number' ? tapped : null
   })
@@ -413,7 +417,7 @@ export async function tapControlAt(
 
 /** The first Undo control's name: `Undo Ball`. */
 export async function undoName(app: PlaysApp): Promise<string> {
-  return await app.web.page.evaluate(() => {
+  return await app.web.web.evaluate(() => {
     const undo = document.querySelector('[aria-label^="Undo "]')
     return undo == null ? '' : String(undo.getAttribute('aria-label'))
   })
@@ -424,7 +428,7 @@ export async function hasControl(
   app: PlaysApp,
   name: string
 ): Promise<boolean> {
-  return await app.web.page.evaluate(
+  return await app.web.web.evaluate(
     (wanted: string) =>
       Array.from(document.querySelectorAll('[aria-label]')).some(
         node =>
@@ -451,7 +455,7 @@ export async function scoreHit(
   await tapControl(app, 'Swing in Play')
   await tapControl(app, outcome)
   await app.until('the field', async () =>
-    (await app.web.page.evaluate(() =>
+    (await app.web.web.evaluate(() =>
       Array.from(document.querySelectorAll('[aria-label]')).some(node =>
         String(node.getAttribute('aria-label')).startsWith(
           'Tap or drag a player to where the ball was fielded'

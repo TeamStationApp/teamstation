@@ -2,8 +2,10 @@ import { appendFileSync, writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import type { MotionFlag } from '../../../core/motion'
 import { defineHarness } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
+import { checkChange, snapsIn } from '../../../rigs/plays/changeMotion'
 import {
   gamesOf,
   latestShown,
@@ -30,6 +32,21 @@ import {
  * final, is `all-plays.e2e.ts`.
  */
 
+/**
+ * Whether a flag is about what comes and goes with the game's only pitch:
+ * the strip of pills, and the Plays section as it slides or fades away. The
+ * card, the stream's height with the pitch's own row, and what Info reads
+ * once it shows change too, as they do on any tab.
+ */
+function ofPillOrSection({ kind, elements, edge }: MotionFlag): boolean {
+  const pills = /^(glass-tab.*|pill-band.*|Videos|Plays|Box score|Info)$/
+  return (
+    elements.some(name => pills.test(name)) ||
+    (elements.includes('plays-stream') &&
+      (kind === 'pop-out' || edge === 'left' || edge === 'right'))
+  )
+}
+
 /** How close to its end the page counts as at it. */
 const AT_END = 2
 
@@ -46,7 +63,7 @@ async function pitchCount(app: PlaysApp, atBatIndex: number): Promise<number> {
 
 /** The line's words, or '' while it is not drawn. */
 async function lineText(app: PlaysApp, atBatIndex: number): Promise<string> {
-  return await app.web.page.evaluate((index: number) => {
+  return await app.web.web.evaluate((index: number) => {
     // No `?.` in the page: it has no sucrase helpers.
     const node = document.querySelector(`[data-testid="plays-line-${index}"]`)
     return node == null ? '' : String(node.textContent)
@@ -58,7 +75,7 @@ async function pillOf(
   app: PlaysApp,
   atBatIndex: number
 ): Promise<string | null> {
-  return await app.web.page.evaluate((index: number) => {
+  return await app.web.web.evaluate((index: number) => {
     const pill = document.querySelector(
       `[data-testid="plays-line-${index}"] [data-testid="plays-outcome"]`
     )
@@ -72,7 +89,7 @@ async function pillOf(
  * controls among them, in order. An Undo always changes it.
  */
 async function scorerLabels(app: PlaysApp): Promise<string> {
-  return await app.web.page.evaluate(() =>
+  return await app.web.web.evaluate(() =>
     Array.from(document.querySelectorAll('[aria-label]'))
       .map(node => String(node.getAttribute('aria-label')))
       .join('|')
@@ -85,7 +102,7 @@ async function openScoring(app: PlaysApp, gameId: string): Promise<void> {
   await app.until(
     'the pitch controls',
     async () =>
-      (await app.web.page.evaluate(
+      (await app.web.web.evaluate(
         () => document.querySelector('[aria-label="Ball"]') != null
       ))
         ? true
@@ -121,6 +138,9 @@ export default defineHarness({
     'src/app/screens/GameScreen.tsx',
     'src/app/components/pinnedHead.ts',
     'src/app/components/usePinnedHead*.ts',
+    'src/app/components/GlassTabs.tsx',
+    'src/app/components/stripPlaces.ts',
+    'src/app/components/TabPages.tsx',
     'src/server/dev/fixtures/playsGame.ts'
   ],
   stack: 'isolated',
@@ -378,7 +398,7 @@ export default defineHarness({
           const reopened = await viewer.until(
             'the single gone from the reopened at-bat',
             async () => {
-              const texts = await viewer.web.page.evaluate(
+              const texts = await viewer.web.web.evaluate(
                 (index: number) =>
                   Array.from(
                     document.querySelectorAll(
@@ -446,14 +466,49 @@ export default defineHarness({
       const viewer = await openPlaysApp(ctx, 'member', PHONE)
       await openGame(viewer, games.onePitch)
       await openPlays(viewer)
+      /** A scorer's tap, and how the viewer's page draws the pill and its section. */
+      const recorded = async (
+        name: string,
+        what: string,
+        control: string,
+        shown: boolean
+      ): Promise<void> => {
+        await recordScreen(viewer.m, ctx.runDir, name, async () => {
+          const reports = await checkChange(
+            ctx,
+            what,
+            [{ app: viewer }],
+            async () => {
+              await tapControl(scorer, control)
+            },
+            async app => {
+              await app.until(what, async () =>
+                (await app.pills()).includes('Plays') === shown
+                  ? true
+                  : undefined
+              )
+            },
+            { strict: false, painted: true }
+          )
+          expect(
+            reports
+              .flatMap(snapsIn)
+              .filter(ofPillOrSection)
+              // The pitch puts Live on the card too, whose height moves the
+              // whole head at once.
+              .filter(
+                ({ elements }) =>
+                  !shown || !elements.some(name => name.startsWith('pill-band'))
+              )
+              .map(({ detail }) => detail)
+          ).deep.equals([])
+        })
+      }
       note(
         `viewer on the onePitch game: pills ${(await viewer.pills()).join(', ')}; tab ${await viewer.selected()}`
       )
       const withPill = await viewer.screenshot('pill-before-undo.png')
-      await tapControl(scorer, 'Undo*')
-      await viewer.until('the pill gone', async () =>
-        (await viewer.pills()).includes('Plays') ? undefined : true
-      )
+      await recorded('plays-pill-leaves', 'the pill gone', 'Undo*', false)
       await ctx.checkpoint(
         'pill-gone',
         {
@@ -484,10 +539,9 @@ export default defineHarness({
       note(
         `scorer: Undo (the only pitch); viewer: pills ${(await viewer.pills()).join(', ')}; tab ${await viewer.selected()}; address ${(await viewer.address()).replace(games.onePitch, '<onePitch>')}`
       )
-      await tapControl(scorer, 'Ball')
-      await viewer.until('the pill back', async () =>
-        (await viewer.pills()).includes('Plays') ? true : undefined
-      )
+      await recorded('plays-pill-arrives', 'the pill back', 'Ball', true)
+      // Nobody chose a section here: the page turns to a pitched game's own.
+      expect(await viewer.selected()).equals('Box score')
       note(
         `scorer: Ball; viewer: pills ${(await viewer.pills()).join(', ')}; tab ${await viewer.selected()}`
       )

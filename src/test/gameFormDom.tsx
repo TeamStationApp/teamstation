@@ -126,6 +126,25 @@ export async function animationsEnd(): Promise<void> {
   await settle(EXIT_MS + 120)
 }
 
+/**
+ * Reanimated draws a view on its way out in its `offsetParent`, which jsdom
+ * has none of: gives every view its parent, until the function returned puts
+ * jsdom's own answer back.
+ */
+export function drawExits(): () => void {
+  const proto = window.HTMLElement.prototype
+  const own = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
+  Object.defineProperty(proto, 'offsetParent', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.parentElement
+    }
+  })
+  return () => {
+    Object.defineProperty(proto, 'offsetParent', own)
+  }
+}
+
 export function buttons(): HTMLElement[] {
   return [
     ...document.querySelectorAll<HTMLElement>(
