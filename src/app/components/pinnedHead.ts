@@ -188,7 +188,15 @@ export interface PinnedHead {
     onLayout?: (event: LayoutChangeEvent) => void
   }
   /** The band holding the card, and the band holding the pills. */
-  cardBand: Part & { style: BandStyle }
+  cardBand: Part & {
+    style: BandStyle
+    /**
+     * Told as a box in the card starts to ease its height, which moves the
+     * pills and all below them on every frame: the head then measures and
+     * sizes the page once, at the end.
+     */
+    ease?: EaseContent
+  }
   pillBand: Part & { style: BandStyle }
   /**
    * The selected tab's content, and on the schedule its next game and the
