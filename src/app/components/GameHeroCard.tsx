@@ -1,16 +1,28 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated, {
+  interpolateColor,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
 import { elevationFor } from '../theme/elevation'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { CrossFade } from './CrossFade'
 import {
   HeroReplayButton,
   type HeroReplayButtonProps
 } from './HeroReplayButton'
 import { LivePill } from './LivePill'
+import { MovedView } from './MovedView'
+import { EASE_OUT, useMovedTransition } from './presenceMotion'
+import { Reveal } from './Reveal'
 import { SettingsGear } from './SettingsGear'
 import { TeamEmblem } from './TeamEmblem'
 import { useBreakpoint } from './useBreakpoint'
+import { useMotionPreference } from './useMotionPreference'
 import { VideoPoster } from './VideoPoster'
 
 export interface GameHeroCardProps {
@@ -121,6 +133,11 @@ export interface GameHeroCardProps {
  * but a designed state: plenty of games are scored and never recorded, and a
  * panel says the score plainly where an empty grey rectangle would say
  * nothing at all.
+ *
+ * What a reopen or an End Game changes eases on a card already showing: the
+ * stats, the actions and the Live / Replay row grow and shrink, and the
+ * status, the winner's star and the records cross-fade. The first draw stands
+ * still.
  */
 /** One side's half of the card's stat block. */
 export interface TeamStatLine {
@@ -176,30 +193,57 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
     (date != null && date !== '') ||
     (venue != null && venue !== '')
 
-  const line =
-    teamStats == null ||
-    (teamStats.away == null && teamStats.home == null) ? null : (
-      <View style={styles.line}>
-        <StatLines name={awayName} stats={teamStats.away} />
-        <StatLines name={homeName} stats={teamStats.home} />
-      </View>
-    )
+  const counted =
+    teamStats != null && (teamStats.away != null || teamStats.home != null)
+  const acts = actions != null
+  const actionsMoved = useMovedTransition(String(counted))
+  const replayMoved = useMovedTransition(`${counted} ${acts}`)
 
   const plain = compact || posterUrl == null || posterUrl === ''
   // The score rows, the stats line and the actions row each end in the card's
-  // inset, so the row takes one above only straight under the poster.
-  const replayRow =
-    replay == null ? null : (
-      <View
+  // inset, so the Live / Replay row takes one above only straight under the
+  // poster.
+  const rows = (
+    <>
+      <Reveal shown={counted} style={styles.line}>
+        {teamStats != null && (
+          <>
+            <StatLines name={awayName} stats={teamStats.away} />
+            <StatLines name={homeName} stats={teamStats.home} />
+          </>
+        )}
+      </Reveal>
+      <Reveal shown={acts} layout={actionsMoved}>
+        {actions}
+      </Reveal>
+      <Reveal
         testID="game-hero-replay-row"
+        shown={replay != null}
+        layout={replayMoved}
         style={[
           styles.replayRow,
-          !plain && line == null && actions == null && styles.replayRowAlone
+          !plain && !counted && !acts && styles.replayRowAlone
         ]}
       >
-        <HeroReplayButton {...replay} />
-      </View>
-    )
+        {replay != null && (
+          <CrossFade id={replay.kind}>
+            <View style={styles.replayButton}>
+              <HeroReplayButton {...replay} />
+            </View>
+          </CrossFade>
+        )}
+      </Reveal>
+    </>
+  )
+
+  const statusId = live
+    ? liveLabel
+      ? 'live'
+      : null
+    : status === ''
+      ? null
+      : `chip ${status}`
+  const metaTurn = useStatusTurn(statusId)
 
   if (plain) {
     // A light card, not the dark panel: the panel was drawn for a screen with
@@ -214,7 +258,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
               phone truncated the date off the end of the line, which is the
               half somebody is actually looking for.
             */}
-            <View style={styles.metaLines}>
+            <CrossFade id={metaTurn} style={styles.metaLines}>
               {dateLines != null
                 ? dateLines.map((line, index) => (
                     <Text
@@ -241,17 +285,27 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
                   {venue.toUpperCase()}
                 </Text>
               )}
-            </View>
+            </CrossFade>
             <View style={styles.actions}>
-              {live ? (
-                liveLabel ? (
-                  <LivePill inline />
-                ) : null
-              ) : status !== '' ? (
-                <View style={styles.statusChip}>
-                  <Text style={styles.statusChipText}>{status}</Text>
+              <CrossFade
+                id={statusId}
+                pinned="end"
+                room={STATUS_ROOM_REM}
+                testID="game-hero-status"
+              >
+                {/* The gap before the gear comes and goes with the status. */}
+                <View
+                  style={props.onSettings != null && styles.statusBeforeGear}
+                >
+                  {live ? (
+                    <LivePill inline />
+                  ) : (
+                    <View style={styles.statusChip}>
+                      <Text style={styles.statusChipText}>{status}</Text>
+                    </View>
+                  )}
                 </View>
-              ) : null}
+              </CrossFade>
               {props.onSettings != null && (
                 <SettingsGear
                   label="Event settings"
@@ -273,7 +327,18 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
             stacked={narrow}
             onPress={onOpenAwayTeam}
           />
-          {!hasMeta && <Text style={styles.plainStatus}>{status}</Text>}
+          {!hasMeta && (
+            <CrossFade
+              id={status === '' ? null : status}
+              // Between the two sides its middle stays; stacked, its left edge.
+              {...(narrow
+                ? undefined
+                : { pinned: 'center', room: STATUS_ROOM_REM })}
+              testID="game-hero-status"
+            >
+              <Text style={styles.plainStatus}>{status}</Text>
+            </CrossFade>
+          )}
           <ScoreLine
             teamId={props.homeTeamId}
             name={homeName}
@@ -287,9 +352,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
             onPress={onOpenHomeTeam}
           />
         </View>
-        {line}
-        {actions}
-        {replayRow}
+        {rows}
       </View>
     )
   }
@@ -309,7 +372,11 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
           <Text style={styles.team} numberOfLines={1}>
             {`${homeName} ${homeScore ?? ''}`.trim()}
           </Text>
-          {!pendingApproval && <Text style={styles.status}>{status}</Text>}
+          {!pendingApproval && (
+            <CrossFade id={status} testID="game-hero-status">
+              <Text style={styles.status}>{status}</Text>
+            </CrossFade>
+          )}
         </View>
       </VideoPoster>
       {pendingApproval && (
@@ -317,11 +384,28 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
           <Text style={styles.statusChipText}>{status}</Text>
         </View>
       )}
-      {line}
-      {actions}
-      {replayRow}
+      {rows}
     </View>
   )
+}
+
+/** The width a status has to draw in, which none it says comes near. */
+const STATUS_ROOM_REM = 16
+/** The same for the winner's star, and for a side's record. */
+const STAR_ROOM_REM = 2.5
+const NOTE_ROOM_REM = 12
+
+/**
+ * Names the date and the ground beside a status, so that they fade to the
+ * width a new status leaves them where nothing slides: a name of its own for
+ * each status while Reduce Motion is on, and the same one otherwise.
+ */
+function useStatusTurn(status: string | null): string {
+  const reduced = useMotionPreference(true)
+  const [turn, setTurn] = useState({ status, count: 0 })
+  if (turn.status !== status)
+    setTurn({ status, count: reduced ? turn.count + 1 : turn.count })
+  return String(turn.count)
 }
 
 /**
@@ -435,9 +519,34 @@ function ScoreLine(props: {
       numberOfLines={1}
       onPress={onPress}
       accessibilityRole={onPress == null ? undefined : 'link'}
+      accessibilityLabel={won ? `${name} ★` : undefined}
     >
       {name}
-      {won ? ' ★' : ''}
+    </Text>
+  )
+  // The name gives way to the star, and right-aligned slides with it.
+  const named = (
+    <View style={styles.sideNamed}>
+      <MovedView arrangement={String(won)} style={styles.sideNameBox}>
+        {nameText}
+      </MovedView>
+      <CrossFade
+        id={won ? 'star' : null}
+        pinned="start"
+        room={STAR_ROOM_REM}
+        testID="game-hero-star"
+      >
+        {/* Said with the name. */}
+        <Text aria-hidden style={styles.sideName}>
+          {' ★'}
+        </Text>
+      </CrossFade>
+    </View>
+  )
+  const words = record == null || record === '' ? note : `${note} · ${record}`
+  const noteText = (
+    <Text style={styles.sideNote} numberOfLines={1}>
+      {words}
     </Text>
   )
 
@@ -448,20 +557,10 @@ function ScoreLine(props: {
       <View style={styles.sideStacked}>
         {mark}
         <View style={styles.sideRowText}>
-          {nameText}
-          <Text style={styles.sideNote} numberOfLines={1}>
-            {record == null || record === '' ? note : `${note} · ${record}`}
-          </Text>
+          {named}
+          <CrossFade id={words}>{noteText}</CrossFade>
         </View>
-        <Text
-          style={[
-            styles.sideScore,
-            styles.sideScoreStacked,
-            won && styles.sideScoreWon
-          ]}
-        >
-          {score ?? '–'}
-        </Text>
+        <SideScore score={score} won={won} stacked />
       </View>
     )
   }
@@ -472,15 +571,57 @@ function ScoreLine(props: {
     <View style={[styles.side, alignEnd && styles.sideEnd]}>
       <View style={[styles.sideNameRow, alignEnd && styles.sideNameRowEnd]}>
         {mark}
-        {nameText}
+        {named}
       </View>
-      <Text style={[styles.sideScore, won && styles.sideScoreWon]}>
-        {score ?? '–'}
-      </Text>
-      <Text style={styles.sideNote} numberOfLines={1}>
-        {record == null || record === '' ? note : `${note} · ${record}`}
-      </Text>
+      <SideScore score={score} won={won} />
+      <CrossFade
+        id={words}
+        {...(alignEnd ? { pinned: 'end', room: NOTE_ROOM_REM } : undefined)}
+      >
+        {noteText}
+      </CrossFade>
     </View>
+  )
+}
+
+/** A side's score, whose colour eases as the side becomes the winner. */
+function SideScore({
+  score,
+  won,
+  stacked = false
+}: {
+  score: number | null
+  won: boolean
+  stacked?: boolean
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const winning = useSharedValue(won ? 1 : 0)
+  useEffect(() => {
+    winning.value = withTiming(won ? 1 : 0, {
+      duration: 160,
+      easing: EASE_OUT,
+      // A colour moves nothing, so it eases with Reduce Motion on too.
+      reduceMotion: ReduceMotion.Never
+    })
+  }, [winning, won])
+  const { primaryTextColor, activeColor } = theme
+  const color = useAnimatedStyle(
+    () => ({
+      color: interpolateColor(
+        winning.value,
+        [0, 1],
+        [primaryTextColor, activeColor]
+      )
+    }),
+    [primaryTextColor, activeColor]
+  )
+  return (
+    <Animated.Text
+      style={[styles.sideScore, stacked && styles.sideScoreStacked, color]}
+    >
+      {score ?? '–'}
+    </Animated.Text>
   )
 }
 
@@ -519,18 +660,22 @@ const getStyles = cacheStyles((theme: Theme) => ({
   // The Live / Replay row: the card's inset at the sides and below, and above
   // only where nothing over it already ends in that inset.
   replayRow: {
-    alignItems: 'center',
     paddingHorizontal: theme.rem(theme.cardContentInsetRem),
     paddingBottom: theme.rem(theme.cardContentInsetRem)
   },
   replayRowAlone: {
     paddingTop: theme.rem(theme.cardContentInsetRem)
   },
+  replayButton: {
+    alignItems: 'center'
+  },
   actions: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    flexShrink: 0,
-    gap: theme.rem(0.5)
+    flexShrink: 0
+  },
+  statusBeforeGear: {
+    paddingRight: theme.rem(0.5)
   },
   meta: {
     flexDirection: 'row',
@@ -602,9 +747,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.75)
   },
-  sideScoreWon: {
-    color: theme.activeColor
-  },
   plainStatus: {
     color: theme.secondaryTextColor,
     fontFamily: theme.semiBoldTextFont,
@@ -634,6 +776,15 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   sideNameRowEnd: {
     flexDirection: 'row-reverse'
+  },
+  // The name and its star, which stays against it.
+  sideNamed: {
+    flexShrink: 1,
+    flexDirection: 'row',
+    alignItems: 'flex-start'
+  },
+  sideNameBox: {
+    flexShrink: 1
   },
   // Stacked, one side per line, and a style of its own rather than `side`
   // with overrides. `flex: 1` is a basis of 0, and React Native keeps that
@@ -675,7 +826,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderTopWidth: 1,
     borderTopColor: theme.defaultBorderColor,
     paddingHorizontal: theme.rem(theme.cardContentInsetRem),
-    paddingVertical: theme.rem(theme.cardContentInsetRem),
+    // By side, over the padding a `Reveal` gives what it holds.
+    paddingTop: theme.rem(theme.cardContentInsetRem),
+    paddingBottom: theme.rem(theme.cardContentInsetRem),
     gap: theme.rem(0.125)
   },
   lineText: {

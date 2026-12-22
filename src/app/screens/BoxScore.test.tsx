@@ -1,7 +1,8 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { AccessibilityInfo } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import {
@@ -13,6 +14,8 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
+import { laidOut } from '../../test/laidOut'
+import { Reveal } from '../components/Reveal'
 import { PaneFrameProvider } from '../components/useBreakpoint'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -1038,5 +1041,179 @@ describe('box score totals', function () {
     expect(
       errors.filter(error => String(error).includes('same key'))
     ).deep.equals([])
+  })
+})
+
+describe('the box score of a game that is reopened and ended', function () {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- restored below
+  const query = AccessibilityInfo.isReduceMotionEnabled
+  let restore: () => void = () => undefined
+  beforeEach(() => {
+    restore = laidOut()
+  })
+  afterEach(() => {
+    restore()
+    AccessibilityInfo.isReduceMotionEnabled = query
+  })
+  const batter = (teamId: string, name: string): BattingRow =>
+    asBattingRow({
+      userId: userIdOfGumbo(teamId === 'away' ? 11 : 12),
+      gumboId: teamId === 'away' ? 11 : 12,
+      shortName: name,
+      teamId,
+      pa: 3,
+      ab: 3,
+      h: 2,
+      singles: 2,
+      doubles: 0,
+      triples: 0,
+      hr: 0,
+      bb: 0,
+      k: 0,
+      hbp: 0,
+      rbi: 0,
+      rates: {}
+    })
+  const counted = {
+    away: { runs: [1, 0], r: 1, h: 4, e: 2, bb: 0, k: 2, hr: 3, hbp: 0 },
+    home: { runs: [0, 2], r: 2, h: 5, e: 1, bb: 0, k: 1, hr: 0, hbp: 0 }
+  }
+  const unknown = { h: null, e: null, hr: null }
+  const carried = {
+    away: { ...counted.away, ...unknown },
+    home: { ...counted.home, ...unknown }
+  } as unknown as typeof counted
+  const everyone = {
+    batting: [batter('away', 'Alex L'), batter('home', 'Casey M')],
+    pitching: [BLAIR, { ...BLAIR, teamId: 'home', shortName: 'Drew' }],
+    stats: undefined
+  }
+  const nobody = { batting: [], pitching: [], stats: undefined }
+
+  async function show(
+    linescore: typeof counted | null,
+    box: typeof everyone | typeof nobody,
+    props: { first?: 'away' | 'home'; sideBySide?: boolean } = {},
+    reduced = false
+  ): Promise<HTMLElement> {
+    if (root == null) {
+      AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+      host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <Reveal>{null}</Reveal>
+          </ThemeProvider>
+        )
+      })
+    }
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <BoxScore
+            game={{
+              ...gameFixture,
+              awayTeamId: 'away',
+              homeTeamId: 'home',
+              linescore
+            }}
+            box={box}
+            theme={tsBallpark}
+            sideBySide={props.sideBySide ?? false}
+            first={props.first}
+          />
+        </ThemeProvider>
+      )
+    })
+    return host!
+  }
+  async function wait(ms: number): Promise<void> {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+  const going = (): string[] =>
+    [
+      ...host!.querySelectorAll<HTMLElement>(
+        '[data-testid="frozen-figures"] [aria-hidden="true"]'
+      )
+    ].map(node => node.textContent ?? '')
+
+  for (const first of [undefined, 'home'] as const)
+    it(`fades the hits, errors and home runs of the line score to a dash in their cells and back${first == null ? '' : ', in a coach’s order'}`, async function () {
+      const container = await show(counted, everyone, { first })
+      expect(going()).deep.equals([])
+      await show(carried, everyone, { first })
+      expect(going().sort()).deep.equals(['0', '1', '2', '3', '4', '5'])
+      await wait(200)
+      expect(going()).deep.equals([])
+      const line = container.querySelector<HTMLElement>(
+        '[data-testid="frozen-figures"]'
+      )!
+      const rowsOf = (): string[] =>
+        [...line.firstElementChild!.firstElementChild!.children].map(row =>
+          [...row.children].map(cell => cell.textContent).join(' ')
+        )
+      expect(rowsOf().slice(1)).deep.equals(['1 0 1 – – –', '0 2 2 – – –'])
+      await show(counted, everyone, { first })
+      await wait(200)
+      expect(rowsOf().slice(1)).deep.equals(['1 0 1 4 2 3', '0 2 2 5 1 0'])
+    })
+
+  for (const sideBySide of [false, true])
+    it(`takes the tables and the key out with their last lines, and brings them back, ${sideBySide ? 'side by side' : 'in one column'}`, async function () {
+      const container = await show(counted, everyone, { sideBySide })
+      const names = ['Alex L', 'Casey M', 'Blair', 'Drew']
+      for (const name of names) expect(frozen(container, name), name).length(1)
+      await show(counted, nobody, { sideBySide })
+      // On their way out they still say what they said.
+      for (const name of names) {
+        const [cell] = frozen(container, name)
+        expect(cell.closest('[aria-hidden="true"]'), name).not.equals(null)
+      }
+      await wait(350)
+      for (const name of names) expect(frozen(container, name)).length(0)
+      expect(container.textContent).not.includes('Batting')
+      // The line score stands.
+      expect(container.querySelectorAll('[data-testid="frozen-names"]')).length(
+        1
+      )
+      await show(counted, everyone, { sideBySide })
+      for (const name of names)
+        expect(
+          frozen(container, name)[0]
+            .closest('[data-testid="frozen-names"]')!
+            .closest('[aria-hidden="true"]'),
+          name
+        ).equals(null)
+    })
+
+  it('grows a line score in where there was none, and takes it out again', async function () {
+    const container = await show(null, nobody)
+    expect(container.querySelector('[data-testid="frozen-names"]')).equals(null)
+    await show(carried, nobody)
+    const table = container.querySelector('[data-testid="frozen-names"]')
+    expect(table).not.equals(null)
+    await wait(350)
+    await show(null, nobody)
+    expect(
+      container
+        .querySelector('[data-testid="frozen-names"]')!
+        .closest('[aria-hidden="true"]')
+    ).not.equals(null)
+    await wait(350)
+    expect(container.querySelector('[data-testid="frozen-names"]')).equals(null)
+  })
+
+  it('with Reduce Motion on only fades', async function () {
+    const container = await show(counted, everyone, {}, true)
+    await show(counted, nobody)
+    for (const node of container.querySelectorAll<HTMLElement>('*'))
+      if (node.style.height !== '' && node.style.overflow === 'hidden')
+        expect(node.style.height).equals('auto')
+    await wait(250)
+    expect(frozen(container, 'Alex L')).length(0)
   })
 })

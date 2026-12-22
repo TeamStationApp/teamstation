@@ -5260,6 +5260,174 @@
       "file": "e2e/tests/app-shell/game-hero/actions.e2e.ts"
     },
     {
+      "id": "app-shell/game-hero/final-game#follows-status",
+      "title": "A finished game’s hero shows only Replay, and every open page follows a reopen and an End Game without a jump",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/FrozenNameTable.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/MovedView.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/easedSize.ts",
+        "src/app/components/useMotionPreference.ts",
+        "src/app/plays/PlaysTab.tsx",
+        "src/app/screens/BoxScore.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/gameTabs.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "reopen-games"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/game-hero/final-game",
+      "file": "e2e/tests/app-shell/game-hero/final-game.e2e.ts"
+    },
+    {
+      "id": "app-shell/game-hero/final-game#follows-status-reduced",
+      "title": "A finished game’s hero shows only Replay, and every open page follows a reopen and an End Game without a jump",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/FrozenNameTable.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/MovedView.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/easedSize.ts",
+        "src/app/components/useMotionPreference.ts",
+        "src/app/plays/PlaysTab.tsx",
+        "src/app/screens/BoxScore.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/gameTabs.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "reopen-games"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/game-hero/final-game",
+      "file": "e2e/tests/app-shell/game-hero/final-game.e2e.ts"
+    },
+    {
+      "id": "app-shell/game-hero/final-game#home-card",
+      "title": "A finished game’s hero shows only Replay, and every open page follows a reopen and an End Game without a jump",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/FrozenNameTable.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/MovedView.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/easedSize.ts",
+        "src/app/components/useMotionPreference.ts",
+        "src/app/plays/PlaysTab.tsx",
+        "src/app/screens/BoxScore.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/gameTabs.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "reopen-games"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/game-hero/final-game",
+      "file": "e2e/tests/app-shell/game-hero/final-game.e2e.ts"
+    },
+    {
+      "id": "app-shell/game-hero/final-game#replay-only",
+      "title": "A finished game’s hero shows only Replay, and every open page follows a reopen and an End Game without a jump",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/FrozenNameTable.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/MovedView.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/easedSize.ts",
+        "src/app/components/useMotionPreference.ts",
+        "src/app/plays/PlaysTab.tsx",
+        "src/app/screens/BoxScore.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/gameTabs.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "reopen-games"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/game-hero/final-game",
+      "file": "e2e/tests/app-shell/game-hero/final-game.e2e.ts"
+    },
+    {
       "id": "app-shell/game-hero/hero-card#final-card",
       "title": "The game’s hero card shows the date, both teams and their scores, the winner and the stat line, inside the card",
       "kind": "e2e",

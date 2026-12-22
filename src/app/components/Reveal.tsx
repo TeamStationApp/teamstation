@@ -15,6 +15,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
+import { SIZE } from './easedSize'
 import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -30,11 +31,6 @@ const ROOM = 8
 
 // The motion picks itself from the viewer's setting (`useMotionPreference`),
 // so Reanimated's own reading of it must not skip the motion as well.
-const SIZE = {
-  duration: 220,
-  easing: EASE_OUT,
-  reduceMotion: ReduceMotion.Never
-}
 const SHOW = {
   duration: 160,
   easing: EASE_OUT,
@@ -62,16 +58,20 @@ function heightNow(
     : node.getBoundingClientRect().height
 }
 
-/**
- * On the web, where the box around a view is drawn now, as a place out of the
- * page's flow: where it was last painted, its parent's own animations since
- * included. None for a box not laid out, and elsewhere.
- */
-function placeNow(
+/** On the web, the box around a view. */
+function boxOf(
   view: React.ComponentRef<typeof View> | null
-): ViewStyle | undefined {
+): HTMLElement | null | undefined {
+  return (view as unknown as HTMLElement | null)?.parentElement
+}
+
+/**
+ * On the web, where a box is drawn now, as a place out of the page's flow:
+ * where it was last painted, its parent's own animations since included. None
+ * for a box not laid out, and elsewhere.
+ */
+function placeNow(box: HTMLElement | null | undefined): ViewStyle | undefined {
   if (Platform.OS !== 'web') return undefined
-  const box = (view as unknown as HTMLElement | null)?.parentElement
   if (box?.offsetParent == null) return undefined
   return {
     position: 'absolute',
@@ -94,7 +94,7 @@ function pin(
   opacity?: number
 ): void {
   if (Platform.OS !== 'web') return
-  const box = (view as unknown as HTMLElement | null)?.parentElement
+  const box = boxOf(view)
   if (box == null) return
   box.style.height = `${height}px`
   box.style.overflow = 'hidden'
@@ -139,6 +139,11 @@ export interface RevealProps {
   resizes?: boolean
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
+  /**
+   * As it goes, by how much what holds it will shrink, its gap included, and
+   * how long that takes: 0 when it goes at once.
+   */
+  onShrink?: (height: number, ms: number) => void
   /** The children's own look: padding and gaps. */
   style?: StyleProp<ViewStyle>
   testID?: string
@@ -155,7 +160,85 @@ export interface RevealProps {
  * they stand, and fade out over the page while what was below them takes
  * their place.
  */
-export function Reveal({
+export function Reveal(props: RevealProps): React.ReactElement | null {
+  const { still = false } = props
+  // Most only ever fade, and a list draws many: those keep no motion of their
+  // own. One that has moved keeps what it moves with.
+  const fades = useRef(still)
+  if (!still) fades.current = false
+  return fades.current ? <Still {...props} /> : <Moving {...props} />
+}
+
+/**
+ * One that is `still` from its first draw, in one box. It fades in as it
+ * comes. As it goes the web draws it once more out of the page's flow, where
+ * it stands, for Reanimated's copy of it to fade there; the phones fade it
+ * where it was.
+ */
+function Still({
+  shown = true,
+  appear = false,
+  gapBefore = 0,
+  gapAfter = 0,
+  layout,
+  onGone,
+  style,
+  testID,
+  children
+}: Omit<
+  RevealProps,
+  'still' | 'resizes' | 'onShrink'
+>): React.ReactElement | null {
+  const web = Platform.OS === 'web'
+  const [out, setOut] = useState(!shown)
+  if (shown && out) setOut(false)
+  const drawn = shown || (!out && web)
+  const kept = useRef(children)
+  if (shown) kept.current = children
+  const ended = useRef(onGone)
+  ended.current = onGone
+  // Whether its last commit drew it: none before its first.
+  const last = useRef<boolean | null>(null)
+  const coming =
+    drawn && last.current !== true && (last.current != null || appear)
+  const box = useRef<React.ComponentRef<typeof Animated.View>>(null)
+  const gone = useCallback(() => {
+    setOut(true)
+    ended.current?.()
+  }, [])
+  useLayoutEffect(() => {
+    const was = last.current
+    last.current = drawn
+    if (!shown && (was == null || (was && !out))) gone()
+  })
+  if (!drawn) return null
+  return (
+    <Animated.View
+      ref={box}
+      testID={testID}
+      entering={coming ? FADE_IN : undefined}
+      // The web measures a view that has one at every render.
+      exiting={web && shown ? undefined : FADE_OUT}
+      layout={layout}
+      aria-hidden={!shown}
+      style={[
+        {
+          marginTop: -gapBefore,
+          marginBottom: -gapAfter,
+          paddingTop: gapBefore,
+          paddingBottom: gapAfter
+        },
+        style,
+        !shown && { pointerEvents: 'none' },
+        !shown && placeNow(box.current as unknown as HTMLElement | null)
+      ]}
+    >
+      {shown ? children : kept.current}
+    </Animated.View>
+  )
+}
+
+function Moving({
   shown = true,
   appear = false,
   still = false,
@@ -164,6 +247,7 @@ export function Reveal({
   gapAfter = 0,
   layout,
   onGone,
+  onShrink,
   style,
   testID,
   children
@@ -195,6 +279,8 @@ export function Reveal({
   showing.current = shown
   const ended = useRef(onGone)
   ended.current = onGone
+  const shrinks = useRef(onShrink)
+  shrinks.current = onShrink
   // How it was at its last commit: none before its first.
   const last = useRef<{ drawn: boolean; shown: boolean } | null>(null)
   // Whether the view it draws now comes in, rather than standing there:
@@ -373,10 +459,13 @@ export function Reveal({
     // (`FADE_OUT`) to start there. Never laid out, it has no height to shrink
     // from.
     const from = moving ? (now ?? natural.current) : undefined
+    const gaps = gapBefore + gapAfter
     if (from == null) {
+      shrinks.current?.((natural.current ?? gaps) - gaps, 0)
       gone()
       return
     }
+    shrinks.current?.(from - gaps, SIZE.duration)
     growing.current = false
     sizing.current = false
     natural.current = from
@@ -421,7 +510,7 @@ export function Reveal({
   if (!drawn) return null
   // Going while it only fades: out of the page's flow where it stands, so what
   // was below takes its place in this render, through its own `layout`.
-  const leaving = !shown && !moving ? placeNow(inner.current) : undefined
+  const leaving = !shown && !moving ? placeNow(boxOf(inner.current)) : undefined
   const room = autoAtRest ? 0 : ROOM
   return (
     <Animated.View
@@ -429,7 +518,11 @@ export function Reveal({
       // Each way of moving alone: Reanimated's own fades and moves would
       // otherwise fight the opacity it eases.
       entering={!moving && coming ? FADE_IN : undefined}
-      exiting={moving ? undefined : FADE_OUT}
+      // On the web only as it goes, so that one unmounted with what holds it
+      // leaves no copy fading.
+      exiting={
+        moving || (Platform.OS === 'web' && shown) ? undefined : FADE_OUT
+      }
       layout={moving ? undefined : layout}
       aria-hidden={!shown}
       style={[

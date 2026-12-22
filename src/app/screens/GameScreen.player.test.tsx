@@ -12,6 +12,7 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import type { GameSocketEvent } from '../../common/gameSocket'
 import { wallTimelineOf } from '../../test/overlayFixtures'
 import { listProps } from '../../test/PagedListStandIn'
 import { SceneShownProvider } from '../components/sceneShown'
@@ -90,6 +91,10 @@ async function page(
   props: Partial<React.ComponentProps<typeof GameScreen>> = {},
   options: {
     nonMember?: boolean
+    /** The game's own state as it is read; final unless given. */
+    status?: 'inProgress' | 'final'
+    /** Its start; the fixture's unless given. */
+    startAt?: string
     highlight?: boolean
     /** Plays to list, by title, in place of the one `highlight` gives. */
     highlights?: string[]
@@ -105,7 +110,8 @@ async function page(
   const client = new TeamStationClient({ baseUrl: '/api/v1' })
   client.game = async () => ({
     ...gameFixture,
-    status: 'final',
+    status: options.status ?? 'final',
+    startAt: options.startAt ?? gameFixture.startAt,
     nonMemberView: options.nonMember === true,
     videos
   })
@@ -919,6 +925,64 @@ describe("the videos page's picture and the full-screen player (U12)", function 
     await waitToLand()
     expect(video.currentTime).closeTo(55, 0.001)
   })
+
+  for (const [where, nonMember] of [
+    ['the player', false],
+    ['the preview a non-member sees', true]
+  ] as const)
+    it(`fades the live pill over ${where} out at an End Game, and in at a reopen`, async function () {
+      const options: Parameters<typeof page>[2] = {
+        nonMember,
+        status: 'inProgress',
+        startAt: new Date(Date.now() - 60000).toISOString()
+      }
+      let hear: ((event: GameSocketEvent) => void) | undefined
+      const refresh = async (status: 'inProgress' | 'final'): Promise<void> => {
+        options.status = status
+        await act(async () => {
+          hear!({ type: 'resync', gameId: 'g1' })
+        })
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 30))
+        })
+      }
+      // A camera that sends nothing just now is live while its game is.
+      await page(
+        [{ ...videoOf('v1', START), status: 'live', receiving: false }],
+        {
+          socket: {
+            subscribe: (_id, listener) => {
+              hear = listener
+              return () => undefined
+            }
+          }
+        },
+        options
+      )
+      const pill = (): HTMLElement | null =>
+        document.querySelector<HTMLElement>('[aria-label="Live now"]')
+      const block = (): HTMLElement | null =>
+        pill()?.closest<HTMLElement>('[aria-hidden="true"]') ?? null
+      expect(pill()).not.equals(null)
+      expect(block()).equals(null)
+      const drawn = pill()!
+      await refresh('final')
+      // Out of the page, but for the copy Reanimated fades.
+      await fadedOut()
+      expect(pill()).equals(null)
+      expect(drawn.isConnected).equals(false)
+      await refresh('inProgress')
+      const back = pill()!
+      expect(back).not.equals(null)
+      let node: HTMLElement | null = back
+      while (
+        node != null &&
+        node.style.visibility !== 'hidden' &&
+        node.style.animationName === ''
+      )
+        node = node.parentElement
+      expect(node, 'fades in').not.equals(null)
+    })
 
   it('in the app, holds the page’s live pill still under the angles, and pulses it once they close (issue 317)', async function () {
     asApp()

@@ -23,9 +23,12 @@ import { pillLift, pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CAPSULE_TIMING } from './capsuleMotion'
 import { useContentInset } from './contentInset'
+import { widthNow } from './easedSize'
 import { GlassLabelSizer } from './glassLabelSizer'
 import { GlassView } from './GlassView'
+import { useMoved } from './MovedView'
 import type { PillTabsProps } from './PillTabs'
+import { FADE_IN } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 /**
@@ -59,7 +62,9 @@ import { useMotionPreference } from './useMotionPreference'
  * pill in a 48pt target; `small`, a 32pt pill in a 44pt target whose targets
  * meet, for the filter rows stacked under a screen's tabs. `dense` narrows the
  * space between labels, never the pill's clearance around one, and `stacked`
- * drops the strip's padding above and below.
+ * drops the strip's padding above and below. With `easesTabs`, a tab that joins
+ * the strip fades in and those that change place slide there, the pill with its
+ * own.
  */
 export function GlassTabs<Id extends string = string>(
   props: PillTabsProps<Id>
@@ -72,6 +77,7 @@ export function GlassTabs<Id extends string = string>(
     bleed = true,
     dense = false,
     stacked = false,
+    easesTabs = false,
     handover
   } = props
   const theme = useTheme()
@@ -178,17 +184,111 @@ export function GlassTabs<Id extends string = string>(
   // its element resizes, so a tab that only moves (one before it added,
   // removed or grown) would keep where it was. A tab is placed once every
   // tab up to it has its width.
-  const frames = React.useMemo(() => {
-    const placed: Record<string, { x: number; width: number } | undefined> = {}
-    let x = 0
-    for (const id of tabKey.split('\n')) {
-      const width = widths[id]
-      if (width == null) break
-      placed[id] = { x, width }
-      x += width
+  const frames = React.useMemo(() => framesOf(tabKey, widths), [tabKey, widths])
+
+  /**
+   * How far from its place the pill is drawn while its own tab slides to a
+   * new one: the tab's own offset, so the two move as one.
+   */
+  const carry = useSharedValue(0)
+  /** Each tab of a strip that `easesTabs`, by id. */
+  const movers = React.useRef(new Map<string, Mover>())
+  /** The order last laid out, and where each of its tabs was. */
+  const order = React.useRef<
+    { key: string; frames: Record<string, TabFrame | undefined> } | undefined
+  >(undefined)
+  /** Tabs are sliding: the selected one and its pill pass over the others. */
+  const [sliding, setSliding] = React.useState(false)
+  const slid = React.useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined
+  )
+  const before = easesTabs ? order.current?.key.split('\n') : undefined
+  React.useLayoutEffect(() => {
+    if (!easesTabs) return
+    const last = order.current
+    if (last == null || last.key === tabKey || placedFor.current == null) {
+      order.current = { key: tabKey, frames }
+      return
     }
-    return placed
-  }, [tabKey, widths])
+    // The tabs changed on a strip already laid out. One that joined is
+    // measured now, so that every place is known before this is painted.
+    const measured = { ...widths }
+    for (const id of tabKey.split('\n')) {
+      measured[id] ??= widthNow(movers.current.get(id)?.node.current)
+    }
+    const next = framesOf(tabKey, measured)
+    order.current = { key: tabKey, frames: next }
+    setWidths(measured)
+    let moved = false
+    for (const [id, to] of Object.entries(next)) {
+      const mover = movers.current.get(id)
+      const from = last.frames[id]
+      if (mover == null || from == null || to == null) continue
+      const shift = from.x + mover.shift.value - to.x
+      const pilled = id === placedFor.current && !hidden.current
+      if (pilled) {
+        // In its new place at once, and drawn from the old one.
+        const pad = pillPadding(geometry.pill)
+        left.value = to.x + geometry.side - pad
+        right.value = to.x + to.width - geometry.side + pad
+        lastX.current = to.x
+      }
+      if (Math.abs(shift) < 1) continue
+      if (reduced) {
+        // Each moved tab fades to its place (`MovingTab`), its pill with it.
+        if (!pilled) continue
+        const half = { ...CAPSULE_TIMING, duration: FADE_MS / 2 }
+        carry.value = shift
+        carry.value = withDelay(
+          FADE_MS / 2,
+          withTiming(0, { ...CAPSULE_TIMING, duration: 0 }),
+          ReduceMotion.Never
+        )
+        shown.value = withSequence(
+          ReduceMotion.Never,
+          withTiming(0, half),
+          withTiming(1, half)
+        )
+        continue
+      }
+      moved = true
+      // What Reanimated is given now, the web draws only in its next frame.
+      const node = mover.node.current as unknown as HTMLElement | null
+      if (Platform.OS === 'web' && node != null) {
+        node.style.transform = `translateX(${shift}px)`
+      }
+      mover.shift.value = shift
+      mover.shift.value = withTiming(0, CAPSULE_TIMING)
+      if (pilled) {
+        carry.value = shift
+        carry.value = withTiming(0, CAPSULE_TIMING)
+      }
+    }
+    if (!moved) return
+    setSliding(true)
+    clearTimeout(slid.current)
+    slid.current = setTimeout(() => {
+      setSliding(false)
+    }, CAPSULE_TIMING.duration)
+  }, [
+    easesTabs,
+    tabKey,
+    widths,
+    frames,
+    reduced,
+    geometry.pill,
+    geometry.side,
+    left,
+    right,
+    carry,
+    shown
+  ])
+  React.useEffect(
+    () => () => {
+      clearTimeout(slid.current)
+    },
+    []
+  )
 
   const frame = known ? frames[selected] : undefined
   React.useEffect(() => {
@@ -290,7 +390,7 @@ export function GlassTabs<Id extends string = string>(
     if (stripWidth > 0) {
       const start = rowStart + frame.x
       const end = start + frame.width
-      const before = shownSpan.current
+      const spanBefore = shownSpan.current
       const whole = (
         span: { start: number; end: number; width: number } | undefined
       ): boolean =>
@@ -298,10 +398,10 @@ export function GlassTabs<Id extends string = string>(
         span.start >= offset.current - 0.5 &&
         span.end <= offset.current + span.width + 0.5
       const pushedOut =
-        before != null &&
-        whole(before) &&
+        spanBefore != null &&
+        whole(spanBefore) &&
         !whole({ start, end, width: stripWidth })
-      if (chosen || before == null || pushedOut) {
+      if (chosen || spanBefore == null || pushedOut) {
         scroll.current?.scrollTo({
           x: Math.max(0, (start + end) / 2 - stripWidth / 2),
           animated: chosen && !reduced
@@ -328,7 +428,7 @@ export function GlassTabs<Id extends string = string>(
   }, [handover])
 
   const pillStyle = useAnimatedStyle(() => ({
-    left: left.value,
+    left: left.value + carry.value,
     width: Math.max(0, right.value - left.value),
     opacity: shown.value,
     transform: [{ scale: lift.value }]
@@ -405,16 +505,16 @@ export function GlassTabs<Id extends string = string>(
       >
         <GlassPill
           control={pillControl}
-          style={pillStyle}
+          style={sliding ? [pillStyle, styles.pillOver] : pillStyle}
           small={small}
           radius={geometry.pill / 2}
           clear={clear}
         />
-        {tabs.map(tab => {
+        {tabs.map((tab, index) => {
           const isSelected = tab.id === selected
           const leaving = known && tab.id === trail.leaving
           const at = frames[tab.id]
-          return (
+          const row = (
             <GlassTab
               key={tab.id}
               id={tab.id}
@@ -434,11 +534,106 @@ export function GlassTabs<Id extends string = string>(
               events={rowEvents}
             />
           )
+          if (!easesTabs) return row
+          return (
+            <MovingTab
+              key={tab.id}
+              id={tab.id}
+              after={tabs
+                .slice(0, index)
+                .map(({ id }) => id)
+                .join('\n')}
+              joins={before != null && !before.includes(tab.id)}
+              over={sliding && (isSelected || leaving)}
+              movers={movers}
+            >
+              {row}
+            </MovingTab>
+          )
         })}
       </View>
     </ScrollView>
   )
 }
+
+/** Where a tab spans in the row. */
+interface TabFrame {
+  x: number
+  width: number
+}
+
+/** Each tab's span, in the order of `tabKey`, up to the first with no width. */
+function framesOf(
+  tabKey: string,
+  widths: Record<string, number | undefined>
+): Record<string, TabFrame | undefined> {
+  const placed: Record<string, TabFrame | undefined> = {}
+  let x = 0
+  for (const id of tabKey.split('\n')) {
+    const width = widths[id]
+    if (width == null) break
+    placed[id] = { x, width }
+    x += width
+  }
+  return placed
+}
+
+/** What a strip that `easesTabs` slides a tab by. */
+interface Mover {
+  node: React.RefObject<React.ComponentRef<typeof View> | null>
+  /** How far from its place it is drawn. */
+  shift: SharedValue<number>
+}
+
+/**
+ * A tab in a strip that `easesTabs`. It fades in when it joins a strip
+ * already laid out. When its place changes the strip slides it there, or,
+ * with Reduce Motion on, it fades out where it was and in where it goes.
+ */
+function MovingTab({
+  id,
+  after,
+  joins,
+  over,
+  movers,
+  children
+}: {
+  id: string
+  /** The tabs before it. */
+  after: string
+  joins: boolean
+  /** Drawn over the other tabs, and over the pill. */
+  over: boolean
+  movers: React.RefObject<Map<string, Mover>>
+  children: React.ReactNode
+}): React.ReactElement {
+  const { node, layout, style: moved } = useMoved(after)
+  const shift = useSharedValue(0)
+  const [entering] = React.useState(joins ? FADE_IN : undefined)
+  React.useLayoutEffect(() => {
+    const all = movers.current
+    all.set(id, { node, shift })
+    return () => {
+      all.delete(id)
+    }
+  }, [id, movers, node, shift])
+  const style = useAnimatedStyle(() => ({
+    transform: [{ translateX: shift.value }]
+  }))
+  return (
+    <Animated.View
+      ref={node}
+      testID="glass-tab-place"
+      entering={entering}
+      layout={layout}
+      style={[moved ?? style, over && OVER]}
+    >
+      {children}
+    </Animated.View>
+  )
+}
+
+const OVER = { zIndex: 2 }
 
 type AnimatedViewStyle = React.ComponentProps<typeof Animated.View>['style']
 type AnimatedTextStyle = React.ComponentProps<typeof Animated.Text>['style']
@@ -1072,6 +1267,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
     top: theme.rem((TARGET_HEIGHT_REM - PILL_HEIGHT_REM) / 2),
     height: theme.rem(PILL_HEIGHT_REM),
     borderRadius: theme.radiusPill
+  },
+  // Over the tabs it passes, under its own.
+  pillOver: {
+    zIndex: 1
   },
   pillSmall: {
     top: theme.rem((SMALL_TARGET_HEIGHT_REM - SMALL_PILL_HEIGHT_REM) / 2),
