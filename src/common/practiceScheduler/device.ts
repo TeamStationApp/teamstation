@@ -1,10 +1,11 @@
 import type { PracticeResult } from '../practicePreviews'
+import type { BuildSession } from '../schedulePreviews'
 import { buildPracticeSteps, type PracticeInput } from './buildPractices'
 
 /** Mobile and other JavaScript runtimes place the practices on the JavaScript thread. */
 export async function buildDevicePractices(
   input: PracticeInput,
-  signal?: AbortSignal
+  { signal }: BuildSession = {}
 ): Promise<PracticeResult> {
   const steps = buildPracticeSteps(input)
   for (;;) {

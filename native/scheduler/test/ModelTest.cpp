@@ -344,17 +344,23 @@ TEST_CASE("soft time: the second solve stopped by its limit keeps its best answe
   CHECK(improved.settlement.provenOptimal);
 }
 
-TEST_CASE("soft time: the second solve takes a share of at most 5 s beside the causes, which keep theirs") {
+TEST_CASE("soft time: the second solve takes an even share beside the causes, which keep theirs") {
+  // No cause after it: all of the 40 s left, up to the deadline.
+  Booked alone;
+  alone.settle(oneSaturday("13:00", 1));
+  REQUIRE(alone.solves == "sf");
+  CHECK(alone.seconds[1] == 40);
+
   // Three slots for four teams asked two games each: one game each, short
-  // by field time, with the first slot soft. Half of the 40 s left would be
-  // 20 s: the second solve takes its most, and the cause what is left.
+  // by field time, with the first slot soft. The second solve may take half
+  // of the 40 s left, and the cause what is left.
   Booked run;
   const Settled shared = run.settle(oneSaturday("13:00", 1, 2));
   CHECK(shared.settlement.targets[0].regular == 1);
   CHECK(overOf(shared) == 0);
   CHECK(cause(shared.settlement) == "fieldTime");
   REQUIRE(run.solves.rfind("sfc", 0) == 0);
-  CHECK(run.seconds[1] == kSoftTimeMaximumMs / 1000);
+  CHECK(run.seconds[1] == 20);
   CHECK(run.seconds[2] == 40);
 
   // 6 s left: half of it, and the cause the rest.
@@ -391,6 +397,44 @@ TEST_CASE("soft time: the second solve takes a share of at most 5 s beside the c
   CHECK(!taken.settlement.provenOptimal);
 }
 
+TEST_CASE("soft time: the second solve is a phase of its own, told only when it runs") {
+  const auto phases = [](const Run& run, double before = 0) {
+    std::vector<std::string> out;
+    Reporter reporter;
+    reporter.emit = [&out](const std::string& text) {
+      const json::Value event = json::parse(text);
+      const std::string kind = fixtures::text(event.find("kind"));
+      if (kind == "phase-start") out.push_back("+" + fixtures::text(event.find("phase")));
+      if (kind == "phase") out.push_back("-" + fixtures::text(event.find("phase")));
+    };
+    Booked booked;
+    booked.session = Session(&reporter, 40'000, [&booked] { return booked.clock; });
+    booked.settled = [&booked, before](SolveResult&) { booked.clock += before; };
+    booked.settle(run);
+    return out;
+  };
+  using Steps = std::vector<std::string>;
+  // It ends the placement's phase, and the causes come after it.
+  CHECK(phases(oneSaturday("13:00", 1)) == Steps{"+model", "-model", "+targets", "-targets",
+                                                 "+placement", "-placement", "+bookedOver",
+                                                 "-bookedOver"});
+  const Steps shorter = phases(oneSaturday("13:00", 1, 2));
+  const auto over = std::find(shorter.begin(), shorter.end(), "-bookedOver");
+  REQUIRE(over != shorter.end());
+  REQUIRE(over + 1 != shorter.end());
+  CHECK(*(over + 1) == "+cause");
+  // No game on soft time, or no time left: the placement's phase alone.
+  const Steps placed{"+model", "-model", "+targets", "-targets", "+placement", "-placement"};
+  CHECK(phases(oneSaturday("13:00", 0)) == placed);
+  CHECK(phases(oneSaturday("13:00", 1), 50'000) == placed);
+  // A recalculation's too.
+  Run again = oneSaturday("13:00", 1);
+  again.required = true;
+  again.matchups = {{"row_1", "sea_demo", "tem_hawks", "tem_owls"}};
+  CHECK(phases(again) ==
+        Steps{"+model", "-model", "+placement", "-placement", "+bookedOver", "-bookedOver"});
+}
+
 TEST_CASE("soft time: a cancel reaches the second solve") {
   std::atomic<bool> stop{false};
   const CancelScope scope(&stop);
@@ -403,7 +447,7 @@ TEST_CASE("soft time: a cancel reaches the second solve") {
   CHECK(run.solves == "sf");
 }
 
-TEST_CASE("soft time without a session: the second solve has the causes' budget, at most 5 s of it") {
+TEST_CASE("soft time without a session: the second solve has its share of the causes' budget") {
   const auto secondSolve = [](double budgetMs) {
     Booked asked;
     ExactOptions options;
@@ -416,7 +460,7 @@ TEST_CASE("soft time without a session: the second solve has the causes' budget,
     REQUIRE(asked.solves == "sf");
     return asked.seconds[1];
   };
-  CHECK(secondSolve(12'000) == kSoftTimeMaximumMs / 1000);
+  CHECK(secondSolve(12'000) == 12);
   CHECK(secondSolve(3'000) == 3);
 }
 
@@ -476,7 +520,7 @@ TEST_CASE("soft time: a recalculation and the floors take the fewest too") {
   CHECK(overOf(two) == 1);
   CHECK(cause(two.settlement, 0, GameKind::Required) == "requiredUnplaced");
   REQUIRE(shorter.solves.rfind("sfc", 0) == 0);
-  CHECK(shorter.seconds[1] == kSoftTimeMaximumMs / 1000);
+  CHECK(shorter.seconds[1] == 20);
   CHECK(shorter.seconds[2] == 40);
 
   // The most games at the floors: the fixed games set them past the field's

@@ -130,7 +130,12 @@ export function practicePreviewPaths(
         )
       ),
       headCoaches: dictionary(string),
-      notBefore: integer
+      notBefore: integer,
+      solverLimitMs: {
+        ...integer,
+        description:
+          'How long the device may place practices before it asks the admin whether to go on: 30 s and a quarter of a second for each practice to place, from 60 000 to 600 000, or a test server’s limit for the league.'
+      }
     },
     ['softFieldBusy', 'gameDaysByTimezone', 'practiceDayHolds']
   )
