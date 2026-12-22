@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
+import { fieldRef } from '../../../rigs/appFieldIds'
 import {
   gone,
   openScoringScreen,
@@ -34,7 +35,7 @@ async function createPlayer(
     ['Last Name', last],
     ['Jersey Number', jersey]
   ])
-    if (text !== '') await typeIntoField(s.m, { id: field, name: field }, text)
+    if (text !== '') await typeIntoField(s.m, fieldRef(field), text)
   await tap(s, 'Create Player')
   await gone(s, '[aria-label="First Name"]')
 }

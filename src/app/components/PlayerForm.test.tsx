@@ -213,4 +213,38 @@ describe('PlayerForm', function () {
       undefined
     )
   })
+
+  it('gives each field its test id, its label unchanged, and none to a field not shown', async () => {
+    const byId = (id: string): HTMLElement | null =>
+      document.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+    const again = async (fields: PlayerFormFields): Promise<void> => {
+      await act(async () => {
+        root!.unmount()
+      })
+      document.body.innerHTML = ''
+      await show(fields)
+    }
+    await show()
+    for (const [id, label] of [
+      ['playerFormFirstName', 'First name'],
+      ['playerFormLastName', 'Last name'],
+      ['playerFormJersey', 'Jersey number']
+    ]) {
+      expect(byId(id), id).equals(node(label))
+      expect(byId(id)!.tagName, id).equals('INPUT')
+      expect(byId(id)!.getAttribute('aria-label'), id).equals(label)
+    }
+    await type('First name', 'Walker')
+    expect((byId('playerFormFirstName') as HTMLInputElement).value).equals(
+      'Walker'
+    )
+    await again({ ...EVERYTHING, jersey: false })
+    expect(byId('playerFormJersey')).equals(null)
+    expect(byId('playerFormFirstName')).not.equals(null)
+    expect(byId('playerFormLastName')).not.equals(null)
+    await again({ ...EVERYTHING, name: 'hidden' })
+    expect(byId('playerFormFirstName')).equals(null)
+    expect(byId('playerFormLastName')).equals(null)
+    expect(byId('playerFormJersey')).not.equals(null)
+  })
 })
