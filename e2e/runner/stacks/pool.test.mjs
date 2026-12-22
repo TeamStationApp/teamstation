@@ -417,6 +417,32 @@ describe('an e2e stack', () => {
     }
   })
 
+  it("takes the publisher's public address from Mason's record when it gives one, without reading it on the machine", async () => {
+    const { exec } = fakeExec()
+    mason.state.publicAddressOf = () => '203.0.113.50'
+    const read = []
+    const remoteFor = id => {
+      const host = fakeRemoteFor(exec)(id)
+      return {
+        ...host,
+        ssh: async (command, input) => {
+          if (command === PUBLIC_ADDRESS_COMMAND) read.push(id)
+          return await host.ssh(command, input)
+        }
+      }
+    }
+    await up(contextOf(deps({ exec, remoteFor, say: () => {} })), {
+      devSpace: DEV_SPACE,
+      ref: 'develop',
+      ...PUB
+    })
+    const { machine, publisher } = ledgerOf(ID).resources
+    assert.equal(publisher.ip, '203.0.113.50')
+    assert.ok(!read.includes(publisher.id), read.join(', '))
+    // The stack's machine, made with a pair and no publicIp, has no address in its record: it is read on the machine.
+    assert.ok(read.includes(machine.id), read.join(', '))
+  })
+
   it("asks the relay with the key and URL the pool's machines are made with", async t => {
     // The installed mason the default remote looks for: a stand-in, whatever this machine has.
     const given = process.env.MASON_CLI_BIN

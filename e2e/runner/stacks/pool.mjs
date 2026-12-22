@@ -1610,7 +1610,7 @@ async function makePublisher(ctx, { ledger, ttlMinutes, initScript }) {
   // A machine just `ready` may not answer the relay's first session yet.
   const host = ctx.remoteFor(machine.id)
   await host.waitForSsh()
-  const ip = await publicAddressOf(host)
+  const ip = await publicAddressOf(host, { machine })
   Object.assign(resources.publisher, { id: machine.id, ip })
   save(ctx, ledger)
   ctx.say(`publisher ${name} is up as ${machine.id}, at ${ip}`)
@@ -2313,7 +2313,7 @@ async function build(
   const host = ctx.remoteFor(machine.id)
   // A machine just `ready` may not answer the relay's first session yet.
   await host.waitForSsh()
-  const ip = await publicAddressOf(host)
+  const ip = await publicAddressOf(host, { machine })
   resources.machine.ip = ip
   save(ctx, ledger)
   const site = siteOf(name)
