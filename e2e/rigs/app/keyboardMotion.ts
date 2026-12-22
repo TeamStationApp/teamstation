@@ -38,28 +38,91 @@ function rowLevel(frame: Frame, y: number, half = 3): number {
   return sum / (half * 2 + 1)
 }
 
+/** The frame rate the one-frame reach is reckoned at. */
+const BASE_FPS = 30
+
+/**
+ * The rows the edge is searched between: from a little above its raised
+ * place to a little below its rest, whichever way round they are. A list row
+ * or a key's top outside them is never taken for the field's edge.
+ */
+export function bandOf(
+  rest: number,
+  raised: number,
+  height: number
+): [number, number] {
+  const margin = Math.max(12, Math.round(height / 40))
+  return [
+    Math.max(1, Math.min(rest, raised) - margin),
+    Math.min(height - 1, Math.max(rest, raised) + margin)
+  ]
+}
+
+/**
+ * Each decoded frame's time in seconds: ffprobe's own times when there is
+ * one for every frame, else the frames spread evenly over the recording's
+ * length (a decoder that holds the stream to its nominal rate repeats or
+ * drops frames, so its count no longer matches the packets').
+ */
+export function timesOf(
+  count: number,
+  probed: number[],
+  seconds: number
+): { times: number[]; source: 'probe' | 'spread' } {
+  if (probed.length === count) return { times: probed, source: 'probe' }
+  const step = count > 0 ? seconds / count : 0
+  return {
+    times: Array.from({ length: count }, (_, i) => i * step),
+    source: 'spread'
+  }
+}
+
+/** How the edge search is bounded. */
+export interface EdgeSearch {
+  /** Rows the edge is searched between (`bandOf`); none searches the frame. */
+  band?: [number, number]
+  /** Each frame's time in seconds: its reach grows with its interval. */
+  times?: number[]
+  /** A fixed reach in rows a frame, for every frame. */
+  reach?: number
+}
+
 /**
  * The field's top edge in each frame: the strongest change in brightness
- * down the centre column within `reach` rows of where it was in the frame
- * before, starting from its place at rest. A camera frame is 30 a second,
- * and a keyboard's animation a quarter of a second, so an edge that moves
- * moves no more than a few dozen rows from one frame to the next.
+ * down the centre column within a frame's reach of where it was in the
+ * frame before, starting from its place at rest, and inside `band` when one
+ * is given. A keyboard crosses a third of a phone's height in a quarter
+ * second: eight frames at 30 a second, so a 30th of a second's reach is a
+ * twelfth of the picture, and a frame that comes longer after the one
+ * before (a recording at 12 a second, or one that skips still frames)
+ * reaches that much further.
  */
 export function fieldTopPerFrame(
   all: Frame[],
   start: number,
-  reach?: number
+  search: EdgeSearch = {}
 ): number[] {
+  const { band, times, reach } = search
   const positions: number[] = []
   let last = start
-  for (const frame of all) {
-    // A keyboard crosses a third of a phone's height in a quarter second:
-    // eight frames at 30 a second, so a frame's step is a twelfth of it.
-    const near = reach ?? Math.max(60, Math.round(frame.height / 12))
-    let best = last
+  all.forEach((frame, i) => {
+    const interval =
+      times != null && i > 0 && i < times.length
+        ? times[i] - times[i - 1]
+        : 1 / BASE_FPS
+    const scale = Math.max(1, interval * BASE_FPS)
+    const near =
+      reach ??
+      Math.min(
+        frame.height,
+        Math.round(Math.max(60, frame.height / 12) * scale)
+      )
+    const low = Math.max(1, band?.[0] ?? 1)
+    const high = Math.min(frame.height - 1, band?.[1] ?? frame.height - 1)
+    let best = Math.min(Math.max(last, low), high)
     let strongest = -1
-    const from = Math.max(1, last - near)
-    const to = Math.min(frame.height - 1, last + near)
+    const from = Math.max(low, last - near)
+    const to = Math.min(high, last + near)
     for (let y = from; y <= to; y++) {
       const step = Math.abs(rowLevel(frame, y) - rowLevel(frame, y - 1))
       if (step > strongest) {
@@ -69,8 +132,24 @@ export function fieldTopPerFrame(
     }
     positions.push(best)
     last = best
-  }
+  })
   return positions
+}
+
+/**
+ * The frame intervals' spread, for the proof log: the shortest and longest
+ * gap between frames, in milliseconds.
+ */
+export function intervalsOf(times: number[]): { min: number; max: number } {
+  if (times.length < 2) return { min: 0, max: 0 }
+  let min = Infinity
+  let max = 0
+  for (let i = 1; i < times.length; i++) {
+    const gap = (times[i] - times[i - 1]) * 1000
+    min = Math.min(min, gap)
+    max = Math.max(max, gap)
+  }
+  return { min: Math.round(min), max: Math.round(max) }
 }
 
 /** What one run of positions did between its two places. */

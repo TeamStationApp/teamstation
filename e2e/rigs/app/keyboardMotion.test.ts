@@ -2,11 +2,14 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  bandOf,
   fieldTopPerFrame,
   type Frame,
+  intervalsOf,
   motionFile,
   motionOf,
-  restRow
+  restRow,
+  timesOf
 } from './keyboardMotion'
 
 /** A frame dark above `edge` and light from it down, with a little noise. */
@@ -18,6 +21,25 @@ function frame(edge: number, noise = 0, width = 20, height = 200): Frame {
         (y < edge ? 40 : 220) + (noise === 0 ? 0 : (x * 7 + y * 13) % noise)
   return { width, height, data }
 }
+
+/**
+ * A 1500-row frame dark above the field's edge and light from it down, with
+ * a bright list row (`rowAt`) above the edge: a stronger change in
+ * brightness than the edge's own.
+ */
+function framedRow(edge: number, rowAt: number, width = 20): Frame {
+  const height = 1500
+  const data = new Uint8Array(width * height)
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++)
+      data[y * width + x] =
+        y >= edge ? 220 : y >= rowAt && y < rowAt + 6 ? 255 : 0
+  return { width, height, data }
+}
+
+/** Frame times at `fps` a second, from zero. */
+const at = (fps: number, count: number): number[] =>
+  Array.from({ length: count }, (_, i) => i / fps)
 
 describe('keyboard motion in a recording of the screen', function () {
   it('places an element at rest in the recording’s picture, scaled from points', function () {
@@ -74,5 +96,81 @@ describe('keyboard motion in a recording of the screen', function () {
 
   it('keeps a motion’s recording beside the run’s other evidence', function () {
     expect(motionFile('/run', 'open')).equals('/run/open.mp4')
+  })
+
+  // A keyboard recorded at 12 frames a second: the field's edge jumps 300
+  // and 240 rows a frame, past a 30th of a second's reach (125 of 1500).
+  // A list row sits just above the edge's raised place, outside its band.
+  const edges = [1300, 1300, 1000, 760, 760, 760]
+  const twelve = edges.map(e => framedRow(e, 700))
+  const band = bandOf(1300, 760, 1500)
+
+  it('bands the search between the raised and rest tops', function () {
+    expect(band).deep.equals([722, 1338])
+    // Either way round, and kept inside the picture.
+    expect(bandOf(760, 1300, 1500)).deep.equals([722, 1338])
+    expect(bandOf(5, 1490, 1500)).deep.equals([1, 1499])
+    // A small picture still leaves a dozen rows either side.
+    expect(bandOf(150, 90, 200)).deep.equals([78, 162])
+  })
+
+  it('follows an edge at 12 a second inside its band, past a list row', function () {
+    expect(
+      fieldTopPerFrame(twelve, 1300, { band, times: at(12, edges.length) })
+    ).deep.equals(edges)
+  })
+
+  it('reaches further the longer a frame comes after the one before', function () {
+    const thirty = fieldTopPerFrame(twelve, 1300, {
+      band,
+      times: at(30, edges.length)
+    })
+    // At a 30th of a second's reach the jump to 1000 is out of range.
+    expect(thirty[2]).not.equals(1000)
+    // A gap twice as long as the rest reaches twice as far.
+    const gaps = [0, 1 / 30, 3 / 30, 4 / 30, 5 / 30, 6 / 30]
+    expect(
+      fieldTopPerFrame(
+        [1300, 1300, 1060, 1060, 1060, 1060].map(e => framedRow(e, 700)),
+        1300,
+        { band, times: gaps }
+      )
+    ).deep.equals([1300, 1300, 1060, 1060, 1060, 1060])
+    // A fixed reach still overrides the frame times.
+    expect(
+      fieldTopPerFrame(twelve, 1300, {
+        times: at(12, edges.length),
+        reach: 10
+      })[2]
+    ).not.equals(1000)
+  })
+
+  it('searches unbanded with no raised top, as before, and latches the list row', function () {
+    const loose = fieldTopPerFrame(twelve, 1300, {
+      times: at(12, edges.length)
+    })
+    expect(loose.slice(0, 3)).deep.equals([1300, 1300, 1000])
+    // From 1000 a 12th of a second's reach takes in the list row at 700.
+    expect(loose[3]).within(700, 706)
+  })
+
+  it('times each frame by ffprobe, or spreads them over the recording', function () {
+    expect(timesOf(3, [0, 0.08, 0.2], 0.3)).deep.equals({
+      times: [0, 0.08, 0.2],
+      source: 'probe'
+    })
+    expect(timesOf(4, [0, 0.5], 2)).deep.equals({
+      times: [0, 0.5, 1, 1.5],
+      source: 'spread'
+    })
+    expect(timesOf(0, [0.1], 2)).deep.equals({ times: [], source: 'spread' })
+  })
+
+  it('reports the frame intervals’ spread in milliseconds', function () {
+    expect(intervalsOf([0, 1 / 30, 0.1, 0.25])).deep.equals({
+      min: 33,
+      max: 150
+    })
+    expect(intervalsOf([0])).deep.equals({ min: 0, max: 0 })
   })
 })

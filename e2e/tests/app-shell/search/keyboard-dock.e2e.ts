@@ -71,51 +71,58 @@ export default defineHarness({
       await ctx.checkpoint('dock-at-rest', {
         expect: [{ text: PLACEHOLDER }]
       })
-      const motion = await measure(ctx, device, 'keyboard', async () => {
-        await device.tapOn({ text: PLACEHOLDER })
-        await typeKeys(device, platformOf(ctx) === 'ios', 'san')
-        await device.assertVisible({
-          id: 'location-suggestions',
-          timeout: 15000
-        })
-        await prove(
-          ctx,
-          device,
-          `${await deviceName(ctx, device)}-search-keyboard-after.png`
-        )
-        // Raised: well up from its rest, over the keyboard where the
-        // hierarchy shows one, with the pills directly above it.
-        const raised = await boxOfField(device)
-        const above = await aboveKeyboard(device, raised)
-        const pillsUp = boxOf(
-          flatten((await device.hierarchy()) as Node).find(
-            node => node.id === 'location-suggestions'
+      const motion = await measure(
+        ctx,
+        device,
+        'keyboard',
+        async markRaised => {
+          await device.tapOn({ text: PLACEHOLDER })
+          await typeKeys(device, platformOf(ctx) === 'ios', 'san')
+          await device.assertVisible({
+            id: 'location-suggestions',
+            timeout: 15000
+          })
+          // The keyboard is up: the edge is searched between here and rest.
+          await markRaised()
+          await prove(
+            ctx,
+            device,
+            `${await deviceName(ctx, device)}-search-keyboard-after.png`
           )
-        )
-        await ctx.checkpoint('dock-raised', {
-          expect: [{ id: 'location-suggestions' }],
-          readBack: async () => {
-            // A keyboard is many times the field's height: rising at least
-            // twice it rules out a dock that stayed put.
-            expect(raised.y, 'the dock rose with the keyboard').lessThan(
-              rest.y - 2 * rest.height
+          // Raised: well up from its rest, over the keyboard where the
+          // hierarchy shows one, with the pills directly above it.
+          const raised = await boxOfField(device)
+          const above = await aboveKeyboard(device, raised)
+          const pillsUp = boxOf(
+            flatten((await device.hierarchy()) as Node).find(
+              node => node.id === 'location-suggestions'
             )
-            if (above != null)
+          )
+          await ctx.checkpoint('dock-raised', {
+            expect: [{ id: 'location-suggestions' }],
+            readBack: async () => {
+              // A keyboard is many times the field's height: rising at least
+              // twice it rules out a dock that stayed put.
+              expect(raised.y, 'the dock rose with the keyboard').lessThan(
+                rest.y - 2 * rest.height
+              )
+              if (above != null)
+                expect(
+                  above.above,
+                  `the field (${JSON.stringify(raised)}) sits above the keyboard (${JSON.stringify(above.keyboard)})`
+                ).equals(true)
+              expect(pillsUp, 'the pills ride with it').not.equals(undefined)
               expect(
-                above.above,
-                `the field (${JSON.stringify(raised)}) sits above the keyboard (${JSON.stringify(above.keyboard)})`
-              ).equals(true)
-            expect(pillsUp, 'the pills ride with it').not.equals(undefined)
-            expect(
-              pillsUp!.y + pillsUp!.height,
-              'the pills sit directly above the field'
-            ).closeTo(raised.y, 24)
-          }
-        })
-        // A drag of the results puts the keyboard away.
-        // Above the raised dock on a phone and on a sideways iPad alike.
-        await device.swipe({ start: '50%, 28%', end: '50%, 12%' })
-      })
+                pillsUp!.y + pillsUp!.height,
+                'the pills sit directly above the field'
+              ).closeTo(raised.y, 24)
+            }
+          })
+          // A drag of the results puts the keyboard away.
+          // Above the raised dock on a phone and on a sideways iPad alike.
+          await device.swipe({ start: '50%, 28%', end: '50%, 12%' })
+        }
+      )
       const after = await boxOfField(device)
       await ctx.checkpoint('dock-down-again', {
         expect: [{ id: 'location-suggestions' }],
