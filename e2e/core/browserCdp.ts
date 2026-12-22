@@ -240,3 +240,18 @@ export async function connectToMaestroChromium(
   if (page == null) throw new Error(`No browser target at ${targetUrl}`)
   return { browser, page }
 }
+
+/**
+ * puppeteer's own Chrome on this machine, for a job that drives a headless
+ * browser of its own (`motion-check` on a Mason test machine). This file and
+ * `web.ts` are the only ones that reach puppeteer (`no-puppeteer`).
+ */
+/* c8 ignore start: launches a real Chrome. */
+export const localChrome = {
+  executablePath: async (): Promise<string> => await puppeteer.executablePath(),
+  launch: async (options: {
+    headless: boolean
+    args: string[]
+  }): Promise<Browser> => await puppeteer.launch(options)
+}
+/* c8 ignore stop */
