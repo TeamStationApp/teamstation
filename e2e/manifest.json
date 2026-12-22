@@ -11218,13 +11218,15 @@
     },
     {
       "id": "app-shell/splash/tv-launch#dismiss",
-      "title": "The Apple TV launch splash draws each frame as the reference does and leaves for the code screen",
+      "title": "The Apple TV launch splash draws each frame as the reference does and leaves for the first screen",
       "kind": "e2e",
       "covers": [
         "mobile/apps/common/TeamStationSplash/**",
         "mobile/icons/splash/**",
         "appletv/ios/TeamStationTV/AppDelegate.swift",
-        "appletv/ios/TeamStationTV/LaunchScreen.storyboard"
+        "appletv/ios/TeamStationTV/LaunchScreen.storyboard",
+        "src/app/tv/TvApp.tsx",
+        "src/app/tv/TvBrowser.tsx"
       ],
       "stack": "isolated",
       "fixtures": [],
@@ -11258,13 +11260,15 @@
     },
     {
       "id": "app-shell/splash/tv-launch#frames",
-      "title": "The Apple TV launch splash draws each frame as the reference does and leaves for the code screen",
+      "title": "The Apple TV launch splash draws each frame as the reference does and leaves for the first screen",
       "kind": "e2e",
       "covers": [
         "mobile/apps/common/TeamStationSplash/**",
         "mobile/icons/splash/**",
         "appletv/ios/TeamStationTV/AppDelegate.swift",
-        "appletv/ios/TeamStationTV/LaunchScreen.storyboard"
+        "appletv/ios/TeamStationTV/LaunchScreen.storyboard",
+        "src/app/tv/TvApp.tsx",
+        "src/app/tv/TvBrowser.tsx"
       ],
       "stack": "isolated",
       "fixtures": [],

@@ -54,7 +54,7 @@ export interface SplashTarget {
   platform: 'ios' | 'android'
   /** The app kind the spec launches; an Apple TV is platform `ios` with `teamstation-tvos`. */
   app: SplashApp
-  /** The app id the caller passed for the platform's app. */
+  /** The app id the caller passed for the target's `app` kind. */
   appId: string
   /** Points (or dp) of status bar the reference does not draw, left out of the comparison. */
   statusBar: number
@@ -90,11 +90,6 @@ export function readReport(raw: string): SplashReport | undefined {
     height: Number(match[3]),
     scale: Number(match[4])
   }
-}
-
-/** The reference frame's file name for a report and a time. */
-export function referenceName(report: SplashReport, t: number): string {
-  return `reference-${report.width}x${report.height}@${report.scale}-t${t}.png`
 }
 
 const sleep = async (ms: number): Promise<void> => {
@@ -272,8 +267,9 @@ export async function resume(
 /**
  * Puts the status bar in demo mode (9:41, a full battery, no
  * notifications), so every captured frame is the same in every run. A
- * physical iPhone or iPad has no override and says UNSUPPORTED; its status
- * bar is left out of the comparison anyway (`SplashTarget.statusBar`).
+ * physical iPhone, iPad or Apple TV has no override and says UNSUPPORTED; a
+ * phone's status bar is left out of the comparison anyway
+ * (`SplashTarget.statusBar`), and a TV has none.
  */
 export async function demoStatusBar(
   device: any,
