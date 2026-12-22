@@ -340,6 +340,7 @@ describe('a division of the next schedule', () => {
         ...venue,
         placeId: 'demo',
         group: 'unclaimed',
+        league: false,
         distanceKm: null,
         claimed: false,
         pendingClaim: false

@@ -5,6 +5,7 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   EXAMPLE_PARK_POINT,
   fillLabel,
+  labelled,
   literal,
   nodesOf,
   openStageApp,
@@ -110,13 +111,9 @@ async function webSearch(ctx: HarnessContext): Promise<void> {
   const since = Date.now()
   await visit(stagePaths(ids).fieldManager)
   await pageHolds(web, 'Field Manager')
-  // The position, once read, sorts the list: wait for it before searching.
-  await web.page.waitForFunction(
-    () =>
-      document.querySelector('[aria-label="Loading venues"]') === null &&
-      !document.body.innerText.includes('Allow location access'),
-    { timeout: 15000 }
-  )
+  // One league's venues alone, until a search; its position is read
+  // meanwhile, and sorts what a search finds.
+  await labelled(web, `Open ${names.park}`)
   await fillLabel(web, 'Search venues', names.park)
   await web.page.waitForFunction(
     () =>
@@ -147,9 +144,9 @@ async function webSearch(ctx: HarnessContext): Promise<void> {
           String(node.textContent)
         )
       )
-      expect(headers).includes('Your leagues’ venues')
+      expect(headers).includes(`${names.league} venues`)
       expect(headers).includes('Unclaimed venues')
-      // The registry's Example Park leads, under the person's own venues.
+      // The registry's Example Park leads, under the league's own venues.
       const own = await web.page.evaluate((label: string) => {
         const row = document.querySelector(`[aria-label="${label}"]`)
         return row === null ? '' : String(row.textContent)

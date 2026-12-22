@@ -321,7 +321,7 @@ describe('the league page', () => {
     // Its letters are white, readable on every tile colour.
     expect(rowTextColor('DS')).equals('rgb(255, 255, 255)')
   })
-  it('keeps its dark league card readable, with no Auto-Scheduler where none is offered', async () => {
+  it('keeps its dark league card readable, with no Auto-Scheduler on any tab', async () => {
     const api = leagueClient()
     await mount(
       <ScopedThemeProvider theme={tsDark}>{render(api)}</ScopedThemeProvider>
@@ -348,7 +348,7 @@ describe('the league page', () => {
     expect(
       pill!.compareDocumentPosition(gear) & Node.DOCUMENT_POSITION_FOLLOWING
     ).not.equals(0)
-    // Nobody handed it the Auto-Scheduler: no tab draws its row.
+    // The Auto-Scheduler is on each season's page: no tab draws its row.
     for (const tab of ['Seasons', 'Divisions', 'People']) {
       await press(tab)
       expect(text(), tab).not.includes('Auto-Scheduler')
@@ -617,47 +617,11 @@ describe('the league page', () => {
       }
     ])
   })
-  it("draws the league's Auto-Scheduler below its divisions, for its admins only", async () => {
-    const api = leagueClient()
-    const schedulers: GroupRef[] = []
-    await mount(
-      page(api, detail, {
-        initialTab: 'divisions',
-        onAutoScheduler: group => schedulers.push(group)
-      })
-    )
-    await settle()
-    const row = (): HTMLElement | undefined =>
-      button('Auto-Scheduler, Fields, division settings and schedules')
-    expect(row()).not.equals(undefined)
-    // Below the last division on the tab.
-    const last = button('Open Demo Spring')!
-    expect(
-      last.compareDocumentPosition(row()!) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).not.equals(0)
-    await act(async () => {
-      row()!.click()
-    })
-    expect(schedulers).deep.equals([{ kind: 'league', id: league.id }])
-    // Not on its other tabs.
-    await press('Seasons')
-    expect(row()).equals(undefined)
-    // A visitor has none.
-    await act(async () => {
-      root!.render(
-        page(
-          api,
-          { ...detail, canManage: false },
-          {
-            initialTab: 'divisions',
-            onAutoScheduler: group => schedulers.push(group)
-          }
-        )
-      )
-    })
+  it('has no Auto-Scheduler for its admins either: each season page has it', async () => {
+    await mount(page(leagueClient(), detail, { initialTab: 'divisions' }))
     await settle()
     expect(button('Open Demo Spring')).not.equals(undefined)
-    expect(row()).equals(undefined)
+    expect(text()).not.includes('Auto-Scheduler')
   })
   it('lists seasons and divisions with no season together, newest start first, with team counts', async () => {
     const withSeasonless = asGroupDetail({
