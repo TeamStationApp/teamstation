@@ -12,10 +12,10 @@ import {
   seasonPeriodLabel
 } from '../../common/seasonTimeFrames'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { CrossFade } from './CrossFade'
 import { DateRangePicker, type DateRangePickerProps } from './DateRangePicker'
 import { webStyle } from './glass'
 import { getListRowStyles, ListRow } from './ListRow'
+import { CarriedFade } from './Moved'
 import { PickerDialog } from './PickerDialog'
 import { Reveal, useLeaving } from './Reveal'
 
@@ -272,12 +272,12 @@ export function DateRangeRow({
   // The row's own exit is its caller's: a fade of the range's own would play
   // over whatever took the row's place.
   const end = (
-    <CrossFade id={value} anchor="end" style={styles.fading}>
+    <CarriedFade id={value} anchor="end" style={styles.fading}>
       <RangeValue
         value={value}
         style={[styles.value, disabled && styles.locked]}
       />
-    </CrossFade>
+    </CarriedFade>
   )
   if (disabled)
     // A row with nothing to press has no name or role of its own.

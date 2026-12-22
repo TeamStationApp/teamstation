@@ -43,13 +43,12 @@ import {
 } from '../../test/weekDom'
 import { getTheme, ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
-import { CrossFade } from './CrossFade'
 import { DateRangeDialog } from './DateRangeRow'
 import {
   DateWindowsEditor,
   type DateWindowsEditorProps
 } from './DateWindowsEditor'
-import { Moved, MoveScope, useMoved } from './Moved'
+import { CarriedFade, Moved, MoveScope, useMoved } from './Moved'
 import { CROSS_FADE, MOVE_FADE } from './presenceMotion'
 import { Reveal } from './Reveal'
 import { SettingStepperRow } from './settings/SettingStepperRow'
@@ -1380,7 +1379,7 @@ describe('the date windows editor, as its windows come and go', () => {
     }
     await mount(<Locking />)
     const fades = (): string[] =>
-      propsOf<{ id: string }>(CrossFade)
+      propsOf<{ id: string }>(CarriedFade)
         .map(({ id }) => id)
         .filter(id => id === 'locked' || id === 'live')
     expect(fades()).deep.equals(['live', 'live', 'live'])
