@@ -21,6 +21,7 @@ import {
   withAdvancedBatting,
   withAdvancedPitching
 } from '../../test/advancedLines'
+import { fadeDone } from '../../test/drawnFade'
 import { motionAbove, propsAbove } from '../../test/fiberProps'
 import { layOutAll } from '../../test/gameFormDom'
 import { modalFadeEnds } from '../../test/modalFade'
@@ -576,14 +577,14 @@ describe('the player page’s advanced stats', function () {
         first.resolve(CAREER)
         await delay(5)
       })
-      await faded()
+      await fadeDone()
       const cards = byId('player-stats-cards')!
       expect(cards).not.equals(loading)
       expect(loading.isConnected).equals(false)
       expect(cards.textContent).not.includes('Loading…')
       expect(opacity(cards)).equals(1)
       await choose('Spring 2026')
-      await wait(500)
+      await fadeDone()
       expect(cards.isConnected).equals(false)
       expect(byId('batting-stats-table')).equals(null)
     })
