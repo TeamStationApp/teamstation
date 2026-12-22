@@ -55,6 +55,7 @@ import { CalendarPicker, TimePicker } from '../components/EventScheduleFields'
 import { PickerDialog } from '../components/PickerDialog'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
 import { useConfirmedAction } from '../components/useConfirmedAction'
+import { warningCardStyles } from '../components/warningCard'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import {
@@ -192,6 +193,7 @@ export function SchedulePreviewScreen({
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const warning = warningCardStyles(theme)
   const [preview, setPreview] = useState<SchedulePreview>()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -662,8 +664,8 @@ export function SchedulePreviewScreen({
             </Text>
           )}
           {preview.blocking != null ? (
-            <View style={styles.warnings} testID="preview-blocking">
-              <Text style={styles.warning}>
+            <View style={warning.card} testID="preview-blocking">
+              <Text style={warning.text}>
                 No schedule fits: {preview.blocking}.
               </Text>
             </View>
@@ -698,20 +700,18 @@ export function SchedulePreviewScreen({
               {shownOption != null && shownOption.unmet.length > 0 && (
                 <View style={styles.section}>
                   <SectionHeader title="What couldn’t be met" />
-                  <View style={styles.warnings} testID="preview-unmet">
+                  <View style={warning.card} testID="preview-unmet">
                     {shownOption.unmet.map(unmet => (
                       <View
                         key={`${unmet.divisionId}|${unmet.message}`}
                         style={styles.section}
                       >
-                        <Text style={styles.warning}>
+                        <Text style={warning.text}>
                           {divisions.get(unmet.divisionId)?.name ??
                             'A division'}
                           : {unmet.message}.
                         </Text>
-                        <Text style={styles.warningDetail}>
-                          Why: {unmet.cause}.
-                        </Text>
+                        <Text style={warning.detail}>Why: {unmet.cause}.</Text>
                       </View>
                     ))}
                   </View>
@@ -1104,23 +1104,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   // last, so those targets are 44 tall too.
   filterStack: {
     paddingVertical: theme.rem(0.375)
-  },
-  // Solid yellow with dark text in every theme, like the early warnings.
-  warnings: {
-    backgroundColor: '#FFD54F',
-    borderRadius: theme.rem(0.75),
-    padding: theme.rem(0.75),
-    gap: theme.rem(0.5)
-  },
-  warning: {
-    fontFamily: theme.semiBoldTextFont,
-    fontSize: theme.rem(0.9375),
-    color: '#211B00'
-  },
-  warningDetail: {
-    fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.875),
-    color: '#211B00'
   },
   row: {
     paddingHorizontal: theme.rem(1),

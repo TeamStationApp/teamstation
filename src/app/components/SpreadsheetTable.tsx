@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState
@@ -181,6 +182,44 @@ const BodyCellContext = createContext<
   | undefined
 >(undefined)
 
+/** What a screen can ask of a table. */
+export interface SpreadsheetHandle {
+  /** Takes the open cell's text, if any: false when it is refused. */
+  commit: () => boolean
+}
+
+/**
+ * Cells drawn outside a table, as names in a grid of their own: `onRefusal`
+ * hears why a text was refused, and an empty one once that is over.
+ */
+export function SpreadsheetCells({
+  onRefusal,
+  scrollToKeyboard,
+  children
+}: {
+  onRefusal: (message: string) => void
+  /** Scrolls the screen so an open cell sits `gap` above the keyboard. */
+  scrollToKeyboard?: (input: Input, gap: number) => void
+  children: React.ReactNode
+}): React.ReactElement {
+  const field = useRef<OpenCell | undefined>(undefined)
+  const latest = useRef({ onRefusal, scrollToKeyboard })
+  latest.current = { onRefusal, scrollToKeyboard }
+  const [actions] = useState<TableActions>(() => ({
+    say: message => {
+      latest.current.onRefusal(message)
+    },
+    field,
+    paste: () => false,
+    scrollToKeyboard: (input, gap) => {
+      latest.current.scrollToKeyboard?.(input, gap)
+    }
+  }))
+  return (
+    <TableContext.Provider value={actions}>{children}</TableContext.Provider>
+  )
+}
+
 /**
  * Focuses what has just been drawn, on the web: while a view fades in
  * (`CrossFade`), the browser hides it until its first frame and it takes no
@@ -251,6 +290,21 @@ export interface SpreadsheetCellProps {
 }
 
 /**
+ * The `CrossFade` id of a cell's open field. Each opening has a field of its
+ * own: one that is still fading out as the cell opens again has given its
+ * text, and takes no more.
+ */
+export function useOpening(open: boolean): string {
+  const openings = useRef({ open: false, count: 0 })
+  if (openings.current.open !== open)
+    openings.current = {
+      open,
+      count: openings.current.count + (open ? 1 : 0)
+    }
+  return `open:${openings.current.count}`
+}
+
+/**
  * A value that turns into a text field with it selected when tapped. Enter
  * commits and moves down, Shift+Enter up, Tab right and Shift+Tab left; Esc
  * leaves it as it was. Leaving the field commits it. A refused text keeps the
@@ -310,14 +364,7 @@ export function SpreadsheetCell(
   const colour = useAnimatedStyle(() => ({
     color: interpolateColor(shade.value, [0, 1], [plain, faint])
   }))
-  // Each opening has a field of its own: one that is still fading out as the
-  // cell opens again has given its text, and takes no more.
-  const openings = useRef({ open: false, count: 0 })
-  if (openings.current.open !== open)
-    openings.current = {
-      open,
-      count: openings.current.count + (open ? 1 : 0)
-    }
+  const opening = useOpening(open)
   const box = { width, height }
   const font = { fontSize: theme.rem(fontRem), textAlign: align }
   return (
@@ -325,7 +372,7 @@ export function SpreadsheetCell(
       style={[openStyle, align === 'left' && styles.cell, box]}
       onLayout={onLayout}
     >
-      <CrossFade id={open ? `open:${openings.current.count}` : `value:${text}`}>
+      <CrossFade id={open ? opening : `value:${text}`}>
         {open ? (
           <OpenField
             {...props}
@@ -572,6 +619,8 @@ function OpenField({
 export interface SpreadsheetRow {
   id: string
   name: string
+  /** A colour its name is filled with, under white letters. */
+  tint?: string
 }
 
 export interface SpreadsheetColumn {
@@ -614,6 +663,7 @@ export interface SpreadsheetTableProps<R extends SpreadsheetRow> {
    */
   view?: string
   testID?: string
+  handle?: React.Ref<SpreadsheetHandle>
 }
 
 const rowKey = (row: { id: string }): string => row.id
@@ -790,7 +840,8 @@ function TableFrame<R extends SpreadsheetRow>({
   scrollToKeyboard,
   onPressRow,
   view,
-  testID
+  testID,
+  handle
 }: SpreadsheetTableProps<R>): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -799,6 +850,9 @@ function TableFrame<R extends SpreadsheetRow>({
   const nudge = useNudge()
   const said = useRef('')
   const field = useRef<OpenCell | undefined>(undefined)
+  useImperativeHandle(handle, () => ({
+    commit: () => field.current?.commit() !== false
+  }))
   const [nodes] = useState(() => new Map<unknown, CellPosition>())
   const clipboard = useRef({ copyText, onPaste })
   clipboard.current = { copyText, onPaste }
@@ -980,9 +1034,18 @@ function TableFrame<R extends SpreadsheetRow>({
           <Text style={[styles.name, styles.headText]}>{nameTitle}</Text>
         </View>
         {half(row => (
-          <View style={body}>
+          <View
+            style={[body, row.tint != null && { backgroundColor: row.tint }]}
+          >
             {onPressRow == null ? (
-              <Text numberOfLines={2} style={[styles.name, styles.rowName]}>
+              <Text
+                numberOfLines={2}
+                style={[
+                  styles.name,
+                  styles.rowName,
+                  row.tint != null && styles.onTint
+                ]}
+              >
                 {row.name}
               </Text>
             ) : (
@@ -1111,6 +1174,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontSize: theme.rem(1),
     color: theme.primaryTextColor
   },
+  onTint: { color: '#FFFFFF' },
   cell: { paddingHorizontal: theme.rem(0.375) },
   button: { justifyContent: 'center' as const },
   value: { fontFamily: theme.regularTextFont },
