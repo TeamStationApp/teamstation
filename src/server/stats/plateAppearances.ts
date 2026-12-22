@@ -66,6 +66,7 @@ export interface PlateAppearance {
 
 export type Base = '1B' | '2B' | '3B'
 const BASES = new Set<unknown>(['1B', '2B', '3B'])
+export const isBase = (value: unknown): value is Base => BASES.has(value)
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value != null && typeof value === 'object' && !Array.isArray(value)
@@ -97,6 +98,56 @@ function pitchesOf(
   })
 }
 
+/** Where one runner began and ended a run of runner entries. */
+export interface RunnerMove {
+  /** The man, as `runnerKey` names him, or an `entry:` place for one unnamed. */
+  key: string
+  start: unknown
+  end: unknown
+  out: boolean
+}
+
+/** A stored player as a key: his id, else his name; null for neither. */
+export function runnerKey(player: unknown): string | null {
+  if (!isRecord(player)) return null
+  return typeof player.id === 'number'
+    ? `id:${player.id}`
+    : typeof player.fullName === 'string'
+      ? `name:${player.fullName}`
+      : null
+}
+
+/** Each runner of these entries once: where he started, and where he ended. */
+export function runnerMoves(entries: readonly unknown[]): RunnerMove[] {
+  const moves = new Map<string, RunnerMove>()
+  entries.forEach((entry, index) => {
+    const row = isRecord(entry) ? entry : {}
+    const movement = row.movement
+    if (!isRecord(movement)) return
+    const details = isRecord(row.details) ? row.details : {}
+    // A runner with neither id nor name is followed by where he went: an
+    // entry starting where an earlier one of this play ended is his next.
+    const key =
+      runnerKey(details.runner) ??
+      [...moves.values()].find(
+        move =>
+          move.key.startsWith('entry:') &&
+          !move.out &&
+          move.end === movement.start
+      )?.key ??
+      `entry:${index}`
+    const held = moves.get(key)
+    const out = movement.isOut === true
+    if (held == null)
+      moves.set(key, { key, start: movement.start, end: movement.end, out })
+    else {
+      held.end = movement.end
+      held.out = held.out || out
+    }
+  })
+  return [...moves.values()]
+}
+
 /**
  * Who is on base after a play, from who was before and its runners: each
  * runner leaves the base he started the play on, and ends where his last
@@ -107,42 +158,11 @@ export function basesAfter(
   play: GumboPlay
 ): Map<Base, string> {
   if (!Array.isArray(play.runners)) return bases
-  const moves = new Map<
-    string,
-    { start: unknown; end: unknown; out: boolean }
-  >()
-  play.runners.forEach((entry, index) => {
-    const row: Record<string, unknown> = entry
-    const movement = row.movement
-    if (!isRecord(movement)) return
-    const details = isRecord(row.details) ? row.details : {}
-    const runner = isRecord(details.runner) ? details.runner : {}
-    // A runner with neither id nor name is followed by where he went: an
-    // entry starting where an earlier one of this play ended is his next.
-    const anonymous = [...moves.entries()].find(
-      ([key, move]) =>
-        key.startsWith('entry:') && !move.out && move.end === movement.start
-    )?.[0]
-    const key =
-      typeof runner.id === 'number'
-        ? `id:${runner.id}`
-        : typeof runner.fullName === 'string'
-          ? `name:${runner.fullName}`
-          : (anonymous ?? `entry:${index}`)
-    const held = moves.get(key)
-    const out = movement.isOut === true
-    if (held == null)
-      moves.set(key, { start: movement.start, end: movement.end, out })
-    else {
-      held.end = movement.end
-      held.out = held.out || out
-    }
-  })
+  const moves = runnerMoves(play.runners)
   const next = new Map(bases)
-  for (const move of moves.values())
-    if (BASES.has(move.start)) next.delete(move.start as Base)
-  for (const [key, move] of moves)
-    if (!move.out && BASES.has(move.end)) next.set(move.end as Base, key)
+  for (const move of moves) if (isBase(move.start)) next.delete(move.start)
+  for (const move of moves)
+    if (!move.out && isBase(move.end)) next.set(move.end, move.key)
   return next
 }
 
@@ -158,7 +178,7 @@ function placedRunners(play: GumboPlay): GumboPlay {
   const placed = play.runners.filter(entry => {
     const row: Record<string, unknown> = entry
     if (!isRecord(row.movement) || row.movement.start != null) return false
-    if (!BASES.has(row.movement.end)) return false
+    if (!isBase(row.movement.end)) return false
     const details = isRecord(row.details) ? row.details : {}
     const runner = isRecord(details.runner) ? details.runner : {}
     if (runner.id != null || batter.id != null) return runner.id !== batter.id
@@ -173,7 +193,9 @@ function placedRunners(play: GumboPlay): GumboPlay {
  * plays begin in, when they do not begin at the game's first plate
  * appearance: who was on base then is not known, nor how many were out.
  */
-function basesBefore(plays: GumboPlay[]): Array<Map<Base, string> | null> {
+export function basesBefore(
+  plays: GumboPlay[]
+): Array<Map<Base, string> | null> {
   const before: Array<Map<Base, string> | null> = []
   const historyKnown = plays[0]?.about.atBatIndex === 0
   const firstHalf =
