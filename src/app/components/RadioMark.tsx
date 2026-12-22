@@ -1,7 +1,11 @@
 import React from 'react'
-import { View } from 'react-native'
+import Animated, {
+  interpolateColor,
+  useAnimatedStyle
+} from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { useMarked } from './useMarked'
 
 export interface RadioMarkProps {
   /** Whether this is the chosen one. */
@@ -20,19 +24,29 @@ export interface RadioMarkProps {
  * radio marks in the only two modals the app has, so both would have shown a
  * square where the selection should be.
  *
- * Two `View`s rather than a Material Symbol, which is what the account screen
+ * Two views rather than a Material Symbol, which is what the account screen
  * used: a ring and a dot are a border-radius and a background, they need no
  * font at all, and the filled state is then exactly concentric with the empty
  * one — which a glyph pair is not, because `●` and `○` are drawn at different
  * optical sizes in most faces.
+ *
+ * Its first draw stands; chosen, the dot and the ring's colour fade in, and
+ * out as another is.
  */
 export function RadioMark(props: RadioMarkProps): React.ReactElement {
   const { on, testID } = props
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const { progress, marked } = useMarked(on)
+  const { secondaryTextColor: empty, activeColor: full } = theme
+  const ringStyle = useAnimatedStyle(() => ({
+    borderColor: interpolateColor(progress.value, [0, 1], [empty, full])
+  }))
+  const dotStyle = useAnimatedStyle(() => ({ opacity: progress.value }))
   return (
-    <View testID={testID} style={[styles.ring, on && styles.ringOn]}>
-      {on && <View style={styles.dot} />}
-    </View>
+    <Animated.View testID={testID} style={[styles.ring, ringStyle]}>
+      {marked && <Animated.View style={[styles.dot, dotStyle]} />}
+    </Animated.View>
   )
 }
 
@@ -46,12 +60,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     height: theme.rem(SIZE_REM),
     borderRadius: theme.rem(SIZE_REM / 2),
     borderWidth: 1.5,
-    borderColor: theme.secondaryTextColor,
     alignItems: 'center',
     justifyContent: 'center'
-  },
-  ringOn: {
-    borderColor: theme.activeColor
   },
   dot: {
     width: theme.rem(DOT_REM),
