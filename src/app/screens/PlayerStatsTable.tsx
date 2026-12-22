@@ -10,6 +10,7 @@ import type {
 } from '../../common/api'
 import { splitLabels, type StatSplit } from '../../common/playerStatSplits'
 import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
+import { CrossFade } from '../components/CrossFade'
 import { FrozenNameTable } from '../components/FrozenNameTable'
 import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
@@ -23,7 +24,7 @@ import {
   pitchingColumnsFor,
   type StatColumn
 } from './statColumns'
-import { StatsKey } from './StatsKey'
+import { StatsKey, statsKeyId } from './StatsKey'
 
 /** A row's label in a player's tables: two lines at most, in the body font. */
 function SplitLabel({ text }: { text: string }): React.ReactElement {
@@ -65,6 +66,8 @@ interface SplitRow<T> {
  * fades out as the new one fades in, whether its columns, its rows or only
  * its figures changed, and the table, the "Opponent division" table and the
  * key each ease to their new height, moving what is below them (`Reveal`).
+ * Rows that are a game each have the pitcher's LBFP too, with a dash in the
+ * total, and the key its meaning.
  */
 export function PlayerStatsTable(props: {
   stats: PlayerStats
@@ -92,9 +95,8 @@ export function PlayerStatsTable(props: {
     )
   )
   const flags = stats.statFlags ?? BASEBALL_STAT_FLAGS
-  const columns = (
-    kind === 'batting' ? battingColumnsFor(flags) : pitchingColumnsFor(flags)
-  ) as Array<StatColumn<BattingRow | PitchingRow>>
+  const columns = columnsOf(stats, kind)
+  const drawnLabels = columns.map(column => column.label)
   return (
     <>
       {/* The gap the "Opponent division" table comes and goes with. */}
@@ -149,7 +151,10 @@ export function PlayerStatsTable(props: {
         {kind === 'batting' && <OpponentDivisionTable stats={stats} />}
       </View>
       <Reveal resizes testID={`${kind}-stats-key-reveal`}>
-        <StatsKey kind={kind} flags={flags} />
+        {/* A label that comes or goes moves the split between its columns. */}
+        <CrossFade id={statsKeyId(drawnLabels, flags)}>
+          <StatsKey kind={kind} flags={flags} columns={drawnLabels} />
+        </CrossFade>
       </Reveal>
     </>
   )
@@ -271,9 +276,7 @@ export function shownKey(
   kind: 'batting' | 'pitching'
 ): string {
   const { divisionId, teamId, year } = stats.filter
-  const flags = stats.statFlags ?? BASEBALL_STAT_FLAGS
-  const columns =
-    kind === 'batting' ? battingColumnsFor(flags) : pitchingColumnsFor(flags)
+  const columns = columnsOf(stats, kind)
   const rows = stats.splits?.[kind] ?? []
   return [
     `${divisionId ?? ''}:${teamId ?? ''}:${year ?? ''}`,
@@ -281,6 +284,19 @@ export function shownKey(
     columns.map(column => column.label).join(' '),
     rows.map((row, index) => splitKey(row.split, index)).join(' ')
   ].join('|')
+}
+
+/** The columns a player's table draws: its rules', and LBFP on game rows. */
+function columnsOf(
+  stats: PlayerStats,
+  kind: 'batting' | 'pitching'
+): Array<StatColumn<BattingRow | PitchingRow>> {
+  const flags = stats.statFlags ?? BASEBALL_STAT_FLAGS
+  return (
+    kind === 'batting'
+      ? battingColumnsFor(flags)
+      : pitchingColumnsFor(flags, { singleGame: stats.splits?.by === 'game' })
+  ) as Array<StatColumn<BattingRow | PitchingRow>>
 }
 
 /** A row's key: its game, or its team. */

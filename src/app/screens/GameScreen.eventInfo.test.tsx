@@ -1,13 +1,17 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import {
+  asBattingRow,
   asGameDetail,
+  asPitchingRow,
   asVideoSummary,
+  type BoxScore,
   type GameDetail,
+  type LineScoreSide,
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
@@ -15,11 +19,13 @@ import { asEventInfo } from '../../common/eventInfo'
 import { eventArrivalTime, eventHeroLines } from '../../common/eventTime'
 import type { GameSocketEvent } from '../../common/gameSocket'
 import { ACK_GIVE_UP_MS, COALESCE_MS } from '../../common/screenScope'
+import { userIdOfGumbo } from '../../common/userId'
 import {
   FakeScopeSocket,
   heldTimers,
   testClock
 } from '../../test/fakeScreenScope'
+import { preferMotion, restoreMotion } from '../../test/motionPreference'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { ScreenScopeProvider } from '../hooks/useScreenScope'
@@ -997,6 +1003,263 @@ describe('the event page’s automatic and explicit sections', () => {
             `ARRIVAL ${eventArrivalTime(game.startAt, delta)!.toUpperCase()}`
           )
       })
+})
+
+describe('the box score tab as its game is played', () => {
+  beforeEach(async () => {
+    await preferMotion(false)
+  })
+  afterEach(restoreMotion)
+
+  const side = (runs: number[]): LineScoreSide => ({
+    runs,
+    r: 1,
+    h: 1,
+    e: 0,
+    bb: 0,
+    k: 0,
+    hr: 0,
+    hbp: 0
+  })
+  const pitcher = (
+    gumboId: number,
+    shortName: string
+  ): BoxScore['pitching'][number] =>
+    asPitchingRow({
+      userId: userIdOfGumbo(gumboId),
+      gumboId,
+      shortName,
+      teamId: 'home',
+      ip: '1.0',
+      outs: 3,
+      bf: 4,
+      h: 1,
+      hr: 0,
+      hbp: 0,
+      r: 0,
+      er: 0,
+      bb: 0,
+      k: 2,
+      lbfp: 12,
+      rates: {}
+    })
+  /** A box whose home side these have pitched for. */
+  const boxOf = (...pitching: BoxScore['pitching']): BoxScore => ({
+    stats: undefined,
+    batting: [
+      asBattingRow({
+        userId: userIdOfGumbo(1),
+        gumboId: 1,
+        shortName: 'Alex L',
+        teamId: 'away',
+        pa: 1,
+        ab: 1,
+        h: 1,
+        singles: 1,
+        doubles: 0,
+        triples: 0,
+        hr: 0,
+        bb: 0,
+        k: 0,
+        hbp: 0,
+        rbi: 0,
+        rates: {}
+      })
+    ],
+    pitching
+  })
+  const starter = pitcher(2, 'Blair')
+  const reliever = pitcher(3, 'Remy')
+  interface Read {
+    gameId: string
+    resolve: (box: BoxScore) => void
+    reject: (error: Error) => void
+  }
+  /** The game on its Box Score tab, each read of the box answered by hand. */
+  async function boxPage(): Promise<{
+    reads: Read[]
+    hear: (event: Partial<GameSocketEvent>) => Promise<void>
+    show: (gameId: string) => Promise<void>
+  }> {
+    const { client, game } = fixture()
+    client.game = async id => ({
+      ...game,
+      id,
+      status: 'inProgress',
+      hasScoringEvents: true,
+      linescore: { away: side([1]), home: side([0]) }
+    })
+    const reads: Read[] = []
+    client.boxScore = async gameId =>
+      await new Promise((resolve, reject) => {
+        reads.push({ gameId, resolve, reject })
+      })
+    const listeners = new Map<string, (event: GameSocketEvent) => void>()
+    const socket = {
+      subscribe: (id: string, receive: (event: GameSocketEvent) => void) => {
+        listeners.set(id, receive)
+        return () => {
+          listeners.delete(id)
+        }
+      }
+    }
+    const show = async (gameId: string): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <NoticesProvider notices={notices}>
+              <GestureHandlerRootView>
+                <GameScreen
+                  signedIn
+                  client={client}
+                  gameId={gameId}
+                  initialTab="boxScore"
+                  socket={socket}
+                />
+              </GestureHandlerRootView>
+            </NoticesProvider>
+          </ThemeProvider>
+        )
+      })
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await show('g1')
+    return {
+      reads,
+      show,
+      hear: async event => {
+        await act(async () => {
+          listeners.get('g1')!({
+            gameId: 'g1',
+            ...event
+          } as unknown as GameSocketEvent)
+        })
+      }
+    }
+  }
+  const answer = async (read: Read, box: BoxScore): Promise<void> => {
+    await act(async () => {
+      read.resolve(box)
+    })
+  }
+  const el = (id: string): HTMLElement | null =>
+    document.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+  const parts = (): Array<HTMLElement | null> => [
+    el('box-score'),
+    el('box-line-score'),
+    el('box-tables'),
+    el('box-side-home'),
+    el('box-stats-key'),
+    innings()
+  ]
+  const innings = (): HTMLElement | null =>
+    el('box-line-score')?.querySelector<HTMLElement>(
+      '[data-testid="frozen-figures"]'
+    ) ?? null
+  const spinner = (): HTMLElement | null =>
+    document.querySelector('[role="progressbar"]')
+  const says = (words: string): boolean =>
+    document.body.textContent!.includes(words)
+
+  const news: Array<[string, Partial<GameSocketEvent>]> = [
+    ['playEdits', { type: 'change', kind: 'playEdits' }],
+    ['game', { type: 'change', kind: 'game' }],
+    ['resync', { type: 'resync' }]
+  ]
+  for (const [name, event] of news)
+    it(`keeps the box on show while a ${name} notice has it read again, once more for however many came`, async () => {
+      const { reads, hear } = await boxPage()
+      expect(reads).length(1)
+      expect(spinner()).not.equals(null)
+      await answer(reads[0], boxOf(starter))
+      expect(spinner()).equals(null)
+      const shown = parts()
+      expect(shown).not.includes(null)
+      innings()!.scrollLeft = 90
+      await hear(event)
+      expect(reads).length(2)
+      for (let more = 0; more < 3; more++) await hear(event)
+      expect(reads, 'one read at a time').length(2)
+      expect(parts()).deep.equals(shown)
+      expect(spinner()).equals(null)
+      expect(says('Remy')).equals(false)
+      await answer(reads[1], boxOf(starter, reliever))
+      // The reliever's row, in the side that was there.
+      expect(parts()).deep.equals(shown)
+      expect(el('box-side-home')!.textContent).includes('Remy')
+      expect(innings()!.scrollLeft).equals(90)
+      // One more, for the three heard while it was out.
+      expect(reads).length(3)
+      await answer(reads[2], boxOf(starter, reliever))
+      expect(reads).length(3)
+      expect(parts()).deep.equals(shown)
+    })
+
+  it('keeps the box when a read again fails, and reads at the next notice', async () => {
+    const { reads, hear } = await boxPage()
+    await answer(reads[0], boxOf(starter))
+    const shown = parts()
+    await hear({ type: 'resync' })
+    await act(async () => {
+      reads[1].reject(new Error('No signal'))
+    })
+    expect(parts()).deep.equals(shown)
+    expect(says('Blair')).equals(true)
+    expect(reads).length(2)
+    await hear({ type: 'resync' })
+    expect(reads).length(3)
+    await answer(reads[2], boxOf(starter, reliever))
+    expect(says('Remy')).equals(true)
+  })
+
+  it('draws no tables when its first read fails, and reads at the next notice', async () => {
+    const { reads, hear } = await boxPage()
+    await act(async () => {
+      reads[0].reject(new Error('No signal'))
+    })
+    expect(spinner()).equals(null)
+    expect(el('box-line-score')).not.equals(null)
+    expect(el('box-stats-key')).equals(null)
+    await hear({ type: 'resync' })
+    await answer(reads[1], boxOf(starter))
+    expect(says('Blair')).equals(true)
+  })
+
+  it('reads for a notice heard on another tab when Box Score opens, over the box it had', async () => {
+    const { reads, hear } = await boxPage()
+    await answer(reads[0], boxOf(starter))
+    await choose('Info')
+    await hear({ type: 'resync' })
+    expect(reads).length(1)
+    await choose('Box score')
+    expect(reads).length(2)
+    expect(says('Blair')).equals(true)
+    expect(spinner()).equals(null)
+    await answer(reads[1], boxOf(starter, reliever))
+    expect(says('Remy')).equals(true)
+    // Opened again with nothing heard, it is not read again.
+    await choose('Info')
+    await choose('Box score')
+    expect(reads).length(2)
+  })
+
+  it('clears the box at another game’s address, and never draws the first game’s late answer', async () => {
+    const { reads, hear, show } = await boxPage()
+    await answer(reads[0], boxOf(starter))
+    await hear({ type: 'resync' })
+    expect(reads.map(read => read.gameId)).deep.equals(['g1', 'g1'])
+    await show('g2')
+    expect(says('Blair')).equals(false)
+    expect(reads.map(read => read.gameId)).deep.equals(['g1', 'g1', 'g2'])
+    await answer(reads[1], boxOf(starter, reliever))
+    expect(says('Remy')).equals(false)
+    expect(spinner()).not.equals(null)
+    await answer(reads[2], boxOf(pitcher(4, 'Drew')))
+    expect(says('Drew')).equals(true)
+    expect(says('Blair')).equals(false)
+  })
 })
 
 describe('the event page’s screen scope', () => {

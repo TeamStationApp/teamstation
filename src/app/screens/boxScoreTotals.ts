@@ -113,6 +113,8 @@ export function pitchingTotals(
       (total, row) => addStatCount(total, row.pitches),
       0
     ),
+    // One pitcher's count at his last batter: it does not add up.
+    lbfp: null,
     strikes: rows.reduce<number | null>(
       (total, row) => addStatCount(total, row.strikes),
       0

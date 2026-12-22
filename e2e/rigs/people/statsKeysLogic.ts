@@ -22,6 +22,7 @@ export const BOX_DEFINITIONS = [
   'AVG - Batting average',
   'IP - Innings pitched',
   'BF - Batters faced',
+  'LBFP - Pitch count at the first pitch to the last batter faced',
   'ER - Earned runs',
   'E - Errors'
 ]
@@ -59,7 +60,9 @@ export function pageKeysScript(): string {
 
 /**
  * A box score's one key at its foot, its definitions, its labels, and each
- * pitching table's #P and S totals the sum of its pitchers' rows. The
+ * pitching table's #P and S totals the sum of its pitchers' rows beside a
+ * dash for LBFP, which does not add up. A game's and the coach's box have at
+ * least one such table; the replay's tables are not of that kind. The
  * replay's deck must let its last definition clear the playback controls
  * floating over it. Leaves every table scrolled to its last column.
  */
@@ -83,8 +86,9 @@ export function boxKeyScript(kind: BoxKind): string {
     if (!text.includes('HBP') || !text.includes('#P') || !text.includes('SO')) throw Error('Missing box labels');
     const tables = [...scope.querySelectorAll('[data-testid="frozen-figures"]')];
     const pitching = tables.flatMap(table => [...table.querySelectorAll('div')].filter(row =>
-      [...row.children].map(cell => cell.textContent).join('|').endsWith('HBP|#P|S')
+      [...row.children].map(cell => cell.textContent).join('|').endsWith('#P|LBFP|S')
     ));
+    if (kind !== 'replay-box' && pitching.length === 0) throw Error('Missing pitching table');
     for (const header of pitching) {
       const labels = [...header.children].map(cell => cell.textContent);
       const rows = [...header.parentElement.children].slice(1).map(row => [...row.children].map(cell => cell.textContent));
@@ -95,6 +99,7 @@ export function boxKeyScript(kind: BoxKind): string {
         const expected = counts.some(value => value === '—') ? '—' : String(counts.reduce((sum, value) => sum + Number(value), 0));
         if (total[index] !== expected) throw Error(label + ' total does not equal pitcher rows');
       }
+      if (total[labels.indexOf('LBFP')] !== '—') throw Error('LBFP total is not a dash');
     }
     key.scrollIntoView({ block: 'center', behavior: 'instant' });
     if (kind === 'replay-box') {
@@ -119,6 +124,66 @@ export function boxKeyScript(kind: BoxKind): string {
         }
       }
     }
+    return 'PASS';
+  `
+}
+
+/** Where a pitching table is read: a game's box, a player's page, or any other. */
+export type PitchingPage = 'box' | 'player' | 'group'
+
+const PITCHING_SCOPES: Record<PitchingPage, string> = {
+  box: '[data-testid="box-tables"]',
+  player: '[data-testid="pitching-stats-table"]',
+  group: 'body'
+}
+
+/**
+ * Whether the pitching tables on `page` draw LBFP, straight after #P, with
+ * `figure` in a row whose name holds `name`, a dash in the last row, their
+ * totals, and its meaning in their key; or, with no `row` given, that
+ * neither a table nor a key has it. Scrolls each table to its last column,
+ * where LBFP is.
+ */
+export function lbfpScript(
+  page: PitchingPage,
+  row?: { name: string; figure: string }
+): string {
+  const key = page === 'box' ? 'box-stats-key' : 'pitching-stats-key'
+  return `
+    const row = ${row == null ? 'null' : scriptLiteral(row)};
+    const shown = node => !node.closest('[aria-hidden="true"],[inert]');
+    const scopes = [...document.querySelectorAll(${scriptLiteral(PITCHING_SCOPES[page])})].filter(shown);
+    const cellsOf = line => [...line.children].map(cell => cell.textContent);
+    const tables = scopes.flatMap(scope => [...scope.querySelectorAll('[data-testid="frozen-figures"]')]).filter(shown).map(figures => {
+      const lines = [...figures.firstElementChild.firstElementChild.children].map(cellsOf);
+      const names = [...figures.parentElement.querySelector('[data-testid="frozen-names"]').children].map(name => name.textContent);
+      return { figures, head: lines[0], names, lines };
+    }).filter(table => table.head.includes('#P'));
+    if (tables.length === 0) throw Error('Missing pitching table');
+    const keys = [...document.querySelectorAll('[data-testid="${key}"]')].filter(shown);
+    if (keys.length !== 1) throw Error(keys.length + ' pitching keys');
+    const meaning = keys[0].textContent.includes('LBFP - Pitch count at the first pitch to the last batter faced');
+    if (row === null) {
+      if (tables.some(table => table.head.includes('LBFP'))) throw Error('An LBFP column');
+      if (meaning || keys[0].textContent.includes('LBFP')) throw Error('An LBFP key entry');
+      keys[0].scrollIntoView({ block: 'center', behavior: 'instant' });
+      return 'PASS';
+    }
+    if (!meaning) throw Error('No LBFP key entry');
+    let found = false;
+    for (const table of tables) {
+      const at = table.head.indexOf('LBFP');
+      if (at < 1 || table.head[at - 1] !== '#P') throw Error('LBFP does not follow #P: ' + table.head);
+      if (table.lines.at(-1)[at] !== '—') throw Error('LBFP total is not a dash');
+      const his = table.lines.filter((line, index) => index > 0 && index < table.lines.length - 1 && table.names[index].includes(row.name)).map(line => line[at]);
+      if (his.length > 0) {
+        found = true;
+        if (!his.includes(row.figure)) throw Error(row.name + ' has LBFP ' + his);
+        table.figures.scrollIntoView({ block: 'center', behavior: 'instant' });
+      }
+      table.figures.scrollLeft = table.figures.scrollWidth;
+    }
+    if (!found) throw Error('No row for ' + row.name);
     return 'PASS';
   `
 }
