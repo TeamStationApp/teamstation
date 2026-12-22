@@ -8,6 +8,7 @@ import {
 } from 'react-native'
 import Animated, {
   type BaseAnimationBuilder,
+  Easing,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
@@ -43,6 +44,23 @@ const SHOW = {
 const HIDE = {
   duration: 120,
   easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+
+// On the phones, the first frame of a tall card that comes or goes is drawn
+// up to three frames late, while its time already runs, and `EASE_OUT` is
+// steepest at its start: that one frame would show most of the way. So there
+// the height starts slowly, coming as well as going, for one that takes
+// another's place to grow just as the other shrinks, and what goes fades
+// evenly.
+const PHONE_SIZE = {
+  duration: 280,
+  easing: Easing.inOut(Easing.sin),
+  reduceMotion: ReduceMotion.Never
+}
+const PHONE_HIDE = {
+  duration: 200,
+  easing: Easing.linear,
   reduceMotion: ReduceMotion.Never
 }
 
@@ -296,9 +314,9 @@ export function Reveal({
     ended.current?.()
   }, [])
   const ease = useCallback(
-    (to: number) => {
+    (to: number, timing: typeof SIZE = SIZE) => {
       target.current = to
-      height.value = withTiming(to, SIZE, done => {
+      height.value = withTiming(to, timing, done => {
         if (done === true && autoAtRest) height.value = AUTO
       })
     },
@@ -338,7 +356,7 @@ export function Reveal({
       sizing.current = false
       natural.current = to
       opacity.value = withTiming(1, SHOW)
-      ease(to)
+      ease(to, Platform.OS === 'web' ? SIZE : PHONE_SIZE)
     },
     [ease, opacity]
   )
@@ -443,10 +461,11 @@ export function Reveal({
     sizing.current = false
     natural.current = from
     height.value = from
-    height.value = withTiming(0, SIZE, done => {
+    const web = Platform.OS === 'web'
+    height.value = withTiming(0, web ? SIZE : PHONE_SIZE, done => {
       if (done === true) scheduleOnRN(gone)
     })
-    opacity.value = withTiming(0, HIDE)
+    opacity.value = withTiming(0, web ? HIDE : PHONE_HIDE)
   })
 
   // On the web, its children's height as each frame lays them out, before

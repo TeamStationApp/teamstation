@@ -490,6 +490,57 @@ describe('Reveal, on the phones', () => {
     expect(heightOf()).equals('auto')
   })
 
+  it('comes and goes little by little from its start, so that a first frame drawn late shows no more than its share of the way', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 100 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    // What each frame of the first half shows, and how long after the change
+    // it was read, which is never sooner than it was drawn.
+    const frames = async (
+      shown: boolean
+    ): Promise<Array<{ after: number; height: number; opacity: number }>> => {
+      const start = performance.now()
+      const seen: Array<{ after: number; height: number; opacity: number }> = []
+      await render(view(shown))
+      while (performance.now() - start < 140) {
+        await wait(5)
+        const height = parseFloat(heightOf())
+        const opacity = opacityOf()
+        const after = performance.now() - start
+        // Until Reanimated draws its first frame it has no height in pixels.
+        if (after < 140 && !Number.isNaN(height))
+          seen.push({ after, height, opacity })
+      }
+      await wait(300)
+      return seen
+    }
+    await render(view(false))
+    const coming = await frames(true)
+    expect(heightOf()).equals('auto')
+    const going = await frames(false)
+    expect(outer()).equals(null)
+    expect(coming.some(({ height }) => height > 0)).equals(true)
+    expect(going.some(({ height }) => height < 100)).equals(true)
+    // Its height takes 280 ms either way, one shrinking just as another
+    // grows; its fade 200 ms.
+    for (const { after, height } of coming)
+      expect(height).lessThanOrEqual((after / 280) * 100 + 1)
+    for (const { after, height, opacity } of going) {
+      expect(100 - height).lessThanOrEqual((after / 280) * 100 + 1)
+      expect(1 - opacity).lessThanOrEqual(after / 200 + 0.01)
+    }
+  })
+
   it('with Reduce Motion turned on while it stands, stands as tall as its children, wholly seen, so that what grows after is not cut', async () => {
     const heights: Record<string, number> = { r: 40 }
     const drawn = laidOutAsDrawn(heights)
