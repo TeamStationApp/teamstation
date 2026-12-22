@@ -88,6 +88,14 @@ export function ownFlags(
     if (options.menu === true && elements.every(name => MENU.test(name)))
       return false
     if (elements.every(name => /^Pinned message(:|$)/.test(name))) return false
+    // What is typed or sent is the change's cause, or the history's own.
+    if (elements.every(name => /^chat-composer(:|$)/.test(name)))
+      return flag.kind !== 'swap'
+    if (
+      flag.kind.startsWith('pop') &&
+      elements.every(name => /^chat-(message|bubble|avatar)/.test(name))
+    )
+      return false
     if (
       (edge === 'left' || edge === 'right') &&
       !elements.some(name => COMPOSER.test(name))

@@ -1203,10 +1203,15 @@ async function motionSteps(
       },
       { maxMs: 12000 }
     )
-    await audit.change('card-sent', 1, async () => {
-      await chat.send()
-      await chat.gone(card, 20000)
-    })
+    await audit.change(
+      'card-sent',
+      1,
+      async () => {
+        await chat.send()
+        await chat.gone(card, 20000)
+      },
+      { about: /^chat-(link-preview|draft|dismiss|composer|send)/ }
+    )
     const sent = await until(
       async () => {
         const view = await (await mine()).open(s.main)
