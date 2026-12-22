@@ -69,18 +69,65 @@ function heightNow(
  */
 function placeNow(
   view: React.ComponentRef<typeof View> | null
-): ViewStyle | undefined {
+): Place | undefined {
   if (Platform.OS !== 'web') return undefined
   const box = (view as unknown as HTMLElement | null)?.parentElement
   if (box?.offsetParent == null) return undefined
   return {
-    position: 'absolute',
     top: box.offsetTop,
-    left: box.offsetLeft,
-    width: box.offsetWidth,
-    marginTop: 0,
-    marginBottom: 0
+    scrolled: scrolledBy(box),
+    style: {
+      position: 'absolute',
+      top: box.offsetTop,
+      left: box.offsetLeft,
+      width: box.offsetWidth,
+      marginTop: 0,
+      marginBottom: 0,
+      height: 0,
+      overflow: 'hidden'
+    }
   }
+}
+
+/** Where a box stood as it left, and how it is drawn out of the flow. */
+interface Place {
+  top: number
+  /** How far what it is in was scrolled. */
+  scrolled: number
+  /** No height of its own, so it does not hold up the end of the page. */
+  style: ViewStyle
+}
+
+/** How far everything a node is in is scrolled down. */
+function scrolledBy(node: HTMLElement): number {
+  let sum = 0
+  for (let at = node.parentElement; at != null; at = at.parentElement)
+    sum += at.scrollTop
+  return sum
+}
+
+/**
+ * Puts the box around `view`, just taken out of the flow, where it stood in
+ * the window. A page scrolled to its end is scrolled back as it gets shorter,
+ * and would carry the box along. Drawn inside that box, so that it has its
+ * place before Reanimated reads it, in the same commit.
+ */
+function Placed({
+  view,
+  place
+}: {
+  view: React.RefObject<React.ComponentRef<typeof View> | null>
+  place: Place
+}): null {
+  useLayoutEffect(() => {
+    const box = (view.current as unknown as HTMLElement).parentElement!
+    // Reading it lays the page out at its new height, without this box.
+    const top = place.top + scrolledBy(box) - place.scrolled
+    box.style.top = `${top}px`
+    box.style.height = 'auto'
+    box.style.overflow = 'visible'
+  }, [view, place])
+  return null
 }
 
 /**
@@ -209,6 +256,8 @@ export function Reveal({
   const coming =
     drawn && last.current?.drawn !== true && (last.current != null || appear)
   const inner = useRef<React.ComponentRef<typeof View>>(null)
+  // Where it stood as it left, while it only fades.
+  const left = useRef<Place | undefined>(undefined)
   // Its children's height as last laid out; none before they have been.
   const natural = useRef<number | undefined>(undefined)
   // The height it eases to.
@@ -428,7 +477,9 @@ export function Reveal({
   if (!drawn) return null
   // Going while it only fades: out of the page's flow where it stands, so what
   // was below takes its place in this render, through its own `layout`.
-  const leaving = !shown && !moving ? placeNow(inner.current) : undefined
+  if (shown || moving) left.current = undefined
+  else left.current ??= placeNow(inner.current)
+  const leaving = left.current
   const room = autoAtRest ? 0 : ROOM
   return (
     <Animated.View
@@ -449,7 +500,7 @@ export function Reveal({
           marginHorizontal: -room
         },
         !shown && { pointerEvents: 'none' },
-        leaving,
+        leaving?.style,
         (moving || Platform.OS !== 'web') && animated
       ]}
     >
@@ -467,6 +518,7 @@ export function Reveal({
       >
         {shown ? children : kept.current}
       </View>
+      {leaving != null && <Placed view={inner} place={leaving} />}
     </Animated.View>
   )
 }

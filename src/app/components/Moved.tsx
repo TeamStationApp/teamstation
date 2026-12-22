@@ -56,6 +56,7 @@ export function MoveScope({
     [arrangement, nudges, nudge]
   )
   const page = useRef<React.ComponentRef<typeof View>>(null)
+  useFadesGoOn(page, scope.arrangement)
   // On the web Reanimated leaves the name of a fade that has ended on its
   // view, and the browser plays it again when the view is put elsewhere on
   // the page, as in Reanimated's copy of a card that fades out.
@@ -77,6 +78,38 @@ export function MoveScope({
       </Animated.View>
     </MoveScopeContext.Provider>
   )
+}
+
+/**
+ * On the web, a view moved again while it still fades goes on from how much of
+ * it shows: a new fade starts whole, and would bring back at once what had
+ * already gone.
+ */
+function useFadesGoOn(
+  page: React.RefObject<React.ComponentRef<typeof View> | null>,
+  arrangement: string
+): void {
+  const last = useRef(arrangement)
+  const fading: Array<{ node: HTMLElement; name: string; opacity: number }> = []
+  // Read before the change is drawn.
+  if (Platform.OS === 'web' && last.current !== arrangement)
+    for (const node of (
+      page.current as unknown as HTMLElement
+    ).querySelectorAll<HTMLElement>(`[style*="${MOVE_NAME}"]`))
+      fading.push({
+        node,
+        name: node.style.animationName,
+        opacity: Number(getComputedStyle(node).opacity)
+      })
+  // After every view inside has started its move.
+  useLayoutEffect(() => {
+    last.current = arrangement
+    for (const { node, name, opacity } of fading) {
+      const { style } = node
+      if (style.animationName === name || !isMove(style.animationName)) continue
+      style.animationDelay = `${-(1 - opacity) * MOVE_OUT_MS}ms`
+    }
+  })
 }
 
 /**
@@ -286,12 +319,20 @@ export function CarriedFade(props: CarriedFadeProps): React.ReactElement {
 /** `MOVE_FADE` hides a view from 20% to 60% of the way: halfway between. */
 const HIDDEN_MS = MOVE_FADE_MS * 0.4
 
+/** `MOVE_FADE` fades a view out over the first fifth. */
+const MOVE_OUT_MS = MOVE_FADE_MS * 0.2
+
+/** How Reanimated's names for its moves start. */
+const MOVE_NAME = 'REA-LAYOUT'
+const isMove = (name: string | undefined): boolean =>
+  name?.startsWith(MOVE_NAME) === true
+
 /** Reanimated's name for the latest move of whatever holds a view, if any. */
 function moveOf(view: React.ComponentRef<typeof View> | null): string {
   let node = view as unknown as HTMLElement | null
   while (node != null) {
     const name = node.style.animationName
-    if (name?.startsWith('REA-LAYOUT')) return name
+    if (isMove(name)) return name
     node = node.parentElement
   }
   return ''

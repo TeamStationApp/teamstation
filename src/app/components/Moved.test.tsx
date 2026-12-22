@@ -132,6 +132,56 @@ describe('what moves with a page', () => {
     expect(ran).deep.equals(['web', 'phone'])
   })
 
+  it('goes on from how much of a view shows when it moves again as it fades', async () => {
+    undo.push(preferMotion(true))
+    let place = 0
+    HTMLElement.prototype.getBoundingClientRect = () =>
+      new window.DOMRect(0, place, 300, 40)
+    undo.push(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+    })
+    let draw: (arrangement: string) => void = () => undefined
+    function Page(): React.ReactElement {
+      const [arrangement, set] = React.useState('')
+      draw = set
+      return (
+        <MoveScope arrangement={arrangement}>
+          <Moved>
+            <View testID="moved" />
+          </Moved>
+        </MoveScope>
+      )
+    }
+    await mount(<Page />)
+    const moved = find('moved').parentElement!
+    const change = async (arrangement: string, to: number): Promise<void> => {
+      const before = place
+      let reads = 0
+      HTMLElement.prototype.getBoundingClientRect = () =>
+        new window.DOMRect(0, reads++ === 0 ? before : to, 300, 40)
+      await act(async () => {
+        draw(arrangement)
+      })
+      place = to
+    }
+    await change('a', 100)
+    const first = moved.style.animationName
+    expect(first).includes('REA-LAYOUT')
+    expect(moved.style.animationDelay).equals('0s')
+    // A quarter of it still shows.
+    moved.style.opacity = '0.25'
+    await change('b', 200)
+    expect(moved.style.animationName).not.equals(first)
+    expect(moved.style.animationDelay).equals(`${-0.75 * MOVE_FADE_MS * 0.2}ms`)
+    // A change that leaves it where it is leaves its fade alone.
+    const second = moved.style.animationName
+    moved.style.animationDelay = '0s'
+    await change('c', 200)
+    expect([moved.style.animationName, moved.style.animationDelay]).deep.equals(
+      [second, '0s']
+    )
+  })
+
   describe('words in a card', () => {
     /** Where every view on the page is laid out. */
     let place = 0

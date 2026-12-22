@@ -602,6 +602,42 @@ describe('Reveal, with Reduce Motion on', () => {
     expect(heightOf()).equals('')
   })
 
+  it('leaves from where it stood in the window when the page, at its end, is scrolled back as it goes', async () => {
+    await prefer(true)
+    const restore = laidOutAsDrawn({ r: 40 })
+    const clone = Object.getOwnPropertyDescriptor(Node.prototype, 'cloneNode')!
+    // The page is scrolled 100 px while the view holds it up, 40 px without.
+    const collapsed = (): boolean => outer()?.style.height === '0px'
+    const drawn: string[][] = []
+    try {
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown}>
+          <Text>Field 1</Text>
+        </Reveal>
+      )
+      await render(view(true))
+      let gone = false
+      Object.defineProperty(host, 'scrollTop', {
+        configurable: true,
+        get: () => (gone || collapsed() ? 40 : 100)
+      })
+      HTMLElement.prototype.cloneNode = function (this: HTMLElement, deep) {
+        // Reanimated's copy, which fades out, is made of the view as drawn.
+        if (this === outer()) {
+          gone = true
+          const { position, top, height, overflow } = this.style
+          drawn.push([position, top, height, overflow])
+        }
+        return (clone.value as typeof this.cloneNode).call(this, deep)
+      }
+      await render(view(false))
+      expect(drawn).deep.equals([['absolute', '-60px', 'auto', 'visible']])
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'cloneNode')
+      restore()
+    }
+  })
+
   it('tells an item drawn first already gone that it has gone', async () => {
     await prefer(true)
     let gone = 0
