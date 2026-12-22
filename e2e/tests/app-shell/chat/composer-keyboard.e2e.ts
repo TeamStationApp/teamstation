@@ -85,9 +85,11 @@ export default defineHarness({
           ctx,
           device,
           'composer',
-          async () => {
+          async markRaised => {
             await device.tapOn({ id: 'chat-composer' })
             await typeKeys(device, ios, 'keyboard')
+            // The keyboard is up: the edge is searched between here and rest.
+            await markRaised()
             composer = boxOf(
               flatten((await device.hierarchy()) as Node).find(
                 node => node.id === 'chat-composer'
