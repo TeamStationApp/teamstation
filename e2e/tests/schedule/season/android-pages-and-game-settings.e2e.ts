@@ -202,20 +202,29 @@ function band(nodes: Node[]): {
 }
 
 /**
- * Taps `text` once it sits clear of the header and the tab bar; with
- * `scope`, only the `text` inside that container (a season tab, never the
- * tab bar's item of the same name).
+ * Scrolls `text` into view and clear of the header and the tab bar, and
+ * returns its node; with `scope`, only the `text` inside that container (a
+ * season tab, never the tab bar's item of the same name). The first search
+ * goes down with the whole budget a long form needs (six scrolls in seven
+ * seconds stopped short of the team picker's last rows); only then does it
+ * look upward. The run log says which search found it.
  */
-async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
+async function nativeReveal(
+  m: any,
+  text: string,
+  scope?: Scope
+): Promise<Node & { bounds: NonNullable<Node['bounds']> }> {
   const element = scope == null ? { text } : { text, childOf: scope }
   try {
     await m.scrollUntilVisible({
       element,
       centerElement: true,
-      maxScrolls: 6,
-      timeout: 7000
+      maxScrolls: 20,
+      timeout: 30000
     })
+    console.log(`nativeReveal: "${text}" found by the first search`)
   } catch {
+    console.log(`nativeReveal: "${text}" not below, searching upward`)
     await m.scrollUntilVisible({
       element,
       centerElement: true,
@@ -226,9 +235,12 @@ async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
   }
   for (let attempt = 0; attempt < 4; attempt++) {
     const nodes = flatten(await m.hierarchy())
-    const node = inside(nodes, scope).find(
-      n => names(n, text) && n.bounds != null
-    )
+    // A row some builds read as one node ("Demo Visitors … Pending
+    // approval") holds `text` inside it when no node is `text` itself.
+    const shown = inside(nodes, scope).filter(n => n.bounds != null)
+    const node =
+      shown.find(n => names(n, text)) ??
+      shown.find(n => n.text?.includes(text) === true)
     if (node?.bounds == null) throw new Error('Native action missing: ' + text)
     const { top, bottom } = band(nodes)
     const center = node.bounds.y + node.bounds.height / 2
@@ -240,10 +252,16 @@ async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
       await m.swipe({ start: '50%,75%', end: '50%,35%', duration: 400 })
       continue
     }
-    await m.tapOn({ ...element, timeout: 15000 })
-    return
+    return node as Node & { bounds: NonNullable<Node['bounds']> }
   }
   throw new Error('Native action is obscured by navigation: ' + text)
+}
+
+/** Taps `text` once `nativeReveal` has it clear of the header and the tab bar. */
+async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
+  await nativeReveal(m, text, scope)
+  const element = scope == null ? { text } : { text, childOf: scope }
+  await m.tapOn({ ...element, timeout: 15000 })
 }
 
 /**
@@ -369,7 +387,11 @@ export default defineHarness({
       await m.assertVisible({ text: 'In-Season', timeout: 15000 })
       await nativeTap(m, 'Schedule', SEASON_SECTIONS)
       await nativeTap(m, 'Upcoming')
-      await m.assertVisible({ text: 'Pending approval', timeout: 15000 })
+      // The pending row can sit below the fold (the third upcoming game) or
+      // draw under the tab bar, where neither its text nor a tap is to be
+      // trusted: scroll it clear before reading it, never assert it first
+      // (run g4s3-20261224-064421 timed out on the unscrolled list).
+      await nativeReveal(m, 'Pending approval')
       const pendingAction = flatten(await m.hierarchy()).find(
         n =>
           n.text?.includes(s.names.Visitors) === true &&
@@ -383,6 +405,10 @@ export default defineHarness({
       await m.assertVisible({ text: 'In-Season', timeout: 15000 })
       await m.swipe({ direction: 'UP', duration: 450 })
       await m.assertVisible({ text: 'Standings', timeout: 15000 })
+      // The page can reopen on another section (Stats in run
+      // g4s3-20261224-123655), whose own Include Exhibitions shows no .625:
+      // choose Standings in the season's strip first.
+      await nativeTap(m, 'Standings', SEASON_SECTIONS)
       await nativeTap(m, 'Include Exhibitions')
       await m.assertVisible({ text: '.625', timeout: 15000 })
       const docked = await dockSeasonStrip(m)

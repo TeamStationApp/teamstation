@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 
+import { keyboardShowing } from '../../../core/keyboard'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   league,
@@ -39,8 +40,13 @@ async function reelsApp(ctx: HarnessContext): Promise<void> {
   await pickNewest(device, phone.platform)
   await device.assertVisible({ id: REEL_PREVIEW, timeout: 180_000 })
   await device.tapOn({ text: 'Broadcasts for this reel' })
-  await device.inputText({ text: '100' })
-  await device.hideKeyboard().catch(() => undefined)
+  // A key at a time, as on the iPhone (ios-admin), where a whole string lost
+  // keys.
+  for (const key of '100') await device.inputText({ text: key })
+  // Android's hideKeyboard is a Back press: with no keyboard up it leaves the
+  // reels screen (run g4s3-20261224-064649 ended on the Schedule tab).
+  if ((await keyboardShowing(device)) !== false)
+    await device.hideKeyboard().catch(() => undefined)
   await device.tapOn({ text: 'Accept' })
   // The balance is under the table, below the fold on a phone.
   await device.scrollUntilVisible({
