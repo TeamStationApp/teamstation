@@ -97,8 +97,8 @@
 // https://<name>.<stack domain>/__e2e/publishers to the publisher's public
 // address, behind the fault token, and the stack's RTMP port admits the
 // publisher's address too. Its cameras reach the ingest over the internet, as
-// real cameras do. Both public addresses are read on the machines (Mason's
-// answer carries none). The stack's services then name `stream-publisher`
+// real cameras do. Both addresses are the machines' Mason `address`; a ready
+// machine with none blocks `up` as `mason-gap:machine-address`. The stack's services then name `stream-publisher`
 // once the publisher's health answers; a ref without the replay server
 // fails `up`. A stack without the service has no publisher machine, Caddy
 // route, ufw rule or handle `publisher`.
@@ -174,11 +174,11 @@ import {
 } from '../images/image.mjs'
 import { masonTarget, runMasonHomes } from '../mason.mjs'
 import {
+  addressOf,
   MasonError,
   masonFor,
   masonMachines,
   platformOf,
-  publicAddressOf,
   relayEnvOf,
   requestOf,
   sizeOf,
@@ -1712,10 +1712,10 @@ async function makePublisher(ctx, { ledger, ttlMinutes, initScript }) {
       }
     }
   )
+  const ip = addressOf(machine)
   // A machine just `ready` may not answer the relay's first session yet.
   const host = ctx.remoteFor(machine.id)
   await host.waitForSsh()
-  const ip = await publicAddressOf(host, { machine })
   Object.assign(resources.publisher, { id: machine.id, ip })
   save(ctx, ledger)
   ctx.say(`publisher ${name} is up as ${machine.id}, at ${ip}`)
@@ -2416,10 +2416,10 @@ async function build(
   const { machine, name } = claimed
   const publisher = await publishing
   stop()
+  const ip = addressOf(machine)
   const host = ctx.remoteFor(machine.id)
   // A machine just `ready` may not answer the relay's first session yet.
   await host.waitForSsh()
-  const ip = await publicAddressOf(host, { machine })
   resources.machine.ip = ip
   save(ctx, ledger)
   const site = siteOf(name)

@@ -673,8 +673,13 @@ a Mason that makes the Space without it (before 2.3.0) blocks `up` as
 ufw: a stack's 80 and 443 from anywhere, SSH from Mason's relay alone, and
 RTMP from the bench only with `--bench-ip` (Postgres listens on localhost
 alone, reached through `mason ssh --forward`); a publisher's SSH
-from the relay, and 9400 from the stack's public address. The stack's Caddy
-proxies `/__e2e/publishers` to the publisher's public address. A stack's
+from the relay, and 9400 from the stack's address as Mason answers it (the
+machine's `address`). The stack's Caddy proxies `/__e2e/publishers` to the
+publisher's address as Mason answers it (the machine's `address`). Both come
+from the ready machine's record (`mason machine show <id> --json`), not from
+the machine itself: on DigitalOcean that is the droplet's own IP, which it
+sends from, and on a VM host the IP on its `eth0`. A ready machine with
+no address blocks `up` as `mason-gap:machine-address`. A stack's
 `services` are what the
 ref's fault server names, and `dictation-model` when the ref's stand-ins
 (`e2e/faults/standIns.ts`, run by the fault server) are there and
@@ -757,7 +762,8 @@ then named in the services line, which is printed after them; `up` fails
 when the line leaves out a service it was brought up with.
 
 `stream-publisher` makes the publisher machine beside the stack: its
-init script, its ufw rule (9400 from the stack's public address), the
+init script, its ufw rule (9400 from the stack's address as Mason answers
+it, the machine's `address`), the
 stack's Caddy route `/__e2e/publishers` and the handle's `publisher` (`{
 machine, ip, url, token }`). It fetches `e2e/publisher/replayServer.ts` and
 `rtmpPublish.ts` at the stack's commit, else (a commit from before they

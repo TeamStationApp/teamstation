@@ -74,6 +74,7 @@
 - changed: Test infrastructure: the sponsors TV test is manual, a person at the TV confirms the logo, the highlight reel and the volume
 - changed: Test infrastructure: the screen goldens approved or accepted on evidence are pinned for the branch's rows
 - fixed: Scoring screen: Undo no longer offers a team roster change nobody made; it reads "No plays yet", or takes back the last pitch
+- fixed: Test infrastructure: an end-to-end stack with synthetic cameras comes up wherever Mason places its machines, a VM host included: the stack and its camera machine take their public addresses from Mason's record of each machine
 - fixed: Test infrastructure: the search-queries test counts the database round trips a search waits on, not the time it takes, so a busy test machine no longer fails its round-trip budget
 - fixed: Test infrastructure: the walk-up song picker's search tests wait for the music store's answer, so a busy test machine no longer fails "No songs match… Retry"
 - fixed: Test infrastructure: the page-scroll tests wait for the page to come to rest, and check that a pending rest has not fired without letting a late timer run first, so a busy test machine no longer fails them
@@ -88,7 +89,6 @@
 - fixed: Searching for people by name no longer waits about two seconds on each search
 - fixed: Test infrastructure: phone playback's rate check times each screenshot by when it was asked for and when it came back, so a screenshot that takes seconds no longer reads as slow play, while slow play and a picture standing still between slow screenshots still fail
 - fixed: Test infrastructure: a tool's output too long to hold in memory (a long recording's frame list, loudness or picture comparison) is read line by line from its file on disk, so a long soak no longer fails reading it and no line is lost
-- fixed: Test infrastructure: the runner waits a bounded time for the stream publisher machine's public address and gets it, instead of failing the row now and then
 - fixed: Test infrastructure: the server start, roster cache, location pill and people-by-external-id integration tests no longer fail now and then on a busy machine, and `e2e validate` reports each fault-catalogue problem once
 - fixed: Test infrastructure: the unit test of a machine forward's drops in a row drops each forward once the forward has taken it, so it no longer fails now and then on a busy machine
 - fixed: Test infrastructure: the notification tab page tests hold each page to the database round trips and rows it costs, not the time it takes, so a busy test machine no longer fails their budget, and they run beside the other integration files again
