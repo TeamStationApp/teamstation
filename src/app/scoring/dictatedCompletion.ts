@@ -1648,8 +1648,16 @@ function limitEnded(
       inPlace: true
     })
     if (applied.problems.length > 0) continue
+    // A run between pitches that reaches the run limit files its play and
+    // starts the next half in the same action: the flag is then on the play
+    // it filed, not on the next half's fresh play.
+    const filed = state.liveData.plays.allPlays.length
     state = applied.state
-    if (endedBy(state) == null) continue
+    const plays = state.liveData.plays.allPlays
+    const filedEnded =
+      plays.length > filed &&
+      plays.at(-1)?.source.teamstation.halfEndedBy != null
+    if (endedBy(state) == null && !filedEnded) continue
     const rest = actions.slice(index + 1)
     const leftOut = rest.flatMap(action =>
       action.type !== 'runnerMovement'

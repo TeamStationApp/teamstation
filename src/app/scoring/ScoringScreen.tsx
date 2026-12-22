@@ -4686,7 +4686,7 @@ function ScoringPanel(props: {
       <ScoringSheetPresence open={choicesShown}>
         {() => (
           <RuleChoicesSheet
-            rules={gameRules}
+            rules={takingRules}
             teams={{
               home: session.gameData.teams.home.name,
               away: session.gameData.teams.away.name
