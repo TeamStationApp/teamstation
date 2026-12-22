@@ -79,7 +79,6 @@ describe('schedulingChecks', () => {
     const base = division({ regularGames: 4 }, { participants: 7 })
     const saved = {
       ...base,
-      exhibitionTeams: 0,
       settings: { ...base.settings, exhibitionGames: 3 }
     }
     expect(kinds([saved])).deep.equals([])

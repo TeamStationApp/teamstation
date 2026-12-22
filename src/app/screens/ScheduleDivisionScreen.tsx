@@ -3,6 +3,7 @@ import { ActivityIndicator, type ScrollView, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { divisionFields } from '../../common/autoScheduler/divisionZones'
+import { monthDay } from '../../common/calendarDates'
 import {
   asWindowPeriods,
   copyWindowPeriods,
@@ -10,10 +11,12 @@ import {
   type ScheduleSettings,
   type ScheduleSetup,
   type SetupDivision,
+  type SetupField,
   setupFieldDetail
 } from '../../common/divisionScheduling'
 import type { WindowPeriod } from '../../common/fieldAvailability'
-import { FIELD_SIZES, fieldSizeLabel, placeLabel } from '../../common/venues'
+import type { PracticeBlock } from '../../common/practiceSettings'
+import { placeLabel } from '../../common/venues'
 import {
   Button,
   HandoffView,
@@ -34,6 +37,7 @@ import { ChoiceSheet, type ChoiceSheetProps } from '../components/ChoiceSheet'
 import { CrossFade } from '../components/CrossFade'
 import { DangerText } from '../components/DangerText'
 import { DateWindowsEditor } from '../components/DateWindowsEditor'
+import { FieldRowsCard } from '../components/FieldRowsCard'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import {
   dateArrangement,
@@ -59,27 +63,33 @@ function practiceWindowsText(count: number): string {
   return count === 0 ? 'No date windows yet' : plural(count, 'date window')
 }
 
-/** What the practices row says of the division's practice settings. */
-interface PracticesSummary {
-  /** How many practice date windows the division has. */
-  windows: number
-  /** How many other teams may share a team's practice slot. */
-  shareTeams: number
+/** What a practice date window's line says: its dates, length and sharing. */
+function practiceWindowText({
+  from,
+  until,
+  practiceMinutes,
+  shareTeams
+}: PracticeBlock): string {
+  const sharing = shareTeams > 0 ? `, ${1 + shareTeams} teams per slot` : ''
+  return `${monthDay(from)} – ${monthDay(until)}: ${practiceMinutes} minutes${sharing}`
 }
 
 /**
- * The practices row's whole subtitle: its date windows, then, when the
- * division's teams share practice slots, how many teams a slot holds.
+ * The practices row's words under its title: how many date windows, then a
+ * line for each with its practice length and, when its teams share practice
+ * slots, how many teams a slot holds.
  */
-function practicesText({ windows, shareTeams }: PracticesSummary): string {
-  const text = practiceWindowsText(windows)
-  return shareTeams > 0 ? `${text} · ${1 + shareTeams} teams per slot` : text
+function practicesText(windows: PracticeBlock[]): string {
+  return [
+    practiceWindowsText(windows.length),
+    ...windows.map(practiceWindowText)
+  ].join('\n')
 }
 
 /**
  * The division's last step, Schedule practices: one row, which opens Schedule
- * Practices, its subtitle the count of the division's practice date windows
- * and, when its teams share practice slots, how many teams a slot holds.
+ * Practices, and says how many practice date windows the division has and
+ * each one's practice length and sharing (`practicesText`).
  * They are read on mount and again each time Schedule Practices, pushed
  * over this screen, pops; a save that screen sent as it closed answers first,
  * and its answer is what the row says. The row shows its title alone while
@@ -97,12 +107,14 @@ function PracticesStep({
   step: number | undefined
   onOpen: () => void
 }): React.JSX.Element {
-  const [summary, setSummary] = useState<PracticesSummary>()
+  const [summary, setSummary] = useState('')
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const reveals = useSceneReveals()
   const begin = useLatestRequest()
   useEffect(() => {
     const current = begin()
-    setSummary(undefined)
+    setSummary('')
     practiceSettingsSettled(client, divisionId)
       .then(async saved => {
         if (saved != null || !current()) return saved
@@ -111,10 +123,7 @@ function PracticesStep({
       .then(
         practices => {
           if (practices != null && current())
-            setSummary({
-              windows: practices.blocks.length,
-              shareTeams: practices.shareTeams
-            })
+            setSummary(practicesText(practices.blocks))
         },
         () => undefined
       )
@@ -126,7 +135,22 @@ function PracticesStep({
         <ListCard>
           <ListRow
             title="Schedule practices"
-            subtitle={summary == null ? undefined : practicesText(summary)}
+            accessibilityLabel={
+              summary === ''
+                ? 'Schedule practices'
+                : `Schedule practices, ${summary}`
+            }
+            detailContent={
+              <Reveal
+                resizes
+                shown={summary !== ''}
+                gapBefore={theme.rem(0.125)}
+              >
+                <CrossFade id={summary} hold>
+                  <Text style={styles.summary}>{summary}</Text>
+                </CrossFade>
+              </Reveal>
+            }
             onPress={onOpen}
           />
         </ListCard>
@@ -155,8 +179,8 @@ function failureText(failure: unknown): string {
 
 /**
  * One division of a league's next schedule: its game windows, which can
- * change on dates during the division, its blackout days, and which of its
- * teams are exhibition teams.
+ * change on dates during the division, its blackout days, and the fields its
+ * games may be played on.
  */
 export function ScheduleDivisionScreen({
   client,
@@ -326,6 +350,17 @@ export function ScheduleDivisionScreen({
     },
     [onNotice]
   )
+  // The fields the list draws: one with a size, or one already chosen,
+  // which can still be removed.
+  const chosenFieldIds = division?.settings.fieldIds
+  const listedFields = useMemo(
+    () =>
+      setup?.fields.filter(
+        field =>
+          field.sizes.length > 0 || chosenFieldIds?.includes(field.id) === true
+      ) ?? [],
+    [setup, chosenFieldIds]
+  )
   if (division == null)
     return (
       // The loaded screen's own Screen, which keeps the scroll ref it
@@ -360,18 +395,14 @@ export function ScheduleDivisionScreen({
   const steps = stepNumbers([
     'windows',
     'blackouts',
-    'size',
     'fields',
-    'exhibition',
     ...(onOpenPractices != null ? (['practices'] as const) : [])
   ])
-  // The fields the list draws: one with a size, or one already chosen,
-  // which can still be removed.
-  const listedFields =
-    setup?.fields.filter(
-      field =>
-        field.sizes.length > 0 || settings.fieldIds?.includes(field.id) === true
-    ) ?? []
+  const compatible = (field: SetupField): boolean =>
+    !field.deleted && field.sizes.includes(settings.fieldSize)
+  /** Chosen, though the division can no longer use it. */
+  const unavailable = (field: SetupField): boolean =>
+    !compatible(field) && settings.fieldIds?.includes(field.id) === true
   const addField = (): void => {
     setPicking(true)
   }
@@ -458,12 +489,17 @@ export function ScheduleDivisionScreen({
     <Screen scrollRef={page} onScroll={handoff.handleScroll}>
       <MoveScope
         style={styles.page}
-        arrangement={dateArrangement({
-          error: errorLine,
-          windows,
-          blackouts: settings.blackouts,
-          timedBlackouts: settings.timedBlackouts
-        })}
+        arrangement={[
+          dateArrangement({
+            error: errorLine,
+            windows,
+            blackouts: settings.blackouts,
+            timedBlackouts: settings.timedBlackouts
+          }),
+          listedFields
+            .map(field => `${field.id}/${String(unavailable(field))}`)
+            .join(' ')
+        ].join('\n')}
       >
         <View ref={handoff.ref}>
           <Text accessibilityRole="header" style={styles.title}>
@@ -542,43 +578,7 @@ export function ScheduleDivisionScreen({
             save({ blackouts }, 'Blackout days saved.')
           }}
         />
-        <Moved style={styles.group}>
-          <StepHeader step={steps.size} title="Choose required field size" />
-          {/* The scope around the card, so the card draws its dividers
-            between the rows. */}
-          <CardThemeScope>
-            <ListCard>
-              {FIELD_SIZES.map(size => (
-                <CheckRow
-                  key={size}
-                  role="radio"
-                  label={fieldSizeLabel(size)}
-                  accessibilityLabel={`Required field size ${fieldSizeLabel(size)}`}
-                  checked={settings.fieldSize === size}
-                  disabled={busy}
-                  onToggle={() => {
-                    // One size is chosen at a time: the chosen one stays.
-                    if (settings.fieldSize !== size)
-                      save(
-                        current => ({
-                          fieldSize: size,
-                          fieldIds: (current.fieldIds ?? []).filter(
-                            id =>
-                              setup?.fields.some(
-                                field =>
-                                  field.id === id &&
-                                  !field.deleted &&
-                                  field.sizes.includes(size)
-                              ) === true
-                          )
-                        }),
-                        'Field size saved.'
-                      )
-                  }}
-                />
-              ))}
-            </ListCard>
-          </CardThemeScope>
+        <Moved>
           <StepHeader
             step={steps.fields}
             title="Select fields to use"
@@ -594,172 +594,121 @@ export function ScheduleDivisionScreen({
                 : undefined
             }
           />
-          {setup == null || listedFields.length === 0 ? (
-            // An empty list has no empty card, and its add is a pill of its own.
-            <BluePillButton
-              label="Add Field"
-              accessibilityLabel="Add a field from the registry"
-              onPress={addField}
-            />
-          ) : (
-            <CardThemeScope>
-              <ListCard>
-                {listedFields.map(field => {
-                  const compatible =
-                    !field.deleted && field.sizes.includes(settings.fieldSize)
-                  return (
-                    <View
-                      key={field.id}
-                      style={!compatible ? styles.unavailable : undefined}
-                    >
-                      <CheckRow
-                        label={placeLabel(field)}
-                        detail={setupFieldDetail(field)}
-                        checked={settings.fieldIds?.includes(field.id) ?? false}
-                        disabled={busy || !compatible}
-                        onToggle={() => {
-                          const selecting =
-                            settings.fieldIds?.includes(field.id) !== true
+        </Moved>
+        <Reveal shown={listedFields.length > 0} gapBefore={theme.rem(1)}>
+          {setup != null && (
+            <FieldRowsCard
+              fields={listedFields}
+              sizeOf={field => String(unavailable(field))}
+              row={field => {
+                const usable = compatible(field)
+                return (
+                  <View style={!usable && styles.unavailable}>
+                    <CheckRow
+                      label={placeLabel(field)}
+                      detail={setupFieldDetail(field)}
+                      checked={settings.fieldIds?.includes(field.id) ?? false}
+                      disabled={busy || !usable}
+                      onToggle={() => {
+                        const selecting =
+                          settings.fieldIds?.includes(field.id) !== true
+                        save(
+                          current => ({
+                            fieldIds: selecting
+                              ? [
+                                  ...new Set([
+                                    ...(current.fieldIds ?? []),
+                                    field.id
+                                  ])
+                                ]
+                              : (current.fieldIds ?? []).filter(
+                                  id => id !== field.id
+                                )
+                          }),
+                          'Fields saved.'
+                        )
+                      }}
+                    />
+                    <Reveal shown={unavailable(field)}>
+                      <DangerText
+                        label="Remove selection"
+                        accessibilityLabel={`Remove unavailable selection ${placeLabel(field)}`}
+                        disabled={busy}
+                        onPress={() => {
                           save(
                             current => ({
-                              fieldIds: selecting
-                                ? [
-                                    ...new Set([
-                                      ...(current.fieldIds ?? []),
-                                      field.id
-                                    ])
-                                  ]
-                                : (current.fieldIds ?? []).filter(
-                                    id => id !== field.id
-                                  )
+                              fieldIds: (current.fieldIds ?? []).filter(id =>
+                                divisionFields(
+                                  setup.fields.filter(
+                                    available => !available.deleted
+                                  ),
+                                  current
+                                ).some(available => available.id === id)
+                              )
                             }),
                             'Fields saved.'
                           )
                         }}
                       />
-                      {!compatible &&
-                        settings.fieldIds?.includes(field.id) === true && (
-                          <DangerText
-                            label="Remove selection"
-                            accessibilityLabel={`Remove unavailable selection ${placeLabel(field)}`}
-                            disabled={busy}
-                            onPress={() => {
-                              save(
-                                current => ({
-                                  fieldIds: (current.fieldIds ?? []).filter(
-                                    id =>
-                                      divisionFields(
-                                        setup.fields.filter(
-                                          available => !available.deleted
-                                        ),
-                                        current
-                                      ).some(available => available.id === id)
-                                  )
-                                }),
-                                'Fields saved.'
+                    </Reveal>
+                    {!field.ours && setup.addedFieldIds.includes(field.id) && (
+                      <DangerText
+                        label="Remove"
+                        accessibilityLabel={`Remove ${placeLabel(field)} from the list`}
+                        disabled={busy}
+                        onPress={() => {
+                          run(async () => {
+                            await persist(current => ({
+                              fieldIds: (current.fieldIds ?? []).filter(
+                                id => id !== field.id
                               )
-                            }}
-                          />
-                        )}
-                      {!field.ours &&
-                        setup.addedFieldIds.includes(field.id) && (
-                          <DangerText
-                            label="Remove"
-                            accessibilityLabel={`Remove ${placeLabel(field)} from the list`}
-                            disabled={busy}
-                            onPress={() => {
-                              run(async () => {
-                                await persist(current => ({
-                                  fieldIds: (current.fieldIds ?? []).filter(
-                                    id => id !== field.id
-                                  )
-                                }))
-                                const next = await client.saveScheduleSetup(
-                                  leagueId,
-                                  {
-                                    divisionIds: setup.divisionIds,
-                                    fieldIds: liveFieldIds(setup).filter(
-                                      id => id !== field.id
-                                    ),
-                                    // Named, so another admin's added field stays.
-                                    removedFieldIds: [field.id]
-                                  }
-                                )
-                                if (
-                                  active.current &&
-                                  currentKey.current === screenKey
-                                )
-                                  setSetup(next)
-                              }, 'Field removed.').catch(() => undefined)
-                            }}
-                          />
-                        )}
-                    </View>
-                  )
-                })}
-              </ListCard>
-            </CardThemeScope>
+                            }))
+                            const next = await client.saveScheduleSetup(
+                              leagueId,
+                              {
+                                divisionIds: setup.divisionIds,
+                                fieldIds: liveFieldIds(setup).filter(
+                                  id => id !== field.id
+                                ),
+                                // Named, so another admin's added field stays.
+                                removedFieldIds: [field.id]
+                              }
+                            )
+                            if (
+                              active.current &&
+                              currentKey.current === screenKey
+                            )
+                              setSetup(next)
+                          }, 'Field removed.').catch(() => undefined)
+                        }}
+                      />
+                    )}
+                  </View>
+                )
+              }}
+            />
           )}
-          <StepHeader
-            step={steps.exhibition}
-            title="Select exhibition teams"
-            note={String(division.exhibitionTeams)}
-          />
-          <Text style={styles.meta}>
-            Check the teams that play only exhibition games. Each other team
-            plays its exhibition games against them.
-          </Text>
-          {division.teams.length === 0 ? (
-            <Text style={styles.meta}>This division has no teams yet.</Text>
-          ) : (
-            <CardThemeScope>
-              <ListCard>
-                {division.teams.map(team => (
-                  <CheckRow
-                    key={team.id}
-                    label={team.name}
-                    detail={team.exhibition ? 'Exhibition team' : 'Participant'}
-                    checked={team.exhibition}
-                    disabled={busy}
-                    onToggle={() => {
-                      run(async () => {
-                        await client.setExhibitionTeam(
-                          division.id,
-                          team.id,
-                          !team.exhibition
-                        )
-                        const teams = division.teams.map(item =>
-                          item.id === team.id
-                            ? { ...item, exhibition: !team.exhibition }
-                            : item
-                        )
-                        const flagged = teams.filter(
-                          item => item.exhibition
-                        ).length
-                        if (!active.current || currentKey.current !== screenKey)
-                          return
-                        setDivision({
-                          ...currentDivision.current!,
-                          teams,
-                          exhibitionTeams: flagged,
-                          participants: teams.length - flagged
-                        })
-                      }, `${team.name} saved.`).catch(() => undefined)
-                    }}
-                  />
-                ))}
-              </ListCard>
-            </CardThemeScope>
-          )}
-          {onOpenPractices != null && (
+        </Reveal>
+        {/* An empty list has no empty card, and its add is a pill of its own. */}
+        <Reveal shown={listedFields.length === 0} gapBefore={theme.rem(1)}>
+          <Moved>
+            <BluePillButton
+              label="Add Field"
+              accessibilityLabel="Add a field from the registry"
+              onPress={addField}
+            />
+          </Moved>
+        </Reveal>
+        {onOpenPractices != null && (
+          <Moved style={styles.group}>
             <PracticesStep
               client={client}
               divisionId={divisionId}
               step={steps.practices}
               onOpen={onOpenPractices}
             />
-          )}
-        </Moved>
+          </Moved>
+        )}
       </MoveScope>
       {picking && setup != null && (
         <FieldPickerScene
@@ -829,6 +778,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontFamily: theme.semiBoldTextFont
   },
   unavailable: { opacity: 0.4 },
+  // As a row's subtitle.
+  summary: {
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.875),
+    color: theme.secondaryTextColor
+  },
   lit: { opacity: 1 },
   group: { gap: theme.rem(1) },
   // At its own width under the pill that adds a window, as that pill is.

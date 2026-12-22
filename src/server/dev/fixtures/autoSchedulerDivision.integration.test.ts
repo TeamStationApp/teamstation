@@ -10,6 +10,7 @@ import { makeId } from '../../../common/ids'
 import { passwordBytes } from '../../../common/passwordProtocol'
 import type { PracticePreparation } from '../../../common/practicePreviews'
 import { buildPractices } from '../../../common/practiceScheduler/buildPractices'
+import { asPracticeSettings } from '../../../common/practiceSettings'
 import type { ClearReview } from '../../../common/scheduleClearing'
 import { wallInstant } from '../../../common/weeklyHours'
 import { migrations } from '../../../migrate/migrations'
@@ -152,7 +153,7 @@ describe('auto-scheduler-division world', function () {
     const ids = world.ids
     const divisions = await the()
       .selectFrom('division_practice_settings')
-      .select(['division_id', 'field_ids', 'practice_minutes'])
+      .select(['division_id', 'field_ids', 'blocks'])
       .where('division_id', 'in', [ids.practiceDivision, ids.practicePlayoffs])
       .execute()
     expect(divisions).length(2)
@@ -161,7 +162,13 @@ describe('auto-scheduler-division world', function () {
         ids.practiceNorth,
         ids.practiceSouth
       ])
-      expect(division.practice_minutes).equals(90)
+      const [block] = asPracticeSettings({ blocks: division.blocks }).blocks
+      expect(division.blocks).deep.equals([block])
+      expect(block).deep.includes({
+        practiceMinutes: 90,
+        sameSlot: true,
+        shareTeams: 0
+      })
     }
     const coaches = await the()
       .selectFrom('scope_roles')

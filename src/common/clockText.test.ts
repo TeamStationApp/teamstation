@@ -1,7 +1,13 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { clockLabel, compactClockLabel, parseClock } from './clockText'
+import {
+  clockLabel,
+  compactClockLabel,
+  parseClock,
+  parseTimeRange,
+  timeRangeText
+} from './clockText'
 
 const start = { role: 'start', minuteStep: 5 } as const
 const end = { role: 'end', minuteStep: 5 } as const
@@ -90,6 +96,59 @@ describe('typed times', () => {
       '23:30'
     )
     expect(parseClock('0:01', end)).equals('24:00')
+  })
+})
+
+describe('typed time ranges', () => {
+  it('reads a range written with a dash, a word or a line each, on 30-minute steps', () => {
+    for (const [text, from, until] of [
+      ['4 pm - 7 pm', '16:00', '19:00'],
+      ['4:30-7:30', '16:30', '19:30'],
+      ['430-7', '16:30', '19:00'],
+      ['4:15-6', '16:30', '18:00'],
+      ['4:30 PM\n7:00 PM', '16:30', '19:00'],
+      ['4–7', '16:00', '19:00'],
+      ['4 — 7', '16:00', '19:00'],
+      ['4 to 7', '16:00', '19:00'],
+      ['16:30-19', '16:30', '19:00']
+    ])
+      expect(parseTimeRange(text), text).deep.equals({
+        start: from,
+        end: until
+      })
+  })
+
+  it('takes an hour from 1 to 9 as an afternoon’s, 10 and 11 as morning, and 12 as noon, unless either side says', () => {
+    expect(parseTimeRange('10-12')).deep.equals({
+      start: '10:00',
+      end: '12:00'
+    })
+    expect(parseTimeRange('11-1')).deep.equals({ start: '11:00', end: '13:00' })
+    expect(parseTimeRange('8-10 am')).deep.equals({
+      start: '08:00',
+      end: '10:00'
+    })
+    expect(parseTimeRange('7 p.m. - 10')).deep.equals({
+      start: '19:00',
+      end: '22:00'
+    })
+    // 9 PM to 11 AM.
+    expect(parseTimeRange('9-11')).equals('order')
+  })
+
+  it('reads midnight to midnight as all day, and its own text back', () => {
+    const allDay = { start: '00:00', end: '24:00' }
+    expect(parseTimeRange('12:00 AM\n12:00 AM')).deep.equals(allDay)
+    expect(timeRangeText('00:00', '24:00')).equals('12:00 AM - 12:00 AM')
+    expect(parseTimeRange(timeRangeText('00:00', '24:00'))).deep.equals(allDay)
+    expect(timeRangeText('16:30', '19:00')).equals('4:30 PM - 7:00 PM')
+  })
+
+  it('says whether text is no range or one that ends before it starts', () => {
+    for (const text of ['7-4', '4-4:10', '5 pm - 5 pm'])
+      expect(parseTimeRange(text), text).equals('order')
+    for (const text of ['', 'abc', '4', '4-5-6', '4-x', '13 pm - 2', '4\n'])
+      expect(parseTimeRange(text), text).equals('notTime')
   })
 })
 

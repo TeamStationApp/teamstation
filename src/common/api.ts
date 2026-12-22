@@ -6401,7 +6401,7 @@ export class TeamStationClient {
         encodeURIComponent(leagueId) +
         '/practice-previews/preparations',
       asPracticePreparation,
-      { divisionIds }
+      { divisionIds, supportsRunInput: true }
     )
     const path = '/practice-previews/' + encodeURIComponent(prepared.id)
     let sent = false

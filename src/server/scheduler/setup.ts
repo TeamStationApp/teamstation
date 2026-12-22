@@ -11,6 +11,7 @@ import {
   type ScheduleSettings,
   type ScheduleSetup,
   type ScheduleSetupChoice,
+  type SetupDivision,
   type SetupField,
   windowRange
 } from '../../common/divisionScheduling'
@@ -407,8 +408,8 @@ export async function chosenDivisionIds(
 
 /**
  * The teams the scheduler gives a division's games: its active and
- * parent-managed teams, not merged away. Each is a participant; the
- * exhibition flag is kept for the Set screen and the division's own pages.
+ * parent-managed teams, not merged away. Each is a participant; the setup
+ * answers the exhibition flag for installed apps.
  */
 export async function schedulingTeams(
   db: Db,
@@ -577,6 +578,21 @@ export async function setupFields(
 }
 
 /**
+ * A setup as the server answers it: `ScheduleSetup`, and on each division
+ * what installed apps require to read one, the count of its flagged
+ * exhibition teams and each team's flag. This app's `asScheduleSetup` drops
+ * both.
+ */
+interface AnsweredSetup extends Omit<ScheduleSetup, 'divisions'> {
+  divisions: Array<
+    Omit<SetupDivision, 'teams'> & {
+      exhibitionTeams: number
+      teams: Array<SetupDivision['teams'][number] & { exhibition: boolean }>
+    }
+  >
+}
+
+/**
  * A league's Auto-Scheduler setup: its divisions with their settings and team
  * counts; the fields of its venues, every field it added from another
  * venue, chosen or not, and any other field already chosen; and the divisions
@@ -586,7 +602,7 @@ export async function scheduleSetup(
   db: Db,
   leagueId: string,
   clock: Clock = realClock
-): Promise<ScheduleSetup> {
+): Promise<AnsweredSetup> {
   const chosen = await db
     .selectFrom('league_schedule_setups')
     .select([
@@ -680,7 +696,6 @@ export async function scheduleSetup(
           timezone: division.timezone,
           // Every active team is scheduled, flagged or not.
           participants: teams.length,
-          // Read only by the Set screen's exhibition step.
           exhibitionTeams: teams.filter(team => team.exhibition).length,
           teams,
           saved: found.saved,
@@ -716,7 +731,7 @@ export async function saveScheduleSetup(
   leagueId: string,
   choice: ScheduleSetupChoice,
   clock: Clock = realClock
-): Promise<ScheduleSetup> {
+): Promise<AnsweredSetup> {
   // One transaction under the league's lock: the divisions lose a dropped
   // field together with the setup row, and no other save lands in between.
   return await atomic(db, async trx => {
@@ -730,7 +745,7 @@ async function writeScheduleSetup(
   leagueId: string,
   choice: ScheduleSetupChoice,
   clock: Clock
-): Promise<ScheduleSetup> {
+): Promise<AnsweredSetup> {
   if (choice.divisionIds != null && choice.divisionIds.length > 0) {
     const own = await db
       .selectFrom('divisions')

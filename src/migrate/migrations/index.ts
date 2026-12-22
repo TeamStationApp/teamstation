@@ -163,6 +163,7 @@ import { migration141VenueMainFields } from './141venueMainFields'
 import { migration142OpenByDefault } from './142openByDefault'
 import { migration143SeasonsToDivisions } from './143seasonsToDivisions'
 import { migration144ThinSeasons } from './144thinSeasons'
+import { migration145PracticeWindows } from './145practiceWindows'
 
 /** Every migration, in the order they were written. */
 export const migrations: Migration[] = [
@@ -329,5 +330,6 @@ export const migrations: Migration[] = [
   migration141VenueMainFields,
   migration142OpenByDefault,
   migration143SeasonsToDivisions,
-  migration144ThinSeasons
+  migration144ThinSeasons,
+  migration145PracticeWindows
 ]
