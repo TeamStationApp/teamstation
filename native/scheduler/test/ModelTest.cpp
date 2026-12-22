@@ -1373,6 +1373,24 @@ TEST_CASE("field priorities: the numbers a division is sent, in tenths, and the 
   CHECK_THROWS(fixtures::context(run));
 }
 
+TEST_CASE("field priorities: equal numbers run the solves and phases of none") {
+  Run run = oakFields(8, 4);
+  Ranked none;
+  none.settle(run);
+  CHECK(none.solves.count("fieldPriority") == 0);
+  rank(run, 0, 50, 50);
+  rank(run, 1, 50, 50);
+  Ranked equal;
+  equal.settle(run);
+  CHECK(equal.steps == none.steps);
+  CHECK(equal.solves == none.solves);
+  // Numbers that differ add a phase for each level.
+  rank(run, 1, 50, 40);
+  Ranked differing;
+  differing.settle(run);
+  CHECK(std::count(differing.steps.begin(), differing.steps.end(), "fieldPriority") == 2);
+}
+
 TEST_CASE("field priorities: a field with one slot goes to the division with the higher number on it") {
   // 10U has Oak North 5 and Oak South 4, 12U 2 and 1, and each one game.
   Run run = oakFields(2, 1);
