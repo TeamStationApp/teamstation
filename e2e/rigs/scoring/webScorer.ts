@@ -1,4 +1,5 @@
 import type { Emulation } from '../../core/browserCdp'
+import type { FixtureManifest } from '../../core/fixtures'
 import { HarnessError } from '../../core/result'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import type { HTTPRequest, Page } from '../../core/web'
@@ -6,6 +7,7 @@ import type { FieldDriver } from '../fieldPointer'
 import { scriptLiteral } from '../pageScript'
 import { installRequestWatch, openLines, requestsNow } from '../requestWatch'
 import { tapPoint } from '../tapPoint'
+import { GameWrites } from './gameWrites'
 import {
   fieldDriver,
   openScoringBrowser,
@@ -27,6 +29,12 @@ export interface ScorerWatch extends WatchOptions {
   watchRequests?: boolean
 }
 
+/** What `watchWrites` needs beside the page: the game, and who reads its stored state. */
+export interface WatchedWorld {
+  ctx: HarnessContext
+  world: FixtureManifest
+}
+
 /** The writes a page has sent: how many so far, and those still open. */
 interface Writes {
   sent: number
@@ -43,7 +51,12 @@ export interface WebScorer {
   m: any
   page: Page
   session: WebSession
-  /** Opens `path` on the stack's web build. */
+  /**
+   * Opens `path` on the stack's web build. With `watchWrites`, the game's
+   * page or its scoring screen, both through the game's page, where the watch
+   * goes in: the scoring screen is then reached by taps, so all of its life
+   * is watched. It fails while the page now open has writes not settled.
+   */
   go: (path: string) => Promise<void>
   /** Presses the visible, enabled control labelled `label`, once it is still. */
   click: (label: string) => Promise<void>
@@ -66,6 +79,17 @@ export interface WebScorer {
   openWrites: () => Promise<string[]>
   /** How many writes it has sent, and those still open. */
   writeLog: () => Promise<Writes>
+  /**
+   * What the game's pages wrote, and what moved in the stored game; needs
+   * `watchWrites`. A row settles each page `go` loads before it loads another
+   * or ends.
+   */
+  readonly game: GameWrites
+  /**
+   * With `watchWrites`, fails unless the last page's writes were settled: the
+   * end of every such row. Without it, nothing.
+   */
+  finished: () => Promise<void>
 }
 
 const pause = async (ms: number): Promise<void> => {
@@ -91,7 +115,18 @@ const LOCATE = `(css) => {
     if (r.width === 0 || r.height === 0) continue
     const inView = r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth
     if (!inView) return 'scroll'
-    if (!node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) return null
+    const x = r.x + r.width / 2, y = r.y + r.height / 2
+    if (!node.contains(document.elementFromPoint(x, y))) {
+      // Under something, which may go; or scrolled out of a list of its own.
+      for (let box = node.parentElement; box; box = box.parentElement) {
+        const { overflowX, overflowY } = getComputedStyle(box)
+        const b = box.getBoundingClientRect()
+        const scrolls = overflow => overflow === 'auto' || overflow === 'scroll'
+        if (scrolls(overflowY) && (y < b.top || y > b.bottom)) return 'scroll'
+        if (scrolls(overflowX) && (x < b.left || x > b.right)) return 'scroll'
+      }
+      return null
+    }
     return [r.x, r.y, r.width, r.height]
   }
   return null
@@ -141,28 +176,41 @@ function leavePage(): void {
 }
 
 /** Puts the request watch in the page once it is a new one that has its API client. */
-const watchLoadedPage = sent(`() => {
+const watchLoadedPage = sent(`bodies => {
   if (window.__scorerLeft === true) return false
-  if (window.__requestWatch == null) (${installRequestWatch.toString()})()
+  if (window.__requestWatch == null) (${installRequestWatch.toString()})(bodies)
   return true
 }`)
 
 /**
  * A scorer over an open session: what `openWebScorer` hands back. It reads
  * `page` when given one, else the session's Mason page; the open writes are
- * counted only with `watchRequests`, from each `go` on, or `observeNetwork`,
- * on a session opened with it.
+ * counted only with `watchRequests` or `watchWrites`, from each `go` on, or
+ * `observeNetwork`, on a session opened with it. `watchWrites` needs `watched`,
+ * the game's world.
  */
 export function webScorer(
   session: WebSession,
   origin: string,
-  asked: ScorerWatch & { page?: Page } = {}
+  asked: ScorerWatch & { page?: Page; watched?: WatchedWorld } = {}
 ): WebScorer {
   const { m } = session
   const watched = asked.observeNetwork === true
-  const inPage = asked.watchRequests === true
+  const settles = asked.watchWrites === true || asked.watchWrites === 'bodies'
+  const inPage = asked.watchRequests === true || settles
   if (watched && inPage)
-    throw new Error('A row relies on observeNetwork or watchRequests, not both')
+    throw new Error(
+      'A row relies on observeNetwork or on watchRequests and watchWrites, not both'
+    )
+  if (settles && asked.watched == null)
+    throw new Error('watchWrites needs the world of the game it watches')
+  const game = settles
+    ? new GameWrites({
+        ...asked.watched!,
+        web: session.web,
+        bodies: asked.watchWrites === 'bodies'
+      })
+    : undefined
   const page =
     asked.page ?? pageFor(session, watched ? { observeNetwork: true } : {})
   // Each write and when it was sent. A response answers it: puppeteer can
@@ -214,22 +262,50 @@ export function webScorer(
         })
     }
   }
+  const click = async (label: string): Promise<void> => {
+    await pressControl(m, page, enabled(label), label)
+  }
+  const load = async (path: string, watch: boolean): Promise<void> => {
+    if (watch) await session.web.evaluate(leavePage)
+    await m.openLink({ link: `${origin}${path}` })
+    if (watch)
+      await session.web.waitFor(
+        watchLoadedPage,
+        { timeout: 30000, pollMs: 100 },
+        asked.watchWrites === 'bodies'
+      )
+  }
   return {
     m,
     page,
     session,
     go: async path => {
-      if (inPage) await session.web.evaluate(leavePage)
-      await m.openLink({ link: `${origin}${path}` })
-      if (inPage)
-        await session.web.waitFor(watchLoadedPage, {
-          timeout: 30000,
-          pollMs: 100
-        })
+      if (game == null) {
+        await load(path, inPage)
+        return
+      }
+      if (path === '/') {
+        // The way to the sign-in, before the game: it is no page of it.
+        await game.finished()
+        await load(path, false)
+        return
+      }
+      if (path !== game.page && path !== game.score)
+        throw new Error(
+          `watchWrites watches ${game.page} and its scoring screen, not ${path}`
+        )
+      await game.leaving()
+      await load(game.page, true)
+      await game.loaded()
+      if (path === game.page) return
+      await click('Score')
+      await click('Full game scoring')
+      await page.waitForFunction(
+        `location.pathname === ${scriptLiteral(game.score)}`,
+        { timeout: 30000 }
+      )
     },
-    click: async label => {
-      await pressControl(m, page, enabled(label), label)
-    },
+    click,
     press: async (css, what) => {
       await pressControl(m, page, css, what ?? css)
     },
@@ -242,33 +318,60 @@ export function webScorer(
     field: () => fieldDriver(m),
     writes: async () => (await writeLog()).open.length,
     openWrites: async () => (await writeLog()).open,
-    writeLog
+    writeLog,
+    get game() {
+      if (game == null) throw unwatched("the game's writes", 'watchWrites or ')
+      return game
+    },
+    finished: async () => {
+      await game?.finished()
+    }
   }
 }
 
 /**
  * The stack's web build in a browser at `size`, signed in as `role` of a
  * world the scenario seeded, through the real password form. A row that
- * waits for its saves asks for `watchRequests`; one that needs the page's
- * requests from its load on, or their answers, for `observeNetwork`.
+ * waits for its saves asks for `watchRequests`; one that says what its pages
+ * wrote, for `watchWrites`, with the game's `world`; one that needs the
+ * page's requests from its load on, or their answers, for `observeNetwork`.
  */
 export async function openWebScorer(
   ctx: HarnessContext,
   role: string,
   size = { width: 1200, height: 900 },
-  { watchRequests, ...asked }: Emulation & ScorerWatch = {}
+  {
+    watchRequests,
+    watchWrites,
+    world,
+    ...asked
+  }: Emulation & ScorerWatch & { world?: FixtureManifest } = {}
 ): Promise<WebScorer> {
   const { session, page } = await openScoringBrowser(ctx, size, asked)
   page.setDefaultTimeout(15000)
   const scorer = webScorer(session, ctx.stack.origin, {
     page,
     observeNetwork: asked.observeNetwork,
-    watchRequests
+    watchRequests,
+    watchWrites,
+    watched: world == null ? undefined : { ctx, world }
   })
   // The sign-in's page is no scoring page: nothing on it is watched.
   await session.m.openLink({ link: `${ctx.stack.origin}/` })
   await ctx.signIn(role, session.m)
   return scorer
+}
+
+/**
+ * Runs `work` on an open game, then fails unless the writes of its last page
+ * were settled: for a rig that opens a game without a `with…` of its own.
+ */
+export async function accounted<T extends { scorer: WebScorer }>(
+  game: T,
+  work: (game: T) => Promise<void>
+): Promise<void> {
+  await work(game)
+  await game.scorer.finished()
 }
 
 /**

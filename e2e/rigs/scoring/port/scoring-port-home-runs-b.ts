@@ -79,7 +79,7 @@ export async function openFieldGame(
   ctx: HarnessContext,
   size = { width: 1200, height: 900 },
   touch = false,
-  { observeNetwork }: WatchOptions = {}
+  watch: WatchOptions = {}
 ): Promise<FieldGame> {
   const world = await ctx.fixture('scoring-field')
   // Sign-ins are rate limited, and a sweep signs many scorers in at once.
@@ -87,17 +87,22 @@ export async function openFieldGame(
     clear: ['password', 'passwordParameters']
   })
   const { session, page } = await openScoringBrowser(ctx, size, {
-    observeNetwork,
+    observeNetwork: watch.observeNetwork,
     ...(touch ? { touch: size } : {})
   })
   page.setDefaultTimeout(15000)
-  const scorer = webScorer(session, ctx.stack.origin, { page, observeNetwork })
+  const scorer = webScorer(session, ctx.stack.origin, {
+    page,
+    observeNetwork: watch.observeNetwork,
+    watchWrites: watch.watchWrites,
+    watched: { ctx, world }
+  })
   await scorer.go('/')
   await ctx.signIn('scorer', session.m)
   // Watched from the scoring screen on: the sign-in's own writes are the
   // password form's, not the scoring screen's.
-  const unexpected = requestList<string>({ observeNetwork }, '`unexpected`')
-  if (observeNetwork === true) watchWrites(page, unexpected)
+  const unexpected = requestList<string>(watch, '`unexpected`')
+  if (watch.observeNetwork === true) watchWrites(page, unexpected)
   const gameId = world.ids.game
   await scorer.go(`/games/${gameId}/score`)
   return {
