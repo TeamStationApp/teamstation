@@ -24,8 +24,13 @@ import { ActionRow, CardThemeScope } from './ActionRow'
 import { dateLabel } from './BlackoutDatesEditor'
 import { BluePillButton } from './BluePillButton'
 import { CrossFade } from './CrossFade'
-import { DangerText } from './DangerText'
-import { DateRangeDialog, DateRangeRow, dateRangeText } from './DateRangeRow'
+import { ControlsBusy, LIT, RemoveText } from './DangerText'
+import {
+  DateRangeDialog,
+  DateRangeRow,
+  type DateRangeRowProps,
+  dateRangeText
+} from './DateRangeRow'
 import { ListCard } from './ListCard'
 import {
   CarriedFade,
@@ -37,7 +42,7 @@ import {
 } from './Moved'
 import { useKeptDialog } from './PickerDialog'
 import { useReorderedTransition } from './presenceMotion'
-import { Reveal, useLeaving } from './Reveal'
+import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 import {
   WeekScheduleBlocks,
   type WeekScheduleBlocksProps
@@ -137,6 +142,20 @@ function WindowWeek(
   )
 }
 
+/** A window's Dates row, which reads `ControlsBusy` itself. */
+function WindowDates(
+  props: Omit<DateRangeRowProps, 'title' | 'emptyText' | 'busy'>
+): React.ReactElement {
+  return (
+    <DateRangeRow
+      {...props}
+      title="Dates"
+      emptyText={LEGACY_NAME}
+      busy={useContext(ControlsBusy)}
+    />
+  )
+}
+
 /** Whether two plain values (JSON's kinds: records, arrays and scalars) are equal. */
 export function sameJson(a: unknown, b: unknown): boolean {
   if (a === b) return true
@@ -167,11 +186,20 @@ interface HeldWindow<W> {
 const heldKey = (held: HeldWindow<unknown>): string => held.id
 
 /**
+ * How many lists of windows are remembered: more than the changes a reader
+ * makes while one save is out.
+ */
+const REMEMBERED = 20
+
+/**
  * Which window is which as their dates change: an identity stands at one
- * start, and each start remembers the last identity that stood there.
+ * start, and each start remembers the last identity that stood there. The
+ * lists before each change are remembered too, for the host to put back.
  */
 class WindowIdentities {
   private minted = 0
+  /** The lists as each change found them and as it left them, newest last. */
+  private readonly past: Array<ReadonlyArray<HeldWindow<DateWindow>>> = []
   private readonly standing = new Map<string, string>()
   private readonly seen = new Map<string, string>()
 
@@ -192,17 +220,40 @@ class WindowIdentities {
     }
   }
 
+  /** A change made `given` of `before`, which stands before its host answers. */
+  change(
+    before: ReadonlyArray<HeldWindow<DateWindow>>,
+    given: ReadonlyArray<HeldWindow<DateWindow>>
+  ): void {
+    const { past } = this
+    if (!sameJson(past.at(-1), before)) past.push(before)
+    past.push(given)
+    if (past.length > REMEMBERED) past.splice(0, past.length - REMEMBERED)
+    this.stand(given)
+  }
+
   forget(): void {
+    this.past.length = 0
     this.standing.clear()
     this.seen.clear()
   }
 
   /**
-   * An identity for each window: the one standing at its start, else one
-   * that stood there before and is no other's (a refused save putting the
-   * old dates back), else a new one.
+   * An identity for each window. Windows that are all as a change left or
+   * found them have the ones they had then: refused saves put back the list
+   * from before several changes, in which another window may since have taken
+   * a start. Otherwise the one standing at its start, else one that stood
+   * there before and is no other's, else a new one.
    */
   match(windows: readonly DateWindow[]): string[] {
+    for (let index = this.past.length - 1; index >= 0; index--) {
+      const held = this.past[index]
+      if (
+        held.length === windows.length &&
+        held.every(({ window }, at) => sameJson(window, windows[at]))
+      )
+        return held.map(heldKey)
+    }
     const taken = new Set<string>()
     const take = (id: string | undefined): string | undefined => {
       if (id == null || taken.has(id)) return undefined
@@ -306,9 +357,6 @@ function headerText({ from, until }: DateWindowRange, today: string): string {
 /** A control's look, which cross-fades as it is locked or not. */
 const lockId = (locked: boolean): string => (locked ? 'locked' : 'live')
 
-/** A control that can't be pressed only while a write is out keeps its look. */
-const LIT = { opacity: 1 }
-
 /** A date with its year only where that is not today's. */
 const yearDay = (date: string, today: string): string =>
   monthDay(date, date.slice(0, 4) !== today.slice(0, 4))
@@ -345,7 +393,6 @@ interface DateWindowCardProps<W extends DateWindow> extends Pick<
   today: string
   testID?: string
   locked: boolean
-  busy: boolean
   /** Whether its calendar offers `No end date`. */
   openEnded: boolean
   /** Takes the dates or the hours, or a setting the host's `rows` change. */
@@ -355,8 +402,9 @@ interface DateWindowCardProps<W extends DateWindow> extends Pick<
 
 /**
  * One window. Memoized, with callbacks the editor keeps per window and each
- * unchanged window kept as it was (`keepWindows`): an edit draws only the
- * card whose window changed, and a save going or answering draws no card.
+ * unchanged window kept as it was (`keepWindow`): an edit draws only the
+ * card whose window changed, and a save or a write that locks draws no card
+ * as it goes or answers.
  */
 const DateWindowCard = React.memo(function DateWindowCard<
   W extends DateWindow
@@ -368,7 +416,6 @@ const DateWindowCard = React.memo(function DateWindowCard<
   today,
   testID,
   locked,
-  busy,
   openEnded,
   readOnly,
   scrollToKeyboard,
@@ -408,11 +455,9 @@ const DateWindowCard = React.memo(function DateWindowCard<
             layout={layout}
             end={
               <CarriedFade id={lockId(locked)}>
-                <DangerText
-                  label="Remove"
+                <RemoveText
                   accessibilityLabel={`Remove ${name}`}
-                  disabled={locked || busy}
-                  style={!locked && busy && LIT}
+                  locked={locked}
                   onPress={remove}
                 />
               </CarriedFade>
@@ -421,17 +466,14 @@ const DateWindowCard = React.memo(function DateWindowCard<
           <Animated.View layout={layout}>
             {/* Locked, the row has room for more of a range on one line, and is
                 another row: only a box around both can ease between them.
-                Where the range alone wraps anew, this one follows the value's
-                own, on the phones a frame behind. */}
+                Where the range alone wraps anew, this one takes each height
+                the value's own box eases to, on the phones a frame behind. */}
             <Reveal resizes eases>
               <CarriedFade id={lockId(locked)}>
-                <DateRangeRow
-                  title="Dates"
+                <WindowDates
                   {...dates}
-                  emptyText={LEGACY_NAME}
                   accessibilityLabel={`Dates of ${name}: ${dateRangeText(range, LEGACY_NAME)}`}
                   disabled={locked}
-                  busy={busy}
                   onOpen={dating.handleOpen}
                 />
               </CarriedFade>
@@ -475,6 +517,77 @@ const DateWindowCard = React.memo(function DateWindowCard<
 }) as <W extends DateWindow>(
   props: DateWindowCardProps<W>
 ) => React.ReactElement
+
+interface WindowRowProps<W extends DateWindow>
+  extends
+    Omit<DateWindowCardProps<W>, 'window' | 'layout' | 'update' | 'remove'>,
+    Omit<LeavingEntry<HeldWindow<W>>, 'key'> {
+  /** Which window it is: `key` alone would not reach it. */
+  id: string
+  /** The whole card's move, while its height stays. */
+  whole?: BaseAnimationBuilder
+  /** Its parts' in place of it (`DateWindowCardProps.layout`). */
+  parts?: BaseAnimationBuilder
+  /** The card's own steps, the same object for the editor's life. */
+  actions: Pick<DateWindowCardProps<W>, 'update' | 'remove'>
+  gone: (id: string) => void
+}
+
+/**
+ * One window's card in the box it comes and goes in. Memoized: a host that
+ * draws again, as at each key typed in a field of its own, draws none.
+ */
+const WindowRow = React.memo(function WindowRow<W extends DateWindow>({
+  id,
+  item,
+  shown,
+  fresh,
+  whole,
+  parts,
+  actions,
+  gone,
+  ...card
+}: WindowRowProps<W>): React.ReactElement {
+  return (
+    <Reveal
+      shown={shown}
+      appear={fresh}
+      gapAfter={useTheme().rem(1)}
+      layout={whole}
+      onGone={() => {
+        nextFrame(() => {
+          gone(id)
+        })
+      }}
+    >
+      {/* One that goes is drawn as it last was. */}
+      {shown && (
+        <DateWindowCard
+          {...card}
+          {...actions}
+          window={item.window}
+          layout={parts}
+        />
+      )}
+    </Reveal>
+  )
+}, standsAsItWas) as <W extends DateWindow>(
+  props: WindowRowProps<W>
+) => React.ReactElement
+
+/**
+ * Whether a row may keep what it drew. One given a move never does: a move is
+ * given only in the draw that makes it, so two changes of the page one after
+ * the other give the same one, and a row that sat out the second would jump.
+ */
+function standsAsItWas<P extends object>(before: P, now: P): boolean {
+  const keys = Object.keys(now) as Array<keyof P>
+  return (
+    !('whole' in now && now.whole != null) &&
+    keys.length === Object.keys(before).length &&
+    keys.every(key => Object.is(before[key], now[key]))
+  )
+}
 
 /**
  * The date windows of a venue, a field, a division or its practices: each one a
@@ -559,7 +672,7 @@ export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
     say('')
     const given = changed.map(({ id }, index) => ({ id, window: next[index] }))
     // Each window stands at its new start before the host answers with it.
-    identities.stand(given)
+    identities.change(latest.current, given)
     onChange(next)
     // What the host now holds, before it draws again: a second week that
     // sends in the same commit (each saving as the editor unmounts) lands
@@ -635,7 +748,9 @@ export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
       ...[...notes].map(([id, note]) => [id, note ?? ''] as const),
       [ERROR, error]
     ]),
-    shifted
+    shifted,
+    // With motion on too: one whose note changed takes no reorder's slide.
+    true
   )
   const none = held.length === 0 && empty != null
   const full = held.length >= max
@@ -646,44 +761,35 @@ export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
         <Text style={styles.empty}>{empty}</Text>
       </Reveal>
       <WindowsSaving.Provider value={saving}>
-        {cards.entries.map(({ key, item, shown, fresh }) => {
-          const index = places.get(key)
-          const own = resized.has(key)
-          return (
-            <Reveal
-              key={key}
-              shown={shown}
-              appear={fresh}
-              gapAfter={gap}
-              layout={shown && !own ? (moved ?? reordered) : undefined}
-              onGone={() => {
-                nextFrame(() => {
-                  cards.gone(key)
-                })
-              }}
-            >
-              {/* One that goes is drawn as it last was. */}
-              {index != null && (
-                <DateWindowCard
-                  window={item.window}
-                  note={notes.get(key)}
-                  layout={own ? moved : undefined}
-                  label={label}
-                  today={today}
-                  testID={testID?.(index)}
-                  locked={disabled}
-                  busy={busy}
-                  openEnded={!requireEnd}
-                  readOnly={readOnly}
-                  scrollToKeyboard={scrollToKeyboard}
-                  minuteStep={minuteStep}
-                  rows={rows}
-                  {...actionsOf(key)}
-                />
-              )}
-            </Reveal>
-          )
-        })}
+        <ControlsBusy.Provider value={busy}>
+          {cards.entries.map(({ key, item, shown, fresh }) => {
+            const index = places.get(key)
+            const own = resized.has(key)
+            return (
+              <WindowRow
+                key={key}
+                id={key}
+                item={item}
+                shown={shown}
+                fresh={fresh}
+                whole={shown && !own ? (moved ?? reordered) : undefined}
+                parts={own ? moved : undefined}
+                actions={actionsOf(key)}
+                gone={cards.gone}
+                note={notes.get(key)}
+                label={label}
+                today={today}
+                testID={index == null ? undefined : testID?.(index)}
+                locked={disabled}
+                openEnded={!requireEnd}
+                readOnly={readOnly}
+                scrollToKeyboard={scrollToKeyboard}
+                minuteStep={minuteStep}
+                rows={rows}
+              />
+            )
+          })}
+        </ControlsBusy.Provider>
       </WindowsSaving.Provider>
       <Reveal
         resizes

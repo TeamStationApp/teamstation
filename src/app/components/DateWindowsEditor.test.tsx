@@ -118,6 +118,11 @@ const saved = (): WindowPeriod[] => changes.at(-1)!
 const ranges = (windows: WindowPeriod[]): Array<Array<string | undefined>> =>
   windows.map(window => [window.from, window.until])
 
+/** Whether a line of `row` is an old one, fading out over the new. */
+const isOld = (row: Element, line: Element): boolean => {
+  const hidden = line.closest('[aria-hidden="true"]')
+  return hidden != null && row.contains(hidden)
+}
 /** Each card's header lines, in page order: its dates, then any note. */
 function headerLines(): string[][] {
   return [
@@ -128,7 +133,8 @@ function headerLines(): string[][] {
         node =>
           node.children.length === 0 &&
           node.textContent !== '' &&
-          node.textContent !== 'Remove'
+          node.textContent !== 'Remove' &&
+          !isOld(row, node)
       )
       .map(node => node.textContent!)
   )
@@ -791,9 +797,23 @@ describe('the date windows editor', () => {
     const may = { from: '2027-05-01', hours: [] }
     await open([{ from: '2027-03-01', hours }, may])
     const before = [weekProps(MARCH), weekProps(MAY)]
+    // The box each card comes and goes in, too.
+    const boxes = (): unknown[] =>
+      [MARCH, MAY].map(
+        window =>
+          propsAbove(
+            button(`Remove ${window}`).closest(
+              '[data-testid="relationship-action-row"]'
+            )!,
+            Reveal
+          )[0]
+      )
+    const boxed = boxes()
     await act(async () => {
       host.draw()
     })
+    for (const [index, box] of boxes().entries())
+      expect(box).equals(boxed[index])
     expect(weekProps(MARCH)).equals(before[0])
     expect(weekProps(MAY)).equals(before[1])
     // May's hours saved: only May's week draws, with the same callback.
@@ -1068,6 +1088,52 @@ describe('the date windows editor, as its windows come and go', () => {
     expect(boxOf(APRIL)).equals(two)
   })
 
+  it('gives each window its own card and hours back when its host refuses two re-dates, the second onto the first’s old start', async () => {
+    const MARCH_15 = 'Windows from Monday, March 15, 2027'
+    await open([
+      { from: '2027-03-01', until: '2027-03-10', hours },
+      {
+        from: '2027-03-15',
+        until: '2027-03-25',
+        hours: [{ weekday: 1, start: '16:00', end: '20:00' }, ...hours]
+      }
+    ])
+    // Off, Monday keeps its times for when it is turned on again.
+    await toggleDay(MARCH_15, 'Monday')
+    await leaveWeek()
+    await settle(1600)
+    const before = saved()
+    expect(before[1].hours).deep.equals(hours)
+    const [one, two] = [boxOf(MARCH), boxOf(MARCH_15)]
+    await redate(MARCH, '2027-04-01', '2027-04-10')
+    await redate(MARCH_15, '2027-03-01', '2027-03-11')
+    expect(boxOf(APRIL)).equals(one)
+    expect(boxOf(MARCH)).equals(two)
+    // The first save fails, and the second goes with it.
+    await act(async () => {
+      host.set(structuredClone(before))
+    })
+    expect(boxOf(MARCH)).equals(one)
+    expect(boxOf(MARCH_15)).equals(two)
+    await toggleDay(MARCH, 'Monday')
+    expect(dayHours(MARCH, 'Monday')).equals('12:00 AM to 12:00 AM')
+    await toggleDay(MARCH_15, 'Monday')
+    expect(dayHours(MARCH_15, 'Monday')).equals('4:00 PM to 8:00 PM')
+  })
+
+  it('gives a window its own card back when its host refuses a remove and the re-date after it', async () => {
+    await open([march, april])
+    const two = boxOf(APRIL)
+    await tapLabel(`Remove ${MARCH}`)
+    await redate(APRIL, '2027-03-01', '2027-03-31')
+    expect(boxOf(MARCH)).equals(two)
+    await act(async () => {
+      host.set(structuredClone([march, april]))
+    })
+    expect(boxOf(APRIL)).equals(two)
+    expect(boxOf(MARCH)).not.equals(two)
+  })
+
   it('draws a new card for a window its host adds where another moved from', async () => {
     await open([march])
     const moved = boxOf(MARCH)
@@ -1200,6 +1266,56 @@ describe('the date windows editor, as its windows come and go', () => {
     undo.push(preferMotion(true))
     await mount(<Probe />)
     expect(new Set(seen)).deep.equals(new Set([undefined]))
+  })
+
+  it('gives every card the move again when the page changes twice in a row', async () => {
+    let draw: (page: string, value: WindowPeriod[]) => void = () => undefined
+    function Host(): React.ReactElement {
+      const [[page, value], set] = useState<[string, WindowPeriod[]]>([
+        '',
+        [march, may]
+      ])
+      draw = (...next) => {
+        set(next)
+      }
+      return (
+        <MoveScope arrangement={page}>
+          <DateWindowsEditor
+            label="Windows"
+            today="2027-03-01"
+            value={value}
+            onChange={() => undefined}
+          />
+        </MoveScope>
+      )
+    }
+    const drawn = (): object =>
+      propsAbove<object>(
+        button(`Remove ${MARCH}`).closest(
+          '[data-testid="relationship-action-row"]'
+        )!,
+        Reveal
+      )[0]
+    // With Reduce Motion on something else on the page comes and goes; with
+    // motion on the cards change places and back.
+    for (const reduced of [true, false]) {
+      undo.push(preferMotion(reduced))
+      await mount(<Host />)
+      let last = drawn()
+      for (const [page, value] of [
+        ['a', reduced ? [march, may] : [may, march]],
+        ['b', [march, may]]
+      ] as Array<[string, WindowPeriod[]]>) {
+        await act(async () => {
+          draw(page, value)
+        })
+        if (reduced) expect(moveOf(MARCH)).equals(MOVE_FADE)
+        else expect(moveOf(MARCH)).not.equals(undefined)
+        expect(drawn()).not.equals(last)
+        last = drawn()
+      }
+      await unmount()
+    }
   })
 
   it('gives the move to a card’s parts, not the card, when its note joins', async () => {
@@ -1359,9 +1475,12 @@ describe('the date windows editor, as its windows come and go', () => {
       button('Add date window')
     ]
     const before = controls()
+    const [drawn] = cards(MARCH)
     await act(async () => {
       lock(true)
     })
+    // The write's going out draws the controls, not their card.
+    expect(cards(MARCH)[0]).equals(drawn)
     expect(controls()).deep.equals(before)
     for (const control of before) {
       expect(control.getAttribute('aria-disabled')).equals('true')

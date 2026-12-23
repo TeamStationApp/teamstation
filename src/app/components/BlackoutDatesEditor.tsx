@@ -7,6 +7,7 @@ import React, {
 } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import {
+  type BaseAnimationBuilder,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
@@ -32,16 +33,10 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ActionList, ActionRow } from './ActionRow'
 import { Button } from './Button'
 import { CrossFade } from './CrossFade'
-import { DangerText } from './DangerText'
+import { ControlsBusy, LIT, RemoveText } from './DangerText'
 import { DateRangePicker } from './DateRangePicker'
 import { Modal } from './Modal'
-import {
-  Moved,
-  nextFrame,
-  useMoved,
-  useMovedAround,
-  useNudge
-} from './Moved'
+import { Moved, nextFrame, useMovedAround, useNudge, useShifted } from './Moved'
 import { PickerDialog, useKeptDialog } from './PickerDialog'
 import { EASE_OUT, useReorderedTransition } from './presenceMotion'
 import { RadioMark } from './RadioMark'
@@ -239,30 +234,32 @@ export function BlackoutRangeList(
 function KeptBlackoutCards({
   dates,
   timedValue = NO_SPANS,
+  busy = false,
   ...props
 }: BlackoutRangeListProps): React.ReactElement {
   return (
-    <BlackoutCards
-      {...props}
-      dates={useKeptList(dates, sameDay)}
-      timedValue={useKeptList(timedValue, sameSpan)}
-    />
+    <ControlsBusy.Provider value={busy}>
+      <BlackoutCards
+        {...props}
+        dates={useKeptList(dates, sameDay)}
+        timedValue={useKeptList(timedValue, sameSpan)}
+      />
+    </ControlsBusy.Provider>
   )
 }
 
 /**
- * The cards, drawn only when a list, the lock, a remove or the page's
- * arrangement changes. One that comes grows in and one that goes shrinks out,
- * inert meanwhile.
+ * The cards, drawn only when a list, the lock or a remove changes, or with
+ * Reduce Motion on the page's arrangement. One that comes grows in and one
+ * that goes shrinks out, inert meanwhile.
  */
 const BlackoutCards = React.memo(function BlackoutCards({
   dates,
   timedValue = NO_SPANS,
   disabled = false,
-  busy = false,
   onRemove,
   onRemoveTimed
-}: BlackoutRangeListProps): React.ReactElement {
+}: Omit<BlackoutRangeListProps, 'busy'>): React.ReactElement {
   const gap = useTheme().rem(1)
   const minted = useRef(0)
   // The cards of the last commit, the ones still leaving included.
@@ -292,11 +289,14 @@ const BlackoutCards = React.memo(function BlackoutCards({
   })
   // Nothing here is dragged.
   const dropped = useRef(false)
-  const reordered = useReorderedTransition(
-    items.map(itemKey).join(' '),
-    dropped
+  const keys = items.map(itemKey)
+  const reordered = useReorderedTransition(keys.join(' '), dropped)
+  // A card whose own words change may change its height with them: its parts
+  // move, not the card.
+  const { moved, resized } = useMovedAround(
+    new Map(items.map(item => [item.id, `${item.title}\n${item.detail}`])),
+    useShifted(keys)
   )
-  const moved = useMoved()
   return (
     <>
       {cards.entries.map(({ key, item, shown, fresh }) => (
@@ -305,7 +305,7 @@ const BlackoutCards = React.memo(function BlackoutCards({
           shown={shown}
           appear={fresh}
           gapAfter={gap}
-          layout={shown ? (moved ?? reordered) : undefined}
+          layout={shown && !resized.has(key) ? (moved ?? reordered) : undefined}
           onGone={() => {
             nextFrame(() => {
               cards.gone(key)
@@ -317,8 +317,8 @@ const BlackoutCards = React.memo(function BlackoutCards({
             title={item.title}
             detail={item.detail}
             spoken={item.spoken}
+            layout={resized.has(key) ? moved : undefined}
             disabled={disabled}
-            busy={busy}
             onRemove={
               (item.span == null ? onRemove : onRemoveTimed) == null
                 ? undefined
@@ -337,16 +337,17 @@ const BlackoutCard = React.memo(function BlackoutCard({
   title,
   detail,
   spoken,
+  layout,
   disabled,
-  busy,
   onRemove
 }: {
   id: string
   title: string
   detail: string
   spoken: string
+  /** Its Remove's own move, when its words change (`useMovedAround`). */
+  layout?: BaseAnimationBuilder
   disabled: boolean
-  busy: boolean
   onRemove?: (id: string) => void
 }): React.ReactElement {
   return (
@@ -355,13 +356,12 @@ const BlackoutCard = React.memo(function BlackoutCard({
         title={title}
         detail={detail}
         fades
+        layout={layout}
         end={
           onRemove != null && (
-            <DangerText
-              label="Remove"
+            <RemoveText
               accessibilityLabel={`Remove blackout ${spoken}`}
-              disabled={disabled || busy}
-              style={!disabled && busy && LIT}
+              locked={disabled}
               onPress={() => {
                 onRemove(id)
               }}
@@ -372,9 +372,6 @@ const BlackoutCard = React.memo(function BlackoutCard({
     </ActionList>
   )
 })
-
-/** A control that can't be pressed only while a write is out keeps its look. */
-const LIT = { opacity: 1 }
 
 /** Blackout times are local wall times. Midnight closes the day at 24:00. */
 const halfHours = Array.from(

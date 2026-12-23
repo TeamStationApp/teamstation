@@ -4,6 +4,7 @@ import React, { act, useState } from 'react'
 
 import type { TimedBlackout } from '../../common/blackouts'
 import { rangeDates } from '../../common/venues'
+import { wordsOf } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import {
   find,
@@ -71,7 +72,7 @@ async function turnAllDay(): Promise<void> {
 function rows(): string[] {
   return [
     ...document.querySelectorAll('[data-testid="relationship-action-row"]')
-  ].map(row => (row.textContent ?? '').replace(/Remove$/, ''))
+  ].map(row => wordsOf(row).replace(/Remove$/, ''))
 }
 
 /** The props each blackout's row was last drawn with: one object a draw. */
@@ -566,7 +567,7 @@ describe('the blackout dates editor, as its blackouts come and go', () => {
       ...document.querySelectorAll<HTMLElement>(
         '[data-testid="relationship-action-row"]'
       )
-    ].find(node => node.textContent!.includes(title))
+    ].find(node => wordsOf(node).includes(title))
     expect(row, title).not.equals(undefined)
     return row!.parentElement!.parentElement!.parentElement!
   }
@@ -740,6 +741,53 @@ describe('the blackout dates editor, as its blackouts come and go', () => {
     expect(move()).equals(CROSS_FADE)
   })
 
+  it('moves the parts of a card whose words change, not the card, with Reduce Motion on', async () => {
+    undo.push(preferMotion(true), onPhone())
+    const ask = globalThis.requestAnimationFrame
+    let asked: FrameRequestCallback[] = []
+    globalThis.requestAnimationFrame = callback => asked.push(callback)
+    undo.push(() => {
+      globalThis.requestAnimationFrame = ask
+    })
+    const nextFrame = (): void => {
+      const due = asked
+      asked = []
+      for (const callback of due) callback(performance.now())
+    }
+    await mount(<Page dates={['2027-04-02', '2027-04-10']} />)
+    // Each card's own move, then its Remove's.
+    const moves = (): unknown[][] =>
+      cardProps().map((props, index) => [
+        propsAbove<{ layout?: unknown }>(
+          document.querySelectorAll('[data-testid="relationship-action-row"]')[
+            index
+          ],
+          Reveal
+        )[0].layout,
+        props.layout
+      ])
+    await act(async () => {
+      set(['2027-04-02', '2027-04-03', '2027-04-10'])
+    })
+    expect(moves()).deep.equals([
+      [undefined, CROSS_FADE],
+      [CROSS_FADE, undefined]
+    ])
+    nextFrame()
+    // A range that passes another in the list moves whole all the same.
+    await act(async () => {
+      set(['2027-04-10'], [{ ...span, date: '2027-04-08' }])
+    })
+    nextFrame()
+    await act(async () => {
+      set(rangeDates('2027-04-06', '2027-04-10'))
+    })
+    expect(moves()).deep.equals([
+      [CROSS_FADE, undefined],
+      [CROSS_FADE, undefined]
+    ])
+  })
+
   it('keeps its dialog drawn as it closes, and opens it afresh', async () => {
     const changes: string[][] = []
     await mount(<Editor initial={[]} changes={changes} />)
@@ -875,7 +923,19 @@ describe('the blackout dates editor, as its blackouts come and go', () => {
         busy={busy}
       />
     )
-    await mount(editor(true))
+    let lock: (busy: boolean) => void = () => undefined
+    function Locking(): React.ReactElement {
+      const [busy, setBusy] = useState(false)
+      lock = setBusy
+      return editor(busy)
+    }
+    await mount(<Locking />)
+    const [drawn] = cardProps()
+    await act(async () => {
+      lock(true)
+    })
+    // The write's going out draws the Remove, not its card.
+    expect(cardProps()[0]).equals(drawn)
     for (const label of [
       'Remove blackout Sunday, July 4, 2027',
       'Add blackout dates'
