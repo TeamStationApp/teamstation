@@ -12,6 +12,7 @@ import { SLOW_RATE } from './slowMotion'
 import {
   audioSession,
   forwardBufferSec,
+  refillSec,
   type VideoViewProps
 } from './videoViewProps'
 
@@ -86,6 +87,9 @@ export function VideoViewNative(props: VideoViewProps): React.ReactElement {
   handle.clearBeforeReload = Platform.OS === 'android'
   // And says it can play before it says it has a picture (`readyOnBuffer`).
   handle.readyOnBuffer = Platform.OS === 'android'
+  // And forgets it ran dry once the grid pauses it, so the grid waits out the
+  // rest of its restart buffer itself (`refillSec`). AVPlayer takes neither.
+  handle.refillSec = Platform.OS === 'android' ? refillSec(buffer) : 0
   const playerRef = useRef<VideoRef | null>(null)
 
   const takePlayer = useCallback(
@@ -144,6 +148,7 @@ export function VideoViewNative(props: VideoViewProps): React.ReactElement {
 
   const aheadSec = buffer?.aheadSec
   const startSec = buffer?.startSec
+  const rebufferSec = buffer?.rebufferSec
   const behindSec = buffer?.behindSec
   const heapShare = buffer?.heapShare
   const videoSource = useMemo(
@@ -152,11 +157,21 @@ export function VideoViewNative(props: VideoViewProps): React.ReactElement {
         live: liveSource,
         aheadSec,
         startSec,
+        rebufferSec,
         behindSec,
         heapShare,
         openAtSec: openSec
       }),
-    [source, liveSource, aheadSec, startSec, behindSec, heapShare, openSec]
+    [
+      source,
+      liveSource,
+      aheadSec,
+      startSec,
+      rebufferSec,
+      behindSec,
+      heapShare,
+      openSec
+    ]
   )
 
   // A reload asks for exactly this again, settings and all, from the start.

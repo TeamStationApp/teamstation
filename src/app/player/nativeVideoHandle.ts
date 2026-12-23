@@ -238,6 +238,13 @@ export class NativeVideoHandle implements VideoHandle {
   readyOnBuffer = false
 
   /**
+   * Seconds a tile that ran dry and was stopped by the grid still lacks when
+   * its player says ready again (`refillSec` in `videoViewProps.ts`). Set by
+   * the view on Android; 0 on iOS, whose player takes no start numbers.
+   */
+  refillSec = 0
+
+  /**
    * The player has run out of picture and is waiting for more, from the
    * player's `onBuffer` until it says it has enough again.
    */
@@ -678,9 +685,13 @@ export class NativeVideoHandle implements VideoHandle {
    * opening its source has no picture yet, and stays where it is.
    *
    * Android's player says ready only once it holds what it was told to start
-   * with (`bufferForPlaybackMs`); AVPlayer says it when it judges playback
-   * likely to keep up. On Android it is enough to play once the source has
-   * loaded, picture reported or not (`readyOnBuffer`).
+   * with: `bufferForPlaybackMs` at its first open and after a seek, and
+   * `bufferForPlaybackAfterRebufferMs` after it ran out while still told to
+   * play. A pause or a play forgets the running out, so a tile the grid
+   * stopped is judged on the first again and the grid waits out the rest
+   * (`refillSec`). AVPlayer says it when it judges playback likely to keep
+   * up. On Android it is enough to play once the source has loaded, picture
+   * reported or not (`readyOnBuffer`).
    */
   handleBuffer = (data: OnBufferData): void => {
     this.rebase()

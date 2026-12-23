@@ -12,8 +12,10 @@ import {
   LEAVE_OUT_MS,
   loadsItself,
   neededSec,
+  PHONE_START_SEC,
   readyWhereItStands,
   RECORDED_START_GAP_SEC,
+  refilled,
   START_AHEAD_SEC,
   START_GAP_SEC,
   strayed,
@@ -89,9 +91,28 @@ describe('how far ahead every player loads (U29)', function () {
     expect(BEHIND_SEC).equals(20)
     expect(TILE_BUFFER).deep.include({
       aheadSec: 30,
+      startSec: 2,
+      rebufferSec: 5,
       behindSec: 20,
       heapShare: 0.15
     })
+  })
+})
+
+describe('what a phone tile holds before it plays', function () {
+  it('is 2 s at an open or a scrub, 5 s after running dry', function () {
+    expect(PHONE_START_SEC).equals(2)
+    expect(TILE_BUFFER).deep.include({ startSec: 2, rebufferSec: 5 })
+    expect(START_AHEAD_SEC).equals(5)
+    expect(neededSec(web(0))).equals(START_AHEAD_SEC)
+  })
+})
+
+describe('a phone tile that ran dry refilling', function () {
+  it('is refilled once its player has said ready for its refill', function () {
+    expect(refilled(0, 2999, 3)).equals(false)
+    expect(refilled(0, 3000, 3)).equals(true)
+    expect(refilled(5, 5, 0)).equals(true)
   })
 })
 

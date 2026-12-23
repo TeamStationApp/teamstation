@@ -61,6 +61,7 @@ import {
   takeLength,
   toPixels
 } from '../../../rigs/playback/device'
+import { fromGridStart } from '../../../rigs/playback/gridStart'
 import {
   barEdgeNote,
   type LandingEvidence,
@@ -118,6 +119,11 @@ import {
   readoutStart
 } from '../../../rigs/playback/readout'
 import { type RunReport, writeReport } from '../../../rigs/playback/report'
+import {
+  filmsStep,
+  type PhoneSampling,
+  phoneSampling
+} from '../../../rigs/playback/sampling'
 import {
   ANGLES,
   contentRect,
@@ -188,7 +194,7 @@ interface Options {
    * screen, which on a Pixel 10 knocked a tile of a four-angle grid behind
    * for good.
    */
-  sampling: 'screenshots' | 'recording'
+  sampling: PhoneSampling
   scrubs: number[]
 }
 
@@ -676,8 +682,9 @@ async function playbackReliability(
     rmSync(dir, { recursive: true, force: true })
     mkdirSync(dir, { recursive: true })
     // Filmed: the phone's own recording runs from before the action to the
-    // end of the play window.
-    const filming = sampling === 'recording'
+    // end of the play window. Under `recordingScrubs` only a scrub, which
+    // has a landing to date its start by (`filmsStep`).
+    const filming = filmsStep(sampling, landing != null)
     // Asked for before the call: the recording runs from about then, and
     // the call can take a second or two to answer (`filmStart`).
     const filmAskedMs = Date.now()
@@ -1000,6 +1007,23 @@ async function playbackReliability(
       heldUntilMs,
       playingByMs
     } = readoutStart(snapshots, releaseAtMs, STEP_RULES.startBudgetMs + 2000)
+    // A filmed grid is judged from the grid's start: the app's own UI moving
+    // over a tile that holds its landing frame dates a false start, and the
+    // hold until every tile plays together is not a stall.
+    const redateNotes: string[] = []
+    if (filming) {
+      const judged = fromGridStart(
+        tiles,
+        releaseAtMs,
+        CAMERA_MOTION_RULES.freezeMs
+      )
+      tiles.splice(0, tiles.length, ...judged.tiles)
+      for (const redate of judged.redates) {
+        redateNotes.push(
+          `${redate.tile}: start re-dated from ${redate.fromMs} ms to ${redate.toMs} ms (it stood still right after its first change, before the grid played)`
+        )
+      }
+    }
     const startMs = Math.max(
       ...tiles.map(tile => tile.motion.startMs ?? 0),
       readoutStartMs ?? 0
@@ -1113,6 +1137,7 @@ async function playbackReliability(
         'landing judged loosely: the app has no readout to read the live bar from'
       )
     }
+    verdict.notes.push(...redateNotes)
     if (landing != null && filming && gotSec == null) {
       verdict.notes.push(
         'where the scrub landed was not measured (filmed, no readout)'
@@ -1807,7 +1832,7 @@ async function playbackReliability(
       // `grid-drag.mp4`: the first angle carried onto the second's slot and
       // back, so the order ends as it began, then a short slow pull let go,
       // which the sheet eases back from. Mason's refusal is noted, not failed.
-      if (sampling === 'recording' && !browserSurface && count >= 2) {
+      if (sampling !== 'screenshots' && !browserSurface && count >= 2) {
         const refused: string[] = []
         const unless = async (
           what: string,
@@ -1896,7 +1921,7 @@ async function playbackReliability(
       }
       // A filmed app run keeps the close, unjudged, as `grid-close.mp4`:
       // the card's landing cover fading off the restored picture.
-      if (sampling === 'recording' && !browserSurface) {
+      if (sampling !== 'screenshots' && !browserSurface) {
         await recordScreen(device, artifacts, 'grid-close', closeGrid)
       } else {
         await closeGrid()
@@ -1949,24 +1974,26 @@ async function playbackReliability(
   }
 }
 
+// `filmOnAndroid` films the run on the Android app, where screenshots come
+// too far apart to date a grid scrub's start (`phoneSampling`).
 const recorded =
-  (count: number, scrubs = SCRUBS) =>
+  (count: number, scrubs = SCRUBS, filmOnAndroid = false) =>
   async (ctx: HarnessContext): Promise<void> => {
     await playbackReliability(ctx, {
       count,
       live: false,
-      sampling: 'screenshots',
+      sampling: phoneSampling(ctx.surface, filmOnAndroid),
       scrubs
     })
   }
 
 const liveGame =
-  (count: number) =>
+  (count: number, filmOnAndroid = false) =>
   async (ctx: HarnessContext): Promise<void> => {
     await playbackReliability(ctx, {
       count,
       live: true,
-      sampling: 'screenshots',
+      sampling: phoneSampling(ctx.surface, filmOnAndroid),
       scrubs: SCRUBS
     })
   }
@@ -2013,9 +2040,9 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'recorded-one-angle': recorded(1),
-    'recorded-two-angles': recorded(2),
-    'recorded-three-angles': recorded(3),
-    'recorded-four-angles': recorded(4),
+    'recorded-two-angles': recorded(2, SCRUBS, true),
+    'recorded-three-angles': recorded(3, SCRUBS, true),
+    'recorded-four-angles': recorded(4, SCRUBS, true),
     // The take's very end and start, which a scrub to the edge reaches.
     'recorded-one-angle-take-ends': recorded(1, END_SCRUBS),
     // Filmed through maestro-d's recording instead of screenshots, which
@@ -2029,7 +2056,7 @@ export default defineHarness({
       })
     },
     'live-one-angle': liveGame(1),
-    'live-two-angles': liveGame(2),
+    'live-two-angles': liveGame(2, true),
     'live-three-angles': liveGame(3),
     'live-four-angles': liveGame(4),
     'brave-on-iphone': async () => {
