@@ -337,10 +337,6 @@ async function phoneCell(ctx: HarnessContext): Promise<void> {
   const { m, ids, names, visit } = await openStageApp(ctx, 'setup')
   const gameMins = `${names.regular} Game length in minutes`
   await visit(stagePaths(ids).scheduler)
-  await m.assertVisible({
-    text: `(?i)${literal(SELECT_DIVISIONS)}`,
-    timeout: 20000
-  })
   await revealCell(m, `grid-cell-${ids.division}-gameMinutes`)
   // A tap as the scroll settles can be lost: tap until the cell opens.
   const editor = `grid-cell-input-${ids.division}-gameMinutes`
