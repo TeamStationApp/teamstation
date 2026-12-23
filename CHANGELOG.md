@@ -40,6 +40,7 @@
 - changed: A notice at the bottom of the screen rises into place and sinks away when it is done, or fades in and out with Reduce Motion on, rather than appearing all at once.
 - changed: On a phone, a tile held on a game's angle grid follows the finger and the tiles it passes slide aside, the tile let go settles into its place, and the angle sheet pulls, closes and returns without bouncing
 - changed: On an Android phone, a game's angle grid plays sooner after a scrub: each camera starts once it has 2 seconds of video instead of 5, and a camera whose connection ran dry while playing still loads about 5 seconds, timed by how fast it is loading, before the grid plays again
+- changed: Test infrastructure: on the Android app, the two-, three- and four-angle recorded rows and the two-angle live row film each grid scrub to date its start, judge the grid's freezes from when every camera played, and read where it landed and how it plays on from screenshots right after the film
 - fixed: On an Android phone, switching a game's camera or opening its angle grid starts each camera at the moment being watched instead of showing its first frame before jumping there
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - changed: Scoring: an app older than this release must update to save or replay a scored game, and an older TV app shows no game statistics; until then score on the web

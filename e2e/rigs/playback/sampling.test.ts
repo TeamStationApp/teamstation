@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 import { describe, it } from 'mocha'
 
-import { filmsStep, phoneSampling } from './sampling'
+import { countsAfterFilm, filmsStep, phoneSampling } from './sampling'
 
 describe('phoneSampling', () => {
   it('films the scrubs of a scenario that asks for it on the Android app', () => {
@@ -38,5 +38,17 @@ describe('filmsStep', () => {
   it('films nothing of a run on screenshots', () => {
     assert.equal(filmsStep('screenshots', true), false)
     assert.equal(filmsStep('screenshots', false), false)
+  })
+})
+
+describe('countsAfterFilm', () => {
+  it('reads a filmed scrub’s counter after its film', () => {
+    assert.equal(countsAfterFilm('recordingScrubs', true), true)
+  })
+
+  it('takes no screenshot where every step is filmed, nor off a scrub', () => {
+    assert.equal(countsAfterFilm('recording', true), false)
+    assert.equal(countsAfterFilm('recordingScrubs', false), false)
+    assert.equal(countsAfterFilm('screenshots', true), false)
   })
 })

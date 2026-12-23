@@ -21,6 +21,7 @@ import {
 } from '../../../rigs/playback/chrome'
 import {
   cleanReadings,
+  COUNTER_RULES,
   type CounterReading,
   endsWithinReadings,
   firstShowing,
@@ -97,6 +98,8 @@ import {
 } from '../../../rigs/playback/readout'
 import { type RunReport, writeReport } from '../../../rigs/playback/report'
 import {
+  COUNTED_AFTER_FILM_MS,
+  countsAfterFilm,
   filmsStep,
   type PhoneSampling,
   phoneSampling
@@ -597,12 +600,23 @@ async function playbackReliability(
     let filmScale = 0
     let filmNote: string | null = null
     let filmSpreadMs: number | undefined
+    /** Screenshots right after a filmed scrub, for its counter. */
+    let countedShots: Shot[] = []
     if (filming) {
       const stopAskedMs = Date.now()
       const stopped = (await device.stopRecording({ path: slug })) as {
         data?: unknown
       } | null
       const stopAnsweredMs = Date.now()
+      // In their own folder: the motion series runs over the film's.
+      if (countsAfterFilm(sampling, landing != null)) {
+        countedShots = await sampleScreens(
+          device,
+          join(dir, 'counted'),
+          Date.now() + COUNTED_AFTER_FILM_MS,
+          SAMPLE_MS
+        )
+      }
       const video = join(dir, 'step.mp4')
       writeFileSync(
         video,
@@ -637,6 +651,10 @@ async function playbackReliability(
     const scale = filming
       ? filmScale
       : pngWidth(readFileSync(shots[0].file)) / screenWidth
+    const countedScale =
+      countedShots.length === 0
+        ? 0
+        : pngWidth(readFileSync(countedShots[0].file)) / screenWidth
     const tiles: TileEvidence[] = []
     const watched = await regions()
     if (watched.length === 0) {
@@ -793,6 +811,39 @@ async function playbackReliability(
           )
         }
       }
+      // A filmed scrub's counter, off the screenshots after its film: where
+      // it landed, by the last reading less the time since the start, and
+      // that it plays on forward at real speed.
+      if (countedShots.length > 0) {
+        const box = counterBox(
+          contentRect(toPixels(region.picture ?? region.rect, countedScale))
+        )
+        const crop = region.tile.replace(/[^A-Za-z0-9]+/g, '-')
+        for (const shot of countedShots) {
+          readings.push({
+            atMs: shot.atMs,
+            frame: await readCounter(
+              shot.file,
+              box,
+              `${shot.file}.${crop}.counter.png`
+            )
+          })
+        }
+        const clean = cleanReadings(readings)
+        cleaned = clean
+        counter = judgeCounter(
+          clean,
+          {
+            ...COUNTER_RULES,
+            minReadable: Math.min(
+              COUNTER_RULES.minReadable,
+              countedShots.length
+            )
+          },
+          PATTERN_FPS,
+          { cleaned: true }
+        )
+      }
       // Which angle the last pictures of the window show, by the name the
       // pattern draws on it: the tile's own name is the one it should.
       let angle: TileEvidence['angle']
@@ -908,18 +959,25 @@ async function playbackReliability(
         : {
             takeEnds: takeEnds.map(({ tile, problem }) => ({ tile, problem }))
           }),
-      // Filmed with no readout (the app), nothing can say where a scrub
-      // landed: the counter is not read from a filmed step. Not judged, and
-      // said so, rather than failed.
+      // Filmed with no readout (the app), the counter is not read from the
+      // film. Under `recordingScrubs` the screenshots after it say where the
+      // scrub landed, and a landing they cannot read fails; where every step
+      // is filmed nothing can say, and it is not judged, and said so.
       landing:
-        landing == null || (filming && gotSec == null)
+        landing == null ||
+        (filming && gotSec == null && countedShots.length === 0)
           ? undefined
           : { ...landing, gotSec },
       ...(filmSpreadMs == null ? {} : { filmSpreadMs })
     })
     if (filmNote != null) verdict.notes.push(filmNote)
     verdict.notes.push(...redateNotes)
-    if (landing != null && filming && gotSec == null) {
+    if (
+      landing != null &&
+      filming &&
+      gotSec == null &&
+      countedShots.length === 0
+    ) {
       verdict.notes.push(
         'where the scrub landed was not measured (filmed, no readout)'
       )

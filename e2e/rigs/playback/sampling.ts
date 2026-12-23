@@ -38,3 +38,25 @@ export function phoneSampling(
 export function filmsStep(sampling: PhoneSampling, scrub: boolean): boolean {
   return sampling === 'recording' || (sampling === 'recordingScrubs' && scrub)
 }
+
+/**
+ * How long a filmed scrub's screenshots run after its film, for the
+ * counter: about three of Android's screenshots (EdgeApp/mason#71).
+ */
+export const COUNTED_AFTER_FILM_MS = 4000
+
+/**
+ * Whether a step's counter is read off screenshots taken right after its
+ * film (`COUNTED_AFTER_FILM_MS`): a scrub filmed under `recordingScrubs`.
+ *
+ * The film dates the start, and has no counter read off it; these say
+ * where the scrub landed and whether it plays on at real speed and forward.
+ * Not under `recording`, which films every step so that no screenshot is
+ * taken while the grid plays.
+ */
+export function countsAfterFilm(
+  sampling: PhoneSampling,
+  scrub: boolean
+): boolean {
+  return sampling === 'recordingScrubs' && scrub
+}
