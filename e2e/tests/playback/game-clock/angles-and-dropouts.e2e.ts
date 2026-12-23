@@ -1335,6 +1335,17 @@ async function phoneChecks(
     `angles-and-dropouts-${checks.name}`,
     checks,
     async () => {
+      // First: a game opened with no link starts at its earliest picture;
+      // once watched, the app opens it where the viewer left it.
+      await checks.run('V2', async () => {
+        await phone.open(path(''))
+        const opened = await phone.read()
+        checks.check(
+          'V2',
+          labelNear(opened, gameSec(rec, rec.a.startMs), 4),
+          `no link: label ${opened.label} at A's first frame`
+        )
+      })
       await checks.run('V1', async () => {
         await phone.open(path(`video=${rec.a.videoId}&gt=180`))
         const onA = await phone.read()
@@ -1360,15 +1371,6 @@ async function phoneChecks(
             `→ ${to}: label ${before.label} → ${after.label}`
           )
         }
-      })
-      await checks.run('V2', async () => {
-        await phone.open(path(''))
-        const opened = await phone.read()
-        checks.check(
-          'V2',
-          labelNear(opened, gameSec(rec, rec.a.startMs), 4),
-          `no link: label ${opened.label} at A's first frame`
-        )
       })
       await checks.run('V3', async () => {
         await phone.open(
