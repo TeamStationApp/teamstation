@@ -9,6 +9,7 @@ import {
   TeamStationClient,
   type TeamSummary
 } from '../../common/api'
+import { byId, cameIn, fadesOut } from '../../test/motionDom'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -117,5 +118,62 @@ describe('the game page of a game with an open side', function () {
     })
     expect(opened.map(team => team.id)).deep.equals(['home'])
     expect(asked.filter(read => read.includes('null'))).deep.equals([])
+  })
+})
+
+describe('the game page as its open side gets a team', function () {
+  it('swaps the side in place, and brings the action row in and out', async function () {
+    const made = client([])
+    const open = await made.game('g1')
+    const named = {
+      ...open,
+      awayTeamId: 'away',
+      awayTeamName: 'Owls',
+      coachSides: ['away' as const],
+      assignedRoles: { away: ['coach' as const], home: [] }
+    }
+    let shown: typeof open = open
+    made.game = async () => shown
+    await render(
+      <GameScreen
+        client={made}
+        gameId="g1"
+        signedIn
+        onCoachGame={() => undefined}
+      />
+    )
+    const said = (words: string): HTMLElement =>
+      [...document.querySelectorAll<HTMLElement>('[dir]')].find(
+        node => node.textContent === words
+      )!
+    expect(byId('game-hero-actions-place')).equals(null)
+    const home = said('Hawks')
+    await fadesOut(said('TBD'), async () => {
+      shown = named
+      await notices.notify()
+    })
+    expect(cameIn(said('Owls'))).equals(true)
+    expect(said('Hawks')).equals(home)
+    const place = byId('game-hero-actions-place')!
+    expect(place.style.animationName).equals('FadeIn')
+    expect(place.textContent).includes('Coach')
+
+    // Another action fades the row's buttons in place.
+    await fadesOut(byId('game-hero-actions'), async () => {
+      shown = {
+        ...named,
+        canScore: true,
+        assignedRoles: { away: ['coach', 'scorekeeper'], home: [] }
+      }
+      await notices.notify()
+    })
+    expect(byId('game-hero-actions-place')).equals(place)
+    expect(place.textContent).includes('Score')
+
+    await fadesOut(place, async () => {
+      shown = open
+      await notices.notify()
+    })
+    expect(byId('game-hero-actions-place')).equals(null)
   })
 })

@@ -9,6 +9,8 @@ import {
 } from '../../common/eventPlaces'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
+import { FadingReveal } from './FadingText'
+import { Reveal } from './Reveal'
 import { TextField } from './TextField'
 
 export interface EventVenueDraft {
@@ -31,7 +33,9 @@ export function EventVenueFields({
   /** The venue and address come from a chosen field; notes stay editable. */
   placeLocked?: boolean
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(1)
   const placeDisabled = disabled || placeLocked
   const generation = useRef(0)
   const [request, setRequest] = useState<{
@@ -89,9 +93,16 @@ export function EventVenueFields({
     onChange({ ...value, [kind === 'venue' ? 'venue' : 'address']: text })
     setRequest({ kind, query: text })
   }
-  const suggestions = (kind: EventPlaceKind): React.ReactNode =>
-    request?.kind !== kind ? null : (
-      <View style={styles.results}>
+  const suggestions = (kind: EventPlaceKind): React.ReactElement => {
+    const answer = [status, attribution, ...places.map(place => place.id)]
+    return (
+      <FadingReveal
+        testID={`place-suggestions-${kind}`}
+        id={answer.join('|')}
+        shown={request?.kind === kind && answer.some(part => part !== '')}
+        gapBefore={gap}
+        style={styles.results}
+      >
         {places.map(place => (
           <Pressable
             key={place.id}
@@ -143,8 +154,9 @@ export function EventVenueFields({
             {attribution}
           </Text>
         )}
-      </View>
+      </FadingReveal>
     )
+  }
   return (
     <View style={styles.body}>
       <TextField
@@ -173,11 +185,11 @@ export function EventVenueFields({
         }}
       />
       {suggestions('address')}
-      {placeLocked && (
+      <Reveal testID="place-locked-note" shown={placeLocked} gapBefore={gap}>
         <Text style={styles.lockedNote}>
           The venue and address come from the chosen field.
         </Text>
-      )}
+      </Reveal>
       <TextField
         label="Notes (optional)"
         value={value.notes}

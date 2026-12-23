@@ -14,6 +14,18 @@ import {
   pressSchedule,
   typeSchedule
 } from '../../test/eventScheduleDom'
+import * as dom from '../../test/gameFormDom'
+import {
+  byId,
+  cameIn,
+  endModalMotion,
+  fadesOut,
+  fadingView,
+  modalMotion,
+  modalUp,
+  onPlatform,
+  shrinksAway
+} from '../../test/motionDom'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   EventScheduleFields,
@@ -446,5 +458,186 @@ describe('the Safari time wheel', () => {
       document.querySelector('[data-testid="event-time-hour-wheel"]')
     ).not.equals(null)
     await pressSchedule('Cancel time picker')
+  })
+})
+
+describe('the schedule fields as they change', () => {
+  let still: (() => void) | undefined
+  let web: (() => void) | undefined
+  afterEach(async () => {
+    await dom.unmount()
+    still?.()
+    web?.()
+    still = undefined
+    web = undefined
+  })
+  const leaf = (within: Element, words: string): Element =>
+    [...within.querySelectorAll('[dir]')].find(
+      node => node.textContent === words
+    )!
+  const tap = async (label: string): Promise<void> => {
+    await pressSchedule(label)
+  }
+
+  it('fades nothing when it is first drawn', async () => {
+    await dom.mount(<Harness />)
+    const texts = [...document.querySelectorAll<HTMLElement>('[dir]')]
+    expect(texts.length).greaterThan(0)
+    for (const node of texts) expect(node.style.animationName).equals('')
+  })
+
+  it('grows and shrinks the end rows, the hint and the error, and swaps the toggles', async () => {
+    still = dom.preferMotion(false)
+    await dom.mount(<Harness />)
+    await fadesOut(
+      [...document.querySelectorAll('[role="button"]')].find(
+        node => node.textContent === 'Set end time'
+      )!.parentElement,
+      async () => {
+        await shrinksAway('event-schedule-hint', async () => {
+          await tap('Set end time')
+        })
+      }
+    )
+    expect(cameIn(dom.find('Remove end time')!.parentElement)).equals(true)
+    await shrinksAway('event-schedule-end-time-row', async () => {
+      await tap('Remove end time')
+    })
+    await tap('Set end date')
+    await dom.settle(300)
+    await dom.fill('End date', '2027-04-01')
+    expect(byId('event-schedule-error')).not.equals(null)
+    await dom.settle(300)
+    await shrinksAway('event-schedule-error', async () => {
+      await dom.fill('End date', '2027-04-12')
+    })
+    await shrinksAway('event-schedule-end-date-row', async () => {
+      await tap('Remove end date')
+    })
+  })
+
+  it('fades a chosen time in, and draws the dialog until it has gone', async () => {
+    await dom.mount(<Harness />)
+    const row = byId('event-schedule-time')!
+    const said = [...row.querySelectorAll('[dir]')].find(node =>
+      / [AP]M$/.test(node.textContent ?? '')
+    )!
+    await fadesOut(said, async () => {
+      await dom.fill('Start time', '07:05')
+    })
+    expect(byId('event-schedule-time')).equals(row)
+    expect(cameIn(leaf(row, '7:05 AM'))).equals(true)
+    const use = (): HTMLElement | undefined => dom.find('Use time')
+    expect(modalUp(use()!)).equals(false)
+    // A tap while it leaves chooses nothing.
+    const chosen = draft.time
+    await tap('Hour 09')
+    await tap('Use time')
+    expect(draft.time).equals(chosen)
+    await endModalMotion()
+    expect(use()).equals(undefined)
+  })
+
+  it('lets the dialog go at once on Android', async () => {
+    await dom.mount(<Harness />)
+    web = onPlatform('android')
+    await tap('[data-testid="event-schedule-date"]')
+    expect(dom.find('Use date')).not.equals(undefined)
+    await tap('Cancel date picker')
+    expect(dom.find('Use date')).equals(undefined)
+  })
+
+  it('draws the zone picker until it has gone, its choice made once', async () => {
+    still = dom.preferMotion(false)
+    await dom.mount(<Harness />)
+    await tap('[data-testid="event-schedule-timezone"]')
+    expect(modalMotion(byId('timezone-picker'))).equals('slide')
+    await typeSchedule('Find time zone', 'Tokyo')
+    await tap('Use time zone Asia/Tokyo')
+    expect(draft.timezone).equals('Asia/Tokyo')
+    expect(modalUp(byId('timezone-picker'))).equals(false)
+    await typeSchedule('Find time zone', 'Paris')
+    await tap('Use time zone Europe/Paris')
+    expect(draft.timezone).equals('Asia/Tokyo')
+    await endModalMotion()
+    expect(byId('timezone-picker')).equals(null)
+    await dom.unmount()
+    still()
+
+    still = dom.preferMotion(true)
+    await dom.mount(<Harness />)
+    await tap('[data-testid="event-schedule-timezone"]')
+    expect(modalMotion(byId('timezone-picker'))).equals('fade')
+  })
+
+  it('cross-fades the calendar’s days, its months and the month’s name in one place', async () => {
+    await dom.mount(<Harness />)
+    await tap('[data-testid="event-schedule-date"]')
+    const place = byId('calendar-days')!
+    const month = byId('calendar-month')!
+    const drawn = (): Element => {
+      expect(byId('calendar-days')).equals(place)
+      // The days or the months are the one thing in it, with no Reveal inside.
+      const [content] = place.firstElementChild!.children
+      expect(fadingView(content)).equals(content)
+      expect(content.querySelector('[data-testid]')).equals(null)
+      return content
+    }
+    const named = (): string | undefined =>
+      dom.find(month.getAttribute('aria-label')!)?.textContent ?? undefined
+    const started = named()!
+    for (const change of [
+      async () => {
+        await tap('Next month')
+      },
+      async () => {
+        await tap('Previous month')
+      },
+      async () => {
+        await tap('[data-testid="calendar-month"]')
+      },
+      async () => {
+        await tap('January')
+      },
+      async () => {
+        await typeSchedule('Year', '2030')
+      }
+    ]) {
+      await fadesOut(drawn(), change)
+      expect(cameIn(drawn())).equals(true)
+    }
+    expect(named()).equals('January').and.not.equals(started)
+    expect(cameIn(leaf(month, 'January'))).equals(true)
+  })
+
+  it('fades the highlight from the old day to the new', async () => {
+    await dom.mount(<Harness />)
+    await tap('[data-testid="event-schedule-date"]')
+    const day = (date: string): HTMLElement => dom.find(`Choose ${date}`)!
+    const held = draft.date
+    const [mark] = day(held).children
+    const number = leaf(day(held), String(Number(held.slice(8))))
+    expect(day('2027-04-20').children).length(1)
+    await fadesOut(mark, async () => {
+      await fadesOut(number, async () => {
+        await tap('Choose 2027-04-20')
+      })
+    })
+    expect(day(held).children).length(1)
+    expect(day('2027-04-20').children).length(2)
+    expect(cameIn(day('2027-04-20').children[0])).equals(true)
+    expect(cameIn(leaf(day('2027-04-20'), '20'))).equals(true)
+  })
+
+  it('shrinks the year’s error away', async () => {
+    still = dom.preferMotion(false)
+    await dom.mount(<Harness />)
+    await tap('[data-testid="event-schedule-date"]')
+    await typeSchedule('Year', '12')
+    expect(byId('calendar-year-error')).not.equals(null)
+    await dom.settle(300)
+    await shrinksAway('calendar-year-error', async () => {
+      await typeSchedule('Year', '2027')
+    })
   })
 })
