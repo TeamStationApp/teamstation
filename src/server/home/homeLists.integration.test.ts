@@ -753,6 +753,36 @@ describe('GET /me/home', function () {
     expect(memberDivision?.games).equals(1)
     expect(memberDivision?.videos).equals(0)
     expect(memberDivision?.teams).equals(2)
+    // A crossover against another division's team leaves the card's count.
+    const played = await database()
+      .selectFrom('games')
+      .select(['id', 'home_team_id'])
+      .where('division_id', '=', fx.divisionMember)
+      .executeTakeFirstOrThrow()
+    await database()
+      .insertInto('games')
+      .values({
+        id: 'gam_home_crossover',
+        home_team_id: played.home_team_id,
+        away_team_id: fx.coachT,
+        division_id: fx.divisionMember,
+        cross_division_id: fx.divisionCoach,
+        counts_in_both: true,
+        start_at: new Date('2025-04-01T17:00:00Z')
+      })
+      .execute()
+    try {
+      const crossed = (await lists(fx.flags)).divisions.find(
+        row => row.id === fx.divisionMember
+      )
+      expect(crossed?.teams).equals(2)
+      expect(crossed?.games).equals(2)
+    } finally {
+      await database()
+        .deleteFrom('games')
+        .where('id', '=', 'gam_home_crossover')
+        .execute()
+    }
     partition(
       home.leagues,
       [fx.leagueCoach, fx.leagueMember, fx.leagueFollow],

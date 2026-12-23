@@ -3,11 +3,14 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
+import { propsOf } from '../../test/fiberProps'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { ContentInsetContext, useContentInset } from './contentInset'
 import { PillButton, PillFace, PillTabs } from './PillTabs'
+import { MOVE_FADE } from './presenceMotion'
 import { Screen } from './Screen'
 
 let root: Root | undefined
@@ -468,6 +471,9 @@ describe('PillTabs motion', function () {
     await redraw(strip3([A, C], 'a', choose))
     expect(labels()).deep.equals(['Games', 'People', 'Orgs'])
     const leaving = slotOf('People')
+    // Never a frame at no size: its pill is out of flow.
+    expect(parseFloat(leaving.style.width)).greaterThan(40)
+    expect(leaving.style.height).equals('48px')
     expect(getComputedStyle(leaving).pointerEvents).equals('none')
     // Read as nothing now: no longer one of the strip's tabs.
     expect(leaving.querySelector('[role="tab"]')).equals(null)
@@ -484,6 +490,48 @@ describe('PillTabs motion', function () {
     expect(labels()).deep.equals(['Games', 'Orgs'])
   })
 
+  it('cross-fades the pills another one moves only with Reduce Motion on', async function () {
+    const moves = (): unknown[] =>
+      propsOf<{ testID?: string; layout?: unknown }>(Animated.View).flatMap(
+        ({ testID, layout }) => (testID === 'pill-slot' ? [layout] : [])
+      )
+    for (const reduced of [true, false]) {
+      await prefer(reduced)
+      await render(strip3([A, C], 'a'))
+      expect(moves()).deep.equals([undefined, undefined])
+      await redraw(strip3([A, B, C], 'a'))
+      const move = reduced ? MOVE_FADE : undefined
+      // The pill that joins has a fade of its own.
+      expect(moves()).deep.equals([move, undefined, move])
+      await act(async () => {
+        root?.unmount()
+      })
+      host?.remove()
+    }
+  })
+
+  it('shows a pill leave, though the page it leaves is slow to draw', async function () {
+    for (const reduced of [false, true]) {
+      await prefer(reduced)
+      await render(strip3([A, B, C], 'a'))
+      for (const label of ['Games', 'People', 'Orgs']) await layOut(label, 80)
+      await redraw(strip3([A, C], 'a'))
+      // The rest of the page takes longer than the whole ease.
+      const drawn = performance.now() + 250
+      while (performance.now() < drawn);
+      await wait(20)
+      expect(labels()).deep.equals(['Games', 'People', 'Orgs'])
+      const { opacity } = slotOf('People').style
+      expect(opacity === '' ? 1 : Number(opacity)).greaterThan(0.5)
+      await wait(400)
+      expect(labels()).deep.equals(['Games', 'Orgs'])
+      await act(async () => {
+        root?.unmount()
+      })
+      host?.remove()
+    }
+  })
+
   it('fades a joining and a leaving pill where they stand under Reduce Motion', async function () {
     await prefer(true)
     await render(strip3([A, C], 'a'))
@@ -496,7 +544,8 @@ describe('PillTabs motion', function () {
     expect(slotOf('People').style.opacity).not.equals('0')
     await redraw(strip3([A, C], 'a'))
     expect(slotOf('People').style.width).equals('')
-    await wait(40)
+    // From the first frame that draws it.
+    await wait(80)
     expect(Number(slotOf('People').style.opacity)).lessThan(1)
     await wait(300)
     expect(labels()).deep.equals(['Games', 'Orgs'])

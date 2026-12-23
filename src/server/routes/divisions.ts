@@ -819,24 +819,39 @@ export async function scheduleOf(
 async function teamCounts(
   db: Kysely<Database>,
   filter: ScheduleFilter,
-  counts: ListCounts
+  { newestGameId, ...counts }: NewestCounts
 ): Promise<ListCounts> {
   const filed = counts.newestDivisionId
-  if (filter.teamId == null || filed == null) return counts
-  const { counted } = await db
-    .selectNoFrom(
-      statDivision(sql.val(filter.teamId), sql.val(filed)).as('counted')
-    )
-    .executeTakeFirstOrThrow()
+  if (filter.teamId == null || filed == null || newestGameId == null)
+    return counts
+  const team = sql.val(filter.teamId)
+  // From the game's own row, whose columns say where a crossover counts; a
+  // proposed game has none yet.
+  const { counted } =
+    (await db
+      .selectFrom('games')
+      .select(statDivision(team).as('counted'))
+      .where('id', '=', newestGameId)
+      .executeTakeFirst()) ??
+    (await db
+      .selectNoFrom(
+        statDivision(team, sql.val(filed), sql<string | null>`null::text`).as(
+          'counted'
+        )
+      )
+      .executeTakeFirstOrThrow())
   return { ...counts, newestDivisionId: counted ?? filed }
 }
+
+/** `ListCounts`, with the newest row the division is read from. */
+type NewestCounts = ListCounts & { newestGameId: string | null }
 
 /** What a paged list's first page says of the whole list, read in `order`. */
 export function listCounts(
   rows: ListedRow[],
   order: 'asc' | 'desc',
   nowMs: number
-): ListCounts {
+): NewestCounts {
   const hasDivision = (row: ListedRow): boolean => row.divisionId != null
   const newest =
     order === 'desc' ? rows.find(hasDivision) : rows.findLast(hasDivision)
@@ -846,7 +861,8 @@ export function listCounts(
       .length,
     withVideo: rows.filter(row => row.videoCount > 0).length,
     videos: rows.reduce((total, row) => total + row.videoCount, 0),
-    newestDivisionId: newest?.divisionId ?? null
+    newestDivisionId: newest?.divisionId ?? null,
+    newestGameId: newest?.id ?? null
   }
 }
 

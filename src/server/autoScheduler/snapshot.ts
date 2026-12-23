@@ -6,7 +6,6 @@ import {
   rankTenths,
   usableFields
 } from '../../common/autoScheduler/fieldRanks'
-import { leagueInput } from '../../common/autoScheduler/groups'
 import type {
   EngineBooking,
   EngineGroup,
@@ -711,15 +710,7 @@ export async function snapshot(
       ...practiceBookings.map(b => ({ ...b, divisionId: null })),
       ...request.keep.map(holdingOf)
     ]
-    // Each league's games are held to its own times on its fields.
-    const contexts = leagueIds.map((leagueId, league) =>
-      ruleContext(
-        { ...snap, engine: leagueInput(snap.engine, league) },
-        others,
-        headCoaches,
-        { ...role, leagueId }
-      )
-    )
+    const context = ruleContext(snap, others, headCoaches, role)
     const stale: Array<{ gameKey: string; problem: string }> = []
     for (const kept of request.keep) {
       const game = {
@@ -729,7 +720,6 @@ export async function snapshot(
         divisionId: kept.divisionId
       }
       const division = engineDivisions.find(s => s.id === game.divisionId)
-      const context = contexts[division?.league ?? 0]
       const zone =
         context.fields.get(game.fieldId)?.availability.timezone ?? 'UTC'
       const date = gameCalendarDay(kept.startAt, zone)

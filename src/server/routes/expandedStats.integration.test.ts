@@ -9,6 +9,7 @@ import { asUserId } from '../../test/historicalUserIds'
 import { statsDatabase } from '../../test/statsDatabase'
 import type { MediaContext } from '../media/mediaContext'
 import { errorHandler } from '../middleware/withErrors'
+import { statSplits } from '../stats/splits'
 import { teamsOf } from './players'
 import { teamRoutes } from './teams'
 
@@ -135,6 +136,108 @@ describe('expanded statistics routes', function () {
         team.divisionId
       ])
     ).deep.equals([['tem_home', 'sea_demo']])
+  })
+  it('counts a player’s crossover in his team’s own division, by the game and split by the plate appearance', async function () {
+    const { db, ids } = fixture
+    await db
+      .insertInto('divisions')
+      .values({
+        id: 'sea_visit',
+        name: 'Demo Visitors',
+        year: 2026,
+        starts_on: '2026-03-01',
+        ends_on: '2026-05-31'
+      })
+      .execute()
+    await db
+      .insertInto('division_teams')
+      .values([
+        { division_id: 'sea_demo', team_id: 'tem_home' },
+        { division_id: 'sea_visit', team_id: 'tem_away' }
+      ])
+      .execute()
+    const batter = ids[1]
+    for (const [name, countsInBoth] of [
+      ['both', true],
+      ['one', false]
+    ] as const) {
+      const game = `gam_cross_${name}`
+      await db
+        .insertInto('games')
+        .values({
+          id: game,
+          start_at: new Date('2026-04-04T17:00:00Z'),
+          home_team_id: 'tem_home',
+          away_team_id: 'tem_away',
+          division_id: 'sea_demo',
+          cross_division_id: 'sea_visit',
+          counts_in_both: countsInBoth
+        })
+        .execute()
+      await db
+        .insertInto('game_player_stats')
+        .values({
+          id: `gps_cross_${name}`,
+          game_id: game,
+          team_id: 'tem_away',
+          gumbo_id: batter,
+          pa: 1,
+          ab: 1,
+          h: 1
+        })
+        .execute()
+      await db
+        .insertInto('plate_appearances')
+        .values({
+          id: `pap_cross_${name}`,
+          game_id: game,
+          is_pa: true,
+          at_bat_index: 0,
+          inning: 1,
+          half_inning: 'top',
+          batter_gumbo_id: batter,
+          pitcher_gumbo_id: null,
+          batting_team_id: 'tem_away',
+          pitching_team_id: 'tem_home',
+          outs_before: 0,
+          ab: 1,
+          h: 1,
+          singles: 1
+        })
+        .execute()
+    }
+    const hits = async (division: string): Promise<number[]> =>
+      (
+        (await (
+          await ask(`/teams/tem_away/stats?divisionId=${division}`)
+        ).json()) as unknown[]
+      )
+        .map(asBattingRow)
+        .map(row => row.h)
+    expect(await hits('sea_visit')).deep.equals([1])
+    // A division named with a team keeps the team's lines from games filed
+    // there, whichever division those count in.
+    expect(await hits('sea_demo')).deep.equals([2])
+    const split = async (
+      filter: Parameters<typeof statSplits>[2]['filter']
+    ): Promise<unknown> =>
+      (
+        await statSplits(
+          db,
+          { isAdmin: true, teamIds: new Set(), divisionIds: new Set() },
+          { perspective: 'batting', groupBy: ['division'], filter, limit: 10 }
+        )
+      )
+        .map(row => [row.divisionId, row.h])
+        .sort(([one], [two]) => String(one).localeCompare(String(two)))
+    // One hit where the visitors play, and one where the other game is filed.
+    expect(await split({ teamId: 'tem_away' })).deep.equals([
+      ['sea_demo', 1],
+      ['sea_visit', 1]
+    ])
+    expect(await split({ divisionId: 'sea_visit' })).deep.equals([
+      ['sea_visit', 1]
+    ])
   })
   it('orders stored appearances and legacy event fallback through merged identities', async function () {
     const { db, ids } = fixture
