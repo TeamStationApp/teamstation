@@ -41,13 +41,14 @@ export function Modal(props: AppModalProps): React.ReactElement {
   const claimed = useScreenClaimed()
   const shown = visible && (claims || !claimed)
   const dismissing = useHeldUntilDismissed(presence, shown, claims)
-  const dialog = useFocusGivenBack(shown)
+  const { dialog, handleGone } = useFocusGivenBack(shown)
   return (
     <NativeModal
       ref={dialog}
       {...rest}
       visible={shown}
       onDismiss={() => {
+        handleGone()
         dismissing.current?.()
         onDismiss?.()
       }}
@@ -55,22 +56,48 @@ export function Modal(props: AppModalProps): React.ReactElement {
   )
 }
 
+/** What modals that leave in this commit are to give the focus back to. */
+const owed: Array<HTMLElement | null> = []
+
+/**
+ * Gives the focus back, once React hears it move: it is deaf while a commit
+ * changes the page, and a field would not know that it has the focus again.
+ * Only from what is leaving, or from nothing: something else may have taken it.
+ */
+function giveBack(): void {
+  for (const opener of owed.splice(0)) {
+    const now = document.activeElement as HTMLElement | null
+    if (now == null || now === document.body || isInert(now))
+      opener?.focus({ preventScroll: true })
+  }
+}
+
+function isInert(node: HTMLElement | null): boolean {
+  return node != null && (node.inert || isInert(node.parentElement))
+}
+
 /**
  * In a browser, takes the focus into the modal each time it is shown, and
  * gives it back to what had it as the modal starts to leave, without scrolling
  * to it. react-native-web would do so only once the modal has gone, bringing
  * it into view: by then it can be far from what is being pressed, which it
- * would scroll away and take the focus from. Answers the modal's `ref`.
+ * would scroll away and take the focus from. Answers the modal's `ref`, and
+ * what to call once it has gone.
  */
-function useFocusGivenBack(
-  shown: boolean
-): React.RefObject<React.ComponentRef<typeof NativeModal> | null> {
+function useFocusGivenBack(shown: boolean): {
+  dialog: React.RefObject<React.ComponentRef<typeof NativeModal> | null>
+  handleGone: () => void
+} {
   const dialog = useRef<React.ComponentRef<typeof NativeModal>>(null)
   const drawn = useRef<HTMLElement | null>(null)
   // Before the modal's own effects: what has the focus in them is what
   // react-native-web gives it back to, if that is still on the page.
   useLayoutEffect(() => {
-    if (Platform.OS !== 'web' || !shown) return
+    if (Platform.OS !== 'web') return
+    // First what a modal that leaves in this commit owes, this one or the one
+    // this takes the place of: its opener is then this one's.
+    giveBack()
+    if (!shown) return
     // What it keeps the focus in: the element around the modal.
     const trap = (dialog.current as unknown as HTMLElement).parentElement!
     // Shown again before it has gone, it is no longer leaving.
@@ -85,12 +112,21 @@ function useFocusGivenBack(
     if (!taken) focusQuietly(trap.previousElementSibling as HTMLElement, again)
     return () => {
       // The trap holds the focus until the modal has gone, but not in what
-      // is inert. Nor does React then put it back where it was.
+      // is inert.
       setInert(trap, true)
-      if (!taken) opener?.focus({ preventScroll: true })
+      if (taken) return
+      owed.push(opener)
+      // For one taken off the page, which has no effect after this.
+      queueMicrotask(giveBack)
     }
   }, [shown])
-  return dialog
+  return {
+    dialog,
+    handleGone: () => {
+      // Kept, it would hold on to everything that was in the modal.
+      drawn.current = null
+    }
+  }
 }
 
 /** Turns off, or on, what keeps the focus in a modal, and its stops around it. */

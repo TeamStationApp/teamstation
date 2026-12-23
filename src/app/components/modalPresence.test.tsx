@@ -1,9 +1,11 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
-import React, { act, useState } from 'react'
+import React, { act, useLayoutEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { TextInput, View } from 'react-native'
 
+import { weekField } from '../../test/weekDom'
+import { ThemeProvider } from '../theme/ThemeContext'
 import { Modal } from './Modal'
 import {
   createModalPresence,
@@ -11,6 +13,7 @@ import {
   useModalsOpen,
   useScreenClaimed
 } from './modalPresence'
+import { WeekScheduleBlocks } from './WeekScheduleBlocks'
 
 let root: Root | undefined
 
@@ -303,6 +306,193 @@ describe('the count of modals on show', function () {
     expect(document.querySelector('[data-testid="inside"]')).equals(null)
     expect(document.activeElement).equals(second)
   })
+
+  it('has the opener hear that it has the focus again, as the modal hides and as it is unmounted', async function () {
+    root = createRoot(document.body.appendChild(document.createElement('div')))
+    const heard: string[] = []
+    const show = async (visible: boolean, drawn = true): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <>
+            <TextInput
+              testID="opener"
+              onFocus={() => heard.push('focus')}
+              onBlur={() => heard.push('blur')}
+            />
+            {drawn && (
+              <Modal transparent animationType="fade" visible={visible}>
+                <View tabIndex={0} testID="inside" />
+              </Modal>
+            )}
+          </>
+        )
+      })
+    }
+    await show(false)
+    const opener = document.querySelector<HTMLElement>(
+      '[data-testid="opener"]'
+    )!
+    await act(async () => {
+      opener.focus()
+    })
+    for (const drawn of [true, false]) {
+      heard.length = 0
+      await show(true)
+      expect(heard).deep.equals(['blur'])
+      await show(false, drawn)
+      expect(document.activeElement).equals(opener)
+      expect(heard).deep.equals(['blur', 'focus'])
+    }
+  })
+
+  it('leaves the focus with what took it as a modal was unmounted', async function () {
+    const [opener, other] = [button('opener'), button('other')]
+    root = createRoot(document.body.appendChild(document.createElement('div')))
+    opener.focus()
+    await act(async () => {
+      root!.render(
+        <Modal transparent visible>
+          <View tabIndex={0} testID="inside" />
+        </Modal>
+      )
+    })
+    function Taking(): null {
+      useLayoutEffect(() => {
+        other.focus()
+      }, [])
+      return null
+    }
+    await act(async () => {
+      root!.render(<Taking />)
+    })
+    expect(document.activeElement).equals(other)
+  })
+
+  it('takes a modal that opens as another closes for that one’s own opener', async function () {
+    const opener = button('opener')
+    root = createRoot(document.body.appendChild(document.createElement('div')))
+    const show = async (which: 'first' | 'second' | ''): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <>
+            <Modal
+              transparent
+              animationType="fade"
+              visible={which === 'second'}
+            >
+              <View tabIndex={0} testID="second" />
+            </Modal>
+            <Modal transparent animationType="fade" visible={which === 'first'}>
+              <View tabIndex={0} testID="first" />
+            </Modal>
+          </>
+        )
+      })
+    }
+    opener.focus()
+    await show('first')
+    await show('second')
+    expect(document.activeElement).not.equals(opener)
+    await show('')
+    expect(document.activeElement).equals(opener)
+  })
+
+  it('gives a week’s field the focus so that what is typed after is kept', async function () {
+    root = createRoot(document.body.appendChild(document.createElement('div')))
+    const show = async (visible: boolean): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <WeekScheduleBlocks
+              label="Hours"
+              value={[{ weekday: 6, start: '08:00', end: '18:00' }]}
+              onChange={() => undefined}
+            />
+            <Modal transparent animationType="fade" visible={visible}>
+              <View tabIndex={0} testID="inside" />
+            </Modal>
+          </ThemeProvider>
+        )
+      })
+      // Past the select-all a tick after focus.
+      await wait(10)
+    }
+    await show(false)
+    const field = weekField('Hours', 'Saturday', 'starts')
+    await act(async () => {
+      field.focus()
+    })
+    await show(true)
+    expect(document.activeElement).not.equals(field)
+    await show(false)
+    expect(document.activeElement).equals(field)
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        'value'
+      )!.set!.call(field, '9:30 am')
+      field.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+    expect(field.value).equals('9:30 am')
+  })
+
+  it('lets go of what was in a modal once it has gone', async function () {
+    const host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    const show = async (visible: boolean): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <Modal transparent animationType="fade" visible={visible}>
+            <View tabIndex={0} testID="inside" />
+          </Modal>
+        )
+      })
+    }
+    await show(true)
+    const inside = document.querySelector('[data-testid="inside"]')!
+    const trap = inside.closest('[aria-modal]')!.parentElement!
+    expect(refsOf(host, Modal)).includes(trap)
+    await played(inside)
+    await show(false)
+    await played(inside)
+    expect(trap.isConnected).equals(false)
+    expect(refsOf(host, Modal)).not.includes(trap)
+  })
+
+  /** What the refs of each `type` drawn in `host` hold. */
+  function refsOf(host: Element, type: unknown): unknown[] {
+    interface Hook {
+      memoizedState: unknown
+      next: Hook | null
+    }
+    interface Fiber {
+      elementType: unknown
+      memoizedState: Hook | null
+      child: Fiber | null
+      sibling: Fiber | null
+    }
+    const key = Object.keys(host).find(name =>
+      name.startsWith('__reactContainer')
+    )!
+    const held: unknown[] = []
+    const stack = [
+      (host as unknown as Record<string, { stateNode: { current: Fiber } }>)[
+        key
+      ].stateNode.current
+    ]
+    while (stack.length > 0) {
+      const { elementType, memoizedState, child, sibling } = stack.pop()!
+      if (elementType === type)
+        for (let hook = memoizedState; hook != null; hook = hook.next) {
+          const state = hook.memoizedState as { current?: unknown } | null
+          if (state != null && typeof state === 'object' && 'current' in state)
+            held.push(state.current)
+        }
+      if (sibling != null) stack.push(sibling)
+      if (child != null) stack.push(child)
+    }
+    return held
+  }
 
   it('leaves the focus in a modal opened over another, and gives it back to the control that opened it', async function () {
     root = createRoot(document.body.appendChild(document.createElement('div')))
