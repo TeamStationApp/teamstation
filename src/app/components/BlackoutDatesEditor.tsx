@@ -599,6 +599,7 @@ function AddBlackoutDialog({
 export function BlackoutDatesEditor({
   value,
   onChange,
+  replaced = 0,
   timedValue = NO_SPANS,
   onTimedChange,
   disabled = false,
@@ -608,6 +609,11 @@ export function BlackoutDatesEditor({
 }: {
   value: string[]
   onChange: (dates: string[]) => void
+  /**
+   * Raised by a host that puts other blackouts in place of these: why one of
+   * the old could not be added goes with them.
+   */
+  replaced?: number
   timedValue?: TimedBlackout[]
   onTimedChange?: (spans: TimedBlackout[]) => void
   /** Dims each Remove and the add pill, which then do nothing. */
@@ -627,6 +633,11 @@ export function BlackoutDatesEditor({
   const adding = useKeptDialog()
   const nudge = useNudge()
   const [error, setError] = useState('')
+  const [errorOf, setErrorOf] = useState(replaced)
+  if (errorOf !== replaced) {
+    setErrorOf(replaced)
+    setError('')
+  }
   /** Shows why a blackout can't be added, or takes it away. */
   const say = (message: string): void => {
     if (message === error) return

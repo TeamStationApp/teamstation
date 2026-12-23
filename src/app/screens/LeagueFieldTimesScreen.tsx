@@ -383,6 +383,7 @@ export function LeagueFieldTimesScreen({
             <StepHeader step={steps.blackouts} title="Blackout dates" />
           </Moved>
           <BlackoutDatesEditor
+            replaced={redrawn}
             value={record!.blackouts}
             timedValue={record!.timedBlackouts}
             empty={NO_LEAGUE_BLACKOUTS}

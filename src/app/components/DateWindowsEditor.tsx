@@ -745,13 +745,17 @@ export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
   const reordered = useReorderedTransition(keys.join(' '), dropped)
   useTakenBack(reordered != null)
   const { moved, resized } = useMovedAround(
-    // The error's own line is a card's like: new words may change its height.
+    // A card's dates and its note may each take another number of lines, and
+    // the error's own line is a card's like.
     new Map([
-      ...[...notes].map(([id, note]) => [id, note ?? ''] as const),
+      ...held.map(
+        ({ id, window }) =>
+          [id, `${headerText(window, today)}\n${notes.get(id) ?? ''}`] as const
+      ),
       [ERROR, error]
     ]),
     shifted,
-    // With motion on too: one whose note changed takes no reorder's slide.
+    // With motion on too: one whose words changed takes no reorder's slide.
     true
   )
   const none = held.length === 0 && empty != null

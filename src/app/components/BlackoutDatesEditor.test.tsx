@@ -202,6 +202,40 @@ describe('the blackout dates editor', () => {
     expect(changes.at(-1)).deep.equals([])
   })
 
+  it('takes away why a blackout could not be added as its host replaces them all', async () => {
+    let replace: (dates: string[]) => void = () => undefined
+    function Host(): React.ReactElement {
+      const [dates, setDates] = useState(rangeDates('2027-01-01', '2027-12-31'))
+      const [replaced, setReplaced] = useState(0)
+      replace = next => {
+        setDates(next)
+        setReplaced(count => count + 1)
+      }
+      return (
+        <BlackoutDatesEditor
+          value={dates}
+          replaced={replaced}
+          today="2026-12-01"
+          onChange={setDates}
+        />
+      )
+    }
+    await mount(<Host />)
+    await press('Add blackout dates')
+    await chooseDateRange('2026-12-01', '2026-12-31')
+    const alerts = (): string[] =>
+      [...document.querySelectorAll('[role="alert"]')]
+        .filter(node => node.closest('[aria-hidden="true"]') == null)
+        .map(node => node.textContent!)
+        .filter(words => words !== '')
+    expect(alerts()).deep.equals(['Blackouts can cover at most 366 days.'])
+    await act(async () => {
+      replace(['2027-04-10'])
+    })
+    expect(alerts()).deep.equals([])
+    expect(rows()).includes('Apr 102027')
+  })
+
   it('switches between a range and a single day and saves half-hour spans', async () => {
     const changes: TimedBlackout[][] = []
     const existing = { date: '2027-04-05', start: '13:00', end: '14:00' }

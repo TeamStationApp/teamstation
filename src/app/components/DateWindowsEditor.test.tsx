@@ -1344,6 +1344,20 @@ describe('the date windows editor, as its windows come and go', () => {
     expect(moveOf(MARCH)).equals(undefined)
   })
 
+  it('gives the move to a card’s parts, not the card, when its dates change in place', async () => {
+    undo.push(preferMotion(true), onPhone())
+    changes = []
+    const frames = holdFrames()
+    undo.push(frames.restore)
+    await mount(<Page value={[march, may]} />)
+    await redate(MARCH, '2027-03-02', '2027-03-30')
+    const MARCH_2 = 'Windows from Tuesday, March 2, 2027'
+    expect(headers()[0]).equals('Mar 2 – Mar 30')
+    expect(moveOf(MARCH_2)).equals(undefined)
+    expect(cards(MARCH_2)[0].layout).equals(CROSS_FADE)
+    expect(moveOf(MAY)).equals(CROSS_FADE)
+  })
+
   /** Keeps each frame asked for until `run`. */
   function holdFrames(): { run: () => void; restore: () => void } {
     const ask = globalThis.requestAnimationFrame
