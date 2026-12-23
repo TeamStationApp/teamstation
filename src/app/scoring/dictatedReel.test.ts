@@ -261,7 +261,9 @@ describe('a dictated sentence over an empty spot', function () {
   for (const said of [
     'Next batter is an automatic out.',
     'The next batter is out, empty spot.',
-    'Next hitter, automatic out for the empty spot.'
+    'Next hitter, automatic out for the empty spot.',
+    'Next batter, the second spot is empty, automatic out, two away.',
+    'Next batter is an auto out, nobody there.'
   ])
     it(`keeps the batter after the spot his own words when its out is said: “${said}”`, function () {
       const throwsIn = (state: ScoringState, words: string): string[] =>

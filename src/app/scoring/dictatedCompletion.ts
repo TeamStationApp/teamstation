@@ -3989,7 +3989,7 @@ export function leadRunnersFirst(
 
 /** Words that say an empty spot's automatic out and nothing else. */
 const ONLY_AUTOMATIC_OUT =
-  /^(?=.*\b(?:automatic|empty)\b)(?:[\s.,;:!–—-]|\b(?:a|an|and|another|are|automatic|because|empty|for|he['’]?s|in|is|it['’]?s|lineup|now|of|one|order|outs?|slot|so|spot|takes?|that['’]?s|the|then|there['’]?s|three|to|two|up|was|with)\b)*$/i
+  /^(?=.*\b(?:auto|automatic|empty)\b)(?:[\s.,;:!–—-]|\b(?:a|an|and|another|are|auto|automatic|away|because|empty|fifth|first|for|fourth|he['’]?s|in|is|it['’]?s|lineup|ninth|no one|nobody|now|of|one|order|outs?|second|seventh|sixth|eighth|slot|so|spot|takes?|tenth|that['’]?s|the|then|there|there['’]?s|third|three|to|two|up|was|with)\b)*$/i
 
 /** Only words unambiguously belonging to the play being completed. */
 function completionWords(
