@@ -20,6 +20,7 @@ import {
   runFrames
 } from '../../test/frameClock'
 import { CrossFade } from './CrossFade'
+import { FieldRowsCard } from './FieldRowsCard'
 import {
   EASE_OUT,
   fromFirstFrame,
@@ -1429,6 +1430,50 @@ describe('useReorderedTransition', () => {
     const fade = await given('b a')
     expect(fade).not.equals(undefined)
     expect(fade).not.equals(slide)
+  })
+})
+
+describe('FieldRowsCard', () => {
+  it('brings a row in a short step a frame, though the page is held up midway', async () => {
+    await prefer(false)
+    const view = (ids: string[]): React.ReactElement => (
+      <FieldRowsCard
+        fields={ids.map(id => ({ id }))}
+        row={({ id }) => <Text>{id}</Text>}
+      />
+    )
+    await render(view(['Field 1']))
+    await render(view(['Field 1', 'Field 2']))
+    const words = Array.from(host.querySelectorAll<HTMLElement>('*')).find(
+      node => node.childElementCount === 0 && node.textContent === 'Field 2'
+    )!
+    const inner = words.parentElement as HTMLElement & {
+      __reactLayoutHandler: (event: unknown) => void
+    }
+    const row = inner.parentElement!
+    await act(async () => {
+      inner.__reactLayoutHandler({
+        nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 80 } }
+      })
+    })
+    const frames = async (count: number): Promise<void> => {
+      await act(async () => {
+        for (let i = 0; i < count; i++)
+          await new Promise(resolve => requestAnimationFrame(resolve))
+      })
+    }
+    // Past the first few steps, which every ease takes short.
+    await frames(5)
+    const before = parseFloat(row.style.height)
+    expect(before).within(1, 72)
+    const until = Date.now() + 200
+    while (Date.now() < until);
+    await frames(1)
+    expect(row.style.height).not.equals('auto')
+    expect(parseFloat(row.style.height)).within(before, before + 24)
+    expect(Number(row.style.opacity)).lessThan(0.95)
+    await wait(500)
+    expect(row.style.height).equals('auto')
   })
 })
 
