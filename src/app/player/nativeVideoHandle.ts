@@ -11,6 +11,7 @@ import type {
   VideoRef
 } from 'react-native-video'
 
+import { gridTrace } from './multiCam/gridTrace'
 import {
   nextReadiness,
   NOTHING_LOADED,
@@ -101,6 +102,8 @@ const monotonic = (globalThis as { performance?: { now: () => number } })
   .performance
 const steadyNow = (): number => monotonic?.now() ?? Date.now()
 
+let traced = 0
+
 export class NativeVideoHandle implements VideoHandle {
   /** Set by the view once the player exists. */
   private player: VideoRef | null = null
@@ -108,6 +111,9 @@ export class NativeVideoHandle implements VideoHandle {
   private readonly onPropsChange: () => void
   /** A clock that only goes forwards, which the playhead is carried on. */
   private readonly clock: () => number
+
+  /** Throwaway: tells the players apart in the trace. */
+  private readonly traceId = ++traced
 
   /** The playhead as last reported, sought or fixed by a change of pace. */
   private time = 0
@@ -446,7 +452,16 @@ export class NativeVideoHandle implements VideoHandle {
     this.emit('play')
   }
 
+  /** Throwaway: where this player stands, for the grid's trace. */
+  private trace(what: string): void {
+    gridTrace(
+      () =>
+        `player ${this.traceId} ${what} at ${this.time.toFixed(2)} holds ${(this.bufferedEnd ?? -1).toFixed(2)} reaches ${(this.seekableTo ?? -1).toFixed(2)} told ${this.props.paused ? 'pause' : 'play'}${this.buffering ? ' buffering' : ''}`
+    )
+  }
+
   pause(): void {
+    if (!this.props.paused) this.trace('OUR pause')
     this.actuallyPlaying = false
     this.reportedPlaying = false
     this.playerStoppedAt = null
@@ -627,6 +642,9 @@ export class NativeVideoHandle implements VideoHandle {
   }
 
   handlePlaybackState = (data: OnPlaybackStateChangedData): void => {
+    this.trace(
+      `says playing ${String(data.isPlaying)} seeking ${String(data.isSeeking)}`
+    )
     this.reportedPlaying = data.isPlaying
     this.actuallyPlaying = data.isPlaying && !data.isSeeking
     this.emit(
@@ -694,6 +712,7 @@ export class NativeVideoHandle implements VideoHandle {
    * reported or not (`readyOnBuffer`).
    */
   handleBuffer = (data: OnBufferData): void => {
+    this.trace(`says buffering ${String(data.isBuffering)}`)
     this.rebase()
     this.buffering = data.isBuffering
     if (data.isBuffering) {
