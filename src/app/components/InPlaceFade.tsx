@@ -92,6 +92,10 @@ const FadingCopy = React.memo(function FadingCopy({
   onGone: (id: string) => void
 }): React.ReactElement {
   const { id, enters } = copy
+  // Until it first fades it has no style of Reanimated's, which would be
+  // worked out again in every commit of the page while the copy just stands.
+  const fades = useRef(enters)
+  if (leaving) fades.current = true
   const opacity = useSharedValue(enters ? 0 : 1)
   const headed = useRef(enters ? 0 : 1)
   // Its width as laid out in the flow, which it keeps out of it.
@@ -134,7 +138,8 @@ const FadingCopy = React.memo(function FadingCopy({
             width: width.current,
             ...(anchor === 'center' && { marginLeft: -width.current / 2 })
           },
-        fade
+        !enters && WHOLE,
+        fades.current && fade
       ]}
     >
       <Contents />
@@ -239,6 +244,9 @@ export function InPlaceFade({
     </View>
   )
 }
+
+/** How a copy that has always stood is drawn. */
+const WHOLE: ViewStyle = { opacity: 1 }
 
 const FILL: ViewStyle = { flex: 1 }
 const OVER_ALL: ViewStyle = {

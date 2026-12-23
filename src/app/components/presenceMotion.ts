@@ -144,7 +144,25 @@ export function useGoneRow(drop: (key: string) => void): (key: string) => void {
   )
 }
 
-const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
+/**
+ * With Reduce Motion on, what another change moves fades out where it was and
+ * in where it goes: a `layout`.
+ */
+export const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
+  ReduceMotion.Never
+)
+
+/** How long `MOVE_FADE` takes, in ms. */
+export const MOVE_FADE_MS = 320
+
+/**
+ * The same on the web for a page's cards and lines (`Moved.tsx`), and for rows
+ * that go along with something drawn again in the same render. The web
+ * fades out in the first fifth, which must outlast two slow frames, or what
+ * is redrawn as a whole page changes is seen to vanish: `CROSS_FADE`'s 32 ms
+ * can fall between two. The phones fade out for half of `CROSS_FADE`.
+ */
+export const MOVE_FADE = FadingTransition.duration(MOVE_FADE_MS).reduceMotion(
   ReduceMotion.Never
 )
 
@@ -187,16 +205,6 @@ class PhoneCrossFade extends FadingTransition {
   }
 }
 const PHONE_CROSS_FADE = new PhoneCrossFade()
-
-/**
- * The same on the web for lines and rows that go along with something drawn
- * again in the same render. The web fades out in the first fifth, which must
- * outlast two slow frames, or they are seen to vanish: `CROSS_FADE`'s 32 ms
- * can fall between two.
- */
-export const MOVE_FADE = FadingTransition.duration(320).reduceMotion(
-  ReduceMotion.Never
-)
 
 /**
  * A number behind what changes its look where it stands, an opacity or a mix
