@@ -27,6 +27,7 @@ import {
 } from '../wallMapping'
 import {
   JOIN_LEAD_SEC,
+  JOIN_RESEND_MS,
   LANDING_LATE_SEC,
   LANDING_MS,
   LIVE_OPEN_WAIT_MS,
@@ -4786,6 +4787,51 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
     expect(sent).deep.equals([])
   })
 
+  it('sends a joining tile on once its footage reaches further, though its footage gave it no lead at first (U16c)', async function () {
+    this.timeout(12_000)
+    let bEnd = 300
+    const { tiles } = await live({ A: () => 300, B: () => bEnd })
+    await ticks(1)
+    // B's footage ends well behind the moment, as after the viewer's own
+    // outage: no lead at all.
+    tiles.A.currentTime = 151
+    tiles.B.currentTime = 100
+    bEnd = 101
+    // Its seek does not land: ready there, it would start at once.
+    tiles.B.seeking = true
+    await nextLook()
+    expect(tiles.B.paused).equals(true)
+    expect(tiles.B.currentTime).closeTo(151, 1e-9)
+
+    // Not ready there when the game passes it, and its footage arrives.
+    tiles.A.currentTime = 152
+    bEnd = 300
+    await wait(150)
+    expect(tiles.B.paused).equals(true)
+    expect(tiles.B.currentTime).closeTo(152 + JOIN_LEAD_SEC, 1e-9)
+  })
+
+  it('sends a joining tile again when its seek has not landed in JOIN_RESEND_MS, with its footage reaching no further (U16d)', async function () {
+    this.timeout(12_000)
+    let bEnd = 300
+    const { tiles } = await live({ A: () => 300, B: () => bEnd })
+    await ticks(1)
+    tiles.A.currentTime = 151
+    tiles.B.currentTime = 100
+    bEnd = 101
+    tiles.B.seeking = true
+    await nextLook()
+    expect(tiles.B.paused).equals(true)
+    expect(tiles.B.currentTime).closeTo(151, 1e-9)
+    tiles.A.currentTime = 152
+    const sent = seeksOf(tiles.B)
+    await wait(500)
+    expect(sent, 'left to the seek it has').deep.equals([])
+    await wait(JOIN_RESEND_MS)
+    expect(sent.length, 'sent once more, not on every poll').equals(1)
+    expect(sent[0]).closeTo(152, 1e-9)
+  })
+
   it('gives a join its whole lead where the tile’s seekable end has gone quiet (U16a)', async function () {
     this.timeout(8000)
     let bEnd = 300
@@ -4874,6 +4920,86 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
       expect(tiles.B.currentTime, 'never sought').equals(99)
       expect(tiles.A.paused).equals(false)
     }
+  })
+
+  /** Two live phone tiles, A and B, whose footage reaches `newest` seconds. */
+  const livePhones = async (
+    newest: Record<string, number>,
+    atSec: number
+  ): ReturnType<typeof grid> =>
+    await grid(
+      {
+        videos: [liveVideo('A', 0), liveVideo('B', 0)],
+        order: ['A', 'B'],
+        atMs: T0 + atSec * 1000
+      },
+      {
+        fallbackMapping: id =>
+          fromFragments(
+            Array.from({ length: newest[id] / 4 }, (unused, index) => ({
+              start: index * 4,
+              duration: 4,
+              programDateTime: T0 + index * 4000
+            }))
+          )
+      },
+      tiles => {
+        for (const [id, tile] of Object.entries(tiles)) {
+          tile.duration = Number.POSITIVE_INFINITY
+          Object.defineProperty(tile, 'seekableEnd', { get: () => newest[id] })
+          tile.currentTime = atSec
+        }
+      }
+    )
+
+  it('brings a held phone tile to the moment once its footage reaches it, before the grid plays (U18)', async function () {
+    this.timeout(12_000)
+    const newest = { A: 300, B: 100 }
+    const { mc, tiles } = await livePhones(newest, 150)
+    tiles.B.currentTime = 99
+    playOn(tiles)
+    await ticks(1)
+    const sent = seeksOf(tiles.B)
+    // Past B's footage: B is left where it stands, its player ready there,
+    // while A loads.
+    tiles.A.readyState = 2
+    await act(async () => {
+      mc().goTo(T0 + 160_000)
+    })
+    await nextLook()
+    expect(tiles.A.paused).equals(true)
+    expect(sent, 'nothing to seek to yet').deep.equals([])
+    // B's footage arrives, and then A is ready.
+    newest.B = 300
+    await nextLook()
+    tiles.A.readyState = 4
+    await until(() => !tiles.A.paused && !tiles.B.paused, 5000)
+    expect(sent, 'sent to the moment, not joined from afar').deep.equals([160])
+    expect(tiles.A.paused).equals(false)
+    expect(tiles.B.paused).equals(false)
+    expect(tiles.B.currentTime).closeTo(tiles.A.currentTime, 0.1)
+  })
+
+  it('lands a drag to the live end where every camera has footage, not at the newest camera’s edge (U19)', async function () {
+    this.timeout(12_000)
+    const { mc, tiles } = await livePhones({ A: 300, B: 280 }, 100)
+    playOn(tiles)
+    await ticks(1)
+    // Each seek of the drag leaves the players loading, and the grid held.
+    for (const tile of Object.values(tiles)) tile.readyState = 2
+    for (const [sec, final] of [
+      [150, false],
+      [298, false],
+      [298, true]
+    ] as const) {
+      await act(async () => {
+        mc().scrub(T0 + sec * 1000, final)
+      })
+      await wait(300)
+    }
+    expect(mc().tiles.B?.parked ?? null, 'B is not left behind').equals(null)
+    expect(tiles.B.currentTime).lessThan(280)
+    expect(tiles.B.currentTime).equals(tiles.A.currentTime)
   })
 
   it('keeps a tile at the far side of a hole waiting there inside the window, and starts it where it stands (U17)', async function () {
@@ -5295,6 +5421,10 @@ describe('useMultiCam in a hidden page (#709)', function () {
   it('plays every tile once the heard one is played from outside, and for no other (U3)', async function () {
     this.timeout(8000)
     const { mc, a, b } = await givenWay(true)
+    // They say what they hold, as a browser's tiles do: one that does not is
+    // a phone's, and the gate moves it back first and waits for it (U18).
+    fill(a, [0, 600])
+    fill(b, [0, 600])
     await act(async () => {
       await b.play()
     })
