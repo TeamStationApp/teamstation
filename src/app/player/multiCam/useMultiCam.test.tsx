@@ -4617,18 +4617,20 @@ describe('useMultiCam refilling an Android tile that ran dry', function () {
     expect(Date.now() - endedAt).lessThan(3000 - REFILL_SLACK_MS)
   })
 
-  it('forgets the refill when the tile’s source opens again', async function () {
-    this.timeout(10000)
-    const { mc, tiles } = await refillGrid()
-    await runDry(mc, tiles)
-    // A while on, so its refill would take seconds.
-    await wait(LOAD_MS)
-    // Reloaded: its player starts on its start buffer.
-    tiles.A.emit('emptied')
-    tiles.A.readyState = 4
-    const readyAt = Date.now()
-    await until(() => !tiles.A.paused && !tiles.B.paused, WATCHDOG_MS + 500)
-    expect(tiles.A.paused).equals(false)
-    expect(Date.now() - readyAt).lessThan(3000 - REFILL_SLACK_MS)
-  })
+  for (const event of ['emptied', 'reopened'] as const) {
+    it(`forgets the refill when the tile’s source opens again (${event})`, async function () {
+      this.timeout(10000)
+      const { mc, tiles } = await refillGrid()
+      await runDry(mc, tiles)
+      // A while on, so its refill would take seconds.
+      await wait(LOAD_MS)
+      // Reloaded: its player starts on its start buffer.
+      tiles.A.emit(event)
+      tiles.A.readyState = 4
+      const readyAt = Date.now()
+      await until(() => !tiles.A.paused && !tiles.B.paused, WATCHDOG_MS + 500)
+      expect(tiles.A.paused).equals(false)
+      expect(Date.now() - readyAt).lessThan(3000 - REFILL_SLACK_MS)
+    })
+  }
 })

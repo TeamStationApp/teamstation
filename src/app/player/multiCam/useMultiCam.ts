@@ -1020,7 +1020,8 @@ export function useMultiCam(
           elements.current.delete(id)
           return
         }
-        // A new element, or its source opened again (`emptied`): what it
+        // A new element, or its source opened again (`emptied` for a new
+        // one, `reopened` for a native player's recovery reload): what it
         // drew and ran dry on belongs to the old one, and its player starts
         // on its start buffer, with no refill owed.
         const forgetPictures = (): void => {
@@ -1032,9 +1033,11 @@ export function useMultiCam(
         if (previous?.node !== node) {
           if (previous != null) {
             previous.node.removeEventListener('emptied', previous.listener)
+            previous.node.removeEventListener('reopened', previous.listener)
             forgetPictures()
           }
           node.addEventListener('emptied', forgetPictures)
+          node.addEventListener('reopened', forgetPictures)
           emptiedListeners.current.set(id, { node, listener: forgetPictures })
         }
         elements.current.set(id, node)

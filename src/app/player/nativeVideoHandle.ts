@@ -844,10 +844,11 @@ export class NativeVideoHandle implements VideoHandle {
       this.onPropsChange()
     }
     // A fresh attempt, paused until somebody plays it, with nothing loaded yet:
-    // `emptied`, as a browser's element says on `load()`.
+    // `reopened`, not `emptied`. The same source carries on, so the viewing
+    // watched from it (`watchPlayer.ts`) has not ended.
     this.failed = false
     this.bufferedEnd = null
-    this.emit('emptied')
+    this.emit('reopened')
     this.advance('reopen')
     // From the start, as before the source opened at a moment: the recovery
     // in `attachHls.native.ts` puts the moment back itself.

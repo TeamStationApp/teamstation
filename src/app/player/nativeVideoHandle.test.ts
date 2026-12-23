@@ -897,6 +897,7 @@ describe('NativeVideoHandle opened at a moment', function () {
       'ended',
       'pause',
       'emptied',
+      'reopened',
       'loadedmetadata'
     ] as const) {
       handle.addEventListener(type, () => heard.push(type))
@@ -968,8 +969,9 @@ describe('NativeVideoHandle opened at a moment', function () {
     handle.clearBeforeReload = true
     handle.reload()
     expect(calls).deep.equals(['clear', 'source'])
-    // Emptied, as a browser's element is by `load()`.
-    expect(heard).to.include('emptied')
+    // Reopened, not emptied: the viewing carries on.
+    expect(heard).to.include('reopened')
+    expect(heard).not.to.include('emptied')
     expect(sources[1]).deep.equals({
       uri: URI,
       bufferConfig: SOURCE.bufferConfig
