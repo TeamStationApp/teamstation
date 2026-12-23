@@ -6,6 +6,7 @@ import React, {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState
 } from 'react'
@@ -229,6 +230,8 @@ export function useMovedAround(
   const last = useRef({ arrangement, sizes })
   // On the phones, what the last change gave, until the next frame.
   const held = useRef<ReadonlySet<string> | undefined>(undefined)
+  const [, drawAgain] = useReducer((count: number) => count + 1, 0)
+  const dropping = useRef<ReturnType<typeof setTimeout>>(undefined)
   const changed = rearranged(last.current.arrangement, arrangement)
   let resized = held.current
   if (changed) {
@@ -252,7 +255,22 @@ export function useMovedAround(
     requestAnimationFrame(() => {
       if (held.current === given) held.current = undefined
     })
+    if (!reduced) return
+    // A phone's view plays the move it was last given at every later change of
+    // its place, so a host that nothing else draws again has to take it back:
+    // once the fade is over, as one still to start would not be played.
+    clearTimeout(dropping.current)
+    dropping.current = setTimeout(() => {
+      held.current = undefined
+      drawAgain()
+    }, FADED_MS)
   })
+  useEffect(
+    () => () => {
+      clearTimeout(dropping.current)
+    },
+    []
+  )
   return {
     moved: reduced && resized != null ? moveFade : undefined,
     resized: resized ?? NOTHING
@@ -265,7 +283,8 @@ const NO_SIZES: ReadonlyMap<string, string> = new Map()
  * The `layout` of a view that keeps its own size while the page around it
  * changes: with Reduce Motion on, a cross-fade from its old place to its new
  * one, only in the render in which its scope's arrangement changed (on the
- * phones, and any render before the next frame). None outside a `MoveScope`.
+ * phones, until the host is next drawn after the next frame, which it is once
+ * the fade is over at the latest). None outside a `MoveScope`.
  * A view that takes it never holds another that does.
  */
 export function useMoved(): BaseAnimationBuilder | undefined {

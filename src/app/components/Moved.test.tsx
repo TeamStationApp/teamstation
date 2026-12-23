@@ -19,7 +19,7 @@ import {
   useErrorLine,
   useMoved
 } from './Moved'
-import { MOVE_FADE, MOVE_FADE_MS } from './presenceMotion'
+import { CROSS_FADE, MOVE_FADE, MOVE_FADE_MS } from './presenceMotion'
 
 describe('what moves with a page', () => {
   let undo: Array<() => void> = []
@@ -190,6 +190,46 @@ describe('what moves with a page', () => {
     })
     await change('b')
     expect(seen.at(-1)).equals(MOVE_FADE)
+  })
+
+  it('takes the move back from a list nothing else draws again once it has faded, on the phones', async () => {
+    undo.push(onPhone())
+    let draws = 0
+    const seen: unknown[] = []
+    const List = React.memo(function List(): React.ReactElement {
+      draws++
+      const layout = useMoved()
+      seen.push(layout)
+      return <View testID="list" />
+    })
+    undo.push(preferMotion(true))
+    let change = await openScope(<List />)
+    await change('a')
+    expect(seen.at(-1)).equals(CROSS_FADE)
+    // Not while it may still fade; a change meanwhile has its own whole time.
+    await settle(120)
+    expect(seen.at(-1)).equals(CROSS_FADE)
+    await change('b')
+    await settle(120)
+    expect(seen.at(-1)).equals(CROSS_FADE)
+    await settle(160)
+    expect(seen.at(-1)).equals(undefined)
+    // Once, and never for one that has gone or moves with motion on.
+    const drawn = draws
+    await settle(260)
+    expect(draws).equals(drawn)
+    await change('c')
+    expect(seen.at(-1)).equals(CROSS_FADE)
+    const last = draws
+    await unmount()
+    await settle(260)
+    expect(draws).equals(last)
+    undo.push(preferMotion(false))
+    change = await openScope(<List />)
+    const still = draws
+    await change('d')
+    await settle(260)
+    expect(draws).equals(still)
   })
 
   it('waits for the next frame on the web, and not at all on the phones', async () => {
