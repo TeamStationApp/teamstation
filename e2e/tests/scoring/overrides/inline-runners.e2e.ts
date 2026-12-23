@@ -43,7 +43,11 @@ export default defineHarness({
   scenarios: {
     'small-phone': async ctx => {
       const height = 667
-      const r = await openRosters(ctx, { width: 375, height })
+      const r = await openRosters(
+        ctx,
+        { width: 375, height },
+        { observeNetwork: true }
+      )
       await r.menu('Overrides')
       await r.shown('[aria-label="Apply Override"]')
       await r.check('inline-runners-and-divider', async () => {

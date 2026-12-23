@@ -51,7 +51,11 @@ async function backAndReturn(
 }
 
 async function heldBallBack(ctx: HarnessContext, gone: boolean): Promise<void> {
-  await withScoring(ctx, { path: game => `/games/${game}` }, async s => {
+  const setup = {
+    path: (game: string) => `/games/${game}`,
+    observeNetwork: true
+  }
+  await withScoring(ctx, setup, async s => {
     await s.startScoring()
     await s.shown('canvas')
     // The game page slides away under the scorer; on a busy machine its

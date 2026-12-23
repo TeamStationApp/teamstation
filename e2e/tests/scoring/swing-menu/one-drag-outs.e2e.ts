@@ -5,18 +5,14 @@ import {
   type HarnessContext,
   type HarnessScenario
 } from '../../../core/spec'
-import {
-  maestroDriver,
-  placeOffered,
-  setTrajectory
-} from '../../../rigs/fieldPointer'
-import { FIELD_SCENE_PROBE } from '../../../rigs/fieldScene.cjs'
+import { placeOffered, setTrajectory } from '../../../rigs/fieldPointer'
 import {
   centre,
   openRosters,
   type Rosters,
   WORLD
 } from '../../../rigs/scoring/port/rosters-and-defense'
+import { fieldDriver } from '../../../rigs/scoring/scoringPage'
 
 /**
  * Swing in Play's menu under one held drag on a desktop window: dragged up
@@ -41,7 +37,7 @@ function oneDrag(out: 'Ball Caught' | 'Ground Out'): HarnessScenario {
     const r = await openRosters(
       ctx,
       { width: 1200, height: 900 },
-      { beforeLoad: FIELD_SCENE_PROBE }
+      { observeNetwork: true }
     )
     await r.shown(label('Swing in Play'))
     const button = await at(r, 'Swing in Play')
@@ -77,7 +73,7 @@ function oneDrag(out: 'Ball Caught' | 'Ground Out'): HarnessScenario {
       ).equals(false)
     })
     await r.shown('canvas[data-field-ready="true"]')
-    const field = maestroDriver(r.m)
+    const field = fieldDriver(r.m)
     await placeOffered(field)
     // Dragged down to 5°: a caught ball goes no lower than a line drive.
     await setTrajectory(field, 5)

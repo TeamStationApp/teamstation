@@ -73,7 +73,11 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'every-pitch-reaches-server': async ctx => {
-      await withScoring(ctx, { path: game => `/games/${game}` }, async s => {
+      const setup = {
+        path: (game: string) => `/games/${game}`,
+        observeNetwork: true
+      }
+      await withScoring(ctx, setup, async s => {
         await s.startScoring()
         await s.shown('canvas')
         await s.tap('Ball')

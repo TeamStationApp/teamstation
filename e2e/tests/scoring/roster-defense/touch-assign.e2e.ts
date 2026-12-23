@@ -39,7 +39,10 @@ export default defineHarness({
   scenarios: {
     'held-touch-onto-pitcher': async ctx => {
       const size = { width: 390, height: 844 }
-      const r = await openRosters(ctx, size, { touch: size })
+      const r = await openRosters(ctx, size, {
+        touch: size,
+        observeNetwork: true
+      })
       await r.rosters('Defense')
       await r.tap('Clear P')
       const pitcher = r.player('away', 1)

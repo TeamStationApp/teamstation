@@ -35,7 +35,11 @@ export default defineHarness({
     'box-score-not-score': async ctx => {
       await withScoring(
         ctx,
-        { path: game => `/games/${game}`, scored: true },
+        {
+          path: game => `/games/${game}`,
+          scored: true,
+          observeNetwork: true
+        },
         async s => {
           await s.shown('[aria-label="Box score"]')
           await ctx.checkpoint('box-score', {

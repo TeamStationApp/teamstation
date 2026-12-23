@@ -60,7 +60,7 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'recovers-without-replaying-the-pitch': async ctx => {
-      const f = await openField(ctx)
+      const f = await openField(ctx, { observeNetwork: true })
       await fieldReady(f)
       await tap(f, 'Ball')
       await act(f, LOSE_CONTEXT)

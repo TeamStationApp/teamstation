@@ -22,7 +22,8 @@ async function placed(
   ctx: HarnessContext,
   base: 'First' | 'Second' | 'Third'
 ): Promise<void> {
-  await withFieldGame(ctx, {}, async ({ scorer, page, m, unexpected }) => {
+  const open = { observeNetwork: true }
+  await withFieldGame(ctx, open, async ({ scorer, page, m, unexpected }) => {
     await scorer.click('More')
     await shown(page, labelled('Put Batter on Base'))
     await ctx.checkpoint(

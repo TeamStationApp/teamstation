@@ -42,7 +42,8 @@ export default defineHarness({
   scenarios: {
     'tagged-out-at-home': async ctx => {
       const size = { width: 390, height: 844 }
-      await withField(ctx, { size, touch: true }, async f => {
+      const open = { size, touch: true, observeNetwork: true }
+      await withField(ctx, open, async f => {
         await overrideBases(f, [
           ['Third base', 'Player 8'],
           ['Second base', 'Player 7']

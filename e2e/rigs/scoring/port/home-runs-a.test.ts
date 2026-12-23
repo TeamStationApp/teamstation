@@ -249,7 +249,8 @@ describe('home-runs-a rig', function () {
     }
     const s = await openScoring(ctx, {
       bats: 'left',
-      size: { width: 390, height: 844 }
+      size: { width: 390, height: 844 },
+      observeNetwork: true
     })
     expect(done).deep.equals([
       'fixture scoring-field',

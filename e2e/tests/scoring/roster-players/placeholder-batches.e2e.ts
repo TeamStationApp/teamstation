@@ -60,7 +60,11 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'phone-window': async ctx => {
-      const r = await openRosters(ctx, { width: 390, height: 844 })
+      const r = await openRosters(
+        ctx,
+        { width: 390, height: 844 },
+        { observeNetwork: true }
+      )
       await r.rosters()
       await openPlaceholderSheet(r)
       // The count sheet's Cancel, the last one drawn.

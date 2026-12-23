@@ -19,7 +19,7 @@ const EDIT = labelIs('Time to edit play')
  * and the next batter up. Nothing but plays is written.
  */
 async function throwOut(ctx: HarnessContext, assisted: boolean): Promise<void> {
-  await withFieldPlays(ctx, {}, async f => {
+  await withFieldPlays(ctx, { observeNetwork: true }, async f => {
     await f.click('Swing in Play')
     await f.click('Batter Out')
     await f.click('Ground Out')

@@ -307,7 +307,10 @@ describe('batter-and-runners rig', function () {
         steps.push(`sign in ${role}`)
       }
     }
-    const game = await openFieldGame(ctx, { bats: 'left' })
+    const game = await openFieldGame(ctx, {
+      bats: 'left',
+      observeNetwork: true
+    })
     expect(sql).deep.equals([
       ['update users set bats = $1 where id = $2', ['left', 'U']]
     ])
@@ -325,7 +328,7 @@ describe('batter-and-runners rig', function () {
       ])
         listener({ method: () => method, url: () => url })
     expect(game.unexpected).deep.equals(['PATCH /api/v1/games/G'])
-    const plain = await openFieldGame(ctx)
+    const plain = await openFieldGame(ctx, { observeNetwork: true })
     expect(plain.world.ids.game).equals('G')
     expect((sql[1] as unknown[])[1]).deep.equals(['switch', 'U'])
     let failure: unknown

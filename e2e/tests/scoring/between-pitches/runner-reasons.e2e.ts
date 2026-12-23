@@ -66,7 +66,9 @@ async function recordsBetweenPitches(
   advance: boolean,
   reason: string
 ): Promise<void> {
-  const game = await openFieldGame(ctx)
+  const game = await openFieldGame(ctx, undefined, false, {
+    observeNetwork: true
+  })
   const { scorer, page, field } = game
   await overrideBases(game, [['First base', 'Player 6']])
   await scorer.click('Ball')

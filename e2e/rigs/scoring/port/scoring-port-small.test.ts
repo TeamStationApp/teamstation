@@ -44,6 +44,7 @@ function fakePage(answer: Answer, missing: string[] = []): any {
     evaluated: [] as string[],
     waited: [] as unknown[],
     listeners,
+    async evaluateOnNewDocument() {},
     on(event: string, listener: (item: any) => void) {
       listeners.set(event, [...(listeners.get(event) ?? []), listener])
       return page
@@ -166,7 +167,8 @@ describe('scoring-port-small', function () {
       size: { width: 390, height: 844 },
       touch: true,
       bats: 'right',
-      beforeLoad: 'window.x = 1'
+      beforeLoad: 'window.x = 1',
+      observeNetwork: true
     })
     expect(sql).deep.equals([
       ['update users set bats = $1 where id = $2', ['right', 'u1']]
@@ -174,7 +176,7 @@ describe('scoring-port-small', function () {
     const [size, emulation] = opened[0] as [unknown, any]
     expect(size).deep.equals({ width: 390, height: 844 })
     expect(emulation.touch).deep.equals({ width: 390, height: 844 })
-    expect(emulation.beforeLoad).contains('qaRoots').and.contains('window.x')
+    expect(emulation.beforeLoad).equals('window.x = 1')
     expect(m.names()).deep.equals(['openBrowser', 'setCookies', 'openBrowser'])
     expect(m.steps[2][1].url).equals(
       'https://stack.example.test/games/g9/score'
@@ -197,7 +199,7 @@ describe('scoring-port-small', function () {
     expect(f.unexpected).deep.equals(['PATCH /api/v1/games/g9'])
 
     // The defaults: a desktop window, no touch, a switch-hitter.
-    await openField(ctx)
+    await openField(ctx, { observeNetwork: true })
     expect((opened[1] as any[])[0]).deep.equals({ width: 1200, height: 900 })
     expect((opened[1] as any[])[1].touch).equals(undefined)
     expect((sql[1] as any[])[1]).deep.equals(['switch', 'u1'])
