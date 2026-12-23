@@ -541,6 +541,100 @@ describe('Reveal, on the phones', () => {
     }
   })
 
+  it('shows no more than a frame’s share of the way after a frame that was held up, taking longer instead', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 100 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    // Changed, with nothing drawn for 150 ms once it has begun: how far each
+    // frame then drawn takes it, out of 1, until it stands or is gone.
+    const steps = async (
+      shown: boolean
+    ): Promise<{ heights: number[]; opacities: number[] }> => {
+      const seen = { heights: [] as number[], opacities: [] as number[] }
+      let last = shown ? 0 : 100
+      let lit = shown ? 0 : 1
+      let held = false
+      await render(view(shown))
+      const start = performance.now()
+      await act(async () => {
+        await new Promise<void>(resolve => {
+          const frame = (): void => {
+            const box = outer()
+            const height = parseFloat(box?.style.height ?? '')
+            if (performance.now() - start > 1500) {
+              resolve()
+              return
+            }
+            if (!Number.isNaN(height)) {
+              const opacity = opacityOf()
+              seen.heights.push(Math.abs(height - last) / 100)
+              seen.opacities.push(Math.abs(opacity - lit))
+              last = height
+              lit = opacity
+              if (!held && Math.abs(height - (shown ? 0 : 100)) > 0) {
+                held = true
+                const until = performance.now() + 150
+                while (performance.now() < until);
+              }
+            } else if (held) {
+              resolve()
+              return
+            }
+            requestAnimationFrame(frame)
+          }
+          requestAnimationFrame(frame)
+        })
+      })
+      expect(held).equals(true)
+      return seen
+    }
+    await render(view(false))
+    for (const shown of [true, false]) {
+      const seen = await steps(shown)
+      // Read each frame, a frame of its own may fall between two reads.
+      expect(Math.max(...seen.heights)).lessThan(0.3)
+      expect(Math.max(...seen.opacities)).lessThan(0.3)
+      expect(seen.heights.filter(step => step > 0).length).greaterThan(5)
+    }
+  })
+
+  it('lets its children be as tall as they are while it grows and shrinks, cutting them', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 100 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    // The layout of React Native squeezes the children of a box of a set
+    // height into it, unless it scrolls.
+    for (const shown of [true, false]) {
+      await render(view(shown))
+      await wait(60)
+      expect(heightOf()).matches(/px$/)
+      expect(outer()!.style.overflowY).equals('scroll')
+      await wait(500)
+    }
+    expect(outer()).equals(null)
+  })
+
   it('with Reduce Motion turned on while it stands, stands as tall as its children, wholly seen, so that what grows after is not cut', async () => {
     const heights: Record<string, number> = { r: 40 }
     const drawn = laidOutAsDrawn(heights)

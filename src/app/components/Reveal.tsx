@@ -7,7 +7,9 @@ import {
   type ViewStyle
 } from 'react-native'
 import Animated, {
+  type AnimationObject,
   type BaseAnimationBuilder,
+  defineAnimation,
   Easing,
   ReduceMotion,
   useAnimatedStyle,
@@ -47,22 +49,81 @@ const HIDE = {
   reduceMotion: ReduceMotion.Never
 }
 
-// On the phones, the first frame of a tall card that comes or goes is drawn
-// up to three frames late, while its time already runs, and `EASE_OUT` is
-// steepest at its start: that one frame would show most of the way. So there
-// the height starts slowly, coming as well as going, for one that takes
-// another's place to grow just as the other shrinks, and what goes fades
-// evenly. No longer than `SIZE`: some 210 ms in, a page that redraws for the
-// answer to a save can hold a frame, with the rest of the way still to go.
+// On the phones a tall card moves what is below it by most of the screen, and
+// `EASE_OUT` is steepest at its start: its first frame would show most of the
+// way. So there the height starts slowly, coming as well as going, for one
+// that takes another's place to grow just as the other shrinks, and it fades
+// evenly.
 const PHONE_SIZE = {
   duration: 220,
   easing: Easing.inOut(Easing.sin),
   reduceMotion: ReduceMotion.Never
 }
-const PHONE_HIDE = {
+const PHONE_FADE = {
   duration: 160,
   easing: Easing.linear,
   reduceMotion: ReduceMotion.Never
+}
+
+/**
+ * The most of `withPace` one drawn frame may play, in ms: a frame's time at
+ * 60 Hz.
+ */
+const PACE_MS = 17
+
+interface PacedAnimation extends AnimationObject<number> {
+  from: number
+  last: number
+  /** How much of its time it has played, in ms. */
+  played: number
+}
+
+/**
+ * `withTiming` for the phones, for a card that comes or goes. Drawing a tall
+ * card, and closing the sheet it was made in, can hold the thread that draws
+ * for up to 200 ms; an ease timed by the clock is over by then, and is seen as
+ * a jump. This one plays no more than `PACE_MS` in each frame drawn, so it
+ * takes longer instead.
+ */
+function withPace(
+  to: number,
+  config: { duration: number; easing: (part: number) => number },
+  callback?: (finished?: boolean) => void
+): number {
+  const { duration, easing } = config
+  const start = (): PacedAnimation => {
+    'worklet'
+    return {
+      current: to,
+      // The caller has read the viewer's setting already.
+      reduceMotion: false,
+      callback,
+      from: 0,
+      last: 0,
+      played: 0,
+      onStart: (animation: PacedAnimation, value: number, now: number) => {
+        'worklet'
+        animation.from = value
+        animation.last = now
+        animation.played = 0
+        animation.current = value
+      },
+      onFrame: (animation: PacedAnimation, now: number) => {
+        'worklet'
+        const { from, last } = animation
+        animation.played += Math.min(Math.max(0, now - last), PACE_MS)
+        animation.last = now
+        const done = animation.played >= duration
+        animation.current = done
+          ? to
+          : from + (to - from) * easing(animation.played / duration)
+        return done
+      }
+    }
+  }
+  // Given to a shared value as `withTiming`'s own animation is, typed as the
+  // value it ends at.
+  return defineAnimation(start(), start) as unknown as number
 }
 
 /**
@@ -303,23 +364,33 @@ export function Reveal({
   // web the style is on only while moving, so it never only fades there.
   const fades = useSharedValue(Platform.OS !== 'web' && !moving)
   const fading = useRef(!moving)
+  // On the phones a box of a set height squeezes its children into it, so that
+  // a card that grows would be as tall as it is itself so far, and never grow
+  // evenly. Only one that `scroll`s lets them be as tall as they are; a plain
+  // view cuts them just as `hidden` does, and scrolls nothing.
+  const clip = Platform.OS === 'web' || resizes ? 'hidden' : 'scroll'
   const animated = useAnimatedStyle(() =>
     fades.value
       ? { height: 'auto', overflow: 'visible' }
       : height.value === AUTO
         ? { opacity: opacity.value, height: 'auto', overflow: 'visible' }
-        : { opacity: opacity.value, height: height.value, overflow: 'hidden' }
+        : { opacity: opacity.value, height: height.value, overflow: clip }
   )
   const gone = useCallback(() => {
     setOut(true)
     ended.current?.()
   }, [])
   const ease = useCallback(
-    (to: number, timing: typeof SIZE = SIZE) => {
+    (to: number) => {
       target.current = to
-      height.value = withTiming(to, timing, done => {
+      const end = (done?: boolean): void => {
+        'worklet'
         if (done === true && autoAtRest) height.value = AUTO
-      })
+      }
+      height.value =
+        Platform.OS === 'web' || sizing.current
+          ? withTiming(to, SIZE, end)
+          : withPace(to, PHONE_SIZE, end)
     },
     [height, autoAtRest]
   )
@@ -356,8 +427,9 @@ export function Reveal({
       growing.current = false
       sizing.current = false
       natural.current = to
-      opacity.value = withTiming(1, SHOW)
-      ease(to, Platform.OS === 'web' ? SIZE : PHONE_SIZE)
+      opacity.value =
+        Platform.OS === 'web' ? withTiming(1, SHOW) : withPace(1, PHONE_FADE)
+      ease(to)
     },
     [ease, opacity]
   )
@@ -415,7 +487,8 @@ export function Reveal({
       if (was?.shown === false) {
         // On again while it was going: back to its height.
         sizing.current = false
-        opacity.value = withTiming(1, SHOW)
+        opacity.value =
+          Platform.OS === 'web' ? withTiming(1, SHOW) : withPace(1, PHONE_FADE)
         ease(now ?? natural.current!)
         return
       }
@@ -463,10 +536,12 @@ export function Reveal({
     natural.current = from
     height.value = from
     const web = Platform.OS === 'web'
-    height.value = withTiming(0, web ? SIZE : PHONE_SIZE, done => {
+    const end = (done?: boolean): void => {
+      'worklet'
       if (done === true) scheduleOnRN(gone)
-    })
-    opacity.value = withTiming(0, web ? HIDE : PHONE_HIDE)
+    }
+    height.value = web ? withTiming(0, SIZE, end) : withPace(0, PHONE_SIZE, end)
+    opacity.value = web ? withTiming(0, HIDE) : withPace(0, PHONE_FADE)
   })
 
   // On the web, its children's height as each frame lays them out, before
