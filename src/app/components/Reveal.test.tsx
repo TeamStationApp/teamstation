@@ -9,6 +9,7 @@ import {
   LinearTransition
 } from 'react-native-reanimated'
 
+import { leftNoCopy } from '../../test/motionDom'
 import { useMovedTransition } from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 
@@ -570,6 +571,27 @@ describe('Reveal, still', () => {
     } finally {
       restore()
     }
+  })
+})
+
+describe('Reveal, gone with what is around it', () => {
+  it('leaves no copy of its own on the web, as it does when it goes itself', async () => {
+    await prefer(false)
+    const line = (shown: boolean): React.ReactElement => (
+      <Reveal still shown={shown} testID="r">
+        <Text>Loading</Text>
+      </Reveal>
+    )
+    await render(line(true))
+    const whole = outer()!
+    await render(<Text>Another screen</Text>)
+    expect(whole.isConnected).equals(false)
+    expect(leftNoCopy(whole)).equals(true)
+    await render(line(true))
+    const itself = outer()!
+    await render(line(false))
+    expect(itself.isConnected).equals(false)
+    expect(leftNoCopy(itself)).equals(false)
   })
 })
 

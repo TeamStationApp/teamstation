@@ -39,10 +39,14 @@ import {
   type FakeDictation,
   fakeDictation
 } from '../../test/dictationFakes'
+import { propsAround } from '../../test/drawnProps'
 import { candidate } from '../../test/fakeCandidateClient'
 import { measureBoxes } from '../../test/measureBoxes'
 import { completeMotions } from '../../test/scoringHelpers'
 import { App } from '../App'
+import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
+import { SceneShownProvider } from '../components/sceneShown'
 import { edgeMarginRem } from '../layout/margins'
 import {
   currentRoute,
@@ -456,7 +460,8 @@ async function say(
 describe('Coach Game (U25)', function () {
   // The Shell reads the account's chat age on mount: confirmed here.
   confirmedChatAgeHooks()
-  it('shows the open-side gate for a game whose opponent is TBD, reading no roster and saving nothing until asked', async () => {
+  /** His game, its opponent TBD until a lineup is saved. */
+  function unfilled(): { held: Server; read: string[]; name: () => void } {
     const held = server()
     const read: string[] = []
     let filled = false
@@ -473,8 +478,26 @@ describe('Coach Game (U25)', function () {
       filled = true
       return await save(gameId, body)
     }
+    return {
+      held,
+      read,
+      name: () => {
+        filled = true
+      }
+    }
+  }
+  const asked = async (): Promise<void> => {
+    await waitFor(
+      () => (document.body.textContent ?? '').includes('The opponent is TBD'),
+      'the open-side sheet'
+    )
+  }
+  const spinner = (): HTMLElement | null => node('Loading game')
+
+  it('asks in the open-side sheet for a game whose opponent is TBD, reading no roster and saving nothing until answered (U7)', async () => {
+    const { held, read } = unfilled()
     // A player marked unavailable or a guest added fills the open side as a
-    // lineup does: neither is offered before the gate's warning is answered.
+    // lineup does: neither is offered before the sheet is answered.
     const ungated: string[] = []
     held.client.setRostered = async () => {
       ungated.push('availability')
@@ -484,41 +507,37 @@ describe('Coach Game (U25)', function () {
       ungated.push('guest')
       throw new Error('guest added behind the gate')
     }
-    let settings = 0
-    let exits = 0
+    const changes = new FakeChanges()
     await render(
       <CoachGameScreen
         client={held.client}
         gameId="g1"
         teamId="home"
-        onOpenGameSettings={() => settings++}
-        onExit={() => exits++}
+        socket={changes}
+        onOpenGameSettings={() => undefined}
+        onExit={() => undefined}
       />
     )
-    await waitFor(
-      () => (document.body.textContent ?? '').includes('The opponent is TBD'),
-      'the open-side gate'
-    )
+    await asked()
     expect(document.body.textContent).includes(
       'Choose the team in Game Settings before you set a lineup.'
     )
+    expect(spinner()).equals(null)
     expect(node('Save Rosters')).equals(null)
     expect(read).deep.equals([])
     expect(held.saved).deep.equals([])
     // No roster editor, with its availability switches and guests, stands
-    // in front of the gate, so nothing reached either write.
+    // behind the sheet, so nothing reached either write.
     expect(ungated).deep.equals([])
-    await click('Choose team')
-    expect(settings).equals(1)
-    await click('Cancel')
-    expect(exits).equals(1)
-    expect(held.saved).deep.equals([])
+    // The sheet follows the game on his socket, beside the screen itself.
+    const listening = changes.listeners.size
     // His own side's lineup as his editor would first save it, every Hawk
     // on the roster, is the one write a coach may make, and the one the
     // server takes: it fills the open side, and the filled game's editor
     // loads.
     await click('Set lineup against TBD')
     await waitFor(() => node('Save Rosters') != null, 'the roster screen')
+    expect(listening).greaterThan(1)
     expect(
       held.saved.map(body => [
         body.side,
@@ -528,6 +547,219 @@ describe('Coach Game (U25)', function () {
     expect(held.saved[0].battingOrder).has.length(9)
     expect(read).includes('away')
     expect(read).includes('home')
+  })
+  for (const [label, event] of [
+    ['Choose team', 'settings'],
+    ['Cancel', 'exit']
+  ] as const)
+    it(`leaves the open-side sheet by ${label}, saving nothing (U7)`, async () => {
+      const { held } = unfilled()
+      const events: string[] = []
+      await render(
+        <CoachGameScreen
+          client={held.client}
+          gameId="g1"
+          teamId="home"
+          onOpenGameSettings={() => events.push('settings')}
+          onExit={() => events.push('exit')}
+        />
+      )
+      await asked()
+      await click(label)
+      expect(events).deep.equals([event])
+      expect(held.saved).deep.equals([])
+    })
+  it('fades between the spinner, the sheet and the editor, his team’s name coming in the header (U7)', async () => {
+    const { held } = unfilled()
+    const waiting: Array<() => void> = []
+    const answer = held.client.game.bind(held.client)
+    held.client.game = async gameId => {
+      await new Promise<void>(resolve => {
+        waiting.push(resolve)
+      })
+      return await answer(gameId)
+    }
+    const answerAll = async (): Promise<void> => {
+      await act(async () => {
+        for (const give of waiting.splice(0)) give()
+      })
+      await settle()
+    }
+    const heading = (): Element =>
+      document.querySelector('[data-testid="Coach header"] [role="heading"]')!
+    await render(
+      <CoachGameScreen
+        client={held.client}
+        gameId="g1"
+        teamId="home"
+        onExit={() => undefined}
+      />
+    )
+    expect(propsAround(spinner()!, Reveal)).include({
+      still: true,
+      shown: true
+    })
+    const unread = heading()
+    expect(unread.textContent).equals('')
+    await answerAll()
+    await asked()
+    expect(spinner()).equals(null)
+    // Another phone fills the side: the sheet leaves, and the spinner is
+    // back while the game is read.
+    await answerAll()
+    held.client.game = async () => {
+      await new Promise<void>(resolve => {
+        waiting.push(resolve)
+      })
+      return held.game
+    }
+    await click('Set lineup against TBD')
+    await answerAll()
+    await waitFor(() => spinner() != null, 'the spinner again')
+    expect(document.body.textContent).not.includes('The opponent is TBD')
+    expect(propsAround(spinner()!, Reveal)).include({
+      still: true,
+      shown: true
+    })
+    await answerAll()
+    await waitFor(() => node('Save Rosters') != null, 'the roster screen')
+    expect(spinner()).equals(null)
+    expect(held.saved).deep.equals([])
+    expect(heading().textContent).equals('Hawks')
+    expect(heading()).not.equals(unread)
+    expect(propsAround(heading(), 'exiting')).include({
+      entering: FADE_IN,
+      exiting: FADE_OUT
+    })
+    const editor = document.querySelector<HTMLElement>(
+      '[data-testid="Coach editor"]'
+    )!
+    expect(editor.contains(node('Save Rosters'))).equals(true)
+    expect(propsAround(editor, 'exiting')).include({
+      entering: FADE_IN,
+      exiting: FADE_OUT
+    })
+    expect(propsAround(editor, Reveal)).equals(undefined)
+    expect(getComputedStyle(editor).flexGrow).equals('1')
+  })
+  it('saves his team’s lineup on the side it plays now, swapped while the sheet is up (U7)', async () => {
+    const { held } = unfilled()
+    await render(
+      <CoachGameScreen
+        client={held.client}
+        gameId="g1"
+        teamId="home"
+        onExit={() => undefined}
+      />
+    )
+    await asked()
+    held.game = {
+      ...held.game,
+      homeTeamId: 'away',
+      homeTeamName: 'Owls',
+      awayTeamId: 'home',
+      awayTeamName: 'Hawks',
+      coachSides: ['away']
+    }
+    held.client.game = async () =>
+      held.saved.length > 0
+        ? held.game
+        : { ...held.game, homeTeamId: null, homeTeamName: 'TBD' }
+    await click('Set lineup against TBD')
+    await waitFor(() => held.saved.length > 0, 'the save')
+    expect(
+      held.saved.map(body => [
+        body.side,
+        body.players.map(player => player.gumboId)
+      ])
+    ).deep.equals([['away', roster('home').map(row => row.gumboId)]])
+  })
+  it('saves nothing once his team plays in the game no more (U7)', async () => {
+    const { held } = unfilled()
+    await render(
+      <CoachGameScreen
+        client={held.client}
+        gameId="g1"
+        teamId="home"
+        onExit={() => undefined}
+      />
+    )
+    await asked()
+    held.client.game = async () => ({
+      ...held.game,
+      homeTeamId: 'other',
+      awayTeamId: null,
+      awayTeamName: 'TBD',
+      coachSides: []
+    })
+    await click('Set lineup against TBD')
+    await waitFor(
+      () =>
+        (document.body.textContent ?? '').includes(
+          'Only a coach or assistant of this team can coach it here.'
+        ),
+      'the refusal'
+    )
+    expect(document.body.textContent).not.includes('The opponent is TBD')
+    expect(held.saved).deep.equals([])
+  })
+  it('reads the game again when shown again after Choose team, and leaves an open lineup alone (U7)', async () => {
+    const { held, name } = unfilled()
+    let settings = 0
+    let opens = 0
+    const games = new DevelopmentScoringSource()
+    const source = {
+      open: async (...args: Parameters<typeof games.open>) => {
+        opens++
+        return await games.open(...args)
+      }
+    }
+    const screen = (shown: boolean): React.ReactElement => (
+      <SceneShownProvider value={shown}>
+        <CoachGameScreen
+          client={held.client}
+          gameId="g1"
+          teamId="home"
+          source={source}
+          onOpenGameSettings={() => settings++}
+          onExit={() => undefined}
+        />
+      </SceneShownProvider>
+    )
+    const show = async (shown: boolean): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <GestureHandlerRootView>{screen(shown)}</GestureHandlerRootView>
+          </ThemeProvider>
+        )
+      })
+      await settle()
+    }
+    await render(screen(true))
+    await asked()
+    await click('Choose team')
+    expect(settings).equals(1)
+    await show(false)
+    // No team was named: the sheet asks again.
+    await show(true)
+    await asked()
+    await click('Choose team')
+    expect(settings).equals(2)
+    await show(false)
+    name()
+    await show(true)
+    await waitFor(() => node('Save Rosters') != null, 'the roster screen')
+    expect(held.saved).deep.equals([])
+    expect(opens).equals(1)
+    const editor = document.querySelector('[data-testid="Coach editor"]')
+    await show(false)
+    await show(true)
+    await settle(20)
+    expect(opens).equals(1)
+    expect(document.querySelector('[data-testid="Coach editor"]')).equals(
+      editor
+    )
   })
   it('tells a coach of neither named side he does not coach a game whose opponent is TBD', async () => {
     const held = server({ coachSides: [] })
@@ -1946,6 +2178,11 @@ describe('Coach Game (U25)', function () {
       () => document.body.textContent!.includes('Unable to load the game'),
       'the failure'
     )
+    // It takes the spinner's place where it stood (U7).
+    expect(node('Loading game')).equals(null)
+    expect(
+      propsAround(document.querySelector('[role="alert"]')!, Reveal)
+    ).include({ still: true, shown: true })
   })
 })
 
