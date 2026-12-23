@@ -429,7 +429,12 @@ export function Reveal({
       // Each way of moving alone: Reanimated's own fades and moves would
       // otherwise fight the opacity it eases.
       entering={!moving && coming ? FADE_IN : undefined}
-      exiting={moving ? undefined : FADE_OUT}
+      // On the web only as it goes itself (it is drawn once more for it): gone
+      // with what is around it, it would leave a copy of its own, and what it
+      // stood among would close up as it all fades.
+      exiting={
+        moving || (shown && Platform.OS === 'web') ? undefined : FADE_OUT
+      }
       layout={moving ? undefined : layout}
       aria-hidden={!shown}
       style={[

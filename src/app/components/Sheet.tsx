@@ -14,6 +14,11 @@ export interface SheetProps {
   visible?: boolean
   /** Closes it: the backdrop, and Back on Android. */
   onClose: () => void
+  /**
+   * It has gone, after `visible` turned off: in a browser and on iOS, which
+   * say when a modal's way out has ended. Android says nothing.
+   */
+  onDismiss?: () => void
   /** What the backdrop says it does to a screen reader. */
   closeLabel: string
   /** The backdrop's role for a screen reader, when it should have one. */
@@ -45,6 +50,7 @@ export function Sheet(props: SheetProps): React.ReactElement {
   const {
     visible = true,
     onClose,
+    onDismiss,
     closeLabel,
     closeRole,
     closable = true,
@@ -68,6 +74,7 @@ export function Sheet(props: SheetProps): React.ReactElement {
       onRequestClose={() => {
         close?.()
       }}
+      onDismiss={onDismiss}
     >
       <View style={styles.scrim}>
         <Pressable
