@@ -354,7 +354,12 @@ type ScoringSettingsRefresh = () => void
 /** A screen pushed on top of a tab, rather than one of the tabs itself. */
 export type Pushed =
   | CreationRoute
-  | { name: 'scoreGame'; gameId: string }
+  | {
+      name: 'scoreGame'
+      gameId: string
+      /** Where Back leads, when not to the game's scoring choices. */
+      returnTo?: Route
+    }
   | { name: 'scoreOptions'; gameId: string }
   /** Coach Game: a coach's or assistant's own team in a game, full screen. */
   | { name: 'coachGame'; gameId: string; teamId: string }
@@ -2783,6 +2788,7 @@ function Shell(props: AppProps): React.ReactElement {
           intend('forward')
           setStacks(current => ({ ...current, [tab]: [...stack, child] }))
         }}
+        returnTo={scoringFrame.returnTo}
         onExit={() => {
           scoringVisit.current = undefined
           inPlace.current = true
@@ -3511,6 +3517,25 @@ function Shell(props: AppProps): React.ReactElement {
           refreshRoles()
           refreshNotifications().catch(() => undefined)
         }}
+        onReopened={onTop(gameId => {
+          // The scorer rises over the settings and takes their place, in the
+          // address too, and Back from it is the game's page.
+          markInPlace(true)
+          intend('forward')
+          writeTop(current => ({
+            ...current,
+            [tab]: [
+              ...current[tab].slice(0, -1),
+              {
+                name: 'scoreGame',
+                gameId,
+                returnTo: { name: 'game', gameId }
+              }
+            ]
+          }))
+          refreshRoles()
+          refreshNotifications().catch(() => undefined)
+        })}
         onCancel={pop}
       />
     ) : top.name === 'createGame' ? (
