@@ -12,11 +12,15 @@ import {
   filterChoices,
   filteredGames,
   firstDayOf,
+  type GameWords,
   mondayOnOrBefore,
   normalizeFilter,
   sameFilter,
+  sameWeekWords,
   weekAnchor,
-  weekTitle
+  weekTitle,
+  type WeekWords,
+  weekWords
 } from './schedulePreviewCalendar'
 
 const PREVIEW = {
@@ -189,6 +193,54 @@ describe('the schedule preview calendar', () => {
       'A team',
       'A team'
     ])
+  })
+
+  it('names the league of a team whose name another of the run’s leagues has too, whichever division is chosen', () => {
+    const [spring, summer] = PREVIEW.divisions
+    const crossed = {
+      ...PREVIEW,
+      teams: [
+        ...PREVIEW.teams,
+        { id: 'tem_east_owls', name: 'Demo Owls' },
+        // In none of its divisions.
+        { id: 'tem_lost_owls', name: 'Demo Owls' }
+      ],
+      leagues: [
+        { id: 'lea_w', name: 'Westside' },
+        { id: 'lea_e', name: 'Eastside' }
+      ],
+      divisions: [
+        { ...spring, leagueId: 'lea_w' },
+        {
+          ...summer,
+          leagueId: 'lea_e',
+          participants: ['tem_bears', 'tem_east_owls']
+        }
+      ]
+    }
+    const labels = (
+      divisionId: string | null,
+      preview: Parameters<typeof filterChoices>[0] = crossed
+    ): string[] =>
+      filterChoices(preview, [], divisionId).teams.map(({ label }) => label)
+    expect(labels(null)).deep.equals([
+      'Demo Bears',
+      'Demo Foxes',
+      'Demo Hawks',
+      'Demo Otters',
+      'Demo Owls',
+      'Demo Owls · Eastside',
+      'Demo Owls · Westside'
+    ])
+    expect(labels('sea_spring')).includes('Demo Owls · Westside')
+    expect(labels('sea_summer')).deep.equals([
+      'Demo Bears',
+      'Demo Owls · Eastside'
+    ])
+    // One league's divisions are told apart by the row above.
+    expect(
+      labels('sea_spring', { ...crossed, leagues: crossed.leagues.slice(0, 1) })
+    ).includes('Demo Owls')
   })
 
   it('puts a team or field the rows no longer offer back to all of them', () => {
@@ -439,6 +491,69 @@ describe('the schedule preview calendar', () => {
     })
     expect(week.rows.map(row => row[5])).deep.equals([utc, newYork])
     expect(week.rows[0][6]).equals(undefined)
+  })
+
+  it('names a week by its games in their places, and tells one that draws otherwise', () => {
+    const games = [
+      game('2027-03-09T18:00:00.000Z', { key: 'one' }),
+      game('2027-03-09T20:00:00.000Z', { key: 'two' }),
+      game('2027-03-10T18:00:00.000Z', { key: 'three' })
+    ]
+    const words = (changes: Partial<GameWords> = {}, settled = ''): WeekWords =>
+      weekWords(
+        calendarWeeks(games, { firstDay: undefined, ...UTC })[0],
+        ({ key }) => ({ ...wordsOf(key), ...(key === 'two' ? changes : {}) }),
+        ({ key }) => (key === 'two' ? settled : '')
+      )
+    const wordsOf = (key: string): GameWords => ({
+      key,
+      time: '6:00 PM',
+      place: 'BALBOA/Field 1 · 46/60',
+      away: 'Demo Owls',
+      home: 'Demo Hawks',
+      exhibition: false,
+      reject: `Reject ${key}`
+    })
+    const week = words()
+    expect([week.monday, week.title, week.mark]).deep.equals([
+      '2027-03-08',
+      'Week 1 · Mar 8 – Mar 14',
+      '|one|three||||/|two|||||'
+    ])
+    expect(week.rows[1].map(each => each?.key)).deep.equals([
+      undefined,
+      'two',
+      ...Array<undefined>(5).fill(undefined)
+    ])
+    expect(sameWeekWords(week, week)).equals(true)
+    expect(sameWeekWords(week, words())).equals(true)
+    // One that waits says so in place; one rejected is another week's worth.
+    const waits = words({ state: 'Waiting for approval' })
+    expect(waits.mark).equals(week.mark)
+    expect(sameWeekWords(week, waits)).equals(false)
+    expect(words({}, ' rejected').mark).not.equals(week.mark)
+    for (const change of [
+      { time: '7:00 PM' },
+      { place: 'MFS/TB1 · 46/60' },
+      { division: 'Spring' },
+      { crossover: 'Interdivision · vs Demo Owls (Summer)' },
+      { away: 'Demo Foxes' },
+      { home: 'Demo Foxes' },
+      { exhibition: true },
+      { reject: undefined }
+    ])
+      expect(sameWeekWords(week, words(change)), JSON.stringify(change)).equals(
+        false
+      )
+    expect(sameWeekWords(week, { ...words(), rows: [week.rows[0]] })).equals(
+      false
+    )
+    for (const change of [
+      { monday: '2027-03-01' },
+      { title: '' },
+      { mark: '' }
+    ])
+      expect(sameWeekWords(week, { ...words(), ...change })).equals(false)
   })
 
   it('heads each column with its weekday, month and two-digit day', () => {

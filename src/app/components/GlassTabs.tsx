@@ -9,6 +9,7 @@ import {
   View
 } from 'react-native'
 import Animated, {
+  type BaseAnimationBuilder,
   interpolateColor,
   ReduceMotion,
   type SharedValue,
@@ -26,6 +27,7 @@ import { useContentInset } from './contentInset'
 import { GlassLabelSizer } from './glassLabelSizer'
 import { GlassView } from './GlassView'
 import type { PillTab, PillTabsProps } from './PillTabs'
+import { fromFirstFrame, useMovedTransition } from './presenceMotion'
 import { useLeaving } from './Reveal'
 import { TAB_JOIN, TAB_LEAVE, TabSlot } from './TabSlot'
 import { useMotionPreference } from './useMotionPreference'
@@ -181,6 +183,9 @@ export function GlassTabs<Id extends string = string>(
     .filter(entry => entry.shown || reduced)
     .map(entry => entry.key)
     .join('\n')
+  // Under Reduce Motion a tab that comes or goes takes its room, or gives it
+  // up, at once: those after it cross-fade to their new places.
+  const moved = useMovedTransition(tabKey)
 
   // A tab that has gone takes its width with it. One still leaving keeps it:
   // back before it has gone, it is the size it was, and reports no layout.
@@ -231,6 +236,8 @@ export function GlassTabs<Id extends string = string>(
     const nextRight = frame.x + frame.width - geometry.side + pad
     const first = placedFor.current == null
     const chosen = !first && placedFor.current !== selected
+    const among = placedAmong.current
+    const rearranged = !first && among.tabKey !== tabKey
     let travel = false
     if (first) {
       // A strip this one replaces in the same screen (`handover`) left its
@@ -254,6 +261,9 @@ export function GlassTabs<Id extends string = string>(
       shown.value = withTiming(1, { ...CAPSULE_TIMING, duration: FADE_MS / 2 })
     } else if (placedFor.current !== selected) {
       travel = true
+    } else if (rearranged && reduced && among.left !== nextLeft) {
+      // Its label cross-fades to its new place, and the pill with it.
+      travel = true
     } else {
       // The same tab, laid out again (a window resized, a badge, a font):
       // the pill moves with its label, at once, as the label itself did.
@@ -261,11 +271,12 @@ export function GlassTabs<Id extends string = string>(
       right.value = nextRight
       // Unless a tab before it joins or leaves: then the label eases there
       // with that tab's width, and the pill is drawn along with it.
-      const among = placedAmong.current
-      if (among.tabKey !== tabKey && !reduced) {
+      if (rearranged && !reduced) {
         const joined = tabKey.length > among.tabKey.length
         drift.value = drift.value + among.left - nextLeft
-        drift.value = withTiming(0, joined ? TAB_JOIN : TAB_LEAVE)
+        drift.value = fromFirstFrame(
+          withTiming(0, joined ? TAB_JOIN : TAB_LEAVE)
+        )
       }
     }
     placedAmong.current = { tabKey, left: nextLeft }
@@ -466,6 +477,7 @@ export function GlassTabs<Id extends string = string>(
               small={small}
               dense={dense}
               reduced={reduced}
+              moved={moved}
               placed={placedFor}
               pill={pill}
               events={rowEvents}
@@ -552,6 +564,8 @@ const GlassTab = React.memo(function GlassTab(props: {
   small: boolean
   dense: boolean
   reduced: boolean
+  /** Its move under Reduce Motion, in the render another came or went in. */
+  moved: BaseAnimationBuilder | undefined
   /** Whether the strip has placed its pill yet. */
   placed: React.RefObject<string | undefined>
   pill: PillValues
@@ -569,6 +583,7 @@ const GlassTab = React.memo(function GlassTab(props: {
       shown={shown}
       fresh={props.fresh}
       reduced={props.reduced}
+      moved={props.moved}
       onGone={() => {
         events.gone(id)
       }}

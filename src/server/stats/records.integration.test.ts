@@ -269,6 +269,53 @@ describe('team records, read from the games', function () {
       expect(none.every(row => row.divisionId == null)).equals(true)
     })
 
+    it('gives each side of a crossover its own division’s record, or both the one it is filed in', async function () {
+      const home = makeId('team')
+      const away = makeId('team')
+      await db!
+        .insertInto('teams')
+        .values([
+          { id: home, name: 'Crossing Home' },
+          { id: away, name: 'Crossing Away' }
+        ])
+        .execute()
+      const id = await game(home, away, spring, 'final', 5, 2)
+      const played = async (
+        divisionId?: string
+      ): Promise<Record<string, string>> =>
+        Object.fromEntries(
+          (await teamRecords(db!, { teamIds: [home, away], divisionId })).map(
+            row => [
+              row.teamId === home ? 'home' : 'away',
+              `${row.divisionId === spring ? 'spring' : 'fall'} ${row.w}-${row.l}`
+            ]
+          )
+        )
+      try {
+        await db!
+          .updateTable('games')
+          .set({ cross_division_id: fall, counts_in_both: true })
+          .where('id', '=', id)
+          .execute()
+        const own = { home: 'spring 1-0', away: 'fall 0-1' }
+        expect(await played()).deep.equals(own)
+        expect(await played(spring)).deep.equals({ home: own.home })
+        expect(await played(fall)).deep.equals({ away: own.away })
+        await db!
+          .updateTable('games')
+          .set({ counts_in_both: false })
+          .where('id', '=', id)
+          .execute()
+        const filed = { home: 'spring 1-0', away: 'spring 0-1' }
+        expect(await played()).deep.equals(filed)
+        expect(await played(spring)).deep.equals(filed)
+        expect(await played(fall)).deep.equals({})
+      } finally {
+        await db!.deleteFrom('games').where('id', '=', id).execute()
+        await db!.deleteFrom('teams').where('id', 'in', [home, away]).execute()
+      }
+    })
+
     it('filters by team, answers nobody for an empty list, and has no row for a team that never finished a game', async function () {
       expect(await teamRecords(db!, { teamIds: [] })).deep.equals([])
       expect(await teamRecords(db!, { teamIds: [idle] })).deep.equals([])
