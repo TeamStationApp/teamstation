@@ -218,15 +218,21 @@ function underStrip(nodes: Node[], y: number): boolean {
  * the tab bar; with `scope`, only the `text` inside that container (a
  * division tab, never the tab bar's item of the same name).
  */
-async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
+async function nativeTap(
+  m: any,
+  text: string,
+  scope?: Scope,
+  search: { maxScrolls: number; timeout: number } = {
+    maxScrolls: 6,
+    timeout: 7000
+  }
+): Promise<void> {
   const element = scope == null ? { text } : { text, childOf: scope }
   try {
     await m.scrollUntilVisible({
       element,
       centerElement: true,
-      // Past a picker's whole list of teams, on the shortest of our phones.
-      maxScrolls: 12,
-      timeout: 25000
+      ...search
     })
   } catch {
     await m.scrollUntilVisible({
@@ -268,7 +274,11 @@ async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
 async function openPlaceholderForm(m: any): Promise<void> {
   let missed: unknown
   for (let tap = 1; tap <= 2; tap++) {
-    await nativeTap(m, 'Create Placeholder Team')
+    // Under up to 50 suggested teams, a card each.
+    await nativeTap(m, 'Create Placeholder Team', undefined, {
+      maxScrolls: 50,
+      timeout: 90000
+    })
     try {
       await m.assertVisible({ text: 'TEAM NAME', timeout: 15000 })
       return
