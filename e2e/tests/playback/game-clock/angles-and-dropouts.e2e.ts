@@ -71,6 +71,7 @@ import {
   TV_APP,
   tvKit
 } from '../../../rigs/streaming/streamingSession'
+import type { HierarchyNode } from '../../../rigs/streaming/surfaces/hierarchy'
 import { parseTvDump } from '../../../rigs/streaming/surfaces/tv'
 import { stackSql } from '../../../rigs/umpires/seed'
 
@@ -1274,6 +1275,21 @@ async function viewerPhone(
   await launchAppFresh(m, { appId })
   await serverKeptOnHubPhone(m, appId, rec.stack.origin)
   await ctx.signIn('viewer', m)
+  /**
+   * The card's controls brought up, its scrub line and label among them: a
+   * press on its top-left square (its sound's) only shows them while they
+   * are hidden.
+   */
+  const reveal = async (): Promise<void> => {
+    const tree = (await m.hierarchy()) as HierarchyNode
+    const zones = flattenTree(tree).find(node => node.id === 'gameVideoZones')
+    const b = zones?.bounds
+    if (b == null) return
+    await m.tapOn({
+      point: `${Math.round(b.x + b.width * 0.15)},${Math.round(b.y + b.height * 0.4)}`
+    })
+    await pause(300)
+  }
   return {
     m,
     open: async path => {
@@ -1284,8 +1300,17 @@ async function viewerPhone(
         await m.tapOn({ text: '^Open$' }).catch(() => undefined)
       await pause(3500)
     },
-    read: async () => readPhone(await m.hierarchy())
+    read: async () => {
+      await reveal()
+      return readPhone(await m.hierarchy())
+    }
   }
+}
+
+/** Every node of a hierarchy, depth first. */
+function flattenTree(node: HierarchyNode | undefined): HierarchyNode[] {
+  if (node == null) return []
+  return [node, ...(node.children ?? []).flatMap(flattenTree)]
 }
 
 async function phoneChecks(
@@ -1374,44 +1399,20 @@ async function phoneChecks(
       }
     }
   })
-  await checks.run('V6', async () => {
-    await phone.open(
-      path(
-        `angles=${rec.a.videoId},${rec.b.videoId}&gt=${Math.round(gameSec(rec, at(rec, A_CUT.at - 6)))}`
-      )
-    )
-    for (const [label, step] of [
-      ['Forward ten seconds', 10],
-      ['Back ten seconds', -10]
-    ] as const) {
-      const before = await phone.read()
-      const asked = Date.now()
-      await phone.m.tapOn({ text: label }).catch(async () => {
-        await phone.m.tapOn({ id: label })
-      })
-      await pause(1500)
-      const after = await phone.read()
-      const ran = (Date.now() - asked) / 1000
-      checks.check(
-        'V6',
-        before.seconds != null &&
-          after.seconds != null &&
-          after.seconds - before.seconds >= step - TOLERANCE_SEC &&
-          after.seconds - before.seconds <= step + ran + TOLERANCE_SEC,
-        `${label}: ${before.label} → ${after.label}`
-      )
-    }
-  })
+  // The card and the grid on a phone have no ten-second control to press
+  // (their skips are gestures maestro-d cannot place); V6 is Chrome's.
+  checks.note('V6 on the phone: no ten-second control to press; not checked')
   await checks.run('V7', async () => {
-    const tree = JSON.stringify(await phone.m.hierarchy())
-    const count = (id: string): number =>
-      tree.split(`"trackStrip-${id}"`).length - 1
-    checks.check(
-      'V7',
-      count(rec.a.videoId) === 2,
-      `A drawn as ${count(rec.a.videoId)} spans`
-    )
-    const b = count(rec.b.videoId)
+    // Each angle's spans on its own card's scrub line, the controls up.
+    const spans = async (angle: Angle): Promise<number> => {
+      await phone.open(path(`video=${angle.videoId}&gt=0`))
+      await phone.read()
+      const tree = JSON.stringify(await phone.m.hierarchy())
+      return tree.split(`"trackStrip-${angle.videoId}"`).length - 1
+    }
+    const a = await spans(rec.a)
+    checks.check('V7', a === 2, `A drawn as ${a} spans`)
+    const b = await spans(rec.b)
     checks.check('V7', b === 3 || b === 4, `B drawn as ${b} spans`)
   })
   await checks.run('V5', async () => {
@@ -1432,7 +1433,14 @@ async function phoneChecks(
     )
     if (inNet?.startWallMs == null) return
     await phone.open(path(`video=${rec.a.videoId}`))
-    await phone.m.tapOn({ id: `game-highlight-${inNet.eventId}` })
+    const row = { id: `game-highlight-${inNet.eventId}` }
+    await phone.m.scrollUntilVisible({
+      element: row,
+      direction: 'DOWN',
+      timeout: 30_000,
+      centerElement: true
+    })
+    await phone.m.tapOn(row)
     await pause(3000)
     const read = await phone.read()
     checks.check(

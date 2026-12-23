@@ -96,7 +96,12 @@ describe('the game clock reader', function () {
         {
           id: 'scoreboard-overlay',
           bounds: { x: 0, y: 0, width: 200, height: 60 },
-          children: [{ text: 'Visitors' }, { text: '1-2' }]
+          children: [
+            { text: 'Visitors' },
+            // The batter's hits and at bats, drawn before the count.
+            { id: 'batter-stats', children: [{ text: '0-2' }] },
+            { text: '1-2' }
+          ]
         },
         // iOS may draw the speed as a sibling over the board's box.
         { text: '77', bounds: { x: 150, y: 10, width: 30, height: 20 } },

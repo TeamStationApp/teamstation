@@ -143,16 +143,26 @@ const within = (inner: Box | undefined, outer: Box): boolean => {
   )
 }
 
-/** The words of every node inside `board`: its own subtree, and anything drawn over its box. */
+/**
+ * The words of every node inside `board`: its own subtree, and anything
+ * drawn over its box, but the batter's line (`batter-stats`, his hits and
+ * at bats, which read like a count).
+ */
 function boardWords(
   all: HierarchyNode[],
   board: HierarchyNode,
   box: Box | undefined
 ): string[] {
+  const batter = new Set<HierarchyNode>(
+    all
+      .filter(node => node.id === 'batter-stats')
+      .flatMap(node => [...walk(node)])
+  )
   const inside = new Set<HierarchyNode>([...walk(board)])
   if (box != null)
     for (const node of all) if (within(node.bounds, box)) inside.add(node)
   return [...inside]
+    .filter(node => !batter.has(node))
     .map(node => node.text?.trim() ?? '')
     .filter(text => text !== '')
 }
