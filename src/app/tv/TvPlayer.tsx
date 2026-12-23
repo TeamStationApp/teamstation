@@ -1998,7 +1998,7 @@ const Scrubber = React.forwardRef<
   const duration = extent === null ? 0 : (extent.end - extent.start) / 1000
   return (
     <View testID="tv-scrubber" pointerEvents="none" style={styles.scrubber}>
-      <Text testID="tv-current-time" style={styles.copy}>
+      <Text testID="tv-current-time" style={styles.time}>
         {extent === null ? 'LIVE' : label(position ?? extent.start)}
       </Text>
       <View
@@ -2018,7 +2018,7 @@ const Scrubber = React.forwardRef<
           ]}
         />
       </View>
-      <Text testID="tv-total-time" style={styles.copy}>
+      <Text testID="tv-total-time" style={styles.time}>
         {extent === null ? 'Seeking unavailable' : label(extent.end)}
       </Text>
     </View>
@@ -2049,6 +2049,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center'
   },
   copy: { color: '#fff', fontSize: 25 },
+  // The scrub line's labels hold one width for every reading up to
+  // `0:00:00` (about 104 wide at this size), so the track beside them stays
+  // put as the game clock grows: the web and phone bar's 3.5 rem at its
+  // 0.75 rem type (`barParts.tsx` `time`), at the TV's 25.
+  time: { color: '#fff', fontSize: 25, minWidth: 117, textAlign: 'center' },
   small: { color: '#ddd', fontSize: 16.5 },
   statsNote: { color: '#fff', fontSize: 18.75 },
   heading: { color: '#fff', fontSize: 30, fontWeight: '700', marginBottom: 16 },

@@ -1724,6 +1724,15 @@ describe('TV scrubber on the game clock', () => {
       await pause()
     })
     expect(text('tv-current-time')).equals('-1:49')
+    // Both labels hold one width whatever they read, so the track between
+    // them does not move as the clock grows from `-1:49` to `0:03:05`.
+    for (const id of ['tv-current-time', 'tv-total-time']) {
+      const label = document.querySelector<HTMLElement>(
+        `[data-testid="${id}"]`
+      )!
+      expect(getComputedStyle(label).minWidth, id).equals('117px')
+      expect(getComputedStyle(label).textAlign, id).equals('center')
+    }
   })
 
   it('reads from the game’s own start time while the clock is refused', async () => {
