@@ -3,7 +3,12 @@ import type { CompiledQuery } from 'kysely'
 import { describe, it } from 'mocha'
 
 import { withQueryReplies } from '../../test/queryReplies'
-import { divisionParticipants, schedulingTeamsOf } from './divisionTeams'
+import {
+  divisionParticipantCounts,
+  divisionParticipants,
+  divisionResults,
+  schedulingTeamsOf
+} from './divisionTeams'
 
 interface Row {
   division_id: string
@@ -93,6 +98,36 @@ describe('the teams of several divisions', () => {
     await withQueryReplies([], async db => {
       expect((await schedulingTeamsOf(db, [])).size).equals(0)
     })
+  })
+
+  it('leaves a crossover’s visitors to their own division, and counts its result there too', async () => {
+    const statements: string[] = []
+    await withQueryReplies(
+      query => {
+        statements.push(query.sql)
+        return query.sql.startsWith('select "id"') ||
+          query.sql.includes('from "games"')
+          ? []
+          : replies([])(query)
+      },
+      async db => {
+        await schedulingTeamsOf(db, ['majors'])
+        const games = statements.find(sql => sql.includes('from games'))!
+        const [home, away] = games.split('union all')
+        expect(home).not.includes('cross_division_id')
+        expect(away).includes('and cross_division_id is null')
+
+        statements.length = 0
+        await divisionParticipantCounts(db, ['majors', 'minors'])
+        expect(statements.join('\n')).includes('"cross_division_id" is null')
+
+        statements.length = 0
+        await divisionResults(db, 'majors')
+        expect(statements[0]).includes(
+          '("division_id" = $1 or ("cross_division_id" = $2 and "counts_in_both" = $3))'
+        )
+      }
+    )
   })
 
   it('keeps a team that only plays there among the division’s participants, with each team’s part in it', async () => {

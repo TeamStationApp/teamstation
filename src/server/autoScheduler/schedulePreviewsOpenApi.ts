@@ -58,7 +58,7 @@ export function schedulePreviewPaths(
   })
   const preview = {
     description:
-      'The preview: id, leagueId, mode, existing, status (building, open, published, discarded), options (games, fairness, reasons, unmet), blocking, edits, replacing, publishedOption, publishedAt, published (each published game’s state), teams, divisions (each with startsOn, its first day, and participants, every active team) and fields, each field with its timezone, the zone its games are placed and read in. For apps built before exhibition games left the Auto-Scheduler, each division also carries exhibitionTeams: [] and each fairness line exhibitionTeam: false and exhibitionGames: 0.'
+      'The preview: id, leagueId, mode, existing, status (building, open, published, discarded), options (games, fairness, reasons, unmet), blocking, edits, replacing, publishedOption, publishedAt, published (each published game’s state), teams, divisions (each with startsOn, its first day, and participants, every active team; and its leagueId when several leagues are scheduled together), leagues (each league scheduled, with its name, the one the preview was built for first) and groups (the divisions whose teams play each other, each with its name) when it has any, and fields, each field with its timezone, the zone its games are placed and read in. For apps built before exhibition games left the Auto-Scheduler, each division also carries exhibitionTeams: [] and each fairness line exhibitionTeam: false and exhibitionGames: 0.'
   }
   const addedGame = {
     type: 'object',
@@ -116,7 +116,7 @@ export function schedulePreviewPaths(
         responses: {
           200: {
             description:
-              'Counts of cleared and kept games, and deleted practices.',
+              'Counts of cleared and kept games, and deleted practices; and in interleagueLeft the games against another league that stay because the caller does not administer it, with those leagues’ names.',
             content: {
               'application/json': {
                 schema: {
@@ -125,10 +125,22 @@ export function schedulePreviewPaths(
                     'games',
                     'practices',
                     'pendingRequests',
+                    'interleagueLeft',
                     'reviewToken'
                   ],
                   properties: {
                     pendingRequests: { type: 'integer', minimum: 0 },
+                    interleagueLeft: {
+                      type: 'object',
+                      required: ['games', 'leagueNames'],
+                      properties: {
+                        games: { type: 'integer', minimum: 0 },
+                        leagueNames: {
+                          type: 'array',
+                          items: { type: 'string' }
+                        }
+                      }
+                    },
                     reviewToken: { type: 'string' },
                     games: {
                       type: 'object',
@@ -158,7 +170,7 @@ export function schedulePreviewPaths(
           'Send division schedule summaries and release waiting game requests',
         security: [{ bearer: [] }],
         description:
-          'A league administrator can send again to repeat the summaries. Each waiting approval is released once.',
+          'A league administrator can send again to repeat the summaries. Each waiting approval is released once. For divisions scheduled together with other leagues’, runLeagueIds names those leagues, whose divisions the body may then hold; the caller administers every league whose divisions are sent. A team’s game against another division counts in the team’s own.',
         parameters: [pathId('leagueId')],
         requestBody: jsonBody({
           type: 'object',
@@ -167,8 +179,17 @@ export function schedulePreviewPaths(
             divisionIds: {
               type: 'array',
               minItems: 1,
-              maxItems: MAX_SETUP_DIVISIONS,
-              items: { type: 'string', minLength: 1 }
+              maxItems: MAX_SETUP_DIVISIONS * MAX_RUN_LEAGUES,
+              items: { type: 'string', minLength: 1 },
+              description: `At most ${MAX_SETUP_DIVISIONS} for the path’s league and ${MAX_SETUP_DIVISIONS} more for each of runLeagueIds.`
+            },
+            runLeagueIds: {
+              type: 'array',
+              maxItems: MAX_RUN_LEAGUES - 1,
+              uniqueItems: true,
+              items: { type: 'string', minLength: 1 },
+              description:
+                'The other leagues scheduled with the path’s; not the path’s own.'
             }
           }
         }),
@@ -347,7 +368,7 @@ export function schedulePreviewPaths(
         summary: 'Reject and add games of one option',
         security: [{ bearer: [] }],
         description:
-          'On an open preview, records the edits against the option: rejected games are left out, and added games, checked against the hard rules, join it. On a published preview both act at once: rejected games come off the schedules or have their proposals withdrawn, and added games are proposed. Adding or rejecting games on a published preview requires supportsScheduleSend.',
+          'For an admin of every league the preview schedules. An added game’s home team is one of its division’s, and its away team another of them or a team of another division in the same group. On an open preview, records the edits against the option: rejected games are left out, and added games, checked against the hard rules, join it. On a published preview both act at once: rejected games come off the schedules or have their proposals withdrawn, and added games are proposed. Adding or rejecting games on a published preview requires supportsScheduleSend.',
         parameters: [pathId('previewId')],
         requestBody: jsonBody({
           type: 'object',
@@ -367,7 +388,7 @@ export function schedulePreviewPaths(
         summary: 'Publish one option of a preview',
         security: [{ bearer: [] }],
         description:
-          'Once per preview; a retry answers with what was published. Rechecks every game first and answers 409 with details.stale when something changed. With Replace, the replaced games are canceled as rescheduled. Each game is proposed as its division through the usual approval rules, which decide whether it is scheduled at once or waits for a team’s approval. Publication is silent. Clients must support the separate schedule-sends action which notifies teams and releases approvals.',
+          'For an admin of every league the preview schedules. A game between two divisions is filed in its home team’s. Once per preview; a retry answers with what was published. Rechecks every game first and answers 409 with details.stale when something changed. With Replace, the replaced games are canceled as rescheduled. Each game is proposed as its division through the usual approval rules, which decide whether it is scheduled at once or waits for a team’s approval. Publication is silent. Clients must support the separate schedule-sends action which notifies teams and releases approvals.',
         parameters: [pathId('previewId')],
         requestBody: jsonBody({
           type: 'object',

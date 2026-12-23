@@ -11,7 +11,13 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
-import { find, press, settle, text } from '../../test/gameFormDom'
+import {
+  endLeavingDialogs,
+  find,
+  press,
+  settle,
+  text
+} from '../../test/gameFormDom'
 import { RoleRows } from '../components/RoleRows'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { InvitationsWaiting } from './InvitationsWaiting'
@@ -194,6 +200,7 @@ describe('relationship list access regression', () => {
     await act(async () => {
       finish()
     })
+    await endLeavingDialogs()
     expect(find('Confirm disable')).equals(undefined)
   })
   it('drops a previous link selection and ignores its completion on a different group', async () => {

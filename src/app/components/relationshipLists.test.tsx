@@ -12,6 +12,7 @@ import {
 import { asPublicGroup, type PublicGroup } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
 import {
+  endLeavingDialogs,
   find,
   press,
   rowLeaf,
@@ -229,6 +230,7 @@ describe('relationship list presentation and confirmation', () => {
     expect(card.contains(name)).equals(true)
     await press('End participation for Willow Woods Westward Wanderers')
     await press('Cancel')
+    await endLeavingDialogs()
     expect(find('Confirm end participation')).equals(undefined)
     expect(writes).equals(0)
   })
@@ -425,13 +427,21 @@ describe('relationship list presentation and confirmation', () => {
     await act(async () => {
       finish()
     })
+    // It leaves as it stood, its button still at work.
+    expect(document.querySelectorAll('[aria-busy="true"]').length).equals(1)
+    await endLeavingDialogs()
     expect(find('Remove')).equals(undefined)
     fail = true
     await press('Open')
     await press('Remove')
     expect(text()).includes('Retry removal')
     await press('Cancel')
+    // Its refusal goes with it.
+    expect(text()).includes('Retry removal')
+    await endLeavingDialogs()
     expect(find('Remove')).equals(undefined)
+    await press('Open')
+    expect(text()).not.includes('Retry removal')
   })
 })
 

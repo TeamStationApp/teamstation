@@ -12,6 +12,8 @@ import {
   withTiming
 } from 'react-native-reanimated'
 
+import { copyOf } from '../../test/fadingCopy'
+import { CrossFade } from './CrossFade'
 import {
   EASE_OUT,
   fromFirstFrame,
@@ -433,8 +435,11 @@ describe('Reveal, on a page laid out as it is drawn', () => {
     heights.r = 100
     await render(view('Search'))
     expect(measured.at(-1)).equals('400px')
+    // Cut, without being what a sticky view in it sticks to.
+    expect(outer()?.style.overflow).equals('clip')
     await wait(50)
     expect(parseFloat(heightOf())).equals(400)
+    expect(outer()?.style.overflow).equals('clip')
     // Then from the first frame that draws it.
     await wait(180)
     expect(parseFloat(heightOf())).lessThan(400)
@@ -445,6 +450,54 @@ describe('Reveal, on a page laid out as it is drawn', () => {
     await render(view('Review'))
     await wait(60)
     expect(parseFloat(heightOf())).greaterThan(100)
+  })
+
+  for (const how of ['resizes', 'swaps'])
+    it(`${how} to a taller card by the time that has faded in`, async () => {
+      await prefer(false)
+      const heights: Record<string, number> = { r: 100 }
+      restore = laidOutAsDrawn(heights)
+      const view = (id: string): React.ReactElement => (
+        <Reveal testID="r" {...{ [how]: true }}>
+          <CrossFade id={id}>
+            <Text testID={id}>{id}</Text>
+          </CrossFade>
+        </Reveal>
+      )
+      await render(view('one'))
+      heights.r = 400
+      await render(view('two'))
+      const faint: number[] = []
+      for (let i = 0; i < 40; i++) {
+        await wait(10)
+        const { opacity } = copyOf(host.querySelector('[data-testid="two"]')!)
+        const height = heightOf() === 'auto' ? 400 : parseFloat(heightOf())
+        if (opacity >= 0.95) expect(height).greaterThan(390)
+        else faint.push(height)
+      }
+      // It was seen growing before that.
+      expect(faint.some(height => height > 100 && height < 390)).equals(true)
+      expect(heightOf()).equals('auto')
+    })
+
+  it('asked to wait, grows once a card below it that swaps would have faded', async () => {
+    await prefer(false)
+    restore = laidOutAsDrawn({ r: 52 })
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" waits shown={shown}>
+        <Text>Game rejected.</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await render(view(true))
+    await wait(60)
+    expect(parseFloat(heightOf())).equals(0)
+    expect(Number(outer()?.style.opacity)).equals(0)
+    await wait(160)
+    expect(parseFloat(heightOf())).greaterThan(0)
+    await wait(400)
+    expect(heightOf()).equals('auto')
+    expect(Number(outer()?.style.opacity)).equals(1)
   })
 
   it('shrinks from the height its children were last laid out at, though no layout reached it', async () => {

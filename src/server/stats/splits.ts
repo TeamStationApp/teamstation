@@ -279,7 +279,7 @@ export async function statSplits(
     : sql.ref('plate_appearances.pitching_team_id')
   // The division the line counts in: the team's (`statDivision`), from a
   // join made only for a split that reads it.
-  const counted = countedDivision('split_member')
+  const counted = countedDivision('split_member', team)
   const readsCounted = groups.has('division') || filter.divisionId != null
   const allowed =
     query.allGames === true ? undefined : visibleGamesWhere(scopes)
