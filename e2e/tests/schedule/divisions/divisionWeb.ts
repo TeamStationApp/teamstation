@@ -9,6 +9,7 @@ import type { HarnessContext, WebSession } from '../../../core/spec'
 import { waitForCss } from '../../../core/webReads'
 import { api, type Reply, sql } from '../../../rigs/eventWeb'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { zoneReady } from '../../../rigs/schedule/gameScene'
 
 /**
  * The `division-refinements` world on the web, for the `schedule/divisions/*`
@@ -543,6 +544,7 @@ export async function chooseTimezone(
   })
   await web.m.waitForAnimationToEnd()
   await fill(web, 'Find time zone', zone)
+  await zoneReady(web, zone)
   await web.m.tapOn({
     text: `Use time zone ${zone}`,
     role: 'button',

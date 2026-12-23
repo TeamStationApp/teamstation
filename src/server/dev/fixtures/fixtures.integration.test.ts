@@ -976,7 +976,7 @@ describe('fixture worlds', function () {
     )
   })
 
-  it('tbd-opponent gives Ravens a coach and a scorekeeper, Herons a coach, each team nine players, their division its administrator and scorekeeper, and a field, but no game', async function () {
+  it('tbd-opponent gives Ravens a coach and a scorekeeper, Herons a coach, each team nine players, their division its administrator, its scorekeeper and two members, and a field, but no game', async function () {
     const world = await runTbdOpponent({
       db: the(),
       mailbox: MAILBOX,
@@ -984,11 +984,11 @@ describe('fixture worlds', function () {
     })
     const { ids, accounts } = world
     expect(Object.keys(accounts).sort()).deep.equals([
+      'divisionAdmin',
+      'divisionScorekeeper',
       'heronsCoach',
       'ravensCoach',
-      'ravensScorekeeper',
-      'divisionAdmin',
-      'divisionScorekeeper'
+      'ravensScorekeeper'
     ])
     for (const account of Object.values(accounts))
       expect(isTestAddress(MAILBOX, account.email)).equals(true)
@@ -1050,6 +1050,14 @@ describe('fixture worlds', function () {
       { user_id: accounts.ravensScorekeeper.userId, team_id: ids.ravens },
       { user_id: accounts.heronsCoach.userId, team_id: ids.herons }
     ])
+    const divisionMembers = await the()
+      .selectFrom('division_members')
+      .select('user_id')
+      .where('division_id', '=', ids.division)
+      .execute()
+    expect(divisionMembers.map(row => row.user_id).sort()).deep.equals(
+      [accounts.heronsCoach.userId, accounts.divisionScorekeeper.userId].sort()
+    )
     const divisionTeams = await the()
       .selectFrom('division_teams')
       .select(['team_id', 'active'])
