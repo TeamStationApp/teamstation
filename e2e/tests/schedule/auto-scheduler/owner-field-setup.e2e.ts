@@ -6,6 +6,7 @@ import { defineHarness } from '../../../core/spec'
 import {
   at,
   byLabel,
+  calendarOpen,
   calendarTo,
   element,
   FIELD_ONE_HOURS,
@@ -196,6 +197,7 @@ export default defineHarness({
       await shown(admin.page, 'Oct 1, 2026 – Sep 30, 2027')
       // A blackout of one day: the same day twice in the range calendar.
       await admin.m.tapOn({ text: 'Add blackout dates', timeout: STEP_MS })
+      await calendarOpen(admin.page)
       await calendarTo(admin.m, admin.page, '2027-04-17', false, 25)
       await tapLabel(admin.m, '2027-04-17')
       await tapLabel(admin.m, '2027-04-17')

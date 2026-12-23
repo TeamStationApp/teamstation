@@ -23,10 +23,13 @@ import {
 } from '../../common/seasonTimeFrames'
 import { userIdOfGumbo } from '../../common/userId'
 import { FakeSearchServer } from '../../test/fakeSearchSocket'
+import { endLeavingDialogs } from '../../test/gameFormDom'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { pageOf, pageOfGames } from '../../test/pageOf'
+import { visibleOf } from '../../test/revealDom'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { DateRangePicker } from '../components/DateRangePicker'
+import { DateRangeDialog } from '../components/DateRangeRow'
 import { GroupPictureChooser } from '../components/GroupPictureChooser'
 import { divisionParticipantDestination } from '../navigation/divisionParticipant'
 import { ScopedThemeProvider, ThemeProvider } from '../theme/ThemeContext'
@@ -1180,6 +1183,9 @@ describe('creation and organization interface behavior', () => {
       `rgb(${red}, ${green}, ${blue})`
     )
     await press('Cancel')
+    // It fades out, then goes.
+    expect(visibleOf(DateRangeDialog)).deep.equals([false])
+    await endLeavingDialogs()
     expect(document.querySelector('[aria-label="Next month"]')).equals(null)
   })
   it('holds a division back until its league’s details load, and retries them', async () => {

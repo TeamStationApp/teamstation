@@ -4,8 +4,10 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { copyOf } from '../../test/fadingCopy'
-import { mount, unmount } from '../../test/gameFormDom'
+import { motionAbove } from '../../test/fiberProps'
+import { layOutAll, mount, unmount } from '../../test/gameFormDom'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { FADE_IN } from './presenceMotion'
 import { SectionHeader } from './SectionHeader'
 
 const title = (text: string): HTMLElement =>
@@ -112,4 +114,53 @@ describe('a section header’s pills', function () {
     expect(old.leaving).equals(true)
     expect(getComputedStyle(old.view.parentElement!).minHeight).equals('48px')
   })
+})
+
+describe('the count beside a section’s title', function () {
+  afterEach(unmount)
+
+  for (const [before, after] of [
+    ['10', '9'],
+    ['2 · 1 pending', '2']
+  ])
+    it(`cross-fades from ${before} to ${after}, each in a pill of its own width, from one right edge`, async function () {
+      let show: (note: string) => void = () => undefined
+      // Each copy of the count that fades out: its text and where it is drawn.
+      const seen: Array<[string, string, string]> = []
+      function Header(): React.ReactElement {
+        const [note, setNote] = React.useState(before)
+        show = setNote
+        return <SectionHeader title="Owners" note={note} />
+      }
+      await mount(<Header />)
+      const pills = (): HTMLElement[] => [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="settings-pill-count"]'
+        )
+      ]
+      expect(pills()).length(1)
+      expect(motionAbove(title(before)).props.entering).equals(undefined)
+      await layOutAll(24)
+      // Reanimated fades a copy of the old pill, which it makes from the
+      // pill's own view as that goes.
+      HTMLElement.prototype.cloneNode = function (this: HTMLElement, deep) {
+        if (this.querySelector('[data-testid="settings-pill-count"]') != null)
+          seen.push([
+            this.textContent!,
+            this.style.width,
+            getComputedStyle(this).right
+          ])
+        return Node.prototype.cloneNode.call(this, deep)
+      }
+      await act(async () => {
+        show(after)
+      })
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      Reflect.deleteProperty(HTMLElement.prototype, 'cloneNode')
+      const old = seen.find(([note]) => note === before)
+      expect(old).deep.equals([before, '300px', '0px'])
+      expect(motionAbove(title(after)).props.entering).equals(FADE_IN)
+    })
 })

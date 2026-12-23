@@ -41,12 +41,20 @@ import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
 import { CancelAction } from '../components/CancelAction'
 import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { CrossFade } from '../components/CrossFade'
 import { DangerText } from '../components/DangerText'
 import { DateWindowsEditor } from '../components/DateWindowsEditor'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
+import {
+  dateArrangement,
+  Moved,
+  MoveScope,
+  useErrorLine
+} from '../components/Moved'
 import { PickerDialog } from '../components/PickerDialog'
 import { PinMap } from '../components/PinMap'
 import { PlacePhoto } from '../components/PlacePhoto'
+import { Reveal } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
 import { SettingChoiceRow } from '../components/settings/SettingChoiceRow'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
@@ -145,6 +153,7 @@ export function VenueScreen({
   const theme = useTheme()
   const styles = getStyles(theme)
   const [error, setError] = useState('')
+  const errorLine = useErrorLine(error)
   // Set by claims, claim decisions and field adds; the settings' saves are
   // ordered by their queue and lock nothing.
   const [busy, setBusy] = useState(false)
@@ -404,7 +413,15 @@ export function VenueScreen({
   }
   return (
     <Screen scrollRef={page}>
-      <View style={styles.page}>
+      <MoveScope
+        style={styles.page}
+        arrangement={dateArrangement({
+          error: errorLine,
+          windows: defaultWindows,
+          blackouts: detail.defaultBlackouts,
+          timedBlackouts: detail.defaultTimedBlackouts
+        })}
+      >
         <Card style={styles.hero}>
           <PlacePhoto
             uri={detail.photoUrl}
@@ -440,44 +457,48 @@ export function VenueScreen({
               )}
           </View>
         </Card>
-        {error !== '' && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-        )}
+        <Reveal resizes shown={errorLine !== ''} gapBefore={theme.rem(1)}>
+          <CrossFade id={errorLine} hold>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {errorLine}
+            </Text>
+          </CrossFade>
+        </Reveal>
         {usable && (leagueRow || detail.fields.length === 1) && (
           // A lone setting's card, with no header: not one of the steps.
-          <CardThemeScope>
-            <ListCard>
-              {leagueRow && (
-                <SettingChoiceRow
-                  label="League"
-                  options={byLeagueName(detail.uses).map(use => ({
-                    id: use.leagueId,
-                    label: use.leagueName
-                  }))}
-                  selected={acting.leagueId}
-                  disabled={usingWrite != null}
-                  onSelect={setChosenLeague}
-                />
-              )}
-              {detail.fields.length === 1 && (
-                // A venue with one field is one choice: its switch is that
-                // field's.
-                <SettingToggleRow
-                  label="Use this venue for scheduling"
-                  value={usedIds.includes(detail.fields[0].id)}
-                  disabled={usingWrite != null}
-                  onChange={on => {
-                    setUsed(detail.fields[0].id, on)
-                  }}
-                />
-              )}
-            </ListCard>
-          </CardThemeScope>
+          <Moved>
+            <CardThemeScope>
+              <ListCard>
+                {leagueRow && (
+                  <SettingChoiceRow
+                    label="League"
+                    options={byLeagueName(detail.uses).map(use => ({
+                      id: use.leagueId,
+                      label: use.leagueName
+                    }))}
+                    selected={acting.leagueId}
+                    disabled={usingWrite != null}
+                    onSelect={setChosenLeague}
+                  />
+                )}
+                {detail.fields.length === 1 && (
+                  // A venue with one field is one choice: its switch is that
+                  // field's.
+                  <SettingToggleRow
+                    label="Use this venue for scheduling"
+                    value={usedIds.includes(detail.fields[0].id)}
+                    disabled={usingWrite != null}
+                    onChange={on => {
+                      setUsed(detail.fields[0].id, on)
+                    }}
+                  />
+                )}
+              </ListCard>
+            </CardThemeScope>
+          </Moved>
         )}
         {(rights.canClaim || rights.canRequest) && (
-          <View style={styles.section}>
+          <Moved style={styles.section}>
             <Text style={styles.sentence}>
               {rights.canClaim
                 ? 'Claim this venue for your league to set up its available field times and to prevent conflicts with other leagues. A site administrator is told, and the claim is approved after 7 days unless they decide sooner.'
@@ -490,13 +511,15 @@ export function VenueScreen({
                 startClaim(rights.canClaim ? 'claim' : 'request')
               }}
             />
-          </View>
+          </Moved>
         )}
         {rights.claimBlocked != null && (
-          <Text style={styles.sentence}>{rights.claimBlocked}</Text>
+          <Moved>
+            <Text style={styles.sentence}>{rights.claimBlocked}</Text>
+          </Moved>
         )}
         {id != null && (
-          <View style={styles.section}>
+          <Moved style={styles.section}>
             <StepHeader
               step={steps.fields}
               title="Fields"
@@ -550,19 +573,21 @@ export function VenueScreen({
                 )}
               </ActionList>
             )}
-          </View>
+          </Moved>
         )}
         {id != null && rights.canEdit && (
           <View style={styles.section}>
-            <StepHeader step={steps.windows} title="Date windows" />
-            <Text style={styles.sentence}>
-              Fields use these hours unless they set their own.
-            </Text>
+            <Moved style={styles.section}>
+              <StepHeader step={steps.windows} title="Date windows" />
+              <Text style={styles.sentence}>
+                Fields use these hours unless they set their own.
+              </Text>
+            </Moved>
             <DateWindowsEditor
               label="Default hours"
               value={defaultWindows}
               empty="No date windows: open every day, all day."
-              disabled={busy}
+              busy={busy}
               saving={
                 venue.pending != null && 'defaultWindows' in venue.pending
               }
@@ -577,10 +602,12 @@ export function VenueScreen({
         )}
         {id != null && rights.canEdit && (
           <View style={styles.section}>
-            <StepHeader step={steps.blackouts} title="Blackout dates" />
-            <Text style={styles.sentence}>
-              Every field here is closed on these days.
-            </Text>
+            <Moved style={styles.section}>
+              <StepHeader step={steps.blackouts} title="Blackout dates" />
+              <Text style={styles.sentence}>
+                Every field here is closed on these days.
+              </Text>
+            </Moved>
             <BlackoutDatesEditor
               value={detail.defaultBlackouts}
               timedValue={detail.defaultTimedBlackouts}
@@ -589,7 +616,7 @@ export function VenueScreen({
                   () => undefined
                 )
               }}
-              disabled={busy}
+              busy={busy}
               onChange={dates => {
                 save({ defaultBlackouts: dates }, 'Blackout days saved.').catch(
                   () => undefined
@@ -599,7 +626,7 @@ export function VenueScreen({
           </View>
         )}
         {id != null && rights.canEdit && (
-          <View style={styles.section}>
+          <Moved style={styles.section}>
             <StepHeader title="Venue settings" />
             <CardThemeScope>
               <ListCard>
@@ -613,10 +640,10 @@ export function VenueScreen({
                 />
               </ListCard>
             </CardThemeScope>
-          </View>
+          </Moved>
         )}
         {decidable.length > 0 && (
-          <View style={styles.section}>
+          <Moved style={styles.section}>
             <StepHeader title="Requests" note={String(decidable.length)} />
             <ActionList bounded>
               {decidable.map(item => (
@@ -647,10 +674,10 @@ export function VenueScreen({
                 />
               ))}
             </ActionList>
-          </View>
+          </Moved>
         )}
         {(detail.owners.length > 0 || pendingMine.length > 0) && id != null && (
-          <View style={styles.section}>
+          <Moved style={styles.section}>
             <StepHeader
               title="Owners"
               note={
@@ -718,9 +745,9 @@ export function VenueScreen({
                 )
               })}
             </ActionList>
-          </View>
+          </Moved>
         )}
-        <View style={styles.section}>
+        <Moved style={styles.section}>
           <StepHeader title="Map" />
           <PinMap
             settings={{
@@ -730,8 +757,8 @@ export function VenueScreen({
               editable: false
             }}
           />
-        </View>
-      </View>
+        </Moved>
+      </MoveScope>
       {confirm.sheet}
       {choosingLeague != null && (
         <ChoiceSheet
