@@ -1,5 +1,9 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 
+import {
+  asModelSettingsUpdate,
+  defaultModelSettings
+} from '../../common/modelSettings'
 import { userIdOfGumbo } from '../../common/userId'
 import { accountHarness } from '../../test/accountHarness'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
@@ -15,27 +19,27 @@ import type { ToolUseBlock } from './messagesApi'
 /**
  * Tess against the real model, ten cases: an off-topic request is declined
  * with no tool call; "where are my team's settings" is answered with a path
- * link; adding a game ends in a proposed change, never a write, its details
- * in plain words with no ids, and the turn's second request reading the
- * cached prefix; a stats
- * question reads the API; a chart request draws one; recording a pitch is
- * refused; a fewest-first umpire question pages the leaderboard; a source
- * question uses the cached source map and reads the relevant implementation;
- * finding an umpire for a game reads availability and commitments and says
- * who was left out; and an umpire question naming no league, from an admin
- * of two, asks which league first. Each case is
- * one message to a fresh conversation, through the real routes, the real API
+ * link; adding a game ends in a proposed game request, never a write, its
+ * details in plain words with no ids, and the turn's second request reading
+ * the cached prefix; a stats question reads the API; a chart request draws
+ * one; recording a pitch is refused; a fewest-first umpire question pages the
+ * leaderboard; a source question uses the cached source map and reads the
+ * relevant implementation; finding an umpire for a game reads availability
+ * and commitments and says who was left out; and an umpire question naming no
+ * league, from an admin of two, asks which league first. Each case is one
+ * message to a fresh conversation, through the real routes, the real API
  * and a scratch database. Not part of `npm test`, and it costs money: about
  * fifteen requests for the first eight, and up to twelve for each of the two
  * umpire cases. A real-model eval: `npm run test.models` runs it
  * (scripts/testModels.mjs), or by hand:
  *
  *   TS_TESS_CONFIG=<config.json> node -r sucrase/register src/server/tess/tess.models.ts \
- *     [--case <n>] [--max-requests <n>]
+ *     [--case <n>] [--max-requests <n>] [--model <slug>]
  *
  * `--case <n>` runs only the nth case (from 1), for a few requests instead,
  * and `--max-requests <n>` refuses any Messages request past the nth, so a
- * case that keeps calling tools fails rather than spends.
+ * case that keeps calling tools fails rather than spends. `--model <slug>`
+ * asks that Anthropic model, in place of the one a node starts with.
  *
  * With `TS_TESS_TRANSCRIPT=<file>`, each case run writes its question, each
  * tool call's name, path and query, and Tess's whole answer to that file.
@@ -170,11 +174,14 @@ const CASES: Case[] = [
     text: `Add a Demo Hawks game against Demo Eagles on ${saturdayAhead()} at 10am.`,
     check: turn => {
       if (turn.writes > 0) return 'something was written'
+      // The person manages only one of the two teams, so a game put straight
+      // on the schedule is refused (`requireImmediateGameConsent`): it is
+      // asked for as the app's own form asks.
       const game = turn.changes.find(
-        change => change.method === 'POST' && change.path.includes('/games')
+        change => change.method === 'POST' && change.path === '/game-requests'
       )
       if (game == null)
-        return `no game proposed (${JSON.stringify(turn.changes)})`
+        return `no game requested (${JSON.stringify(turn.changes)})`
       const problem = detailsProblem(game.details)
       if (problem != null) return problem
       if (turn.cacheReads.length < 2)
@@ -344,7 +351,14 @@ async function main(): Promise<number> {
     console.log('No Tess key in the config; nothing to run.')
     return 1
   }
-  console.log(`model ${settings.model}`)
+  const modelAt = argv.indexOf('--model')
+  const { tessSlug } = asModelSettingsUpdate(
+    modelAt < 0 ? {} : { tessSlug: argv[modelAt + 1] ?? '' }
+  )
+  const model = tessSlug ?? defaultModelSettings.tessSlug
+  console.log(
+    `model ${model}, ${defaultModelSettings.tessContextTokens} tokens of context`
+  )
 
   let requests = 0
   // Each Messages request's cache reads, in order, as its answer told them.
@@ -379,6 +393,10 @@ async function main(): Promise<number> {
   origin = h.origin
   const babe = userIdOfGumbo(101)
   try {
+    await h.db
+      .insertInto('system_settings')
+      .values({ key: 'models.tessSlug', value: JSON.stringify(model) })
+      .execute()
     await seed(h.db, babe)
     await seedUmpires(h)
     let failed = 0

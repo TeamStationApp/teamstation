@@ -2,15 +2,32 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { Platform } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
+import {
+  defaultModelSettings,
+  MODEL_SETTINGS,
+  type ModelSettingsAnswer,
+  type StoredModelSettings
+} from '../../common/modelSettings'
 import {
   defaultNodeSettings,
   defaultSponsorSettings,
   type NodeSettings,
   type NodeSettingsSave
 } from '../../common/nodeSettings'
-import { mount, text as nativeText, unmount } from '../../test/gameFormDom'
+import {
+  animationsEnd,
+  mount,
+  preferMotion,
+  settle,
+  text as nativeText,
+  unmount
+} from '../../test/gameFormDom'
+import { Button } from '../components'
+import { CrossFade } from '../components/CrossFade'
+import { Reveal } from '../components/Reveal'
 import { SponsorSampleUpload as NativeSampleUpload } from '../sponsors/SponsorSampleUpload.native'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
@@ -123,7 +140,20 @@ describe('NodeSettingsCard', function () {
     store: (settings: NodeSettings) => void
     /** The sample an upload, here or elsewhere, made the node's. */
     sample: (key: string) => void
+    /** What each save of the AI models sent. */
+    models: Array<Partial<StoredModelSettings>>
   } {
+    const models: Array<Partial<StoredModelSettings>> = []
+    let modelsStored: StoredModelSettings = {
+      tessSlug: null,
+      tessContextTokens: null,
+      recapSlug: null
+    }
+    const modelsAnswer = (): ModelSettingsAnswer => ({
+      settings: { ...modelsStored },
+      defaults: defaultModelSettings,
+      unchecked: []
+    })
     const saved: NodeSettings[] = []
     const keys: Array<string | null> = []
     let failing = fail
@@ -153,6 +183,12 @@ describe('NodeSettingsCard', function () {
         }
         return structuredClone(stored)
       },
+      modelSettings: async () => modelsAnswer(),
+      setModelSettings: async (update: Partial<StoredModelSettings>) => {
+        models.push(update)
+        modelsStored = { ...modelsStored, ...update }
+        return modelsAnswer()
+      },
       setJevKey: async (apiKey: string) => {
         keys.push(apiKey)
         stored = { ...stored, jev: { configured: true } }
@@ -166,6 +202,7 @@ describe('NodeSettingsCard', function () {
       client,
       saved,
       keys,
+      models,
       recover: () => {
         failing = undefined
       },
@@ -271,12 +308,12 @@ describe('NodeSettingsCard', function () {
     // A play type's rewind beyond the wheel shows at its last stop.
     expect(shown('Rewind length: walk')).equals('60 s')
     expect(shown('Play past the event')).equals('5 s')
-    // No free text but the Jev key, and no range repeated on the rows.
+    // No free text but the Jev key and the models, and no range repeated on the rows.
     expect(
       [...document.querySelectorAll('input:not([type="file"])')].map(input =>
         input.getAttribute('aria-label')
       )
-    ).deep.equals(['Jev API key'])
+    ).deep.equals(['Jev API key', ...MODEL_SETTINGS.map(({ label }) => label)])
     expect(text()).not.contains('0–1')
   })
 
@@ -537,6 +574,7 @@ describe('NodeSettingsCard', function () {
     })
     await render(server.client)
     await pick('Single camera: height', 'Height 40%')
+    await animationsEnd()
     await press('Save')
     // The row is shut while the save is out, and a tap opens nothing.
     await press(`Single camera: height: ${shown('Single camera: height')}`)
@@ -650,6 +688,518 @@ describe('NodeSettingsCard', function () {
       'Only a node administrator can change the node settings'
     )
     expect(text()).not.contains('Saved.')
+  })
+
+  describe('the AI models', function () {
+    const [TESS, CONTEXT, RECAP] = MODEL_SETTINGS.map(({ label }) => label)
+    const field = (label: string): HTMLInputElement =>
+      document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+
+    it('names the three settings, each with its default as the placeholder', async function () {
+      await render(fake().client)
+      expect([TESS, CONTEXT, RECAP]).deep.equals([
+        'AI chatbot Anthropic model slug (Tess)',
+        'AI chatbot context size in tokens (Tess)',
+        'Game recap Anthropic model slug'
+      ])
+      expect(text().toLowerCase()).contains('ai models')
+      for (const [label, standing] of [
+        [TESS, 'claude-sonnet-5-6'],
+        [CONTEXT, '200,000'],
+        [RECAP, 'claude-sonnet-5-6']
+      ]) {
+        // As every field's label is drawn.
+        expect(text()).contains(label.toUpperCase())
+        expect(field(label).value).equals('')
+        expect(field(label).placeholder).equals(standing)
+      }
+      expect(isDisabled('Save AI models')).equals(true)
+      // One button is named Save.
+      expect(buttonLabels().filter(label => label === 'Save')).lengthOf(1)
+    })
+
+    it('sends only what changed, an emptied field as null, and says Saved. until the next edit', async function () {
+      const server = fake()
+      await render(server.client)
+      await type(TESS, ' claude-demo-1 ')
+      await type(CONTEXT, '1,000,000')
+      await press('Save AI models')
+      expect(server.models).deep.equals([
+        { tessSlug: 'claude-demo-1', tessContextTokens: 1_000_000 }
+      ])
+      expect(text()).contains('Saved.')
+      expect(field(TESS).value).equals('claude-demo-1')
+      expect(field(CONTEXT).value).equals('1,000,000')
+      expect(isDisabled('Save AI models')).equals(true)
+      await type(TESS, '')
+      await settle()
+      expect(text()).not.contains('Saved.')
+      await press('Save AI models')
+      expect(server.models.at(-1)).deep.equals({ tessSlug: null })
+      expect(field(TESS).placeholder).equals('claude-sonnet-5-6')
+      // The card's own Save sent nothing.
+      expect(server.saved).deep.equals([])
+    })
+
+    it('says why a save was refused, keeping what was typed, until the next edit', async function () {
+      const server = fake()
+      const refusal =
+        'Anthropic does not know the model slug "claude-sonet". Enter an Anthropic model slug, such as claude-sonnet-5-6.'
+      let thrown: unknown = new Error(refusal)
+      Object.assign(server.client, {
+        setModelSettings: async () => {
+          throw thrown
+        }
+      })
+      await render(server.client)
+      await type(RECAP, 'claude-sonet')
+      await press('Save AI models')
+      expect(text()).contains(refusal)
+      expect(text()).not.contains('Saved.')
+      expect(field(RECAP).value).equals('claude-sonet')
+      await type(RECAP, 'claude-sonnet')
+      await settle()
+      expect(text()).not.contains(refusal)
+      // Not an Error: the card says its own words.
+      thrown = 'refused'
+      await press('Save AI models')
+      expect(text()).contains('The AI models could not be saved. Retry.')
+    })
+
+    it('refuses a context size out of range without sending it', async function () {
+      const server = fake()
+      await render(server.client)
+      await type(CONTEXT, '5000')
+      await press('Save AI models')
+      expect(text()).contains(
+        'AI chatbot context size in tokens (Tess) takes a whole number from 100,000 to 1,000,000'
+      )
+      expect(server.models).deep.equals([])
+    })
+
+    it('says which slugs could not be checked, until the next edit', async function () {
+      const server = fake()
+      const save = server.client.setModelSettings.bind(server.client)
+      Object.assign(server.client, {
+        setModelSettings: async (update: Partial<StoredModelSettings>) => ({
+          ...(await save(update)),
+          unchecked: ['tessSlug', 'recapSlug']
+        })
+      })
+      await render(server.client)
+      await type(TESS, 'claude-demo-1')
+      await type(RECAP, 'claude-demo-2')
+      await press('Save AI models')
+      const note = `Could not be checked with Anthropic, so check the spelling: ${TESS}, ${RECAP}.`
+      expect(text()).contains(note)
+      expect(text()).contains('Saved.')
+      await type(RECAP, 'claude-demo-3')
+      await settle()
+      expect(text()).not.contains(note)
+    })
+
+    it('draws none of the card’s rows as a slug, a size or the Jev key is typed', async function () {
+      await render(fake().client)
+      const rows = [
+        ...document.querySelectorAll('[role="button"][aria-label*=": "]')
+      ]
+      expect(rows.length).greaterThan(30)
+      // A component drawn again is given new props.
+      const drawn = (): unknown[] =>
+        rows.map(row => {
+          const key = Object.keys(row).find(one =>
+            one.startsWith('__reactProps')
+          )!
+          return (row as unknown as Record<string, unknown>)[key]
+        })
+      const before = drawn()
+      for (const label of [TESS, CONTEXT, RECAP, 'Jev API key'])
+        for (const typed of ['1', '12']) await type(label, typed)
+      expect(drawn().every((props, at) => props === before[at])).equals(true)
+    })
+
+    it('is left alone by the card’s Save and Reset to defaults', async function () {
+      const server = fake()
+      await render(server.client)
+      await type(TESS, 'claude-demo-1')
+      await press('Reset to defaults')
+      await press('Save')
+      expect(server.models).deep.equals([])
+      expect(server.saved.at(-1)).not.have.property('models')
+      expect(field(TESS).value).equals('claude-demo-1')
+    })
+
+    it('shows the load failure when either read fails, and Retry reads both', async function () {
+      const server = fake()
+      const reads: string[] = []
+      let failing: string | undefined = 'modelSettings'
+      for (const name of ['nodeSettings', 'modelSettings'] as const) {
+        const read = server.client[name].bind(server.client)
+        Object.assign(server.client, {
+          [name]: async () => {
+            reads.push(name)
+            // eslint-disable-next-line @typescript-eslint/only-throw-error
+            if (failing === name) throw 'down'
+            return await read()
+          }
+        })
+      }
+      await render(server.client)
+      for (const name of ['modelSettings', 'nodeSettings', undefined]) {
+        expect(text()).contains('The node settings could not load. Retry.')
+        expect(text()).not.contains(TESS.toUpperCase())
+        failing = name
+        reads.length = 0
+        await press('Retry')
+        expect(reads).deep.equals(['nodeSettings', 'modelSettings'])
+      }
+      expect(shown('Show for games from')).equals('2026-10-01')
+      expect(field(TESS)).not.equals(null)
+    })
+  })
+
+  describe('its motion', function () {
+    interface Fiber {
+      type: unknown
+      memoizedProps: Record<string, any>
+      /** A class component's instance, whose props are those last drawn. */
+      stateNode: { props?: Record<string, any> } | null
+      return: Fiber | null
+    }
+    /** What drew `node`, from the nearest outward. */
+    function drawers(node: Element): Fiber[] {
+      const key = Object.keys(node).find(one => one.startsWith('__reactFiber'))!
+      const all: Fiber[] = []
+      let at = (node as unknown as Record<string, Fiber | null>)[key]
+      for (; at != null; at = at.return) all.push(at)
+      return all
+    }
+    const within = (
+      node: Element,
+      component: unknown
+    ): Record<string, any> | undefined =>
+      drawers(node).find(({ type }) => type === component)?.memoizedProps
+    /** The innermost element that says just `words`. */
+    const saying = (words: string): Element => {
+      const node = [...document.querySelectorAll('div')]
+        .filter(one => one.textContent === words)
+        .at(-1)
+      if (node == null) throw new Error(`nothing says ${words}`)
+      return node
+    }
+    const button = (label: string): Element =>
+      [...document.querySelectorAll('[role="button"]')].find(
+        node => node.getAttribute('aria-label') === label
+      )!
+    /** The words, standing or fading out, of the row's value. */
+    const faded = (words: string): boolean =>
+      saying(words).closest('[aria-hidden="true"]') != null
+
+    it('eases every text that comes and goes, and every button', async function () {
+      const server = fake()
+      const refuse = (method: string, words: string): void => {
+        Object.assign(server.client, {
+          [method]: async () => {
+            throw new Error(words)
+          }
+        })
+      }
+      refuse('setJevKey', 'No Jev')
+      refuse('setNodeSettings', 'No save')
+      refuse('setModelSettings', 'No models')
+      await render(server.client)
+      await type('Jev API key', 'ts-key')
+      await press('Set')
+      await press('Save')
+      await type(MODEL_SETTINGS[0].label, 'claude-demo-1')
+      await press('Save AI models')
+      await press('iOS App Store link: Not set')
+      await type('iOS App Store link', 'http://example.test')
+      await press('Use')
+      for (const words of [
+        'No Jev',
+        'No save',
+        'No models',
+        [...document.querySelectorAll('[role="alert"]')].at(-1)!.textContent!
+      ]) {
+        expect(within(saying(words), Reveal), words).deep.include({
+          shown: true,
+          resizes: true
+        })
+        expect(within(saying(words), CrossFade), words).not.equals(undefined)
+      }
+      for (const label of [
+        'Upload sample video',
+        'Set',
+        'Save AI models',
+        'Save',
+        'Reset to defaults',
+        'Use'
+      ])
+        expect(within(button(label), Button)?.eases, label).equals(true)
+    })
+
+    it('eases Jev’s hint and button to their other words, and fades Remove where it stands', async function () {
+      await render(fake().client)
+      const hint =
+        'No key is set. Search ranks its results by how well the names match.'
+      expect(within(saying(hint), Reveal)?.resizes).equals(true)
+      await type('Jev API key', 'ts-key')
+      const set = button('Set')
+      await press('Set')
+      // The same button, with a new label; the same hint, with new words.
+      expect(button('Replace')).equals(set)
+      expect(faded(hint)).equals(true)
+      expect(within(button('Remove'), Reveal)).deep.include({
+        shown: true,
+        still: true
+      })
+      await settle()
+      expect(text()).not.contains(hint)
+    })
+
+    it('cross-fades a value that changes, and no other', async function () {
+      const server = fake()
+      Object.assign(server.client, {
+        uploadSponsorSample: async () => ({
+          ...defaultSponsorSettings,
+          sampleKey: 'sponsors/sample/2026-11-25-smd_up.mp4'
+        })
+      })
+      await render(server.client)
+      const value = (name: string): number =>
+        [
+          ...button(`${name}: ${shown(name)}`).querySelectorAll(
+            '[aria-hidden="true"]'
+          )
+        ].length
+      await pick('Replay pitch delay', 'Pitch delay (seconds) 12')
+      expect(value('Replay pitch delay')).equals(1)
+      expect(value('Pitch speed display')).equals(0)
+      await settle()
+      expect(value('Replay pitch delay')).equals(0)
+      await press('Reset to defaults')
+      expect(value('Replay pitch delay')).equals(1)
+      expect(value('Pitch speed display')).equals(0)
+
+      const input = document.querySelector<HTMLInputElement>(
+        'input[data-testid="sponsor-sample-input"]'
+      )!
+      Object.defineProperty(input, 'files', {
+        configurable: true,
+        value: [
+          {
+            type: 'video/mp4',
+            size: 1,
+            arrayBuffer: async () => new ArrayBuffer(1)
+          }
+        ]
+      })
+      await act(async () => {
+        input.dispatchEvent(new window.Event('change', { bubbles: true }))
+        await delay()
+      })
+      expect(faded('Default clip')).equals(true)
+      expect(faded('Uploaded Nov 25, 2026')).equals(false)
+    })
+
+    it('gives a date the width it needs, so it never breaks at its hyphens', async function () {
+      await render(fake().client)
+      const room = (label: string): string =>
+        getComputedStyle(saying(shown(label)).parentElement!.parentElement!)
+          .minWidth
+      expect(room('Show for games from')).equals('96px')
+      expect(room('Single camera: height')).equals('64px')
+    })
+
+    it('eases an address’s row to its lines, its label keeping its width on the first', async function () {
+      await render(fake().client)
+      const label = 'iOS App Store link'
+      const address =
+        'https://apps.apple.com/us/app/teamstation-baseball-and-softball/id00042'
+      await press(`${label}: Not set`)
+      await type(label, address)
+      await press('Use')
+      const row = button(`${label}: ${address}`)
+      const words = [...row.querySelectorAll('div')].find(
+        node => node.textContent === label && node.children.length === 0
+      )!
+      const reveal = within(words, Reveal)!
+      expect(reveal.resizes).equals(true)
+      expect(reveal.style).deep.include({
+        flexDirection: 'row',
+        alignItems: 'flex-start'
+      })
+      expect(getComputedStyle(words).flexShrink).equals('0')
+      expect(getComputedStyle(words).maxWidth).equals('60%')
+      // The padding is the row's own, outside what clips as it eases.
+      expect(reveal.style).not.have.property('padding')
+      await press('Reset to defaults')
+      expect(shown(label)).equals('Not set')
+      expect(
+        within(button(`${label}: Not set`).querySelector('div')!, Reveal)
+      ).not.equals(undefined)
+    })
+
+    it('fades what stands below it to its new place as a message comes and goes, with Reduce Motion on', async function () {
+      const client = Object.assign(fake().client, {
+        setModelSettings: async () => {
+          throw new Error('No models')
+        }
+      })
+      await render(
+        client,
+        <NodeSettingsCard client={client}>
+          <span id="below">Accounts</span>
+        </NodeSettingsCard>
+      )
+      const below = document.querySelector('#below')!
+      const moves = (): boolean =>
+        drawers(below).some(({ stateNode }) => stateNode?.props?.layout != null)
+      await settle()
+      await type(MODEL_SETTINGS[0].label, 'claude-demo-1')
+      // The card drawn again with nothing in it come or gone.
+      await press('Single camera: height: 15%')
+      expect(moves()).equals(false)
+      await press('Cancel')
+      await press('Save AI models')
+      expect(text()).contains('No models')
+      expect(moves()).equals(true)
+      // The same element all along: nothing in it starts over.
+      expect(document.querySelector('#below')).equals(below)
+    })
+
+    it('on the phones, with Reduce Motion on, fades only what stands below a message, never the part it opens in', async function () {
+      const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+      Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+      try {
+        const client = Object.assign(fake().client, {
+          setModelSettings: async () => {
+            throw new Error('No models')
+          }
+        })
+        await render(
+          client,
+          <NodeSettingsCard client={client}>
+            <span id="below">Accounts</span>
+          </NodeSettingsCard>
+        )
+        const below = document.querySelector('#below')!
+        const drawnAt = (node: Element): number => {
+          let opacity = 1
+          for (
+            let at: HTMLElement | null = node.parentElement;
+            at != null;
+            at = at.parentElement
+          )
+            if (at.style.opacity !== '') opacity *= Number(at.style.opacity)
+          return opacity
+        }
+        await settle()
+        await type(MODEL_SETTINGS[0].label, 'claude-demo-1')
+        const field = document.querySelector(
+          `[aria-label="${MODEL_SETTINGS[0].label}"]`
+        )!
+        // A `layout` there would fade the part for its own change of height.
+        expect(
+          drawers(field).some(
+            ({ stateNode }) => stateNode?.props?.layout != null
+          )
+        ).equals(false)
+        const seen: Array<[number, number]> = []
+        const watch = setInterval(() => {
+          seen.push([drawnAt(field), drawnAt(below)])
+        }, 5)
+        try {
+          await press('Save AI models')
+          await settle()
+        } finally {
+          clearInterval(watch)
+        }
+        expect(text()).contains('No models')
+        expect(seen.every(([part]) => part === 1)).equals(true)
+        expect(seen.some(([, under]) => under < 1)).equals(true)
+        expect(drawnAt(below)).equals(1)
+      } finally {
+        Object.defineProperty(Platform, 'OS', os)
+      }
+    })
+
+    it('fades what stands below it across as the card or a load failure comes, and no longer once it is there', async function () {
+      const restore = preferMotion(false)
+      try {
+        const server = fake(new Error('No settings'))
+        await render(
+          server.client,
+          <NodeSettingsCard client={server.client}>
+            <span id="below">Accounts</span>
+          </NodeSettingsCard>
+        )
+        const below = document.querySelector('#below')!
+        const moves = (): boolean =>
+          drawers(below).some(
+            ({ stateNode }) => stateNode?.props?.layout != null
+          )
+        expect(text()).contains('No settings')
+        expect(moves()).equals(true)
+        server.recover()
+        await press('Retry')
+        expect(shown('Show for games from')).equals('2026-10-01')
+        expect(moves()).equals(true)
+        // From then on it moves with what grows and shrinks above it.
+        await press('Single camera: height: 15%')
+        expect(moves()).equals(false)
+        expect(document.querySelector('#below')).equals(below)
+      } finally {
+        restore()
+      }
+    })
+
+    it('keeps the room a refused address took in its dialog, with Reduce Motion on', async function () {
+      await render(fake().client)
+      const label = 'iOS App Store link'
+      await press(`${label}: Not set`)
+      await type(label, 'http://example.test')
+      await press('Use')
+      const picker = drawers(button('Use')).find(
+        ({ type, memoizedProps }) =>
+          typeof type !== 'string' &&
+          memoizedProps?.onLayout != null &&
+          memoizedProps.children?.length > 2
+      )!
+      picker.memoizedProps.onLayout({
+        nativeEvent: { layout: { height: 240 } }
+      })
+      await type(label, 'http://example.test/2')
+      const tall = [...document.querySelectorAll<HTMLElement>('div')].filter(
+        node => getComputedStyle(node).minHeight === '240px'
+      )
+      expect(tall).lengthOf(1)
+      expect(tall[0].contains(button('Use'))).equals(true)
+    })
+
+    it('closes a picker still drawn, and opens it again at the value stored then', async function () {
+      await render(fake().client)
+      const top = 'Single camera: top'
+      await press(`${top}: 1%`)
+      await animationsEnd()
+      await press('Top 12%')
+      await press('Cancel')
+      expect(buttonLabels()).contains('Use')
+      await animationsEnd()
+      expect(buttonLabels()).not.contains('Use')
+      // Left at 12% on the wheel, unused: it opens at what is stored.
+      await press(`${top}: 1%`)
+      await press('Use')
+      expect(shown(top)).equals('1%')
+      await press('Show for games from: 2026-10-01')
+      await press('Choose 2026-10-15')
+      await press('Use date')
+      expect(text()).contains('Use date')
+      await animationsEnd()
+      expect(text()).not.contains('Use date')
+      expect(shown('Show for games from')).equals('2026-10-15')
+    })
   })
 
   describe('U42 sponsor settings', function () {

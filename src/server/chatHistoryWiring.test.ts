@@ -48,6 +48,7 @@ describe('server history recovery wiring', () => {
         return {
           serverConfig: config,
           requestDatabaseUrl: () => 'postgres://invalid.example.test/unused',
+          recapSettings: noop,
           speechSettings: noop,
           tessSettings: noop,
           publicUrl: 'https://example.test',

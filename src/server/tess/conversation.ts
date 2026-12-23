@@ -2,11 +2,11 @@ import { type Kysely, sql } from 'kysely'
 
 import type { TessChange, TessMessage } from '../../common/api'
 import type { Database } from '../db/database'
-import type { TessSettings } from '../serverConfig'
 import {
   attachmentBlock,
   type AttachmentInfo,
-  type AttachmentRow
+  type AttachmentRow,
+  undescribedNote
 } from './attachments'
 import { holdLiveUser, whileLive } from './liveUser'
 import {
@@ -17,6 +17,7 @@ import {
   type MessagesResponse,
   type MessagesStreamEvent,
   streamMessage,
+  type TessSettings,
   TessStopped,
   type TextBlock,
   type ThinkingBlock
@@ -339,12 +340,20 @@ export async function attachmentInfoById(
       'name',
       'kind',
       'description',
-      sql<boolean>`data is null`.as('described')
+      sql<boolean>`data is null`.as('cleared')
     ])
     .where('user_id', '=', userId)
     .where('id', 'in', [...ids])
     .execute()
-  return new Map(rows.map(row => [row.id, row]))
+  return new Map(
+    rows.map(({ cleared, ...row }) => {
+      const undescribed = cleared && row.description === undescribedNote(row)
+      return [
+        row.id,
+        { ...row, described: cleared && !undescribed, undescribed }
+      ]
+    })
+  )
 }
 
 /**
@@ -469,7 +478,8 @@ export function viewMessages(
                   id: row.id,
                   name: row.name,
                   kind: row.kind,
-                  described: row.described
+                  described: row.described,
+                  ...(row.undescribed ? { undescribed: true } : {})
                 }
               ]
         }),

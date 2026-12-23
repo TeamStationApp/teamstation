@@ -16,6 +16,14 @@ import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
 import { sseOf, streamEvents } from '../../test/anthropicStream'
 import {
+  type FakeAnthropic,
+  fakeAnthropic,
+  text,
+  tool
+} from '../../test/fakeAnthropic'
+import { type NodeInstance, nodeInstance } from '../../test/nodeInstance'
+import { databaseUrlOf } from '../../test/screenScopeNotices'
+import {
   callTools,
   readTurnStream,
   say,
@@ -31,7 +39,11 @@ import { errorHandler } from '../middleware/withErrors'
 import type { TurnEvents } from '../tess/agent'
 import { ownedAttachments } from '../tess/attachments'
 import { contextLimits } from '../tess/compaction'
-import { appendMessages, saveContextTokens } from '../tess/conversation'
+import {
+  appendMessages,
+  loadConversation,
+  saveContextTokens
+} from '../tess/conversation'
 import { weekStartUtc } from '../tess/usage'
 import { KEEP_ALIVE_MS, tessRoutes, turnStream } from './tess'
 
@@ -1017,7 +1029,9 @@ describe("Tess's routes", function () {
 
   it('opens the stream before compacting for a message, keeps it open, and refuses once compacted as an error event', async () => {
     const slow = await tessWorld({ keepAliveMs: 40 })
-    const { compactAbove, inputCeiling } = contextLimits(TEST_SETTINGS.model)
+    const { compactAbove, inputCeiling } = contextLimits(
+      TEST_SETTINGS.contextTokens
+    )
     try {
       const userId = slow.userId(101)
       /** Two stored turns, and a size that needs compacting before the next. */
@@ -1304,5 +1318,163 @@ describe("Tess's routes", function () {
       entity_type: 'tess_change',
       entity_id: id
     })
+  })
+})
+
+/**
+ * Two server processes of one node, each with its own app and connections: a
+ * setting changed through one is what the other's next question uses.
+ */
+describe("Tess's model settings on every server process", function () {
+  this.timeout(60000)
+  let w: TessWorld
+  let anthropic: FakeAnthropic
+  let changing: NodeInstance
+  let asking: NodeInstance
+  let onRoles: () => Promise<void> = async () => {}
+
+  before(async () => {
+    w = await tessWorld()
+    // User 102 administers the node.
+    await w.h.db
+      .updateTable('users')
+      .set({ is_admin: true })
+      .where('id', '=', w.userId(102))
+      .execute()
+    anthropic = await fakeAnthropic({ streamDelayMs: 0 })
+    const provider = { apiKey: 'test-key', baseUrl: anthropic.baseUrl }
+    const url = await databaseUrlOf(w.h.db)
+    const models = { tess: provider, recap: provider }
+    changing = await nodeInstance(url, models)
+    asking = await nodeInstance(url, models, async () => {
+      await onRoles()
+    })
+  })
+  after(async () => {
+    await changing?.close()
+    await asking?.close()
+    await anthropic?.close()
+    await w?.close()
+  })
+  beforeEach(async () => {
+    for (const table of [
+      'tess_messages',
+      'tess_conversations',
+      'system_settings'
+    ] as const)
+      await w.h.db.deleteFrom(table).execute()
+    anthropic.calls.length = 0
+    anthropic.setUnknown([])
+    anthropic.setTokens(null)
+    anthropic.setScript([])
+    onRoles = async () => {}
+  })
+
+  const set = async (update: object): Promise<void> => {
+    const saved = await changing.request(
+      'PUT',
+      '/node/model-settings',
+      update,
+      w.h.tokens.get(102)
+    )
+    expect(saved.status).equals(200)
+    anthropic.calls.length = 0
+  }
+  const ask = async (
+    text: string,
+    gumbo = 101
+  ): ReturnType<NodeInstance['request']> =>
+    await asking.request(
+      'POST',
+      '/me/tess/messages',
+      { text },
+      w.h.tokens.get(gumbo)
+    )
+  const models = (): Array<string | undefined> =>
+    anthropic.calls.map(({ model }) => model)
+
+  it('asks the very next question of the model just set', async () => {
+    expect((await ask('Hello')).status).equals(200)
+    expect(models()).deep.equals(['claude-sonnet-5-6'])
+    await set({ tessSlug: 'claude-demo-1' })
+    expect((await ask('Hello again')).status).equals(200)
+    expect(models()).deep.equals(['claude-demo-1'])
+    await set({ tessSlug: null })
+    await ask('And again')
+    expect(models()).deep.equals(['claude-sonnet-5-6'])
+  })
+
+  it('keeps one reply on the model it started with, though the setting changes midway', async () => {
+    anthropic.setScript([
+      {
+        match: /roles/,
+        rounds: [
+          tool('api_get', { path: '/me/roles' }),
+          text('You play for one team.')
+        ]
+      }
+    ])
+    let changed = 0
+    onRoles = async () => {
+      changed += 1
+      const saved = await changing.request(
+        'PUT',
+        '/node/model-settings',
+        { tessSlug: 'claude-demo-2' },
+        w.h.tokens.get(102)
+      )
+      expect(saved.status).equals(200)
+    }
+    expect((await ask('What are my roles?')).status).equals(200)
+    expect(changed).equals(1)
+    expect(
+      anthropic.calls
+        .filter(({ path }) => path === '/v1/messages')
+        .map(({ model }) => model)
+    ).deep.equals(['claude-sonnet-5-6', 'claude-sonnet-5-6'])
+    anthropic.calls.length = 0
+    await ask('Hello')
+    expect(models()).deep.equals(['claude-demo-2'])
+  })
+
+  it('shortens a conversation of 80,000 tokens at a context size of 100,000, and not at 200,000', async () => {
+    // Far longer than Tess's instructions, so it is what the tokens count.
+    for (let at = 0; at < 6; at++)
+      await appendMessages(w.h.db, w.userId(101), [
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'word '.repeat(40_000) }]
+        },
+        { role: 'assistant', content: [{ type: 'text', text: 'Noted.' }] }
+      ])
+    await ask('One')
+    anthropic.setTokens(80_000 / anthropic.calls.at(-1)!.characters!)
+    const summary = async (): Promise<string | null> =>
+      (await loadConversation(w.h.db, w.userId(101))).summary
+
+    await ask('Two')
+    expect(anthropic.calls.at(-1)!.usage!.input_tokens)
+      .greaterThan(79_000)
+      .lessThan(81_000)
+    await ask('Three')
+    expect(await summary()).equals(null)
+
+    await set({ tessContextTokens: 100_000 })
+    expect((await ask('Four')).status).equals(200)
+    expect(await summary()).equals('A summary of the conversation so far.')
+    expect(anthropic.calls.at(-1)!.usage!.input_tokens).lessThan(75_000)
+  })
+
+  it('names the setting to a node administrator when Anthropic no longer knows the model, and to nobody else', async () => {
+    await set({ tessSlug: 'claude-demo-3' })
+    anthropic.setUnknown(['claude-demo-3'])
+    const person = await ask('Hello')
+    expect(person.status).equals(503)
+    expect(person.body.message).equals('Tess is unavailable right now')
+    const admin = await ask('Hello', 102)
+    expect(admin.status).equals(503)
+    expect(admin.body.message).equals(
+      'Anthropic does not know the model slug "claude-demo-3". Change "AI chatbot Anthropic model slug (Tess)" on Node administration.'
+    )
   })
 })

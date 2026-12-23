@@ -115,6 +115,14 @@ describe("Tess's system prompt", function () {
     expect(index.split('\n').every(line => line.length <= 900)).equals(true)
   })
 
+  it('has her say which umpires a suggestion left out, and why', function () {
+    const text = instructions()
+    expect(text).includes(
+      "always say which of the league's umpires were left out and why"
+    )
+    expect(text).includes("compare it with the league's whole list")
+  })
+
   it('tells her how to page the umpire leaderboard in either direction', function () {
     const line = instructions()
       .split('\n')

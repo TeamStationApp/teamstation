@@ -4,6 +4,7 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-native'
 
+import { animationsEnd } from '../../test/gameFormDom'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { PickerDialog } from './PickerDialog'
 
@@ -133,6 +134,31 @@ describe('the picker dialog', function () {
     } finally {
       platform.OS = previous
     }
+  })
+
+  it('closes still drawn when it is hidden, and is gone once it has faded', async function () {
+    const dialog = (visible: boolean): React.ReactElement => (
+      <ThemeProvider>
+        <PickerDialog visible={visible} onClose={() => undefined}>
+          <Text testID="picked">A calendar</Text>
+        </PickerDialog>
+      </ThemeProvider>
+    )
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const draw = async (visible: boolean): Promise<void> => {
+      await act(async () => {
+        root!.render(dialog(visible))
+      })
+    }
+    await draw(true)
+    await animationsEnd()
+    expect(document.body.textContent).contains('A calendar')
+    await draw(false)
+    expect(document.body.textContent).contains('A calendar')
+    await animationsEnd()
+    expect(document.body.textContent).not.contains('A calendar')
   })
 
   it('is 28 rem wide at most unless asked otherwise', async function () {

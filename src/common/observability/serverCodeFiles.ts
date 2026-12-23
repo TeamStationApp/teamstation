@@ -360,6 +360,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/middleware/withAuth.js',
   'server/middleware/withCors.js',
   'server/middleware/withErrors.js',
+  'server/modelSettings.js',
   'server/nodeSettings.js',
   'server/notifications/completionNotice.js',
   'server/notifications/inbox.js',

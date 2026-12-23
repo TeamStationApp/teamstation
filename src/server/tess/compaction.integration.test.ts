@@ -9,22 +9,34 @@ import {
   say,
   type TessWorld,
   tessWorld,
-  TEST_SETTINGS
+  TEST_SETTINGS,
+  TOO_LONG
 } from '../../test/tessFakes'
 import { runTurn } from './agent'
-import { storeAttachment } from './attachments'
+import { attachmentBlock, storeAttachment } from './attachments'
 import {
+  CHARS_PER_TOKEN,
   compact,
   contextLimits,
   DESCRIBE_SYSTEM,
+  MISSING_NOTE,
   responseText,
   SUMMARY_SYSTEM,
   transcriptOf
 } from './compaction'
-import { loadConversation, type StoredMessage } from './conversation'
+import {
+  attachmentIdsOf,
+  attachmentInfoById,
+  attachmentsById,
+  loadConversation,
+  type StoredMessage,
+  viewMessages
+} from './conversation'
 import { countTokens } from './messagesApi'
 
-const { compactAbove, inputCeiling } = contextLimits(TEST_SETTINGS.model)
+const { compactAbove, inputCeiling } = contextLimits(
+  TEST_SETTINGS.contextTokens
+)
 
 type Block = Record<string, any>
 
@@ -42,9 +54,9 @@ const description: Reply = body =>
   )
 
 /**
- * Compaction keeps the conversation under the window: above 750,000 tokens
+ * Compaction keeps the conversation under the window: above 150,000 tokens
  * attachments become descriptions and everything before the last three turns
- * becomes the summary; a request is never sent above 1,000,000.
+ * becomes the summary; a request is never sent above 200,000.
  */
 describe("Tess's compaction", function () {
   this.timeout(60000)
@@ -85,7 +97,7 @@ describe("Tess's compaction", function () {
   }
   const systemOf = (body: Block): string => body.system[0].text
 
-  it('compacts above 750,000: describes attachments, summarizes all but the last 3 turns, and sends the summary first', async () => {
+  it('compacts above 150,000: describes attachments, summarizes all but the last 3 turns, and sends the summary first', async () => {
     await turn('first', say('About first'), [
       await attach('old.csv', 'text/csv', Buffer.from('a,b').toString('base64'))
     ])
@@ -204,49 +216,35 @@ describe("Tess's compaction", function () {
     expect(request.messages[2].content[0].text).equals('two')
   })
 
-  it('does nothing below 750,000', async () => {
-    // 750,000 with its answer.
+  it('does nothing below 150,000', async () => {
+    // 150,000 with its answer.
     await turn('one', say('Fine', { input_tokens: compactAbove - 20 }))
     expect(w.model.calls.map(call => call.path)).deep.equals(['/messages'])
     expect((await loadConversation(w.h.db, userId())).summary).equals(null)
   })
 
-  it('retains source-sized conversations beyond the old 150K threshold across turns', async () => {
-    await turn(
-      'Explain these source excerpts',
-      say('The source explains it.', {
-        input_tokens: 300000
-      })
-    )
-    await turn('How do those pieces connect?')
-    expect(w.model.calls.map(call => call.path)).deep.equals([
-      '/messages',
-      '/messages'
-    ])
-    const conversation = await loadConversation(w.h.db, userId())
-    expect(conversation.summary).equals(null)
-    expect(conversation.messages).length(4)
-  })
-
-  it('still compacts an older model override at 150K', async () => {
+  it('holds the conversation to the context size it is given, whatever the model', async () => {
+    const deps = w.deps()
+    const sized = (contextTokens: number): typeof deps => ({
+      ...deps,
+      settings: {
+        ...deps.settings,
+        model: 'claude-sonnet-4-5',
+        contextTokens
+      }
+    })
     for (const text of ['one', 'two', 'three']) await turn(text)
     w.model.calls.length = 0
-    w.model.reply(
-      say('About four', { input_tokens: 150001 }),
-      say('They asked about one.')
-    )
-    w.model.count(30000)
-    const deps = w.deps()
-    await runTurn(
-      {
-        ...deps,
-        settings: { ...deps.settings, model: 'claude-sonnet-4-5' }
-      },
-      w.user(101),
-      { text: 'four' }
-    )
+    // 300,000 tokens stay whole within a million, and are shortened at the
+    // next question once the size is 200,000.
+    w.model.reply(say('About four', { input_tokens: 300000 }))
+    await runTurn(sized(1_000_000), w.user(101), { text: 'four' })
+    expect((await loadConversation(w.h.db, userId())).summary).equals(null)
+    w.model.reply(say('They asked about one and two.'), say('About five'))
+    w.model.count(300000, 1000, 30000)
+    await runTurn(sized(200_000), w.user(101), { text: 'five' })
     expect((await loadConversation(w.h.db, userId())).summary).equals(
-      'They asked about one.'
+      'They asked about one and two.'
     )
     expect(
       w.model.messageCalls().every(call => call.model === 'claude-sonnet-4-5')
@@ -260,7 +258,7 @@ describe("Tess's compaction", function () {
       .set({ context_tokens: compactAbove - 1000 })
       .execute()
     w.model.calls.length = 0
-    // 749,000 and the message at its most is above 750,000: it is counted.
+    // 149,000 and the message at its most is above 150,000: it is counted.
     w.model.reply(say('Summary of one.'), say('About five'))
     // Then the message alone, then compacted.
     w.model.count(compactAbove + 20000, 3000, 30000)
@@ -280,7 +278,7 @@ describe("Tess's compaction", function () {
     )
   })
 
-  it('takes a short message at the stored size when it stays under 750,000', async () => {
+  it('takes a short message at the stored size when it stays under 150,000', async () => {
     await turn('one')
     await w.h.db
       .updateTable('tess_conversations')
@@ -333,7 +331,7 @@ describe("Tess's compaction", function () {
     )
   })
 
-  it('refuses an attachment that would take the conversation over 1,000,000 once compacted, keeping the attachment for a resend but not the message', async () => {
+  it('refuses an attachment that would take the conversation over 200,000 once compacted, keeping the attachment for a resend but not the message', async () => {
     await turn('one')
     const big = await attach(
       'huge.csv',
@@ -341,7 +339,7 @@ describe("Tess's compaction", function () {
       Buffer.from('x,y\n'.repeat(100)).toString('base64')
     )
     w.model.calls.length = 0
-    // Over 750,000 with it, though it would fit alone; compaction
+    // Over 150,000 with it, though it would fit alone; compaction
     // summarizes all it can, down to the last turn and then to none, and
     // with the summary it is still too large.
     w.model.reply(say('They said one.'))
@@ -395,7 +393,7 @@ describe("Tess's compaction", function () {
       .updateTable('tess_conversations')
       .set({ context_tokens: inputCeiling + 3192 })
       .execute()
-    // The last turn alone is still above 750,000; with none kept, the
+    // The last turn alone is still above 150,000; with none kept, the
     // message has room.
     w.model.reply(say('They said one.'), say('They said one and two.'))
     w.model.count(
@@ -415,6 +413,214 @@ describe("Tess's compaction", function () {
     const sent = w.model.messageCalls().at(-1) as Block
     expectValidRequest(sent.messages)
     expect(sent.messages.at(-1).content[0].text).equals('three')
+  })
+
+  /** What each summary request was asked to summarize, and what it started from. */
+  const pieces = (): Array<{ before: string; piece: string }> =>
+    w.model
+      .messageCalls()
+      .filter(body => systemOf(body) === SUMMARY_SYSTEM)
+      .map(body => {
+        const text = body.messages[0].content[0].text as string
+        const at = text.indexOf('The conversation to summarize:\n')
+        return {
+          before: text.slice(0, at),
+          piece: text.slice(at + 'The conversation to summarize:\n'.length)
+        }
+      })
+  /** Turns of `length` characters, stored under a larger context size. */
+  const longTurns = async (count: number, length: number): Promise<void> => {
+    for (let at = 1; at <= count; at++)
+      await turn(`${at}: ${'words here\n'.repeat(length / 11)}`, say('ok'))
+    w.model.calls.length = 0
+  }
+
+  it('summarizes what is longer than the context size a piece at a time, each request within it and all of it told', async () => {
+    // Held under a million tokens; the node is now set to 200,000.
+    await longTurns(5, 440_000)
+    w.model.reply(say('S1'), say('S2'), say('S3'))
+    await compact(w.deps(), userId(), async () => 1000)
+    const asked = pieces()
+    expect(asked.length).equals(3)
+    for (const body of w.model.messageCalls())
+      expect(
+        (systemOf(body).length + body.messages[0].content[0].text.length) /
+          CHARS_PER_TOKEN
+      ).at.most(inputCeiling)
+    expect(asked.map(({ before }) => before)).deep.equals([
+      '',
+      'The summary so far:\nS1\n\n',
+      'The summary so far:\nS2\n\n'
+    ])
+    const told = asked.map(({ piece }) => piece).join('')
+    expect(told).match(/^Person: 1: words here\n/)
+    expect(told.match(/words here/g)!.length).equals(80_000)
+    expect(told).includes('Person: 2: words here\n')
+    expect(told).not.includes('Person: 3: ')
+    // Cut between lines, never inside one.
+    expect(asked[0].piece.endsWith('\n')).equals(true)
+    const { summary, messages } = await loadConversation(w.h.db, userId())
+    expect(summary).equals('S3')
+    expect(messages.length).equals(6)
+  })
+
+  it('says in the summary that a part is missing when the model writes nothing for a piece', async () => {
+    await longTurns(5, 440_000)
+    w.model.reply(say('S1'), { content: [] }, say('S3'))
+    await compact(w.deps(), userId(), async () => 1000)
+    expect(pieces()[2].before).equals('The summary so far:\nS1\n\n')
+    const { summary, messages } = await loadConversation(w.h.db, userId())
+    expect(summary).equals(`S3\n\n${MISSING_NOTE}`)
+    expect(messages.length).equals(6)
+  })
+
+  it('cuts a line longer than a request, and never half of a character', async () => {
+    for (const text of [`a${'⚾🥎'.repeat(200_000)}`, 'two', 'three', 'four'])
+      await turn(text, say('ok'))
+    w.model.calls.length = 0
+    await compact(w.deps(), userId(), async () => 1000)
+    const asked = pieces()
+    expect(asked.length).equals(2)
+    for (const { piece } of asked)
+      expect(piece).not.match(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/)
+    expect(asked.map(({ piece }) => piece).join('')).includes(
+      `a${'⚾🥎'.repeat(200_000)}`
+    )
+  })
+
+  it('halves a piece the provider refuses for its length, until one fits', async () => {
+    await longTurns(4, 330_000)
+    w.model.reply(TOO_LONG, TOO_LONG, say('S1'), say('S2'))
+    await compact(w.deps(), userId(), async () => 1000)
+    const asked = pieces().map(({ piece }) => piece.length)
+    expect(asked[1]).within(asked[0] * 0.49, asked[0] * 0.5)
+    expect(asked[2]).within(asked[1] * 0.49, asked[1] * 0.5)
+    for (const length of asked.slice(3)) expect(length).at.most(asked[2])
+    const { messages } = await loadConversation(w.h.db, userId())
+    expect(messages.length).equals(6)
+  })
+
+  it('takes some of the rest with each request, though the summary grows longer than the room left', async () => {
+    await longTurns(4, 330_000)
+    const LIMIT = 32_000
+    const accepted: string[] = []
+    const wordy: Reply = body => {
+      const text = body.messages[0].content[0].text as string
+      if (text.length > LIMIT) return TOO_LONG
+      accepted.push(text.split('The conversation to summarize:\n')[1])
+      return say('S'.repeat(21_000))
+    }
+    w.model.reply(...Array<Reply>(60).fill(wordy))
+    await compact(w.deps(), userId(), async () => 1000)
+    for (const piece of accepted) expect(piece).not.equals('')
+    expect(accepted.join('').match(/words here/g)!.length).equals(30_000)
+    const { summary, messages } = await loadConversation(w.h.db, userId())
+    expect(summary).equals('S'.repeat(21_000))
+    expect(messages.length).equals(6)
+    w.model.reset()
+  })
+
+  it('leaves the conversation as it was when a summary fails for another reason, or at any length', async () => {
+    await longTurns(4, 330_000)
+    const overloaded: Reply = { status: 529, error: 'overloaded_error' }
+    for (const reply of [overloaded, TOO_LONG]) {
+      w.model.reply(...Array<Reply>(reply === TOO_LONG ? 12 : 1).fill(reply))
+      const failed = await compact(w.deps(), userId(), async () => 1000).then(
+        () => false,
+        () => true
+      )
+      expect(failed).equals(true)
+      const { summary, messages } = await loadConversation(w.h.db, userId())
+      expect(summary).equals(null)
+      expect(messages.length).equals(8)
+      // It gave up by itself, rather than asking for ever.
+      expect(pieces().length).lessThan(10)
+      w.model.reset()
+    }
+  })
+
+  it('goes on answering when the model’s window is smaller than the context size set', async () => {
+    // A million is set; the model refuses anything over 200,000 or so.
+    const deps = {
+      ...w.deps(),
+      settings: { ...TEST_SETTINGS, contextTokens: 1_000_000 }
+    }
+    await longTurns(4, 330_000)
+    const LIMIT = 500_000
+    const windowed: Reply = body =>
+      JSON.stringify(body.messages).length > LIMIT
+        ? TOO_LONG
+        : say(
+            systemOf(body) === SUMMARY_SYSTEM ? 'They said much.' : 'Answered'
+          )
+    w.model.reply(...Array<Reply>(40).fill(windowed))
+    // Measured under the setting's own threshold every time.
+    w.model.count(...Array<number>(20).fill(300_000))
+    for (const text of ['five', 'six']) {
+      await runTurn(deps, w.user(101), { text })
+      const { messages, summary } = await loadConversation(w.h.db, userId())
+      expect(summary).equals('They said much.')
+      expect(messages.at(-1)?.content).deep.equals([
+        { type: 'text', text: 'Answered' }
+      ])
+      expect((messages.at(-2)?.content[0] as Block).text).equals(text)
+    }
+    w.model.reset()
+  })
+
+  it('goes on without an older attachment that is refused for its length, and gives back a new one', async () => {
+    const file = async (name: string): Promise<string> =>
+      await attach(name, 'text/plain', Buffer.from('long').toString('base64'))
+    await turn('one', say('ok'), [await file('old.txt')])
+    await turn('two')
+    w.model.reply(TOO_LONG)
+    await compact(w.deps(), userId(), async () => 1000)
+    const described = async (name: string): Promise<string | null> =>
+      (
+        await w.h.db
+          .selectFrom('tess_attachments')
+          .select('description')
+          .where('name', '=', name)
+          .executeTakeFirstOrThrow()
+      ).description
+    expect(await described('old.txt')).equals(
+      'old.txt, a text file that could not be described.'
+    )
+    // Neither Tess nor the person is told that it was described.
+    const { messages: kept } = await loadConversation(w.h.db, userId())
+    const ids = attachmentIdsOf(kept)
+    const [row] = (await attachmentsById(w.h.db, userId(), ids)).values()
+    expect(attachmentBlock(row)).deep.equals({
+      type: 'text',
+      text: 'Attachment old.txt could not be described, and what it held is no longer here.'
+    })
+    const shown = viewMessages(
+      kept,
+      await attachmentInfoById(w.h.db, userId(), ids),
+      new Map()
+    )
+    expect(shown[0].attachments).deep.equals([
+      {
+        id: ids[0],
+        name: 'old.txt',
+        kind: 'text',
+        described: false,
+        undescribed: true
+      }
+    ])
+    // The turn being answered cannot do without its own.
+    w.model.reply(TOO_LONG, TOO_LONG)
+    const refused = await runTurn(w.deps(), w.user(101), {
+      text: 'Read this',
+      attachmentIds: [await file('new.txt')]
+    }).then(
+      () => false,
+      () => true
+    )
+    expect(refused).equals(true)
+    expect(await described('new.txt')).equals(null)
+    const { messages } = await loadConversation(w.h.db, userId())
+    expect((messages.at(-1)?.content[0] as Block).text).equals('About two')
   })
 
   it('writes every kind of block into the summary’s transcript', function () {
@@ -536,7 +742,7 @@ describe("Tess's compaction", function () {
       'a.txt, a text file that could not be described.'
     )
     expect((await loadConversation(w.h.db, userId())).summary).equals(
-      'Earlier things.'
+      `Earlier things.\n\n${MISSING_NOTE}`
     )
   })
 })

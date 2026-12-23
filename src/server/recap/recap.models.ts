@@ -5,6 +5,7 @@ import { before, describe, it } from 'mocha'
 
 import { type RecapDocument, recapWords } from '../../common/gameRecap'
 import type { GumboPlay } from '../../common/gumboPlay'
+import { defaultModelSettings } from '../../common/modelSettings'
 import {
   asManual,
   recapInputOf,
@@ -13,7 +14,7 @@ import {
   withTyped
 } from '../../test/recapGames'
 import { AWAY_PLAYERS, HOME_PLAYERS } from '../../test/replayGameFixture'
-import type { RecapSettings } from '../serverConfig'
+import type { AnthropicProvider } from '../serverConfig'
 import type { RecapInput } from './input'
 import { recapWriter } from './model'
 
@@ -35,7 +36,7 @@ import { recapWriter } from './model'
 const settings = anthropic()
 const PLAYERS = [...AWAY_PLAYERS, ...HOME_PLAYERS]
 
-function anthropic(): RecapSettings | null {
+function anthropic(): AnthropicProvider | null {
   try {
     const raw = JSON.parse(
       readFileSync(
@@ -66,7 +67,12 @@ async function recapOf(
   const lines: string[] = []
   const outcome = await recapWriter(settings, {
     log: line => lines.push(line)
-  })({ gameId: 'gam_eval', attempt: 1, input })
+  })({
+    gameId: 'gam_eval',
+    attempt: 1,
+    input,
+    model: defaultModelSettings.recapSlug
+  })
   console.log(`\n=== ${title}\n${lines.join('\n')}`)
   if (outcome.kind !== 'written') throw new Error(JSON.stringify(outcome))
   const { headline, dateLine, paragraphs } = outcome.document

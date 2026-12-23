@@ -12,17 +12,28 @@ import { Modal } from './Modal'
  */
 export function PickerDialog(props: {
   onClose: () => void
+  /**
+   * Turned off, it fades out, still drawn, where unmounting it would take it
+   * away at once. On by default.
+   */
+  visible?: boolean
   /** The widest the dialog is drawn, in rem. */
   maxWidthRem?: number
   /** Compact wheel dialogs scroll only their wheel, not the whole dialog. */
   scrollable?: boolean
   children: React.ReactNode
 }): React.ReactElement {
-  const { onClose, maxWidthRem = 28, scrollable = true, children } = props
+  const { onClose, visible = true, children } = props
+  const { maxWidthRem = 28, scrollable = true } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   return (
-    <Modal transparent animationType="fade" visible onRequestClose={onClose}>
+    <Modal
+      transparent
+      animationType="fade"
+      visible={visible}
+      onRequestClose={onClose}
+    >
       <KeyboardAvoidingView
         style={styles.backdrop}
         // Android draws the modal's window edge to edge, and that window does

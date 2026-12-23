@@ -87,6 +87,7 @@ describe('recap model', function () {
       gameId: 'gam_demo',
       attempt: 2,
       input: options.input ?? input,
+      model: 'claude-demo-1',
       signal: options.signal
     })
     return { outcome, sent, lines }
@@ -123,7 +124,7 @@ describe('recap model', function () {
       }
     }
     expect(body).deep.equals({
-      model: 'claude-sonnet-5-6',
+      model: 'claude-demo-1',
       max_tokens: 16000,
       system: RECAP_PROMPT,
       messages: [{ role: 'user', content: JSON.stringify(input) }],
@@ -196,7 +197,15 @@ describe('recap model', function () {
   })
 
   it('blames nothing in the game for a key, a slug, the provider or the network', async function () {
-    for (const status of [400, 401, 403, 404, 500, 502, 503])
+    expect(
+      (await attempt([new Response('no', { status: 404 })])).outcome
+    ).deep.equals(
+      failure(
+        'outside',
+        'HTTP 404: check "Game recap Anthropic model slug" on Node administration'
+      )
+    )
+    for (const status of [400, 401, 403, 500, 502, 503])
       expect(
         (await attempt([new Response('no', { status })])).outcome
       ).deep.equals(failure('outside', `HTTP ${status}`))
@@ -343,7 +352,12 @@ describe('recap model', function () {
     const lines: unknown[] = []
     console.log = line => lines.push(line)
     try {
-      await recapWriter(null)({ gameId: 'gam_demo', attempt: 1, input })
+      await recapWriter(null)({
+        gameId: 'gam_demo',
+        attempt: 1,
+        input,
+        model: 'claude-demo-1'
+      })
     } finally {
       console.log = log
     }

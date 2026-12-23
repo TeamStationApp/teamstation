@@ -1,12 +1,14 @@
 import { expect } from 'chai'
 
+import { defaultModelSettings } from '../common/modelSettings'
 import { serverSentEvents } from '../common/serverSentEvents'
 import { userIdOfGumbo } from '../common/userId'
 import { graphqlRoutes } from '../server/routes/graphql'
 import { groupRoutes } from '../server/routes/groups'
 import { tessRoutes } from '../server/routes/tess'
-import type { TessSettings } from '../server/serverConfig'
+import type { AnthropicProvider } from '../server/serverConfig'
 import type { TessDeps, TessUser } from '../server/tess/agent'
+import type { TessSettings } from '../server/tess/messagesApi'
 import {
   type AccountHarness,
   accountHarness,
@@ -22,10 +24,12 @@ import { sseText } from './anthropicStream'
  * same script.
  */
 
+/** A key and address, and the model settings a node starts with. */
 export const TEST_SETTINGS: TessSettings = {
   apiKey: 'test-key-placeholder',
   baseUrl: 'http://model.example.test/v1',
-  model: 'claude-sonnet-5-5'
+  model: defaultModelSettings.tessSlug,
+  contextTokens: defaultModelSettings.tessContextTokens
 }
 
 /** One event of a streamed turn, as the route sent it. */
@@ -259,7 +263,7 @@ export interface TessWorld {
  */
 export async function tessWorld(
   options: {
-    settings?: TessSettings | null
+    settings?: AnthropicProvider | null
     /**
      * Mounted ahead of the group and Tess routes, so it can answer, or
      * hold, a request on its way to them.
@@ -274,8 +278,9 @@ export async function tessWorld(
   const model = fakeModel()
   let origin = ''
   let now: Date | undefined
+  const { apiKey, baseUrl } = TEST_SETTINGS
   const settings =
-    options.settings === undefined ? TEST_SETTINGS : options.settings
+    options.settings === undefined ? { apiKey, baseUrl } : options.settings
   const h = await accountHarness(
     undefined,
     undefined,
@@ -312,7 +317,7 @@ export async function tessWorld(
     deps: () => ({
       sourceIndex: options.sourceIndex,
       db: h.db,
-      settings: settings ?? TEST_SETTINGS,
+      settings: { ...TEST_SETTINGS, ...settings },
       origin: () => origin,
       fetch: model.fetch,
       now: () => now ?? new Date()

@@ -13,6 +13,7 @@ import {
   say,
   type TessWorld,
   tessWorld,
+  TEST_SETTINGS,
   TOO_LONG
 } from '../../test/tessFakes'
 import {
@@ -41,7 +42,9 @@ import { PROPOSED, TOOLS } from './tools'
 import { stopTurn, TURN_RUNNING, TURN_STOP_POLL_MS } from './turns'
 import { usageWeeks } from './usage'
 
-const { compactAbove, inputCeiling } = contextLimits('claude-sonnet-5-5')
+const { compactAbove, inputCeiling } = contextLimits(
+  TEST_SETTINGS.contextTokens
+)
 
 type Block = Record<string, any>
 interface Message {
@@ -96,7 +99,8 @@ describe("Tess's agent loop", function () {
       }
     ])
     const [request] = model.messageCalls()
-    expect(request.model).equals('claude-sonnet-5-5')
+    expect(request.model).equals('claude-sonnet-5-6')
+    expect(request.output_config).deep.equals({ effort: 'high' })
     expect(request.system).length(3)
     // The tools, the instructions and the sitemap are every person's, kept
     // for an hour.
@@ -750,9 +754,12 @@ describe("Tess's agent loop", function () {
     model.reply(
       callTools([{ name: 'api_get', input: { path: '/me/roles' } }]),
       TOO_LONG,
+      // Compacted, then with nothing kept before this turn.
+      TOO_LONG,
+      say('They asked about one.'),
       TOO_LONG
     )
-    model.count(40000)
+    model.count(40000, 39000)
     try {
       await runTurn(w.deps(), w.user(101), { text: 'What may I do?' })
       expect.fail('the refusal was swallowed')
@@ -765,10 +772,9 @@ describe("Tess's agent loop", function () {
     expect(marked.messages.map(message => message.role)).deep.equals([
       'user',
       'assistant',
-      'user',
-      'assistant',
       'user'
     ])
+    expect(marked.summary).equals('They asked about one.')
     expect(marked.contextTokens).greaterThan(compactAbove)
 
     model.calls.length = 0

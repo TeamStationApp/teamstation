@@ -1,7 +1,11 @@
 import { sql } from 'kysely'
 
 import { TESS_MAX_ATTACHMENTS, TESS_MAX_IMAGE_BYTES } from '../../common/api'
-import { attachmentBlock, type AttachmentInfo } from './attachments'
+import {
+  attachmentBlock,
+  type AttachmentInfo,
+  undescribedNote
+} from './attachments'
 import {
   attachmentIdsOf,
   attachmentInfoById,
@@ -15,14 +19,20 @@ import {
   type StoredMessage,
   textOf
 } from './conversation'
-import { MAX_TOKENS, type MessagesResponse } from './messagesApi'
+import {
+  isTooLarge,
+  isTooLong,
+  MAX_TOKENS,
+  type MessagesResponse
+} from './messagesApi'
 
 /**
- * Keeps a conversation under the model's window. Above its threshold it is
- * compacted: every attachment it holds is described and its bytes dropped,
- * and everything before its last three turns is summarized into the
- * conversation's summary, which every later request starts with. A request
- * reserves room for the answer within the model's window.
+ * Keeps a conversation within the context size the node sets for Tess. Above
+ * three quarters of it the conversation is compacted: every attachment it
+ * holds is described and its bytes dropped, and everything before its last
+ * three turns is summarized into the conversation's summary, which every
+ * later request starts with. A request reserves room for the answer within
+ * that size.
  *
  * Pictures are cheap in tokens but not in bytes, and the provider refuses a
  * request body over 32 MB. So the pictures a request carries are kept to one
@@ -36,20 +46,18 @@ import { MAX_TOKENS, type MessagesResponse } from './messagesApi'
 export const KEPT_TURNS = 3
 
 /**
- * Sonnet 5.5 supports 1M tokens without a beta header, under its plain,
- * dated or provider-prefixed id. Keep a quarter of
- * that window for tool rounds before the next compaction, and reserve the
- * full answer budget in every request. Unverified model overrides retain
- * the conservative 200K window and 150K compaction threshold.
+ * What a context size of `contextTokens` allows, whatever the model: a
+ * quarter is kept for tool rounds before the next compaction, and the full
+ * answer budget is reserved in every request.
  */
-export function contextLimits(model: string): {
+export function contextLimits(contextTokens: number): {
   compactAbove: number
   inputCeiling: number
 } {
-  const ceiling = /(^|[./])claude-sonnet-5-5($|[-@:])/.test(model)
-    ? 1000000
-    : 200000
-  return { compactAbove: ceiling * 0.75, inputCeiling: ceiling - MAX_TOKENS }
+  return {
+    compactAbove: contextTokens * 0.75,
+    inputCeiling: contextTokens - MAX_TOKENS
+  }
 }
 
 /**
@@ -71,8 +79,8 @@ export function base64Length(bytes: number): number {
 
 /**
  * The most base64 a request's pictures may come to: a message of five
- * pictures at the limit, 25 MiB. The rest of a request is held to at most 1M
- * tokens; if the provider still refuses its byte size, attachments become
+ * pictures at the limit, 25 MiB. The rest of a request is held to the context
+ * size; if the provider still refuses its byte size, attachments become
  * descriptions before the request is retried.
  */
 export const PICTURE_BYTES =
@@ -88,11 +96,21 @@ export const MAX_PICTURES = 20
 /** How much of one tool call or result the summary's transcript keeps. */
 const TRANSCRIPT_CLIP = 1500
 
+/** The least of a transcript worth asking for again, in characters. */
+const LEAST_PIECE = 10_000
+
 export const DESCRIBE_SYSTEM =
   'You describe a file a TeamStation user gave Tess, their assistant, so that the description can stand in for the file later in the conversation. Keep every fact, number, name, date and table row a later question about it may need. Write plain text, at most 400 words.'
 
 export const SUMMARY_SYSTEM =
-  'You write the summary that replaces the earlier part of a conversation between a TeamStation user and Tess, their assistant, so that the conversation can go on without it. Keep every fact a later answer may need: the teams, games, people and ids looked up and what was found, the changes proposed and what the server answered, what the person asked for and what is still open. Leave out greetings. Write plain text, at most 600 words.'
+  'You write the summary that replaces the earlier part of a conversation between a TeamStation user and Tess, their assistant, so that the conversation can go on without it. Keep every fact a later answer may need: the teams, games, people and ids looked up and what was found, the changes proposed and what the server answered, what the person asked for and what is still open. Keep any note that a part of the conversation is missing. Leave out greetings. Write plain text, at most 600 words.'
+
+/**
+ * Ends a summary when the model wrote nothing for a piece of what it
+ * replaces: that piece is deleted with the rest, and Tess is told so.
+ */
+export const MISSING_NOTE =
+  'Note: a part of the earlier conversation could not be summarized and is missing here. If the person asks about something that is not here, tell them it may have been lost.'
 
 /**
  * Compacts the person's conversation, then measures it with `measure` and
@@ -107,8 +125,20 @@ export async function compact(
   measure: () => Promise<number>,
   options: { keepNone?: boolean } = {}
 ): Promise<number> {
-  const { compactAbove } = contextLimits(deps.settings.model)
-  await describeAttachments(deps, userId)
+  const { compactAbove } = contextLimits(deps.settings.contextTokens)
+  const { messages } = await loadConversation(deps.db, userId)
+  // A file of the turn being answered has to be read, or the turn fails and
+  // is given back; an older one must not stop every message after it.
+  const answering =
+    options.keepNone === true
+      ? []
+      : attachmentIdsOf(messages.slice(messages.findLastIndex(isTurnStart)))
+  await describeAttachments(
+    deps,
+    userId,
+    attachmentIdsOf(messages),
+    new Set(answering)
+  )
   await summarizeBefore(deps, userId, KEPT_TURNS)
   let tokens = await measure()
   if (tokens > compactAbove && (await summarizeBefore(deps, userId, 1)))
@@ -174,12 +204,14 @@ export async function fitPictures(
  * Describes each attachment the conversation still holds the bytes of, or
  * each of `ids`, one Messages call each, then drops the bytes. The
  * description is written in the same statement that clears the data, so
- * each has one or the other.
+ * each has one or the other. One refused for its length fails the whole, but
+ * for one not in `needed` when that is given: that one goes undescribed.
  */
 export async function describeAttachments(
   deps: ModelDeps,
   userId: string,
-  ids?: readonly string[]
+  ids?: readonly string[],
+  needed?: ReadonlySet<string>
 ): Promise<void> {
   const attachments = await attachmentsById(
     deps.db,
@@ -188,7 +220,7 @@ export async function describeAttachments(
   )
   for (const row of attachments.values()) {
     if (row.data == null) continue
-    const response = await callModel(deps, userId, {
+    const described = await callModel(deps, userId, {
       system: [{ text: DESCRIBE_SYSTEM }],
       messages: [
         {
@@ -202,15 +234,15 @@ export async function describeAttachments(
           ]
         }
       ]
+    }).then(responseText, (error: unknown) => {
+      if (needed == null || needed.has(row.id) || !isRefusedForSize(error))
+        throw error
+      return ''
     })
-    const described = responseText(response)
     await deps.db
       .updateTable('tess_attachments')
       .set({
-        description:
-          described === ''
-            ? `${row.name}, a ${row.kind} file that could not be described.`
-            : described,
+        description: described === '' ? undescribedNote(row) : described,
         data: null
       })
       .where('id', '=', row.id)
@@ -223,6 +255,13 @@ export async function describeAttachments(
  * Summarizes everything before the last `keep` turns into the summary, with
  * the summary before it, and deletes it; `keep` 0 summarizes it all. Answers
  * whether anything was.
+ *
+ * What is summarized may be longer than one request may hold: the context
+ * size was made smaller, or it is above the model's own window. So it is
+ * summarized a piece at a time, each request within the context size and
+ * starting from the summary of the pieces before it, and a piece the provider
+ * still refuses for its size is halved. One it answers with no text goes
+ * too, and the summary then says that a part is missing (`MISSING_NOTE`).
  */
 export async function summarizeBefore(
   deps: ModelDeps,
@@ -243,26 +282,39 @@ export async function summarizeBefore(
     userId,
     attachmentIdsOf(removed)
   )
-  const earlier =
-    conversation.summary == null || conversation.summary === ''
-      ? ''
-      : `The summary so far:\n${conversation.summary}\n\n`
-  const response = await callModel(deps, userId, {
-    system: [{ text: SUMMARY_SYSTEM }],
-    messages: [
-      {
-        role: 'user',
-        content: [
-          {
-            type: 'text',
-            text: `${earlier}The conversation to summarize:\n${transcriptOf(removed, attachments)}`
-          }
+  let summary = conversation.summary ?? ''
+  let missing = false
+  let rest = transcriptOf(removed, attachments)
+  let most =
+    contextLimits(deps.settings.contextTokens).inputCeiling * CHARS_PER_TOKEN -
+    SUMMARY_SYSTEM.length
+  while (rest !== '') {
+    const opening = `${
+      summary === '' ? '' : `The summary so far:\n${summary}\n\n`
+    }The conversation to summarize:\n`
+    // However long the summary grows, each request takes some of the rest.
+    const piece = pieceOf(rest, Math.max(LEAST_PIECE, most - opening.length))
+    let response: MessagesResponse
+    try {
+      response = await callModel(deps, userId, {
+        system: [{ text: SUMMARY_SYSTEM }],
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: opening + piece }] }
         ]
-      }
-    ]
-  })
-  const written = responseText(response)
-  const summary = written === '' ? (conversation.summary ?? '') : written
+      })
+    } catch (error) {
+      if (!isRefusedForSize(error) || piece.length < 2 * LEAST_PIECE)
+        throw error
+      most = opening.length + Math.floor(piece.length / 2)
+      continue
+    }
+    const written = responseText(response)
+    if (written !== '') summary = written
+    else missing = true
+    rest = rest.slice(piece.length)
+  }
+  if (missing && !summary.includes(MISSING_NOTE))
+    summary = summary === '' ? MISSING_NOTE : `${summary}\n\n${MISSING_NOTE}`
   await deps.db.transaction().execute(async trx => {
     await trx
       .updateTable('tess_conversations')
@@ -276,6 +328,23 @@ export async function summarizeBefore(
       .execute()
   })
   return true
+}
+
+/** Whether the provider refused a request for its length or its bytes. */
+function isRefusedForSize(error: unknown): boolean {
+  return isTooLong(error) || isTooLarge(error)
+}
+
+/**
+ * The start of `text`, at most `length` characters: up to the end of a line
+ * where one ends in its second half, and never half of a surrogate pair.
+ */
+function pieceOf(text: string, length: number): string {
+  if (text.length <= length) return text
+  const line = text.lastIndexOf('\n', length - 1) + 1
+  if (line > length / 2) return text.slice(0, line)
+  const pair = /[\uD800-\uDBFF]/.test(text[length - 1])
+  return text.slice(0, pair ? length - 1 : length)
 }
 
 /** Messages written out as lines for the summary: who said or did what. */

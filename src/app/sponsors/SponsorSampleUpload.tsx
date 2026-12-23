@@ -24,6 +24,7 @@ export function SponsorSampleUpload({
         kind="secondary"
         busy={busy}
         disabled={disabled}
+        eases
         onPress={() => {
           input.current?.click()
         }}

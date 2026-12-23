@@ -17,20 +17,19 @@ import {
   articleTexts,
   BOXES,
   GAME_CARD,
+  LAST_OUT,
   pillFrames,
   recapGames,
   type RecapInput,
   recapModel,
   recapRows,
+  score,
   setVideoStatus,
   unseenPills,
   waitFor,
   watchPills
 } from '../../../rigs/recap/recapApp'
-import {
-  getJson,
-  scoringSession
-} from '../../playback/scoreboard-server/boardSockets'
+import { getJson } from '../../playback/scoreboard-server/boardSockets'
 
 /**
  * A final game's Recap on its page: it is written once the game is over,
@@ -50,12 +49,6 @@ const SECTION = [/progressbar/i, /^svg$|^circle$/i, BOXES]
 /** The same where the game itself changes, and the card over the pills with it. */
 const GAME = [...SECTION, ...GAME_CARD]
 
-/** Everything the scorer does to end the live game on its last strike. */
-const LAST_OUT = [
-  { type: 'pitch', call: 'S' },
-  { type: 'gameFlow', kind: 'closePlay' },
-  { type: 'gameFlow', kind: 'endGame' }
-]
 /** A home run in place of the game's last out, and the game ended there. */
 const HOME_RUN = [
   {
@@ -69,30 +62,6 @@ const HOME_RUN = [
   { type: 'gameFlow', kind: 'closePlay' },
   { type: 'gameFlow', kind: 'endGame' }
 ]
-
-/** Posts `actions` as the scorer, after `undone` of the last ones, in one go. */
-async function score(
-  ctx: HarnessContext,
-  world: FixtureManifest,
-  gameId: string,
-  undone: number,
-  actions: unknown[]
-): Promise<{ post: () => Promise<number> }> {
-  const session = await scoringSession(
-    ctx,
-    await tokenOf(ctx, world.accounts.scorer),
-    gameId
-  )
-  for (let step = 0; step < undone; step++) session.undo()
-  for (const action of actions) session.apply(action as never)
-  return {
-    post: async () => {
-      const at = Date.now()
-      await session.flush()
-      return Date.now() - at
-    }
-  }
-}
 
 /** The recap's text as the server answers it to the scorer, a member. */
 async function recapOf(

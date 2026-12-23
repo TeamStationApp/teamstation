@@ -23,7 +23,8 @@ import { cleanBody } from '../jsonBody'
 import { setAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
-import type { TessSettings } from '../serverConfig'
+import { modelSettings } from '../modelSettings'
+import type { AnthropicProvider } from '../serverConfig'
 import {
   confirmAllTurn,
   confirmTurn,
@@ -48,8 +49,8 @@ import { runningTurn, stopTurn } from '../tess/turns'
 import { usageWeeks } from '../tess/usage'
 
 export interface TessRouteOptions {
-  /** Tess's key and model; null when the server has none, and she is off. */
-  settings: TessSettings | null
+  /** Tess's key and its address; null when the server has none, and she is off. */
+  settings: AnthropicProvider | null
   /**
    * This server's own origin, for the requests Tess's tools send. Read on
    * each call, since the server may not be listening yet when the routes
@@ -106,15 +107,24 @@ export function tessRoutes(
     next()
   })
 
-  // Only ever built past the gate above, which answered 503 without settings.
-  const deps = (): TessDeps => ({
-    sourceIndex: options.sourceIndex,
-    db,
-    settings: options.settings!,
-    origin: options.origin,
-    fetch: options.fetch,
-    now: options.now
-  })
+  // Made as each question starts, and kept for all of its reply: the next one
+  // reads the model and context size again. Only ever made past the gate
+  // above, which answered 503 without a key.
+  const deps = async (): Promise<TessDeps> => {
+    const { tessSlug, tessContextTokens } = await modelSettings(db)
+    return {
+      sourceIndex: options.sourceIndex,
+      db,
+      settings: {
+        ...options.settings!,
+        model: tessSlug,
+        contextTokens: tessContextTokens
+      },
+      origin: options.origin,
+      fetch: options.fetch,
+      now: options.now
+    }
+  }
   const userOf = (req: Request): TessUser => {
     if (req.actor == null) throw unauthorized()
     return {
@@ -154,7 +164,7 @@ export function tessRoutes(
         messages: await view(db, user.userId, id, options.now?.())
       })
       if (!streams(req)) {
-        res.json(await answer(await runTurn(deps(), user, input)))
+        res.json(await answer(await runTurn(await deps(), user, input)))
         return
       }
       await turnStream(
@@ -170,7 +180,7 @@ export function tessRoutes(
           )
         }),
         async onEvent =>
-          await answer(await runTurn(deps(), user, input, onEvent))
+          await answer(await runTurn(await deps(), user, input, onEvent))
       )
     })
   )
@@ -200,7 +210,7 @@ export function tessRoutes(
         onEvent?: TurnEvents
       ): Promise<Record<string, unknown>> => {
         const { change, fromId } = await confirmTurn(
-          deps(),
+          await deps(),
           user,
           changeId,
           onEvent,
@@ -260,7 +270,7 @@ export function tessRoutes(
         onEvent?: TurnEvents
       ): Promise<Record<string, unknown>> => {
         const { changes, fromId } = await confirmAllTurn(
-          deps(),
+          await deps(),
           user,
           changeIds,
           onEvent,

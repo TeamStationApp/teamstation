@@ -11,6 +11,7 @@ import {
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
 import type { IconName } from './Icon'
+import { Reveal } from './Reveal'
 
 export interface TextFieldProps {
   label: string
@@ -60,8 +61,9 @@ export interface TextFieldProps {
  *
  * A field with something in it carries a × to empty it. It appears only when
  * there is something to clear, so an empty form is not a row of buttons that
- * do nothing, and it is a disc rather than a bare glyph because a bare × over
- * a typed address reads as part of the text.
+ * do nothing, and it fades in and out where it stands. It is a disc rather
+ * than a bare glyph because a bare × over a typed address reads as part of
+ * the text.
  */
 export function TextField(props: TextFieldProps): React.ReactElement {
   const {
@@ -268,30 +270,32 @@ export function TextField(props: TextFieldProps): React.ReactElement {
             props.locked === true && styles.inputLocked
           ]}
         />
-        {value !== '' && props.locked !== true && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Clear ${label}`}
-            disabled={props.disabled}
-            // A mouse on Clear leaves focus in the field.
-            {...(Platform.OS === 'web' ? KEEP_FOCUS : {})}
-            ref={clearNode}
-            onFocus={() => {
-              enter('clear')
-            }}
-            onBlur={event => {
-              leave('clear', event)
-            }}
-            onPress={pressClear}
-            style={({ pressed }) => [styles.clear, pressed && styles.pressed]}
-          >
-            <ButtonIcon
-              name="close"
-              size={0.875}
-              color={theme.clearIconColor}
-            />
-          </Pressable>
-        )}
+        <View style={styles.clearPlace}>
+          <Reveal still shown={value !== '' && props.locked !== true}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Clear ${label}`}
+              disabled={props.disabled}
+              // A mouse on Clear leaves focus in the field.
+              {...(Platform.OS === 'web' ? KEEP_FOCUS : {})}
+              ref={clearNode}
+              onFocus={() => {
+                enter('clear')
+              }}
+              onBlur={event => {
+                leave('clear', event)
+              }}
+              onPress={pressClear}
+              style={({ pressed }) => [styles.clear, pressed && styles.pressed]}
+            >
+              <ButtonIcon
+                name="close"
+                size={0.875}
+                color={theme.clearIconColor}
+              />
+            </Pressable>
+          </Reveal>
+        </View>
       </View>
       {error != null && <Text style={styles.error}>{error}</Text>}
     </View>
@@ -374,9 +378,15 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'center'
   },
   leading: { position: 'absolute', left: theme.rem(1), zIndex: 1 },
-  clear: {
+  // Where the Clear stands. While there is none, a press here is the field's.
+  clearPlace: {
     position: 'absolute',
     right: theme.rem(theme.spaceSmRem),
+    width: theme.rem(1.375),
+    height: theme.rem(1.375),
+    pointerEvents: 'box-none' as const
+  },
+  clear: {
     width: theme.rem(1.375),
     height: theme.rem(1.375),
     borderRadius: theme.rem(0.6875),

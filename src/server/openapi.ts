@@ -12,6 +12,14 @@ import {
   POSITION_CODES,
   STORED_EVENT_TYPES
 } from '../common/gumbo/reference'
+import {
+  CONTEXT_TOKENS_MAX,
+  CONTEXT_TOKENS_MIN,
+  MODEL_SETTINGS,
+  MODEL_SLUG_MAX,
+  MODEL_SLUG_PATTERN,
+  type ModelSetting
+} from '../common/modelSettings'
 import { MAX_LEGACY_CLIENT_HASHES } from '../common/passwordProtocol'
 import {
   JERSEY_MAX_LENGTH,
@@ -1653,6 +1661,61 @@ const jevKeyStateSchema = {
   additionalProperties: false,
   required: ['configured'],
   properties: { configured: { type: 'boolean' } }
+}
+
+/** Each model setting's schema, made from `MODEL_SETTINGS`. */
+function modelSettingSchemas(nullable: boolean): Record<string, unknown> {
+  const schemaOf = (setting: ModelSetting): Record<string, unknown> => ({
+    ...(setting.kind === 'slug'
+      ? {
+          type: nullable ? ['string', 'null'] : 'string',
+          maxLength: MODEL_SLUG_MAX,
+          pattern: MODEL_SLUG_PATTERN
+        }
+      : {
+          type: nullable ? ['integer', 'null'] : 'integer',
+          minimum: CONTEXT_TOKENS_MIN,
+          maximum: CONTEXT_TOKENS_MAX
+        }),
+    description: `${setting.label}. ${
+      setting.kind === 'slug' ? 'An Anthropic model slug' : 'A number of tokens'
+    }, ${setting.default} by default${nullable ? ', which null stands for' : ''}.`
+  })
+  return Object.fromEntries(
+    MODEL_SETTINGS.map(setting => [setting.key, schemaOf(setting)])
+  )
+}
+const modelSettingKeys = MODEL_SETTINGS.map(({ key }) => key)
+const modelSettingsAnswerSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['settings', 'defaults', 'unchecked'],
+  properties: {
+    settings: {
+      type: 'object',
+      description: 'As stored: null where the default is in effect.',
+      additionalProperties: false,
+      required: modelSettingKeys,
+      properties: modelSettingSchemas(true)
+    },
+    defaults: {
+      type: 'object',
+      additionalProperties: false,
+      required: modelSettingKeys,
+      properties: modelSettingSchemas(false)
+    },
+    unchecked: {
+      type: 'array',
+      description:
+        'The Anthropic model slugs this save stored though Anthropic could not be asked about them.',
+      items: {
+        type: 'string',
+        enum: MODEL_SETTINGS.flatMap(({ key, kind }) =>
+          kind === 'slug' ? [key] : []
+        )
+      }
+    }
+  }
 }
 
 /**
@@ -8083,6 +8146,54 @@ export function openApiDocument(version: string): OpenApiDocument {
               description: 'No key is set',
               content: { 'application/json': { schema: jevKeyStateSchema } }
             },
+            401: errorResponse,
+            403: errorResponse
+          }
+        }
+      },
+      '/node/model-settings': {
+        get: {
+          summary:
+            'The Anthropic models the node uses, for a node administrator',
+          description:
+            'The Anthropic model slug of Tess, the AI chatbot, and of the written game recaps, and how many tokens of context Tess gets. Node administrators only.',
+          security: [{ bearer: [] }],
+          responses: {
+            200: {
+              description: 'The model settings',
+              content: {
+                'application/json': { schema: modelSettingsAnswerSchema }
+              }
+            },
+            401: errorResponse,
+            403: errorResponse
+          }
+        },
+        put: {
+          summary: 'A node administrator changes any of the model settings',
+          description:
+            'Takes one setting or more; null puts one back to its default. The next question to Tess and the next recap use what is stored, with no restart. Anthropic is asked about each Anthropic model slug that changes: one it does not know, or that cannot do what its feature needs, is a 400 and nothing is stored. When Anthropic cannot be asked, the slug is stored and named in `unchecked`. Node administrators only.',
+          security: [{ bearer: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: modelSettingSchemas(true)
+                }
+              }
+            }
+          },
+          responses: {
+            200: {
+              description: 'The settings as stored',
+              content: {
+                'application/json': { schema: modelSettingsAnswerSchema }
+              }
+            },
+            400: errorResponse,
             401: errorResponse,
             403: errorResponse
           }

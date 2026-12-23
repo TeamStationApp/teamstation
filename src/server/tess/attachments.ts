@@ -47,6 +47,15 @@ export type AttachmentInfo = Pick<
 > & {
   /** Its bytes were replaced by `description`. */
   described: boolean
+  /** Its bytes are gone, and nothing could describe them. */
+  undescribed: boolean
+}
+
+/** What is written in place of a file's bytes when nothing described them. */
+export function undescribedNote(
+  row: Pick<AttachmentRow, 'name' | 'kind'>
+): string {
+  return `${row.name}, a ${row.kind} file that could not be described.`
 }
 
 /** An id as the database keeps attachments' and changes': a UUID. */
@@ -217,7 +226,7 @@ export async function ownedAttachments(
 /**
  * What the model is sent for an attachment: a picture as itself and a text
  * file as text headed by its name, or, once compaction has cleared its bytes,
- * the description written in their place.
+ * the description written in their place, or that there is none.
  */
 export function attachmentBlock(
   row: Pick<
@@ -228,7 +237,10 @@ export function attachmentBlock(
   if (row.data == null)
     return {
       type: 'text',
-      text: `Attachment ${row.name} (described): ${row.description ?? ''}`
+      text:
+        row.description === undescribedNote(row)
+          ? `Attachment ${row.name} could not be described, and what it held is no longer here.`
+          : `Attachment ${row.name} (described): ${row.description ?? ''}`
     }
   if (row.kind === 'image')
     return {

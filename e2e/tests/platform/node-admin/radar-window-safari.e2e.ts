@@ -15,10 +15,17 @@ const nodes = (n: any): any[] => [n, ...(n.children ?? []).flatMap(nodes)]
 /**
  * Scrolls down until `text` shows, for as long as each scroll brings it
  * closer: the settings page is long, and how far one scroll goes differs
- * from phone to phone.
+ * from phone to phone. It then stands clear of the app's floating tab bar and
+ * of Safari's own, which a tap would otherwise land on.
  */
 async function scrollDownTo(m: any, text: string): Promise<void> {
   const wanted = new RegExp(text, 's')
+  const find = (screen: any): any =>
+    nodes(screen).find(node =>
+      [node.text, node.accessibilityText].some(
+        said => typeof said === 'string' && wanted.test(said)
+      )
+    )
   let last = Infinity
   for (;;) {
     try {
@@ -27,16 +34,20 @@ async function scrollDownTo(m: any, text: string): Promise<void> {
         direction: 'DOWN',
         timeout: 15000
       })
-      return
+      break
     } catch (error) {
-      const y: number | undefined = nodes(await m.hierarchy()).find(node =>
-        [node.text, node.accessibilityText].some(
-          said => typeof said === 'string' && wanted.test(said)
-        )
-      )?.bounds?.y
+      const y: number | undefined = find(await m.hierarchy())?.bounds?.y
       if (y == null || y >= last) throw error
       last = y
     }
+  }
+  for (let turn = 0; turn < 4; turn++) {
+    const screen = await m.hierarchy()
+    const y: number | undefined = find(screen)?.bounds?.y
+    const height = Math.max(...nodes(screen).map(n => n.bounds?.height ?? 0))
+    if (y == null || y < height * 0.6) return
+    // Slowly, so that the page stops where the finger does.
+    await m.swipe({ start: '3%,70%', end: '3%,45%', duration: 1500 })
   }
 }
 
@@ -107,11 +118,7 @@ export default defineHarness({
           expect: [{ text: '^Pitch window \\(before and after\\): 4 s$' }]
         })
         await m.tapOn({ text: '^Use$' })
-        await m.scrollUntilVisible({
-          element: { text: '^Save$' },
-          direction: 'DOWN',
-          timeout: 15000
-        })
+        await scrollDownTo(m, '^Save$')
         await m.tapOn({ text: '^Save$' })
         await ctx.checkpoint('radar-window-saved', {
           readBack: async () => {

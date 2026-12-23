@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely'
 import type { Stoppable } from '../backgroundJobs'
 import type { Database } from '../db/database'
 import { readSnapshot } from '../db/readSnapshot'
+import { modelSettings } from '../modelSettings'
 import { runSpoken } from '../users/readerNames'
 import { type RecapInput, recapMaterial } from './input'
 import type { RecapWriter } from './model'
@@ -138,8 +139,11 @@ export function startRecapWorker(options: RecapWorkerOptions): Stoppable {
       })
     }
     let job: RecapJob | null
+    let model: string
     try {
       job = await inTurn(async () => await readJob(db, gameId))
+      // Read for each attempt: a node administrator may have changed it.
+      model = (await inTurn(async () => await modelSettings(db))).recapSlug
     } catch (error) {
       log(`recap ${gameId}: its game would not read: ${placeOf(error)}`)
       await inTurn(async () => {
@@ -160,7 +164,7 @@ export function startRecapWorker(options: RecapWorkerOptions): Stoppable {
     }
     const pausesBefore = pauses
     const { input, version, scope } = job
-    const outcome = await write({ gameId, attempt, input, signal })
+    const outcome = await write({ gameId, attempt, input, model, signal })
     if (outcome.kind === 'busy') {
       pause(outcome.retryAfterMs, pausesBefore)
       await giveBack()

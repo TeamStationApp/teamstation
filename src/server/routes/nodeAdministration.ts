@@ -3,6 +3,7 @@ import { Router } from 'express'
 import { rateLimit } from 'express-rate-limit'
 
 import { badRequest, unauthorized } from '../../common/errors'
+import { asModelSettingsUpdate } from '../../common/modelSettings'
 import { asNodeAccountChange } from '../../common/nodeAdministration'
 import { asNodeSettingsUpdate } from '../../common/nodeSettings'
 import { asUserId } from '../../common/userId'
@@ -27,6 +28,11 @@ import { cleanBody } from '../jsonBody'
 import type { SpaceSettings } from '../media/spacesHls'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import {
+  changeModelSettings,
+  type ModelProviders,
+  modelSettingsAnswer
+} from '../modelSettings'
 import {
   clearJevKey,
   iosAppBannerId,
@@ -59,6 +65,9 @@ const asJevKeyBody = asObject({
  */
 export const USER_MANAGEMENT_LIMIT = { windowMs: 60_000, limit: 120 }
 
+const MODEL_SETTINGS_REFUSED =
+  'Only a node administrator can read or change the model settings'
+
 export function nodeAdministrationRoutes(
   db: PooledDatabase,
   /**
@@ -67,8 +76,13 @@ export function nodeAdministrationRoutes(
    * another deployment is ignored.
    */
   deploymentHost: string,
-  space?: SpaceSettings
+  options: {
+    space?: SpaceSettings
+    /** Who is asked about a model slug before it is stored; nobody by default. */
+    models?: ModelProviders
+  } = {}
 ): Router {
+  const { space, models = { tess: null, recap: null } } = options
   const router = Router()
   const peopleLimit = rateLimit({
     ...USER_MANAGEMENT_LIMIT,
@@ -267,6 +281,30 @@ export function nodeAdministrationRoutes(
       if (req.actor == null) throw unauthorized()
       await clearJevKey(db, req.actor)
       res.json({ configured: false })
+    })
+  )
+  router.get(
+    '/node/model-settings',
+    requireActor,
+    withAsync(async (req, res) => {
+      if (req.actor == null) throw unauthorized()
+      await requireNodeAdmin(db, req.actor, MODEL_SETTINGS_REFUSED)
+      res.json(await modelSettingsAnswer(db))
+    })
+  )
+  router.put(
+    '/node/model-settings',
+    requireActor,
+    withAsync(async (req, res) => {
+      if (req.actor == null) throw unauthorized()
+      // Who may change them first, as for the Jev key.
+      const { userId } = await requireNodeAdmin(
+        db,
+        req.actor,
+        MODEL_SETTINGS_REFUSED
+      )
+      const update = cleanBody(asModelSettingsUpdate, req.body)
+      res.json(await changeModelSettings(db, userId, update, models))
     })
   )
   return router

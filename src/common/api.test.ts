@@ -721,6 +721,35 @@ describe('api client', function () {
     expect(told).deep.equals([true])
   })
 
+  it('reads and changes the node’s model settings', async function () {
+    const answer = {
+      settings: {
+        tessSlug: 'claude-demo-tess',
+        tessContextTokens: null,
+        recapSlug: null
+      },
+      defaults: {
+        tessSlug: 'claude-sonnet-5-6',
+        tessContextTokens: 200_000,
+        recapSlug: 'claude-sonnet-5-6'
+      },
+      unchecked: ['tessSlug']
+    }
+    const { fetch, calls } = stubFetch(200, answer)
+    const client = new TeamStationClient({
+      baseUrl: 'http://example.com/api/v1',
+      fetch
+    })
+    const update = { tessSlug: 'claude-demo-tess', recapSlug: null }
+    expect(await client.modelSettings()).deep.equals(answer)
+    expect(await client.setModelSettings(update)).deep.equals(answer)
+    const url = 'http://example.com/api/v1/node/model-settings'
+    expect(calls.map(call => [call.method, call.url, call.body])).deep.equals([
+      ['GET', url, undefined],
+      ['PUT', url, JSON.stringify(update)]
+    ])
+  })
+
   it('sets and clears the node’s Jev key', async function () {
     const { fetch, calls } = stubFetch(200, { ok: true })
     const client = new TeamStationClient({

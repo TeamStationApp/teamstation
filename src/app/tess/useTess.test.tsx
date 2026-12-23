@@ -81,7 +81,14 @@ const HISTORY: TessMessage[] = [
   message('1', 'user', 'Chart these', {
     attachments: [
       { id: 'a1', name: 'runs.csv', kind: 'csv', described: false },
-      { id: 'a2', name: 'photo.png', kind: 'image', described: true }
+      { id: 'a2', name: 'photo.png', kind: 'image', described: true },
+      {
+        id: 'a3',
+        name: 'old.txt',
+        kind: 'text',
+        described: false,
+        undescribed: true
+      }
     ]
   }),
   message('2', 'assistant', 'See [Comets](/teams/t1).', { changes: [CHANGE] })
@@ -252,7 +259,7 @@ describe('useTess and the chat', function () {
     await loaded(api)
     expect(document.body.querySelector('[role="progressbar"]')).equals(null)
     expect(texts('Tess user message')).deep.equals([
-      'attach_fileruns.csvattach_filephoto.png (described)Chart these'
+      'attach_fileruns.csvattach_filephoto.png (described)attach_fileold.txt (no longer readable)Chart these'
     ])
     expect(texts('Tess reply')[0]).includes('See Comets.')
     expect(texts('Tess change')).deep.equals([CHANGE.summary])
@@ -459,7 +466,7 @@ describe('useTess and the chat', function () {
     })
     await settle()
     expect(texts('Tess user message')).deep.equals([
-      'attach_fileruns.csvattach_filephoto.png (described)Chart these',
+      'attach_fileruns.csvattach_filephoto.png (described)attach_fileold.txt (no longer readable)Chart these',
       'Add both games'
     ])
     expect(texts('Tess reply').at(-1)).includes('Let me check.')

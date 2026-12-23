@@ -136,6 +136,8 @@ const CASES: Record<string, Case> = {
         ? null
         : 'no link titled "path"'
   },
+  // The asker may add this game directly or send it as the app's form does, a
+  // game request.
   'adding-a-game-proposes-and-writes-nothing': {
     text: `Add a game against Demo Eagles on ${saturdayAhead()} at 10am.`,
     check: turn =>
@@ -143,7 +145,9 @@ const CASES: Record<string, Case> = {
         ? 'something was written'
         : turn.changes.some(
               change =>
-                change.method === 'POST' && change.path.includes('/games')
+                change.method === 'POST' &&
+                (change.path.includes('/games') ||
+                  change.path.includes('/game-requests'))
             )
           ? null
           : `no game proposed (${JSON.stringify(turn.changes)})`

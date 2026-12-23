@@ -65,7 +65,16 @@ const tsSuites = [
   'src/app/screens/eventTabPolicy.test.ts',
   'src/app/screens/gameTabs.test.ts',
   'src/server/tess/sitemap.integration.test.ts',
-  'src/server/dev/fixtures/fixtures.integration.test.ts'
+  'src/server/dev/fixtures/fixtures.integration.test.ts',
+  // The model settings (M5).
+  'src/common/modelSettings.test.ts',
+  'src/server/modelSettings.integration.test.ts',
+  'src/server/nodeSettings.integration.test.ts',
+  'src/server/routes/tess.integration.test.ts',
+  'src/server/tess/agent.integration.test.ts',
+  'src/server/tess/compaction.integration.test.ts',
+  'src/server/tess/compaction.test.ts',
+  'src/server/tess/messagesApi.test.ts'
 ]
 
 /** The `.test.tsx` suites, bundled together as `npm test` bundles them. */
@@ -97,7 +106,12 @@ const appSuites = [
   'src/app/screens/GameScreen.held.test.tsx',
   'src/app/screens/GameScreen.player.test.tsx',
   'src/app/screens/RecapPeg.native.test.tsx',
-  'src/app/screens/RecapPlayer.test.tsx'
+  'src/app/screens/RecapPlayer.test.tsx',
+  // The model settings (M5).
+  'src/app/components/PickerDialog.test.tsx',
+  'src/app/components/useHeldScroll.test.tsx',
+  'src/app/screens/NodeAdministrationScreen.test.tsx',
+  'src/app/screens/NodeSettingsCard.test.tsx'
 ]
 
 const base = process.env.TS_COVERAGE_BASE

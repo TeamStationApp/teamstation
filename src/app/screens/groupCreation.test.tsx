@@ -34,7 +34,10 @@ import { CreateGroupScreen } from './CreateGroupScreen'
 import { GroupLinkScreen } from './GroupLinkScreen'
 import { GroupScreen } from './GroupScreen'
 import { GroupSettingsScreen } from './GroupSettingsScreen'
-import { NodeAdministrationScreen } from './NodeAdministrationScreen'
+import {
+  NodeAdministrationScreen,
+  nodeAdministrationTiming
+} from './NodeAdministrationScreen'
 import {
   NotificationDetailScreen,
   NotificationsScreen
@@ -781,7 +784,14 @@ describe('creation and organization interface behavior', () => {
         }}
       />
     )
-    await fill('Find an account', 'Demo Keeper')
+    const { searchPauseMs } = nodeAdministrationTiming
+    nodeAdministrationTiming.searchPauseMs = 0
+    try {
+      await fill('Find an account', 'Demo Keeper')
+      await settle()
+    } finally {
+      nodeAdministrationTiming.searchPauseMs = searchPauseMs
+    }
     await press('Add Demo Keeper')
     expect(changed).equals(userIdOfGumbo(106))
     expect(document.body.textContent).includes('Demo Keeper')

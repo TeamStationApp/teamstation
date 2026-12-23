@@ -333,6 +333,7 @@ The following table groups the published API contract by path and method. A cell
 | `/node/jev-key` | PUT, DELETE | — | — |
 | `/node/logins` | GET | — | — |
 | `/node/mail` | GET, PUT | — | — |
+| `/node/model-settings` | GET, PUT | — | — |
 | `/node/ownership-preflight` | GET | — | POST |
 | `/node/sessions` | GET | — | — |
 | `/node/settings` | GET, PUT | — | — |

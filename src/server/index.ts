@@ -922,7 +922,13 @@ function runWorker(): void {
   )
   app.use(
     '/api/v1',
-    nodeAdministrationRoutes(db, primaryHost, mediaContext.space)
+    nodeAdministrationRoutes(db, primaryHost, {
+      space: mediaContext.space,
+      models: {
+        tess: tessSettings(serverConfig),
+        recap: recapSettings(serverConfig)
+      }
+    })
   )
   app.use(
     '/api/v1',

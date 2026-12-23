@@ -3,13 +3,22 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { AccessibilityInfo, Platform } from 'react-native'
 
-import { fill, find, mount, unmount } from '../../test/gameFormDom'
+import { drawExits, fill, find, mount, unmount } from '../../test/gameFormDom'
+import { Reveal } from './Reveal'
 import { TextField } from './TextField'
 
+interface Fiber {
+  type: unknown
+  return: Fiber | null
+  memoizedProps: object
+}
+
 const input = (): HTMLInputElement => document.querySelector('input')!
-/** The views beside the input: its Clear, while there is one. */
+/** What is drawn beside the input: its Clear, while there is one. */
 const besideInput = (): Element[] =>
-  [...input().parentElement!.children].filter(node => node !== input())
+  [...input().parentElement!.children]
+    .filter(node => node !== input())
+    .flatMap(node => [...node.children])
 
 /** The input's styling, as a layout would size the field by it. */
 const geometry = (): {
@@ -98,6 +107,36 @@ describe('the text field while it is typed into', function () {
     expect(input().value).equals('')
     expect(besideInput(), 'emptied, the Clear is gone').deep.equals([])
     expect(document.activeElement, 'focus back in the field').equals(input())
+  })
+
+  it('fades its Clear in and out where it stands, and not one there from the start', async function () {
+    const restore = drawExits()
+    try {
+      const animated = (): string[] =>
+        [...input().parentElement!.querySelectorAll<HTMLElement>('div')]
+          .map(node => node.style.animationName)
+          .filter(name => name !== '')
+      await mount(<Typed initial="jose@example.com" />)
+      expect(animated(), 'standing').deep.equals([])
+      await act(async () => {
+        find('Clear E-mail address')!.click()
+      })
+      expect(animated().join(), 'going').matches(/FadeOut/)
+      await fill('E-mail address', 'j')
+      // Beside the copy still going, which is no part of the page.
+      const clear = [
+        ...document.querySelectorAll('[aria-label="Clear E-mail address"]')
+      ].find(node => node.closest('[aria-hidden="true"]') == null)!
+      const key = Object.keys(clear).find(one => one.startsWith('__reactFiber'))
+      let at = (clear as unknown as Record<string, Fiber | null>)[key!]
+      while (at != null && at.type !== Reveal) at = at.return
+      expect(at?.memoizedProps, 'coming').deep.include({
+        shown: true,
+        still: true
+      })
+    } finally {
+      restore()
+    }
   })
 
   it('treats the field and its Clear as one for focus: the caller hears only focus coming from outside', async function () {

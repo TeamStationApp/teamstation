@@ -1695,6 +1695,7 @@ export const enUs = {
   tess_attach_file: 'File',
   tess_attach_remove: 'Remove %s',
   tess_attach_described: '%s (described)',
+  tess_attach_undescribed: '%s (no longer readable)',
   tess_attaching: 'Attaching…',
   tess_drop_here: 'Drop files here',
   tess_choose_files: 'Choose files',
@@ -1729,7 +1730,17 @@ export const enUs = {
   tess_change_retry_in: 'Retry in %ss',
   tess_step_running: '%s, in progress',
   tess_step_done: '%s, done',
-  tess_step_failed: '%s, failed'
+  tess_step_failed: '%s, failed',
+  /** The Anthropic models section of a node administrator's settings. */
+  node_models_title: 'AI models',
+  node_models_hint:
+    'Which Anthropic model, by its slug, Tess answers with and game recaps are written with, and how much of a conversation Tess keeps before she shortens it. A change applies from the next question or recap. An empty field uses the default it shows.',
+  node_models_save: 'Save AI models',
+  node_models_saved: 'Saved.',
+  node_models_failed: 'The AI models could not be saved. Retry.',
+  /** After a save whose slugs, listed here, Anthropic could not be asked about. */
+  node_models_unchecked:
+    'Could not be checked with Anthropic, so check the spelling: %s.'
 }
 
 export type StringKey = keyof typeof enUs

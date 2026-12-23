@@ -448,13 +448,13 @@ export const asServerConfig = asObject({
   /**
    * Tess, the assistant: Anthropic's Messages API. `apiKey` falls back to
    * dictation's Anthropic key; with neither, Tess is off and `/health` says
-   * so. `baseUrl` exists so a test can point it somewhere else.
+   * so. `baseUrl` exists so a test can point it somewhere else. Her model
+   * is a node setting (`src/common/modelSettings.ts`), never in this file.
    */
   tess: asOptional(
     asObject({
       apiKey: asOptional(asString),
-      baseUrl: asOptional(asString, 'https://api.anthropic.com/v1'),
-      model: asOptional(asString, 'claude-sonnet-5-5')
+      baseUrl: asOptional(asString, 'https://api.anthropic.com/v1')
     })
   ),
 

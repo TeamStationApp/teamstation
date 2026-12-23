@@ -7,7 +7,12 @@ import {
   minimumProtocolOf,
   saveProtocolOf
 } from '../common/gameSocket'
-import { recapSettings, requestDatabaseUrl, tessSettings } from './serverConfig'
+import {
+  loadedConfig,
+  recapSettings,
+  requestDatabaseUrl,
+  tessSettings
+} from './serverConfig'
 import { asServerConfig } from './serverConfigSchema'
 
 describe('API rate limit mode', () => {
@@ -90,8 +95,7 @@ describe('Tess configuration', function () {
     const config = asServerConfig({ dictation })
     expect(tessSettings(config)).deep.equals({
       apiKey: 'dictation-anthropic-placeholder',
-      baseUrl: 'https://api.anthropic.com/v1',
-      model: 'claude-sonnet-5-5'
+      baseUrl: 'https://api.anthropic.com/v1'
     })
     expect(config.dictation).deep.equals({
       apiKey: 'xai-placeholder',
@@ -110,14 +114,31 @@ describe('Tess configuration', function () {
       tessSettings(
         asServerConfig({
           dictation,
-          tess: { baseUrl: 'http://127.0.0.1:1/v1', model: 'claude-test' }
+          tess: { baseUrl: 'http://127.0.0.1:1/v1' }
         })
       )
     ).deep.equals({
       apiKey: 'dictation-anthropic-placeholder',
-      baseUrl: 'http://127.0.0.1:1/v1',
-      model: 'claude-test'
+      baseUrl: 'http://127.0.0.1:1/v1'
     })
+  })
+
+  it('ignores a model left in the file, and says once where the setting is', function () {
+    const said: string[] = []
+    const load = loadedConfig(line => said.push(line))
+    const tess = { apiKey: 'tess-key', model: 'claude-old' }
+    // Loading reads the file through the cleaner more than once.
+    for (let read = 0; read < 2; read++)
+      expect(load({ tess }).tess).deep.equals(
+        asServerConfig({ tess: { apiKey: 'tess-key' } }).tess
+      )
+    expect(load({ tess }).tess).not.have.property('model')
+    expect(said).deep.equals([
+      'serverConfig.json: tess.model is ignored. Tess\'s model is the "AI chatbot Anthropic model slug (Tess)" setting on Node administration.'
+    ])
+    const quiet = loadedConfig(line => said.push(line))
+    for (const raw of [{}, { tess: { apiKey: 'tess-key' } }]) quiet(raw)
+    expect(said).lengthOf(1)
   })
 
   it('prefers its own key, and refuses a malformed section', function () {
@@ -125,8 +146,7 @@ describe('Tess configuration', function () {
       tessSettings(asServerConfig({ dictation, tess: { apiKey: 'tess-key' } }))
     ).deep.equals({
       apiKey: 'tess-key',
-      baseUrl: 'https://api.anthropic.com/v1',
-      model: 'claude-sonnet-5-5'
+      baseUrl: 'https://api.anthropic.com/v1'
     })
     expect(() => asServerConfig({ tess: { apiKey: 42 } })).throws()
     expect(() => asServerConfig({ tess: 'on' })).throws()

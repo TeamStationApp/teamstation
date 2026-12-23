@@ -115,12 +115,15 @@ export function TessLiveReply({
   )
 }
 
-/** A file on a message, by name; a described one says so. */
+/** A file on a message, by name; one whose bytes are gone says so. */
 export function AttachmentChip({
   attachment,
   children
 }: {
-  attachment: Pick<TessAttachmentRef, 'name'> & { described?: boolean }
+  attachment: Pick<TessAttachmentRef, 'name'> & {
+    described?: boolean
+    undescribed?: boolean
+  }
   /** A remove button, in the composer. */
   children?: React.ReactNode
 }): React.ReactElement {
@@ -132,7 +135,9 @@ export function AttachmentChip({
       <Text numberOfLines={1} style={styles.chipText}>
         {attachment.described === true
           ? sprintf(lstrings.tess_attach_described, attachment.name)
-          : attachment.name}
+          : attachment.undescribed === true
+            ? sprintf(lstrings.tess_attach_undescribed, attachment.name)
+            : attachment.name}
       </Text>
       {children}
     </View>

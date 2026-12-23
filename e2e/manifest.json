@@ -39819,6 +39819,174 @@
       "file": "e2e/tests/platform/node-admin/jev-key.e2e.ts"
     },
     {
+      "id": "platform/node-admin/model-settings#blank-is-default",
+      "title": "A node administrator chooses the Anthropic models, which the next question to Tess and the next recap use",
+      "kind": "e2e",
+      "covers": [
+        "src/common/modelSettings.ts",
+        "src/server/modelSettings.ts",
+        "src/server/routes/nodeAdministration.ts",
+        "src/server/routes/tess.ts",
+        "src/server/recap/worker.ts",
+        "src/server/tess/compaction.ts",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/sponsors/SponsorSampleUpload.tsx",
+        "src/app/components/PickerDialog.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/node-admin/model-settings",
+      "file": "e2e/tests/platform/node-admin/model-settings.e2e.ts"
+    },
+    {
+      "id": "platform/node-admin/model-settings#messages-ease",
+      "title": "A node administrator chooses the Anthropic models, which the next question to Tess and the next recap use",
+      "kind": "e2e",
+      "covers": [
+        "src/common/modelSettings.ts",
+        "src/server/modelSettings.ts",
+        "src/server/routes/nodeAdministration.ts",
+        "src/server/routes/tess.ts",
+        "src/server/recap/worker.ts",
+        "src/server/tess/compaction.ts",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/sponsors/SponsorSampleUpload.tsx",
+        "src/app/components/PickerDialog.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/node-admin/model-settings",
+      "file": "e2e/tests/platform/node-admin/model-settings.e2e.ts"
+    },
+    {
+      "id": "platform/node-admin/model-settings#next-request-uses-it",
+      "title": "A node administrator chooses the Anthropic models, which the next question to Tess and the next recap use",
+      "kind": "e2e",
+      "covers": [
+        "src/common/modelSettings.ts",
+        "src/server/modelSettings.ts",
+        "src/server/routes/nodeAdministration.ts",
+        "src/server/routes/tess.ts",
+        "src/server/recap/worker.ts",
+        "src/server/tess/compaction.ts",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/sponsors/SponsorSampleUpload.tsx",
+        "src/app/components/PickerDialog.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/node-admin/model-settings",
+      "file": "e2e/tests/platform/node-admin/model-settings.e2e.ts"
+    },
+    {
+      "id": "platform/node-admin/model-settings#unknown-slug",
+      "title": "A node administrator chooses the Anthropic models, which the next question to Tess and the next recap use",
+      "kind": "e2e",
+      "covers": [
+        "src/common/modelSettings.ts",
+        "src/server/modelSettings.ts",
+        "src/server/routes/nodeAdministration.ts",
+        "src/server/routes/tess.ts",
+        "src/server/recap/worker.ts",
+        "src/server/tess/compaction.ts",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/sponsors/SponsorSampleUpload.tsx",
+        "src/app/components/PickerDialog.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/node-admin/model-settings",
+      "file": "e2e/tests/platform/node-admin/model-settings.e2e.ts"
+    },
+    {
       "id": "platform/node-admin/radar-window-safari#node-radar-window",
       "title": "The node administrator sets the radar pitch window with Safari’s adjustable wheel",
       "kind": "e2e",

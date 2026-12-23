@@ -9,7 +9,6 @@ import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
 import { sseOf, sseText, streamEvents } from '../../test/anthropicStream'
 import { startServerLogging } from '../observability/logging'
-import type { TessSettings } from '../serverConfig'
 import {
   ANTHROPIC_VERSION,
   type ContentBlock,
@@ -17,18 +16,21 @@ import {
   createMessage,
   isTooLarge,
   isTooLong,
+  isUnknownModel,
   MAX_TOKENS,
   type MessagesRequest,
   type MessagesStreamEvent,
   NO_USAGE,
   streamMessage,
+  type TessSettings,
   TessStopped
 } from './messagesApi'
 
 const SETTINGS: TessSettings = {
   apiKey: 'tess-placeholder-key',
   baseUrl: 'https://anthropic.example.test/v1/',
-  model: 'claude-sonnet-5-5'
+  model: 'claude-demo-1',
+  contextTokens: 200_000
 }
 
 const REQUEST: MessagesRequest = {
@@ -130,8 +132,9 @@ describe('Tess Messages API client', function () {
     )
     expect(call.headers.get('content-type')).equals('application/json')
     expect(call.body).deep.equals({
-      model: 'claude-sonnet-5-5',
+      model: 'claude-demo-1',
       max_tokens: MAX_TOKENS,
+      output_config: { effort: 'high' },
       thinking: {
         type: 'adaptive',
         display: 'summarized',
@@ -276,8 +279,9 @@ describe('Tess Messages API client', function () {
       'thinking-binding-controls-2026-08-01'
     )
     expect(sent[0].body).not.has.property('max_tokens')
+    expect(sent[0].body).not.has.property('output_config')
     expect(sent[0].body).deep.include({
-      model: 'claude-sonnet-5-5',
+      model: 'claude-demo-1',
       thinking: {
         type: 'adaptive',
         display: 'summarized',
@@ -295,6 +299,32 @@ describe('Tess Messages API client', function () {
       expect(error.status).equals(503)
       expect(error.message).equals("Tess's model sent an unreadable answer")
     }
+  })
+
+  it('says a model Anthropic does not know, and names the setting in the server log', async () => {
+    const missing = json(
+      { type: 'error', error: { type: 'not_found_error' } },
+      404
+    )
+    const { fetch } = provider(missing, missing, json('busy', 529))
+    const said: unknown[] = []
+    const real = console.error
+    console.error = (line: unknown) => said.push(line)
+    try {
+      for (const ask of [
+        createMessage(SETTINGS, REQUEST, { fetch }),
+        streamMessage(SETTINGS, REQUEST, () => undefined, { fetch })
+      ])
+        expect(isUnknownModel(await failure(ask))).equals(true)
+      const busy = await failure(createMessage(SETTINGS, REQUEST, { fetch }))
+      expect(isUnknownModel(busy)).equals(false)
+    } finally {
+      console.error = real
+    }
+    expect(isUnknownModel(new Error('404'))).equals(false)
+    const line =
+      'Tess: Anthropic does not know the model slug "claude-demo-1". Change "AI chatbot Anthropic model slug (Tess)" on Node administration.'
+    expect(said).deep.equals([line, line])
   })
 
   it('names the provider’s status and error type, never its body', async () => {
