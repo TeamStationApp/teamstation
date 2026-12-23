@@ -403,6 +403,14 @@ export type PlacementRead = 'bracket' | 'whole' | 'start' | 'none'
 export interface VideoPlacement {
   read: PlacementRead
   place: (wallMs: number) => WallPlace
+  /**
+   * The stretch of `fromMs`–`toMs` around `wallMs` (a wall time on its
+   * pictures) that the recording has pictures for all through (`runOf`):
+   * `fromMs` and `toMs` themselves unless a hole lies between. Exact for a
+   * stretch it was asked about as a span (`bracketAnchors`), and for one read
+   * whole; otherwise `fromMs` and `toMs`.
+   */
+  run: (wallMs: number, fromMs: number, toMs: number) => [number, number]
 }
 
 /** What placement needs of a video. */
@@ -472,7 +480,11 @@ export function placementOf(
   read: PlacementRead = 'whole'
 ): VideoPlacement {
   if (anchors.length === 0) {
-    return { read: 'none', place: () => ({ in: 'unplaced' }) }
+    return {
+      read: 'none',
+      place: () => ({ in: 'unplaced' }),
+      run: (_wallMs, fromMs, toMs) => [fromMs, toMs]
+    }
   }
   const ends: RecordingEnds = {
     first: anchors[0],
@@ -483,16 +495,70 @@ export function placementOf(
   return {
     read,
     place: wallMs => {
-      let low = 0
-      let high = anchors.length - 1
-      while (low < high) {
-        const middle = Math.ceil((low + high) / 2)
-        if (anchors[middle][1] <= wallMs) low = middle
-        else high = middle - 1
-      }
+      const low = pointAtOrBefore(anchors, wallMs)
       return placeAround(ends, [anchors[low], anchors[low + 1] ?? null], wallMs)
+    },
+    run: (wallMs, fromMs, toMs) => runOf(anchors, source, wallMs, fromMs, toMs)
+  }
+}
+
+/**
+ * The last point at or before `wallMs`, by halving (the first point when
+ * none is).
+ */
+function pointAtOrBefore(
+  anchors: readonly WallAnchor[],
+  wallMs: number
+): number {
+  let low = 0
+  let high = anchors.length - 1
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    if (anchors[middle][1] <= wallMs) low = middle
+    else high = middle - 1
+  }
+  return low
+}
+
+/**
+ * The stretch of `fromMs`–`toMs` around `wallMs`, a wall time on the
+ * recording's pictures, that it has pictures for all through: from where
+ * they came back after the last hole before `wallMs`, to where they stopped
+ * at the first hole after it, as `placeAround` splits the points. A hole the
+ * stretch crosses whole, with pictures on both sides of it, bounds it too.
+ *
+ * `anchors` holds every point from the one at or before `fromMs` to the one
+ * after `toMs`, in media order. A recording placed from its start has no
+ * holes.
+ */
+export function runOf(
+  anchors: readonly WallAnchor[],
+  source: WallSource,
+  wallMs: number,
+  fromMs: number,
+  toMs: number
+): [number, number] {
+  let from = fromMs
+  let to = toMs
+  if (source === 'start' || anchors.length < 2) return [from, to]
+  const at = pointAtOrBefore(anchors, wallMs)
+  for (let k = at; k + 1 < anchors.length && anchors[k][1] < toMs; k++) {
+    const a = anchors[k]
+    const b = anchors[k + 1]
+    if (splitsAt(a, b, source)) {
+      to = Math.min(to, Math.max(wallMs, a[1] + pictureRunMs(a, b, source)))
+      break
     }
   }
+  for (let k = at; k > 0 && anchors[k][1] > fromMs; k--) {
+    const a = anchors[k - 1]
+    const b = anchors[k]
+    if (splitsAt(a, b, source)) {
+      from = Math.max(from, Math.min(wallMs, b[1]))
+      break
+    }
+  }
+  return [from, to]
 }
 
 /**
@@ -630,45 +696,126 @@ export function wholeAnchorsQuery(
     ) a`
 }
 
+/**
+ * One stretch of wall time to read whole: its video, its start, and the scan
+ * bounds of its start and its end (as `BracketAsk.boundMs`).
+ */
+export interface SpanAsk {
+  videoId: string
+  fromMs: number
+  fromBoundMs: number
+  toBoundMs: number
+}
+
+/**
+ * Every point of each (video, stretch), in one statement: the point at or
+ * before the stretch's start (a backward scan from its bound, as
+ * `bracketAnchorsQuery` reads it), every point from there to the end's
+ * bound, and the one after that. Each pair is one range scan of the primary
+ * key: the stretch's own points, plus the closed time before its end and
+ * `HOLE_MS`, as the bound overshoots.
+ */
+export function spanAnchorsQuery(
+  asks: readonly SpanAsk[]
+): RawBuilder<{ i: number; mediaMs: number; wall: Date | string }> {
+  return sql`
+    select c.i::int as "i", a.media_ms as "mediaMs", a.wall
+    from unnest(
+      ${asks.map(ask => ask.videoId)}::text[],
+      ${asks.map(ask => new Date(ask.fromMs).toISOString())}::timestamptz[],
+      ${asks.map(ask => ask.fromBoundMs)}::int[],
+      ${asks.map(ask => ask.toBoundMs)}::int[]
+    ) with ordinality as c(video_id, from_wall, from_bound, to_bound, i)
+    cross join lateral (
+      select media_ms from video_wall_anchors b
+      where b.video_id = c.video_id and b.media_ms <= c.from_bound
+        and b.wall <= c.from_wall
+      order by b.media_ms desc
+      limit 1
+    ) b
+    cross join lateral (
+      (
+        select media_ms, wall from video_wall_anchors a
+        where a.video_id = c.video_id
+          and a.media_ms >= b.media_ms and a.media_ms <= c.to_bound
+        order by a.media_ms
+      )
+      union all
+      (
+        select media_ms, wall from video_wall_anchors a
+        where a.video_id = c.video_id and a.media_ms > c.to_bound
+        order by a.media_ms
+        limit 1
+      )
+    ) a`
+}
+
 /** The largest value an `integer` column holds. */
 const INT_MAX = 2_147_483_647
+
+/** Stretches of wall time, overlapping ones joined, in order. */
+function joinedSpans(
+  spans: ReadonlyArray<readonly [number, number]>
+): Array<[number, number]> {
+  const sorted = spans
+    .filter(([fromMs, toMs]) => fromMs <= toMs)
+    .map(([fromMs, toMs]): [number, number] => [fromMs, toMs])
+    .sort((a, b) => a[0] - b[0])
+  const out: Array<[number, number]> = []
+  for (const span of sorted) {
+    const held = out[out.length - 1]
+    if (held != null && span[0] <= held[1]) held[1] = Math.max(held[1], span[1])
+    else out.push(span)
+  }
+  return out
+}
 
 /**
  * Places wall times in recordings, reading only the points around each.
  *
- * `asks` names each video and the wall times to place in it (a highlight's
- * lead-in, play and tail). At most three statements, whatever the number of
- * videos and the recordings' lengths:
+ * `asks` names each video, the wall times to place in it, and the stretches
+ * of wall time to read whole (`spans`: a highlight's lead-in to its tail, so
+ * a hole it crosses whole is seen, `VideoPlacement.run`). At most three
+ * statements when an ask gives wall times or stretches, four when one gives
+ * both, whatever the number of videos and the recordings' lengths:
  *
  * 1. Each video's first and last point and kind (`placementSummariesQuery`).
  *    A video with no points is placed from its `start_at`
  *    (`startPlacement`), and reads nothing more.
  * 2. For the others, the two points around each wall time that falls
- *    between its first and last point (`bracketAnchorsQuery`). A wall time
- *    outside them is placed from the first or the last.
+ *    between its first and last point (`bracketAnchorsQuery`), and every
+ *    point of each stretch, overlapping ones joined (`spanAnchorsQuery`). A
+ *    wall time outside them is placed from the first or the last.
  * 3. **The cap.** A video whose closed time `G` (the wall its reconnects
- *    added beyond the media) makes its bracket reads examine more points
- *    than it holds, `walls × (G + HOLE_MS)` against its media length, is read
- *    whole instead, once, with the others like it (`wholeAnchorsQuery`), and
- *    placed in memory (`placementOf`).
+ *    added beyond the media) makes these reads examine more points than it
+ *    holds, `walls × (G + HOLE_MS)` plus each stretch's length and
+ *    `2 × (G + HOLE_MS)`, against its media length, is read whole instead,
+ *    once, with the others like it (`wholeAnchorsQuery`), and placed in
+ *    memory (`placementOf`).
  *
- * So a request examines, per video, the smaller of its bracket reads and one
- * read of the recording. Every placement goes through `placeAround`, which
- * reads only a wall time's ends and its two neighbouring points, so the
- * three ways of reading place a wall time the same.
+ * So a request examines, per video, the smaller of its reads and one read
+ * of the recording. Every placement goes through `placeAround`, which reads
+ * only a wall time's ends and its two neighbouring points, so the three ways
+ * of reading place a wall time the same.
  */
 export async function bracketAnchors(
   db: Kysely<Database>,
-  asks: ReadonlyArray<{ video: PlacementVideo; walls: readonly number[] }>
+  asks: ReadonlyArray<{
+    video: PlacementVideo
+    walls?: readonly number[]
+    spans?: ReadonlyArray<readonly [number, number]>
+  }>
 ): Promise<Map<string, VideoPlacement>> {
   const placements = new Map<string, VideoPlacement>()
   const wallsOf = new Map<string, Set<number>>()
+  const spansOf = new Map<string, Array<readonly [number, number]>>()
   const videoOf = new Map<string, PlacementVideo>()
-  for (const { video, walls } of asks) {
+  for (const { video, walls = [], spans = [] } of asks) {
     videoOf.set(video.id, video)
     const held = wallsOf.get(video.id) ?? new Set<number>()
     for (const wall of walls) held.add(wall)
     wallsOf.set(video.id, held)
+    spansOf.set(video.id, [...(spansOf.get(video.id) ?? []), ...spans])
   }
   if (videoOf.size === 0) return placements
 
@@ -678,6 +825,9 @@ export async function bracketAnchors(
   const ends = new Map<string, RecordingEnds>()
   const whole: string[] = []
   const bracketAsks: BracketAsk[] = []
+  const spanAsks: SpanAsk[] = []
+  /** The stretches each video's points are read whole for. */
+  const readSpans = new Map<string, Array<[number, number]>>()
   for (const row of summaries) {
     const video = videoOf.get(row.videoId)
     if (video == null) continue
@@ -707,21 +857,46 @@ export async function bracketAnchors(
     const inner = [...(wallsOf.get(row.videoId) ?? [])].filter(
       wall => wall >= first[1] && wall < last[1]
     )
-    const closedMs = last[1] - last[0] - (first[1] - first[0])
-    if (inner.length * (Math.max(0, closedMs) + HOLE_MS) > last[0] - first[0]) {
+    // A stretch is read from the first point on and to the last.
+    const spans = joinedSpans(
+      (spansOf.get(row.videoId) ?? []).map(
+        ([fromMs, toMs]): [number, number] => [
+          Math.max(fromMs, first[1]),
+          Math.min(toMs, last[1])
+        ]
+      )
+    )
+    const closedMs = Math.max(0, last[1] - last[0] - (first[1] - first[0]))
+    // A wall time's scan examines the closed time before it and `HOLE_MS`;
+    // a stretch's, its own length and that, at each end.
+    const examines =
+      inner.length * (closedMs + HOLE_MS) +
+      spans.reduce(
+        (sum, [fromMs, toMs]) =>
+          sum + (toMs - fromMs) + 2 * (closedMs + HOLE_MS),
+        0
+      )
+    if (examines > last[0] - first[0]) {
       whole.push(row.videoId)
       continue
     }
+    const boundOf = (wallMs: number): number =>
+      Math.min(INT_MAX, first[0] + Math.ceil(wallMs - first[1]) + HOLE_MS)
     for (const wallMs of inner) {
       bracketAsks.push({
         videoId: row.videoId,
         wallMs,
-        boundMs: Math.min(
-          INT_MAX,
-          first[0] + Math.ceil(wallMs - first[1]) + HOLE_MS
-        )
+        boundMs: boundOf(wallMs)
       })
     }
+    for (const [fromMs, toMs] of spans)
+      spanAsks.push({
+        videoId: row.videoId,
+        fromMs,
+        fromBoundMs: boundOf(fromMs),
+        toBoundMs: boundOf(toMs)
+      })
+    if (spans.length > 0) readSpans.set(row.videoId, spans)
   }
 
   const around = new Map<string, Map<number, [WallAnchor, WallAnchor | null]>>()
@@ -739,6 +914,22 @@ export async function bracketAnchors(
       held.set(ask.wallMs, [low, high])
       around.set(ask.videoId, held)
     }
+  }
+  const spanPoints = new Map<string, WallAnchor[]>()
+  if (spanAsks.length > 0) {
+    const { rows } = await spanAnchorsQuery(spanAsks).execute(db)
+    const byMedia = new Map<string, Map<number, WallAnchor>>()
+    for (const row of rows) {
+      const videoId = spanAsks[row.i - 1].videoId
+      const held = byMedia.get(videoId) ?? new Map<number, WallAnchor>()
+      held.set(row.mediaMs, [row.mediaMs, new Date(row.wall).getTime()])
+      byMedia.set(videoId, held)
+    }
+    for (const [videoId, held] of byMedia)
+      spanPoints.set(
+        videoId,
+        [...held.values()].sort((a, b) => a[0] - b[0])
+      )
   }
   if (whole.length > 0) {
     const { rows } = await wholeAnchorsQuery(whole).execute(db)
@@ -763,9 +954,42 @@ export async function bracketAnchors(
   for (const [videoId, recording] of ends) {
     if (placements.has(videoId)) continue
     const held = around.get(videoId) ?? new Map()
+    const points = spanPoints.get(videoId) ?? []
+    const spans = readSpans.get(videoId) ?? []
+    /** Whether `fromMs`–`toMs` lies in a stretch read whole. */
+    const covers = (fromMs: number, toMs: number): boolean =>
+      points.length > 0 &&
+      spans.some(([from, to]) => from <= fromMs && toMs <= to)
     placements.set(videoId, {
       read: 'bracket',
-      place: wallMs => placeAround(recording, held.get(wallMs) ?? null, wallMs)
+      place: wallMs => {
+        const pair = held.get(wallMs)
+        if (pair != null || !covers(wallMs, wallMs))
+          return placeAround(recording, pair ?? null, wallMs)
+        const low = pointAtOrBefore(points, wallMs)
+        return placeAround(
+          recording,
+          [points[low], points[low + 1] ?? null],
+          wallMs
+        )
+      },
+      run: (wallMs, fromMs, toMs) => {
+        // Clamped to the recording, as its stretches were read.
+        const from = Math.max(fromMs, recording.first[1])
+        const to = Math.min(toMs, recording.last[1])
+        if (from > to || !covers(from, to)) return [fromMs, toMs]
+        const [runFrom, runTo] = runOf(
+          points,
+          recording.source,
+          wallMs,
+          from,
+          to
+        )
+        return [
+          runFrom === from ? fromMs : runFrom,
+          runTo === to ? toMs : runTo
+        ]
+      }
     })
   }
   return placements

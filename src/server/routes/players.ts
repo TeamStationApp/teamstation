@@ -48,7 +48,7 @@ import { guardianInviteAs } from '../groups/requests'
 import {
   HIGHLIGHT_EVENT_COLUMNS,
   highlightEvent,
-  highlightWalls,
+  highlightSpans,
   withDropped
 } from '../highlights'
 import { cleanBody } from '../jsonBody'
@@ -559,22 +559,22 @@ export function playerRoutes(
         })
         // One anchor read for the batch: every play's moments on every video
         // of its game, whatever the number of videos.
-        const walls = new Map<string, number[]>()
+        const spans = new Map<string, Array<[number, number]>>()
         for (const { event, covering } of candidates) {
-          const moments = highlightWalls([event], settings)
+          const moments = highlightSpans([event], settings)
           for (const video of covering) {
-            const held = walls.get(video.id)
-            if (held == null) walls.set(video.id, [...moments])
+            const held = spans.get(video.id)
+            if (held == null) spans.set(video.id, [...moments])
             else held.push(...moments)
           }
         }
         const placements = await bracketAnchors(
           db,
           videos
-            .filter(video => walls.has(video.id))
+            .filter(video => spans.has(video.id))
             .map(video => ({
               video: placementVideoOf(video),
-              walls: walls.get(video.id) ?? []
+              spans: spans.get(video.id) ?? []
             }))
         )
 

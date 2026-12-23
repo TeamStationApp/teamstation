@@ -256,12 +256,17 @@ export interface Highlight {
    */
   endOffsetSec: number
   /**
-   * The lead-in, the play and the tail on the server's wall clock, in ms:
-   * the play's own moments, the same on every angle of its game, where the
-   * offsets above are this recording's positions of them.
+   * The lead-in and the play on the server's wall clock, in ms: the play's
+   * own moments, the same on every angle of its game (a lead-in in a hole
+   * parks a player that seeks by wall time until the pictures come back),
+   * where the offsets above are this recording's positions of them.
    */
   startWallMs: number
   playWallMs: number
+  /**
+   * Where the highlight stops on the wall clock: `tailSec` past the play, or
+   * where this recording's pictures stop first, as `endOffsetSec` does.
+   */
   endWallMs: number
   /**
    * When the play happened, by the clock on the wall.
@@ -316,6 +321,21 @@ export function playMoments(
   }
 }
 
+/**
+ * Each play's stretch from its lead-in to its tail on the wall clock, for
+ * `bracketAnchors` to read whole: `withDropped` places every wall time in it
+ * and bounds the highlight to the pictures around the play (`run`).
+ */
+export function highlightSpans(
+  events: HighlightEvent[],
+  settings: HighlightSettings
+): Array<[number, number]> {
+  return events.flatMap(event => {
+    const moments = playMoments(event, settings)
+    return moments == null ? [] : [[moments.startMs, moments.endMs]]
+  })
+}
+
 /** Every wall time `withDropped` places for these plays, for `bracketAnchors`. */
 export function highlightWalls(
   events: HighlightEvent[],
@@ -338,10 +358,11 @@ export function highlightWalls(
  * - A play whose moment falls in one of the recording's holes, before its
  *   first picture or after its last is not in this recording. That is normal
  *   for a game recorded in two parts, or an angle that dropped out.
- * - A lead-in before the first picture starts at it, and one in a hole where
- *   the pictures come back.
- * - A tail that runs into a hole stops where the pictures stopped, and one
- *   past the end at the end.
+ * - A lead-in before the first picture starts at it, and one in a hole or
+ *   across one where the pictures come back.
+ * - A tail that runs into a hole or across one stops where the pictures
+ *   stopped, and one past the end at the end; its wall time (`endWallMs`)
+ *   stops there with it.
  *
  * Plays are returned in game order, oldest first, which is how a game is read.
  */
@@ -386,14 +407,26 @@ export function withDropped(
     // started, after it stopped, or in one of its holes.
     const play = placement.place(moments.playMs)
     if (play.in !== 'picture') continue
-    const playOffsetSec = toOffset(play.mediaMs)
-    const startOffsetSec = toOffset(
-      leadInMs(placement.place(moments.startMs), play.mediaMs)
-    )
-    const endOffsetSec = toOffset(
-      tailMs(placement.place(moments.endMs), play.mediaMs)
-    )
     const { playMs } = moments
+    // The lead-in and the tail stay on the pictures around the play: a hole
+    // between them and the play, even one they cross whole, bounds them.
+    const [fromMs, toMs] = placement.run(playMs, moments.startMs, moments.endMs)
+    const fromPlace = placement.place(fromMs)
+    const toPlace = placement.place(toMs)
+    const startMediaMs = leadInMs(fromPlace, play.mediaMs)
+    const endMediaMs = tailMs(toPlace, play.mediaMs)
+    const playOffsetSec = toOffset(play.mediaMs)
+    const startOffsetSec = toOffset(startMediaMs)
+    const endOffsetSec = toOffset(endMediaMs)
+    // The tail on the wall clock is where this recording's pictures stop, so
+    // a player that ends a highlight by wall time stops there too.
+    const tailCut =
+      toMs !== moments.endMs ||
+      toPlace.in !== 'picture' ||
+      toPlace.mediaMs !== endMediaMs
+    const endWallMs = tailCut
+      ? playMs + (endMediaMs - play.mediaMs)
+      : moments.endMs
 
     // A play yields one or more credited outcomes, and they are grouped back
     // together when they were logged close enough to be one moment: a walk
@@ -433,7 +466,7 @@ export function withDropped(
       endOffsetSec,
       startWallMs: moments.startMs,
       playWallMs: playMs,
-      endWallMs: moments.endMs,
+      endWallMs,
       eventType: event.eventType,
       isScoringPlay:
         event.isScoringPlay || shown.some(o => o.eventType === 'run')
