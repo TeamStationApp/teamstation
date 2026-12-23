@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react'
+import React, { useCallback, useRef, useState } from 'react'
 import {
   KeyboardAvoidingView,
   Platform,
@@ -20,6 +20,7 @@ export interface KeptDialog {
    */
   opening: number
   visible: boolean
+  /** Opens it; while it is on show, as at a double tap, does nothing. */
   handleOpen: () => void
   handleClose: () => void
 }
@@ -31,11 +32,16 @@ export interface KeptDialog {
 export function useKeptDialog(): KeptDialog {
   const [opening, setOpening] = useState(0)
   const [visible, setVisible] = useState(false)
+  // Known at once: a second tap can come before the first is drawn.
+  const open = useRef(false)
   const handleOpen = useCallback(() => {
+    if (open.current) return
+    open.current = true
     setOpening(count => count + 1)
     setVisible(true)
   }, [])
   const handleClose = useCallback(() => {
+    open.current = false
     setVisible(false)
   }, [])
   return { opening, visible, handleOpen, handleClose }
