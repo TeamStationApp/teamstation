@@ -31,6 +31,7 @@ import type { TagTarget } from '../../common/eventTags'
 import { gamePlayerNames } from '../../common/replay/replayNames'
 import { managesRoster } from '../../common/roles'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { runAheadReached } from '../../common/scoring/gameLength'
 import { rulesOf } from '../../common/scoring/gameRules'
 import { begun } from '../../common/scoring/lineup'
 import { undoLength } from '../../common/scoring/lineupHistory'
@@ -183,6 +184,7 @@ import { RotateToPortrait, usePhoneLandscape } from './RotateToPortrait'
 import { hasRuleChips, RuleChips } from './RuleChips'
 import { RuleChoicesSheet } from './RuleChoicesSheet'
 import { RulesCard } from './RulesCard'
+import { RunAheadSheet } from './RunAheadSheet'
 import { chainAllowed, chainDropError } from './runnerChain'
 import { RunnerControls } from './RunnerControls'
 import type { RunnerDragView } from './runnerDrag'
@@ -208,10 +210,10 @@ import { SCORING_MENU, ScoringMenuButton } from './ScoringMenuAppearance'
 import { scoringFieldPlayers } from './scoringMotion'
 import {
   outranksEvent,
-  ruleNoticeOf,
   type SaveStatus,
   scoringNotice,
-  useReconnectSaving
+  useReconnectSaving,
+  useRuleNotice
 } from './scoringNotice'
 import { ScoringNoticeBar } from './ScoringNoticeBar'
 import { scoringPreferences } from './scoringPreferences'
@@ -249,6 +251,7 @@ import {
   useGameReplaced
 } from './sidesSwapped'
 import { TagBaseLabels } from './TagBaseLabels'
+import { placingBaseIds } from './tiebreaker'
 import { TiebreakerBases, TiebreakerSheet } from './TiebreakerSheets'
 import { dictationUrl } from './useDictation'
 import { HeldSheet, HeldSheets, useDismissalWait } from './useHeldSheet'
@@ -1804,10 +1807,8 @@ function ScoringPanel(props: {
   const [choicesFromToast, setChoicesFromToast] = useState(false)
   // The rules card shows once per opening, until Dismiss.
   const [rulesCardDismissed, setRulesCardDismissed] = useState(false)
-  // The play whose rule notice was put away with Done, and the one the game
-  // opened on, whose notice belongs to an earlier opening.
-  const [ruleNoticeDone, setRuleNoticeDone] = useState<string>()
-  const openedRuleNotice = useRef(ruleNoticeOf(state.session)?.id)
+  // Where the run-ahead question was put away with Cancel, until the next play.
+  const [runAheadLater, setRunAheadLater] = useState<string>()
   useEffect(() => {
     if (
       model.resumeObservation != null &&
@@ -2171,6 +2172,8 @@ function ScoringPanel(props: {
     return (text: string): string =>
       swaps.reduce((out, [full, label]) => out.split(full).join(label), text)
   }, [state.session, readableState])
+  // A rule's notice, for what it did since the screen opened, until Done.
+  const ruleNotice = useRuleNotice(readableSession)
   const displaySession = useMemo(
     () => withRosterDetails(readableSession, props.rosters),
     [readableSession, props.rosters]
@@ -2312,7 +2315,7 @@ function ScoringPanel(props: {
   // menu, the outcome picker, the dictation question, the tiebreaker's
   // setup and runner sheets, and the runner-reason and error-credit sheets
   // are each a Modal on iOS, which presents one at a time.
-  const overlaid =
+  const otherOverlay =
     sheet != null ||
     defensiveOpen ||
     historyActive ||
@@ -2326,6 +2329,19 @@ function ScoringPanel(props: {
     state.phase === 'runnerPitch' ||
     state.phase === 'runnerErrorReuse' ||
     state.phase === 'errorCredit'
+  // A lead that meets the run-ahead rule is asked about once the play is over
+  // and nothing else is open, on the screen that is scoring.
+  const runAheadKey = `${session.liveData.linescore.currentInning}-${session.liveData.linescore.isTopInning}-${session.liveData.plays.allPlays.length}`
+  const runAhead =
+    props.active &&
+    !status.readOnly &&
+    setupEditable(state) &&
+    !otherOverlay &&
+    !follow.current.observing &&
+    runAheadLater !== runAheadKey
+      ? runAheadReached(session)
+      : null
+  const overlaid = otherOverlay || runAhead != null
   const { onOverlay } = props
   useEffect(() => {
     onOverlay?.(overlaid)
@@ -3977,17 +3993,9 @@ function ScoringPanel(props: {
     sheet === 'rosters' && rosterChanged && rosterLive.conflict
   // A home run's kind, or its out past the limit, still to be said.
   const hrQuestion = homeRunQuestion(state)
-  // A rule's notice, for a play filed since the screen opened, until Done.
-  const ruleNotice = ruleNoticeOf(state.session)
-  const shownRule =
-    ruleNotice != null &&
-    ruleNotice.id !== openedRuleNotice.current &&
-    ruleNotice.id !== ruleNoticeDone
-      ? ruleNotice
-      : undefined
   const notice = scoringNotice({
     held,
-    rule: shownRule,
+    rule: ruleNotice.notice,
     status,
     rosterConflict,
     event: props.eventNotice?.text,
@@ -3999,7 +4007,7 @@ function ScoringPanel(props: {
     !props.active ||
     sideways ||
     props.heldHere === true ||
-    outranksEvent({ held, status, rosterConflict })
+    outranksEvent({ held, rule: ruleNotice.notice, status, rosterConflict })
       ? 'taken'
       : sheet === 'rosters'
         ? 'rosters'
@@ -4029,7 +4037,7 @@ function ScoringPanel(props: {
       }
       held={heldGame}
       onSettled={props.onReopen}
-      onRuleDone={setRuleNoticeDone}
+      onRuleDone={ruleNotice.handleDone}
     />
   )
   const field = (
@@ -4633,7 +4641,7 @@ function ScoringPanel(props: {
       <TiebreakerBases
         shown={tiebreaker.mode === 'bases' && !menu && sheet == null}
         projection={baseProjection}
-        occupied={baseIds(session)}
+        occupied={placingBaseIds(session)}
         onChoose={tiebreaker.handleChooseBase}
         onCancel={tiebreaker.handleClose}
       />

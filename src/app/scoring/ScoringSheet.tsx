@@ -153,6 +153,7 @@ export function ScoringButton({
   submenu = false,
   swapsText = false,
   stacked = false,
+  quiet = false,
   hint
 }: {
   label: string
@@ -175,6 +176,8 @@ export function ScoringButton({
   swapsText?: boolean
   /** Of the size of the option it is stacked with (`OptionShell`). */
   stacked?: boolean
+  /** The answer beside a form's one filled button: its words alone. */
+  quiet?: boolean
 }): React.ReactElement {
   const theme = useTheme()
   const onShow = useModalShown()
@@ -202,8 +205,12 @@ export function ScoringButton({
         ? theme.scoringDecisionText
         : option
           ? theme.scoringSurface.activeText
-          : theme.buttonTextColor,
-    textAlign: 'center'
+          : quiet
+            ? theme.linkTextColor
+            : theme.buttonTextColor,
+    textAlign: 'center',
+    // Words alone show a press by dimming.
+    opacity: quiet && pressed ? 0.6 : 1
   }
   const shownText = (
     <Text selectable={false} style={words}>
@@ -278,11 +285,11 @@ export function ScoringButton({
       }}
       style={[
         {
-          shadowColor: theme.buttonShadowColor,
-          shadowOpacity: 1,
-          shadowRadius: pressed ? 4 : 8,
+          shadowColor: quiet ? undefined : theme.buttonShadowColor,
+          shadowOpacity: quiet ? 0 : 1,
+          shadowRadius: quiet ? 0 : pressed ? 4 : 8,
           shadowOffset: { width: 0, height: pressed ? 1 : 3 },
-          elevation: pressed ? 1 : 3,
+          elevation: quiet ? 0 : pressed ? 1 : 3,
           minHeight: decision ? 66 : stacked ? 48 : 44,
           padding: 10,
           paddingHorizontal: stacked
@@ -293,7 +300,8 @@ export function ScoringButton({
           justifyContent: 'center',
           borderRadius: pill ? theme.radiusPill : theme.rem(theme.radiusRem),
           width: shape === 'circle' ? 44 : undefined,
-          backgroundColor: color ?? theme.primaryButtonColor
+          backgroundColor:
+            color ?? (quiet ? 'transparent' : theme.primaryButtonColor)
         },
         lit
       ]}

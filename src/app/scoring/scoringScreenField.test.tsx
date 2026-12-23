@@ -12,6 +12,7 @@ import {
 import { tagTargets } from '../../common/eventTags'
 import { rulesForGame } from '../../common/gameRules/forGame'
 import { PRESETS } from '../../common/gameRules/presets'
+import type { GameRules } from '../../common/gameRules/types'
 import type { ScoringAction } from '../../common/scoring/actions'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { storedRecordOf } from '../../common/scoring/gumbo'
@@ -41,6 +42,8 @@ import type {
   FieldCanvasProps,
   FieldPlacement
 } from '../field/fieldTypes'
+import type { CachingClient } from '../sync/cachingClient'
+import type { OutboxNotice } from '../sync/outbox'
 import { localTagRevision } from '../sync/tagRevisions'
 import { ThemeProvider } from '../theme/ThemeContext'
 import webMusic from '../walkup/walkUpMusic'
@@ -207,7 +210,9 @@ async function mount(
     away: scoringRoster(1),
     home: scoringRoster(10)
   },
-  extra: Partial<ScreenProps> = {}
+  extra: Partial<ScreenProps> = {},
+  /** Changes the client before the screen opens with it. */
+  prepare?: (client: CachingClient) => void
 ): Promise<(changed: Partial<ScreenProps>) => Promise<void>> {
   HTMLCanvasElement.prototype.getContext = (() => null) as typeof getContext
   const client = testCachingClient()
@@ -217,6 +222,7 @@ async function mount(
     mintedRosterEntry(player)
   client.createRosterPlayer = async (_teamId, player) =>
     mintedRosterEntry(player)
+  prepare?.(client)
   const node = document.createElement('div')
   document.body.appendChild(node)
   container = node
@@ -4471,6 +4477,168 @@ describe('a field kept under the screens that take it', function () {
       )
     })
     expect(canvases(host)).length(0)
+  })
+})
+
+describe('a game’s length on the scoring screen', function () {
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    HTMLCanvasElement.prototype.getContext = getContext
+    container?.remove()
+    container = undefined
+  })
+  const press = async (label: string): Promise<void> => {
+    const control = Array.from(
+      document.querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)
+    ).at(-1)
+    expect(control, label).not.equals(undefined)
+    await step(() => {
+      control!.click()
+    })
+    await fadeDone()
+  }
+  const text = (): string => document.body.textContent ?? ''
+  /** An iPride C game at the start of the top of an inning. */
+  const open = async (
+    inning: number,
+    [away, home]: [number, number],
+    change: Partial<GameRules> = {},
+    outs = 0
+  ): Promise<ScoringSession> => {
+    const session = scoringSession(gameFixture)
+    const rules = { ...PRESETS['ipride.C'].rules, ...change }
+    session.gameData.rules = rulesForGame({
+      homeRules: { presetId: 'ipride.C', rules },
+      awayRules: { presetId: 'ipride.C', rules }
+    })
+    const line = session.liveData.linescore
+    line.currentInning = inning
+    line.outs = outs
+    line.teams.away.runs = away
+    line.teams.home.runs = home
+    session.liveData.plays.currentPlay!.about.inning = inning
+    const live = ScoringSession.start(memoryStore(), 'g1', session)
+    await mount({ open: async () => live })
+    return live
+  }
+  const QUESTION = 'lead by 20. The run-ahead rule'
+
+  it('asks about a run-ahead lead: Cancel puts it away, Play On scores on, Undo asks again', async function () {
+    const live = await open(4, [20, 0])
+    expect(text()).includes(QUESTION)
+    await press('Cancel')
+    expect(text()).not.includes(QUESTION)
+    expect(live.actions).deep.equals([])
+    await act(async () => {
+      root?.unmount()
+    })
+    container?.remove()
+
+    const again = await open(4, [20, 0])
+    await press('Play On')
+    expect(text()).not.includes(QUESTION)
+    expect(again.actions).deep.equals([
+      { type: 'gameFlow', kind: 'dismissRunAhead' }
+    ])
+    await step(() => {
+      props().onUndo()
+    })
+    expect(again.actions).deep.equals([])
+    expect(text()).includes(QUESTION)
+  })
+
+  it('ends the game from the run-ahead question', async function () {
+    const live = await open(4, [20, 0])
+    await press('End Game')
+    expect(live.state.final).equals(true)
+    expect(text()).not.includes(QUESTION)
+  })
+
+  it('names the runner a new extra half starts with, until Done', async function () {
+    const live = await open(
+      8,
+      [2, 2],
+      { extraInningRunner: { fromInning: 8 } },
+      2
+    )
+    // The game opened on a half already under way.
+    expect(text()).not.includes('Extra-inning runner')
+    // The at-bat it opened on counts from 0-0: three strikes are the third out.
+    for (let strike = 0; strike < 3; strike++) {
+      await press('Called Strike')
+      await settle()
+    }
+    expect(live.state.automaticRunner?.runner).equals(18)
+    expect(baseIds(live.state)).deep.equals([null, 18, null])
+    expect(text()).match(/Extra-inning runner — .+ on second\./)
+    await press('Called Strike')
+    await settle()
+    expect(text()).includes('Extra-inning runner')
+    await press('Done')
+    await noticeLeft()
+    expect(text()).not.includes('Extra-inning runner')
+  })
+
+  it('keeps who was told of an add behind a rule notice until Done, then says it its full time', async function () {
+    this.timeout(40000)
+    const wait = async (ms: number): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, ms))
+      })
+    }
+    const TOLD = 'Mookie B was added. Their guardians were notified.'
+    const told = new Set<(notice: OutboxNotice) => void>()
+    // As above: two out in the top of the 8th, tied, with its runner rule.
+    const session = scoringSession(gameFixture)
+    const rules = {
+      ...PRESETS['ipride.C'].rules,
+      extraInningRunner: { fromInning: 8 }
+    }
+    session.gameData.rules = rulesForGame({
+      homeRules: { presetId: 'ipride.C', rules },
+      awayRules: { presetId: 'ipride.C', rules }
+    })
+    const line = session.liveData.linescore
+    line.currentInning = 8
+    line.outs = 2
+    line.teams.away.runs = 2
+    line.teams.home.runs = 2
+    session.liveData.plays.currentPlay!.about.inning = 8
+    const live = ScoringSession.start(memoryStore(), 'g1', session)
+    await mount({ open: async () => live }, undefined, {}, client => {
+      client.subscribeOutboxNotices = listener => {
+        told.add(listener)
+        return () => {
+          told.delete(listener)
+        }
+      }
+    })
+    for (let strike = 0; strike < 3; strike++) {
+      await press('Called Strike')
+      await settle()
+    }
+    expect(text()).match(/Extra-inning runner — .+ on second\./)
+    // The add lands while the rule's notice waits for its Done.
+    await act(async () => {
+      for (const listener of [...told])
+        listener({ teamId: 'home', message: TOLD, added: true })
+    })
+    // Longer than an event's notice stands.
+    await wait(8500)
+    expect(text()).not.includes(TOLD)
+    await press('Done')
+    await noticeLeft()
+    await wait(500)
+    expect(text(), 'after Done').includes(TOLD)
+    // Its full time: still up near the end of its 8 s.
+    await wait(6500)
+    expect(text(), 'standing').includes(TOLD)
+    await wait(1500)
+    await noticeLeft()
+    expect(text(), 'gone after its time').not.includes(TOLD)
   })
 })
 

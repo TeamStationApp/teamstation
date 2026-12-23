@@ -59,7 +59,7 @@ export function scoringNotice(input: {
 export function outranksEvent(
   input: Pick<
     Parameters<typeof scoringNotice>[0],
-    'held' | 'status' | 'rosterConflict'
+    'held' | 'rule' | 'status' | 'rosterConflict'
   >
 ): boolean {
   const said = scoringNotice({
@@ -71,33 +71,124 @@ export function outranksEvent(
   return said?.text !== ''
 }
 
+/** A rule's notice. `at` orders the notices of a game: later is greater. */
+export interface RuleNotice {
+  id: string
+  at: number
+  text: string
+}
+
 /**
- * What a game's rule did in the last filed play, as the notice strip says
- * it: a half the run limit or an inning-ending home run over the limit
- * ended, or a home run over the limit that put the batter out. Keyed by the
- * play, so an Undo that takes the play back takes the notice with it.
+ * What a game's rules did last, oldest first, as the notice strip says it: a half the
+ * run limit or an inning-ending home run over the limit ended, a home run over
+ * the limit that put the batter out, or the runner the rules put on second to
+ * start the half. What a play did is said of the last filed play; the runner,
+ * for the rest of his half. Keyed by the play or the half, so an Undo that
+ * takes it back takes the notice with it.
  */
-export function ruleNoticeOf(
-  state: GameState
-): { id: string; text: string } | undefined {
+export function ruleNoticesOf(state: GameState): RuleNotice[] {
+  return [playNoticeOf(state), runnerNoticeOf(state)]
+    .filter(notice => notice != null)
+    .sort((a, b) => a.at - b.at)
+}
+
+function playNoticeOf(state: GameState): RuleNotice | undefined {
   const play = state.liveData.plays.allPlays.at(-1)
   if (play == null) return undefined
-  const id = String(play.about.atBatIndex)
+  const { atBatIndex } = play.about
+  // A play ends after the runner its half started with was placed.
+  const said = (text: string): RuleNotice => ({
+    id: String(atBatIndex),
+    at: 2 * atBatIndex + 1,
+    text
+  })
   const details = play.source?.teamstation as
     { halfEndedBy?: 'runLimit' | 'homeRunLimit' } | undefined
   if (details?.halfEndedBy === 'runLimit')
-    return {
-      id,
-      text: sprintf(
+    return said(
+      sprintf(
         lstrings.scoring_rule_notice_run_limit,
         rulesOf(state).runsPerHalfInning?.runs ?? ''
       )
-    }
+    )
   if (details?.halfEndedBy === 'homeRunLimit')
-    return { id, text: lstrings.scoring_rule_notice_hr_inning }
+    return said(lstrings.scoring_rule_notice_hr_inning)
   if (play.result.eventType === 'ts_hr_over_limit')
-    return { id, text: lstrings.scoring_rule_notice_hr_out }
+    return said(lstrings.scoring_rule_notice_hr_out)
   return undefined
+}
+
+/** The mark of what the half now up started with, before its first play's. */
+function halfStartMark(state: GameState): number {
+  const { currentInning, isTopInning } = state.liveData.linescore
+  const { allPlays } = state.liveData.plays
+  const first = allPlays.findIndex(
+    play =>
+      play.about.inning === currentInning &&
+      play.about.halfInning === (isTopInning ? 'top' : 'bottom')
+  )
+  return 2 * (first < 0 ? allPlays.length : first)
+}
+
+/** The runner the rules put on second to start the half now up. */
+function runnerNoticeOf(state: GameState): RuleNotice | undefined {
+  const runner = state.automaticRunner?.runner
+  if (runner == null) return undefined
+  const { currentInning, isTopInning } = state.liveData.linescore
+  return {
+    id: `runner-${currentInning}-${isTopInning ? 'top' : 'bottom'}`,
+    at: halfStartMark(state),
+    text: sprintf(
+      lstrings.scoring_rule_notice_extra_runner,
+      state.gameData.players[runner]?.fullName ?? ''
+    )
+  }
+}
+
+/** The oldest of `notices` past the mark `done`. */
+export function unseenNotice(
+  notices: readonly RuleNotice[],
+  done: number
+): RuleNotice | undefined {
+  return notices.find(each => each.at > done)
+}
+
+/**
+ * The newest mark a notice of this game can have: its last play's, or that of
+ * the runner its half started with, even once he is moved and no longer named.
+ */
+export function newestMark(state: GameState): number {
+  const last = state.liveData.plays.allPlays.at(-1)?.about.atBatIndex ?? -1
+  const rule = rulesOf(state).rules.extraInningRunner
+  const started =
+    rule != null &&
+    state.liveData.linescore.currentInning >= rule.fromInning &&
+    state.automaticRunner?.runner !== null
+  return Math.max(2 * last + 1, started ? halfStartMark(state) : -1)
+}
+
+/**
+ * The notice to show, and the mark that says which are done. One action can
+ * leave two: the first is shown, and its Done brings the next. An Undo of the
+ * play the mark stands on moves it back, so the same rule applied again is
+ * said again.
+ */
+export function useRuleNotice(state: GameState): {
+  notice: RuleNotice | undefined
+  handleDone: () => void
+} {
+  const notices = ruleNoticesOf(state)
+  const newest = newestMark(state)
+  // What the game opened on belongs to an earlier opening.
+  const [done, setDone] = useState(newest)
+  if (done > newest) setDone(newest)
+  const notice = unseenNotice(notices, done)
+  return {
+    notice,
+    handleDone: () => {
+      if (notice != null) setDone(notice.at)
+    }
+  }
 }
 
 /**

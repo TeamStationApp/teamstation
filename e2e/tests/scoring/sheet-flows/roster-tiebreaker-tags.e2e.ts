@@ -481,8 +481,13 @@ async function workflow(run: Sheets, basesOnly: boolean): Promise<void> {
     state => state.liveData.linescore.isTopInning === false
   )
   if (s.native) await open(run, false, game)
+  // A clean bottom half takes the tiebreaker too; closing it saves nothing.
+  const bottomBook = JSON.stringify(await run.book(game))
   await more(run)
-  await disabledTiebreaker(run)
+  await s.tap('Place a Runner (Tiebreaker)')
+  await s.shown('Place runner on base')
+  await s.tap('Cancel')
+  assert.equal(JSON.stringify(await run.book(game)), bottomBook)
   await s.menu('End Half Inning')
   await s.tap('Confirm End Half Inning')
   await saved(
