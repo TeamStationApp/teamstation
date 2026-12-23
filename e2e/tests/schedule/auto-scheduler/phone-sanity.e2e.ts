@@ -123,6 +123,9 @@ async function leagueSearch(ctx: HarnessContext): Promise<void> {
   const { m, world, open, photograph } = await phoneOf(ctx)
   await open(schedulerPath(world))
   await m.tapOn({ id: 'search-leagues', timeout: 30_000 })
+  await m.waitForAnimationToEnd()
+  // Docked on a phone, the field takes the keyboard only once it is tapped.
+  await m.tapOn({ id: 'search-field-input', timeout: 15_000 })
   const add = `Add Eastside ${world.nonce}`
   await m.inputText({ text: `Eastside ${world.nonce}` })
   // Found with the keyboard up, the field docked above it.
