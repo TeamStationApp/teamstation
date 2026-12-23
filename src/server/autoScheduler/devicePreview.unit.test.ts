@@ -86,6 +86,8 @@ async function stored(
       const league = String(query.parameters[0])
       return limits.has(league) ? [{ solver_limit_ms: limits.get(league) }] : []
     }
+    // Every league here has a season.
+    if (query.sql.includes('from "seasons"')) return [{ id: 'szn_demo' }]
     if (query.sql.includes('order by "created_at" desc')) {
       const [league, ...statuses] = query.parameters
       return [...rows.values()]

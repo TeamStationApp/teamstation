@@ -1,4 +1,4 @@
-import { type Kysely, sql, type SqlBool } from 'kysely'
+import { type Kysely, type RawBuilder, sql, type SqlBool } from 'kysely'
 
 import { asStatExtras } from '../../common/statExtras'
 import { visibleGamesWhere, type VisibleScopes } from '../access'
@@ -10,6 +10,7 @@ import {
   countedDivision,
   elsewhereDivisions,
   listedInDivision,
+  ofCounted,
   statDivisionJoin,
   statDivisionOn
 } from '../seasons/crossDivision'
@@ -38,6 +39,8 @@ export interface StatRowFilter {
   divisionId?: string
   /** The calendar year the game was played in. */
   year?: number
+  /** False leaves out exhibition games; omitted keeps them. */
+  includeExhibitions?: boolean
   /** Games played by this moment, for a division-to-date average. */
   playedBy?: Date
   /** Any game either of these teams played, for a one-off with no division. */
@@ -102,7 +105,17 @@ export async function statRows(
   db: Kysely<Database>,
   filter: StatRowFilter
 ): Promise<StatRowWithGame[]> {
-  const lineDivision = countedDivision('line_member')
+  const lineTeam = sql.ref('game_player_stats.team_id')
+  const lineDivision = countedDivision('line_member', lineTeam)
+  // Not null wherever there is a row: the division the line counts in.
+  const ofLine = <T>(column: 'name' | 'year'): RawBuilder<T | null> => {
+    const filed = sql.ref(`divisions.${column}`)
+    return ofCounted<T | null>(lineTeam, {
+      filed,
+      cross: sql.ref(`line_cross.${column}`),
+      own: sql`coalesce(${sql.ref(`line_member.${column}`)}, ${filed})`
+    })
+  }
   const people =
     filter.userIds ?? (filter.userId == null ? null : [filter.userId])
   // The set is narrowed to the teams the read can meet: a person's read the
@@ -149,9 +162,12 @@ export async function statRows(
     // The division the line counts in (`statDivisionJoin`), worked out once
     // for the read.
     .leftJoin(statDivisionJoin(elsewhere, 'line_member'), join =>
-      join.on(
-        statDivisionOn('line_member', sql.ref('game_player_stats.team_id'))
-      )
+      join.on(statDivisionOn('line_member', lineTeam))
+    )
+    .leftJoin(
+      'divisions as line_cross',
+      'line_cross.id',
+      'games.cross_division_id'
     )
     .leftJoin('teams', 'teams.id', 'game_player_stats.team_id')
     .select([
@@ -189,12 +205,8 @@ export async function statRows(
       lineDivision.as('divisionId'),
       'games.division_id as gameDivisionId',
       'games.start_at as startAt',
-      // Not null wherever there is a row: the team's division's, else the
-      // game's.
-      eb =>
-        eb.fn.coalesce('line_member.name', 'divisions.name').as('divisionName'),
-      eb =>
-        eb.fn.coalesce('line_member.year', 'divisions.year').as('divisionYear'),
+      ofLine<string>('name').as('divisionName'),
+      ofLine<number>('year').as('divisionYear'),
       'teams.name as teamName',
       'users.first_name as firstName',
       'users.last_name as lastName',
@@ -208,6 +220,8 @@ export async function statRows(
     const allowed = visibleGamesWhere(filter.visibleGames)
     if (allowed != null) query = query.where(allowed)
   }
+  if (filter.includeExhibitions === false)
+    query = query.where('games.exhibition', '=', false)
   if (filter.gameId != null) {
     query = query.where('game_player_stats.game_id', '=', filter.gameId)
   }

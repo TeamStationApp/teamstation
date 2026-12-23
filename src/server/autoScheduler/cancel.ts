@@ -31,11 +31,16 @@ export function tally(
   return found
 }
 
+/** Every division the tallied games are in. */
+export function changedDivisions(tallies: Tallies): string[] {
+  return [...tallies.values()].flatMap(({ divisionIds }) => [...divisionIds])
+}
+
 /**
  * Removes scheduled games for a rebuild or an administrator's clearing.
  * Preserves the cancellation reason, supersedes pending changes, refreshes
  * field warnings and tells open game screens. Counts each removal for both
- * teams.
+ * teams, a crossover's visitors under their own division.
  */
 export async function cancelAsRescheduled(
   trx: Kysely<Database>,
@@ -60,7 +65,9 @@ export async function cancelAsRescheduled(
       'field_id',
       'home_team_id',
       'away_team_id',
-      'division_id'
+      'division_id',
+      'cross_division_id',
+      'counts_in_both'
     ])
     .execute()
   if (cancelled.length === 0) return []
@@ -80,7 +87,11 @@ export async function cancelAsRescheduled(
       .execute()
   for (const game of cancelled) {
     tally(tallies, game.home_team_id, game.division_id).removed++
-    tally(tallies, game.away_team_id, game.division_id).removed++
+    tally(
+      tallies,
+      game.away_team_id,
+      game.cross_division_id ?? game.division_id
+    ).removed++
     // Cancelled, it leaves its teams' records and its division's schedule:
     // `noteGameFigures`, of the row as the update left it.
     noteScopeChange(trx, { gameId: game.id })
@@ -88,6 +99,8 @@ export async function cancelAsRescheduled(
     noteScopeChange(trx, { teamId: game.away_team_id })
     if (game.division_id != null)
       noteScopeChange(trx, { divisionId: game.division_id })
+    if (game.cross_division_id != null && game.counts_in_both)
+      noteScopeChange(trx, { divisionId: game.cross_division_id })
   }
   await notifyGameChanges(
     trx,

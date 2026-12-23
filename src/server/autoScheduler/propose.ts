@@ -7,8 +7,13 @@ import type { Actor } from '../auth/sessions'
 import type { Database, SchedulePreviewGamesTable } from '../db/database'
 import { runsOf } from '../db/runs'
 import type { Clock, StoredRequest } from '../groups/requests'
-import { proposeGame, proposeGames } from '../schedule/gameApprovals'
+import {
+  type CrossoverFiling,
+  proposeGame,
+  proposeGames
+} from '../schedule/gameApprovals'
 import { type Tallies, tally } from './cancel'
+import { type Crossover, crossoversOf } from './placementChecks'
 import type { Snapshot } from './snapshot'
 
 /** Older apps cannot send notices or release a scheduler's held approvals. */
@@ -46,7 +51,9 @@ export interface ProposeOptions {
  * rules as any game: the rules decide whether it is on the schedule at once
  * or waits for a team's approval. Each game proposed gets its
  * `schedule_preview_games` row; a game that already has one was proposed
- * before and is skipped, so a retry makes no duplicates.
+ * before and is skipped, so a retry makes no duplicates. A crossover is
+ * filed in its home team's division with the away team's beside it, counts
+ * in both where the run says so, and is an exhibition where its group is.
  */
 export async function proposePlanned(
   trx: Kysely<Database>,
@@ -79,8 +86,39 @@ export async function proposePlanned(
     ).map(row => row.game_key)
   )
   const proposing = games.filter(game => !done.has(game.key))
-  const bodies = proposing.map(game => proposalOf(previewId, snap, game))
-  const context = { schedulePreviewId: previewId, hold: true }
+  const crossoverOf = crossoversOf(snap)
+  const zoneOf = new Map(
+    snap.engine.fields.map(field => [field.id, field.availability.timezone])
+  )
+  const crossovers = proposing.map(crossoverOf)
+  const bodies = proposing.map((game, i) =>
+    proposalOf(
+      previewId,
+      game,
+      // A game is shown in its field's zone, the zone it was placed in.
+      zoneOf.get(game.fieldId) ?? 'UTC',
+      crossovers[i]
+    )
+  )
+  const context = {
+    schedulePreviewId: previewId,
+    hold: true,
+    crossovers: new Map(
+      crossovers.flatMap((crossover, i): Array<[string, CrossoverFiling]> =>
+        crossover == null
+          ? []
+          : [
+              [
+                bodies[i].idempotencyKey,
+                {
+                  crossDivisionId: crossover.divisionId,
+                  countsInBoth: snap.run?.countInBoth === true
+                }
+              ]
+            ]
+      )
+    )
+  }
   const rows = (
     game: PlannedGame,
     request: StoredRequest
@@ -118,22 +156,23 @@ export async function proposePlanned(
       await trx.insertInto('schedule_preview_games').values(run).execute()
   }
   for (const [i, game] of proposing.entries())
-    for (const teamId of [game.homeTeamId, game.awayTeamId])
+    for (const [teamId, divisionId] of [
+      [game.homeTeamId, game.divisionId],
+      // A visitor's game is sent with its own division's.
+      [game.awayTeamId, crossovers[i]?.divisionId ?? game.divisionId]
+    ])
       if (requests[i].status === 'accepted')
-        tally(tallies, teamId, game.divisionId).scheduled++
-      else tally(tallies, teamId, game.divisionId).awaiting++
+        tally(tallies, teamId, divisionId).scheduled++
+      else tally(tallies, teamId, divisionId).awaiting++
 }
 
 /** A planned game's proposal, from its division, under its own key. */
 function proposalOf(
   previewId: string,
-  snap: Snapshot,
-  game: PlannedGame
+  game: PlannedGame,
+  timezone: string,
+  crossover: Crossover | null
 ): GameProposal {
-  // A game is shown in its field's zone, the zone it was placed in.
-  const timezone =
-    snap.engine.fields.find(field => field.id === game.fieldId)?.availability
-      .timezone ?? 'UTC'
   return {
     sender: { kind: 'division', id: game.divisionId },
     game: {
@@ -146,7 +185,7 @@ function proposalOf(
       venue: null,
       outsideTournament: null,
       status: 'scheduled',
-      exhibition: game.exhibition,
+      exhibition: game.exhibition || crossover?.group.exhibition === true,
       fieldId: game.fieldId,
       fieldSize: game.size
     },

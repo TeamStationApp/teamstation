@@ -37,6 +37,14 @@ import { playerSplits } from '../stats/playerSplits'
 import { playerFilterOf, statRows } from '../stats/rows'
 import { readerOf } from '../users/readerNames'
 
+/** Whether figures count exhibition games, as every route here asks it. */
+function exhibitionsAsked(query: Record<string, unknown>): boolean {
+  const asked = query.includeExhibitions
+  if (asked !== undefined && asked !== 'true' && asked !== 'false')
+    throw badRequest('includeExhibitions must be true or false')
+  return asked !== 'false'
+}
+
 /**
  * A player's stats by division and for their career, a division's standings, and
  * the plays behind any of it.
@@ -74,6 +82,7 @@ export function statsRoutes(
       const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
 
       const { divisionId, teamId, year } = playerFilterOf(req.query)
+      const includeExhibitions = exhibitionsAsked(req.query)
 
       // Every row that is this person, not every row under this id: one child
       // on five teams is five ids, and four of them are closed into the fifth.
@@ -85,12 +94,12 @@ export function statsRoutes(
       // The rows come back under whichever id was current when each game was
       // written, and a total grouped by that id would be one line per team
       // again. They are one person here, so they carry one id.
-      const all = (await statRows(db, { userIds: person.userIds })).map(
-        row => ({
-          ...row,
-          userId: person.userId
-        })
-      )
+      const all = (
+        await statRows(db, { userIds: person.userIds, includeExhibitions })
+      ).map(row => ({
+        ...row,
+        userId: person.userId
+      }))
 
       // A player's own figures are always theirs to see, and their
       // guardian's, from every team they have played for; anyone else's are
@@ -230,21 +239,19 @@ export function statsRoutes(
       )
         throw notFound()
 
-      const asked = req.query.includeExhibitions
-      if (asked !== undefined && asked !== 'true' && asked !== 'false')
-        throw badRequest('includeExhibitions must be true or false')
+      const includeExhibitions = exhibitionsAsked(req.query)
       const { teams: participants } = await divisionParticipants(db, divisionId)
       res.json(
         divisionStandings(
           participants.filter(
             team =>
-              asked !== 'false' ||
+              includeExhibitions ||
               team.activeMember ||
               team.parentMember ||
               team.playsInDivision
           ),
           await divisionResults(db, divisionId),
-          asked !== 'false'
+          includeExhibitions
         ).map(({ logoPath, ...row }) => ({
           ...row,
           logoUrl: media == null ? null : imageUrl(media.space, logoPath)
@@ -269,7 +276,11 @@ export function statsRoutes(
         .where('id', '=', divisionId)
         .executeTakeFirst()
       if (division == null) throw notFound()
-      const rows = await statRows(db, { divisionId, visibleGames: scopes })
+      const rows = await statRows(db, {
+        divisionId,
+        visibleGames: scopes,
+        includeExhibitions: exhibitionsAsked(req.query)
+      })
       const opens = await openablePeople(
         db,
         scopes,
@@ -329,7 +340,8 @@ export function statsRoutes(
       // Games their part in was withdrawn from are not on their record.
       const withdrawn = await withdrawnGames(db, person.userIds)
 
-      const playDivision = countedDivision('play_member')
+      const playTeam = sql.ref('event_players.team_id')
+      const playDivision = countedDivision('play_member', playTeam)
       const asked = req.query.divisionId
       // Their plays meet only the teams the plays name.
       const elsewhere = await elsewhereDivisions(db, {
@@ -347,9 +359,7 @@ export function statsRoutes(
         // The division the play counts in, as its team's line does, worked
         // out once for the read.
         .leftJoin(statDivisionJoin(elsewhere, 'play_member'), join =>
-          join.on(
-            statDivisionOn('play_member', sql.ref('event_players.team_id'))
-          )
+          join.on(statDivisionOn('play_member', playTeam))
         )
         .select([
           'events.id as eventId',

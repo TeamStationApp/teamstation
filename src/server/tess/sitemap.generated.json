@@ -59,6 +59,7 @@
         "Some Bluetooth speakers beep when the volume changes. Turn this off for hard starts and stops.",
         "Sign out",
         "Delete account",
+        "Remove",
         "Photo",
         "JPEG, PNG or WebP, up to 10 MB.",
         "Save photo",
@@ -175,6 +176,7 @@
         "Some Bluetooth speakers beep when the volume changes. Turn this off for hard starts and stops.",
         "Sign out",
         "Delete account",
+        "Remove",
         "Photo",
         "JPEG, PNG or WebP, up to 10 MB.",
         "Save photo",
@@ -618,7 +620,8 @@
         "Spectator",
         "Search users",
         "Search users.",
-        "No accounts match"
+        "No accounts match",
+        "Remove"
       ]
     },
     {
@@ -656,7 +659,8 @@
         "Spectator",
         "Search users",
         "Search users.",
-        "No accounts match"
+        "No accounts match",
+        "Remove"
       ]
     },
     {
@@ -681,7 +685,8 @@
         "Looking for cities…",
         "No city matches",
         "Save to use",
-        "Save"
+        "Save",
+        "Remove"
       ]
     },
     {
@@ -778,9 +783,9 @@
         "Previous",
         "Next",
         "Use this range",
+        "Remove",
         "Manage Players",
-        "No players on the roster yet.",
-        "Remove"
+        "No players on the roster yet."
       ]
     },
     {
@@ -1119,6 +1124,7 @@
         "Changes apply to future games.",
         "Save",
         "Turn Off Playing Time Rules",
+        "Remove",
         "Decrease %s",
         "%s: %s",
         "Increase %s",
@@ -1252,6 +1258,7 @@
         "Its divisions take these dates, unless one overrides them. Editing them does not move scheduled games.",
         "Delete season",
         "Move or remove its divisions first",
+        "Remove",
         "Cancel",
         "Year",
         "Done",
