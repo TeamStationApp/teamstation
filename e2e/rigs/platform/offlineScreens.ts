@@ -314,6 +314,13 @@ export class OfflinePhone {
    * for, at most five times (queued-writes' Create Player under a full
    * roster, Galaxy S23 and Pixel 10).
    */
+  /**
+   * Swipes the page up until the row is on screen above the tab bar. iOS's
+   * tree holds the rows below the fold, so a row it lacks is not on the page;
+   * Android's holds only what is on screen, so there a missing row is swiped
+   * for, at most five times (queued-writes' Create Player under a full
+   * roster, Galaxy S23 and Pixel 10).
+   */
   async reveal(name: RegExp): Promise<void> {
     const tries = this.platform === 'android' ? 5 : 3
     for (let i = 0; i < tries; i++) {
