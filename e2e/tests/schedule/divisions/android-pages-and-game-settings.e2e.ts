@@ -217,9 +217,9 @@ function band(
 }
 
 /**
- * Taps `text` once it sits clear of the header and the tab bar; with
- * `scope`, only the `text` inside that container (a division tab, never the
- * tab bar's item of the same name).
+ * Taps `text` once it sits clear of the header, the docked section strip and
+ * the tab bar; with `scope`, only the `text` inside that container (a
+ * division tab, never the tab bar's item of the same name).
  */
 async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
   const element = scope == null ? { text } : { text, childOf: scope }
@@ -255,7 +255,14 @@ async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
       await m.swipe({ start: '50%,75%', end: '50%,35%', duration: 400 })
       continue
     }
-    await m.tapOn({ ...element, timeout: 15000 })
+    // In a container, the one just found: a selector takes any text that
+    // holds the word, so the "11 teams" of a header scrolled under the strip
+    // can be tapped for the strip's Teams.
+    if (scope == null) await m.tapOn({ ...element, timeout: 15000 })
+    else {
+      const x = Math.round(node.bounds.x + node.bounds.width / 2)
+      await m.tapOn({ point: `${x},${Math.round(center)}` })
+    }
     return
   }
   throw new Error('Native action is obscured by navigation: ' + text)
@@ -411,13 +418,20 @@ export default defineHarness({
       await m.assertVisible({ text: 'Withdraw invitation', timeout: 15000 })
       await open(`/groups/division/${s.ids.division}`)
       await m.assertVisible({ text: 'In-Season', timeout: 15000 })
-      await m.swipe({ direction: 'UP', duration: 450 })
       await m.assertVisible({ text: 'Standings', timeout: 15000 })
       await nativeTap(m, 'Include Exhibitions')
+      // Its team's row can stand below the fold.
+      await m.scrollUntilVisible({ element: { text: '.625' }, timeout: 15000 })
       await m.assertVisible({ text: '.625', timeout: 15000 })
       const docked = await dockDivisionStrip(m)
-      expect(docked.bounds.y).at.least(250)
-      expect(docked.bounds.y).lessThan(400)
+      // Docked right under the header, whatever its height on this phone.
+      const header = band(
+        flatten(await m.hierarchy()),
+        DIVISION_SECTIONS
+      ).top
+      expect(header).greaterThan(0)
+      expect(docked.bounds.y).at.least(header - 1)
+      expect(docked.bounds.y - header).lessThan(docked.bounds.height / 2)
       const nameBefore = flatten(await m.hierarchy()).find(
         n => n.text === s.names.Hawks
       )
