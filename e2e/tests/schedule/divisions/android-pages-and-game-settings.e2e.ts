@@ -224,8 +224,9 @@ async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
     await m.scrollUntilVisible({
       element,
       centerElement: true,
-      maxScrolls: 6,
-      timeout: 7000
+      // Past a picker's whole list of teams, on the shortest of our phones.
+      maxScrolls: 12,
+      timeout: 25000
     })
   } catch {
     await m.scrollUntilVisible({
@@ -406,8 +407,11 @@ export default defineHarness({
       await m.scrollUntilVisible({ element: { text: '.625' }, timeout: 15000 })
       await m.assertVisible({ text: '.625', timeout: 15000 })
       const docked = await dockDivisionStrip(m)
-      expect(docked.bounds.y).at.least(250)
-      expect(docked.bounds.y).lessThan(400)
+      // Docked right under the header, whatever its height on this phone.
+      const header = band(flatten(await m.hierarchy())).top
+      expect(header).greaterThan(0)
+      expect(docked.bounds.y).at.least(header - 1)
+      expect(docked.bounds.y - header).lessThan(docked.bounds.height / 2)
       const nameBefore = flatten(await m.hierarchy()).find(
         n => n.text === s.names.Hawks
       )
