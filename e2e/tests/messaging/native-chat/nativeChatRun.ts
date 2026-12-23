@@ -610,7 +610,8 @@ async function runMode(
   async function reveal(
     device: Device,
     element: { id?: string; text?: string },
-    first: 'UP' | 'DOWN' = 'UP'
+    first: 'UP' | 'DOWN' = 'UP',
+    timeout = 20000
   ): Promise<void> {
     try {
       await device.assertVisible({ ...element, timeout: 500 })
@@ -620,7 +621,7 @@ async function runMode(
     }
     for (const direction of [first, first === 'UP' ? 'DOWN' : 'UP']) {
       try {
-        await device.scrollUntilVisible({ element, direction, timeout: 20000 })
+        await device.scrollUntilVisible({ element, direction, timeout })
         await device.assertVisible({ ...element, timeout: 1000 })
         return
       } catch {
@@ -1291,7 +1292,9 @@ async function runMode(
     // The Chat tab asks about notifications once per person per device.
     await dismissNotificationAskOn(m)
     const initialRow = chatRow(fixture.conversationLabel)
-    await reveal(m, initialRow, 'DOWN')
+    // A scene can seed twenty rows above it, several screens down: on a phone
+    // whose tree reads slowly 20 s of scrolling stops short of the row.
+    await reveal(m, initialRow, 'DOWN', 60000)
     await m.assertVisible({ ...initialRow, timeout: 60000 })
     const tree = await m.hierarchy()
     writeFileSync(

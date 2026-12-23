@@ -10,6 +10,7 @@ import {
   type ScoreboardUpdate,
   withoutTeamNames
 } from '../../src/common/scoreboard'
+import { WORKER_HEADER } from '../../src/server/scoreboard/scoreboardHub'
 
 /**
  * Node clients for a scoreboard's publish and dashboard sockets, as TS
@@ -263,13 +264,6 @@ export async function override(
   ])
 }
 
-/**
- * The upgrade header an e2e stack's API puts on a scoreboard socket, naming
- * the worker process that holds it (TS_E2E_WORKER_HEADER=1, the server's
- * WORKER_HEADER).
- */
-export const STACK_WORKER_HEADER = 'x-teamstation-worker'
-
 /** A scoreboard socket the harness opened, the API worker holding it, and what it has been sent. */
 export interface WorkerSocket {
   socket: WebSocket
@@ -295,7 +289,7 @@ export async function openOnWorker(
     opened.messages.push(JSON.parse((data as Buffer).toString('utf8')))
   })
   socket.on('upgrade', response => {
-    const header = response.headers[STACK_WORKER_HEADER]
+    const header = response.headers[WORKER_HEADER]
     opened.worker = Array.isArray(header) ? header[0] : header
   })
   await new Promise<void>((resolve, reject) => {
@@ -329,7 +323,7 @@ export async function openOnOtherWorker(
     if (opened.worker == null) {
       opened.socket.close()
       throw new Error(
-        `${url}: the socket names no worker (no ${STACK_WORKER_HEADER} header: is the stack's API started with TS_E2E_WORKER_HEADER=1?)`
+        `${url}: the socket names no worker (no ${WORKER_HEADER} header: is the stack's API started with TS_E2E_WORKER_HEADER=1?)`
       )
     }
     if (opened.worker !== not) return opened
