@@ -3,7 +3,9 @@ import { describe, it } from 'mocha'
 
 import {
   alongRow,
+  type Bounds,
   centreOf,
+  clearOfBars,
   downPage,
   findText,
   flatten,
@@ -11,6 +13,7 @@ import {
   middleOf,
   type Node,
   onScreen,
+  pageBars,
   READER_LAYOUT,
   reads,
   rowFigures,
@@ -18,7 +21,9 @@ import {
   showsFigure,
   topToBottom,
   totalsShown,
-  underHead
+  towardMiddle,
+  underHead,
+  withRoom
 } from './statsPhoneLogic'
 
 const SCREEN = { width: 390, height: 844 }
@@ -69,6 +74,95 @@ describe('the stats tables on a phone, as values', function () {
         buttonsOverflow: true
       })
     ).equals(false)
+  })
+
+  describe("a page's own bars in Safari", function () {
+    const PHONE = { width: 393, height: 852 }
+    const tabs = [
+      at('Home', 21, 671, 71, 62, 'Button'),
+      at('Search', 231, 671, 71, 62, 'Button')
+    ]
+    const header = [
+      at('Back', 12, 58, 48, 49, 'Button'),
+      at('Account, Dave Roberts', 333, 60, 44, 45)
+    ]
+    const safariBack = at('Back', 34, 770, 48, 48, 'Button')
+    const strip = (y: number): Node => at('Game sections', 0, y, 393, 56)
+
+    it('measures the header and the tab bar', function () {
+      const page = [...header, strip(460), ...tabs, safariBack]
+      expect(pageBars(page)).deep.equals({ top: 107, foot: 671 })
+      expect(pageBars([header[1], ...tabs])).deep.equals({
+        top: 105,
+        foot: 671
+      })
+    })
+
+    it('counts the section strip as the header only once it is docked', function () {
+      expect(pageBars([...header, strip(107), ...tabs])?.top).equals(163)
+      expect(pageBars([...header, strip(120), ...tabs])?.top).equals(107)
+    })
+
+    it('has none on a page with no tab bar, or no header', function () {
+      expect(pageBars([...header, safariBack])).equals(undefined)
+      expect(pageBars([...tabs, safariBack])).equals(undefined)
+      // A Search button elsewhere on the page is no tab.
+      expect(
+        pageBars([
+          ...header,
+          tabs[0],
+          at('Search', 300, 200, 60, 40, 'Button'),
+          { text: 'Search', type: 'Button' }
+        ])
+      ).equals(undefined)
+    })
+
+    it('hides a row under the tab bar, and keeps the layout where none is', function () {
+      const row = at('Mookie Betts', 28, 705, 93, 44, 'Button')
+      const page = [...header, ...tabs, row]
+      const clear = clearOfBars(page, PHONE, {
+        ...CLEAR,
+        buttonsOverflow: true
+      })
+      expect(clear).deep.equals({
+        top: 107,
+        bottom: 181,
+        buttonsOverflow: true
+      })
+      expect(onScreen(row, PHONE, CLEAR)).equals(true)
+      expect(onScreen(row, PHONE, clear)).equals(false)
+      expect(clearOfBars([row], PHONE, CLEAR)).equals(CLEAR)
+    })
+
+    it('leaves the room a node needs beside it', function () {
+      const clear = { top: 107, bottom: 181, buttonsOverflow: true }
+      expect(withRoom(clear, {})).deep.equals(clear)
+      expect(withRoom(clear, { above: 72, below: 40 })).deep.equals({
+        top: 179,
+        bottom: 221,
+        buttonsOverflow: true
+      })
+    })
+
+    it('swipes a node to the middle of what is clear, from inside it', function () {
+      const clear = { top: 107, bottom: 181 }
+      const box = (y: number): Bounds => ({ x: 28, y, width: 93, height: 44 })
+      expect(towardMiddle(box(705), PHONE, clear, 0.1)).deep.equals({
+        startX: 39,
+        startY: 558,
+        endX: 39,
+        endY: 220,
+        duration: 400
+      })
+      // Far off, no farther than fits between the bars, down the page or up.
+      const down = towardMiddle(box(1700), PHONE, clear, 0.1)
+      expect([down.startY, down.endY]).deep.equals([586, 192])
+      const up = towardMiddle(box(-900), PHONE, clear, 0.1)
+      expect([up.startY, up.endY]).deep.equals([192, 586])
+      // Near the middle, still far enough to be a scroll.
+      const near = towardMiddle(box(372), PHONE, clear, 0.1)
+      expect([near.startY, near.endY]).deep.equals([409, 369])
+    })
   })
 
   it('finds the first or the last node of a text on the page', function () {

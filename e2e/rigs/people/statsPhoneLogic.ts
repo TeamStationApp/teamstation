@@ -50,6 +50,67 @@ export const READER_LAYOUT: {
   scrollX: () => 0.1
 }
 
+/** Points a node needs free above and below it, beside its own height. */
+export interface Room {
+  above?: number
+  below?: number
+}
+
+/**
+ * The page's own bars in a phone's browser, from its hierarchy: `top` is the
+ * foot of the header, or of the section strip where that is docked under it;
+ * `foot` is the top of the tab bar. Undefined on a page with no tab bar, such
+ * as the replay. The browser's own Back button, under the tab bar, is not
+ * the header's.
+ */
+export function pageBars(
+  nodes: Node[]
+): { top: number; foot: number } | undefined {
+  const tab = (name: string): Bounds[] =>
+    nodes.flatMap(node =>
+      node.type === 'Button' && node.text === name && node.bounds != null
+        ? [node.bounds]
+        : []
+    )
+  const homes = tab('Home')
+  const bar = tab('Search').find(search =>
+    homes.some(home => home.y === search.y && home.height === search.height)
+  )
+  if (bar == null) return undefined
+  const feet = (named: RegExp, from: number): number[] =>
+    nodes.flatMap(({ text, bounds }) =>
+      bounds != null && named.test(text ?? '') && bounds.y <= from
+        ? [bounds.y + bounds.height]
+        : []
+    )
+  const header = Math.max(0, ...feet(/^(Back$|Account, )/, bar.y / 2))
+  if (header === 0) return undefined
+  return {
+    top: Math.max(header, ...feet(/^\w+ sections$/, header + 2)),
+    foot: bar.y
+  }
+}
+
+/** What is clear of the page's own bars, or `otherwise` where it has none. */
+export function clearOfBars(
+  nodes: Node[],
+  screen: Screen,
+  otherwise: Clearance
+): Clearance {
+  const bars = pageBars(nodes)
+  if (bars == null) return otherwise
+  return { ...otherwise, top: bars.top, bottom: screen.height - bars.foot }
+}
+
+/** `clear`, less the room a node needs beside its own height. */
+export function withRoom(clear: Clearance, room: Room): Clearance {
+  return {
+    ...clear,
+    top: clear.top + (room.above ?? 0),
+    bottom: clear.bottom + (room.below ?? 0)
+  }
+}
+
 /** A gesture from one point to another, as maestro-d's `swipe` takes it. */
 export interface Swipe {
   startX: number
@@ -229,6 +290,32 @@ export function downPage(
     startY: down ? low : near,
     endX: Math.round(screen.width * x),
     endY: down ? near : low,
+    duration
+  }
+}
+
+/**
+ * A swipe that brings a node at `box` toward the middle of what is clear of
+ * the bars, starting and ending inside it, at `x` (a share of the width).
+ */
+export function towardMiddle(
+  box: Bounds,
+  screen: Screen,
+  clear: Clearance,
+  x: number,
+  duration = 400
+): Swipe {
+  const foot = screen.height - clear.bottom
+  const middle = (clear.top + foot) / 2
+  const most = (foot - clear.top) * 0.7
+  const away = middleOf(box) - middle
+  // Less than this is a tap, not a scroll.
+  const by = Math.sign(away) * Math.min(most, Math.max(40, Math.abs(away)))
+  return {
+    startX: Math.round(screen.width * x),
+    startY: Math.round(middle + by / 2),
+    endX: Math.round(screen.width * x),
+    endY: Math.round(middle - by / 2),
     duration
   }
 }

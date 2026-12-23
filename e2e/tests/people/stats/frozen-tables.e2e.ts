@@ -2,21 +2,44 @@ import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { type StatsPhone, statsReader } from '../../../rigs/people/statsPhone'
-import { topToBottom, totalsShown } from '../../../rigs/people/statsPhoneLogic'
+import {
+  reads,
+  topToBottom,
+  totalsShown
+} from '../../../rigs/people/statsPhoneLogic'
 
 const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
-/** A tap on a player's name opens their page, with its filter. */
+/**
+ * A tap on the name `text` opens the page of `player`: their name, and the
+ * filter only a player's page has. In Safari the name is scrolled clear of
+ * the page's own bars first, or the tap would land on a tab.
+ */
 async function opensPlayer(
   ctx: HarnessContext,
   id: string,
   text: string,
+  player: string,
   phone: StatsPhone
 ): Promise<void> {
-  await phone.m.tapOn({ text })
-  await ctx.checkpoint(id, { expect: [{ text: '.*Filter.*', timeout: 10000 }] })
+  if (phone.native) await phone.m.tapOn({ text })
+  else await phone.tapClear(text)
+  await ctx.checkpoint(id, {
+    expect: [{ text: '.*Filter.*', timeout: 10000 }],
+    readBack: async () => {
+      const page = await phone.nodes()
+      expect(
+        page.some(node => node.text === 'Filter stats'),
+        `a tap on ${player} opens a player's page`
+      ).equals(true)
+      expect(
+        page.some(node => (node.text ?? '').includes(player)),
+        `the page is ${player}'s`
+      ).equals(true)
+    }
+  })
 }
 
 /**
@@ -92,7 +115,13 @@ export default defineHarness({
       })
       // A name opens the player.
       const name = await phone.reach('Open Tyler Glasnow', true)
-      await opensPlayer(ctx, 'team-name-opens-player', name.text!, phone)
+      await opensPlayer(
+        ctx,
+        'team-name-opens-player',
+        name.text!,
+        'Tyler Glasnow',
+        phone
+      )
     },
 
     division: async ctx => {
@@ -133,7 +162,6 @@ export default defineHarness({
       // figure only that table's row has: down the page a step at a time.
       await phone.open(route, '.*Batting.*')
       const { width, height } = phone.screen
-      const bottom = phone.native ? height - 110 : height - 190
       const tables = new Map([
         ['.333', 'box-valley-pines-batting-totals'],
         ['3.0', 'box-valley-pines-pitching-totals'],
@@ -143,11 +171,15 @@ export default defineHarness({
       const captured = new Set<string>()
       for (let i = 0; i < 16 && captured.size < tables.size; i++) {
         await sleep(900)
+        const all = await phone.nodes()
+        const clear = phone.native
+          ? { top: 200, bottom: 110 }
+          : phone.clearIn(all)
         for (const name of totalsShown(
-          await phone.nodes(),
+          all,
           tables,
-          200,
-          bottom
+          clear.top,
+          height - clear.bottom
         ))
           if (!captured.has(name)) {
             captured.add(name)
@@ -167,23 +199,32 @@ export default defineHarness({
       )
       // Its own frozen name opens the player, clear of the pinned pills.
       const name = await phone.reach('Mookie Betts')
-      if (name.bounds!.y < 240)
+      if (phone.native && name.bounds!.y < 240)
         await phone.m.swipe({
           startX: Math.round(width * 0.1),
           startY: 300,
           endX: Math.round(width * 0.1),
           endY: 520,
-          // Slower than this, Safari takes it for a press and selects text.
-          duration: phone.native ? 900 : 400
+          duration: 900
         })
       await sleep(900)
-      await opensPlayer(ctx, 'box-name-opens-player', 'Mookie Betts', phone)
+      await opensPlayer(
+        ctx,
+        'box-name-opens-player',
+        'Mookie Betts',
+        'Mookie Betts',
+        phone
+      )
     },
 
     'player-career': async ctx => {
       const { world, phone } = await statsReader(ctx)
       await phone.open(`/players/${world.ids.playerId}?tab=stats`, '.*Career.*')
-      const total = await phone.find('Total')
+      // The rows either side of it are read where it stands.
+      const total = await phone.reach('Total', false, {
+        above: 140,
+        below: 140
+      })
       const rows = await Promise.all(
         ['Hawks · Spring 2026', 'Ravens', 'Hawks · Fall 2025'].map(
           async label => await phone.find(label)
@@ -248,7 +289,7 @@ export default defineHarness({
         text: '.*Show every game.*',
         timeout: 10000
       })
-      const total = await phone.find('Total')
+      const total = (await phone.nodes()).find(node => reads(node, 'Total'))
       await ctx.checkpoint('player-empty-filter', {
         expect: [{ text: '.*Show every game.*' }],
         readBack: async () => {
