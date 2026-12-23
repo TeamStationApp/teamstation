@@ -11,7 +11,25 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { GroupSearchCard } from './GroupSearchCard'
+import { tsBallpark } from '../theme/tsBallpark'
+import { tsDark } from '../theme/tsDark'
+import { getGroupSearchCardStyles, GroupSearchCard } from './GroupSearchCard'
+
+/** The WCAG contrast of two `#rrggbb` colours. */
+function contrast(a: string, b: string): number {
+  const [low, high] = [a, b]
+    .map(hex => {
+      const [red, green, blue] = [1, 3, 5].map(start => {
+        const channel = Number.parseInt(hex.slice(start, start + 2), 16) / 255
+        return channel <= 0.04045
+          ? channel / 12.92
+          : ((channel + 0.055) / 1.055) ** 2.4
+      })
+      return red * 0.2126 + green * 0.7152 + blue * 0.0722
+    })
+    .sort((x, y) => x - y)
+  return (high + 0.05) / (low + 0.05)
+}
 
 const LEAGUE: PublicGroup = {
   id: 'lea_east',
@@ -27,7 +45,7 @@ const LEAGUE: PublicGroup = {
   leagueId: null,
   leaguePictureUrl: null
 }
-const fill = (): HTMLElement | null =>
+const ring = (): HTMLElement | null =>
   document.querySelector<HTMLElement>('[data-testid="group-search-highlight"]')
 
 async function show(
@@ -52,7 +70,7 @@ describe('a group search card', () => {
 
   it('has no highlight unless it is given one, and tells the group’s own details', async () => {
     const pressed = await show()
-    expect(fill()).equals(null)
+    expect(ring()).equals(null)
     expect(text()).includes('Parents: Metro')
     await press('Add Eastside')
     expect(pressed).deep.equals(['Eastside'])
@@ -64,7 +82,7 @@ describe('a group search card', () => {
     expect(text()).not.includes('Parents')
   })
 
-  it('fades a pressed row’s fill in behind the highlighted one, and out', async () => {
+  it('fades a ring in round the highlighted one, and out', async () => {
     let highlight: (on: boolean) => void = () => undefined
     const Host = (): React.ReactElement => {
       const [on, setOn] = useState(false)
@@ -79,20 +97,29 @@ describe('a group search card', () => {
       )
     }
     await mount(<Host />)
-    expect(fill()!.style.opacity).equals('0')
+    expect(ring()!.style.opacity).equals('0')
     await act(async () => {
       highlight(true)
     })
     // Under way, neither in nor out: it fades rather than snapping.
     await settle(40)
-    expect(Number(fill()!.style.opacity)).within(0.01, 0.999)
+    expect(Number(ring()!.style.opacity)).within(0.01, 0.999)
     await settle(300)
-    expect(fill()!.style.opacity).equals('1')
+    expect(ring()!.style.opacity).equals('1')
     expect(find('Add Eastside')!.getAttribute('aria-selected')).equals('true')
     await act(async () => {
       highlight(false)
     })
     await settle(300)
-    expect(fill()!.style.opacity).equals('0')
+    expect(ring()!.style.opacity).equals('0')
   })
+
+  for (const theme of [tsBallpark, tsDark])
+    it(`stands its ring 3:1 or more off the card in the ${theme.isDark ? 'dark' : 'light'} theme`, () => {
+      const { highlight } = getGroupSearchCardStyles(theme)
+      expect(highlight.borderWidth).equals(2)
+      expect(
+        contrast(highlight.borderColor, theme.cardBackgroundColor)
+      ).at.least(3)
+    })
 })

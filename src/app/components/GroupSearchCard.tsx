@@ -16,19 +16,23 @@ import { ListRow } from './ListRow'
 import { EASE_OUT } from './presenceMotion'
 
 /** The highlight's fade, in and out: opacity only, so Reduce Motion keeps it. */
-const FILL_IN = {
+const FADE_IN = {
   duration: 160,
   easing: EASE_OUT,
   reduceMotion: ReduceMotion.Never
 }
-const FILL_OUT = { ...FILL_IN, duration: 120 }
+const FADE_OUT = { ...FADE_IN, duration: 120 }
 
-/** A pressed row's fill behind the row the keyboard would choose. */
+/**
+ * A ring round the card the keyboard would choose, as the roster draws round
+ * the row a dragged player would land on. A ring, not a fill: it stands 3:1
+ * off the card in both themes and leaves the row's words as they are.
+ */
 function Highlight({ on }: { on: boolean }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const styles = getGroupSearchCardStyles(useTheme())
   const opacity = useSharedValue(on ? 1 : 0)
   useEffect(() => {
-    opacity.value = withTiming(on ? 1 : 0, on ? FILL_IN : FILL_OUT)
+    opacity.value = withTiming(on ? 1 : 0, on ? FADE_IN : FADE_OUT)
   }, [on, opacity])
   const fill = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return (
@@ -65,7 +69,7 @@ export function GroupSearchCard({
   onPress: () => void
   action?: React.ReactNode
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const styles = getGroupSearchCardStyles(useTheme())
   const told = [
     ...(group.parentNames.length === 0
       ? []
@@ -81,7 +85,6 @@ export function GroupSearchCard({
   return (
     <Card flush style={styles.card} testID="group-search-card">
       <View style={styles.identity}>
-        {highlighted != null && <Highlight on={highlighted} />}
         <ListRow
           title={group.name}
           group={{
@@ -104,15 +107,20 @@ export function GroupSearchCard({
       {action != null && action !== false && (
         <View style={styles.action}>{action}</View>
       )}
+      {highlighted != null && <Highlight on={highlighted} />}
     </Card>
   )
 }
 
-const getStyles = cacheStyles((theme: Theme) => ({
+/** The card’s styles; exported for its ring’s contrast test. */
+export const getGroupSearchCardStyles = cacheStyles((theme: Theme) => ({
   card: { flexDirection: 'row', alignItems: 'center' },
   identity: { flex: 1, minWidth: 0 },
   highlight: {
-    backgroundColor: theme.highlightRowActiveBackground,
+    borderWidth: 2,
+    borderColor: theme.scoringMenuActiveBackground,
+    // The card's own corner, inside its hairline.
+    borderRadius: theme.rem(theme.radiusRem) - 1,
     pointerEvents: 'none'
   },
   action: { paddingRight: theme.rem(theme.cardContentInsetRem) }
