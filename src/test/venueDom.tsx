@@ -3,6 +3,7 @@ import { act } from 'react'
 
 import type { VenueDetail, VenueField } from '../common/venues'
 import { pressSchedule, typeSchedule } from './eventScheduleDom'
+import { leaves } from './fadingCopy'
 import { endLeavingDialogs, settle } from './gameFormDom'
 import { mapDocumentOf } from './mapFrameDom'
 
@@ -82,11 +83,11 @@ export function venueField(overrides: Partial<VenueField> = {}): VenueField {
   }
 }
 
-/** Every element with an accessible label, and its label. */
+/** Every element with an accessible label a press can reach, and its label. */
 function labelled(): Array<[HTMLElement, string]> {
-  return [...document.querySelectorAll<HTMLElement>('[aria-label]')].map(
-    node => [node, node.getAttribute('aria-label') ?? '']
-  )
+  return [...document.querySelectorAll<HTMLElement>('[aria-label]')]
+    .filter(node => !leaves(node))
+    .map(node => [node, node.getAttribute('aria-label') ?? ''])
 }
 
 /** Clicks the element labelled exactly so, whatever its role. */
@@ -119,7 +120,7 @@ export async function tapText(text: string): Promise<void> {
     ...document.querySelectorAll<HTMLElement>('[role="button"], [role="tab"]')
   ]
     .reverse()
-    .find(node => node.textContent === text)
+    .find(node => node.textContent === text && !leaves(node))
   expect(found, text).not.equals(undefined)
   await act(async () => {
     found!.click()

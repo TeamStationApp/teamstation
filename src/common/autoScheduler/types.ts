@@ -112,7 +112,8 @@ export interface EngineBooking {
  * teams' totals: a played game, one kept by Work around, one a team outside
  * the league consented to, one added by hand, or a scheduler proposal still
  * waiting for consent. It also holds its field and teams. An exhibition game
- * holds them the same way and counts toward no total.
+ * holds them the same way and counts toward no total. A game between two
+ * divisions of the run that are in no group together is given once for each.
  */
 export interface FixedGame {
   key: string

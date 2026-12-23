@@ -1437,7 +1437,9 @@ const COUNTED_IN =
   "a line counts in its team's division in the season of the division its " +
   'game is filed in, or in the division its game is filed in when the team ' +
   'has no division in that season (an external or unplaced team) or that ' +
-  'division has no season'
+  'division has no season. A game the Auto-Scheduler placed between two ' +
+  "divisions counts in each team's own when that schedule counts such games " +
+  'in both, and for both teams in the division it is filed in otherwise'
 
 /**
  * A player's stats and highlights narrow by one division filter, so both
@@ -7942,6 +7944,13 @@ export function openApiDocument(version: string): OpenApiDocument {
             userIdParam,
             playerDivisionParam,
             {
+              name: 'includeExhibitions',
+              in: 'query',
+              schema: { type: 'boolean', default: true },
+              description:
+                'False leaves out exhibitions. Omission counts every game.'
+            },
+            {
               name: 'teamId',
               in: 'query',
               schema: { type: 'string' },
@@ -10530,7 +10539,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'there by the rules `PUT` gives, the host division’s included; ' +
             'the answer’s, that they may move it to any of ' +
             'them. `movable` says it is still before the first pitch and ' +
-            'not withdrawn.',
+            'not withdrawn. Nobody may move a game the Auto-Scheduler placed ' +
+            'between two divisions.',
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           responses: {
@@ -10549,7 +10559,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'other division, or an id that names none). Only before the ' +
             'first pitch: a game under way or final, with plays stored or ' +
             'its at-bat past the pregame, answers 409, as does a withdrawn ' +
-            'game. **Who may call:** a site admin, or a caller who may ' +
+            'game, and one the Auto-Scheduler placed between two divisions, ' +
+            'which counts where its schedule says. **Who may call:** a site admin, or a caller who may ' +
             'schedule one of the game’s teams in its division (an admin of ' +
             'the team, of the game’s division or of its league) and ' +
             'administers the division the game moves to. A game that counts ' +
@@ -13221,6 +13232,13 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'path',
               required: true,
               schema: { type: 'string' }
+            },
+            {
+              name: 'includeExhibitions',
+              in: 'query',
+              schema: { type: 'boolean', default: true },
+              description:
+                'False leaves out exhibitions. Omission counts every game.'
             }
           ],
           responses: {

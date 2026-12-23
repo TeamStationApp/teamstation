@@ -88,6 +88,25 @@ describe('a check row', function () {
     expect(toggled).deep.equals(['Field 1', '60/90'])
   })
 
+  it('stands clear of its edges once its words wrap', async function () {
+    await mount(
+      <CheckRow
+        label="Majors · Eastside Youth Baseball"
+        detail="Changes not sent"
+        checked
+        onToggle={() => undefined}
+      />
+    )
+    const { paddingTop, paddingBottom, minHeight } = getComputedStyle(
+      document.querySelector('[role="checkbox"]')!
+    )
+    expect([paddingTop, paddingBottom, minHeight]).deep.equals([
+      '4px',
+      '4px',
+      '48px'
+    ])
+  })
+
   it('is one choice of several, by the name it is given', async function () {
     await mount(
       <>

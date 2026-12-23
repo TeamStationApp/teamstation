@@ -12,6 +12,7 @@ export interface PendingSchedule {
   existingGameId: string | null
   id: string
   affectedTeamIds: string[]
+  /** The divisions whose schedules show it (`proposalDivisions`). */
   hostDivisionIds: string[]
   pendingRequestId: string | null
   homeTeamId: string
@@ -33,6 +34,20 @@ export interface PendingSchedule {
   longitude?: number | null
   exhibition: boolean
   timezone: string
+}
+
+/**
+ * The divisions whose schedules show a proposal: those that host it, and the
+ * away team's for a crossover that counts in both.
+ */
+export function proposalDivisions(terms: GameRequestTerms): string[] {
+  const { hostDivisionIds, crossDivisionId, countsInBoth, game } = terms
+  return [
+    ...(hostDivisionIds ?? (game.divisionId == null ? [] : [game.divisionId])),
+    ...(crossDivisionId == null || countsInBoth !== true
+      ? []
+      : [crossDivisionId])
+  ]
 }
 
 export interface PendingLookup {
@@ -66,7 +81,9 @@ export async function pendingSchedule(
   >`coalesce(group_requests.terms->>'gameId', group_requests.game_id)`
   const home = sql<string>`group_requests.terms->'game'->>'homeTeamId'`
   const away = sql<string>`group_requests.terms->'game'->>'awayTeamId'`
-  const hosts = sql`coalesce(group_requests.terms->'hostDivisionIds', jsonb_build_array(group_requests.terms->'game'->>'divisionId'))`
+  // `proposalDivisions` in SQL.
+  const hosts = sql`(coalesce(group_requests.terms->'hostDivisionIds', jsonb_build_array(group_requests.terms->'game'->>'divisionId')) ||
+    case when (group_requests.terms->>'countsInBoth')::boolean then jsonb_build_array(group_requests.terms->>'crossDivisionId') else '[]'::jsonb end)`
   if (lookup.teamId != null) {
     proposed.push(
       sql<boolean>`(${home} = ${lookup.teamId} or ${away} = ${lookup.teamId})`
@@ -79,7 +96,7 @@ export async function pendingSchedule(
     if (lookup.divisionIds.length === 0) return []
     proposed.push(sql<boolean>`${hosts} ?| ${lookup.divisionIds}::text[]`)
     existing.push(
-      sql<boolean>`games.division_id = any(${lookup.divisionIds}::text[])`
+      sql<boolean>`(games.division_id = any(${lookup.divisionIds}::text[]) or (games.cross_division_id = any(${lookup.divisionIds}::text[]) and games.counts_in_both))`
     )
   }
   if (visible != null && !visible.isAdmin) {
@@ -89,7 +106,7 @@ export async function pendingSchedule(
       sql<boolean>`(${home} = any(${teams}::text[]) or ${away} = any(${teams}::text[]) or ${hosts} ?| ${divisions}::text[])`
     )
     existing.push(
-      sql<boolean>`(games.home_team_id = any(${teams}::text[]) or games.away_team_id = any(${teams}::text[]) or games.division_id = any(${divisions}::text[]))`
+      sql<boolean>`(games.home_team_id = any(${teams}::text[]) or games.away_team_id = any(${teams}::text[]) or games.division_id = any(${divisions}::text[]) or (games.cross_division_id = any(${divisions}::text[]) and games.counts_in_both))`
     )
   }
   const alternatives: Array<RawBuilder<boolean>> = []
@@ -233,9 +250,7 @@ export async function pendingSchedule(
       existingGameId: terms.gameId ?? request.game_id,
       id: terms.proposedGameId ?? `pending:${request.id}`,
       affectedTeamIds: terms.affectedTeamIds ?? [home.id, away.id],
-      hostDivisionIds:
-        terms.hostDivisionIds ??
-        (terms.game.divisionId == null ? [] : [terms.game.divisionId]),
+      hostDivisionIds: proposalDivisions(terms),
       pendingRequestId: authorized ? request.id : null,
       homeTeamId: home.id,
       awayTeamId: away.id,

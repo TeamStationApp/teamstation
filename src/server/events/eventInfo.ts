@@ -25,6 +25,7 @@ import { asFieldSize } from '../../common/venues'
 import {
   canSeeGame,
   canSeeTeam,
+  gameScope,
   mayViewFullNames,
   openAdds,
   visibleScopes
@@ -130,11 +131,7 @@ export async function resolveEvent(
     .where('id', '=', id)
     .executeTakeFirst()
   if (game == null) throw notFound()
-  const canViewAttendance = canSeeGame(scopes, {
-    homeTeamId: game.home_team_id,
-    awayTeamId: game.away_team_id,
-    divisionId: game.division_id
-  })
+  const canViewAttendance = canSeeGame(scopes, gameScope(game))
   const rights = await scheduleRights(db, fresh.userId, fresh.isAdmin)
   const team = await db
     .selectFrom('teams')

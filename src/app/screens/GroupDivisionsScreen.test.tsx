@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Text } from 'react-native'
+import { Pressable, Text } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type {
@@ -25,7 +25,7 @@ import { layOutEach } from '../../test/revealDom'
 import { tapLabel } from '../../test/venueDom'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { WideTable } from '../components/WideTable'
-import { schedulerRun } from '../scheduling/schedulerRun'
+import { changeRunSetup, schedulerRun } from '../scheduling/schedulerRun'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   columnCells,
@@ -256,6 +256,51 @@ describe('grouping divisions for scheduling', () => {
         heads.find(({ children }) => children === name)?.numberOfLines,
         name
       ).equals(2)
+  })
+
+  it('draws only the divisions that a tap, a group or a setting changes, of all the grid lists', async () => {
+    const { client } = server()
+    await show(client)
+    // A drawing gives a division's button props of its own.
+    const drawn = (): Map<string, unknown> =>
+      new Map(
+        propsOf<{ testID?: string }>(Pressable).flatMap(props =>
+          props.testID?.startsWith('group-division-') === true
+            ? [[props.testID.slice('group-division-'.length), props]]
+            : []
+        )
+      )
+    let before = drawn()
+    expect([...before.keys()]).deep.equals(['W1', 'W2', 'W3', 'E1', 'E2', 'E3'])
+    for (const id of ['W2', 'E1', 'W2']) {
+      await tap(id)
+      const after = drawn()
+      expect(
+        [...after.keys()].filter(key => after.get(key) !== before.get(key))
+      ).deep.equals([id])
+      before = after
+    }
+    // A setting that the grid does not show changes nothing in it.
+    await act(async () => {
+      changeRunSetup(client, WEST, EAST, setup => ({
+        ...setup,
+        divisions: setup.divisions.map(division => ({
+          ...division,
+          participants: 9
+        }))
+      }))
+    })
+    expect([...drawn()]).deep.equals([...before])
+    // Selected already, E1 is grouped with W1; the others stand.
+    await tap('W1')
+    before = drawn()
+    await press('Group Divisions')
+    await settle(300)
+    const after = drawn()
+    expect(cell('E1').getAttribute('aria-label')).equals('E1, in Group 1')
+    expect(
+      [...after.keys()].filter(key => after.get(key) !== before.get(key))
+    ).deep.equals(['W1', 'E1'])
   })
 
   it('groups the selected divisions in a colour of their own, at what a new group plays', async () => {

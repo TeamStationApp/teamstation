@@ -1,5 +1,6 @@
 import type { Kysely } from 'kysely'
 
+import { crossDivisionScope } from '../access'
 import type { Database } from '../db/database'
 
 /**
@@ -13,6 +14,7 @@ export interface GameRecord {
   homeTeamId: string
   awayTeamId: string
   divisionId: string | null
+  crossDivisionId?: string | null
   homeTeam: string
   awayTeam: string
   homeScore: number | null
@@ -45,6 +47,7 @@ export async function gameRecord(
       'games.home_team_id as homeTeamId',
       'games.away_team_id as awayTeamId',
       'games.division_id as divisionId',
+      crossDivisionScope.as('crossDivisionId'),
       'home.name as homeTeam',
       'away.name as awayTeam',
       'games.home_score as homeScore',

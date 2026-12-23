@@ -3,7 +3,13 @@ import type { CompiledQuery } from 'kysely'
 import { describe, it } from 'mocha'
 
 import { withQueryReplies } from '../../test/queryReplies'
-import { divisionParticipants, schedulingTeamsOf } from './divisionTeams'
+import {
+  divisionGameCounts,
+  divisionParticipantCounts,
+  divisionParticipants,
+  divisionResults,
+  schedulingTeamsOf
+} from './divisionTeams'
 
 interface Row {
   division_id: string
@@ -93,6 +99,74 @@ describe('the teams of several divisions', () => {
     await withQueryReplies([], async db => {
       expect((await schedulingTeamsOf(db, [])).size).equals(0)
     })
+  })
+
+  it('leaves a crossover’s visitors to their own division, and counts its result there too', async () => {
+    const statements: string[] = []
+    await withQueryReplies(
+      query => {
+        statements.push(query.sql)
+        return query.sql.startsWith('select "id"') ||
+          query.sql.includes('from "games"')
+          ? []
+          : replies([])(query)
+      },
+      async db => {
+        await schedulingTeamsOf(db, ['majors'])
+        const games = statements.find(sql => sql.includes('from games'))!
+        const [home, away, visitors] = games.split('union all')
+        expect(home).not.includes('cross_division_id')
+        expect(away).includes('and cross_division_id is null')
+        // In their own division, where the game counts in both.
+        expect(visitors).includes('select cross_division_id, away_team_id')
+        expect(visitors).includes('and counts_in_both')
+
+        statements.length = 0
+        await divisionParticipantCounts(db, ['majors', 'minors'])
+        expect(statements.join('\n')).includes('"cross_division_id" is null')
+        expect(statements.join('\n')).includes('"counts_in_both" = ')
+
+        statements.length = 0
+        await divisionResults(db, 'majors')
+        expect(statements[0]).includes(
+          '("division_id" = $1 or ("cross_division_id" = $2 and "counts_in_both" = $3))'
+        )
+      }
+    )
+  })
+
+  it('counts a division’s games and videos with the crossovers that count in it, in one read', async () => {
+    const rows = [
+      { divisionId: 'majors', crossDivisionId: null, videoCount: '2' },
+      { divisionId: 'west', crossDivisionId: 'majors', videoCount: '1' },
+      { divisionId: 'majors', crossDivisionId: 'minors', videoCount: '0' }
+    ]
+    let reads = 0
+    await withQueryReplies(
+      ({ sql }) => {
+        reads++
+        expect(sql).includes(
+          'case when games.counts_in_both then games.cross_division_id end'
+        )
+        expect(sql).matches(
+          /"games"\."cross_division_id" in \(\$\d+, \$\d+, \$\d+\) and "games"\."counts_in_both" = \$\d+/
+        )
+        return rows
+      },
+      async db => {
+        expect(
+          await divisionGameCounts(db, ['majors', 'minors', 'empty'])
+        ).deep.equals(
+          new Map([
+            ['majors', { games: 3, videos: 3 }],
+            ['minors', { games: 1, videos: 0 }]
+          ])
+        )
+        expect(reads).equals(1)
+        expect((await divisionGameCounts(db, [])).size).equals(0)
+        expect(reads).equals(1)
+      }
+    )
   })
 
   it('keeps a team that only plays there among the division’s participants, with each team’s part in it', async () => {
