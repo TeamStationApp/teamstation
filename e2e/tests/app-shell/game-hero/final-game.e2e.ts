@@ -122,7 +122,7 @@ const DRAWS_NOTHING =
  * their new size and place at once: what is in them fades out and in.
  */
 const TAKES_ITS_SIZE_AT_ONCE =
-  /^(event-hero|pill-band(-\w+)?|eventTabContent|plays-stream|plays-halves)$/
+  /^(event-hero|game-hero-replay-row|pill-band(-\w+)?|eventTabContent|plays-stream|plays-halves)$/
 
 /** What each hero says once it has followed, by viewer. */
 type Says = Record<string, HeroSays>
