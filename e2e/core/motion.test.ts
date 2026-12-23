@@ -13,6 +13,7 @@ import {
   checkMotion,
   fileSafe,
   MotionError,
+  type MotionFlag,
   type MotionFrame,
   type MotionPage,
   type MotionSamples,
@@ -214,6 +215,43 @@ describe('analyzeMotion', () => {
     ).to.deep.equal([])
   })
 
+  it('flags a view put whole where its clip hides it in one frame, though what holds it then carries it on', () => {
+    // A card's old title, drawn below the card as the card slides: 745 px in
+    // one frame, then along with it.
+    const flags = analyzeMotion(
+      samples({
+        title: [
+          at(20),
+          at(20),
+          at(700, 1, 20, 0),
+          at(730, 0.8, 20, 0),
+          at(750, 0.5, 20, 0)
+        ]
+      })
+    )
+    expect(flags.map(f => f.kind)).to.deep.equal(['pop-out'])
+    // Slid out of the clip, or at once from the first frame: clean.
+    for (const series of [
+      [at(100), at(100), at(110, 1, 20, 0.5), at(130, 1, 20, 0), null],
+      [at(100), at(120), at(140, 1, 20, 0), at(150, 1, 20, 0)]
+    ])
+      expect(analyzeMotion(samples({ row: series }))).to.deep.equal([])
+  })
+
+  it('takes a view cut in one frame for one sliding off when what moves with it still shows', () => {
+    // A tab's page slides left: what stood at the edge that cuts it is gone
+    // in the first frame, 120 px on, and the rest of its row is not.
+    const beside = (x: number, shown = 1): Box => [x, 294, 60, 10, 1, shown]
+    const heading = [beside(80), beside(80), beside(-40, 0), beside(-55, 0)]
+    const chevron = [beside(300), beside(300), beside(180), beside(165)]
+    expect(analyzeMotion(samples({ heading, chevron }))).to.deep.equal([])
+    // Alone in its move, it was put there.
+    const still = chevron.map(() => beside(300))
+    expect(
+      analyzeMotion(samples({ heading, chevron: still })).map(f => f.kind)
+    ).to.deep.equal(['pop-out'])
+  })
+
   it('treats an element eased in from off the viewport, starting slowly, as a move', () => {
     // Its first frame in view shows 1 px of it: not yet drawn whole.
     expect(
@@ -362,6 +400,34 @@ describe('analyzeMotion', () => {
       ]
     })
     expect(faded).to.deep.equal([])
+  })
+
+  it('calls a text that takes the place of one still fading in a swap, and a pop-in while that one hardly shows', () => {
+    const ticks = (opacity: number, now = '0:12'): MotionFlag[] =>
+      analyzeMotion({
+        viewport,
+        tracks: {
+          '0': { label: 'clock', text: true, content: '0:11' },
+          '1': { label: 'clock', text: true, content: now, swapOf: '0' }
+        },
+        frames: [
+          { t: -16, boxes: { '0': at(100, opacity / 2) } },
+          { t: 0, boxes: { '0': at(100, opacity) } },
+          { t: 16, boxes: { '1': at(100, 0.97) } },
+          { t: 32, boxes: { '1': at(100) } }
+        ]
+      })
+    for (const opacity of [0.92, 0.5]) {
+      const flags = ticks(opacity)
+      expect(flags.map(f => f.kind)).to.deep.equal(['swap'])
+      expect(flags[0].frames).to.deep.equal([1, 2])
+      expect(flags[0].detail).to.equal(
+        '"clock: 0:11" became "clock: 0:12" at full opacity in one frame'
+      )
+    }
+    expect(ticks(0.49).map(f => f.kind)).to.deep.equal(['pop-in'])
+    // The same words are no swap: they came up to full strength in one frame.
+    expect(ticks(0.5, '0:11').map(f => f.kind)).to.deep.equal(['pop-in'])
   })
 
   it('reads frames that hold only what changed', () => {
