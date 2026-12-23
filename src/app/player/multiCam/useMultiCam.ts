@@ -85,6 +85,7 @@ import {
   type TileBuffer,
   toLeaveOut
 } from './buffering'
+import { gridTrace } from './gridTrace'
 import {
   aspectOf,
   dragSlots,
@@ -735,6 +736,7 @@ export function useMultiCam(
       const seeked = seekedAt.current.get(video.id)
       if (drew == null || (seeked != null && drew < seeked)) continue
       refilling.current.set(video.id, null)
+      gridTrace(() => `refill ${video.id}`)
     }
   }
   /** Where each held tile was last moved to by the gate (`placeHeld`). */
@@ -1203,11 +1205,19 @@ export function useMultiCam(
     if (element.playbackRate !== 1) element.playbackRate = 1
     intents.current.set(video.id, false)
     if (!element.paused) element.pause()
+    gridTrace(
+      () =>
+        `join ${video.id} from ${element.currentTime.toFixed(2)} game ${target.toFixed(2)} lead ${lead.toFixed(2)} late ${lateSec} refilling ${refilling.current.has(video.id)} rs ${element.readyState}`
+    )
     element.currentTime = target + lead
     seekedAt.current.set(video.id, Date.now() + lead * 1000)
     const begun = Date.now()
     const start = (): void => {
       stopJoining(video.id)
+      gridTrace(
+        () =>
+          `joined ${video.id} at ${element.currentTime.toFixed(2)} after ${Date.now() - begun} ms`
+      )
       refilling.current.delete(video.id)
       seekedAt.current.set(video.id, Date.now())
       const go =
@@ -1760,6 +1770,7 @@ export function useMultiCam(
 
   /** Stops every tile where it is, until they all hold enough again. */
   const hold = useCallback((): void => {
+    if (flowing.current) gridTrace(() => 'hold')
     flowing.current = false
     // A join stopped here leaves its tile ahead of the moment, with a grace
     // that still runs: to its lead, and on past it while the game is slow to
@@ -1936,6 +1947,7 @@ export function useMultiCam(
       const out = toLeaveOut(waits, now)
       for (const id of out) {
         leftOut.current.add(id)
+        gridTrace(() => `left out ${id}`)
         shortSince.current.delete(id)
       }
       if (out.length > 0) showLeftOut()
@@ -1978,6 +1990,10 @@ export function useMultiCam(
         setAtWallMs(startAt)
       }
       flowing.current = true
+      gridTrace(
+        () =>
+          `open left out [${[...leftOut.current].join(' ')}] refilling [${[...refilling.current.keys()].join(' ')}] seekHeld ${seekHeld.current}`
+      )
       shortSince.current.clear()
       // The tiles it starts are refilled; one left out keeps its refill for
       // its join (`joinAhead`).
@@ -2058,6 +2074,19 @@ export function useMultiCam(
     // Nothing is inferred while slow motion is stepping the clock itself.
     if (crawl.current != null) return
     const now = Date.now()
+    gridTrace(
+      () =>
+        `tick ${flowing.current ? 'playing' : 'held'} ${chosen
+          .map(video => {
+            const label = `${names.get(video.id) ?? ''}=${video.id}`
+            const tile = elements.current.get(video.id)
+            const game = atWallRef.current
+            if (tile == null || game == null) return `${label} none`
+            const at = wallAt(video, tile.currentTime)
+            return `${label} ${at == null ? '?' : Math.round(at - game)} rs${tile.readyState}${tile.paused ? ' paused' : ''}${tile.seeking === true ? ' seeking' : ''}${joining.current.has(video.id) ? ' joining' : ''}`
+          })
+          .join('; ')}`
+    )
 
     /** What each tile is doing, for `?debug=1`. */
     const showReadout = (clockMs: number, ceiling: number): void => {
@@ -2329,6 +2358,7 @@ export function useMultiCam(
         isReady(bufferAt(video, elements.current.get(id), instant))
       if (video != null && !ready) continue
       leftOut.current.delete(id)
+      gridTrace(() => `rejoin ${id} refilling ${refilling.current.has(id)}`)
       rejoined = true
     }
     if (rejoined) showLeftOut()
@@ -2488,6 +2518,7 @@ export function useMultiCam(
       setAtWallMs(wallMs)
       shortSince.current.clear()
       // The grid lands its tiles from here (`landingStep`).
+      gridTrace(() => `seek to ${new Date(wallMs).toISOString().slice(11, 23)}`)
       landingFrom.current = Date.now()
       landedJoins.current.clear()
       sentAcross.current.clear()

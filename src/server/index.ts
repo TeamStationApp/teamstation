@@ -776,6 +776,14 @@ function runWorker(): void {
   app.set('trust proxy', 'loopback')
   app.disable('x-powered-by')
   app.use(requestLogs)
+  // Throwaway: the grid's trace, for a test server's own log.
+  app.use('/e2e-trace', (req, res) => {
+    const sent = typeof req.query.m === 'string' ? req.query.m : ''
+    for (const line of sent.split('|')) {
+      console.log(`GRID ${line.slice(0, 600)}`)
+    }
+    res.status(204).end()
+  })
   // Development scenarios read which requests arrived: off unless set.
   const recorder = requestRecorder()
   if (recorder != null) app.use(recorder)
