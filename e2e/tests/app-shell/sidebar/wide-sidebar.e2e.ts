@@ -1,11 +1,14 @@
 import { expect } from 'chai'
 
 import type { FixtureAccount } from '../../../core/fixtures'
+import { ACCESSIBILITY_GAP, pageFor } from '../../../core/masonGap'
+import { isWaitTimeout } from '../../../core/masonPage'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { exists, waitForCss } from '../../../core/webReads'
 import { navTabCss } from '../../../rigs/app/navTab'
 import { personApi } from '../../../rigs/app-shell/personApi'
 
@@ -34,7 +37,6 @@ interface Shell {
   /** The administrator signed in, when the shell was opened signed in. */
   admin?: FixtureAccount
   m: WebSession['m']
-  page: WebSession['page']
   origin: string
   tap: (css: string) => Promise<void>
   waitGone: (css: string) => Promise<void>
@@ -50,44 +52,44 @@ async function openShell(
 ): Promise<Shell> {
   if (signedIn) await ctx.fixture('tess')
   const session = await ctx.browser(WIDE)
-  const { m, page } = session
+  const { m } = session
   const origin = ctx.stack.origin
   await m.openLink({ link: origin + path })
   let admin: FixtureAccount | undefined
   if (signedIn) {
     admin = await ctx.signIn('admin', m)
-    await page.waitForSelector('[aria-label^="Account, "]')
+    await waitForCss(session, '[aria-label^="Account, "]')
   }
   return {
     session,
     admin,
     m,
-    page,
     origin,
     tap: async css => {
-      await page.waitForSelector(css)
+      await waitForCss(session, css)
       await m.tapOn({ css, timeout: 15000 })
     },
     waitGone: async css => {
-      await page.waitForSelector(css, { hidden: true })
+      await waitForCss(session, css, { hidden: true })
     },
     resize: async (width, height = 900) => {
       await session.resize({ width, height })
       await pause(200)
     },
     pathIs: async path => {
-      const reached = await page
-        .waitForFunction(
+      try {
+        await session.web.waitFor(
           (wanted: string) => location.pathname === wanted,
-          {},
+          undefined,
           path
         )
-        .then(() => true)
-        .catch(() => false)
-      if (!reached)
+      } catch (error) {
+        // Only the wait running out on a page that answers is a check that failed.
+        if (!isWaitTimeout(error) || error.lastError !== undefined) throw error
         expect.fail(
-          `the page is at ${await page.evaluate(() => location.pathname)}, not ${path}`
+          `the page is at ${await session.web.evaluate(() => location.pathname)}, not ${path}`
         )
+      }
     }
   }
 }
@@ -121,16 +123,18 @@ export default defineHarness({
     breakpoint: async ctx => {
       const s = await openShell(ctx, true)
       try {
-        const { page } = s
+        const { session } = s
         for (const [name, width, height] of [
           ['home-phone', 390, 844],
           ['home-below', 1215, 900]
         ] as const) {
           await s.resize(width, height)
-          expect(await page.$(SIDEBAR), `${width}: no sidebar`).equals(null)
-          await page.waitForSelector(navTabCss('home'))
+          expect(await exists(session, SIDEBAR), `${width}: no sidebar`).equals(
+            false
+          )
+          await waitForCss(session, navTabCss('home'))
           await s.tap(MARK)
-          await page.waitForSelector(PANEL)
+          await waitForCss(session, PANEL)
           await s.tap('[aria-label="Close menu"]')
           await ctx.checkpoint(name, {
             expect: [{ id: 'navigation-sidebar', absent: true }]
@@ -139,20 +143,23 @@ export default defineHarness({
         // An open mark menu must disappear when the sidebar takes over.
         await s.tap(MARK)
         await s.resize(1216)
-        await page.waitForSelector(SIDEBAR)
+        await waitForCss(session, SIDEBAR)
         await s.waitGone(PANEL)
         for (const [name, width] of [
           ['home-boundary', 1216],
           ['home-wide', 1440]
         ] as const) {
           await s.resize(width)
-          const result = await page.$eval(SIDEBAR, node => ({
-            width: node.getBoundingClientRect().width,
-            rows: [
-              ...node.querySelectorAll('[role="button"], [role="tab"]')
-            ].map(row => row.getAttribute('aria-label')),
-            top: node.getBoundingClientRect().top
-          }))
+          const result = await session.web.evaluate((css: string) => {
+            const node = document.querySelector(css)!
+            return {
+              width: node.getBoundingClientRect().width,
+              rows: [
+                ...node.querySelectorAll('[role="button"], [role="tab"]')
+              ].map(row => row.getAttribute('aria-label')),
+              top: node.getBoundingClientRect().top
+            }
+          }, SIDEBAR)
           expect(result.width).equals(256)
           expect(result.rows.slice(0, -1)).deep.equals([
             'Home',
@@ -164,59 +171,61 @@ export default defineHarness({
             'Notifications'
           ])
           expect(result.rows.at(-1)?.startsWith('Account, ')).equals(true)
-          const footer = await page.$eval(
-            '[data-testid="sidebar-account-footer"]',
-            node => {
-              const account = node.querySelector('[aria-label^="Account, "]')!
-              const notification = node.querySelector(
-                '[aria-label="Notifications"]'
-              )!
-              const a = account.getBoundingClientRect()
-              const n = notification.getBoundingClientRect()
-              return {
-                bottom: a.bottom,
-                left: a.left,
-                width: a.width,
-                notificationBottom: n.bottom,
-                top: a.top
-              }
+          const footer = await session.web.evaluate(() => {
+            const node = document.querySelector(
+              '[data-testid="sidebar-account-footer"]'
+            )!
+            const account = node.querySelector('[aria-label^="Account, "]')!
+            const notification = node.querySelector(
+              '[aria-label="Notifications"]'
+            )!
+            const a = account.getBoundingClientRect()
+            const n = notification.getBoundingClientRect()
+            return {
+              bottom: a.bottom,
+              left: a.left,
+              width: a.width,
+              notificationBottom: n.bottom,
+              top: a.top
             }
-          )
+          })
           expect(footer.bottom).greaterThan(870)
           expect(footer.bottom).lessThanOrEqual(900)
           expect(footer.left).lessThan(20)
           expect(footer.width).greaterThan(220)
           expect(footer.notificationBottom).lessThanOrEqual(footer.top)
           expect(
-            await page.$$eval(
-              '[aria-label^="Account, "]',
-              nodes => nodes.length
+            await session.web.evaluate(
+              () =>
+                document.querySelectorAll('[aria-label^="Account, "]').length
             )
           ).equals(1)
-          const headerMark = await page.$eval(
-            '[data-testid="sidebar-header-mark"]',
-            node => {
-              const rect = node.getBoundingClientRect()
-              return { x: rect.x, bottom: rect.bottom }
-            }
-          )
+          const headerMark = await session.web.evaluate(() => {
+            const rect = document
+              .querySelector('[data-testid="sidebar-header-mark"]')!
+              .getBoundingClientRect()
+            return { x: rect.x, bottom: rect.bottom }
+          })
           expect(headerMark.x).lessThan(256)
           expect(result.top).greaterThanOrEqual(headerMark.bottom)
-          const ask = await page.$eval(
-            ASK_TESS,
-            node => node.getBoundingClientRect().x
+          const ask = await session.web.evaluate(
+            (css: string) =>
+              document.querySelector(css)!.getBoundingClientRect().x,
+            ASK_TESS
           )
           expect(ask).greaterThan(width / 2)
-          expect(await page.$(MARK)).equals(null)
+          expect(await exists(session, MARK)).equals(false)
           expect(
-            await page.$$eval('[role="tab"]', nodes => nodes.length)
+            await session.web.evaluate(
+              () => document.querySelectorAll('[role="tab"]').length
+            )
           ).equals(5)
           await s.tap('[data-testid="sidebar-header-mark"]')
           await pause(400)
-          expect(await page.$(PANEL)).equals(null)
-          expect(await page.$('[aria-label="Close build information"]')).equals(
-            null
-          )
+          expect(await exists(session, PANEL)).equals(false)
+          expect(
+            await exists(session, '[aria-label="Close build information"]')
+          ).equals(false)
           await ctx.checkpoint(name, {
             expect: [
               { id: 'navigation-sidebar' },
@@ -239,7 +248,7 @@ export default defineHarness({
     'rows-and-routes': async ctx => {
       const s = await openShell(ctx, true)
       try {
-        const { m, page } = s
+        const { m, session } = s
         // Chat asks a person's age once, in a sheet whose scrim declines it
         // and goes back a tab: a sidebar row tapped while it slides up lands
         // on the scrim. The administrator has answered, as a returning
@@ -251,7 +260,7 @@ export default defineHarness({
           `the age answered: ${aged.status} ${aged.text}`
         ).equals(true)
         await m.openLink({ link: s.origin + '/' })
-        await page.waitForSelector('[aria-label^="Account, "]')
+        await waitForCss(session, '[aria-label^="Account, "]')
         await s.tap(`${SIDEBAR} [aria-label="About TeamStation"]`)
         await s.tap('[aria-label="Close build information"]')
         // A sidebar row tapped while the sheet still fades out lands on it.
@@ -281,14 +290,14 @@ export default defineHarness({
         // The narrow header keeps its account menu.
         await s.resize(390, 844)
         await s.tap('[aria-label^="Account, "]')
-        await page.waitForSelector(PANEL)
+        await waitForCss(session, PANEL)
         await s.tap('[aria-label="Account"]')
         await s.waitGone(PANEL)
         await s.resize(1440)
 
         // The accessibility tree announces waiting notifications only when
         // some are pending, as the summary the page reads says.
-        const cdp = await page.createCDPSession()
+        const cdp = await pageFor(session, ACCESSIBILITY_GAP).createCDPSession()
         try {
           for (const pending of [true, false]) {
             await m.clearNetworkMocks()
@@ -303,7 +312,7 @@ export default defineHarness({
             })
             await m.openLink({ link: s.origin + '/' })
             const label = pending ? 'Notifications waiting' : 'Notifications'
-            await page.waitForSelector(`${SIDEBAR} [aria-label="${label}"]`)
+            await waitForCss(session, `${SIDEBAR} [aria-label="${label}"]`)
             const { nodes } = await cdp.send('Accessibility.getFullAXTree')
             expect(
               nodes.some(
@@ -313,9 +322,10 @@ export default defineHarness({
               `a button named "${label}"`
             ).equals(true)
             expect(
-              (await page.$(
+              await exists(
+                session,
                 `${SIDEBAR} [data-testid="notification-pending-dot"]`
-              )) != null
+              )
             ).equals(pending)
           }
         } finally {
@@ -329,15 +339,14 @@ export default defineHarness({
     'short-window': async ctx => {
       const s = await openShell(ctx, true)
       try {
-        const { page } = s
+        const { session } = s
         await s.resize(1440, 420)
-        const shortFooter = await page.$eval(
-          '[data-testid="sidebar-account-footer"]',
-          node => {
-            const box = node.getBoundingClientRect()
-            return { top: box.top, bottom: box.bottom }
-          }
-        )
+        const shortFooter = await session.web.evaluate(() => {
+          const box = document
+            .querySelector('[data-testid="sidebar-account-footer"]')!
+            .getBoundingClientRect()
+          return { top: box.top, bottom: box.bottom }
+        })
         expect(shortFooter.top).greaterThan(48)
         expect(shortFooter.bottom).lessThanOrEqual(420)
         await s.tap(`${SIDEBAR} [aria-label^="Account, "]`)
@@ -354,19 +363,19 @@ export default defineHarness({
     'tess-boundary': async ctx => {
       const s = await openShell(ctx, true)
       try {
-        const { m, page } = s
+        const { m, session } = s
         await s.resize(1216)
         await s.tap(`${SIDEBAR} ${navTabCss('home')}`)
         await s.tap(ASK_TESS)
-        await page.waitForSelector(COLUMN)
+        await waitForCss(session, COLUMN)
         const frame = async (): Promise<{
           x: number
           width: number
           paneX: number
           paneWidth: number
         }> =>
-          await page.$eval(COLUMN, node => {
-            const rect = node.getBoundingClientRect()
+          await session.web.evaluate((css: string) => {
+            const rect = document.querySelector(css)!.getBoundingClientRect()
             const pane = document
               .querySelector('[data-testid="navigation-scenes"]')!
               .getBoundingClientRect()
@@ -376,7 +385,13 @@ export default defineHarness({
               paneX: pane.x,
               paneWidth: pane.width
             }
-          })
+          }, COLUMN)
+        const draft = async (): Promise<string> =>
+          await session.web.evaluate(
+            (css: string) =>
+              document.querySelector<HTMLTextAreaElement>(css)!.value,
+            DRAFT
+          )
         expect(await frame()).deep.equals({
           x: 816,
           width: 400,
@@ -384,8 +399,8 @@ export default defineHarness({
           paneWidth: 560
         })
         await s.resize(1440)
-        const rightPanel = await page.$eval(COLUMN, node => {
-          const r = node.getBoundingClientRect()
+        const rightPanel = await session.web.evaluate((css: string) => {
+          const r = document.querySelector(css)!.getBoundingClientRect()
           const mark = document.querySelector(
             '[data-testid="sidebar-header-mark"]'
           )!
@@ -399,7 +414,7 @@ export default defineHarness({
             headerLeft: header.left,
             headerRight: header.right
           }
-        })
+        }, COLUMN)
         expect(rightPanel).deep.equals({
           top: 0,
           bottom: 900,
@@ -413,16 +428,14 @@ export default defineHarness({
         await m.inputText({ text: 'Keep this draft', css: DRAFT })
         await s.resize(1215)
         await s.resize(1216)
-        expect(await page.$eval(DRAFT, node => node.value)).equals(
-          'Keep this draft'
-        )
+        expect(await draft()).equals('Keep this draft')
         // The divider takes the keyboard: Left widens her column by 16.
         await m.evalBrowserScript({
           script:
             'document.querySelector(\'[data-testid="Tess divider"]\').focus()'
         })
         await m.pressKey({ key: 'left' })
-        await page.waitForFunction(
+        await session.web.waitFor(
           () =>
             document
               .querySelector('[data-testid="Tess column"]')!
@@ -430,7 +443,7 @@ export default defineHarness({
         )
         expect((await frame()).width).equals(416)
         await m.pressKey({ key: 'right' })
-        await page.waitForFunction(
+        await session.web.waitFor(
           () =>
             document
               .querySelector('[data-testid="Tess column"]')!
@@ -439,20 +452,20 @@ export default defineHarness({
         expect((await frame()).width).equals(400)
         expect((await frame()).paneWidth).greaterThanOrEqual(520)
         await s.resize(390, 844)
-        await page.waitForSelector('[data-testid="Tess layer"]')
-        const layer = await page.$eval('[data-testid="Tess layer"]', node => {
-          const r = node.getBoundingClientRect()
+        await waitForCss(session, '[data-testid="Tess layer"]')
+        const layer = await session.web.evaluate(() => {
+          const r = document
+            .querySelector('[data-testid="Tess layer"]')!
+            .getBoundingClientRect()
           return { x: r.x, y: r.y, width: r.width, height: r.height }
         })
         expect(layer).deep.equals({ x: 0, y: 0, width: 390, height: 844 })
         await ctx.checkpoint('tess-phone', { expect: [{ id: 'Tess layer' }] })
         await s.resize(1024)
-        await page.waitForSelector('[data-testid="Tess layer"]')
+        await waitForCss(session, '[data-testid="Tess layer"]')
         await s.resize(1025)
-        await page.waitForSelector(COLUMN)
-        expect(await page.$eval(DRAFT, node => node.value)).equals(
-          'Keep this draft'
-        )
+        await waitForCss(session, COLUMN)
+        expect(await draft()).equals('Keep this draft')
         await s.tap('[aria-label="Close Tess"]')
         await s.waitGone(COLUMN)
       } finally {
@@ -462,8 +475,8 @@ export default defineHarness({
     'signed-out': async ctx => {
       const s = await openShell(ctx, false, '/sign-in')
       try {
-        const { m, page } = s
-        await page.waitForSelector('[aria-label="E-mail address"]')
+        const { m, session } = s
+        await waitForCss(session, '[aria-label="E-mail address"]')
         await s.waitGone(SIDEBAR)
         await s.waitGone(ASK_TESS)
         await ctx.checkpoint('signed-out', {
@@ -472,7 +485,7 @@ export default defineHarness({
         await s.tap('[aria-label="About TeamStation"]')
         await s.tap('[aria-label="Close build information"]')
         await m.openLink({ link: s.origin + '/discover' })
-        await page.waitForSelector('[data-testid="navigation-scenes"]')
+        await waitForCss(session, '[data-testid="navigation-scenes"]')
         await s.waitGone(SIDEBAR)
       } finally {
         await s.session.close()

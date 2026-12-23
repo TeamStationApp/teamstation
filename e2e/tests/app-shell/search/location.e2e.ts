@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 
-import type { WebSession } from '../../../core/spec'
+import type { Web } from '../../../core/webReads'
 import {
   answered,
   byLabel,
@@ -31,10 +31,14 @@ const COVERS = [
 ]
 
 /** The suggested place pills, in order. */
-async function placePills(web: WebSession): Promise<string[]> {
-  return (await web.page.evaluate(
-    `[...document.querySelectorAll('[data-testid="location-suggestions"] [data-testid="location-pill"]')].map(node => node.textContent)`
-  )) as string[]
+async function placePills(web: Web): Promise<string[]> {
+  return await web.web.evaluate(() =>
+    [
+      ...document.querySelectorAll(
+        '[data-testid="location-suggestions"] [data-testid="location-pill"]'
+      )
+    ].map(node => node.textContent!)
+  )
 }
 
 /**

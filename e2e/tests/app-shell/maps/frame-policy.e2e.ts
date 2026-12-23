@@ -1,7 +1,9 @@
 import { expect } from 'chai'
 
+import { FRAME_SCRIPT_GAP, pageFor, TAB_LOG_GAP } from '../../../core/masonGap'
 import { eventually } from '../../../core/readback'
 import { defineHarness } from '../../../core/spec'
+import { exists } from '../../../core/webReads'
 import {
   APP_PANEL,
   EVENT_MAP,
@@ -75,9 +77,8 @@ export default defineHarness({
       // The field's map draws under the policy, and its pin drags and saves.
       const run = await openMaps(ctx)
       try {
-        const { page } = run
         const paths = mapPaths(run.world.ids)
-        const { inMapFrame, isMapFrame, mapFrameOf } =
+        const { inMapFrame, mapFrameOf } =
           await import('../../../../src/test/mapFrameProbe')
         await keyVenue(run)
         await run.visit(paths.field)
@@ -86,9 +87,11 @@ export default defineHarness({
         // blank box.
         const drawn = await pin(run)
         expect(drawn.draggable).equals(true)
-        expect(page.frames().find(isMapFrame), 'the map frame').not.equals(
-          undefined
-        )
+        expect(
+          await exists(run.session, 'iframe[src$="/mapFrame.html"]'),
+          'the map frame'
+        ).equals(true)
+        const page = pageFor(run.session, FRAME_SCRIPT_GAP)
         expect(await inMapFrame(page, 'self.origin')).equals('null')
         await scrollToMiddle(run, PIN_MAP)
         await ctx.checkpoint('field-map', { expect: [{ id: 'pin-map' }] })
@@ -143,21 +146,22 @@ export default defineHarness({
       // opens a tab of its own, and failed tiles recover through its Retry.
       const run = await openMaps(ctx)
       try {
-        const { m, page } = run
+        const { m } = run
         const paths = mapPaths(run.world.ids)
         const { inMapFrame, waitInMapFrame } =
           await import('../../../../src/test/mapFrameProbe')
         await run.visit(paths.game)
+        const page = pageFor(run.session, FRAME_SCRIPT_GAP)
         await waitInMapFrame(page, 'window.eventMap!=null')
         await scrollToMiddle(run, EVENT_MAP)
         const before = await inMapFrame<{ lng: number }>(
           page,
           'window.eventMap.getCenter()'
         )
-        const box = await page.$eval(EVENT_MAP, node => {
-          const r = node.getBoundingClientRect()
+        const box = await run.session.web.evaluate((css: string) => {
+          const r = document.querySelector(css)!.getBoundingClientRect()
           return { x: r.x, y: r.y, width: r.width, height: r.height }
-        })
+        }, EVENT_MAP)
         const middle = Math.round(box.y + box.height / 2)
         await m.dragAndDrop({
           from: { point: `${Math.round(box.x + box.width * 0.7)}, ${middle}` },
@@ -175,7 +179,7 @@ export default defineHarness({
         })
         // An attribution link opens a tab of its own and leaves the map
         // drawn. That tab is outside the app, so it is closed as found.
-        const opened = page
+        const opened = pageFor(run.session, TAB_LOG_GAP)
           .browser()
           .waitForTarget(target => target.url().includes('openstreetmap'), {
             timeout: 15000
@@ -213,7 +217,6 @@ export default defineHarness({
       // there.
       const run = await openMaps(ctx)
       try {
-        const { page } = run
         const paths = mapPaths(run.world.ids)
         const { waitInMapFrame } =
           await import('../../../../src/test/mapFrameProbe')
@@ -237,7 +240,7 @@ export default defineHarness({
         await run.answer()
         await run.visit(paths.field)
         await waitInMapFrame(
-          page,
+          pageFor(run.session, FRAME_SCRIPT_GAP),
           `document.querySelector('#failed:not([hidden])')!=null`
         )
         run.answers.frame = 'fails'
@@ -253,7 +256,7 @@ export default defineHarness({
       // The frame cannot reach the app, and the app's policy is as built.
       const run = await openMaps(ctx)
       try {
-        const { m, page } = run
+        const { m, session } = run
         const { inMapFrame } =
           await import('../../../../src/test/mapFrameProbe')
         const { cspFor, finishAppBannerScript, integrityOf } =
@@ -261,9 +264,10 @@ export default defineHarness({
         await keyVenue(run)
         await run.visit(mapPaths(run.world.ids).field)
         await pin(run)
-        const policy = await page.$eval(
-          'meta[http-equiv="Content-Security-Policy"]',
-          node => node.getAttribute('content')
+        const policy = await session.web.evaluate(() =>
+          document
+            .querySelector('meta[http-equiv="Content-Security-Policy"]')!
+            .getAttribute('content')
         )
         expect(policy).not.equals(null)
         // The policy the build was made with, from the origins it names: the
@@ -283,6 +287,7 @@ export default defineHarness({
         // Google's fonts are the page's own; nothing else of Google's may be
         // named, wildcards included.
         expect(googleSourcesBeyondFonts(policy!)).deep.equals([])
+        const page = pageFor(session, FRAME_SCRIPT_GAP)
         for (const read of ['parent.document.title', 'localStorage.length'])
           expect(
             await inMapFrame(
@@ -302,12 +307,12 @@ export default defineHarness({
         // Opened as a page of its own, the frame's document runs nothing it
         // is sent.
         await run.visit('/mapFrame.html')
-        expect(await page.evaluate(() => self.origin)).not.equals('null')
+        expect(await session.web.evaluate(() => self.origin)).not.equals('null')
         await m.evalBrowserScript({
           script: `window.postMessage({type:'teamstation:mapDocument',html:'<p id="written"></p>'},'*')`
         })
         await pause(300)
-        expect(await page.$('#written')).equals(null)
+        expect(await exists(session, '#written')).equals(false)
       } finally {
         await run.session.close()
       }
