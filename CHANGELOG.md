@@ -105,6 +105,8 @@
 - added: Dictation: "5-4 double play" and "1-2-3 double play" score the plays the Double Play menu does, a 5-4 with the batter safe at first
 - added: Create Game can leave a team as TBD: the game is scheduled with TBD on that side, and the team is chosen later in Game Settings.
 - added: Scoring a game whose team is still TBD plays it against a placeholder team named TBD.
+- changed: Choosing a team or a field for a game, or a time zone: on a phone or tablet the search field sits at the bottom of the screen, within reach of your thumb; each team or venue found is a card of its own; and the suggestions, results and Create Placeholder Team fade and move into place as you search
+- changed: Create Game, Game Settings, a team's or division's game proposals and the game page fade and move from one state to the next instead of jumping: swapping home and away slides the two teams past each other, and a proposal that comes or goes grows in or shrinks away
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: A league's Divisions tab lists its seasons and the divisions with none together, the latest start first, and holds the Auto-Scheduler
 - changed: A league's Teams tab lists the most recent teams first, by their newest division's start date, or the day a team was made when no division of it has dates; it shows five, and More adds ten at a time; a team's divisions read newest first, with their dates when two have the same name
