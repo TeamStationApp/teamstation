@@ -976,7 +976,7 @@ describe('fixture worlds', function () {
     )
   })
 
-  it('tbd-opponent gives Ravens a coach and a scorekeeper, Herons a coach, each team nine players, their season its administrator and scorekeeper, and a field, but no game', async function () {
+  it('tbd-opponent gives Ravens a coach and a scorekeeper, Herons a coach, each team nine players, their season its administrator, its scorekeeper and two members, and a field, but no game', async function () {
     const world = await runTbdOpponent({
       db: the(),
       mailbox: MAILBOX,
@@ -1048,6 +1048,14 @@ describe('fixture worlds', function () {
       { user_id: accounts.ravensScorekeeper.userId, team_id: ids.ravens },
       { user_id: accounts.heronsCoach.userId, team_id: ids.herons }
     ])
+    const seasonMembers = await the()
+      .selectFrom('season_members')
+      .select('user_id')
+      .where('season_id', '=', ids.season)
+      .execute()
+    expect(seasonMembers.map(row => row.user_id).sort()).deep.equals(
+      [accounts.heronsCoach.userId, accounts.seasonScorekeeper.userId].sort()
+    )
     const seasonTeams = await the()
       .selectFrom('season_teams')
       .select(['team_id', 'active'])
