@@ -98,8 +98,19 @@ export function asGameScheduling(raw: unknown): ReturnType<
   typeof asGameSchedulingBase
 > & {
   field?: GameFieldSummary | null
+  /**
+   * For a game between two divisions of a run, the division it is not filed
+   * in, whose administrators approve too. Older servers send none.
+   */
+  crossDivisionId?: string
 } {
-  const scheduling = asGameSchedulingBase(raw)
+  const scheduling = {
+    ...asGameSchedulingBase(raw),
+    ...(isRecord(raw) &&
+      typeof raw.crossDivisionId === 'string' && {
+        crossDivisionId: raw.crossDivisionId
+      })
+  }
   if (!isRecord(raw) || raw.field === undefined) return scheduling
   return {
     ...scheduling,
