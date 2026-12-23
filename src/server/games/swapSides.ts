@@ -41,7 +41,8 @@ export async function maySwapSides(
  * Swaps a game's home and away teams before its first pitch. Everything it
  * keeps about its teams is stored by team (its pregame lineups, its guests
  * and the players left off), so only the two team ids and the scores are
- * exchanged; the lineups digest changes, so a device still holding the old
+ * exchanged, with a crossover's two divisions, filed as it is in its home
+ * team's; the lineups digest changes, so a device still holding the old
  * sides is refused as stale. Pregame lineups still stored by side, as an
  * older post or record left them, are first written by team, as the game
  * stood. The pregame is written in its stored form (`withoutNames`).
@@ -65,7 +66,11 @@ export async function swapGameSides(
   const before = teamsOfRow(game)
   const teams = {
     home_team_id: game.away_team_id,
-    away_team_id: game.home_team_id
+    away_team_id: game.home_team_id,
+    ...(game.cross_division_id != null && {
+      division_id: game.cross_division_id,
+      cross_division_id: game.division_id
+    })
   }
   // The pregame lineups, wherever an older write left them: on the game's
   // at-bat in progress before records lived apart from it.
@@ -117,8 +122,13 @@ export async function swapGameSides(
     .where('game_id', '=', gameId)
     .execute()
   // The teams' lists show the game on its new side, and every screen
-  // holding it reads its sides, lineups and at-bat again.
-  await noteGameFigures(trx, gameId)
+  // holding it reads its sides, lineups and at-bat again. A crossover left
+  // the division it was filed in.
+  await noteGameFigures(
+    trx,
+    gameId,
+    game.cross_division_id == null ? undefined : game
+  )
   await notifyGameChange(trx, { game: gameId, kind: 'game' })
   if (record != null) {
     await notifyPlaysChanged(trx, gameId)

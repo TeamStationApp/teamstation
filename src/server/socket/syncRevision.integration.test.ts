@@ -10,6 +10,7 @@ import {
   testDatabaseUrl
 } from '../../migrate/testDatabase'
 import {
+  addCrossover,
   type CrossDivisionWorld,
   crossDivisionWorld
 } from '../../test/crossDivisionWorld'
@@ -417,12 +418,51 @@ describe('announcing screen scope changes', function () {
       ])
     })
 
+    it('tells a crossover’s away division while it counts there, and once it no longer does', async function () {
+      const { teams } = world
+      const game = await addCrossover(db, world, {
+        home: 'c1',
+        away: 'd1',
+        countsInBoth: true
+      })
+      const told = [
+        { gameId: game },
+        { teamId: teams.c1 },
+        { teamId: teams.d1 },
+        { divisionId: world.c },
+        { divisionId: world.d }
+      ]
+      expect(await noted(game)).to.have.deep.members(told)
+      const was = {
+        home_team_id: teams.c1,
+        away_team_id: teams.d1,
+        division_id: world.c,
+        cross_division_id: world.d,
+        counts_in_both: true
+      }
+      const uncount = async (trx: Kysely<Database>): Promise<void> => {
+        await trx
+          .updateTable('games')
+          .set({ cross_division_id: null, counts_in_both: false })
+          .where('id', '=', game)
+          .execute()
+      }
+      expect(await noted(game, uncount, was)).to.have.deep.members(told)
+      expect(await noted(game)).to.have.deep.members(
+        told.filter(
+          scope => !('divisionId' in scope) || scope.divisionId === world.c
+        )
+      )
+    })
+
     it('tells the divisions a moved game counted in before as well as now', async function () {
       const { games, teams } = world
       const was = {
         home_team_id: teams.d1,
         away_team_id: teams.c1,
-        division_id: world.d
+        division_id: world.d,
+        cross_division_id: null,
+        counts_in_both: false
       }
       try {
         expect(
