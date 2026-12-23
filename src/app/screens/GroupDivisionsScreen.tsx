@@ -42,7 +42,11 @@ import { DangerText } from '../components/DangerText'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { GroupEmblem } from '../components/GroupEmblem'
 import { Moved, MoveScope, useNudge } from '../components/Moved'
-import { EASE_OUT, useReorderedTransition } from '../components/presenceMotion'
+import {
+  EASE_OUT,
+  useReorderedTransition,
+  withFirstFrameTiming
+} from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
 import {
   SpreadsheetCell,
@@ -549,10 +553,11 @@ function useFadedMove<T>(
   const opacity = useSharedValue(1)
   useEffect(() => {
     opacity.value = moves
-      ? withTiming(0, EASE_OUT_MS, finished => {
+      ? withFirstFrameTiming(0, EASE_OUT_MS, finished => {
+          'worklet'
           if (finished === true) scheduleOnRN(take)
         })
-      : withTiming(1, EASE_IN_MS)
+      : withFirstFrameTiming(1, EASE_IN_MS)
   }, [moves, opacity, take])
   const fade = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return { drawn: moves ? last.current.value : value, fade }
@@ -790,7 +795,12 @@ const DivisionCell = React.memo(function DivisionCell({
 function useFade(on: boolean): SharedValue<number> {
   const opacity = useSharedValue(on ? 1 : 0)
   useEffect(() => {
-    opacity.value = withTiming(on ? 1 : 0, on ? EASE_IN_MS : EASE_OUT_MS)
+    // The grid it is in may fade with it: timed from the render, one slow
+    // frame would take away nearly all of both.
+    opacity.value = withFirstFrameTiming(
+      on ? 1 : 0,
+      on ? EASE_IN_MS : EASE_OUT_MS
+    )
   }, [on, opacity])
   return opacity
 }
