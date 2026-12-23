@@ -29,6 +29,11 @@ import {
  * one is, and `offline` from the moment one drops or fails until the next
  * opens.
  *
+ * An ask not answered within `ANSWER_MS`, its connection's opening counted,
+ * is taken for a connection that is gone without saying so (a phone that
+ * changed networks, a handshake that never ended): the socket is dropped as
+ * any other, so the field says it is offline, and asks again.
+ *
  * A socket the server closes with `SEARCH_SIGNED_OUT_CLOSE` (4401: the
  * session it signed in with is no good) is `unauthorized`: it never
  * connects again with that token. It reads `token` every
@@ -44,6 +49,9 @@ export const SEARCH_SIGNED_OUT_CLOSE = 4401
 
 /** How often an `unauthorized` socket reads its token for a new one. */
 export const TOKEN_CHECK_MS = 1000
+
+/** How long the latest ask waits for its answer before it reconnects. */
+export const ANSWER_MS = 10_000
 
 /** One answer, for the latest search. */
 export interface SearchSocketResults {
@@ -63,8 +71,15 @@ export interface SearchSocketOptions {
    */
   token?: () => string | null
   WebSocketImpl?: WebSocketConstructor
+  /** The clock of the reconnects and of the token's checks. */
   setTimer?: (run: () => void, ms: number) => unknown
   clearTimer?: (timer: unknown) => void
+  /**
+   * The clock of an ask's wait for its answer, apart from the reconnects':
+   * it never runs while the server's own delay before one does.
+   */
+  setAnswerTimer?: (run: () => void, ms: number) => unknown
+  clearAnswerTimer?: (timer: unknown) => void
   /**
    * Where a frame or a row it cannot read is reported; `console.warn` by
    * default.
@@ -86,6 +101,8 @@ export class SearchSocket {
   private readonly WebSocketImpl: WebSocketConstructor | undefined
   private readonly setTimer: (run: () => void, ms: number) => unknown
   private readonly clearTimer: (timer: unknown) => void
+  private readonly setAnswerTimer: (run: () => void, ms: number) => unknown
+  private readonly clearAnswerTimer: (timer: unknown) => void
   private readonly log: (line: string) => void
   private readonly resultListeners = new Set<
     (results: SearchSocketResults) => void
@@ -101,8 +118,14 @@ export class SearchSocket {
   private state: SearchSocketStatus = 'connecting'
   private closed = false
   private attempt = 0
-  private rateLimited = false
+  /**
+   * Whether to go on backing off through an open connection until one
+   * answers: the last was rate limited, or left an ask unanswered.
+   */
+  private backingOff = false
   private timer: unknown
+  /** Runs while the latest ask waits for its answer. */
+  private waiting: unknown
   /** The ask the field shows now, sent again after a reconnect. */
   private current: SearchAsk | undefined
   /** The last `seq` sent. */
@@ -115,13 +138,15 @@ export class SearchSocket {
     this.url = options.url
     this.token = options.token ?? (() => null)
     this.WebSocketImpl = options.WebSocketImpl
-    this.setTimer =
-      options.setTimer ?? ((run, ms) => globalThis.setTimeout(run, ms))
-    this.clearTimer =
-      options.clearTimer ??
-      (timer => {
-        globalThis.clearTimeout(timer as ReturnType<typeof setTimeout>)
-      })
+    const setTimer = (run: () => void, ms: number): unknown =>
+      globalThis.setTimeout(run, ms)
+    const clearTimer = (timer: unknown): void => {
+      globalThis.clearTimeout(timer as ReturnType<typeof setTimeout>)
+    }
+    this.setTimer = options.setTimer ?? setTimer
+    this.clearTimer = options.clearTimer ?? clearTimer
+    this.setAnswerTimer = options.setAnswerTimer ?? setTimer
+    this.clearAnswerTimer = options.clearAnswerTimer ?? clearTimer
     this.log =
       options.log ??
       (line => {
@@ -148,6 +173,8 @@ export class SearchSocket {
     this.seq++
     if (this.state === 'unauthorized') this.checkToken()
     else this.sendCurrent()
+    // Also on a connection still signing in again.
+    this.awaitAnswer()
     return this.seq
   }
 
@@ -184,6 +211,7 @@ export class SearchSocket {
     this.closed = true
     if (this.timer != null) this.clearTimer(this.timer)
     this.timer = undefined
+    this.stopWaiting()
     const socket = this.socket
     this.socket = undefined
     if (socket != null) {
@@ -207,6 +235,25 @@ export class SearchSocket {
     this.socket.send(JSON.stringify(frame))
   }
 
+  /** Gives the latest ask its time, on an open or opening connection. */
+  private awaitAnswer(): void {
+    this.stopWaiting()
+    const socket = this.socket
+    if (socket == null || this.current == null) return
+    this.waiting = this.setAnswerTimer(() => {
+      this.waiting = undefined
+      if (this.socket !== socket) return
+      this.backingOff = true
+      this.dropped(socket)
+      socket.close()
+    }, ANSWER_MS)
+  }
+
+  private stopWaiting(): void {
+    if (this.waiting != null) this.clearAnswerTimer(this.waiting)
+    this.waiting = undefined
+  }
+
   private connect(): void {
     this.timer = undefined
     if (this.closed) return
@@ -223,14 +270,16 @@ export class SearchSocket {
             headers: { Authorization: `Bearer ${token}` }
           })
     this.socket = socket
+    this.awaitAnswer()
     socket.onopen = () => {
       if (this.socket !== socket) return
-      if (!this.rateLimited) this.attempt = 0
+      if (!this.backingOff) this.attempt = 0
       this.setStatus('open')
       // Whatever the last connection was asked, this one answers afresh.
       if (this.current != null) {
         this.seq++
         this.sendCurrent()
+        this.awaitAnswer()
       }
     }
     socket.onmessage = event => {
@@ -251,7 +300,7 @@ export class SearchSocket {
         const retry = /^Try again in (\d{1,6}) seconds$/.exec(
           close.reason ?? ''
         )
-        this.rateLimited = true
+        this.backingOff = true
         this.dropped(socket, retry == null ? 0 : Number(retry[1]) * 2000)
       } else this.dropped(socket)
     }
@@ -265,6 +314,7 @@ export class SearchSocket {
     if (this.socket !== socket) return
     this.detach(socket)
     this.socket = undefined
+    this.stopWaiting()
     if (this.closed) return
     if (this.timer != null) this.clearTimer(this.timer)
     this.setStatus('unauthorized')
@@ -296,6 +346,7 @@ export class SearchSocket {
     if (this.socket !== socket) return
     this.detach(socket)
     this.socket = undefined
+    this.stopWaiting()
     if (this.closed) return
     this.setStatus('offline')
     const delay =
@@ -311,11 +362,16 @@ export class SearchSocket {
     )
   }
 
+  /**
+   * Hears no more from `socket`. Its errors keep a handler that does nothing:
+   * one closed while still connecting reports one, which in Node, with none
+   * to hear it, is uncaught.
+   */
   private detach(socket: WebSocketLike): void {
     socket.onopen = null
     socket.onmessage = null
     socket.onclose = null
-    socket.onerror = null
+    socket.onerror = () => undefined
   }
 
   private received(data: unknown): void {
@@ -333,14 +389,16 @@ export class SearchSocket {
       this.log(`search: unreadable frame: ${String(error)}`)
       return
     }
-    this.rateLimited = false
+    this.backingOff = false
     this.attempt = 0
     if (frame.type === 'error') {
       if (frame.seq != null && frame.seq !== this.seq) return
+      this.stopWaiting()
       for (const listener of [...this.errorListeners]) listener(frame)
       return
     }
     if (frame.seq !== this.seq) return
+    this.stopWaiting()
     const results: SearchSocketResults = {
       seq: frame.seq,
       stage: frame.stage,

@@ -8,6 +8,7 @@ import type {
   SearchResultsFrame
 } from './search/types'
 import {
+  ANSWER_MS,
   SEARCH_SIGNED_OUT_CLOSE,
   SearchSocket,
   type SearchSocketResults,
@@ -38,16 +39,28 @@ class FakeSocket implements WebSocketLike {
     this.sent.push(JSON.parse(data) as Record<string, unknown>)
   }
 
+  /** Closed while connecting, it reports an error, as Node's `ws` does. */
   close(code?: number): void {
     this.closedWith = code ?? 1005
+    if (this.opened) return
+    if (this.onerror == null)
+      throw new Error('Closed while connecting, with nobody to hear its error')
+    const heard = this.onerror
+    this.opened = true
+    heard({})
   }
 
+  /** Whether it is past connecting. */
+  private opened = false
+
   open(): void {
+    this.opened = true
     this.onopen?.({})
   }
 
-  drop(code?: number): void {
-    this.onclose?.(code == null ? {} : { code })
+  drop(code?: number, reason?: string): void {
+    this.opened = true
+    this.onclose?.(code == null ? {} : { code, reason })
   }
 
   fail(): void {
@@ -61,18 +74,34 @@ class FakeSocket implements WebSocketLike {
   }
 }
 
-/** Timers the test fires by hand, in the order they were set. */
+/**
+ * Timers the test fires by hand, in the order they were set. The wait for an
+ * answer has its own clock, which `expire` runs out.
+ */
 function manualTimers(): {
   delays: number[]
   fire: () => void
+  /** Runs out the latest ask's wait for its answer; false with none on. */
+  expire: () => boolean
   pending: () => number
   setTimer: (run: () => void, ms: number) => unknown
   clearTimer: (timer: unknown) => void
+  setAnswerTimer: (run: () => void, ms: number) => unknown
+  clearAnswerTimer: (timer: unknown) => void
 } {
   const waiting = new Map<number, () => void>()
+  const answers = new Map<number, () => void>()
   const delays: number[] = []
   let next = 1
   return {
+    expire: () => {
+      expect(answers.size, 'one wait at a time').at.most(1)
+      if (answers.size === 0) return false
+      const [[id, run]] = answers
+      answers.delete(id)
+      run()
+      return true
+    },
     delays,
     fire: () => {
       const [id, run] = [...waiting.entries()][0]
@@ -81,13 +110,22 @@ function manualTimers(): {
     },
     pending: () => waiting.size,
     setTimer: (run, ms) => {
-      delays.push(ms)
       const id = next++
+      delays.push(ms)
       waiting.set(id, run)
       return id
     },
     clearTimer: timer => {
       waiting.delete(timer as number)
+    },
+    setAnswerTimer: (run, ms) => {
+      expect(ms).equals(ANSWER_MS)
+      const id = next++
+      answers.set(id, run)
+      return id
+    },
+    clearAnswerTimer: timer => {
+      answers.delete(timer as number)
     }
   }
 }
@@ -111,6 +149,8 @@ function makeSocket(token?: () => string | null): {
     WebSocketImpl: FakeSocket,
     setTimer: timers.setTimer,
     clearTimer: timers.clearTimer,
+    setAnswerTimer: timers.setAnswerTimer,
+    clearAnswerTimer: timers.clearAnswerTimer,
     log: line => logged.push(line)
   })
   const results: SearchSocketResults[] = []
@@ -328,6 +368,109 @@ describe('SearchSocket', function () {
     expect(results).length(1)
     last().drop()
     expect(timers.delays.at(-1)).equals(1000)
+  })
+
+  it('takes an ask left unanswered for a dead connection: says it is offline, reconnects and asks again, backing off until answered', function () {
+    const { socket, timers, results, statuses } = makeSocket()
+    // Nothing asked: an idle connection waits for nothing.
+    last().open()
+    expect(timers.expire()).equals(false)
+    socket.search(ask('willie'))
+    const silent = last()
+    expect(timers.expire()).equals(true)
+    expect(silent.closedWith).equals(1005)
+    expect(statuses.at(-1)).equals('offline')
+    expect(timers.delays).deep.equals([1000])
+    // A connection that never opens is given up the same way.
+    timers.fire()
+    const hung = last()
+    expect(hung).not.equals(silent)
+    expect(timers.expire()).equals(true)
+    expect(hung.closedWith).equals(1005)
+    expect(timers.delays).deep.equals([1000, 2000])
+    // One that opens and says nothing does not start the schedule over.
+    timers.fire()
+    last().open()
+    expect(statuses.at(-1)).equals('open')
+    expect(timers.expire()).equals(true)
+    expect(timers.delays).deep.equals([1000, 2000, 4000])
+    timers.fire()
+    last().open()
+    expect(last().sent.map(each => each.text)).deep.equals(['willie'])
+    last().receive(answer(socket.latestSeq))
+    expect(results).length(1)
+    // Answered: nothing is waited for, and the schedule starts over.
+    expect(timers.expire()).equals(false)
+    // The dead ones say nothing any more.
+    silent.receive(answer(1))
+    expect(results).length(1)
+    last().drop()
+    expect(timers.delays.at(-1)).equals(1000)
+  })
+
+  it('gives an ask its time while it signs in again: a field refused before anything was typed', function () {
+    let token: string | null = 'tok_dead'
+    const { socket, timers } = makeSocket(() => token)
+    // An expired session is closed at the handshake, with nothing asked.
+    last().drop(SEARCH_SIGNED_OUT_CLOSE)
+    token = 'tok_new'
+    timers.fire()
+    expect(FakeSocket.made).length(2)
+    expect(socket.status).equals('unauthorized')
+    // That handshake hangs, and somebody types meanwhile.
+    socket.search(ask('willie'))
+    const hung = last()
+    expect(timers.expire()).equals(true)
+    expect(hung.closedWith).equals(1005)
+    expect(socket.status).equals('offline')
+    timers.fire()
+    last().open()
+    expect(last().sent.map(each => each.text)).deep.equals(['willie'])
+  })
+
+  it('stops waiting for an answer when the ask is refused, and when it closes', function () {
+    const { socket, timers, errors } = makeSocket()
+    last().open()
+    const seq = socket.search(ask('willie'))
+    last().receive({ type: 'error', seq, code: 'internal', message: 'No' })
+    expect(errors).length(1)
+    expect(timers.expire()).equals(false)
+    socket.search(ask('willie m'))
+    socket.close()
+    expect(timers.expire()).equals(false)
+  })
+
+  it('calls no ask unanswered while the server has told the app to wait, and gives it its whole time after', function () {
+    const { socket, timers } = makeSocket()
+    socket.search(ask('willie'))
+    last().drop(1013, 'Try again in 30 seconds')
+    // Neither the ask before nor one typed meanwhile is waited for.
+    expect(timers.expire()).equals(false)
+    socket.search(ask('willie m'))
+    expect(timers.expire()).equals(false)
+    expect(timers.delays).deep.equals([60000])
+    timers.fire()
+    expect(FakeSocket.made).length(2)
+    last().open()
+    last().receive(answer(socket.latestSeq))
+    expect(timers.expire()).equals(false)
+    expect(timers.pending()).equals(0)
+  })
+
+  it('leaves no timer, and no error unheard, once closed or signed out while it connects', function () {
+    const { socket, timers } = makeSocket()
+    socket.search(ask('willie'))
+    socket.close()
+    expect(last().closedWith).equals(1000)
+    socket.search(ask('willie m'))
+    expect([timers.expire(), timers.pending()]).deep.equals([false, 0])
+    const out = makeSocket(() => 'tok_dead')
+    out.socket.search(ask('willie'))
+    last().drop(SEARCH_SIGNED_OUT_CLOSE)
+    // Only the token is watched, until the field goes.
+    expect([out.timers.expire(), out.timers.pending()]).deep.equals([false, 1])
+    out.socket.close()
+    expect([out.timers.expire(), out.timers.pending()]).deep.equals([false, 0])
   })
 
   it('reconnects after an error, once, though the close follows it', function () {
