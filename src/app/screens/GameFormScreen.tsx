@@ -1,16 +1,31 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   StyleSheet,
   Switch,
   Text,
   View
 } from 'react-native'
+import Animated, {
+  LinearTransition,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
 import type { GameDivision, TeamStationClient } from '../../common/api'
 import type { EventType } from '../../common/eventInfo'
-import { OPEN_SIDE_NAME, wireSideId } from '../../common/openSides'
+import { OPEN_SIDE_NAME, withNamedSides } from '../../common/openSides'
 import type { PublicGroup } from '../../common/publicGroups'
 import {
   resetWarning,
@@ -23,11 +38,23 @@ import { EventArrivalField } from '../components/EventArrivalField'
 import { EventScheduleFields } from '../components/EventScheduleFields'
 import { EventTypeRow } from '../components/EventTypeRow'
 import { EventVenueFields } from '../components/EventVenueFields'
+import {
+  Fading,
+  FadingReveal,
+  FadingText,
+  textOf
+} from '../components/FadingText'
 import { useBackOverride } from '../components/headerSlot'
 import { ListRow } from '../components/ListRow'
+import { useKeptModal } from '../components/Modal'
+import { EASE_OUT } from '../components/presenceMotion'
 import { RadioMark } from '../components/RadioMark'
+import { Reveal, useSettling } from '../components/Reveal'
+import { useBreakpoint } from '../components/useBreakpoint'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
+import { cardGapRem } from '../layout/margins'
 import { offlineCreateFailure } from '../sync/useOffline'
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -86,6 +113,25 @@ function draftFields(value: GameDraft, loaded: LoadedGame): string | undefined {
  */
 const COUNTS_SHARED_NAME = 16
 
+/**
+ * Who is asked for these teams, to begin a sentence: a team's own
+ * administrators, coaches and assistants, and for a placeholder, which has
+ * nobody of its own, the administrators of who keeps it. Empty for no team.
+ */
+function approversOf(teams: TeamChoice[]): string {
+  const own = teams.filter(team => team.custodian == null)
+  const keepers = new Set(teams.flatMap(team => team.custodian?.name ?? []))
+  const asked = [
+    ...(own.length === 0
+      ? []
+      : [
+          `administrator, coach or assistant of ${own.map(team => team.group.name).join(' and ')}`
+        ]),
+    ...[...keepers].map(name => `administrator of ${name}`)
+  ]
+  return asked.length === 0 ? '' : `An ${asked.join(' and an ')}`
+}
+
 const retryKey = (): string =>
   `game-${Date.now()}-${Math.random().toString(36).slice(2)}`
 
@@ -115,6 +161,7 @@ export function GameFormScreen({
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const reduced = useMotionPreference(true)
   const creating = mode.kind === 'create'
   const sourceKind = mode.kind === 'create' ? mode.source.kind : undefined
   const sourceId = mode.kind === 'create' ? mode.source.id : undefined
@@ -141,8 +188,13 @@ export function GameFormScreen({
   const [eventBusy, setEventBusy] = useState(false)
   const eventRetry = useRef<EventCreationRetry | undefined>(undefined)
   const arrivalTouched = useRef(false)
-  const [choosing, setChoosing] = useState<Side>()
-  const [choosingField, setChoosingField] = useState(false)
+  // Each opening of a picker is one of its own (`opening`), so that one
+  // opened as the last leaves starts empty.
+  const openings = useRef(0)
+  const [choosing, setChoosing] = useState<{ side: Side; opening: number }>()
+  const [choosingField, setChoosingField] = useState<number>()
+  const teamPicker = useKeptModal(choosing)
+  const fieldPicker = useKeptModal(choosingField)
   // The groups this person administers, once; `failed` when they could not
   // load, which is not the same as having none.
   const [administered, setAdministered] = useState<
@@ -168,6 +220,9 @@ export function GameFormScreen({
     division: GameDivision['options'][number]
     notice: string
   }>()
+  // What the prompt asked last, which it still says as it leaves.
+  const shownPrompt = useRef(movePrompt)
+  if (movePrompt != null) shownPrompt.current = movePrompt
   /** A move from Counts in on its way: the division it goes to. */
   const [moving, setMoving] = useState<string>()
   /** Why the last move failed, shown beside where it was asked for. */
@@ -250,7 +305,8 @@ export function GameFormScreen({
         const read = await client.group({ kind: 'team', id })
         return {
           group: read.group,
-          canManage: read.canManage || read.canManagePeople === true
+          canManage: read.canManage || read.canManagePeople === true,
+          custodian: read.custodian
         }
       }
       const [home, away, read] = await Promise.all([
@@ -410,10 +466,10 @@ export function GameFormScreen({
       setResetAsked(true)
       return
     }
+    const { homeTeamId, awayTeamId } = withNamedSides(loaded.game)
     await client.swapGameSides(gameId, {
-      // The swap names an open side as its answers do: `''`.
-      homeTeamId: wireSideId(loaded.game.homeTeamId),
-      awayTeamId: wireSideId(loaded.game.awayTeamId),
+      homeTeamId,
+      awayTeamId,
       ...(plays == null
         ? {}
         : { generation: plays.generation, playsDigest: plays.playsDigest })
@@ -591,181 +647,208 @@ export function GameFormScreen({
   })
   const heading = (
     <View ref={handoff.ref} collapsable={false}>
-      <Text style={styles.title} accessibilityRole="header">
+      <FadingText style={styles.title} accessibilityRole="header">
         {title}
-      </Text>
+      </FadingText>
     </View>
   )
-  if (loading || draft == null)
-    return (
-      <Screen onScroll={handoff.handleScroll}>
-        <View style={styles.page}>
-          {heading}
-          {loading ? (
-            <Text style={styles.hint}>
-              {creating ? 'Loading game…' : 'Loading game settings…'}
-            </Text>
-          ) : (
-            <>
-              <Text accessibilityRole="alert" style={styles.error}>
-                {loadError}
-              </Text>
-              <Button
-                label={creating ? 'Retry game' : 'Retry game settings'}
-                onPress={() => {
-                  setRetry(value => value + 1)
-                }}
-              />
-              <CancelAction label="Cancel" onPress={onCancel} />
-            </>
-          )}
+  const gap = theme.rem(cardGapRem(theme, useBreakpoint()))
+  const page = { gap }
+  const cardGap = theme.rem(1)
+  /** Once the game has loaded: the Event Type, the form and its pickers. */
+  const loadedParts = (
+    draft: GameDraft
+  ): Record<'types' | 'form' | 'pickers', React.ReactNode> => {
+    // A saved swap waits for its answer: only the prompt's buttons act.
+    const prompting = movePrompt != null
+    const inert = busy || !permitted || prompting
+    // A scorekeeper who schedules neither team: the swap and Save only. A game
+    // with an open side has no swap-only path: its swap is a proposal
+    // (`onlySwapped`), which only an administrator may send.
+    const swapOnly =
+      loaded != null &&
+      !loaded.canPropose &&
+      loaded.canSwap === true &&
+      loaded.game.homeTeamId != null &&
+      loaded.game.awayTeamId != null
+    // A game scored outside TeamStation keeps its sides.
+    const scoredElsewhere = loaded?.plays?.swap === 'scoredElsewhere'
+    const swapInert =
+      busy || prompting || scoredElsewhere || (!permitted && !swapOnly)
+    // Asked for, and the draft still only swaps the sides: Save resets.
+    const resetShown = resetAsked && onlySwapped()
+    const replaceable = replaceableSides(draft, formMode, loaded)
+    const pickingSide = teamPicker.kept?.side
+    const anchor =
+      pickingSide == null
+        ? undefined
+        : selectorAnchor(draft, pickingSide, formMode, divisionId)
+    const { division } = draft
+    const outsideRange =
+      creating &&
+      division?.startsOn != null &&
+      division.endsOn != null &&
+      (draft.schedule.date < division.startsOn ||
+        draft.schedule.date > division.endsOn)
+    const rangeWarning = JSON.stringify([
+      division?.id,
+      division?.startsOn,
+      division?.endsOn,
+      draft.schedule.date
+    ])
+    const problem = draftProblem(draft, formMode, sourceName, loaded)
+    // Only a named side asks consent: TBD has no team to approve.
+    const named = [draft.away, draft.home].flatMap(choice => {
+      const team = sideTeam(choice)
+      return team == null ? [] : [team]
+    })
+    // A side not chosen yet is no team the division may answer for.
+    const divisionApproves =
+      draft.away != null &&
+      draft.home != null &&
+      named.every(
+        choice =>
+          choice.placeholder == null &&
+          divisionConsentTeams.includes(choice.group.id)
+      )
+    const askers = approversOf(
+      named.filter(choice => !choice.canManage && !divisionApproves)
+    )
+    // Counts in: shown when the teams' divisions for the game differ, and
+    // changeable only while the form holds the game as it loaded.
+    const countsShown =
+      counts?.options.length === 2 &&
+      counts.options[0].divisionId !== counts.options[1].divisionId
+    // Two names too long to share the capsule's line are a list of rows, one
+    // choice a row, so neither is cut short; a name longer than a row wraps.
+    const countsRows =
+      countsShown &&
+      counts.options.some(option => option.name.length > COUNTS_SHARED_NAME)
+    const countsMovable = counts?.canMove === true && counts.movable
+    // Built once a render, and only where Counts in could act on it.
+    const countsUntouched = countsShown && countsMovable && untouched(draft)
+    const countsEditable = countsUntouched && !busy && !prompting
+    // The swap prompt asks for itself while it is open.
+    const countsHint =
+      counts?.canMove !== true || prompting
+        ? undefined
+        : !counts.movable
+          ? 'Counts in can change only before the first pitch.'
+          : !countsUntouched
+            ? 'Save or cancel your changes before changing where this game counts.'
+            : undefined
+    const allowTbd = tbdSides(draft, formMode, loaded)
+    const teamRow = (side: Side): React.ReactElement => {
+      const choice = draft[side]
+      const label = side === 'home' ? 'Home' : 'Away'
+      // Saving only disables the row: it keeps what it opens, and its chevron.
+      const row = {
+        fadesText: true,
+        disabled: busy || prompting,
+        onPress:
+          replaceable.includes(side) && permitted
+            ? () => {
+                // Opening the selector again asks again after a failure.
+                if (administered === 'failed')
+                  setKeepersAsked(value => value + 1)
+                setChoosing({ side, opening: ++openings.current })
+              }
+            : undefined
+      }
+      return choice == null ? (
+        <ListRow
+          title={`Choose ${label} Team`}
+          subtitle={label}
+          emblemIcon="groups"
+          {...row}
+        />
+      ) : isTbd(choice) ? (
+        <ListRow
+          testID={`game-side-tbd-${side}`}
+          title={OPEN_SIDE_NAME}
+          subtitle={`${label} · Team to be decided`}
+          emblemIcon="groups"
+          {...row}
+        />
+      ) : (
+        <ListRow
+          title={choice.group.name}
+          subtitle={`${label}${choice.group.external ? ' · Placeholder' : ''}`}
+          group={{
+            kind: 'team',
+            id: choice.group.id,
+            name: choice.group.name,
+            uri: choice.group.imageUrl
+          }}
+          {...row}
+        />
+      )
+    }
+    // A side's row goes by what it holds, so a swap moves it. Two sides that
+    // hold the same (both TBD, or both unchosen) go by their side: a swap of
+    // them changes nothing. With Reduce Motion on every row stays in its
+    // place, and what it holds gives way there to what it holds next.
+    const heldKey = (side: Side): string =>
+      draft[side] == null ? 'unchosen' : (sideTeamId(draft[side]) ?? 'tbd')
+    const sideRow = (side: Side): React.ReactElement => {
+      const held = heldKey(side)
+      const key = heldKey('home') === heldKey('away') ? `${held} ${side}` : held
+      return reduced ? (
+        <View key={side} testID={`game-side-${side}`}>
+          <Fading id={held}>{teamRow(side)}</Fading>
         </View>
-      </Screen>
+      ) : (
+        <SwappedRow key={key} testID={`game-side-${side}`} side={side}>
+          {teamRow(side)}
+        </SwappedRow>
+      )
+    }
+    // The chosen registry field, named with its venue, and its size.
+    const fieldPlace =
+      draft.field == null
+        ? undefined
+        : placeLabel({
+            name: draft.field.fieldName,
+            venueName: draft.field.venueName,
+            byVenue: draft.field.byVenue
+          })
+    const fieldSize =
+      draft.field == null
+        ? undefined
+        : fieldSizeLabel(draft.field.size as FieldSize)
+    /** A line that comes and goes, and fades to new words. */
+    const line = (
+      testID: string,
+      shown: boolean,
+      words: React.ReactElement,
+      gapBefore = gap,
+      role?: 'alert'
+    ): React.ReactElement => (
+      <FadingReveal
+        testID={testID}
+        id={textOf(words)}
+        shown={shown}
+        gapBefore={gapBefore}
+      >
+        <Text accessibilityRole={role} style={styles.hint}>
+          {words}
+        </Text>
+      </FadingReveal>
     )
-
-  // A saved swap waits for its answer: only the prompt's buttons act.
-  const prompting = movePrompt != null
-  const inert = busy || !permitted || prompting
-  // A scorekeeper who schedules neither team: the swap and Save only. A game
-  // with an open side has no swap-only path: its swap is a proposal
-  // (`onlySwapped`), which only an administrator may send.
-  const swapOnly =
-    loaded != null &&
-    !loaded.canPropose &&
-    loaded.canSwap === true &&
-    loaded.game.homeTeamId != null &&
-    loaded.game.awayTeamId != null
-  // A game scored outside TeamStation keeps its sides.
-  const scoredElsewhere = loaded?.plays?.swap === 'scoredElsewhere'
-  const swapInert =
-    busy || prompting || scoredElsewhere || (!permitted && !swapOnly)
-  // Asked for, and the draft still only swaps the sides: Save resets.
-  const resetShown = resetAsked && onlySwapped()
-  const replaceable = replaceableSides(draft, formMode, loaded)
-  // Counts in: shown when the teams' divisions for the game differ, and
-  // changeable only while the form holds the game as it loaded.
-  const countsShown =
-    counts?.options.length === 2 &&
-    counts.options[0].divisionId !== counts.options[1].divisionId
-  // Two names too long to share the capsule's line are a list of rows, one
-  // choice a row, so neither is cut short; a name longer than a row wraps.
-  const countsRows =
-    countsShown &&
-    counts.options.some(option => option.name.length > COUNTS_SHARED_NAME)
-  const countsMovable = counts?.canMove === true && counts.movable
-  // Built once a render, and only where Counts in could act on it.
-  const countsUntouched = countsShown && countsMovable && untouched(draft)
-  const countsEditable = countsUntouched && !busy && !prompting
-  // The swap prompt asks for itself while it is open.
-  const countsHint =
-    counts?.canMove !== true || prompting
-      ? undefined
-      : !counts.movable
-        ? 'Counts in can change only before the first pitch.'
-        : !countsUntouched
-          ? 'Save or cancel your changes before changing where this game counts.'
-          : undefined
-  const anchor =
-    choosing == null
-      ? undefined
-      : selectorAnchor(draft, choosing, formMode, divisionId)
-  const { division } = draft
-  const outsideRange =
-    creating &&
-    division?.startsOn != null &&
-    division.endsOn != null &&
-    (draft.schedule.date < division.startsOn ||
-      draft.schedule.date > division.endsOn)
-  const rangeWarning = JSON.stringify([
-    division?.id,
-    division?.startsOn,
-    division?.endsOn,
-    draft.schedule.date
-  ])
-  const problem = draftProblem(draft, formMode, sourceName, loaded)
-  // Only a named side asks consent: TBD has no team to approve.
-  const named = [draft.away, draft.home].flatMap(choice => {
-    const team = sideTeam(choice)
-    return team == null ? [] : [team]
-  })
-  const divisionApproves = named.every(
-    choice =>
-      choice.placeholder == null &&
-      divisionConsentTeams.includes(choice.group.id)
-  )
-  const missing = named
-    .filter(choice => !choice.canManage && !divisionApproves)
-    .map(choice => choice.group.name)
-  const allowTbd = tbdSides(draft, formMode, loaded)
-  const teamRow = (side: Side): React.ReactElement => {
-    const choice = draft[side]
-    const label = side === 'home' ? 'Home' : 'Away'
-    const open =
-      replaceable.includes(side) && !inert
-        ? () => {
-            // Opening the selector again asks again after a failure.
-            if (administered === 'failed') setKeepersAsked(value => value + 1)
-            setChoosing(side)
-          }
-        : undefined
-    return choice == null ? (
-      <ListRow
-        title={`Choose ${label} Team`}
-        subtitle={label}
-        emblemIcon="groups"
-        onPress={open}
-      />
-    ) : isTbd(choice) ? (
-      <ListRow
-        testID={`game-side-tbd-${side}`}
-        title={OPEN_SIDE_NAME}
-        subtitle={`${label} · Team to be decided`}
-        emblemIcon="groups"
-        onPress={open}
-      />
-    ) : (
-      <ListRow
-        title={choice.group.name}
-        subtitle={`${label}${choice.group.external ? ' · Placeholder' : ''}`}
-        group={{
-          kind: 'team',
-          id: choice.group.id,
-          name: choice.group.name,
-          uri: choice.group.imageUrl
-        }}
-        onPress={open}
-      />
-    )
-  }
-  // The chosen registry field, named with its venue, and its size.
-  const fieldPlace =
-    draft.field == null
-      ? undefined
-      : placeLabel({
-          name: draft.field.fieldName,
-          venueName: draft.field.venueName,
-          byVenue: draft.field.byVenue
-        })
-  const fieldSize =
-    draft.field == null
-      ? undefined
-      : fieldSizeLabel(draft.field.size as FieldSize)
-  return (
-    <Screen onScroll={handoff.handleScroll}>
-      <View style={styles.page}>
-        {heading}
-        {creating && sourceKind === 'team' && (
-          <EventTypeRow
-            value={eventType}
-            disabled={inert || eventTeam == null || eventBusy}
-            onChange={type => {
-              setEventType(type)
-              if (!arrivalTouched.current)
-                change({ arrival: type === 'game' ? '45' : '0' })
-            }}
-          />
-        )}
-        {eventMode && eventTeam != null ? (
+    return {
+      types: creating && sourceKind === 'team' && (
+        <EventTypeRow
+          value={eventType}
+          disabled={inert || eventTeam == null || eventBusy}
+          onChange={type => {
+            setEventType(type)
+            if (!arrivalTouched.current)
+              change({ arrival: type === 'game' ? '45' : '0' })
+          }}
+        />
+      ),
+      form:
+        eventMode && eventTeam != null ? (
           <EventDetailsForm
             client={client}
             teamId={eventTeam.id}
@@ -801,9 +884,11 @@ export function GameFormScreen({
         ) : (
           <>
             <Card flush>
-              {teamRow('home')}
-              <View style={styles.divider} />
-              {teamRow('away')}
+              {[
+                sideRow('home'),
+                <View key="divider" style={styles.divider} />,
+                sideRow('away')
+              ]}
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Swap home and away"
@@ -907,14 +992,24 @@ export function GameFormScreen({
                       />
                     )}
                   </View>
-                  {!prompting && moveError !== '' && (
+                  <FadingReveal
+                    testID="counts-error"
+                    id={moveError}
+                    shown={!prompting && moveError !== ''}
+                    gapBefore={theme.rem(0.5)}
+                  >
                     <Text accessibilityRole="alert" style={styles.error}>
                       {moveError}
                     </Text>
-                  )}
-                  {countsHint != null && (
+                  </FadingReveal>
+                  <FadingReveal
+                    testID="counts-hint"
+                    id={countsHint ?? ''}
+                    shown={countsHint != null}
+                    gapBefore={theme.rem(0.5)}
+                  >
                     <Text style={styles.hint}>{countsHint}</Text>
-                  )}
+                  </FadingReveal>
                 </View>
               )}
             </Card>
@@ -929,6 +1024,7 @@ export function GameFormScreen({
                 disabled={inert}
               />
               <Pressable
+                testID="game-field"
                 accessibilityRole="button"
                 accessibilityLabel={
                   draft.field == null
@@ -937,7 +1033,7 @@ export function GameFormScreen({
                 }
                 disabled={inert}
                 onPress={() => {
-                  setChoosingField(true)
+                  setChoosingField(++openings.current)
                 }}
                 style={({ pressed }) => [
                   styles.fieldRow,
@@ -946,13 +1042,17 @@ export function GameFormScreen({
                 ]}
               >
                 <Text style={styles.fieldLabel}>FIELD (OPTIONAL)</Text>
-                <Text style={styles.fieldValue}>
+                <FadingText resizes style={styles.fieldValue}>
                   {draft.field == null
                     ? 'Choose a field from the registry'
                     : `${fieldPlace} · ${fieldSize}`}
-                </Text>
+                </FadingText>
               </Pressable>
-              {draft.field != null && (
+              <Reveal
+                testID="game-clear-field"
+                shown={draft.field != null}
+                gapBefore={cardGap}
+              >
                 <Button
                   label="Clear field"
                   kind="text"
@@ -962,7 +1062,7 @@ export function GameFormScreen({
                     change({ field: null })
                   }}
                 />
-              )}
+              </Reveal>
               <EventVenueFields
                 client={client}
                 value={{
@@ -1011,13 +1111,16 @@ export function GameFormScreen({
               />
               {creating && (
                 <>
-                  {division != null && (
-                    <Text style={styles.hint}>
-                      In {division.name}.{' '}
+                  {line(
+                    'game-division-line',
+                    division != null,
+                    <>
+                      In {division?.name}.{' '}
                       {divisionApproves
                         ? 'You can schedule this game for both division participants.'
                         : 'Each team must approve unless you can approve for it.'}
-                    </Text>
+                    </>,
+                    cardGap
                   )}
                   {sourceKind === 'team' && (
                     <TextField
@@ -1029,126 +1132,152 @@ export function GameFormScreen({
                       }}
                     />
                   )}
-                  {outsideRange && dismissedRange !== rangeWarning && (
-                    <>
-                      <Text style={styles.hint}>
-                        This date is outside the division’s reference time
-                        frame. You may still send and schedule this game.
-                      </Text>
-                      <Button
-                        label="Dismiss date warning"
-                        kind="secondary"
-                        onPress={() => {
-                          setDismissedRange(rangeWarning)
-                        }}
-                      />
-                    </>
-                  )}
+                  <Reveal
+                    testID="game-date-warning"
+                    shown={outsideRange && dismissedRange !== rangeWarning}
+                    gapBefore={cardGap}
+                    style={styles.card}
+                  >
+                    <Text style={styles.hint}>
+                      This date is outside the division’s reference time frame.
+                      You may still send and schedule this game.
+                    </Text>
+                    <Button
+                      label="Dismiss date warning"
+                      kind="secondary"
+                      onPress={() => {
+                        setDismissedRange(rangeWarning)
+                      }}
+                    />
+                  </Reveal>
                 </>
               )}
             </Card>
-            {creating && !permitted && (
-              <Text style={styles.hint}>
-                You need administrator access to create a game here.
-              </Text>
+            {line(
+              'game-create-refused',
+              creating && !permitted,
+              <>You need administrator access to create a game here.</>
             )}
-            {scoredElsewhere && (
-              <Text style={styles.hint}>{SWAP_SCORED_ELSEWHERE}</Text>
+            {line(
+              'game-scored-elsewhere',
+              scoredElsewhere,
+              <>{SWAP_SCORED_ELSEWHERE}</>
             )}
-            {loaded != null && !loaded.canPropose && (
-              <Text style={styles.hint}>
+            {line(
+              'game-change-refused',
+              loaded != null && !loaded.canPropose,
+              <>
                 {swapOnly
                   ? "As this game's scorekeeper you can swap home and away."
-                  : loaded.game.status === 'cancelled'
+                  : loaded?.game.status === 'cancelled'
                     ? 'This canceled game cannot be changed. Create a new game.'
                     : 'You need administrator access to change this game.'}
-              </Text>
-            )}
-            {resetShown && loaded?.plays != null && draft.home != null && (
-              <Text accessibilityRole="alert" style={styles.hint}>
-                {resetWarning(loaded.plays)}{' '}
-                {draft.away == null ? '' : sideName(draft.away)} will bat first,
-                and {sideName(draft.home)} will be at home. Lineups, guests and
-                unavailable players move with their teams. Lineups go back to
-                how they were at the first pitch.
-              </Text>
-            )}
-            {problem == null && missing.length > 0 && (
-              <Text style={styles.hint}>
-                An administrator, coach or assistant of {missing.join(' and ')}{' '}
-                must approve
-                {creating ? ' this game.' : ' changes.'}
-              </Text>
-            )}
-            {error !== '' && (
-              <>
-                <Text accessibilityRole="alert" style={styles.error}>
-                  {error}
-                </Text>
-                {!creating && (
-                  <Button
-                    label="Reload game settings"
-                    kind="secondary"
-                    disabled={busy}
-                    onPress={() => {
-                      setRetry(value => value + 1)
-                    }}
-                  />
-                )}
               </>
             )}
+            {line(
+              'game-reset-warning',
+              resetShown && loaded?.plays != null,
+              <>
+                {loaded?.plays == null ? '' : resetWarning(loaded.plays)}{' '}
+                {draft.away == null ? '' : sideName(draft.away)} will bat first,
+                and {draft.home == null ? '' : sideName(draft.home)} will be at
+                home. Lineups, guests and unavailable players move with their
+                teams. Lineups go back to how they were at the first pitch.
+              </>,
+              gap,
+              'alert'
+            )}
+            {line(
+              'game-approval-line',
+              problem == null && askers !== '',
+              <>
+                {askers} must approve{creating ? ' this game.' : ' changes.'}
+              </>
+            )}
+            <FadingReveal
+              testID="game-form-error"
+              id={error}
+              shown={error !== ''}
+              gapBefore={gap}
+              style={page}
+            >
+              <Text accessibilityRole="alert" style={styles.error}>
+                {error}
+              </Text>
+              {!creating && (
+                <Button
+                  label="Reload game settings"
+                  kind="secondary"
+                  disabled={busy}
+                  onPress={() => {
+                    setRetry(value => value + 1)
+                  }}
+                />
+              )}
+            </FadingReveal>
             {creating && sourceKind === 'team' && (
               <Text style={styles.note}>{TEAM_GAME_NOTE}</Text>
             )}
-            {movePrompt != null && (
-              <Card style={styles.card}>
-                {/* useConfirmedAction's shape: a titled question, its
-                    error above the action, and a quiet way out. */}
-                <Text style={styles.section}>
-                  Move this game to {movePrompt.team}'s division too?
-                </Text>
-                {moveError !== '' && (
-                  <Text accessibilityRole="alert" style={styles.error}>
-                    {moveError}
+            {/* useConfirmedAction's shape: a titled question, its error
+                above the action, and a quiet way out. */}
+            <Reveal testID="game-move-prompt" shown={prompting} gapBefore={gap}>
+              {shownPrompt.current != null && (
+                <Card style={styles.card}>
+                  <Text style={styles.section}>
+                    Move this game to {shownPrompt.current.team}'s division too?
                   </Text>
-                )}
-                <Button
-                  label={`Move to ${movePrompt.division.name}`}
-                  busy={busy}
-                  onPress={() => {
-                    moveDivision(movePrompt.division, movePrompt.notice).catch(
-                      () => undefined
-                    )
-                  }}
-                />
-                <CancelAction
-                  label="Not now"
-                  disabled={busy}
-                  onPress={() => {
-                    keepDivision(movePrompt.notice)
-                  }}
-                />
-              </Card>
-            )}
+                  <FadingReveal
+                    testID="game-move-error"
+                    id={moveError}
+                    shown={prompting && moveError !== ''}
+                    gapBefore={cardGap}
+                  >
+                    <Text accessibilityRole="alert" style={styles.error}>
+                      {moveError}
+                    </Text>
+                  </FadingReveal>
+                  <Button
+                    label={`Move to ${shownPrompt.current.division.name}`}
+                    busy={busy}
+                    onPress={() => {
+                      if (movePrompt != null)
+                        moveDivision(
+                          movePrompt.division,
+                          movePrompt.notice
+                        ).catch(() => undefined)
+                    }}
+                  />
+                  <CancelAction
+                    label="Not now"
+                    disabled={busy}
+                    onPress={() => {
+                      if (movePrompt != null) keepDivision(movePrompt.notice)
+                    }}
+                  />
+                </Card>
+              )}
+            </Reveal>
             {/* The prompt's Move is the form's one filled button while it
                 asks: the swap is saved already. */}
-            {!prompting && (
-              <Button
-                label={resetShown ? 'Reset and Swap' : 'Save'}
-                block
-                // A move beside Counts in spins there, not here.
-                busy={busy && moving == null}
-                color={resetShown ? theme.dangerColor : theme.successColor}
-                disabled={
-                  (!permitted && !(swapOnly && onlySwapped())) ||
-                  problem != null ||
-                  moving != null
-                }
-                onPress={() => {
-                  submitGame().catch(() => undefined)
-                }}
-              />
-            )}
+            <Reveal testID="game-save" shown={!prompting} gapBefore={gap}>
+              <Fading id={resetShown ? 'Reset and Swap' : 'Save'}>
+                <Button
+                  label={resetShown ? 'Reset and Swap' : 'Save'}
+                  block
+                  // A move beside Counts in spins there, not here.
+                  busy={busy && moving == null}
+                  color={resetShown ? theme.dangerColor : theme.successColor}
+                  disabled={
+                    (!permitted && !(swapOnly && onlySwapped())) ||
+                    problem != null ||
+                    moving != null
+                  }
+                  onPress={() => {
+                    submitGame().catch(() => undefined)
+                  }}
+                />
+              </Fading>
+            </Reveal>
             <CancelAction
               label="Cancel"
               disabled={busy}
@@ -1160,23 +1289,33 @@ export function GameFormScreen({
             />
             {loaded?.canPropose === true &&
               loaded.withdrawTeamIds.map(id => (
-                <Button
-                  key={id}
-                  label={`Withdraw ${originalNames[id] ?? 'team'}`}
-                  kind="text"
-                  small
-                  textColor={theme.dangerColor}
-                  disabled={busy || prompting}
-                  onPress={() => {
-                    setConfirmation(id)
-                  }}
-                />
+                <Reveal key={id} testID={`game-withdraw-${id}`} gapBefore={gap}>
+                  <Button
+                    label={`Withdraw ${originalNames[id] ?? 'team'}`}
+                    kind="text"
+                    small
+                    textColor={theme.dangerColor}
+                    disabled={busy || prompting}
+                    onPress={() => {
+                      setConfirmation(id)
+                    }}
+                  />
+                </Reveal>
               ))}
-            {confirmation != null && (
+            <FadingReveal
+              testID="game-withdrawal"
+              id={confirmation ?? ''}
+              shown={confirmation != null}
+              gapBefore={gap}
+            >
               <Card style={styles.card}>
                 <Text style={styles.hint}>
-                  Withdraw {originalNames[confirmation] ?? 'this team'}? The
-                  game stays on the schedule as canceled due to withdrawal.
+                  Withdraw{' '}
+                  {(confirmation == null
+                    ? undefined
+                    : originalNames[confirmation]) ?? 'this team'}
+                  ? The game stays on the schedule as canceled due to
+                  withdrawal.
                 </Text>
                 <Button
                   label="Confirm withdrawal"
@@ -1194,62 +1333,210 @@ export function GameFormScreen({
                   }}
                 />
               </Card>
-            )}
+            </FadingReveal>
           </>
-        )}
+        ),
+      pickers: (
+        <>
+          {fieldPicker.kept != null && (
+            <FieldPickerScene
+              key={`field-${fieldPicker.kept}`}
+              forGames
+              client={client}
+              visible={fieldPicker.visible}
+              onDismiss={() => {
+                fieldPicker.onDismiss()
+              }}
+              onChoose={field => {
+                setChoosingField(undefined)
+                change({
+                  field,
+                  venue: field.venueName,
+                  address: field.address
+                })
+              }}
+              onClose={() => {
+                setChoosingField(undefined)
+              }}
+            />
+          )}
+          {teamPicker.kept != null && pickingSide != null && (
+            <TeamSelectorScene
+              key={`team-${teamPicker.kept.opening}`}
+              client={client}
+              visible={teamPicker.visible}
+              onDismiss={() => {
+                teamPicker.onDismiss()
+              }}
+              title={`Choose ${pickingSide === 'home' ? 'Home' : 'Away'} Team`}
+              anchor={anchor!}
+              excludeIds={[
+                sideTeamId(draft[pickingSide === 'home' ? 'away' : 'home']),
+                anchor?.teamId
+              ].filter((id): id is string => id != null)}
+              currentId={sideTeamId(draft[pickingSide])}
+              currentIsTbd={
+                draft[pickingSide] != null && isTbd(draft[pickingSide])
+              }
+              allowTbd={allowTbd.includes(pickingSide)}
+              custodians={custodians}
+              custodianNote={custodianNote}
+              onChoose={choice => {
+                try {
+                  setDraft(chooseTeam(draft, pickingSide, choice, formMode))
+                  setError('')
+                } catch (caught) {
+                  setError(
+                    caught instanceof Error ? caught.message : String(caught)
+                  )
+                }
+                setChoosing(undefined)
+              }}
+              onClose={() => {
+                setChoosing(undefined)
+              }}
+            />
+          )}
+        </>
+      )
+    }
+  }
+  const parts = loading || draft == null ? undefined : loadedParts(draft)
+  // Loading, a failed load, the game's form and an event's take one place.
+  const place = loading
+    ? 'loading'
+    : draft == null
+      ? 'failed'
+      : eventMode && eventTeam != null
+        ? 'event'
+        : 'game'
+  // Loading again, the page keeps the height the form had, so that a person
+  // scrolled down it stays there as the form goes and comes back.
+  const formHeight = useRef<number>(undefined)
+  return (
+    <Screen onScroll={handoff.handleScroll}>
+      <View
+        testID="game-form-page"
+        style={[page, place === 'loading' && { minHeight: formHeight.current }]}
+        onLayout={event => {
+          if (place === 'game' || place === 'event')
+            formHeight.current = event.nativeEvent.layout.height
+        }}
+      >
+        {heading}
+        <Reveal still testID="game-form-types" shown={Boolean(parts?.types)}>
+          {parts?.types}
+        </Reveal>
+        <Reveal still testID="game-form-loading" shown={place === 'loading'}>
+          <Text style={styles.hint}>
+            {creating ? 'Loading game…' : 'Loading game settings…'}
+          </Text>
+        </Reveal>
+        <Reveal
+          still
+          testID="game-form-failed"
+          shown={place === 'failed'}
+          style={page}
+        >
+          <Text accessibilityRole="alert" style={styles.error}>
+            {loadError}
+          </Text>
+          <Button
+            label={creating ? 'Retry game' : 'Retry game settings'}
+            onPress={() => {
+              setRetry(value => value + 1)
+            }}
+          />
+          <CancelAction label="Cancel" onPress={onCancel} />
+        </Reveal>
+        <Reveal
+          still
+          testID="game-form-game"
+          shown={place === 'game'}
+          style={page}
+        >
+          {parts?.form}
+        </Reveal>
+        <Reveal
+          still
+          testID="game-form-event"
+          shown={place === 'event'}
+          style={page}
+        >
+          {parts?.form}
+        </Reveal>
       </View>
-      {choosingField && (
-        <FieldPickerScene
-          forGames
-          client={client}
-          onChoose={field => {
-            setChoosingField(false)
-            change({
-              field,
-              venue: field.venueName,
-              address: field.address
-            })
-          }}
-          onClose={() => {
-            setChoosingField(false)
-          }}
-        />
-      )}
-      {choosing != null && (
-        <TeamSelectorScene
-          client={client}
-          title={`Choose ${choosing === 'home' ? 'Home' : 'Away'} Team`}
-          anchor={anchor!}
-          excludeIds={[
-            sideTeamId(draft[choosing === 'home' ? 'away' : 'home']),
-            anchor?.teamId
-          ].filter((id): id is string => id != null)}
-          currentId={sideTeamId(draft[choosing])}
-          allowTbd={allowTbd.includes(choosing)}
-          custodians={custodians}
-          custodianNote={custodianNote}
-          onChoose={choice => {
-            try {
-              setDraft(chooseTeam(draft, choosing, choice, formMode))
-              setError('')
-            } catch (caught) {
-              setError(
-                caught instanceof Error ? caught.message : String(caught)
-              )
-            }
-            setChoosing(undefined)
-          }}
-          onClose={() => {
-            setChoosing(undefined)
-          }}
-        />
-      )}
+      {parts?.pickers}
     </Screen>
   )
 }
 
+/** A swap's rows travel at the pace of what comes and goes (`Reveal`). */
+const TRAVEL = {
+  duration: 220,
+  easing: EASE_OUT,
+  // The form has asked `useMotionPreference` itself.
+  reduceMotion: ReduceMotion.Never
+}
+/**
+ * On the phones the UI thread moves the row: an offset given in the commit
+ * that swaps the rows can reach the screen a frame after it, with the rows
+ * drawn already swapped. The web plays a layout transition at a constant
+ * rate only, and draws the offset in that commit (`SwappedRow`).
+ */
+const TRAVELS = LinearTransition.duration(TRAVEL.duration)
+  .easing(EASE_OUT)
+  .reduceMotion(ReduceMotion.Never)
+
+/**
+ * One side's row, which on a swap of home and away travels from the other's
+ * place to its own, and takes no tap on the way.
+ */
+function SwappedRow({
+  side,
+  testID,
+  children
+}: {
+  side: Side
+  testID: string
+  children: React.ReactNode
+}): React.ReactElement {
+  const web = Platform.OS === 'web'
+  const row = useRef<React.ComponentRef<typeof View>>(null)
+  const offset = useSharedValue(0)
+  const settling = useSettling(side)
+  // The side it was drawn on last, and where in the card.
+  const last = useRef<{ side: Side; top: number } | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!web) return
+    const box = row.current as unknown as HTMLElement
+    const was = last.current
+    const top = box.offsetTop
+    last.current = { side, top }
+    if (was == null || was.side === side) return
+    // From where it is drawn now, on its way or not. Reanimated draws an
+    // offset in its next frame only, so this one is drawn here.
+    const from = was.top + offset.value - top
+    box.style.transform = `translateY(${from}px)`
+    offset.value = from
+    offset.value = withTiming(0, TRAVEL)
+  })
+  const travelling = useAnimatedStyle(() => ({
+    transform: [{ translateY: offset.value }]
+  }))
+  return (
+    <Animated.View
+      ref={row}
+      testID={testID}
+      layout={web ? undefined : TRAVELS}
+      style={[web && travelling, settling]}
+    >
+      {children}
+    </Animated.View>
+  )
+}
+
 const getStyles = cacheStyles((theme: Theme) => ({
-  page: { gap: theme.rem(1.25) },
   title: {
     fontSize: theme.rem(1.5),
     color: theme.primaryTextColor,
