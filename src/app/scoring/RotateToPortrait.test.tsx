@@ -206,6 +206,16 @@ describe('a phone browser held sideways while scoring', function () {
 
   const cover = (): HTMLElement | null =>
     document.querySelector('[data-testid="rotate-to-portrait"]')
+  const wait = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+  /** Waits for the cover to have left the page. */
+  const uncovered = async (): Promise<void> => {
+    for (let tries = 0; cover() != null && tries < 100; tries++) await wait(20)
+    expect(cover()).equals(null)
+  }
   const fire = async (type: 'resize' | 'orientationchange'): Promise<void> => {
     await act(async () => {
       window.dispatchEvent(new window.Event(type))
@@ -269,7 +279,7 @@ describe('a phone browser held sideways while scoring', function () {
     holds(undefined, 0)
     sized(393, 852)
     await fire('orientationchange')
-    expect(cover()).equals(null)
+    await uncovered()
   })
 
   it('puts the keyboard away under the cover and keeps what was typed', async function () {
@@ -290,7 +300,7 @@ describe('a phone browser held sideways while scoring', function () {
     await act(async () => {
       orientation.turn('portrait-primary')
     })
-    expect(cover()).equals(null)
+    await uncovered()
     expect(document.querySelector('[aria-label="First Name"]')).equals(input)
     expect(input.value).equals('Mookie')
     // Safari raises no keyboard for a field a script focused.
@@ -455,11 +465,177 @@ describe('a phone browser held sideways while scoring', function () {
     await act(async () => {
       window.dispatchEvent(new window.Event('orientationchange'))
     })
-    expect(cover()).equals(null)
+    await uncovered()
     expect(document.querySelector('[aria-label="Ball"]')).equals(ball)
     await act(async () => {
       ball.click()
     })
     expect(pitches).equals(1)
+  })
+
+  describe('the way it comes and goes', function () {
+    const media = Object.getOwnPropertyDescriptor(window, 'matchMedia')
+    let orientation: FakeOrientation
+    /** Answers Reduce Motion as asked, until the test ends. */
+    const prefer = (reduced: boolean): void => {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: (query: string) => ({
+          matches: reduced && query === '(prefers-reduced-motion: reduce)'
+        })
+      })
+    }
+    const hold = (held: 'portrait' | 'landscape'): void => {
+      if (held === 'portrait') sized(393, 852)
+      else sized(852, 393)
+      orientation.type = `${held}-primary`
+    }
+    const turn = async (held: 'portrait' | 'landscape'): Promise<void> => {
+      hold(held)
+      await act(async () => {
+        orientation.turn(orientation.type)
+      })
+    }
+    interface Look {
+      opacity: number
+      scale: number
+      transform: string
+    }
+    /** How the cover is drawn now. */
+    const look = (): Look => {
+      const shown = cover()!
+      const card = shown.querySelector<HTMLElement>(
+        '[data-testid="rotate-to-portrait-card"]'
+      )!
+      return {
+        opacity: Number(shown.style.opacity),
+        scale: Number(/scale\(([\d.e-]+)\)/.exec(card.style.transform)?.[1]),
+        transform: shown.style.transform
+      }
+    }
+    /** Every look over some time, for as long as the cover is drawn. */
+    const watch = async (ms: number): Promise<Look[]> => {
+      const looks: Look[] = []
+      const end = performance.now() + ms
+      while (performance.now() < end && cover() != null) {
+        looks.push(look())
+        await wait(10)
+      }
+      return looks
+    }
+    /** Waits until the cover is drawn part way, and says how. */
+    const partWay = async (): Promise<Look> => {
+      for (let tries = 0; tries < 100; tries++) {
+        const { opacity } = look()
+        if (opacity > 0 && opacity < 1) break
+        await wait(1)
+      }
+      return look()
+    }
+    const comesIn = async (first: Look): Promise<void> => {
+      expect(first.opacity).lessThan(1)
+      expect(first.scale).within(0.94, 0.9999)
+      const looks = [first, ...(await watch(400))]
+      for (const [at, { opacity, scale, transform }] of looks.entries()) {
+        // Never past its end, never back, and the blur itself never moves.
+        expect(opacity).at.most(1)
+        expect(scale).at.most(1)
+        expect(transform).equals('')
+        if (at === 0) continue
+        expect(opacity).at.least(looks[at - 1].opacity)
+        expect(scale).at.least(looks[at - 1].scale)
+      }
+      expect(looks.at(-1)).deep.equals({ opacity: 1, scale: 1, transform: '' })
+    }
+    beforeEach(function () {
+      orientation = new FakeOrientation('portrait-primary')
+      holds(orientation)
+      hold('portrait')
+      prefer(false)
+    })
+    afterEach(function () {
+      if (media != null) Object.defineProperty(window, 'matchMedia', media)
+      else Reflect.deleteProperty(window, 'matchMedia')
+    })
+
+    it('fades in as its card grows, and settles without passing its end', async function () {
+      await render()
+      await turn('landscape')
+      // It takes every touch from its first frame.
+      expect(window.getComputedStyle(cover()!).pointerEvents).not.equals('none')
+      await comesIn(look())
+    })
+
+    it('comes in the same way when scoring opens already sideways', async function () {
+      hold('landscape')
+      await render()
+      await comesIn(look())
+    })
+
+    it('fades out the same way, leaving the screen under it to the next tap', async function () {
+      await render()
+      await turn('landscape')
+      await wait(300)
+      const shown = cover()!
+      expect(shown.getAttribute('role')).equals('dialog')
+      expect(shown.querySelector('[role="alert"]')).not.equals(null)
+      await turn('portrait')
+      // From the turn itself, not from the end of the fade.
+      expect(cover()).equals(shown)
+      expect(shown.getAttribute('aria-hidden')).equals('true')
+      expect(shown.getAttribute('aria-modal')).equals(null)
+      expect(shown.getAttribute('role')).equals(null)
+      expect(shown.querySelector('[role="alert"]')).equals(null)
+      expect(window.getComputedStyle(shown).pointerEvents).equals('none')
+      const going = await partWay()
+      expect(going.opacity).lessThan(1)
+      expect(going.scale).within(0.94, 0.9999)
+      expect(going.transform).equals('')
+      await uncovered()
+    })
+
+    it('comes back from where it was when turned again as it goes', async function () {
+      await render()
+      await turn('landscape')
+      await wait(300)
+      const shown = cover()!
+      await turn('portrait')
+      const going = await partWay()
+      expect(going.opacity).within(0.0001, 0.9999)
+      await turn('landscape')
+      expect(cover()).equals(shown)
+      expect(shown.getAttribute('aria-hidden')).not.equals('true')
+      expect(shown.getAttribute('aria-modal')).equals('true')
+      expect(window.getComputedStyle(shown).pointerEvents).not.equals('none')
+      await wait(400)
+      expect(cover()).equals(shown)
+      expect(look()).deep.equals({ opacity: 1, scale: 1, transform: '' })
+    })
+
+    it('only fades with Reduce Motion on', async function () {
+      prefer(true)
+      await render()
+      await turn('landscape')
+      expect(look().opacity).lessThan(1)
+      const coming = await watch(300)
+      expect(coming.at(-1)?.opacity).equals(1)
+      await turn('portrait')
+      const going = await watch(400)
+      expect(going.some(({ opacity }) => opacity < 1)).equals(true)
+      for (const { scale } of [...coming, ...going]) expect(scale).equals(1)
+      expect(cover()).equals(null)
+    })
+
+    it('hears a changed Reduce Motion setting the next time it comes', async function () {
+      await render()
+      await turn('landscape')
+      expect(look().scale).lessThan(1)
+      await turn('portrait')
+      await uncovered()
+      prefer(true)
+      await turn('landscape')
+      expect(look().opacity).lessThan(1)
+      expect(look().scale).equals(1)
+    })
   })
 })
