@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState
@@ -564,6 +565,39 @@ function MovingReveal({
       </View>
     </Animated.View>
   )
+}
+
+/**
+ * How long what a change moves takes to stand where it will stay: the size's
+ * own time, and the few frames in which it starts.
+ */
+const SETTLE_MS = SIZE.duration + 60
+
+/** Takes no finger and no pointer; a keyboard still presses it. */
+const NOT_YET: ViewStyle = { pointerEvents: 'none' }
+
+/**
+ * The style of rows that come, go or are pushed when `arrangement`, which
+ * names what is on show, changes: until they stand where they will stay they
+ * take no tap, which would press a row that has just come under the finger.
+ * It is on in the render that changes them, and time alone takes it off, so
+ * a motion cut short, or none (Reduce Motion), leaves nothing unpressable; a
+ * change on the way starts the time again. What was first drawn stands.
+ */
+export function useSettling(arrangement: string): ViewStyle | undefined {
+  const [last, setLast] = useState({ arrangement, settling: false })
+  const changed = last.arrangement !== arrangement
+  if (changed) setLast({ arrangement, settling: true })
+  useEffect(() => {
+    if (!last.settling) return
+    const timer = setTimeout(() => {
+      setLast(held => ({ ...held, settling: false }))
+    }, SETTLE_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [last])
+  return changed || last.settling ? NOT_YET : undefined
 }
 
 /** One of the items `useLeaving` draws. */

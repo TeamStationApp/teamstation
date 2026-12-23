@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { Text } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
@@ -7,9 +7,11 @@ import type { Locality } from '../../common/locality'
 import type { PublicGroup } from '../../common/publicGroups'
 import { Button, Card, TextField } from '../components'
 import { CancelAction } from '../components/CancelAction'
+import { FadingReveal } from '../components/FadingText'
 import { GroupPictureChooser } from '../components/GroupPictureChooser'
 import { LocationRow } from '../components/LocationRow'
-import { Modal } from '../components/Modal'
+import { Modal, useKeptModal } from '../components/Modal'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { LocationScreen } from './LocationScreen'
 
@@ -17,6 +19,8 @@ import { LocationScreen } from './LocationScreen'
 export interface TeamChoice {
   group: PublicGroup
   canManage: boolean
+  /** Who keeps it, for a placeholder: its administrators answer for it. */
+  custodian?: PublicGroup | null
   /** Created when the game is saved; until then `group.id` is a draft id. */
   placeholder?: CreateGroup
 }
@@ -65,6 +69,7 @@ type Step = 'name' | 'location' | 'logo'
 /**
  * Create Placeholder Team, in Create Team's steps: a name, then an optional
  * location and logo. Nothing is written here; the game creates it on Save.
+ * Each step gives way to the next in place, the card's height easing.
  */
 export function PlaceholderTeamForm({
   client,
@@ -84,7 +89,14 @@ export function PlaceholderTeamForm({
   const [locality, setLocality] = useState<Locality | undefined>(
     custodian.locality ?? undefined
   )
-  const [locationOpen, setLocationOpen] = useState(false)
+  // Which opening of the location scene is up, so that each starts anew.
+  const [locating, setLocating] = useState<number>()
+  const openings = useRef(0)
+  const location = useKeptModal(locating)
+  const reduced = useMotionPreference(true)
+  const closeLocation = (): void => {
+    setLocating(undefined)
+  }
   const [picture, setPicture] = useState<GroupPicture>()
   const trimmed = name.trim()
   const named = trimmed.length > 0 && trimmed.length <= 120
@@ -121,13 +133,12 @@ export function PlaceholderTeamForm({
     if (step === 'name') onCancel()
     else setStep(step === 'logo' ? 'location' : 'name')
   }
-  return (
-    <Card style={styles.card}>
-      <Text style={styles.title} accessibilityRole="header">
-        Create Placeholder Team
-      </Text>
-      <Text style={styles.hint}>Kept by {custodian.name}</Text>
-      {step === 'name' && (
+  const previous = (
+    <Button label="Previous step" kind="secondary" onPress={back} />
+  )
+  const steps: Record<Step, React.ReactElement> = {
+    name: (
+      <>
         <TextField
           label="Team name"
           value={name}
@@ -135,43 +146,47 @@ export function PlaceholderTeamForm({
           placeholder="Hawks"
           maxLength={120}
         />
-      )}
-      {step === 'location' && (
-        <>
-          <Text style={styles.hint}>
-            Optional. Choose where this team plays, or skip it.
-          </Text>
-          <LocationRow
-            value={locality ?? null}
-            onPress={() => {
-              setLocationOpen(true)
-            }}
-          />
-          {locationOpen && (
-            <Modal
-              visible
-              animationType="slide"
-              presentationStyle="fullScreen"
-              onRequestClose={() => {
-                setLocationOpen(false)
-              }}
-            >
-              <LocationScreen
-                client={client}
-                current={locality ?? null}
-                onSave={async value => {
-                  setLocality(value)
-                  setLocationOpen(false)
-                }}
-                onCancel={() => {
-                  setLocationOpen(false)
-                }}
-              />
-            </Modal>
-          )}
-        </>
-      )}
-      {step === 'logo' && (
+        <Button
+          label="Continue"
+          disabled={!named}
+          onPress={() => {
+            setStep('location')
+          }}
+        />
+        <CancelAction onPress={back} />
+      </>
+    ),
+    location: (
+      <>
+        <Text style={styles.hint}>
+          Optional. Choose where this team plays, or skip it.
+        </Text>
+        <LocationRow
+          value={locality ?? null}
+          onPress={() => {
+            setLocating(++openings.current)
+          }}
+        />
+        <Button
+          label="Continue"
+          disabled={locality == null}
+          onPress={() => {
+            setStep('logo')
+          }}
+        />
+        <Button
+          label="Skip"
+          kind="text"
+          onPress={() => {
+            setLocality(undefined)
+            setStep('logo')
+          }}
+        />
+        {previous}
+      </>
+    ),
+    logo: (
+      <>
         <GroupPictureChooser
           fitInitials
           group={{ kind: 'team', id: null }}
@@ -180,58 +195,57 @@ export function PlaceholderTeamForm({
           value={picture}
           onChange={setPicture}
         />
-      )}
-      {step === 'name' && (
         <Button
-          label="Continue"
-          disabled={!named}
+          label="Use Placeholder Team"
           onPress={() => {
-            setStep('location')
+            use(picture)
           }}
         />
-      )}
-      {step === 'location' && (
-        <>
-          <Button
-            label="Continue"
-            disabled={locality == null}
-            onPress={() => {
-              setStep('logo')
+        <Button
+          label="Skip"
+          kind="text"
+          onPress={() => {
+            use(undefined)
+          }}
+        />
+        {previous}
+      </>
+    )
+  }
+  return (
+    <>
+      <Card style={styles.card}>
+        <Text style={styles.title} accessibilityRole="header">
+          Create Placeholder Team
+        </Text>
+        <Text style={styles.hint}>Kept by {custodian.name}</Text>
+        <FadingReveal testID="placeholder-step" id={step} style={styles.card}>
+          {steps[step]}
+        </FadingReveal>
+      </Card>
+      {location.kept != null && (
+        <Modal
+          key={location.kept}
+          visible={location.visible}
+          animationType={reduced ? 'fade' : 'slide'}
+          presentationStyle="fullScreen"
+          onDismiss={() => {
+            location.onDismiss()
+          }}
+          onRequestClose={closeLocation}
+        >
+          <LocationScreen
+            client={client}
+            current={locality ?? null}
+            onSave={async value => {
+              setLocality(value)
+              closeLocation()
             }}
+            onCancel={closeLocation}
           />
-          <Button
-            label="Skip"
-            kind="text"
-            onPress={() => {
-              setLocality(undefined)
-              setStep('logo')
-            }}
-          />
-        </>
+        </Modal>
       )}
-      {step === 'logo' && (
-        <>
-          <Button
-            label="Use Placeholder Team"
-            onPress={() => {
-              use(picture)
-            }}
-          />
-          <Button
-            label="Skip"
-            kind="text"
-            onPress={() => {
-              use(undefined)
-            }}
-          />
-        </>
-      )}
-      {step === 'name' ? (
-        <CancelAction onPress={back} />
-      ) : (
-        <Button label="Previous step" kind="secondary" onPress={back} />
-      )}
-    </Card>
+    </>
   )
 }
 

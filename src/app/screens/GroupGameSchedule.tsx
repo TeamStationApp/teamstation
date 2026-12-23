@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react'
+import React, { useCallback, useMemo, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
@@ -6,10 +6,22 @@ import type { GameScheduleProposal } from '../../common/gameApprovals'
 import type { GroupRef } from '../../common/groupCreation'
 import { namedTeamIds, sideName } from '../../common/openSides'
 import { Button, Card, SectionHeader } from '../components'
+import { FadingReveal, FadingText } from '../components/FadingText'
+import { Reveal, useLeaving, useSettling } from '../components/Reveal'
+import { useBreakpoint } from '../components/useBreakpoint'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
+import { cardGapRem } from '../layout/margins'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
+const proposalKey = (proposal: GameScheduleProposal): string =>
+  proposal.requestId
+
+/**
+ * A group's game proposals, as cards. One that comes grows in, one that is
+ * answered or deleted shrinks away, and one that is declined stays and says
+ * so in place.
+ */
 export function GroupGameSchedule({
   client,
   groupRef,
@@ -21,11 +33,20 @@ export function GroupGameSchedule({
   onRequest: (id: string) => void
   disabled?: boolean
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(cardGapRem(theme, useBreakpoint()))
   const { kind, id } = groupRef
   const [proposals, setProposals] = useState<GameScheduleProposal[]>([])
+  const cards = useLeaving(proposals, proposalKey)
   const [names, setNames] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
+  const settling = useSettling(
+    useMemo(
+      () => JSON.stringify([proposals, names, error]),
+      [proposals, names, error]
+    )
+  )
   const load = useCallback(async (): Promise<void> => {
     try {
       const found = await client.gameProposals({ kind, id })
@@ -67,59 +88,89 @@ export function GroupGameSchedule({
     }
   }
   return (
-    <View style={styles.section}>
-      {proposals.length > 0 && <SectionHeader title="Game proposals" />}
-      {proposals.map(proposal => (
-        <Card key={proposal.requestId} style={styles.card}>
-          <Text style={styles.title}>
-            {sideName(names, proposal.game.awayTeamId, 'Away team')} at{' '}
-            {sideName(names, proposal.game.homeTeamId, 'Home team')}
-          </Text>
-          <Text style={styles.hint}>
-            {new Date(proposal.game.startAt).toLocaleString()}
-            {proposal.game.venue == null ? '' : ` · ${proposal.game.venue}`}
-          </Text>
-          <Text style={styles.status}>
-            {proposal.status === 'declined' ? 'Declined' : 'Awaiting approval'}
-            {proposal.gameId == null
-              ? ''
-              : ' · Proposed change; current approved schedule remains'}
-          </Text>
-          <Button
-            label="Open game proposal"
-            disabled={disabled}
-            kind="secondary"
-            onPress={() => {
-              onRequest(proposal.requestId)
-            }}
-          />
-          {proposal.canDelete && (
+    <View style={{ gap }}>
+      <Reveal
+        testID="game-proposals-heading"
+        shown={proposals.length > 0}
+        gapAfter={gap}
+      >
+        <SectionHeader title="Game proposals" />
+      </Reveal>
+      {cards.entries.map(({ key, item: proposal, shown, fresh }) => (
+        <Reveal
+          key={key}
+          testID={`game-proposal-${key}`}
+          shown={shown}
+          appear={fresh}
+          gapBefore={gap}
+          style={settling}
+          onGone={() => {
+            cards.gone(key)
+          }}
+        >
+          <Card style={styles.card}>
+            <FadingText resizes style={styles.title}>
+              {sideName(names, proposal.game.awayTeamId, 'Away team')} at{' '}
+              {sideName(names, proposal.game.homeTeamId, 'Home team')}
+            </FadingText>
+            <FadingText resizes style={styles.hint}>
+              {`${new Date(proposal.game.startAt).toLocaleString()}${proposal.game.venue == null ? '' : ` · ${proposal.game.venue}`}`}
+            </FadingText>
+            <FadingText
+              testID={`game-proposal-status-${key}`}
+              resizes
+              style={styles.status}
+            >
+              {`${proposal.status === 'declined' ? 'Declined' : 'Awaiting approval'}${
+                proposal.gameId == null
+                  ? ''
+                  : ' · Proposed change; current approved schedule remains'
+              }`}
+            </FadingText>
             <Button
-              label="Delete declined entry"
+              label="Open game proposal"
               disabled={disabled}
               kind="secondary"
               onPress={() => {
-                remove(proposal.requestId).catch(() => undefined)
+                onRequest(proposal.requestId)
               }}
             />
-          )}
-        </Card>
+            <Reveal
+              testID={`game-proposal-delete-${key}`}
+              shown={proposal.canDelete}
+              gapBefore={theme.rem(0.5)}
+            >
+              <Button
+                label="Delete declined entry"
+                disabled={disabled}
+                kind="secondary"
+                onPress={() => {
+                  remove(proposal.requestId).catch(() => undefined)
+                }}
+              />
+            </Reveal>
+          </Card>
+        </Reveal>
       ))}
-      {error !== '' && (
-        <>
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-          <Button
-            label="Retry game proposals"
-            disabled={disabled}
-            kind="secondary"
-            onPress={() => {
-              load().catch(() => undefined)
-            }}
-          />
-        </>
-      )}
+      <FadingReveal
+        testID="game-proposals-error"
+        id={error}
+        shown={error !== ''}
+        gapBefore={gap}
+        style={[styles.section, settling]}
+      >
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+        <Button
+          label="Retry game proposals"
+          disabled={disabled}
+          kind="secondary"
+          onPress={() => {
+            load().catch(() => undefined)
+          }}
+        />
+      </FadingReveal>
     </View>
   )
 }

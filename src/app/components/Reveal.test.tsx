@@ -18,11 +18,11 @@ import {
 } from 'react-native-reanimated'
 
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
+import { leftNoCopy } from '../../test/motionDom'
 import { ContentEase } from './contentEase'
 import { clipping } from './Expanding'
-import { leftNoCopy } from '../../test/motionDom'
 import { useMovedTransition } from './presenceMotion'
-import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
+import { type LeavingEntry, Reveal, useLeaving, useSettling } from './Reveal'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
 const subscribe = AccessibilityInfo.addEventListener
@@ -1220,6 +1220,54 @@ describe('useLeaving', () => {
       ['d', true],
       ['a', true]
     ])
+  })
+})
+
+describe('useSettling', () => {
+  let renders = 0
+  function Rows({ arrangement }: { arrangement: string }): React.ReactElement {
+    const settling = useSettling(arrangement)
+    renders++
+    return (
+      <View testID="rows" style={settling}>
+        <Text>{arrangement}</Text>
+      </View>
+    )
+  }
+  const taps = (): boolean =>
+    getComputedStyle(outer('rows')!).pointerEvents !== 'none'
+
+  for (const reduced of [false, true])
+    it(`takes no tap from the render that changes what is on show until it stands, with Reduce Motion ${reduced ? 'on' : 'off'}`, async () => {
+      await prefer(reduced)
+      await render(<Rows arrangement="a" />)
+      // What was first drawn stands.
+      expect(taps()).equals(true)
+      await render(<Rows arrangement="a" />)
+      expect(taps()).equals(true)
+      await render(<Rows arrangement="a b" />)
+      expect(taps()).equals(false)
+      await wait(200)
+      expect(taps()).equals(false)
+      await wait(150)
+      expect(taps()).equals(true)
+      // Settled, it draws nothing more.
+      const drawn = renders
+      await wait(350)
+      expect(renders).equals(drawn)
+    })
+
+  it('starts its time again for a change on the way, back to what stood before too', async () => {
+    await render(<Rows arrangement="a" />)
+    await render(<Rows arrangement="a b" />)
+    await wait(180)
+    await render(<Rows arrangement="a" />)
+    expect(taps()).equals(false)
+    // Past the end of the first change's time.
+    await wait(180)
+    expect(taps()).equals(false)
+    await wait(180)
+    expect(taps()).equals(true)
   })
 })
 
