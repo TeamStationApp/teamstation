@@ -96,6 +96,12 @@ function placeNow(box: HTMLElement | null | undefined): ViewStyle | undefined {
 }
 
 /**
+ * As it goes over the page, it takes no part in how long the page is: a page
+ * at its end would otherwise scroll once as it goes and again once it is out.
+ */
+const OVER_PAGE = { height: 0, contain: 'layout' } as unknown as ViewStyle
+
+/**
  * On the web, draws the box around a view at a height (and an opacity) in the
  * frame being laid out: what Reanimated is given now, it draws only in its
  * next frame.
@@ -553,7 +559,8 @@ function Moving({
   if (!drawn) return null
   // Going while it only fades: out of the page's flow where it stands, so what
   // was below takes its place in this render, through its own `layout`.
-  const leaving = !shown && !moving ? placeNow(boxOf(inner.current)) : undefined
+  const place = !shown && !moving ? placeNow(boxOf(inner.current)) : undefined
+  const leaving = place == null ? undefined : { ...place, ...OVER_PAGE }
   const room = autoAtRest ? 0 : ROOM
   return (
     <Animated.View

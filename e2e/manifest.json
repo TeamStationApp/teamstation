@@ -61282,6 +61282,392 @@
       "file": "e2e/tests/scoring/dropped-third-strike/automatic-runner-decision.e2e.ts"
     },
     {
+      "id": "scoring/end-game/reopen-game#imported-plays",
+      "title": "A finished game reopens from its settings into the full scorer, after a confirmation that says what it takes away, and every open page follows",
+      "kind": "e2e",
+      "covers": [
+        "src/app/App.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/gameDraft.ts",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/MovedView.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/common/scoring/reopenEffect.ts",
+        "src/server/games/reopenGame.ts",
+        "src/server/routes/events.ts",
+        "src/server/schedule/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "reopen-games"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/end-game/reopen-game",
+      "file": "e2e/tests/scoring/end-game/reopen-game.e2e.ts"
+    },
+    {
+      "id": "scoring/end-game/reopen-game#keep-final",
+      "title": "A finished game reopens from its settings into the full scorer, after a confirmation that says what it takes away, and every open page follows",
+      "kind": "e2e",
+      "covers": [
+        "src/app/App.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/gameDraft.ts",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/MovedView.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/common/scoring/reopenEffect.ts",
+        "src/server/games/reopenGame.ts",
+        "src/server/routes/events.ts",
+        "src/server/schedule/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "reopen-games"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/end-game/reopen-game",
+      "file": "e2e/tests/scoring/end-game/reopen-game.e2e.ts"
+    },
+    {
+      "id": "scoring/end-game/reopen-game#not-offered",
+      "title": "A finished game reopens from its settings into the full scorer, after a confirmation that says what it takes away, and every open page follows",
+      "kind": "e2e",
+      "covers": [
+        "src/app/App.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/gameDraft.ts",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/MovedView.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/common/scoring/reopenEffect.ts",
+        "src/server/games/reopenGame.ts",
+        "src/server/routes/events.ts",
+        "src/server/schedule/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "reopen-games"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/end-game/reopen-game",
+      "file": "e2e/tests/scoring/end-game/reopen-game.e2e.ts"
+    },
+    {
+      "id": "scoring/end-game/reopen-game#recorded",
+      "title": "A finished game reopens from its settings into the full scorer, after a confirmation that says what it takes away, and every open page follows",
+      "kind": "e2e",
+      "covers": [
+        "src/app/App.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/gameDraft.ts",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/MovedView.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/common/scoring/reopenEffect.ts",
+        "src/server/games/reopenGame.ts",
+        "src/server/routes/events.ts",
+        "src/server/schedule/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "reopen-games"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/end-game/reopen-game",
+      "file": "e2e/tests/scoring/end-game/reopen-game.e2e.ts"
+    },
+    {
+      "id": "scoring/end-game/reopen-game#refused",
+      "title": "A finished game reopens from its settings into the full scorer, after a confirmation that says what it takes away, and every open page follows",
+      "kind": "e2e",
+      "covers": [
+        "src/app/App.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/gameDraft.ts",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/MovedView.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/common/scoring/reopenEffect.ts",
+        "src/server/games/reopenGame.ts",
+        "src/server/routes/events.ts",
+        "src/server/schedule/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "reopen-games"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/end-game/reopen-game",
+      "file": "e2e/tests/scoring/end-game/reopen-game.e2e.ts"
+    },
+    {
+      "id": "scoring/end-game/reopen-game#score-only",
+      "title": "A finished game reopens from its settings into the full scorer, after a confirmation that says what it takes away, and every open page follows",
+      "kind": "e2e",
+      "covers": [
+        "src/app/App.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/gameDraft.ts",
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/MovedView.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/common/scoring/reopenEffect.ts",
+        "src/server/games/reopenGame.ts",
+        "src/server/routes/events.ts",
+        "src/server/schedule/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "reopen-games"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/end-game/reopen-game",
+      "file": "e2e/tests/scoring/end-game/reopen-game.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/App.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/sync/cachingClient.ts",
+        "src/common/scoring/reopenEffect.ts",
+        "src/server/games/reopenGame.ts"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "scoring/end-game/reopen-game-phone#offline",
+      "title": "A phone that holds a finished game reopens it onto the game in progress, and refuses to with no connection",
+      "fixtures": [
+        "reopen-games"
+      ],
+      "minutes": 10,
+      "spec": "scoring/end-game/reopen-game-phone",
+      "file": "e2e/tests/scoring/end-game/reopen-game-phone.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/App.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/sync/cachingClient.ts",
+        "src/common/scoring/reopenEffect.ts",
+        "src/server/games/reopenGame.ts"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "scoring/end-game/reopen-game-phone#stored-copy",
+      "title": "A phone that holds a finished game reopens it onto the game in progress, and refuses to with no connection",
+      "fixtures": [
+        "reopen-games"
+      ],
+      "minutes": 10,
+      "spec": "scoring/end-game/reopen-game-phone",
+      "file": "e2e/tests/scoring/end-game/reopen-game-phone.e2e.ts"
+    },
+    {
       "id": "scoring/end-game/undo-end-game#saves-and-undoes",
       "title": "End Game saves the open at-bat, and Undo reopens it as it was",
       "kind": "e2e",
