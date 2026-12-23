@@ -12,6 +12,7 @@ import {
   seasonPeriodLabel
 } from '../../common/seasonTimeFrames'
 import {
+  endLeavingDialogs,
   fill,
   find,
   mount,
@@ -214,6 +215,7 @@ describe('a division’s time frame', () => {
     await chooseDivision('Fall 2027')
     await press('Use this range')
     expect(timeFrameRow()!.getAttribute('aria-disabled')).equals('true')
+    await endLeavingDialogs()
     await press('Time frame: Spring 2027')
     expect(find('Use this range')).equals(undefined)
     await act(async () => {
@@ -641,6 +643,7 @@ describe('group settings identity and individual saves', () => {
         await press('Time frame: Spring 2027')
         expect(text()).includes('Use this range')
         await press('Cancel')
+        await endLeavingDialogs()
         expect(text()).not.includes('Use this range')
         expect(f.calls.length).equals(1)
       } else {

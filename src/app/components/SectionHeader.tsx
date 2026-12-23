@@ -5,6 +5,7 @@ import Animated from 'react-native-reanimated'
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CrossFade } from './CrossFade'
+import { CarriedFade } from './Moved'
 import { FADE_IN, FADE_OUT } from './presenceMotion'
 
 export interface SectionHeaderProps {
@@ -134,9 +135,15 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
       <View style={styles.right}>
         {noteActions.map(pill('note'))}
         {note != null && (
-          <View testID="settings-pill-count" style={styles.note}>
-            <Text style={styles.noteLabel}>{note}</Text>
-          </View>
+          // Each count in a pill of its own width, the old one leaving from
+          // the same right edge: one pill would change its width in a frame.
+          <CarriedFade id={note} anchor="end" hold>
+            <View testID="settings-pill-count" style={styles.note}>
+              <Text style={styles.noteLabel} numberOfLines={1}>
+                {note}
+              </Text>
+            </View>
+          </CarriedFade>
         )}
         {actionLabel != null && onAction != null && (
           <Pressable
