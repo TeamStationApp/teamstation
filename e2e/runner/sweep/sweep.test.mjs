@@ -74,6 +74,7 @@ import {
   checkoutFor,
   claimSweepDir,
   installMismatch,
+  oneStackNote,
   refRefused,
   RUN_RELEASE_GRACE_MS,
   runSweep,
@@ -85,6 +86,7 @@ import {
   stackNames,
   stacksNeeded,
   sweepBuilds,
+  sweepDefaults,
   sweepDevSpace,
   sweepSecrets,
   sweepVariants
@@ -5600,6 +5602,95 @@ describe('a sweep', () => {
         serviced: sets
       }),
       { plain: 1, count: 4 }
+    )
+  })
+
+  it('brings one plain stack up by default and one more for each set of keyed services, as before, and names --stacks 2 when an exclusive scenario would hold the others up', async () => {
+    assert.equal(sweepDefaults.stacks, 1)
+    const anthropic = 'anthropic-model-key-value-66'
+    const speech = 'xai-speech-key-value-77'
+    const plain = [
+      scenario('platform/offline/cached-screens#offline-cached-screens', {
+        exclusive: true
+      }),
+      scenario('account/settings/cancel-audit#date-range'),
+      scenario('a/x/one#s')
+    ]
+    const serviced = [
+      scenario('assistant/chat/real-model#off-topic-declined-with-no-tool', {
+        services: ['real-model'],
+        secrets: ['anthropic']
+      }),
+      scenario('scoring/dictation/real#ball-one', {
+        services: ['real-dictation'],
+        secrets: ['speech']
+      })
+    ]
+    const sweepWith = async (scenarios, options = {}) => {
+      said = []
+      const deps = depsOf({
+        scenarios,
+        secrets: { ...SECRETS, speech, anthropic }
+      })
+      const { code } = await runSweep(
+        { stacks: sweepDefaults.stacks, browserDroplets: 0, ...options },
+        deps
+      )
+      return { code, ups: deps.ups.map(row => row.services ?? []) }
+    }
+    const note =
+      'one stack for 3 scenarios: 1 hold it alone while they run (platform/offline/cached-screens#offline-cached-screens@web-chromium), and the rest wait; --stacks 2 runs the rest beside them'
+    // One plain stack, and one each for real-model and real-dictation, on their own keys as before.
+    const swept = await sweepWith([...plain, ...serviced])
+    assert.equal(swept.code, 0)
+    assert.deepEqual(swept.ups, [[], ['real-model'], ['real-dictation']])
+    assert.ok(
+      said.some(line => line.startsWith('bringing 3 pool stack(s) of ')),
+      said.join('\n')
+    )
+    assert.ok(said.includes(note), said.join('\n'))
+    // --stacks 2 still asks for more, and the note goes.
+    const two = await sweepWith([...plain, ...serviced], { stacks: 2 })
+    assert.deepEqual(two.ups, [[], [], ['real-model'], ['real-dictation']])
+    assert.ok(!said.includes(note), said.join('\n'))
+    // With no exclusive scenario on the plain stack, nothing is said.
+    await sweepWith([...plain.slice(1), ...serviced])
+    assert.ok(
+      !said.some(line => line.startsWith('one stack for ')),
+      said.join('\n')
+    )
+  })
+
+  it('says a sweep with one plain stack is held up by its exclusive scenarios only when others wait for them', () => {
+    const item = (id, exclusive = false) => ({
+      id,
+      surface: 'web-chromium',
+      exclusive
+    })
+    const shared = [item('a/b/c#one'), item('a/b/c#two')]
+    assert.equal(
+      oneStackNote({ plain: 1, plainItems: [item('a/b/x#e', true)] }),
+      undefined
+    )
+    assert.equal(oneStackNote({ plain: 1, plainItems: shared }), undefined)
+    assert.equal(
+      oneStackNote({
+        plain: 2,
+        plainItems: [item('a/b/x#e', true), ...shared]
+      }),
+      undefined
+    )
+    assert.equal(
+      oneStackNote({
+        plain: 1,
+        plainItems: [
+          ...['e1', 'e2', 'e3', 'e4', 'e5'].map(id =>
+            item(`a/b/x#${id}`, true)
+          ),
+          ...shared
+        ]
+      }),
+      'one stack for 7 scenarios: 5 hold it alone while they run (a/b/x#e1@web-chromium, a/b/x#e2@web-chromium, a/b/x#e3@web-chromium, and 2 more), and the rest wait; --stacks 2 runs the rest beside them'
     )
   })
 

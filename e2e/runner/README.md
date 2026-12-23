@@ -893,9 +893,15 @@ its stacks deploy only a pushed commit; each refusal exits 2 before
 anything is made. Its browser droplets fetch TeamStation at HEAD's commit
 from GitHub (committed files only; nothing is sent from the Mac), and its
 stacks deploy the same commit. The sweep's directory keeps `sweep.log`, `ledger.json`,
-`summary.json` and every run's directory. It brings K pool stacks (default 2, at most 16:
+`summary.json` and every run's directory. It brings K pool stacks (default 1, at most 16:
 one per pool name) of HEAD's commit up, each on the lowest free testing
-name Mason lists (with `--address-label`, that lane's), and runs two passes at once against them. With `--names`, every
+name Mason lists (with `--address-label`, that lane's), and runs two passes at once against them.
+One plain stack runs up to three scenarios at once, which is enough for most
+sweeps, and each set of keyed services still gets a stack of its own (below).
+An exclusive scenario (one that changes its stack, such as
+`platform/offline/cached-screens`) holds a stack alone while the others wait,
+so a sweep with one plain stack and an exclusive scenario among others says
+so in one line, naming `--stacks 2`. With `--names`, every
 stack the sweep brings up takes its name from it, in order: the K plain
 stacks first (without `--stacks`, as many as the names the sets of services
 leave), then one per set of services (below). A `--names` with fewer names

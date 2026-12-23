@@ -340,6 +340,20 @@ export function stacksNeeded({ stacks, names = [], plainItems, serviced }) {
   return { plain, count }
 }
 
+/**
+ * The line a sweep with one plain stack says when an exclusive scenario
+ * would hold it up, or undefined: an exclusive scenario holds the stack
+ * alone, so the sweep's other plain scenarios wait while it runs.
+ */
+export function oneStackNote({ plain, plainItems }) {
+  if (plain !== 1 || plainItems.length < 2) return undefined
+  const exclusive = plainItems.filter(item => item.exclusive)
+  if (exclusive.length === 0) return undefined
+  const named = exclusive.slice(0, 3).map(keyOf).join(', ')
+  const more = exclusive.length > 3 ? `, and ${exclusive.length - 3} more` : ''
+  return `one stack for ${plainItems.length} scenarios: ${exclusive.length} hold it alone while they run (${named}${more}), and the rest wait; --stacks 2 runs the rest beside them`
+}
+
 /** The command that names a stack's running services and counts its browser processes. */
 export const SERVER_SIDE =
   "systemctl list-units --type=service --state=running --no-legend --plain | awk '{print $1}'; echo browsers=$(pgrep -c -i -f '[c]hrom|[f]irefox|[w]ebkit' || true)"
@@ -672,6 +686,8 @@ export async function runSweep(options, deps = {}) {
       plainItems: plainItems.length,
       serviced
     })
+    const note = oneStackNote({ plain, plainItems })
+    if (note != null) say(note)
     // The dev Space the stacks' fixtures are in: --dev-space's, else Mason's DEV_SPACE, fetched now (Blocked naming it when Mason has none), before any build or variant run is asked for.
     const devSpace = await sweepDevSpace({
       given: options.devSpace,
@@ -1295,12 +1311,15 @@ export async function sweepDevSpace({
 }
 
 /**
- * K pool stacks, when the command line names none, and no browser droplets:
- * the droplet pass is off, and any `--browser-droplets` above 0 is refused
+ * K pool stacks, when the command line names none, and no browser droplets.
+ * One plain stack: it runs up to three scenarios at once (StackSlots), which
+ * is enough for most sweeps, and each set of keyed services still gets a
+ * stack of its own (stacksNeeded); `--stacks` asks for more, and a sweep an
+ * exclusive scenario would hold up says so (oneStackNote). The droplet pass is off, and any `--browser-droplets` above 0 is refused
  * (cli.mjs noBrowserDroplets), as a browser row leases its browser from the
  * Mason mesh (meshBrowsers.mjs). Module 16 removes the pass.
  */
-export const sweepDefaults = { stacks: 2, browserDroplets: 0 }
+export const sweepDefaults = { stacks: 1, browserDroplets: 0 }
 
 /** How many cloud phones a sweep's Mac pass holds at once. */
 export const CLOUD_SLOTS = 2
