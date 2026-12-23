@@ -818,6 +818,7 @@ describe('a league’s times for a field', () => {
     await typeTime(WEEK, 'Tuesday', 'ends', '7pm')
     await leaveWeek()
     expect(dayHours(WEEK, 'Tuesday')).equals('5:00 PM to 7:00 PM')
+    const card = document.querySelector(`[aria-label="Remove ${WEEK}"]`)!
     // Use league hours, turned off for the field's times the league no
     // longer keeps, goes too.
     await press(USE)
@@ -828,6 +829,8 @@ describe('a league’s times for a field', () => {
     expect(record.held).length(1)
     expect(switchOf(USE)).equals(null)
     expect(dayHours(WEEK, 'Saturday')).equals('8:00 AM to 6:00 PM')
+    // The window from the same day is another card now.
+    expect(card.isConnected).equals(false)
     // A change made now is sent at once, on what was answered.
     await tapText('Add blackout dates')
     await chooseDateRange('2027-03-11', '2027-03-11')
