@@ -1484,7 +1484,10 @@ export function useMultiCam(
                 seekableEndSec:
                   element.seekableQuiet === true ? null : seekableEndOf(element)
               })
-        if (room > lead) joinAhead(video, element, further, lateSec)
+        // One not up against it is sent again even by no more than it was: a
+        // refilling tile's lead may be the longest there is already.
+        const capped = lead < leadSec || room < further
+        if (!capped || room > lead) joinAhead(video, element, further, lateSec)
       }, JOIN_POLL_MS)
     )
   }
@@ -2094,9 +2097,10 @@ export function useMultiCam(
    * enough where it is wanted, or — within `START_GAP_SEC` of it — opens the
    * grid a segment past the moment.
    *
-   * Only a browser's tile, which says what it holds, once it knows its
-   * stream, and never past what can be sought to — a live tile ahead of its
-   * footage waits as `notYet` instead. Once for each place, because a player
+   * A browser's tile says what it holds, once it knows its stream; a phone's
+   * does not, and is moved when it stands more than `NUDGE_MAX_SEC` off.
+   * Never past what can be sought to — a live tile ahead of its footage waits
+   * as `notYet` instead. Once for each place, because a player
    * that steps over a hole at the start (`START_GAP_SEC`) lands a little past
    * where it was sent, and sending it back would be a loop.
    *
@@ -2108,7 +2112,37 @@ export function useMultiCam(
   const placeHeld = useCallback(
     (video: VideoSummary, instant: number, alone = true): boolean => {
       const element = elements.current.get(video.id)
-      if (element?.buffered == null || element.seeking === true) return false
+      if (element == null || element.seeking === true) return false
+      // A phone's player says only that it is ready, never where: one left
+      // behind by a seek to a moment its footage had not reached yet is
+      // ready where it stood before, and is sent to the moment, once, when
+      // its footage gets there. Let go from where it stood, it was joined
+      // from far off at the live edge, with the grid already playing.
+      if (element.buffered == null) {
+        const moment = secondsAt(video, instant)
+        if (
+          moment == null ||
+          heldPlace.current.get(video.id) === moment ||
+          Math.abs(element.currentTime - moment) <= NUDGE_MAX_SEC ||
+          correctionFor({
+            wallMs: instant,
+            follower: {
+              video,
+              atSec: element.currentTime,
+              mediaSec: endOfTile(video, element),
+              newestSec: newestSecOf(video)
+            }
+          }).kind !== 'seek'
+        ) {
+          return false
+        }
+        heldPlace.current.set(video.id, moment)
+        sentAcross.current.delete(video.id)
+        seekedAt.current.set(video.id, Date.now())
+        element.currentTime = moment
+        noteTile(element, 'seek:held')
+        return true
+      }
       if (element.readyState < HAVE_METADATA) return false
       const target = secondsAt(video, instant)
       if (target == null || target < 0) return false
@@ -2847,6 +2881,26 @@ export function useMultiCam(
   settledAtRef.current = settledAt
 
   /**
+   * Where a move to `asked` lands the grid.
+   *
+   * A drag or a tap at the end of a live bar lands at the live point: the
+   * newest pictures are still arriving, and asked for, every angle would wait
+   * for them. Never behind where the grid already is, though: the live point
+   * moves a segment at a time, and an angle whose camera has just gone holds
+   * it still while the pictures play on, so a move forward from there would
+   * have jumped back.
+   */
+  const reachable = (asked: number): number => {
+    const limit = livePointRef.current()
+    const here = gameNowRef.current('') ?? atWallRef.current
+    return limit == null || asked <= limit
+      ? asked
+      : Math.max(limit, Math.min(asked, here ?? limit))
+  }
+  const reachableRef = useRef(reachable)
+  reachableRef.current = reachable
+
+  /**
    * A seek the viewer asked for: every tile, at once, to one instant.
    *
    * A step within what the tiles already hold plays straight on. One beyond
@@ -2855,18 +2909,7 @@ export function useMultiCam(
    */
   const goTo = useCallback(
     (asked: number): void => {
-      // A drag or a tap at the end of a live bar lands at the live point:
-      // the newest pictures are still arriving, and asked for, every angle
-      // would wait for them. Never behind where the grid already is, though:
-      // the live point moves a segment at a time, and an angle whose camera
-      // has just gone holds it still while the pictures play on, so a move
-      // forward from there would have jumped back.
-      const limit = livePointRef.current()
-      const here = gameNowRef.current('') ?? atWallRef.current
-      const wallMs =
-        limit == null || asked <= limit
-          ? asked
-          : Math.max(limit, Math.min(asked, here ?? limit))
+      const wallMs = reachableRef.current(asked)
       atWallRef.current = wallMs
       setAtWallMs(wallMs)
       shortSince.current.clear()
@@ -2914,11 +2957,15 @@ export function useMultiCam(
         return
       }
       // The playhead goes with the finger; the pictures follow at their pace.
-      // Each seek on the way is the viewer's scrub too.
+      // Each seek on the way is the viewer's scrub too. On a live bar it goes
+      // no further than the grid can: taken for where the game is, a place
+      // past a camera's newest footage made that camera one that had stopped
+      // sending, and the grid went on without it to the edge of the newest.
       for (const element of elements.current.values())
         markSeek(element, 'scrub', false)
-      atWallRef.current = wallMs
-      setAtWallMs(wallMs)
+      const at = reachableRef.current(wallMs)
+      atWallRef.current = at
+      setAtWallMs(at)
       scrubber.move(wallMs)
     },
     [scrubber]
