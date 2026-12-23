@@ -5,6 +5,7 @@ import {
   type HarnessContext,
   type HarnessScenario
 } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
 import {
   flat,
   type Node,
@@ -15,6 +16,7 @@ import {
 } from '../../../rigs/scoring/scorerSheets'
 import {
   beginRoster,
+  browserStep,
   menuRosters,
   openRosters,
   pageBack,
@@ -25,17 +27,26 @@ import {
 } from './player-settings.e2e'
 
 /**
- * The way back to scoring from a player's settings, on Safari on an iPhone,
- * when the page does not live through the visit: Safari's own Reload starts
- * the app again on the player's address, and the page's Back still goes to
- * the game's scoring screen.
+ * The way back to scoring from a player's settings, on Safari on an iPhone.
+ * A pull down there leaves the page as it is, and Back returns to the open
+ * roster editor with its unsaved changes. Safari's own Reload starts the app
+ * again on the player's address, and the page's Back still goes to the
+ * game's scoring screen.
  */
 
-/** From the score link to Mookie Betts's settings, by the roster editor. */
-async function openSettings(run: Roster): Promise<void> {
+/**
+ * From the score link to Mookie Betts's settings, by the roster editor, with
+ * right field cleared and not saved when `staged`.
+ */
+async function openSettings(run: Roster, staged = false): Promise<void> {
   await openRosters(run)
   await menuRosters(run)
   await shown(run, 'Lineup')
+  if (staged) {
+    await press(run, 'Defense')
+    await run.s.tap('Clear RF')
+    await shown(run, 'Assign RF')
+  }
   await press(run, 'Roster')
   await tapPlayer(run, 'Mookie Betts')
   await shown(run, 'JERSEY NUMBER')
@@ -119,12 +130,58 @@ const reloadThenBack: HarnessScenario = async (ctx: HarnessContext) => {
   await shown(run, 'Mookie Betts')
 }
 
+/**
+ * Safari on an iPhone runs no script for a test, so the screen says whether
+ * the page was reloaded: the open editor and its unsaved change live only in
+ * the running page, and a Back from a reloaded one lands on the scoring
+ * screen with the editor closed (`reload-then-back`). The film shows the
+ * drags themselves.
+ */
+const pullKeepsVisit: HarnessScenario = async (ctx: HarnessContext) => {
+  const run = await beginRoster(ctx)
+  const { s } = run
+  await openSettings(run, true)
+  await recordScreen(s.m, ctx.runDir, 'pull-keeps-visit', async () => {
+    await pause(1500)
+    // From the top of the page, as far as Safari's pull-to-refresh asks for.
+    for (let count = 0; count < 2; count++)
+      await s.m.swipe({ start: '65%,35%', end: '65%,75%', duration: 400 })
+    // Time for a reload to start, and to show.
+    await pause(5000)
+    await shown(run, 'JERSEY NUMBER')
+    await s.capture('pull-settings')
+    await pageBack(s)
+    const landed = await landing(run)
+    await s.capture('pull-then-back')
+    assert.equal(
+      landed,
+      'roster',
+      "Back after a pull down on the player's settings returns to the roster editor, which a reload would have closed"
+    )
+  })
+  // Safari's own buttons go the same way.
+  await browserStep(run, 'Forward')
+  await shown(run, 'JERSEY NUMBER')
+  await browserStep(run, 'Back')
+  assert.equal(
+    await landing(run),
+    'roster',
+    "Safari's Back returns to the open roster editor"
+  )
+  // The change made before the visit is still there, and still not saved.
+  await press(run, 'Defense')
+  await shown(run, 'Assign RF')
+  await s.capture('pull-editor-kept')
+}
+
 export default defineHarness({
   id: 'scoring/roster-edit/settings-return',
   title:
-    "Back from a player's settings returns a scorekeeper to scoring after Safari reloads the page",
+    "Back from a player's settings returns a scorekeeper to scoring after a pull down or a reload in Safari",
   kind: 'e2e',
   covers: [
+    'src/app/App.tsx',
+    'src/app/field/useFieldSurface.ts',
     'src/app/navigation/scoringPlayerReturn.ts',
     'src/app/navigation/useAddressBar.ts'
   ],
@@ -148,5 +205,8 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
-  scenarios: { 'reload-then-back': reloadThenBack }
+  scenarios: {
+    'reload-then-back': reloadThenBack,
+    'pull-keeps-visit': pullKeepsVisit
+  }
 })

@@ -7,6 +7,7 @@ import { rosterEditFixture } from '../../e2e/fixtures/scoringRosterEditFixture'
 import { TeamStationClient } from '../common/api'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
+import { watchOverscroll } from '../test/overscrollStyle'
 import { App } from './App'
 import {
   currentRoute,
@@ -663,6 +664,64 @@ describe('actual App scoring player Settings return', function () {
       expect(historyIndex()).equals(scoring)
       expect(document.body.textContent).includes('Tap player to edit.')
     })
+  })
+  it('holds a pull down while the visit shows its player, and nowhere after', async function () {
+    const overscroll = watchOverscroll()
+    try {
+      await withScoringApp(async () => {
+        await openEditor()
+        // The scoring screen's own surface stops both axes.
+        expect(overscroll.axes()).deep.equals({ x: 'none', y: 'none' })
+        await press('Mookie Betts,')
+        await settingsShown()
+        expect(overscroll.axes()).deep.equals({ x: '', y: 'none' })
+        await press('Stats')
+        expect(overscroll.axes(), 'on another tab').deep.equals({
+          x: '',
+          y: 'none'
+        })
+        await moved(async () => {
+          await press('Back')
+        })
+        expect(overscroll.axes()).deep.equals({ x: 'none', y: 'none' })
+        await rosterReady()
+        await press('Mookie Betts,')
+        await settingsShown()
+        expect(overscroll.axes()).deep.equals({ x: '', y: 'none' })
+        await press('Home')
+        await press('Home')
+        await waitFor(() => currentRoute().name === 'home')
+        expect(overscroll.axes(), 'on Your Home').deep.equals({ x: '', y: '' })
+      })
+      expect(overscroll.axes()).deep.equals({ x: '', y: '' })
+    } finally {
+      overscroll.restore()
+    }
+  })
+  it('leaves the pull alone on a player that was reloaded or opened by a link', async function () {
+    const overscroll = watchOverscroll()
+    try {
+      await withScoringApp(async (_fixture, reload) => {
+        await openEditor()
+        await press('Mookie Betts,')
+        await settingsShown()
+        expect(overscroll.axes().y).equals('none')
+        await reload()
+        await settingsShown()
+        expect(overscroll.axes(), 'reloaded').deep.equals({ x: '', y: '' })
+        showRoute({
+          name: 'player',
+          userId: userIdOfGumbo(200),
+          onTeam: 'home',
+          tab: 'settings'
+        })
+        await reload()
+        await settingsShown()
+        expect(overscroll.axes(), 'linked').deep.equals({ x: '', y: '' })
+      })
+    } finally {
+      overscroll.restore()
+    }
   })
   it('restores a scrolled web roster after visiting player Settings', async function () {
     await withScoringApp(async () => {

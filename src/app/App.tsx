@@ -99,6 +99,7 @@ import { ChannelToast, noticeChannel } from './components/SuccessToast'
 import { UpdateRequiredNotice } from './components/UpdateRequiredNotice'
 import { ChatBench } from './dev/chatBench'
 import { StandaloneField } from './field/StandaloneField'
+import { usePullContained } from './field/useFieldSurface'
 import {
   openSearchSocket,
   SearchSocketFactoryContext
@@ -1686,6 +1687,13 @@ function Shell(props: AppProps): React.ReactElement {
     backOverride == null &&
     // One screen over itself (the chat workspace): nothing else to reveal.
     sceneKeyOf(stack.length - 2) !== topKey
+  // The scoring screen under a player's page keeps the roster editor open with
+  // its unsaved changes: a pull down there must not reload the page.
+  usePullContained(
+    top?.name === 'player' &&
+      scoringVisit.current?.actor === signedInAs &&
+      isScoringPlayerChild(top, scoringVisit.current)
+  )
   // Why a create did not open is said on the screen it was pressed on.
   useEffect(() => {
     setCreateRefused(false)

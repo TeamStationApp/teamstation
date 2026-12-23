@@ -17,6 +17,9 @@ export function useFieldSurface(
   }
 }
 
+/** An app has no pull-to-refresh of the page to hold back. */
+export function usePullContained(_active: boolean): void {}
+
 /** The hardware insets in points: the safe area's own numbers. */
 export function useFieldInsets(): Insets {
   return useInsets()

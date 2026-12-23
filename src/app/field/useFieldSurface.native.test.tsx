@@ -4,8 +4,13 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context'
 
+import { watchOverscroll } from '../../test/overscrollStyle'
 import type { Insets } from '../platform/insets'
-import { useFieldInsets, useFieldSurface } from './useFieldSurface.native'
+import {
+  useFieldInsets,
+  useFieldSurface,
+  usePullContained
+} from './useFieldSurface.native'
 
 describe('field insets on a phone', function () {
   let root: Root | undefined
@@ -40,5 +45,27 @@ describe('field insets on a phone', function () {
     })
     expect(seen).deep.equals(phone)
     expect(safe).deep.include({ paddingTop: 59, paddingBottom: 42 })
+  })
+
+  it('have no pull of the page to contain', async function () {
+    const overscroll = watchOverscroll()
+    let drawn = 0
+    function Page(): null {
+      usePullContained(true)
+      drawn++
+      return null
+    }
+    try {
+      host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+      await act(async () => {
+        root!.render(<Page />)
+      })
+      expect(drawn).equals(1)
+      expect(overscroll.writes).deep.equals([])
+    } finally {
+      overscroll.restore()
+    }
   })
 })

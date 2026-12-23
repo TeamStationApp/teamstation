@@ -76,6 +76,24 @@ export function useFieldSurface(
   }
 }
 
+/**
+ * While `active`, a pull down at the top of the page stays there instead of
+ * becoming the browser's pull-to-refresh, which would start the app again.
+ * Only the vertical axis is set, and the page scrolls as before; the value it
+ * had comes back when the hook is no longer active.
+ */
+export function usePullContained(active: boolean): void {
+  useLayoutEffect(() => {
+    if (!active) return
+    const { style } = document.documentElement
+    const previous = style.overscrollBehaviorY
+    style.overscrollBehaviorY = 'none'
+    return () => {
+      style.overscrollBehaviorY = previous
+    }
+  }, [active])
+}
+
 const NO_INSETS: Insets = { top: 0, bottom: 0, left: 0, right: 0 }
 const SIDES = ['top', 'bottom', 'left', 'right'] as const
 

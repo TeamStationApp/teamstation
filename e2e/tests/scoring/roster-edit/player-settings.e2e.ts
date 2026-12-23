@@ -469,7 +469,7 @@ async function input(run: Roster, label: string, value: string): Promise<void> {
 }
 
 /** Safari's own Back or Forward. */
-async function browserStep(
+export async function browserStep(
   run: Roster,
   direction: 'Back' | 'Forward'
 ): Promise<void> {
@@ -801,9 +801,7 @@ async function names(run: Roster, persistedOnly: boolean): Promise<void> {
       { cause: error }
     )
   }
-  // Back up to his name in short strokes, and only while it is out of view:
-  // a long drag down at the top of the page is Safari's pull-to-refresh,
-  // which reloads the player page and loses the scoring screen under it.
+  // Back up to his name in short strokes, and only while it is out of view.
   for (let count = 0; count < 3; count++) {
     if ((await screenNodes(run)).some(node => textOf(node) === 'Jose Altuve'))
       break
@@ -812,15 +810,13 @@ async function names(run: Roster, persistedOnly: boolean): Promise<void> {
   await shown(run, 'Jose Altuve')
   await s.capture('names-local-saved')
   await pageBack(s)
-  // Sweeps 20261201-034759, 20261201-100352 and 20261202-043321 (Safari
-  // only; the app passes): this Back, the second player visit of one roster
-  // sheet and the first Back after a Save on it, landed on Your Home, with
-  // Scorer.tap('Back') and with the page's own Back (pageBack) alike, while
-  // Mookie Betts's Back after his Save and Jose Ramirez's first Back (no
-  // Save) both returned to the roster. The page's Back is App.tsx `pop` ->
-  // `backFromScoringPlayer` (navigation/useAddressBar.ts), one browser
-  // history step on the web: a Your Home beneath the saved player page is
-  // the app's to explain, so it is named, not read as a missing roster.
+  // The page's Back is App.tsx `pop` -> `backFromScoringPlayer`
+  // (navigation/useAddressBar.ts): it steps to the scoring screen this visit
+  // opened from, whose roster editor is still open, as the page holds a pull
+  // down while the visit lasts (`usePullContained`). The scoring screen with
+  // the editor closed means a pull reloaded the page: the wait below ends at
+  // its limit there, and its message says so. Your Home means the visit lost
+  // its way back to scoring, so it is named, not read as a missing roster.
   const landed = await until(
     async () => {
       const texts = await s.texts()
@@ -829,13 +825,13 @@ async function names(run: Roster, persistedOnly: boolean): Promise<void> {
       return undefined
     },
     where => where != null,
-    'the roster (or Your Home) after Back from the saved settings',
+    'the roster (or Your Home) after Back from the saved settings; the scoring screen with the roster editor closed means the page was reloaded',
     30000
   )
   if (landed === 'home') {
     await s.capture('names-local-back-home')
     throw new Error(
-      "The page's own Back from Jose Altuve's saved settings (his second visit from this roster sheet) left the scoring visit for Your Home instead of returning to the roster: App.tsx pop / backFromScoringPlayer on the web (see names-local-saved and names-local-back-home)"
+      "The page's own Back from Jose Altuve's saved settings landed on Your Home, not on the open roster editor: the visit lost its way back to scoring, App.tsx pop / backFromScoringPlayer on the web (see names-local-saved and names-local-back-home)"
     )
   }
   await shown(run, 'Tap player to edit.')
@@ -1410,6 +1406,7 @@ export default defineHarness({
     "A scorekeeper edits the roster and players' settings from the scoring screen without losing the book",
   kind: 'e2e',
   covers: [
+    'src/app/field/useFieldSurface.ts',
     'src/app/navigation/scoringPlayerReturn.ts',
     'src/app/navigation/useAddressBar.ts',
     'src/app/scoring/ScoringScreen.tsx',
