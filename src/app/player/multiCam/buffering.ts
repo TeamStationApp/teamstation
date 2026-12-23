@@ -18,7 +18,8 @@
  * to hold before it plays at its first open and after a seek, and what to
  * hold once it has run dry. The grid stops every tile when one runs dry,
  * which makes that tile's player forget it ran dry, so the grid waits out
- * the difference itself (`refilled`).
+ * the difference itself, timed by how fast that tile loads
+ * (`refillWaitSec`, `refilled`).
  *
  * The other half is the budget: every player, alone or one of four, loads
  * `AHEAD_SEC` ahead and keeps `BEHIND_SEC` of what it has shown. Half a
@@ -160,8 +161,9 @@ export function loadsItself(tile: { src?: string }): boolean {
  * `rebufferSec` once it has run dry while playing — which is what the grid
  * waits for. The grid pauses every tile when one runs dry, and a pause makes
  * ExoPlayer judge that tile on `startSec` again, so the grid keeps such a
- * tile waiting for the difference after its player says ready (`refilled`,
- * `refillSec`). AVPlayer takes neither number and judges for itself.
+ * tile waiting for the difference after its player says ready, at the rate
+ * the tile loads (`refillWaitSec`, `refilled`). AVPlayer takes neither number
+ * and judges for itself.
  *
  * Shallower than a browser's, and nothing kept behind, because Android's
  * player keeps its buffer in the app's Java heap — 256 MB on a Pixel 10.
@@ -284,15 +286,48 @@ const HAVE_FUTURE_DATA = 3
 const END_SLACK_SEC = 0.25
 
 /**
+ * The most `refillWaitSec` stretches a refill by: a tile loading slower than
+ * a third of real time is short however long the grid holds the others.
+ */
+export const REFILL_STRETCH_MAX = 3
+
+/**
+ * How long the grid waits after a phone tile's player said ready again
+ * before it counts the tile refilled: `refillSec` of video at the rate the
+ * tile loaded its start buffer.
+ *
+ * Its player cannot say how much it holds, only that it holds `startSec`
+ * (`TILE_BUFFER.startSec`), and the time it took to load that from empty —
+ * from when it ran dry, or was sent to join, to its ready — says how fast
+ * its connection loads against real time. A tile loading at 0.6× waits
+ * `refillSec / 0.6`, so it holds about `refillSec` more video, not 0.6 of
+ * it. Never shorter than `refillSec`: the ready is seen up to a look late,
+ * which makes a fast connection look slower, never faster. At most
+ * `REFILL_STRETCH_MAX` times `refillSec`.
+ */
+export function refillWaitSec(
+  refillSec: number,
+  emptyAtMs: number,
+  readyAtMs: number,
+  /** What its player holds when it says ready (`TILE_BUFFER.startSec`). */
+  startSec: number
+): number {
+  if (refillSec <= 0 || startSec <= 0) return Math.max(0, refillSec)
+  const stretch = (readyAtMs - emptyAtMs) / (startSec * 1000)
+  return refillSec * Math.min(REFILL_STRETCH_MAX, Math.max(1, stretch))
+}
+
+/**
  * Whether a phone tile that ran dry has held its player's ready long enough
- * to have refilled: `refillSec` seconds since its player last said ready.
+ * to have refilled: `waitSec` (`refillWaitSec`) since its player last said
+ * ready.
  */
 export function refilled(
   readySinceMs: number,
   nowMs: number,
-  refillSec: number
+  waitSec: number
 ): boolean {
-  return nowMs - readySinceMs >= refillSec * 1000
+  return nowMs - readySinceMs >= waitSec * 1000
 }
 
 /** What one tile has in hand. */

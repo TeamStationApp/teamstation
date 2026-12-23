@@ -964,10 +964,12 @@ describe('NativeVideoHandle opened at a moment', function () {
   })
 
   it('reloads from the start, the moment cleared, so the recovery seeks', function () {
-    const { handle, calls, sources } = opened(30)
+    const { handle, calls, sources, heard } = opened(30)
     handle.clearBeforeReload = true
     handle.reload()
     expect(calls).deep.equals(['clear', 'source'])
+    // Emptied, as a browser's element is by `load()`.
+    expect(heard).to.include('emptied')
     expect(sources[1]).deep.equals({
       uri: URI,
       bufferConfig: SOURCE.bufferConfig

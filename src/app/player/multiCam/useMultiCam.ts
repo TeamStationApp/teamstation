@@ -74,8 +74,10 @@ import {
   loadsItself,
   readyWhereItStands,
   refilled,
+  refillWaitSec,
   START_GAP_SEC,
   strayed,
+  TILE_BUFFER,
   type TileBuffer,
   toLeaveOut
 } from './buffering'
@@ -236,6 +238,16 @@ export const DRY_CHECK_MS = 250
  * fire a millisecond short of it, and the grid then waits a whole second more.
  */
 export const REFILL_SLACK_MS = 50
+
+/** A phone tile refilling after it ran dry (`refillDone`). */
+interface Refill {
+  /** When it was last empty: when it ran dry, or a join's seek emptied it. */
+  emptyAt: number
+  /** When its player last said ready again; null while it is short. */
+  readyAt: number | null
+  /** Whether its player has said ready since it was last emptied. */
+  saidReady: boolean
+}
 
 /** Tenths of a second from `since` to `now`, for the readout. */
 function secondsSince(now: number, since: number | undefined): number {
@@ -687,17 +699,19 @@ export function useMultiCam(
   /** When each tile the grid is waiting for was first seen short of enough. */
   const shortSince = useRef(new Map<string, number>())
   /**
-   * The phone tiles whose running dry stopped the grid, each with when its
-   * player last said ready again (null until it has). The grid's pause makes
-   * its player judge it on its start buffer again, not its restart one, so
-   * the grid keeps it waiting `refillSec` after that ready (`refilled`).
+   * The phone tiles whose running dry stopped the grid. The grid's pause
+   * makes its player judge it on its start buffer again, not its restart
+   * one, so the grid keeps it waiting after that ready (`refillDone`).
    */
-  const refilling = useRef(new Map<string, number | null>())
+  const refilling = useRef(new Map<string, Refill>())
   /**
    * When each tile last drew a picture of its own while playing, by the
-   * watchdog's look: not while this view's own seek is still landing.
+   * watchdog's look or the dry check's: not while this view's own seek is
+   * still landing. Forgotten when its source opens again (`takeElement`).
    */
   const drewAt = useRef(new Map<string, number>())
+  /** What each tile had drawn at the dry check's last look. */
+  const dryLookDrawn = useRef(new Map<string, number>())
   /**
    * Puts the dry tiles whose player needs a refill into `refilling`: those
    * that drew pictures of their own since this view last moved them, and
@@ -710,7 +724,7 @@ export function useMultiCam(
    * for a refill as well, it stood still seconds past its own ready with
    * the grid waiting on it.
    */
-  const markRefilling = (dry: VideoSummary[]): void => {
+  const markRefilling = (dry: VideoSummary[], now: number): void => {
     for (const video of dry) {
       if (refilling.current.has(video.id)) continue
       const refillSec = elements.current.get(video.id)?.refillSec ?? 0
@@ -718,8 +732,40 @@ export function useMultiCam(
       const drew = drewAt.current.get(video.id)
       const seeked = seekedAt.current.get(video.id)
       if (drew == null || (seeked != null && drew < seeked)) continue
-      refilling.current.set(video.id, null)
+      refilling.current.set(video.id, {
+        emptyAt: now,
+        readyAt: null,
+        saidReady: false
+      })
     }
+  }
+  /**
+   * Whether a tile is done refilling, given whether its player says ready
+   * now: true for one not refilling. The refill is timed from the player's
+   * ready, at the rate the tile loaded its start buffer (`refillWaitSec`),
+   * and starts again from its next ready when its player goes short.
+   */
+  const refillDone = (
+    id: string,
+    ready: boolean,
+    now: number,
+    slackMs = 0
+  ): boolean => {
+    const refill = refilling.current.get(id)
+    if (refill == null) return true
+    if (!ready) {
+      refill.readyAt = null
+      return false
+    }
+    refill.saidReady = true
+    refill.readyAt ??= now
+    const waitSec = refillWaitSec(
+      elements.current.get(id)?.refillSec ?? 0,
+      refill.emptyAt,
+      refill.readyAt,
+      TILE_BUFFER.startSec
+    )
+    return refilled(refill.readyAt, now + slackMs, waitSec)
   }
   /** Where each held tile was last moved to by the gate (`placeHeld`). */
   const heldPlace = useRef(new Map<string, number>())
@@ -956,12 +1002,37 @@ export function useMultiCam(
     }
   }, [askAgain, chosen, liveAsks, liveRetryDelay, pendingUrls, urls])
 
+  /**
+   * Each tile's `emptied` listener, on the element it was added to. Kept
+   * while the tile's ref is cleared and set again with the same element, as
+   * it is on every render.
+   */
+  const emptiedListeners = useRef(
+    new Map<string, { node: TileHandle; listener: () => void }>()
+  )
   const takeElement = useCallback(
     (id: string) =>
       (node: TileHandle | null): void => {
         if (node == null) {
           elements.current.delete(id)
           return
+        }
+        // A new element, or its source opened again (`emptied`): what it
+        // drew and ran dry on belongs to the old one, and its player starts
+        // on its start buffer, with no refill owed.
+        const forgetPictures = (): void => {
+          drewAt.current.delete(id)
+          dryLookDrawn.current.delete(id)
+          refilling.current.delete(id)
+        }
+        const previous = emptiedListeners.current.get(id)
+        if (previous?.node !== node) {
+          if (previous != null) {
+            previous.node.removeEventListener('emptied', previous.listener)
+            forgetPictures()
+          }
+          node.addEventListener('emptied', forgetPictures)
+          emptiedListeners.current.set(id, { node, listener: forgetPictures })
         }
         elements.current.set(id, node)
         if (crawl.current != null) slowTile(crawl.current, id, node)
@@ -1140,11 +1211,15 @@ export function useMultiCam(
 
   /**
    * How far ahead `joinAhead` sends a tile: `JOIN_LEAD_SEC`, and for one
-   * still refilling after it ran dry its refill as well, so the refill can
-   * run out while it waits there for the game.
+   * still refilling after it ran dry what its player loads there before it
+   * says ready (`TILE_BUFFER.startSec`) and its refill after that, so the
+   * refill can run out while it waits there for the game.
    */
   const joinLead = (id: string, element: TileHandle): number =>
-    JOIN_LEAD_SEC + (refilling.current.has(id) ? (element.refillSec ?? 0) : 0)
+    JOIN_LEAD_SEC +
+    (refilling.current.has(id)
+      ? TILE_BUFFER.startSec + (element.refillSec ?? 0)
+      : 0)
 
   /**
    * Sends a tile just ahead of the game and starts it on the moment the game
@@ -1157,8 +1232,11 @@ export function useMultiCam(
    * further ahead and tried again.
    *
    * A tile still refilling (`refilling`) is started only once its player
-   * has also said ready there for its `refillSec`, and is never sent further
-   * ahead while it waits that out: a seek would start the refill again.
+   * has also said ready there for its refill (`refillDone`), timed from the
+   * seek, which empties it; and is never sent further ahead while it waits
+   * that out: a seek would start the refill again. One the game has passed
+   * by then is started where the game is, inside what it has loaded, not
+   * behind it.
    */
   const joinAhead = (
     video: VideoSummary,
@@ -1175,6 +1253,13 @@ export function useMultiCam(
     element.currentTime = target + leadSec
     seekedAt.current.set(video.id, Date.now() + leadSec * 1000)
     const begun = Date.now()
+    if (refilling.current.has(video.id)) {
+      refilling.current.set(video.id, {
+        emptyAt: begun,
+        readyAt: null,
+        saidReady: false
+      })
+    }
     const start = (): void => {
       stopJoining(video.id)
       refilling.current.delete(video.id)
@@ -1201,32 +1286,27 @@ export function useMultiCam(
         const playerReady = element.seeking !== true && element.readyState >= 3
         // A tile that ran dry has its refill timed from its player's ready
         // here, while it waits for the game.
-        let refillDone = true
-        let stamped = false
-        if (refilling.current.has(video.id)) {
-          const since = playerReady
-            ? (refilling.current.get(video.id) ?? Date.now())
-            : null
-          refilling.current.set(video.id, since)
-          stamped = since != null
-          refillDone =
-            since != null && refilled(since, Date.now(), element.refillSec ?? 0)
-        }
+        const full = refillDone(video.id, playerReady, Date.now())
+        const saidReady = refilling.current.get(video.id)?.saidReady === true
         const now = gameNow(video.id)
         const there = wallAt(video, element.currentTime)
         // Nothing to follow: as good a guess as any is the lead itself, which
-        // carries the refill; and the refill, once its player has said ready.
+        // carries the refill; and the refill, once its player has said ready
+        // there, though it went short since.
         if (now == null || there == null) {
-          if (
-            Date.now() - begun >= leadSec * 1000 &&
-            (refillDone || !stamped)
-          ) {
+          if (Date.now() - begun >= leadSec * 1000 && (full || !saidReady)) {
             start()
           }
           return
         }
         if (now < there) return
-        if (playerReady && refillDone) {
+        if (playerReady && full) {
+          // Passed while it refilled: started where the game is, which it
+          // holds, rather than behind it.
+          const at = secondsAt(video, now)
+          if (now - there > NUDGE_MAX_SEC * 1000 && at != null) {
+            element.currentTime = at
+          }
           start()
         } else if (!playerReady && now - there > 250) {
           joinAhead(
@@ -1269,6 +1349,8 @@ export function useMultiCam(
     waitsAt: number
   ): void => {
     stopJoining(video.id)
+    // Started from what it holds: no refill to wait for.
+    refilling.current.delete(video.id)
     if (element.playbackRate !== 1) element.playbackRate = 1
     intents.current.set(video.id, false)
     const at = wallAt(video, element.currentTime)
@@ -1422,6 +1504,8 @@ export function useMultiCam(
         })
         if (correction.kind === 'park') {
           farSent.current.delete(video.id)
+          // Parked, it plays again only from a join or a gate's start.
+          refilling.current.delete(video.id)
           intents.current.set(video.id, false)
           if (!element.paused) element.pause()
           // Waiting for its live footage to reach the game: left where it is,
@@ -1480,6 +1564,8 @@ export function useMultiCam(
         // every moment inside the hole.
         const farSide = farSideOfHole(video, wallMs)
         if (farSide != null) {
+          // Waits at the far side, and starts from what it holds there.
+          refilling.current.delete(video.id)
           intents.current.set(video.id, false)
           if (!element.paused) element.pause()
           const sent = farSent.current.get(video.id)
@@ -1847,19 +1933,7 @@ export function useMultiCam(
         }
         // A tile that ran dry waits out its refill after its player's ready,
         // as any tile still short does.
-        if (refilling.current.has(video.id)) {
-          const readySince = ready
-            ? (refilling.current.get(video.id) ?? now)
-            : null
-          refilling.current.set(video.id, readySince)
-          if (readySince != null) {
-            ready = refilled(
-              readySince,
-              now + REFILL_SLACK_MS,
-              element?.refillSec ?? 0
-            )
-          }
-        }
+        if (!refillDone(video.id, ready, now, REFILL_SLACK_MS)) ready = false
         if (ready) shortSince.current.delete(video.id)
         else if (!shortSince.current.has(video.id)) {
           shortSince.current.set(video.id, now)
@@ -1949,14 +2023,40 @@ export function useMultiCam(
    */
   const dryCheck = useRef(() => {})
   dryCheck.current = () => {
-    if (!playing || !flowing.current || crawl.current != null) return
+    if (!playing || !flowing.current || crawl.current != null) {
+      // Looked at afresh once the grid plays again: what a tile drew before
+      // it was held says nothing of whether it plays now.
+      dryLookDrawn.current.clear()
+      return
+    }
     const instant = atWallRef.current
     if (instant == null) return
     const now = Date.now()
     const list = awaited(instant)
+    // Drawing of its own, past the grace of its last move: looked at here as
+    // well as by the watchdog, whose once a second can miss a tile that runs
+    // dry soon after it was started.
+    for (const video of list) {
+      const element = elements.current.get(video.id)
+      if (element == null) continue
+      const drawn =
+        element.getVideoPlaybackQuality?.().totalVideoFrames ??
+        element.currentTime
+      const before = dryLookDrawn.current.get(video.id)
+      dryLookDrawn.current.set(video.id, drawn)
+      if (
+        before != null &&
+        drawn !== before &&
+        !element.paused &&
+        element.seeking !== true &&
+        !isOurSilence(now, seekedAt.current.get(video.id))
+      ) {
+        drewAt.current.set(video.id, now)
+      }
+    }
     const dry = list.filter(video => runningDry(video, now, list.length === 1))
     if (dry.length === 0) return
-    markRefilling(dry)
+    markRefilling(dry, now)
     hold()
     setWaiting(anyPicture())
   }
@@ -2279,7 +2379,7 @@ export function useMultiCam(
         runningDry(video, now, list.length === 1)
       )
       if (flowing.current && (waitingNow || dry.length > 0)) {
-        markRefilling(dry)
+        markRefilling(dry, now)
         hold()
       }
       if (!flowing.current) {
@@ -2517,6 +2617,9 @@ export function useMultiCam(
       timer: null
     }
     crawl.current = held
+    // Every tile plays through the crawl, which refills the one that ran dry
+    // as playing does: the grid plays on after it without waiting for one.
+    refilling.current.clear()
     for (const [id, tile] of elements.current) slowTile(held, id, tile)
     setSlow(SLOW_RATE)
     alignSlow.current(atWallRef.current, undefined, true, 'open')

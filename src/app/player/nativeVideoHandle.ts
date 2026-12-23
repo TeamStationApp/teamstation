@@ -843,9 +843,11 @@ export class NativeVideoHandle implements VideoHandle {
       this.props = { ...this.props, paused: true }
       this.onPropsChange()
     }
-    // A fresh attempt, paused until somebody plays it, with nothing loaded yet.
+    // A fresh attempt, paused until somebody plays it, with nothing loaded yet:
+    // `emptied`, as a browser's element says on `load()`.
     this.failed = false
     this.bufferedEnd = null
+    this.emit('emptied')
     this.advance('reopen')
     // From the start, as before the source opened at a moment: the recovery
     // in `attachHls.native.ts` puts the moment back itself.
