@@ -6,8 +6,11 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  type StyleProp,
   Text,
-  View
+  type TextStyle,
+  View,
+  type ViewStyle
 } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
@@ -49,20 +52,27 @@ import {
   webStyle
 } from '../components'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { CardSwap } from '../components/CardSwap'
 import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { CrossFade } from '../components/CrossFade'
 import { CalendarPicker, TimePicker } from '../components/EventScheduleFields'
-import { PickerDialog } from '../components/PickerDialog'
+import { PickerDialog, useKeptDialog } from '../components/PickerDialog'
+import { Reveal } from '../components/Reveal'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import { warningCardStyles } from '../components/warningCard'
 import { useLatestRequest } from '../hooks/useLatestRequest'
+import { markLeagueChanged } from '../scheduling/schedulerRun'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import {
   ALL_GAMES,
+  awayDivisions,
   type CalendarWeek,
   calendarWeeks,
+  crossoverLine,
   dayHeader,
+  divisionLabels,
   fieldLabels,
   filteredGames,
   normalizeFilter,
@@ -166,11 +176,160 @@ export function fairnessLine(row: FairnessRow): string {
     row.shortestGapDays == null || row.longestGapDays == null
       ? ''
       : ` · ${row.shortestGapDays}–${row.longestGapDays} days apart`
-  return `${games} · ${days === '' ? 'no days' : days} · ${plural(row.mornings, 'morning')}, ${plural(row.afternoons, 'afternoon')}, ${plural(row.evenings, 'evening')}${gaps}${row.doubleheaders > 0 ? ` · ${plural(row.doubleheaders, 'doubleheader')}` : ''}`
+  // Its games against the group's other divisions, for a team in a group.
+  const crossed =
+    row.interleague == null
+      ? ''
+      : ` · ${row.interleague} interleague · ${row.crossHome ?? 0} home / ${row.crossAway ?? 0} away`
+  return `${games} · ${days === '' ? 'no days' : days} · ${plural(row.mornings, 'morning')}, ${plural(row.afternoons, 'afternoon')}, ${plural(row.evenings, 'evening')}${gaps}${row.doubleheaders > 0 ? ` · ${plural(row.doubleheaders, 'doubleheader')}` : ''}${crossed}`
+}
+
+/** A line that comes, goes and changes on the page, moving what is below it. */
+function Line({
+  text,
+  role,
+  below = false,
+  waits,
+  style
+}: {
+  /** Empty for none. */
+  text: string
+  role?: 'alert'
+  /** Under the schedule, rather than first on the page. */
+  below?: boolean
+  /** Comes once the calendar it says something of has faded. */
+  waits?: boolean
+  style: StyleProp<TextStyle>
+}): React.ReactElement {
+  const gap = useTheme().rem(1)
+  return (
+    <Reveal
+      resizes
+      waits={waits}
+      shown={text !== ''}
+      gapBefore={below ? gap : undefined}
+      gapAfter={below ? undefined : gap}
+    >
+      <CrossFade id={text} hold>
+        <Text
+          accessibilityRole={role}
+          accessibilityLiveRegion={role == null ? 'polite' : undefined}
+          style={style}
+        >
+          {text}
+        </Text>
+      </CrossFade>
+    </Reveal>
+  )
 }
 
 /**
- * A preview of a league's schedule: up to three options, each with its
+ * The weeks of a schedule, one under another. Each week's day headers and
+ * rows scroll sideways in a scroller of their own, outside which the header
+ * can stick; the scrollers move together, and a calendar that takes another's
+ * place starts where that one stood (`scrollX`).
+ */
+function PreviewCalendar({
+  weeks,
+  width,
+  scrollX,
+  headPin,
+  box
+}: {
+  weeks: CalendarWeek[]
+  width: number
+  scrollX: React.RefObject<number>
+  /** What holds a week's header under the pinned rows. */
+  headPin?: StyleProp<ViewStyle>
+  box: (game: PlannedGame) => React.ReactElement
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const scrollers = useRef(
+    new Map<string, React.ComponentRef<typeof ScrollView>>()
+  )
+  const register = useCallback(
+    (id: string) =>
+      (scroller: React.ComponentRef<typeof ScrollView> | null): void => {
+        if (scroller == null) {
+          scrollers.current.delete(id)
+          return
+        }
+        scrollers.current.set(id, scroller)
+        scroller.scrollTo({ x: scrollX.current, animated: false })
+      },
+    [scrollX]
+  )
+  const followSideways = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
+      const x = event.nativeEvent.contentOffset.x
+      if (Math.abs(x - scrollX.current) < 1) return
+      scrollX.current = x
+      for (const scroller of scrollers.current.values())
+        scroller.scrollTo({ x, animated: false })
+    },
+    [scrollX]
+  )
+  return (
+    <View style={styles.calendar}>
+      {weeks.map(week => (
+        <View key={week.number} style={styles.week} testID="preview-week">
+          <View style={[styles.weekHead, headPin]} testID="preview-week-head">
+            <Text style={styles.weekTitle} testID="preview-week-title">
+              {weekTitle(week)}
+            </Text>
+            <ScrollView
+              horizontal
+              scrollEnabled={false}
+              showsHorizontalScrollIndicator={false}
+              ref={register(`days-${week.number}`)}
+            >
+              <View
+                style={[styles.weekRow, { width }]}
+                testID="preview-week-days"
+              >
+                {week.days.map(day => (
+                  <View key={day} style={styles.cell}>
+                    <Text style={styles.dayHeader}>{dayHeader(day)}</Text>
+                  </View>
+                ))}
+              </View>
+            </ScrollView>
+          </View>
+          <ScrollView
+            horizontal
+            ref={register(`rows-${week.number}`)}
+            onScroll={followSideways}
+            scrollEventThrottle={16}
+          >
+            <View style={[styles.weekRows, { width }]}>
+              {week.rows.map((row, index) => (
+                <View
+                  key={index}
+                  style={styles.weekRow}
+                  testID="preview-week-row"
+                >
+                  {row.map((game, day) => (
+                    <View key={day} style={styles.cell}>
+                      {game == null ? (
+                        <View style={styles.emptyBox} />
+                      ) : (
+                        box(game)
+                      )}
+                    </View>
+                  ))}
+                </View>
+              ))}
+            </View>
+          </ScrollView>
+        </View>
+      ))}
+    </View>
+  )
+}
+
+/**
+ * A preview of a league's schedule, or of one it shares with the leagues of
+ * its run: up to three options, each with its
  * games week by week, filtered by division, team and field, its fairness by
  * division, what it couldn't meet and why it trails the recommended one.
  * Games can be rejected and added, the option recalculated, and published.
@@ -203,7 +362,8 @@ export function SchedulePreviewScreen({
   const [tab, setTab] = useState<Tab>('schedule')
   const [chosen, setChosen] = useState<PreviewFilter>(ALL_GAMES)
   const [fairnessDivision, setFairnessDivision] = useState<string>()
-  const [adding, setAdding] = useState(false)
+  const adding = useKeptDialog()
+  const [publishing, setPublishing] = useState(false)
   // The calendar's pane width. In a sideways scroller nothing caps a
   // column, so the calendar is given the pane's width, or the seven
   // narrowest columns' when that is wider, and its columns share it.
@@ -211,34 +371,8 @@ export function SchedulePreviewScreen({
   // How tall the pinned tabs and filter rows are: each week's header sticks
   // just under them until the next week's header takes its place.
   const [pinnedHeight, setPinnedHeight] = useState(0)
-  // Each week's day headers and rows scroll sideways in a scroller of their
-  // own, outside which the header can stick; the scrollers move together.
-  const scrollers = useRef(
-    new Map<string, React.ComponentRef<typeof ScrollView>>()
-  )
+  /** How far the weeks are scrolled sideways, together. */
   const scrollX = useRef(0)
-  const register = useCallback(
-    (id: string) =>
-      (scroller: React.ComponentRef<typeof ScrollView> | null): void => {
-        if (scroller == null) {
-          scrollers.current.delete(id)
-          return
-        }
-        scrollers.current.set(id, scroller)
-        scroller.scrollTo({ x: scrollX.current, animated: false })
-      },
-    []
-  )
-  const followSideways = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
-      const x = event.nativeEvent.contentOffset.x
-      if (Math.abs(x - scrollX.current) < 1) return
-      scrollX.current = x
-      for (const scroller of scrollers.current.values())
-        scroller.scrollTo({ x, animated: false })
-    },
-    []
-  )
   const begin = useLatestRequest()
   // Recalculate builds in the modal, which shows its log and its time limit.
   const scheduleBuild = useScheduleBuild(client, leagueId)
@@ -290,13 +424,14 @@ export function SchedulePreviewScreen({
   }, [preview, option])
   const view = useMemo(() => {
     if (preview == null) return undefined
+    const away = awayDivisions(preview, games)
     // What is drawn and applied: the filter put back to all of a row whose
     // choice the division, the option or a reject no longer offers.
-    const { filter, choices } = normalizeFilter(chosen, preview, games)
+    const { filter, choices } = normalizeFilter(chosen, preview, games, away)
     const zone = viewerTimezone()
-    const shown = filteredGames(games, filter)
+    const shown = filteredGames(games, filter, away)
     const weeks = calendarWeeks(shown, {
-      firstDay: weekAnchor(preview, games, filter.divisionId, zone),
+      firstDay: weekAnchor(preview, games, filter.divisionId, zone, away),
       zone
     })
     // Each drawn game's two times, worked out once rather than per render.
@@ -320,7 +455,11 @@ export function SchedulePreviewScreen({
       choices,
       weeks,
       times,
-      labels: fieldLabels(preview.fields)
+      away,
+      labels: fieldLabels(preview.fields),
+      // Where the published games stand, which their boxes say.
+      standing: preview.published.map(game => game.state).join(' '),
+      divisions: divisionLabels(preview)
     }
   }, [preview, games, chosen])
   // A choice put back to all stays put back: the field whose last game was
@@ -329,10 +468,10 @@ export function SchedulePreviewScreen({
   const run = useCallback(async (work: () => Promise<void>): Promise<void> => {
     setBusy(true)
     setError('')
-    setNotice('')
     try {
       await work()
     } catch (failure) {
+      setNotice('')
       setError(
         failure instanceof Error && failure.message !== ''
           ? failure.message
@@ -367,9 +506,9 @@ export function SchedulePreviewScreen({
   const names = new Map(preview.teams.map(team => [team.id, team.name]))
   const teamName = (id: string): string => names.get(id) ?? 'A team'
   const fields = new Map(preview.fields.map(field => [field.id, field]))
-  const divisions = new Map(
-    preview.divisions.map(division => [division.id, division])
-  )
+  /** Each division's name, in the order of the pills. */
+  const divisions = view.divisions
+  const several = (preview.leagues?.length ?? 0) > 1
   const open = preview.status === 'open'
   const shownOption = preview.options[option]
   const { filter, choices, weeks, times } = view
@@ -387,12 +526,17 @@ export function SchedulePreviewScreen({
   const canRecalculate = open && edited && !busy
   const fairnessDivisionId = divisions.has(fairnessDivision ?? '')
     ? fairnessDivision
-    : preview.divisions[0]?.id
+    : [...divisions.keys()][0]
+  /** What it scheduled is read again by the Auto-Schedulers that show it. */
+  const markChanged = (): void => {
+    for (const { id } of preview.leagues ?? []) markLeagueChanged(client, id)
+  }
   const choose = (next: Tab): void => {
     selectTab(next)
     setTab(next)
   }
   const recalculate = (): void => {
+    setNotice('')
     run(async () => {
       const next = await scheduleBuild.run({
         mode: 'partial',
@@ -416,6 +560,7 @@ export function SchedulePreviewScreen({
           option,
           rejectedGameKeys: [game.key]
         })
+        if (published) markChanged()
         if (!current()) return
         setPreview(next)
         setError('')
@@ -434,6 +579,7 @@ export function SchedulePreviewScreen({
       open || (published && (state === 'scheduled' || state === 'awaiting'))
     const matchup = `${teamName(game.awayTeamId)} at ${teamName(game.homeTeamId)}`
     const time = times.get(game.key)
+    const awayDivision = view.away.get(game.key)
     return (
       <View style={styles.box} testID="preview-game">
         <View style={styles.boxTop}>
@@ -444,6 +590,19 @@ export function SchedulePreviewScreen({
           {field == null ? '' : view.labels.get(field.id)}
           {field == null ? '' : ` · ${fieldSizeLabel(game.size)}`}
         </Text>
+        {several && (
+          <Text style={styles.boxDetail}>{divisions.get(game.divisionId)}</Text>
+        )}
+        {awayDivision != null && (
+          <Text style={styles.boxDetail} testID="preview-crossover">
+            {crossoverLine(
+              preview,
+              game.divisionId,
+              awayDivision,
+              teamName(game.awayTeamId)
+            )}
+          </Text>
+        )}
         {state != null && (
           <Text style={styles.boxDetail}>{STATE_LABELS[state]}</Text>
         )}
@@ -503,66 +662,32 @@ export function SchedulePreviewScreen({
           zIndex: 1
         })
       : undefined
-  const week = (shown: CalendarWeek): React.ReactElement => (
-    <View key={shown.number} style={styles.week} testID="preview-week">
-      <View style={[styles.weekHead, weekHeadPin]} testID="preview-week-head">
-        <Text style={styles.weekTitle} testID="preview-week-title">
-          {weekTitle(shown)}
-        </Text>
-        <ScrollView
-          horizontal
-          scrollEnabled={false}
-          showsHorizontalScrollIndicator={false}
-          ref={register(`days-${shown.number}`)}
-        >
-          <View
-            style={[styles.weekRow, { width: calendarWidth }]}
-            testID="preview-week-days"
-          >
-            {shown.days.map(day => (
-              <View key={day} style={styles.cell}>
-                <Text style={styles.dayHeader}>{dayHeader(day)}</Text>
-              </View>
-            ))}
-          </View>
-        </ScrollView>
-      </View>
-      <ScrollView
-        horizontal
-        ref={register(`rows-${shown.number}`)}
-        onScroll={followSideways}
-        scrollEventThrottle={16}
-      >
-        <View style={[styles.weekRows, { width: calendarWidth }]}>
-          {shown.rows.map((row, index) => (
-            <View key={index} style={styles.weekRow} testID="preview-week-row">
-              {row.map((game, day) => (
-                <View key={day} style={styles.cell}>
-                  {game == null ? <View style={styles.emptyBox} /> : box(game)}
-                </View>
-              ))}
-            </View>
-          ))}
-        </View>
-      </ScrollView>
-    </View>
-  )
   const divisionPills = (
     all: boolean
   ): Array<{ id: string; label: string }> => [
     ...(all ? [{ id: ALL, label: 'All divisions' }] : []),
-    ...preview.divisions.map(division => ({
-      id: division.id,
-      label: division.name
-    }))
+    ...[...divisions].map(([id, label]) => ({ id, label }))
   ]
+  // What the calendar draws: other games cross-fade in under another name.
+  const { rejectedGameKeys, addedGames } = preview.edits
+  const drawn = [
+    option,
+    filter.divisionId ?? ALL,
+    filter.teamId ?? ALL,
+    filter.fieldId ?? ALL,
+    rejectedGameKeys.length + addedGames.length,
+    view.standing
+  ].join('|')
+  const gap = theme.rem(1)
   return (
     <Screen {...pinned.screen} wide>
       <CardBand part={pinned.cardBand}>
         <View style={styles.titleRow}>
-          <Text accessibilityRole="header" style={styles.title}>
-            {title}
-          </Text>
+          <CrossFade id={title} hold style={styles.titleBox}>
+            <Text accessibilityRole="header" style={styles.title}>
+              {title}
+            </Text>
+          </CrossFade>
           <Button
             label="Recalculate"
             kind="secondary"
@@ -652,174 +777,227 @@ export function SchedulePreviewScreen({
       </PillBand>
 
       <PinnedContent key={tab} part={pinned.content}>
-        <View style={styles.page}>
-          {error !== '' && (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {error}
-            </Text>
-          )}
-          {notice !== '' && (
-            <Text accessibilityLiveRegion="polite" style={styles.notice}>
-              {notice}
-            </Text>
-          )}
-          {preview.blocking != null ? (
-            <View style={warning.card} testID="preview-blocking">
-              <Text style={warning.text}>
-                No schedule fits: {preview.blocking}.
-              </Text>
-            </View>
-          ) : (
-            <>
-              {!published && preview.options.length > 1 && (
-                <PillTabs
-                  accessibilityLabel="Options"
-                  tabs={preview.options.map((_, index) => ({
-                    id: String(index),
-                    label:
-                      index === 0
-                        ? 'Option 1 · Recommended'
-                        : `Option ${index + 1}`
-                  }))}
-                  selected={String(option)}
-                  onSelect={id => {
-                    setOption(Number(id))
-                  }}
-                />
-              )}
-              {shownOption != null && shownOption.reasons.length > 0 && (
-                <View style={styles.section} testID="preview-reasons">
-                  <SectionHeader title="Why not Option 1" />
-                  {shownOption.reasons.map(reason => (
-                    <Text key={reason} style={styles.body}>
-                      {reason}
-                    </Text>
-                  ))}
-                </View>
-              )}
-              {shownOption != null && shownOption.unmet.length > 0 && (
-                <View style={styles.section}>
-                  <SectionHeader title="What couldn’t be met" />
-                  <View style={warning.card} testID="preview-unmet">
-                    {shownOption.unmet.map(unmet => (
-                      <View
-                        key={`${unmet.divisionId}|${unmet.message}`}
-                        style={styles.section}
-                      >
-                        <Text style={warning.text}>
-                          {divisions.get(unmet.divisionId)?.name ??
-                            'A division'}
-                          : {unmet.message}.
-                        </Text>
-                        <Text style={warning.detail}>Why: {unmet.cause}.</Text>
-                      </View>
-                    ))}
-                  </View>
-                </View>
-              )}
-              {tab === 'schedule' ? (
-                weeks.length === 0 ? (
-                  <Text style={styles.meta}>No games match these filters.</Text>
-                ) : (
-                  <View
-                    style={styles.calendar}
-                    onLayout={event => {
-                      setPaneWidth(event.nativeEvent.layout.width)
-                    }}
-                  >
-                    {weeks.map(week)}
-                  </View>
-                )
-              ) : (
-                shownOption != null && (
-                  <ListCard>
-                    {shownOption.fairness
-                      .filter(row => row.divisionId === fairnessDivisionId)
-                      .map(row => (
-                        <View
-                          key={`${row.divisionId}:${row.teamId}`}
-                          style={styles.row}
-                          accessibilityLabel={`${teamName(row.teamId)}: ${fairnessLine(row)}`}
-                        >
-                          <Text style={styles.rowTitle}>
-                            {teamName(row.teamId)}
-                          </Text>
-                          <Text style={styles.rowDetail}>
-                            {fairnessLine(row)}
-                          </Text>
-                        </View>
-                      ))}
-                  </ListCard>
-                )
-              )}
-              {tab === 'schedule' && (open || published) && (
-                <Button
-                  label="Add game"
-                  kind="secondary"
-                  disabled={busy}
-                  onPress={() => {
-                    setAdding(true)
-                  }}
-                />
-              )}
-              {rejectedHere > 0 && (
-                <Text style={styles.meta}>
-                  {plural(rejectedHere, 'game')} rejected. Recalculate to place
-                  them again; everything else stays.
+        {/* A line above moves all of the page, an option what is under it. */}
+        <CardSwap holds={[error, notice, preview.status].join('|')}>
+          <View style={styles.page}>
+            <Line text={error} role="alert" style={styles.error} />
+            <Line text={notice} waits style={styles.notice} />
+            {preview.blocking != null ? (
+              <View style={warning.card} testID="preview-blocking">
+                <Text style={warning.text}>
+                  No schedule fits: {preview.blocking}.
                 </Text>
-              )}
-              {open && shownOption != null && (
-                <Button
-                  label={busy ? 'Publishing…' : 'Publish this option'}
-                  disabled={busy}
-                  onPress={() => {
-                    run(async () => {
-                      const result = await client.publishSchedulePreview(
-                        preview.id,
-                        option
+              </View>
+            ) : (
+              <>
+                <Reveal
+                  shown={!published && preview.options.length > 1}
+                  gapAfter={gap}
+                >
+                  <PillTabs
+                    accessibilityLabel="Options"
+                    tabs={preview.options.map((_, index) => ({
+                      id: String(index),
+                      label:
+                        index === 0
+                          ? 'Option 1 · Recommended'
+                          : `Option ${index + 1}`
+                    }))}
+                    selected={String(option)}
+                    onSelect={id => {
+                      setOption(Number(id))
+                    }}
+                  />
+                </Reveal>
+                <CardSwap
+                  holds={[drawn, fairnessDivisionId, rejectedHere].join('|')}
+                >
+                  <View style={styles.page}>
+                    <Reveal
+                      resizes
+                      shown={
+                        shownOption != null && shownOption.reasons.length > 0
+                      }
+                      gapAfter={gap}
+                      testID="preview-reasons"
+                    >
+                      <CrossFade id={String(option)}>
+                        <View style={styles.section}>
+                          <SectionHeader title="Why not Option 1" />
+                          {shownOption?.reasons.map(reason => (
+                            <Text key={reason} style={styles.body}>
+                              {reason}
+                            </Text>
+                          ))}
+                        </View>
+                      </CrossFade>
+                    </Reveal>
+                    <Reveal
+                      resizes
+                      shown={
+                        shownOption != null && shownOption.unmet.length > 0
+                      }
+                      gapAfter={gap}
+                    >
+                      <CrossFade id={String(option)}>
+                        <View style={styles.section}>
+                          <SectionHeader title="What couldn’t be met" />
+                          <View style={warning.card} testID="preview-unmet">
+                            {shownOption?.unmet.map(unmet => (
+                              <View
+                                key={`${unmet.divisionId}|${unmet.message}`}
+                                style={styles.section}
+                              >
+                                <Text style={warning.text}>
+                                  {/* A group's line names the group itself. */}
+                                  {unmet.groupId == null &&
+                                    `${divisions.get(unmet.divisionId) ?? 'A division'}: `}
+                                  {unmet.message}.
+                                </Text>
+                                <Text style={warning.detail}>
+                                  Why: {unmet.cause}.
+                                </Text>
+                              </View>
+                            ))}
+                          </View>
+                        </View>
+                      </CrossFade>
+                    </Reveal>
+                    {tab === 'schedule' ? (
+                      <View
+                        onLayout={event => {
+                          setPaneWidth(event.nativeEvent.layout.width)
+                        }}
+                      >
+                        <Reveal resizes swaps>
+                          <CrossFade id={drawn}>
+                            {weeks.length === 0 ? (
+                              <Text style={styles.meta}>
+                                No games match these filters.
+                              </Text>
+                            ) : (
+                              <PreviewCalendar
+                                weeks={weeks}
+                                width={calendarWidth}
+                                scrollX={scrollX}
+                                headPin={weekHeadPin}
+                                box={box}
+                              />
+                            )}
+                          </CrossFade>
+                        </Reveal>
+                      </View>
+                    ) : (
+                      shownOption != null && (
+                        <Reveal resizes swaps>
+                          <CrossFade
+                            id={`${option}|${fairnessDivisionId ?? ''}`}
+                          >
+                            <ListCard>
+                              {shownOption.fairness
+                                .filter(
+                                  row => row.divisionId === fairnessDivisionId
+                                )
+                                .map(row => (
+                                  <View
+                                    key={`${row.divisionId}:${row.teamId}`}
+                                    style={styles.row}
+                                    accessibilityLabel={`${teamName(row.teamId)}: ${fairnessLine(row)}`}
+                                  >
+                                    <Text style={styles.rowTitle}>
+                                      {teamName(row.teamId)}
+                                    </Text>
+                                    <Text style={styles.rowDetail}>
+                                      {fairnessLine(row)}
+                                    </Text>
+                                  </View>
+                                ))}
+                            </ListCard>
+                          </CrossFade>
+                        </Reveal>
                       )
-                      setPreview(result.preview)
-                      setNotice(
-                        [
-                          `${plural(result.scheduled, 'game')} scheduled`,
-                          result.awaiting > 0
-                            ? `${plural(result.awaiting, 'game')} waiting for a team’s approval`
-                            : '',
-                          result.removed > 0
-                            ? `${plural(result.removed, 'game')} replaced`
-                            : ''
-                        ]
-                          .filter(part => part !== '')
-                          .join(', ') +
-                          '. Choose Send notifications in the Auto-Scheduler to notify teams and release approval requests.'
-                      )
-                    }).catch(() => undefined)
-                  }}
-                />
-              )}
-            </>
-          )}
-        </View>
+                    )}
+                    {tab === 'schedule' && (open || published) && (
+                      <Button
+                        label="Add game"
+                        kind="secondary"
+                        disabled={busy}
+                        onPress={() => {
+                          adding.handleOpen()
+                        }}
+                      />
+                    )}
+                    <Line
+                      below
+                      text={
+                        rejectedHere > 0
+                          ? `${plural(rejectedHere, 'game')} rejected. Recalculate to place them again; everything else stays.`
+                          : ''
+                      }
+                      style={styles.meta}
+                    />
+                    <Reveal shown={open && shownOption != null} gapBefore={gap}>
+                      <Button
+                        label="Publish this option"
+                        busy={publishing}
+                        disabled={busy}
+                        onPress={() => {
+                          setPublishing(true)
+                          run(async () => {
+                            const result = await client.publishSchedulePreview(
+                              preview.id,
+                              option
+                            )
+                            markChanged()
+                            setPreview(result.preview)
+                            setNotice(
+                              [
+                                `${plural(result.scheduled, 'game')} scheduled`,
+                                result.awaiting > 0
+                                  ? `${plural(result.awaiting, 'game')} waiting for a team’s approval`
+                                  : '',
+                                result.removed > 0
+                                  ? `${plural(result.removed, 'game')} replaced`
+                                  : ''
+                              ]
+                                .filter(part => part !== '')
+                                .join(', ') +
+                                '. Choose Send notifications in the Auto-Scheduler to notify teams and release approval requests.'
+                            )
+                          })
+                            .catch(() => undefined)
+                            .finally(() => {
+                              setPublishing(false)
+                            })
+                        }}
+                      />
+                    </Reveal>
+                  </View>
+                </CardSwap>
+              </>
+            )}
+          </View>
+        </CardSwap>
       </PinnedContent>
       <PinnedSpacer part={pinned.spacer} />
       {confirmation.sheet}
       {scheduleBuild.modal}
-      {adding && (
+      {adding.opening > 0 && (
         <AddGameSheet
+          key={adding.opening}
+          visible={adding.visible}
           preview={preview}
           busy={busy}
-          onCancel={() => {
-            setAdding(false)
-          }}
+          onCancel={adding.handleClose}
           onAdd={game => {
             run(async () => {
-              setPreview(
-                await client.editSchedulePreview(preview.id, {
-                  option,
-                  addedGames: [game]
-                })
-              )
-              setAdding(false)
+              const next = await client.editSchedulePreview(preview.id, {
+                option,
+                addedGames: [game]
+              })
+              if (published) markChanged()
+              setPreview(next)
+              adding.handleClose()
               setNotice(published ? 'Game added and proposed.' : 'Game added.')
             }).catch(() => undefined)
           }}
@@ -832,13 +1010,19 @@ export function SchedulePreviewScreen({
 type Picking =
   'division' | 'home' | 'away' | 'field' | 'size' | 'date' | 'time' | undefined
 
-/** The form for a game added by hand: teams, field, size, date and time. */
+/**
+ * The form for a game added by hand: teams, field, size, date and time. The
+ * visitor is one of the division's teams, or of those it is grouped with.
+ */
 function AddGameSheet({
+  visible,
   preview,
   busy,
   onAdd,
   onCancel
 }: {
+  /** Off once closed: it leaves as it came. */
+  visible: boolean
   preview: SchedulePreview
   busy: boolean
   onAdd: (game: {
@@ -854,7 +1038,8 @@ function AddGameSheet({
   onCancel: () => void
 }): React.ReactElement {
   const styles = getStyles(useTheme())
-  const [divisionId, setDivisionId] = useState(preview.divisions[0]?.id)
+  const labels = divisionLabels(preview)
+  const [divisionId, setDivisionId] = useState(() => [...labels.keys()][0])
   const [homeTeamId, setHomeTeamId] = useState<string>()
   const [awayTeamId, setAwayTeamId] = useState<string>()
   const [fieldId, setFieldId] = useState<string>()
@@ -865,6 +1050,18 @@ function AddGameSheet({
   const [picking, setPicking] = useState<Picking>()
   const division = preview.divisions.find(item => item.id === divisionId)
   const teams = division == null ? [] : division.participants
+  /** The teams of the divisions it is grouped with, each under its own. */
+  const grouped = new Set(
+    preview.groups?.find(group => group.divisionIds.includes(divisionId))
+      ?.divisionIds
+  )
+  const visitors = new Map<string, string | undefined>(
+    teams.map(id => [id, undefined])
+  )
+  for (const other of preview.divisions)
+    if (grouped.has(other.id))
+      for (const id of other.participants)
+        if (!visitors.has(id)) visitors.set(id, labels.get(other.id))
   const name = (id: string | undefined): string =>
     preview.teams.find(team => team.id === id)?.name ?? 'Choose'
   const field = preview.fields.find(item => item.id === fieldId)
@@ -895,13 +1092,13 @@ function AddGameSheet({
     </Pressable>
   )
   return (
-    <PickerDialog onClose={onCancel} maxWidthRem={32}>
+    <PickerDialog visible={visible} onClose={onCancel} maxWidthRem={32}>
       <View style={styles.dialog}>
         <Text accessibilityRole="header" style={styles.dialogTitle}>
           Add game
         </Text>
         <ListCard>
-          {row('Division', division?.name ?? 'Choose', 'division')}
+          {row('Division', labels.get(divisionId) ?? 'Choose', 'division')}
           {row('Home', name(homeTeamId), 'home')}
           {row('Away', name(awayTeamId), 'away')}
           {row('Field', field == null ? 'Choose' : placeLabel(field), 'field')}
@@ -947,10 +1144,10 @@ function AddGameSheet({
       {picking === 'division' && (
         <ChoiceSheet
           title="Division"
-          choices={preview.divisions.map(item => ({
-            label: item.name,
+          choices={[...labels].map(([id, label]) => ({
+            label,
             onPress: () => {
-              setDivisionId(item.id)
+              setDivisionId(id)
               setHomeTeamId(undefined)
               setAwayTeamId(undefined)
             }
@@ -963,8 +1160,12 @@ function AddGameSheet({
       {(picking === 'home' || picking === 'away') && (
         <ChoiceSheet
           title={picking === 'home' ? 'Home team' : 'Away team'}
-          choices={teams.map(id => ({
+          choices={(picking === 'home'
+            ? teams.map(id => [id, undefined] as const)
+            : [...visitors]
+          ).map(([id, detail]) => ({
             label: name(id),
+            detail,
             onPress: () => {
               if (picking === 'home') setHomeTeamId(id)
               else setAwayTeamId(id)
@@ -1074,8 +1275,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center' as const,
     gap: theme.rem(0.75)
   },
+  titleBox: { flex: 1 },
   title: {
-    flex: 1,
     fontFamily: theme.primaryTextFont,
     fontSize: theme.rem(1.75),
     color: theme.primaryTextColor

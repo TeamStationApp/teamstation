@@ -21,14 +21,21 @@ export interface Session {
   filming?: boolean
 }
 
-/** A browser of `size`, Reduce Motion on with `reduced`, signed in as `role`. */
+/**
+ * A browser of `size`, Reduce Motion on with `reduced`, signed in as `role`.
+ * With `observeNetwork` the scenario can answer the page's requests itself.
+ */
 export async function session(
   ctx: HarnessContext,
   role: string,
   size: { width: number; height: number },
-  reduced = false
+  reduced = false,
+  observeNetwork = false
 ): Promise<Session> {
-  const web = await ctx.browser(size, reduced ? { reducedMotion: true } : {})
+  const web = await ctx.browser(size, {
+    ...(reduced ? { reducedMotion: true } : {}),
+    ...(observeNetwork ? { observeNetwork } : {})
+  })
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn(role, web.m)
   return { ctx, web, reduced, reports: [] }

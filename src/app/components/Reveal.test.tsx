@@ -433,8 +433,11 @@ describe('Reveal, on a page laid out as it is drawn', () => {
     heights.r = 100
     await render(view('Search'))
     expect(measured.at(-1)).equals('400px')
+    // Cut, without being what a sticky view in it sticks to.
+    expect(outer()?.style.overflow).equals('clip')
     await wait(50)
     expect(parseFloat(heightOf())).equals(400)
+    expect(outer()?.style.overflow).equals('clip')
     // Then from the first frame that draws it.
     await wait(180)
     expect(parseFloat(heightOf())).lessThan(400)
@@ -445,6 +448,26 @@ describe('Reveal, on a page laid out as it is drawn', () => {
     await render(view('Review'))
     await wait(60)
     expect(parseFloat(heightOf())).greaterThan(100)
+  })
+
+  it('asked to wait, grows once a card below it that swaps would have faded', async () => {
+    await prefer(false)
+    restore = laidOutAsDrawn({ r: 52 })
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" waits shown={shown}>
+        <Text>Game rejected.</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await render(view(true))
+    await wait(60)
+    expect(parseFloat(heightOf())).equals(0)
+    expect(Number(outer()?.style.opacity)).equals(0)
+    await wait(160)
+    expect(parseFloat(heightOf())).greaterThan(0)
+    await wait(400)
+    expect(heightOf()).equals('auto')
+    expect(Number(outer()?.style.opacity)).equals(1)
   })
 
   it('shrinks from the height its children were last laid out at, though no layout reached it', async () => {

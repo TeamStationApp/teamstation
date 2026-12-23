@@ -1,7 +1,10 @@
 import { type Request, Router } from 'express'
 import type { Kysely } from 'kysely'
 
-import { MAX_SETUP_DIVISIONS } from '../../common/divisionScheduling'
+import {
+  MAX_RUN_LEAGUES,
+  MAX_SETUP_DIVISIONS
+} from '../../common/divisionScheduling'
 import { badRequest, gone, notFound, unauthorized } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
 import { asClearSelection } from '../../common/scheduleClearing'
@@ -51,6 +54,16 @@ function clean<T>(fn: (value: unknown) => T, value: unknown): T {
 const param = (value: unknown): string => {
   if (typeof value !== 'string' || value === '') throw notFound()
   return value
+}
+
+/** Whether these are ids, `least` to `most` of them. */
+function areIds(raw: unknown, least: number, most: number): raw is string[] {
+  return (
+    Array.isArray(raw) &&
+    raw.length >= least &&
+    raw.length <= most &&
+    raw.every(id => typeof id === 'string' && id.length > 0)
+  )
 }
 
 /** A preview with the keys an installed app from before M1 reads. */
@@ -151,23 +164,27 @@ export function schedulePreviewRoutes(
     '/leagues/:leagueId/schedule-sends',
     requireActor,
     withAsync(async (req, res) => {
+      const leagueId = param(req.params.leagueId)
+      const { divisionIds, runLeagueIds = [] } = isRecord(req.body)
+        ? req.body
+        : {}
       if (
-        !isRecord(req.body) ||
-        !Array.isArray(req.body.divisionIds) ||
-        req.body.divisionIds.length === 0 ||
-        req.body.divisionIds.length > MAX_SETUP_DIVISIONS ||
-        !req.body.divisionIds.every(
-          (id: unknown) => typeof id === 'string' && id.length > 0
-        )
+        !areIds(runLeagueIds, 0, MAX_RUN_LEAGUES - 1) ||
+        new Set([leagueId, ...runLeagueIds]).size !== runLeagueIds.length + 1
       )
+        throw badRequest('Choose the leagues of this run.')
+      // Each league of the run sends as many as it can schedule.
+      const most = MAX_SETUP_DIVISIONS * (1 + runLeagueIds.length)
+      if (!areIds(divisionIds, 1, most))
         throw badRequest('Choose the divisions to send')
       res.json(
         await sendSchedules(
           db,
           actor(req),
-          param(req.params.leagueId),
-          req.body.divisionIds,
-          clock
+          leagueId,
+          divisionIds,
+          clock,
+          runLeagueIds
         )
       )
     })
