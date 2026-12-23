@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks'
+import { mock } from 'node:test'
 
 import { expect } from 'chai'
 import { Kysely, PostgresDialect, sql } from 'kysely'
@@ -35,7 +36,13 @@ import {
   seedHarborField
 } from '../../test/autoSchedulerFixture'
 import { demoLocality } from '../../test/groupFixtures'
+import {
+  type LeagueRunWorld,
+  leagueRunWorld,
+  openRun
+} from '../../test/leagueRunWorld'
 import { type SchedulerWorld, schedulerWorld } from '../../test/schedulerWorld'
+import * as advisoryLocks from '../db/advisoryLocks'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import { type Database, makePool } from '../db/database'
@@ -2277,5 +2284,333 @@ describe('packed league publish', function () {
             .execute()
         ).map(row => row.user_id)
       ).deep.equals([umpires.free])
+  })
+})
+
+describe('publishing a run of several leagues', function () {
+  this.timeout(300000)
+  const stamp = `${process.pid}_${Date.now()}`
+  let admin: Pool
+  const made: string[] = []
+  const open: Array<Kysely<Database>> = []
+  before(() => {
+    admin = new Pool({ connectionString: testDatabaseUrl })
+  })
+  afterEach(async () => {
+    mock.restoreAll()
+    for (const db of open.splice(0)) await db.destroy()
+  })
+  after(async () => {
+    for (const name of made) await dropScratchDatabase(admin, name)
+    await admin.end()
+  })
+  /** A run's world in a database of its own, its preview completed. */
+  const world = async (
+    label: string,
+    options: Parameters<typeof leagueRunWorld>[2]
+  ): Promise<LeagueRunWorld & { db: Kysely<Database>; name: string }> => {
+    const name = `teamstation_publish_run_${label}_${stamp}`
+    made.push(name)
+    const w = await leagueRunWorld(admin, name, options)
+    const db = openRun(name)
+    open.push(db)
+    await completePreview(db, w.actor, w.previewId, w.result, w.clock)
+    return { ...w, db, name }
+  }
+  const publishedGames = async (
+    db: Kysely<Database>,
+    previewId: string
+  ): Promise<
+    Array<{
+      division_id: string | null
+      cross_division_id: string | null
+      counts_in_both: boolean
+      exhibition: boolean
+      home_team_id: string
+      away_team_id: string
+    }>
+  > =>
+    await db
+      .selectFrom('games')
+      .select([
+        'division_id',
+        'cross_division_id',
+        'counts_in_both',
+        'exhibition',
+        'home_team_id',
+        'away_team_id'
+      ])
+      .where('schedule_preview_id', '=', previewId)
+      .execute()
+
+  it('files each league’s games in its divisions, and a crossover in its home team’s with its away team’s beside it', async () => {
+    for (const { countInBoth, exhibition } of [
+      { countInBoth: true, exhibition: false },
+      { countInBoth: false, exhibition: true }
+    ]) {
+      const w = await world(countInBoth ? 'both' : 'one', {
+        leagues: ['Westside', 'Eastside'],
+        countInBoth,
+        exhibition
+      })
+      const { ids, db } = w
+      const locks = mock.method(advisoryLocks, 'lockKeys')
+      const published = await publishPreview(
+        db,
+        w.actor,
+        w.previewId,
+        0,
+        w.clock
+      )
+      // Every league's calendar is locked at once, in one call.
+      expect(
+        locks.mock.calls
+          .map(call => call.arguments[1])
+          .filter(keys => keys.some(key => key.startsWith('schedule-league:')))
+      ).deep.equals([
+        [
+          'creation:parent-graph',
+          `schedule-league:${ids.westsideLeague}`,
+          `schedule-league:${ids.eastsideLeague}`
+        ]
+      ])
+      locks.mock.restore()
+      const games = await publishedGames(db, w.previewId)
+      // An administrator of both leagues asks nobody's approval.
+      expect(published).includes({ scheduled: games.length, awaiting: 0 })
+      const divisionOf = new Map(
+        (
+          await db
+            .selectFrom('division_teams')
+            .innerJoin(
+              'divisions',
+              'divisions.id',
+              'division_teams.division_id'
+            )
+            .select(['division_teams.team_id', 'divisions.id'])
+            .where('divisions.season_id', 'in', [
+              ids.westsideCurrentSeason,
+              ids.eastsideCurrentSeason
+            ])
+            .execute()
+        ).map(row => [row.team_id, row.id])
+      )
+      const crossovers = games.filter(
+        game => divisionOf.get(game.away_team_id) !== game.division_id
+      )
+      expect(crossovers).length(10)
+      for (const game of games) {
+        const cross = crossovers.includes(game)
+        expect(game.division_id).equals(divisionOf.get(game.home_team_id))
+        expect(game).includes({
+          cross_division_id: cross
+            ? (divisionOf.get(game.away_team_id) ?? '')
+            : null,
+          counts_in_both: cross && countInBoth,
+          exhibition: cross && exhibition
+        })
+      }
+      expect([
+        ...new Set(crossovers.map(game => game.division_id))
+      ]).to.have.members([ids.westsideCurrentMajors, ids.eastsideCurrentMajors])
+    }
+  })
+
+  it('refuses a person who no longer administers one of its leagues, and publishes nothing', async () => {
+    const w = await world('admin', { leagues: ['Westside', 'Eastside'] })
+    await w.db
+      .deleteFrom('scope_roles')
+      .where('scope_id', '=', w.ids.eastsideLeague)
+      .execute()
+    const refused = await publishPreview(
+      w.db,
+      w.actor,
+      w.previewId,
+      0,
+      w.clock
+    ).catch((error: unknown) => error)
+    expect(refused).includes({
+      status: 403,
+      message: 'Only an administrator of Eastside a1b2c3d4 can schedule it'
+    })
+    expect(await publishedGames(w.db, w.previewId)).deep.equals([])
+  })
+
+  it('refuses a crossover over its away team’s own division’s weekly maximum', async () => {
+    const w = await world('weekly', { leagues: ['Westside', 'Eastside'] })
+    const { ids, db } = w
+    await db
+      .updateTable('division_schedule_settings')
+      .set({ max_games_on_weekend: 0 })
+      .where('division_id', '=', ids.eastsideCurrentMajors)
+      .execute()
+    const refused = (await publishPreview(
+      db,
+      w.actor,
+      w.previewId,
+      0,
+      w.clock
+    ).catch((error: unknown) => error)) as {
+      status: number
+      details: { stale: Array<{ gameKey: string; problem: string }> }
+    }
+    expect(refused.status).equals(409)
+    const problems = new Map(
+      JSON.parse(JSON.stringify(refused.details)).stale.map(
+        (each: { gameKey: string; problem: string }) => [
+          each.gameKey,
+          each.problem
+        ]
+      )
+    )
+    const { options } = await db
+      .selectFrom('schedule_previews')
+      .select('options')
+      .where('id', '=', w.previewId)
+      .executeTakeFirstOrThrow()
+    const built = (options as typeof w.result.options)[0].games
+    const atWestside = built.filter(
+      game =>
+        game.divisionId === ids.westsideCurrentMajors && game.groupId != null
+    )
+    expect(atWestside.length).greaterThan(0)
+    for (const game of atWestside)
+      expect(problems.get(game.key)).equals(
+        'A team has reached its division’s maximum of 0 games on weekend in this week.'
+      )
+    // Westside's own games are within Westside's maximum.
+    for (const game of built)
+      if (game.divisionId === ids.westsideCurrentMajors && game.groupId == null)
+        expect(problems.has(game.key)).equals(false)
+    expect(await publishedGames(db, w.previewId)).deep.equals([])
+  })
+
+  it('takes another league’s games at that league’s own times on a field they share', async () => {
+    const saturdays = (start: string, end: string): string =>
+      JSON.stringify([
+        { from: '2027-03-01', hours: [{ weekday: 6, start, end }] }
+      ])
+    const w = await world('shared', {
+      leagues: ['Westside', 'Eastside'],
+      arrange: async (db, ids) => {
+        const field = ids.westsideField2
+        // Westside's mornings and Eastside's afternoons on Westside's field.
+        await db
+          .updateTable('league_field_windows')
+          .set({ windows: saturdays('09:00', '13:00') })
+          .where('league_id', '=', ids.westsideLeague)
+          .where('field_id', '=', field)
+          .execute()
+        await db
+          .insertInto('league_field_windows')
+          .values({
+            league_id: ids.eastsideLeague,
+            field_id: field,
+            windows: saturdays('13:00', '17:00'),
+            blackouts: []
+          })
+          .execute()
+        await db
+          .updateTable('division_schedule_settings')
+          .set({ field_ids: [field] })
+          .where('division_id', 'in', [
+            ids.westsideCurrentMinors,
+            ids.eastsideCurrentMinors
+          ])
+          .execute()
+        await db
+          .updateTable('league_schedule_setups')
+          .set({ field_ids: [ids.eastsideField1, ids.eastsideField2, field] })
+          .where('league_id', '=', ids.eastsideLeague)
+          .execute()
+      }
+    })
+    const { ids, db } = w
+    await publishPreview(db, w.actor, w.previewId, 0, w.clock)
+    const shared = await db
+      .selectFrom('games')
+      .select(['division_id', 'start_at'])
+      .where('schedule_preview_id', '=', w.previewId)
+      .where('field_id', '=', ids.westsideField2)
+      .execute()
+    const hours = (division: string): number[] =>
+      shared
+        .filter(game => game.division_id === division)
+        .map(game =>
+          Number(
+            new Intl.DateTimeFormat('en-US', {
+              timeZone: 'America/Los_Angeles',
+              hour: 'numeric',
+              hourCycle: 'h23'
+            }).format(game.start_at ?? new Date(0))
+          )
+        )
+    const eastside = hours(ids.eastsideCurrentMinors)
+    expect(eastside).length(12)
+    expect(Math.min(...eastside)).least(13)
+    const westside = [
+      ...hours(ids.westsideCurrentMajors),
+      ...hours(ids.westsideCurrentMinors)
+    ]
+    expect(westside.length).least(12)
+    expect(Math.max(...westside)).below(13)
+  })
+
+  it('publishes three leagues in a number of queries that one league’s games do not add to', async () => {
+    const original = `teamstation_publish_run_three_${stamp}`
+    const copy = `${original}_doubled`
+    made.push(original, copy)
+    const w = await leagueRunWorld(admin, original, {
+      leagues: ['Westside', 'Eastside', 'Northside']
+    })
+    await admin.query(`create database "${copy}" template "${original}"`)
+    const { ids } = w
+    const all = w.result.options[0].games
+    const northside = all.filter(
+      game => game.divisionId === ids.northsideCurrentMinors
+    )
+    // Half of Northside's Minors, then all of them: that league's own games
+    // doubled, with every other league's the same.
+    const kept = new Set(northside.filter((_, n) => n % 2 === 0))
+    const half = all.filter(game => !northside.includes(game) || kept.has(game))
+    expect(northside.length).equals(kept.size * 2)
+    const publishing = async (
+      name: string,
+      games: typeof all
+    ): Promise<number> => {
+      let counting = false
+      let queries = 0
+      const db = openRun(name, () => {
+        if (counting) queries++
+      })
+      open.push(db)
+      await completePreview(
+        db,
+        w.actor,
+        w.previewId,
+        { ...w.result, options: [{ ...w.result.options[0], games }] },
+        w.clock
+      )
+      counting = true
+      const published = await publishPreview(
+        db,
+        w.actor,
+        w.previewId,
+        0,
+        w.clock
+      )
+      counting = false
+      expect(published).includes({ scheduled: games.length, awaiting: 0 })
+      const own = games.filter(
+        game => game.divisionId === ids.northsideCurrentMinors
+      ).length
+      console.log(
+        `    three-league publish: ${games.length} games, ${own} of Northside Minors’, in ${queries} queries`
+      )
+      return queries
+    }
+    const before = await publishing(original, half)
+    expect(await publishing(copy, all)).equals(before)
+    expect(before).below(PACKED_PUBLISH_QUERIES)
   })
 })

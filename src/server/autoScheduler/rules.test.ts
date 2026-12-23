@@ -17,7 +17,13 @@ import {
 import type { PlannedGame } from '../../common/autoScheduler/types'
 import type { FieldSize } from '../../common/venues'
 import { requireKeepsRules } from './placementChecks'
-import { type Holding, type RuleContext, ruleProblem } from './rules'
+import {
+  type Holding,
+  limitsOf,
+  type RuleContext,
+  ruleProblem,
+  type TeamLimits
+} from './rules'
 import type { Snapshot } from './snapshot'
 
 const MINUTE = 60 * 1000
@@ -177,7 +183,7 @@ describe('the scheduler’s hard rules', () => {
     )
     expect(
       ruleProblem(checked, context([{ ...prior, divisionId: 'sea_b' }]))
-    ).equals(null)
+    ).includes('maximum of 1 games on weekend')
     expect(
       ruleProblem(checked, context([{ ...prior, managerOnly: true }]))
     ).equals(null)
@@ -504,6 +510,270 @@ describe('the scheduler’s hard rules', () => {
       expect(ruleProblem(checked, coached)).equals(
         'A Manager/Head Coach already has a game at this time.'
       )
+    })
+  })
+})
+
+describe('the hard rules of a run of several divisions', () => {
+  /**
+   * A crossover of Westside's (`sea_a`) and its visitors' own limits: any
+   * number of games a day in Westside's, one in Eastside's (`sea_b`).
+   */
+  const run = (others: Holding[]): RuleContext => {
+    const west = {
+      doubleheaders: 'allowed' as const,
+      maxGamesOnWeekend: 3
+    }
+    const east = { doubleheaders: 'never' as const, maxGamesOnWeekend: 2 }
+    const base = context(others)
+    const settings = { fieldIds: ['fld_one'], bufferMinutes: 0 }
+    return {
+      ...base,
+      divisions: new Map([
+        ['sea_a', { ...settings, ...west, leagueId: 'lea_west', league: 0 }],
+        ['sea_b', { ...settings, ...east, leagueId: 'lea_east', league: 1 }]
+      ]),
+      limits: new Map<string, TeamLimits>([
+        ['hawks', limitsOf('sea_a', west)],
+        ['jays', limitsOf('sea_a', west)],
+        ['rays', limitsOf('sea_b', east)],
+        ['gulls', limitsOf('sea_b', east)]
+      ])
+    }
+  }
+  const crossover = game('crossover', 'sea_a', '14:00', '15:00', [
+    'hawks',
+    'rays'
+  ])
+
+  it('counts each team’s day by its own division’s doubleheaders, whichever division has the other game', () => {
+    // The Hawks may play twice, in either division.
+    for (const division of ['sea_a', 'sea_b'])
+      expect(
+        ruleProblem(
+          crossover,
+          run([game('early', division, '08:00', '09:00', ['hawks', 'gulls'])])
+        )
+      ).equals(null)
+    // The Rays may not, though the game is in the Hawks' division.
+    for (const division of ['sea_a', 'sea_b'])
+      expect(
+        ruleProblem(
+          crossover,
+          run([game('early', division, '08:00', '09:00', ['rays', 'jays'])])
+        )
+      ).equals(
+        'A team’s own division has no doubleheaders, and it already plays that day.'
+      )
+    // A game of no division of the run is no doubleheader.
+    expect(
+      ruleProblem(
+        crossover,
+        run([game('early', 'sea_elsewhere', '08:00', '09:00', ['rays', 'x'])])
+      )
+    ).equals(null)
+  })
+
+  it('counts each team’s week over the run’s divisions, to its own division’s maximum', () => {
+    const played = (count: number, team: string): Holding[] =>
+      Array.from({ length: count }, (_, n) =>
+        // Alternating divisions, a day before the crossover.
+        ({
+          ...game(
+            `prior_${n}`,
+            n % 2 === 0 ? 'sea_a' : 'sea_b',
+            '08:00',
+            '09:00',
+            [team, `other_${n}`]
+          ),
+          fieldId: null
+        })
+      )
+    const week = (weeklyOthers: Holding[]): string | null =>
+      ruleProblem(crossover, { ...run([]), weeklyOthers })
+    expect(week(played(1, 'rays'))).equals(null)
+    expect(week(played(2, 'rays'))).equals(
+      'A team has reached its division’s maximum of 2 games on weekend in this week.'
+    )
+    expect(week(played(2, 'hawks'))).equals(null)
+    expect(week(played(3, 'hawks'))).equals(
+      'A team has reached this division’s maximum of 3 games on weekend in this week.'
+    )
+  })
+
+  it('reads a game against its own league’s times on the field', () => {
+    const rules = run([])
+    const one = rules.fields.get('fld_one')!
+    const times = (start: string, end: string): typeof one.availability => ({
+      ...one.availability,
+      hours: hoursOn([6], start, end)
+    })
+    rules.fields.set('fld_one', {
+      ...one,
+      availability: times('08:00', '12:00'),
+      availabilityByLeague: [times('08:00', '12:00'), times('12:00', '18:00')]
+    })
+    const inEast = { ...crossover, divisionId: 'sea_b' }
+    // The same afternoon, closed to Westside and open to Eastside.
+    expect(ruleProblem(crossover, rules)).equals(
+      'Field 1 at Demo Park is not open for all of this game.'
+    )
+    expect(ruleProblem(inEast, rules)).equals(null)
+    // A league with no times on the field does not use it.
+    rules.fields.set('fld_one', {
+      ...one,
+      availabilityByLeague: [times('08:00', '18:00'), null]
+    })
+    expect(ruleProblem(crossover, rules)).equals(null)
+    expect(ruleProblem(inEast, rules)).equals(
+      'Choose one of this division’s selected fields.'
+    )
+  })
+
+  it('holds a field for every game of the run, whichever league has it', () => {
+    const near = game('near', 'sea_b', '14:30', '15:30', ['gulls', 'terns'])
+    expect(
+      ruleProblem(crossover, {
+        ...run([{ ...near, leagueId: 'lea_east' }]),
+        leagueId: 'lea_west',
+        // Westside owns the venue, so another league's booking would give way.
+        owners: new Map([['fld_one', ['lea_west']]])
+      })
+    ).equals('Another game on Field 1 at Demo Park is too close to this one.')
+  })
+
+  describe('the holdings a check looks at', () => {
+    const LEAGUES = 8
+    /** Eight leagues' games, each on a field of its own, `times` over. */
+    const busyRun = (times: number): RuleContext => {
+      const settings = { fieldIds: ['fld_one'], bufferMinutes: 0 }
+      const others: Holding[] = []
+      for (let league = 0; league < LEAGUES; league++)
+        for (let n = 0; n < 40; n++)
+          for (let copy = 0; copy < (league === 0 ? 1 : times); copy++)
+            others.push({
+              ...game(
+                `l${league}_${n}_${copy}`,
+                `sea_${league}`,
+                '08:00',
+                '09:00',
+                // Each league's ten teams, four games each.
+                [
+                  `l${league}_t${n % 10}`,
+                  `l${league}_t${(n + 1 + (n % 3)) % 10}`
+                ]
+              ),
+              fieldId: league === 0 ? 'fld_one' : `fld_${league}`,
+              // Two hours apart from 05:00 back, well before the crossover.
+              start: at('08:00') - (n + 1) * 2 * 60 * MINUTE,
+              end: at('08:00') - (n + 1) * 2 * 60 * MINUTE + 60 * MINUTE
+            })
+      return {
+        ...context(others),
+        divisions: new Map(
+          Array.from({ length: LEAGUES }, (_, league) => [
+            `sea_${league}`,
+            {
+              ...settings,
+              doubleheaders: 'allowed' as const,
+              maxGamesOnWeekdays: 200,
+              maxGamesOnWeekend: 200,
+              league
+            }
+          ])
+        ),
+        // One coach has a team in each of the first two leagues.
+        headCoaches: { l0_t0: 'coach', l1_t9: 'coach' },
+        looked: { holdings: 0 }
+      }
+    }
+    const checked = game('checked', 'sea_0', '14:00', '15:00', [
+      'l0_t0',
+      'l1_t0'
+    ])
+    /** How many holdings are on the field, or of its teams or their coaches. */
+    const touching = ({ others }: RuleContext): number =>
+      others.filter(
+        ({ fieldId, teamIds }) =>
+          fieldId === 'fld_one' ||
+          teamIds.some(team => ['l0_t0', 'l1_t0', 'l1_t9'].includes(team))
+      ).length
+
+    it('visits only the holdings of its field, teams and coaches, and no more when unrelated ones double', () => {
+      const rules = busyRun(1)
+      expect(ruleProblem(checked, rules)).equals(null)
+      const visited = rules.looked!.holdings
+      expect(visited).equals(touching(rules))
+      expect(visited).lessThan(rules.others.length / 4)
+      // Twice as many games in the six leagues it has nothing to do with.
+      const doubled = busyRun(2)
+      doubled.others = [
+        ...rules.others,
+        ...doubled.others.filter(
+          ({ key }) => key.endsWith('_1') && !key.startsWith('l1_')
+        )
+      ]
+      expect(doubled.others.length).equals(rules.others.length + 6 * 40)
+      expect(ruleProblem(checked, doubled)).equals(null)
+      expect(doubled.looked!.holdings).equals(visited)
+      console.log(
+        `      visits ${visited} of ${rules.others.length} holdings, and ${doubled.looked!.holdings} of ${doubled.others.length}`
+      )
+    })
+
+    it('answers what a walk over every holding would', () => {
+      const teams = ['hawks', 'jays', 'rays', 'gulls', 'terns']
+      const limits = run([]).limits!
+      let seed = 11
+      const next = (below: number): number => {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        return Math.floor(seed / 65536) % below
+      }
+      const answers = new Set<string | null>()
+      for (let round = 0; round < 300; round++) {
+        const holdings = Array.from({ length: next(5) }, (_, n): Holding => {
+          const home = next(teams.length)
+          const start = at('08:00') + next(12) * 60 * MINUTE
+          return {
+            key: `held_${n}`,
+            fieldId: ['fld_one', 'fld_two', null][next(3)],
+            size: '50/70',
+            teamIds: [teams[home], teams[(home + 1 + next(4)) % teams.length]],
+            divisionId: ['sea_a', 'sea_b', null][next(3)],
+            start,
+            end: start + 90 * MINUTE
+          }
+        })
+        const rules = {
+          ...run([]),
+          headCoaches: { jays: 'coach', rays: 'coach' }
+        }
+        // One holding at a time, then a count of every one, by hand.
+        const walk = (): string | null => {
+          for (const other of holdings) {
+            const problem = ruleProblem(crossover, {
+              ...rules,
+              others: [other],
+              weeklyOthers: []
+            })
+            if (problem != null) return problem
+          }
+          for (const team of crossover.teamIds) {
+            const own = limits.get(team)!
+            const played = holdings.filter(
+              each => each.divisionId != null && each.teamIds.includes(team)
+            ).length
+            if (played >= own.weekend)
+              return `A team has reached ${own.divisionId === 'sea_a' ? 'this' : 'its'} division’s maximum of ${own.weekend} games on weekend in this week.`
+          }
+          return null
+        }
+        const problem = ruleProblem(crossover, { ...rules, others: holdings })
+        expect(problem, JSON.stringify(holdings)).equals(walk())
+        answers.add(problem)
+      }
+      // The rounds met no problem, and each of the kinds there are.
+      expect(answers.size).greaterThan(4)
     })
   })
 })
