@@ -195,7 +195,7 @@ describe('the composer’s lift on the web', function () {
       [
         band,
         find('chat-attention-controls')!,
-        find('chat-history-notice')!.parentElement!
+        find('chat-history-notice-glass')!.parentElement!
       ].map(({ style }) => [style.bottom, style.left, style.right])
     // The composer's place, then the band and a gap above it; the notice
     // stands half a gap lower, and Go to latest clears its height.
@@ -205,7 +205,7 @@ describe('the composer’s lift on the web', function () {
       [`${composer + 68}px`, '16px', '16px']
     ]
     expect(places()).deep.equals(expected(99, 0))
-    await layout(find('chat-history-notice')!, 40)
+    await layout(find('chat-history-notice-glass')!, 40)
     expect(places()).deep.equals(expected(99, 40))
     await raise(300)
     expect(places()).deep.equals(expected(308, 40))
@@ -224,7 +224,7 @@ describe('the composer’s lift on the web', function () {
     expect(panel.parentElement).equals(
       find('chat-attachment-toggle')!.parentElement
     )
-    expect(panel.style.transform).equals('')
+    expect(panel.style.transform, 'opened whole').equals('scale(1)')
     expect(getComputedStyle(panel).position).equals('absolute')
     // Its keyboard handling holds the menu: Escape closes it.
     await act(async () => {
@@ -405,10 +405,9 @@ describe('the composer’s drawer', function () {
     })
   }
 
-  it('takes files unless the conversation is off, asleep or busy', function () {
+  it('takes files unless the conversation is off or busy', function () {
     const ready = {
       enabled: true,
-      asleep: false,
       sending: false,
       preparing: false,
       editing: false
@@ -417,7 +416,6 @@ describe('the composer’s drawer', function () {
     expect(canAttachFiles(ready)).equals(true)
     for (const reason of [
       { enabled: false },
-      { asleep: true },
       { sending: true },
       { preparing: true },
       { editing: true }
