@@ -41,6 +41,8 @@ export function ActionRow({
   /**
    * New words take the old ones' place through a fade, and a detail that
    * comes or goes grows in or shrinks out; `end` stays as it is throughout.
+   * With Reduce Motion on, only in a row with no `onOpen` and no `extra`: in
+   * one with either, words change at once.
    */
   fades?: boolean
   /**

@@ -1148,6 +1148,10 @@ describe('creation and organization interface behavior', () => {
     await press('Use this range')
     const custom = formatDateRange(`${month}05`, `${month}20`)
     expect(named(`Dates: ${custom}`)).not.equals(undefined)
+    // The old range fades out over the new one, then goes.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
     expect(body()).not.includes(range)
     await press('Continue')
     await press('Use initials')
