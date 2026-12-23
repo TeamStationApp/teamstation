@@ -25,8 +25,8 @@ const POSITIONS = ['P', 'C', '1B', '2B', 'SS', '3B', 'LF', 'CF', 'RF']
  * of the branch: a league; the teams `Ravens` (a coach and a scorekeeper) and
  * `Herons` (a coach); the season `Valley Spring`, in which both teams are
  * active and which is the parent of both; the season's administrator and its
- * scorekeeper, who hold no team role; and one field at a venue the league
- * claims. Each team has nine players, wearing 1 to 9 and playing P to RF,
+ * scorekeeper, who hold no team role; the scorekeeper and the Herons coach as
+ * the season's members; and one field at a venue the league claims. Each team has nine players, wearing 1 to 9 and playing P to RF,
  * so a game of theirs can be scored. Every name ends in the nonce, so two runs on one stack never share
  * a team a search could find. It writes no game: the scenarios schedule
  * their own.
@@ -166,6 +166,21 @@ export async function runTbdOpponent(
           granted_at: now
         })
         .execute()
+
+    // Neither is on a team of the season's own: the Herons coach follows its
+    // games before Herons is in them, and its scorekeeper stays one of its
+    // people while the role is taken away. A membership gives no role.
+    await trx
+      .insertInto('season_members')
+      .values(
+        [heronsCoach, seasonScorekeeper].map(account => ({
+          id: makeId('seasonMember'),
+          season_id: season,
+          user_id: account.userId,
+          joined_at: now
+        }))
+      )
+      .execute()
 
     // One field, at a park the league claims, so the field picker lists it.
     const venue = makeId('venue')
