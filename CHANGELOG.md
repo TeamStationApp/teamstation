@@ -71,6 +71,7 @@
 - changed: Test infrastructure: the live grid tests start each game's cameras as one broadcast group, so every angle shares one start time; a board-overlay or display-lag row whose browser draws too few frames per second to judge is blocked as the test bench's shortfall, unless a check the frame rate cannot explain already failed
 - changed: Test infrastructure: the sponsors TV test is manual, a person at the TV confirms the logo, the highlight reel and the volume
 - changed: Test infrastructure: the screen goldens approved or accepted on evidence are pinned for the branch's rows
+- fixed: Scoring screen: Undo no longer offers a team roster change nobody made; it reads "No plays yet", or takes back the last pitch
 - fixed: Test infrastructure: the search-queries test counts the database round trips a search waits on, not the time it takes, so a busy test machine no longer fails its round-trip budget
 - fixed: Test infrastructure: the walk-up song picker's search tests wait for the music store's answer, so a busy test machine no longer fails "No songs match… Retry"
 - fixed: Test infrastructure: the page-scroll tests wait for the page to come to rest, and check that a pending rest has not fired without letting a late timer run first, so a busy test machine no longer fails them

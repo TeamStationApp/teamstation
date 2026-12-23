@@ -1259,9 +1259,8 @@ async function regressions(run: Roster): Promise<void> {
   } finally {
     await refuseScoring(run, false)
   }
-  // When the Undo strip stops reading Ball (sweeps showed "Roster changed"
-  // under "Undo Last play" with no roster edit made), the stored actions say
-  // what was recorded after the pitch.
+  // When the Undo strip does not read Ball, the book is kept to show what was
+  // recorded after the pitch.
   const keepBook = async (): Promise<void> => {
     writeFileSync(
       run.ctx.artifact('undo-ball-book.json'),
@@ -1304,6 +1303,7 @@ async function regressions(run: Roster): Promise<void> {
   await s.tap('Dismiss scoring history')
   await s.tapStarts('Undo ')
   await shown(run, 'Nothing to undo')
+  await s.capture('undo-spent')
 }
 
 /** The team's roster page, and a player's settings from his row there. */

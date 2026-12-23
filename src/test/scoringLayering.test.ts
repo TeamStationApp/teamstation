@@ -55,7 +55,7 @@ describe('scoring read-only import boundary', function () {
     const prefix = '../common/scoring/'
     for (const source of [
       `import { ordinal, begun as started } from '${prefix}lineup'`,
-      `import { confirmedSides, revealedSides } from '${prefix}lineupHistory'`,
+      `import { confirmedSides, revealedSides, undoLength } from '${prefix}lineupHistory'`,
       `import { namesIn, withNames } from '${prefix}storedNames'`,
       `import { storedRecordOf } from '${prefix}gumbo'`,
       `import { sameScoringMutation } from '${prefix}scoringMutation'`,

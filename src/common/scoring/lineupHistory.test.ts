@@ -5,6 +5,7 @@ import type { CurrentPlay, GumboPlay } from '../gumboPlay'
 import { userIdOfGumbo } from '../userId'
 import type { ScoringAction } from './actions'
 import { applyAction } from './apply'
+import { recordOf } from './gumbo'
 import { addPlayer, freshGame, newSetup } from './lineup'
 import {
   asLineup,
@@ -18,6 +19,7 @@ import {
   readLineups,
   reconcileShownLineup,
   sameArrangement,
+  undoLength,
   unseenLineup
 } from './lineupHistory'
 import {
@@ -28,7 +30,7 @@ import {
 } from './session'
 import { type GameSetup, lineupsOf, type Position, POSITIONS } from './state'
 import { withNames } from './storedNames'
-import type { TeamSetup } from './teamRecord'
+import { recordByTeam, type TeamSetup } from './teamRecord'
 
 /**
  * Two teams of real players: the visitors are users 101-110, session ids
@@ -670,5 +672,166 @@ describe('a side left unseen', function () {
     expect(kept.setup.sides.home.players).includes(bench)
     expect(kept.setup.players[bench].fullName).equals('Home Bench')
     expect(kept.confirmed).deep.equals(['away'])
+  })
+})
+
+describe('how far back an Undo reaches', function () {
+  type LineupAction = Extract<ScoringAction, { type: 'lineup' }>
+  const saved = (marks: Partial<LineupAction> = {}): LineupAction => ({
+    type: 'lineup',
+    kind: 'roster',
+    setup: setup(),
+    ...marks
+  })
+  const reconciled = saved()
+  /** `actions` stored under their teams and read back, as a game is opened. */
+  const reopened = (actions: ScoringAction[]): ScoringAction[] => {
+    const record = recordByTeam(
+      { version: 2, setupBefore: setup(), actions },
+      TEAMS
+    )
+    const read = recordOf(
+      { teamStation: JSON.parse(JSON.stringify(record)) as unknown },
+      TEAMS
+    )
+    if (read == null) throw new Error('The record does not read back')
+    return read.actions
+  }
+
+  const writers: Array<[string, LineupAction, boolean]> = [
+    ['a read or the server reconciling the rosters', reconciled, false],
+    [
+      'a pitch recording the lineup it showed',
+      saved({ confirmed: ['away'], shown: true }),
+      true
+    ],
+    ['an inning plan', saved({ keepSlot: true }), true],
+    [
+      'Set Team Rosters before the first pitch',
+      saved({ confirmed: ['away', 'home'] }),
+      true
+    ],
+    [
+      'Set Team Rosters after a pitch',
+      saved({ confirmed: ['away', 'home'], keepSlot: true }),
+      true
+    ],
+    [
+      'Set Team Rosters naming the next batter',
+      saved({ confirmed: ['away'], keepSlot: true, nextBatter: 2 }),
+      true
+    ],
+    [
+      'a pinch hitter',
+      saved({ player: 10, replaces: 1, nextBatter: 10 }),
+      true
+    ],
+    ['a coach’s save', saved({ side: 'home' }), true],
+    [
+      'a coach’s save that could not see the other team',
+      saved({ side: 'home', unseen: ['away'], confirmed: ['home'] }),
+      true
+    ],
+    [
+      'a coach’s save after a pitch',
+      saved({ side: 'home', keepSlot: true, nextBatter: 11 }),
+      true
+    ]
+  ]
+  for (const [writer, action, isStep] of writers)
+    it(`${isStep ? 'takes back' : 'passes over'} the roster of ${writer}, also once stored`, function () {
+      const log = [ball, action]
+      const read = reopened(log)
+      expect(read).has.length(2)
+      expect(undoLength(log)).equals(isStep ? 2 : 1)
+      expect(undoLength(read)).equals(isStep ? 2 : 1)
+    })
+
+  it('passes over a reconciled roster a rebase gave a time and sides', function () {
+    for (const when of [
+      { effectiveAtBat: 3 },
+      { effectiveSides: ['away'] },
+      { effectiveAtBat: 3, effectiveSides: ['away', 'home'] }
+    ] as Array<Partial<LineupAction>>)
+      expect(undoLength([ball, saved(when)]), JSON.stringify(when)).equals(1)
+  })
+
+  it('takes back a roster with any one mark of a person', function () {
+    for (const mark of [
+      { confirmed: [] },
+      { confirmed: ['away'] },
+      { unseen: ['away'] },
+      { shown: true },
+      { keepSlot: true },
+      { nextBatter: 2 },
+      { player: 10 },
+      { replaces: 1 },
+      { side: 'away' }
+    ] as Array<Partial<LineupAction>>) {
+      const what = JSON.stringify(mark)
+      expect(undoLength([ball, saved(mark)]), what).equals(2)
+      expect(
+        undoLength([ball, saved({ ...mark, effectiveAtBat: 3 })]),
+        what
+      ).equals(2)
+    }
+  })
+
+  it('counts a field with no value as no mark', function () {
+    expect(
+      undoLength([ball, saved({ keepSlot: undefined, side: undefined })])
+    ).equals(1)
+  })
+
+  it('takes back every action that is no roster', function () {
+    const actions: ScoringAction[] = [
+      { type: 'lineup', kind: 'battingOrder', side: 'away', order: [1, 2] },
+      {
+        type: 'lineup',
+        kind: 'position',
+        side: 'away',
+        player: 1,
+        position: 'P'
+      },
+      { type: 'lineup', kind: 'addPlayer', side: 'away', name: 'Babe Ruth' },
+      {
+        type: 'lineup',
+        kind: 'substitute',
+        side: 'away',
+        player: 10,
+        replaces: 1
+      },
+      {
+        type: 'lineup',
+        kind: 'pinchRunner',
+        side: 'away',
+        player: 10,
+        base: '1B'
+      },
+      { type: 'lineup', kind: 'batterSide', batSide: 'L' },
+      { type: 'lineup', kind: 'runner', side: 'away', player: 1, base: '1B' },
+      ball,
+      close
+    ]
+    for (const action of actions)
+      expect(undoLength([ball, action]), JSON.stringify(action)).equals(2)
+  })
+
+  it('passes over every reconciled roster at the end, and no other', function () {
+    const many = Array.from({ length: 20 }, () => saved())
+    const marked = saved({ keepSlot: true })
+    expect(undoLength([])).equals(0)
+    expect(undoLength(many)).equals(0)
+    expect(undoLength([ball, ...many])).equals(1)
+    expect(undoLength([reconciled, ball])).equals(2)
+    expect(undoLength([ball, marked, reconciled])).equals(2)
+  })
+
+  it('never passes over the step a screen says it took last, a roster with no mark or not', function () {
+    expect(undoLength([ball, reconciled], 1), 'the step').equals(2)
+    expect(undoLength([ball, reconciled, saved()], 1)).equals(3)
+    expect(undoLength([ball, reconciled], 0), 'after the step').equals(1)
+    expect(undoLength([ball, close, reconciled], 0)).equals(2)
+    expect(undoLength([reconciled, ball], 1)).equals(2)
   })
 })

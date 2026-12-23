@@ -29,7 +29,7 @@ import {
   type Segment,
   segmentAfter
 } from './gumbo'
-import { reconcileShownLineup } from './lineupHistory'
+import { reconcileShownLineup, undoLength } from './lineupHistory'
 import {
   latestLineupChanges,
   lineupSides,
@@ -37,6 +37,7 @@ import {
   stampTime
 } from './lineupTimes'
 import type { SwapEffect } from './playsLost'
+import { type RosterChange, setupWithWaiting } from './rosterAvailability'
 import { awaitingResult, closesFirst, nextDecision } from './rules'
 import {
   authoredScoringMutation,
@@ -295,8 +296,16 @@ export interface LineupRecovery {
   attempts?: number
 }
 export interface SessionOptions {
-  /** Live availability is staged on read and written with the next scoring change. */
-  reconcileSetup?: (setup: GameSetup, game: GameState) => GameSetup
+  /**
+   * Live availability is staged on read and written with the next scoring
+   * change. `passedOver` is what the rosters the last Undo passed over had
+   * changed, for a side whose own roster could not be read.
+   */
+  reconcileSetup?: (
+    setup: GameSetup,
+    game: GameState,
+    passedOver?: RosterChange
+  ) => GameSetup
   /** Live scorekeeping requires current setup; record replay remains compatible. */
   requireCurrentSetup?: boolean
   now?: () => Date
@@ -1129,6 +1138,13 @@ export class ScoringSession {
   private rostersHeld = false
 
   /**
+   * What the rosters an Undo last passed over had changed. The cut takes them
+   * off with the action under them, and a side whose roster was never read
+   * has nothing else that says who left or joined. Kept until the next read.
+   */
+  private passedOver: RosterChange | undefined
+
+  /**
    * Whether `fresh`, a new read of this game, scored what this session did:
    * its log differs only in how it names the players (`actionWithoutNames`)
    * and in any roster a read added at its end. Its tags can differ too,
@@ -1579,7 +1595,11 @@ export class ScoringSession {
     // rosters wait for it to be over, so only its scorer's close, or a read
     // of it, ends the play.
     const before = setupOf(this.game)
-    const setup = this.options.reconcileSetup?.(before, this.game)
+    const setup = this.options.reconcileSetup?.(
+      before,
+      this.game,
+      this.passedOver
+    )
     if (setup == null || JSON.stringify(setup) === JSON.stringify(before))
       return false
     if (this.playUnderWay) {
@@ -1601,7 +1621,9 @@ export class ScoringSession {
     })
     if (this.refusal != null)
       return unchanged({ code: 'notNow', message: this.refusal })
-    const length = this.scoredLength
+    // A roster nobody scored is no step, stored or only this read's: it goes
+    // with the action under it, and what the rosters call for is put back.
+    const length = undoLength(this.log)
     if (length === 0)
       return unchanged({ code: 'notNow', message: 'Nothing to undo' })
     // An Undo puts nothing back, so what it took off within the minute is let
@@ -1615,11 +1637,37 @@ export class ScoringSession {
         this.mutationPending = true
       } else this.authorMutation(authorship != null)
     }
-    this.settle(this.cut(length - 1))
+    const taken = this.log[length - 1]
+    const passed = this.log.slice(length)
+    const after = setupWithWaiting(this.game, passed)
+    const cut = this.cut(length - 1)
+    // Nothing entered later is matched against the rosters passed over.
+    for (const list of [cut.keys, cut.times, cut.playbackTimes, cut.cutAt])
+      list.splice(1, passed.length)
+    this.settle(cut)
     this.rebuild()
+    if (passed.length > 0)
+      this.passedOver = {
+        before: setupOf(
+          applyAction(copyGame(this.game), taken, {
+            inPlace: true,
+            replay: true
+          }).state
+        ),
+        after
+      }
     // Held again if the Undo leaves a play open (`reconcileCurrent`).
     this.rostersHeld = false
-    this.reconcileCurrent()
+    const left = this.displaced
+    // The roster put back is no correction: what was taken off keeps its
+    // time for the action that is.
+    if (this.reconcileCurrent() && left != null)
+      this.displaced = {
+        ...left,
+        at: this.log.length,
+        stamped: [],
+        consumed: 0
+      }
     if (this.blocked && this.attemptedSave != null)
       this.attemptedSave.unknownFailures = 0
     this.blocked = false
@@ -1910,6 +1958,7 @@ export class ScoringSession {
     this.context = fresh.context
     this.readSwap = fresh.readSwap
     this.readActions = fresh.readActions
+    this.passedOver = undefined
     this.lineupsBase = fresh.lineupsBase
     this.heldPlays = fresh.heldPlays
     this.lastPlays = fresh.lastPlays

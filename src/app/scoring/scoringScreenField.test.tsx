@@ -1181,6 +1181,10 @@ describe('scoring screen field wiring', function () {
       await step(() => {
         props().onTagSelect?.(stolen!)
       })
+      // The Undo strip's words from before, with the name, fade out first.
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 400))
+      })
       expect(fullNamesShown()).deep.equals([])
       expect(live.state.gameData.players[2].fullName).equals('Aaron Judge')
     })
@@ -2212,7 +2216,7 @@ describe('scoring screen field wiring', function () {
     const setup = setupOf(original.state)
     const defense = setup.sides.away.defense
     ;[defense.P, defense.SS] = [defense.SS, defense.P]
-    original.apply({ type: 'lineup', kind: 'roster', setup })
+    original.apply({ type: 'lineup', kind: 'roster', setup, keepSlot: true })
     await original.flush()
     const target = original.eventTargets[0]
     await mount(source)

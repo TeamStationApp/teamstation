@@ -446,6 +446,48 @@ export function revealedSides(
 }
 
 /**
+ * What a reconciled roster may carry: the roster, and when and to whom a
+ * rebase says it applies. Any other field is the mark of a person's change.
+ */
+const RECONCILED_FIELDS: ReadonlySet<string> = new Set([
+  'type',
+  'kind',
+  'setup',
+  'effectiveAtBat',
+  'effectiveSides'
+])
+
+/**
+ * Whether `action` is a roster reconciled with the team rosters, by a read
+ * or by the server, which nobody scored.
+ */
+function isReconciledRoster(action: ScoringAction): boolean {
+  return (
+    action.type === 'lineup' &&
+    action.kind === 'roster' &&
+    action.setup != null &&
+    Object.entries(action).every(
+      ([field, value]) => value == null || RECONCILED_FIELDS.has(field)
+    )
+  )
+}
+
+/**
+ * How much of `log` is left once the reconciled rosters at its end are passed
+ * over: the last action counted is the one an Undo takes back, and 0 is
+ * nothing to undo. `since` is where a screen's own last step begins, whose
+ * actions are never passed over: a roster that is all of it is that step.
+ */
+export function undoLength(
+  log: readonly ScoringAction[],
+  since?: number
+): number {
+  let length = log.length
+  while (length > 0 && isReconciledRoster(log[length - 1])) length--
+  return since != null && length <= since ? log.length : length
+}
+
+/**
  * Whether `side` is still the roster order a save left because it could not
  * see that team. A shown snapshot may replace that side and no other.
  */
