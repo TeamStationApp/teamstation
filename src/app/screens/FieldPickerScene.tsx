@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
@@ -13,7 +13,10 @@ import {
   type VenueSummary
 } from '../../common/venues'
 import { Button, ListCard, ListRow, TextField } from '../components'
+import { FadingReveal, FadingText } from '../components/FadingText'
 import { Modal } from '../components/Modal'
+import { Reveal, useLeaving } from '../components/Reveal'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -36,22 +39,73 @@ export type FieldPickerMode =
       onChoose?: never
     }
 
+const NO_VENUES: VenueSummary[] = []
+const venueKey = (venue: VenueSummary): string => venue.id!
+
+/**
+ * One venue of the list. Memoized: a key typed in the search draws none of
+ * the rows on show again.
+ */
+const VenueResult = React.memo(function VenueResult({
+  venue,
+  shown,
+  appear,
+  onOpen,
+  onGone
+}: {
+  venue: VenueSummary
+  shown: boolean
+  appear: boolean
+  onOpen: (id: string) => void
+  onGone: (key: string) => void
+}): React.ReactElement {
+  const id = venueKey(venue)
+  return (
+    <Reveal
+      testID={`field-picker-venue-${id}`}
+      shown={shown}
+      appear={appear}
+      onGone={() => {
+        onGone(id)
+      }}
+    >
+      <ListRow
+        title={venue.name}
+        subtitle={venue.address}
+        emblemIcon="stadium"
+        onPress={() => {
+          onOpen(id)
+        }}
+      />
+    </Reveal>
+  )
+})
+
 /**
  * Chooses a registry field: a venue, then one of its fields, and, for a
  * game, the size it is set up in. A venue with one field to offer is one
  * choice: tapping it chooses that field. A long, searchable picker, so it is
- * a scene of its own that slides up.
+ * a scene of its own that slides up. Its steps, and what the venues' list
+ * shows, give way to each other in place. Hidden, it chooses nothing while it
+ * slides back down.
  */
 export function FieldPickerScene(
   props: {
     client: TeamStationClient
+    /**
+     * Whether it is up; on by default. Off, it leaves the way it came, and
+     * says when it has gone (`useKeptModal`).
+     */
+    visible?: boolean
+    onDismiss?: () => void
     onClose: () => void
   } & FieldPickerMode
 ): React.ReactElement {
-  const { client, onClose } = props
+  const { client, visible = true, onDismiss, onClose } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const insets = useInsets()
+  const reduced = useMotionPreference(true)
   const [query, setQuery] = useState('')
   const [venues, setVenues] = useState<VenueSummary[]>()
   const [venue, setVenue] = useState<VenueDetail>()
@@ -62,8 +116,11 @@ export function FieldPickerScene(
   // search changed, or after the picker closed, chooses nothing.
   const beginVenue = useLatestRequest()
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const open = useRef(visible)
+  open.current = visible
   useEffect(() => {
     clearTimeout(timer.current)
+    if (!visible) return
     timer.current = setTimeout(
       () => {
         const current = begin()
@@ -72,10 +129,12 @@ export function FieldPickerScene(
           .venues({ query })
           .then(found => {
             // Only venues in the registry have fields.
-            if (current()) setVenues(found.filter(item => item.id != null))
+            if (current() && open.current)
+              setVenues(found.filter(item => item.id != null))
           })
           .catch(() => {
-            if (current()) setError('Venues could not load. Try again.')
+            if (current() && open.current)
+              setError('Venues could not load. Try again.')
           })
       },
       query === '' ? 0 : 300
@@ -83,7 +142,7 @@ export function FieldPickerScene(
     return () => {
       clearTimeout(timer.current)
     }
-  }, [client, query, begin])
+  }, [client, visible, query, begin])
   // A game, or a list of fields for games, takes only fields with a size.
   const offered = (detail: VenueDetail): VenueField[] =>
     props.forGames === true
@@ -94,7 +153,7 @@ export function FieldPickerScene(
     chosen: VenueField,
     size: FieldSize
   ): void => {
-    if (detail.id == null || props.onChoose == null) return
+    if (!open.current || detail.id == null || props.onChoose == null) return
     props.onChoose({
       venueId: detail.id,
       venueName: detail.name,
@@ -108,6 +167,7 @@ export function FieldPickerScene(
   // A field is the choice itself, or, for a game, with its one size; with
   // several, the size is asked for next.
   const pick = (detail: VenueDetail, item: VenueField): void => {
+    if (!open.current) return
     if (props.onChooseField != null) props.onChooseField(item, detail)
     else if (item.sizes.length === 1) choose(detail, item, item.sizes[0])
     else {
@@ -119,24 +179,53 @@ export function FieldPickerScene(
     const current = beginVenue()
     client.venue(id).then(
       detail => {
-        if (!current()) return
+        if (!current() || !open.current) return
         const fields = offered(detail)
         if (fields.length === 1) pick(detail, fields[0])
         else setVenue(detail)
       },
       () => {
-        if (current()) setError('The venue could not load. Try again.')
+        if (current() && open.current)
+          setError('The venue could not load. Try again.')
       }
     )
   }
+  const openNow = useRef(openVenue)
+  openNow.current = openVenue
+  const openRow = useCallback((id: string): void => {
+    openNow.current(id)
+  }, [])
   const fields = venue == null ? undefined : offered(venue)
   const title =
     field != null ? 'Choose size' : venue != null ? venue.name : 'Choose field'
+  const rows = useLeaving(venues ?? NO_VENUES, venueKey)
+  const handleGone = rows.gone
+  // Venues that come with their list come as part of it; only those that
+  // join one already drawn grow in on their own.
+  const listed = (venues?.length ?? 0) > 0
+  const listWas = useRef(listed)
+  useEffect(() => {
+    listWas.current = listed
+  })
+  // Back goes with its step, so nothing below a swap jumps.
+  const back = (
+    <Button
+      label="Back"
+      kind="text"
+      onPress={() => {
+        setField(undefined)
+        // A venue with one field to offer showed no list to step back to, so
+        // its size step goes back to the venues.
+        if (field == null || (fields?.length ?? 0) < 2) setVenue(undefined)
+      }}
+    />
+  )
   return (
     <Modal
-      visible
-      animationType="slide"
+      visible={visible}
+      animationType={reduced ? 'fade' : 'slide'}
       presentationStyle="fullScreen"
+      onDismiss={onDismiss}
       onRequestClose={onClose}
     >
       <View
@@ -147,9 +236,11 @@ export function FieldPickerScene(
         testID="field-picker"
       >
         <View style={styles.header}>
-          <Text style={styles.title} accessibilityRole="header">
-            {title}
-          </Text>
+          <View style={styles.titleBox}>
+            <FadingText resizes style={styles.title} accessibilityRole="header">
+              {title}
+            </FadingText>
+          </View>
           <Button
             label="Cancel"
             accessibilityLabel="Cancel field picker"
@@ -164,49 +255,68 @@ export function FieldPickerScene(
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
         >
-          {error !== '' && (
+          <FadingReveal
+            testID="field-picker-error"
+            id={error}
+            shown={error !== ''}
+            gapBefore={theme.rem(0.75)}
+          >
             <Text accessibilityRole="alert" style={styles.error}>
               {error}
             </Text>
-          )}
-          {venue == null ? (
-            <>
-              <TextField
-                label="Search venues"
-                value={query}
-                onChangeText={next => {
-                  beginVenue()
-                  setQuery(next)
-                }}
-                placeholder="A venue in the registry"
-                leadingIcon="search"
-                autoCapitalize="words"
-              />
-              {venues == null ? (
-                <ActivityIndicator accessibilityLabel="Loading venues" />
-              ) : venues.length === 0 ? (
-                <Text style={styles.hint}>
-                  No venues in the registry match. A league claims a venue in
-                  its Auto-Scheduler’s Field Manager.
-                </Text>
-              ) : (
-                <ListCard>
-                  {venues.map(item => (
-                    <ListRow
-                      key={item.id}
-                      title={item.name}
-                      subtitle={item.address}
-                      emblemIcon="stadium"
-                      onPress={() => {
-                        openVenue(item.id!)
-                      }}
-                    />
-                  ))}
-                </ListCard>
-              )}
-            </>
-          ) : field == null ? (
-            venue.fields.length === 0 ? (
+          </FadingReveal>
+          <Reveal
+            still
+            testID="field-picker-venues"
+            shown={venue == null}
+            style={styles.step}
+          >
+            <TextField
+              label="Search venues"
+              value={query}
+              onChangeText={next => {
+                beginVenue()
+                setQuery(next)
+              }}
+              placeholder="A venue in the registry"
+              leadingIcon="search"
+              autoCapitalize="words"
+            />
+            <Reveal still testID="field-picker-loading" shown={venues == null}>
+              <ActivityIndicator accessibilityLabel="Loading venues" />
+            </Reveal>
+            <Reveal
+              still
+              testID="field-picker-empty"
+              shown={venues != null && !listed}
+            >
+              <Text style={styles.hint}>
+                No venues in the registry match. A league claims a venue in its
+                Auto-Scheduler’s Field Manager.
+              </Text>
+            </Reveal>
+            <Reveal still testID="field-picker-list" shown={listed}>
+              <ListCard>
+                {rows.entries.map(({ key, item, shown, fresh }) => (
+                  <VenueResult
+                    key={key}
+                    venue={item}
+                    shown={shown}
+                    appear={fresh && listWas.current}
+                    onOpen={openRow}
+                    onGone={handleGone}
+                  />
+                ))}
+              </ListCard>
+            </Reveal>
+          </Reveal>
+          <Reveal
+            still
+            testID="field-picker-fields"
+            shown={venue != null && field == null}
+            style={styles.step}
+          >
+            {venue == null ? null : venue.fields.length === 0 ? (
               <Text style={styles.hint}>This venue has no fields yet.</Text>
             ) : fields == null || fields.length === 0 ? (
               <Text style={styles.hint}>This venue has no game fields.</Text>
@@ -223,34 +333,30 @@ export function FieldPickerScene(
                   />
                 ))}
               </ListCard>
-            )
-          ) : (
+            )}
+            {back}
+          </Reveal>
+          <Reveal
+            still
+            testID="field-picker-sizes"
+            shown={venue != null && field != null}
+            style={styles.step}
+          >
             <ListCard>
-              {field.sizes.map(size => (
+              {(field?.sizes ?? []).map(size => (
                 <ListRow
                   key={size}
                   title={fieldSizeLabel(size)}
                   accessibilityLabel={`Use ${fieldSizeLabel(size)}`}
                   onPress={() => {
-                    choose(venue, field, size)
+                    if (venue != null && field != null)
+                      choose(venue, field, size)
                   }}
                 />
               ))}
             </ListCard>
-          )}
-          {venue != null && (
-            <Button
-              label="Back"
-              kind="text"
-              onPress={() => {
-                setField(undefined)
-                // A venue with one field to offer showed no list to step
-                // back to, so its size step goes back to the venues.
-                if (field == null || (fields?.length ?? 0) < 2)
-                  setVenue(undefined)
-              }}
-            />
-          )}
+            {back}
+          </Reveal>
         </ScrollView>
       </View>
     </Modal>
@@ -268,13 +374,14 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderBottomWidth: 1,
     borderBottomColor: theme.defaultBorderColor
   },
+  titleBox: { flex: 1 },
   title: {
-    flex: 1,
     fontSize: theme.rem(1.25),
     color: theme.primaryTextColor,
     fontFamily: theme.semiBoldTextFont
   },
   body: { flex: 1 },
+  step: { gap: theme.rem(0.75) },
   content: {
     width: '100%' as const,
     maxWidth: theme.rem(36),

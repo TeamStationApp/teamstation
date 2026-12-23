@@ -11,6 +11,12 @@ import { Modal } from './Modal'
  * keyboard is up reaches them rather than only putting the keyboard away.
  */
 export function PickerDialog(props: {
+  /**
+   * Whether it is up; on by default. Hidden rather than unmounted, it fades
+   * out as it faded in, and says when it has gone (`useKeptModal`).
+   */
+  visible?: boolean
+  onDismiss?: () => void
   onClose: () => void
   /** The widest the dialog is drawn, in rem. */
   maxWidthRem?: number
@@ -18,11 +24,24 @@ export function PickerDialog(props: {
   scrollable?: boolean
   children: React.ReactNode
 }): React.ReactElement {
-  const { onClose, maxWidthRem = 28, scrollable = true, children } = props
+  const {
+    visible = true,
+    onDismiss,
+    onClose,
+    maxWidthRem = 28,
+    scrollable = true,
+    children
+  } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   return (
-    <Modal transparent animationType="fade" visible onRequestClose={onClose}>
+    <Modal
+      transparent
+      animationType="fade"
+      visible={visible}
+      onDismiss={onDismiss}
+      onRequestClose={onClose}
+    >
       <KeyboardAvoidingView
         style={styles.backdrop}
         // Android draws the modal's window edge to edge, and that window does
