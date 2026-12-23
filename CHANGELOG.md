@@ -67,6 +67,8 @@
 - changed: Scoring screen: the Undo button fades between its states, and its words cross-fade
 - added: Create Game can leave a team as TBD: the game is scheduled with TBD on that side, and the team is chosen later in Game Settings.
 - added: Scoring a game whose team is still TBD plays it against a placeholder team named TBD.
+- changed: Choosing a team for a game: on a phone or tablet the search field sits at the bottom of the screen, within reach of your thumb, and the suggestions, results and Create Placeholder Team fade and move into place as you search
+- changed: Create Game, Game Settings, a team's or season's game proposals and the game page fade and move from one state to the next instead of jumping: swapping home and away slides the two teams past each other, and a proposal that comes or goes grows in or shrinks away
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
