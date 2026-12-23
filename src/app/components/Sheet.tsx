@@ -1,5 +1,11 @@
 import React, { useEffect, useRef } from 'react'
-import { Pressable, type StyleProp, View, type ViewStyle } from 'react-native'
+import {
+  Platform,
+  Pressable,
+  type StyleProp,
+  View,
+  type ViewStyle
+} from 'react-native'
 import Animated, {
   useAnimatedStyle,
   useSharedValue
@@ -21,6 +27,12 @@ export interface SheetProps {
   visible?: boolean
   /** Closes it: the backdrop, and Back on Android. */
   onClose: () => void
+  /**
+   * It has gone, after `visible` turned off: once its modal has been
+   * dismissed, or, on Android, which does not say that, once it has slid
+   * down.
+   */
+  onDismiss?: () => void
   /** What the backdrop says it does to a screen reader. */
   closeLabel: string
   /** The backdrop's role for a screen reader, when it should have one. */
@@ -58,7 +70,7 @@ export function Sheet({ visible, ...props }: SheetProps): React.ReactElement {
 
 /** Up while drawn; the `Modal`'s own slide brings it and takes it away. */
 function NativeSlideSheet(
-  props: Omit<SheetProps, 'visible'>
+  props: Omit<SheetProps, 'visible' | 'onDismiss'>
 ): React.ReactElement {
   const {
     onClose,
@@ -120,6 +132,7 @@ function KeptSheet(
   const {
     visible,
     onClose,
+    onDismiss,
     closeLabel,
     closeRole,
     closable = true,
@@ -135,6 +148,14 @@ function KeptSheet(
   const close = closable ? onClose : undefined
   const motion = useStateMotion()
   const present = useSheetPresence(visible)
+  const was = useRef(present)
+  const dismissed = useRef(onDismiss)
+  dismissed.current = onDismiss
+  useEffect(() => {
+    if (Platform.OS === 'android' && was.current && !present)
+      dismissed.current?.()
+    was.current = present
+  }, [present])
   // What it showed goes on showing while it leaves.
   const shown = useRef(children)
   if (visible) shown.current = children
@@ -148,6 +169,7 @@ function KeptSheet(
       transparent
       animationType="none"
       visible={present}
+      onDismiss={onDismiss}
       claims={claims}
       onRequestClose={() => {
         close?.()

@@ -24,6 +24,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { ContentEase } from './contentEase'
 import { clipping, LEAST_HEIGHT } from './Expanding'
+import { endFades } from './leavingCopy'
 import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -473,6 +474,8 @@ function MovingReveal({
     // from.
     const full = now ?? natural.current
     if (!moving || full == null) {
+      if (Platform.OS === 'web')
+        endFades(inner.current as unknown as HTMLElement | null)
       gone()
       return
     }

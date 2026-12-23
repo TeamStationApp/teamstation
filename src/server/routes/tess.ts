@@ -18,6 +18,7 @@ import {
   unauthorized,
   unavailable
 } from '../../common/errors'
+import { SCORING_FEATURE_HEADER } from '../../common/scoring/teamRecord'
 import { MAX_TESS_CHAT_BOX } from '../../common/tessChatAnswer'
 import { isMachine } from '../auth/sessions'
 import { asBase64urlBytes } from '../chat/wire'
@@ -125,7 +126,8 @@ export function tessRoutes(
     return {
       userId: req.actor.userId,
       isAdmin: req.actor.isAdmin,
-      credentials: credentialsOf(req)
+      credentials: credentialsOf(req),
+      features: req.get(SCORING_FEATURE_HEADER)
     }
   }
 

@@ -3581,6 +3581,12 @@ const asTessChangeShape = asObject({
   expiresInMs: asOptional(asNumber),
   /** How long to wait before confirming this pending change again. */
   retryAfterSec: asOptional(asNumber),
+  /**
+   * On a pending change that is the first scoring write on a game whose
+   * team is TBD: how many of its sides that gives a placeholder team, after
+   * which their teams cannot be chosen. The card says so.
+   */
+  openSides: asOptional(asNumber),
   /** On a change to a chat, which the person's app makes. */
   chat: asOptional(asTessChatChange),
   /**
@@ -3591,8 +3597,15 @@ const asTessChangeShape = asObject({
 })
 export type TessChange = Omit<
   ReturnType<typeof asTessChangeShape>,
-  'details' | 'expiresAt' | 'expiresInMs' | 'retryAfterSec' | 'chat' | 'notKept'
+  | 'details'
+  | 'expiresAt'
+  | 'expiresInMs'
+  | 'retryAfterSec'
+  | 'openSides'
+  | 'chat'
+  | 'notKept'
 > & {
+  openSides?: number
   chat?: TessChatChange
   notKept?: boolean
   details?: TessChangeDetail[]
@@ -3602,8 +3615,8 @@ export type TessChange = Omit<
 }
 /**
  * A change, without `details` when it has none, nor `expiresAt` and
- * `expiresInMs` when none is due, and with `chat` and `notKept` only on one
- * they are true of.
+ * `expiresInMs` when none is due, and with `openSides`, `chat` and `notKept`
+ * only on one they are true of.
  */
 export const asTessChange: Cleaner<TessChange> = raw => {
   const {
@@ -3611,12 +3624,14 @@ export const asTessChange: Cleaner<TessChange> = raw => {
     expiresAt,
     expiresInMs,
     retryAfterSec,
+    openSides,
     chat,
     notKept,
     ...change
   } = asTessChangeShape(raw)
   return {
     ...change,
+    ...(openSides == null || openSides === 0 ? {} : { openSides }),
     ...(chat == null ? {} : { chat }),
     ...(notKept === true ? { notKept } : {}),
     ...(details == null || details.length === 0 ? {} : { details }),
@@ -3909,6 +3924,12 @@ export interface RequestOptions {
    * The plain client sends it as any other.
    */
   background?: boolean
+  /**
+   * Sent now or not at all: the phone's queue does not keep the write when no
+   * answer comes, so the call fails and nothing of it is sent later. For a
+   * write its sender must see go through, as one that cannot be undone.
+   */
+  unqueued?: boolean
   /** Cancels the call; a cancelled call is not the network going away. */
   signal?: AbortSignal
   /**
@@ -4094,9 +4115,12 @@ function readOptions(options: ReadOptions | undefined): RequestOptions {
 /**
  * How a screen makes a write it does not wait for: `background` queues it on
  * the phone (`RequestOptions.background`), with `deviceNames` kept beside it.
+ * Or, with `unqueued`, a write sent now or not at all, on a phone and on the
+ * web alike, which fails once the request deadline passes with no answer.
  */
 export interface WriteOptions {
   background?: boolean
+  unqueued?: boolean
   deviceNames?: Record<string, string>
 }
 
@@ -4105,10 +4129,12 @@ function writeOptions(
   options: WriteOptions | undefined
 ): RequestOptions | undefined {
   if (options == null) return undefined
-  const { background, deviceNames } = options
-  if (background !== true && deviceNames == null) return undefined
+  const { background, deviceNames, unqueued } = options
+  if (background !== true && deviceNames == null && unqueued !== true)
+    return undefined
   return {
     ...(background === true ? { background } : {}),
+    ...(unqueued === true ? { unqueued, deadline: true } : {}),
     ...(deviceNames == null ? {} : { deviceNames })
   }
 }
@@ -9513,6 +9539,8 @@ export class TeamStationClient {
       xhr.setRequestHeader('content-type', 'application/json')
     if (this.analyticsApp != null)
       xhr.setRequestHeader('x-teamstation-app', this.analyticsApp)
+    // A confirm may be the first scoring write on a game with an open side.
+    xhr.setRequestHeader(SCORING_FEATURE_HEADER, SCORING_FEATURES)
     xhr.setRequestHeader(PROTOCOL_HEADER, String(GAME_SOCKET_PROTOCOL))
     if (this.token != null)
       xhr.setRequestHeader('authorization', `Bearer ${this.token}`)

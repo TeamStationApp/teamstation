@@ -15,6 +15,7 @@ import {
 } from './api'
 import { HttpError } from './errors'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from './gameSocket'
+import { SCORING_FEATURE_HEADER, SCORING_FEATURES } from './scoring/teamRecord'
 
 interface Call {
   url: string
@@ -223,7 +224,8 @@ describe('api client for Tess', () => {
       status: 'pending',
       expiresAt: '2026-05-02T15:30:00.000Z',
       expiresInMs: 1800000,
-      retryAfterSec: 12
+      retryAfterSec: 12,
+      openSides: 1
     }
     const answer = {
       changes: [detailed, { ...change, details: [] }, pending],
@@ -500,6 +502,7 @@ describe('api client for Tess', () => {
         accept: 'text/event-stream',
         'content-type': 'application/json',
         'x-teamstation-app': 'TS',
+        [SCORING_FEATURE_HEADER]: SCORING_FEATURES,
         [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL),
         authorization: 'Bearer tok_tess_stream'
       })
@@ -555,6 +558,7 @@ describe('api client for Tess', () => {
       expect(request.body).equals(undefined)
       expect(request.headers).deep.equals({
         accept: 'text/event-stream',
+        [SCORING_FEATURE_HEADER]: SCORING_FEATURES,
         [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
       })
       // A confirm with a client id names its turn, for a stop.
