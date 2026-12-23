@@ -1960,9 +1960,28 @@ describe('the videos page on the game clock (M4)', function () {
     })
   })
 
-  it('opens a recorded game with no moment at its earliest picture, on the angle that has it', async function () {
-    // The page opens on `b`; `a`'s first picture is a minute before zero.
+  it('opens a recorded game with no moment on the angle that started first, at its earliest picture', async function () {
+    // Listed second, `a` started a minute before zero: the page opens on it.
     await page([b, a], {}, { startAt: START, clock, timelines })
+    const tabs = (): string[] =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[aria-label="Camera angles"] [role="tab"]'
+        )
+      ].map(tab => tab.getAttribute('aria-selected') ?? '')
+    expect(tabs()).deep.equals(['false', 'true', 'false'])
+    const video = inline()
+    drive(video, 0)
+    await loaded(video)
+    expect(video.currentTime).closeTo(0, 0.01)
+    expect(label()).equals('-1:00')
+  })
+
+  it('moves to the angle whose first picture the clock places first, where the rows’ starts said another', async function () {
+    // `b`'s row says it started before `a`; its anchors, and the clock, put
+    // its first picture at 0:30.
+    const early = videoOf('b', iso(Z - 90_000))
+    await page([early, a], {}, { startAt: START, clock, timelines })
     const tabs = (): string[] =>
       [
         ...document.querySelectorAll<HTMLElement>(
