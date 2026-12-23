@@ -10,7 +10,9 @@ import type { MotionVerdict } from './motion'
  * grid's notice sliding in over it, a landing frame fading in from dim. The
  * tile then holds that frame until the grid plays every tile together, and
  * the hold reads as a freeze. A tile that stands still this soon after its
- * first change, and before the other tiles have started, never played.
+ * first change, and no later than this after the last of the other tiles
+ * started, never played — unless every tile stands still with it
+ * (`fromGridStart`).
  */
 export const FALSE_START_SLACK_MS = 1500
 
@@ -29,12 +31,15 @@ export interface Redate {
  * The grid holds every tile until all of them can play, then plays them
  * together, so a tile standing still before that is the hold, never a
  * stall. First each tile's false starts are dropped: a freeze that begins
- * within `FALSE_START_SLACK_MS` of the tile's start, and before the other
- * tiles' latest start and that slack, moves the start to the first change
- * after it, and the freeze goes. The grid's start is then the latest of the
- * starts, and is judged against the start budget as any start is. Every
- * freeze, or the part of one, after the grid's start counts: a tile that
- * stalls after the grid played still fails.
+ * within `FALSE_START_SLACK_MS` of the tile's start, and no later than that
+ * slack after the other tiles' latest start, moves the start to the first
+ * change after it, and the freeze goes. Not a freeze every tile stands
+ * still in once all of them have started: that is the grid stopping them
+ * together, a stall, where the app's UI moves over one tile at a time. The
+ * grid's start is then the latest of the starts, and is judged against the
+ * start budget as any start is. Every freeze, or the part of one, after the
+ * grid's start counts: a tile that stalls after the grid played still
+ * fails.
  *
  * Left as they are when any tile never started (the step fails on that), or
  * when there is only one tile.
@@ -55,6 +60,7 @@ export function fromGridStart<
       .filter((_, other) => other !== index)
       .map(other => other.motion.startMs!)
     const lastOther = Math.max(...others)
+    const lastStart = Math.max(lastOther, tile.motion.startMs!)
     let startMs = tile.motion.startMs!
     let freezes = [...tile.motion.freezes]
     for (;;) {
@@ -67,6 +73,17 @@ export function fromGridStart<
       ) {
         break
       }
+      // The grid stopped every tile together after they had all started.
+      const together =
+        fromMs >= lastStart &&
+        tiles.every(
+          (other, at) =>
+            at === index ||
+            other.motion.freezes.some(
+              freeze => freeze.fromMs < first.toMs && freeze.toMs > first.fromMs
+            )
+        )
+      if (together) break
       const stillUntilMs = first.toMs - releaseAtMs
       const playedMs =
         tile.motion.coverage?.movedMs?.find(atMs => atMs > stillUntilMs) ??

@@ -131,6 +131,42 @@ describe('playback probe: a filmed grid judged from its start', function () {
     }
   })
 
+  it('counts a stall soon after every tile started together', function () {
+    // Both played at 0.5 s; the grid stopped both from 1.5 s to 3 s while
+    // one ran dry, within the slack of their start.
+    const judged = fromGridStart(
+      [tile('Primary', 500, [[1500, 3000]]), tile('Home', 500, [[1500, 3000]])],
+      RELEASE,
+      FREEZE_MS
+    )
+    assert.ok(1500 - 500 <= FALSE_START_SLACK_MS)
+    assert.equal(judged.gridStartMs, 500)
+    assert.deepEqual(judged.redates, [])
+    for (const one of judged.tiles) {
+      assert.deepEqual(one.motion.freezes, [
+        { fromMs: RELEASE + 1500, toMs: RELEASE + 3000 }
+      ])
+      assert.equal(one.motion.longestFreezeMs, 1500)
+    }
+  })
+
+  it('counts a grid that froze right after every tile started, each seen a little apart', function () {
+    // Every tile started at 2.6 s and the grid froze them from about 2.8 s
+    // to 3.85 s, each film's freeze dated a frame or two apart.
+    const judged = fromGridStart(
+      [
+        tile('Primary', 2600, [[2800, 3850]]),
+        tile('Home', 2600, [[2900, 3950]]),
+        tile('1st', 2700, [[2850, 3950]])
+      ],
+      RELEASE,
+      FREEZE_MS
+    )
+    assert.deepEqual(judged.redates, [])
+    assert.equal(judged.gridStartMs, 2700)
+    assert.ok(judged.tiles.every(one => one.motion.freezes.length === 1))
+  })
+
   it('keeps the part of a hold that runs on past the grid start', function () {
     // Home started at 1 s and stood still past the slack's reach, from
     // 2.8 s to 5 s, while Primary started at 3 s: only 3–5 s is after the
