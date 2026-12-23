@@ -7,6 +7,7 @@ import { ROOT } from '../../../core/manifest'
 import { masonCommand } from '../../../core/masonGap'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
+import { flatten, type Node } from '../../../rigs/app/keyboardDock'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import {
   containing,
@@ -69,13 +70,29 @@ async function relaunch(phone: Phone): Promise<void> {
  * empty EditText reports as text, and the visible label above it is
  * upper-cased ("TEAM NAME"). So on Android the empty field is found, and
  * its focus read, by that placeholder; a label there matches no node and
- * the focused input reads as another field (L106).
+ * the focused input reads as another field (L106). Each is matched by a
+ * pattern and the node's own text is what the field is named by.
  */
-const PLACEHOLDERS: Record<string, string> = {
-  'League name':
-    'North Park Little League, Springfield Little League, or San Diego Blazers',
-  'Team name': 'Hawks',
-  City: 'Start typing a city'
+const PLACEHOLDERS: Record<string, RegExp> = {
+  'League name': /Little League, or San Diego Blazers$/,
+  'Team name': /^Hawks$/,
+  City: /^Start typing a city$/
+}
+
+/** The text of the screen's node that `pattern` matches: an empty field's placeholder. */
+async function placeholderOn(
+  phone: Phone,
+  label: string,
+  pattern: RegExp
+): Promise<string> {
+  const node = flatten((await phone.m.hierarchy()) as Node).find(
+    one => typeof one.text === 'string' && pattern.test(one.text)
+  )
+  if (node?.text == null)
+    throw new Error(
+      `no empty ${label} field on screen (placeholder ${pattern})`
+    )
+  return node.text
 }
 
 /** Types `text` into the empty field labelled `label`: by its placeholder on Android, by its label on iOS. */
@@ -84,8 +101,10 @@ async function typeIn(
   label: string,
   text: string
 ): Promise<void> {
-  const name = phone.ios ? label : PLACEHOLDERS[label]
-  if (name == null) throw new Error(`no placeholder known for ${label}`)
+  const pattern = PLACEHOLDERS[label]
+  if (!phone.ios && pattern == null)
+    throw new Error(`no placeholder known for ${label}`)
+  const name = phone.ios ? label : await placeholderOn(phone, label, pattern)
   await typeIntoField(phone.m, { id: name, name }, text)
 }
 
