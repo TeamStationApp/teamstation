@@ -825,6 +825,56 @@ describe('import API v1', function () {
     })
   })
 
+  it('appends to a game PUT from a body whose plays each end in their own close', async function () {
+    const isClose = (action: Record<string, unknown> | undefined): boolean =>
+      action?.type === 'gameFlow' && action.kind === 'closePlay'
+    // Each close moved from the start of the next play to the end of the
+    // one it closes, as a converter that ends each turn at bat writes it.
+    const ending: ImportBodyV1 = {
+      ...body,
+      plays: body.plays.map((play, k) => {
+        const actions = [...play.actions]
+        const actionTimes = [...play.actionTimes]
+        if (k > 0 && isClose(actions[0])) {
+          actions.shift()
+          actionTimes.shift()
+        }
+        const next = body.plays[k + 1]
+        if (next != null && isClose(next.actions[0])) {
+          actions.push(next.actions[0])
+          actionTimes.push(next.actionTimes[0])
+        }
+        return { ...play, actions, actionTimes }
+      })
+    }
+    const split = Math.floor(ending.plays.length / 2)
+    expect(isClose(ending.plays[split - 1].actions.at(-1))).equals(true)
+    const whole = await imported(ending)
+    const gameId = await newGame()
+    const first = await plays(gameId, {
+      ...ending,
+      plays: ending.plays.slice(0, split)
+    })
+    expect(first.status, JSON.stringify(first.body)).equals(200)
+    // The game holds the plays sent, and an at-bat in progress whose record
+    // is only the last one's close: the next play is the one after them.
+    expect((await rows(gameId)).length).equals(split)
+    const second = await plays(
+      gameId,
+      { ...ending, plays: ending.plays.slice(split) },
+      { method: 'POST' }
+    )
+    expect(second.status, JSON.stringify(second.body)).equals(200)
+    const indexes = async (id: string): Promise<number[]> =>
+      (await rows(id)).map(row => row.atBatIndex)
+    expect(await indexes(gameId)).deep.equals(await indexes(whole))
+    const [appended, once] = [await gameRow(gameId), await gameRow(whole)]
+    expect([appended.away_score, appended.home_score]).deep.equals([
+      once.away_score,
+      once.home_score
+    ])
+  })
+
   /** Record-less plays as the importer stored them, naming every player. */
   const legacyBody = (indexes: readonly number[]): Record<string, unknown> => ({
     mode: 'replace',

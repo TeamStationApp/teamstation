@@ -418,11 +418,22 @@ export async function importPlays(
   try {
     if (append) {
       // A play sent before stays open until its close comes first in the
-      // next one, so an at-bat in progress with a record is a play the game
-      // holds: the next follows it. Otherwise the next is the at-bat's own.
+      // next one, so an at-bat in progress with a record of its own is a
+      // play the game holds: the next follows it. A record that holds only
+      // the close of the play before (a body that ends each play with its
+      // close) is not, and nor is none: the next is the at-bat's own.
       const current = session.picture().current
+      const actions = storedRecordOf(current)?.actions ?? []
+      const own = actions.filter(
+        (action, i) =>
+          !(
+            i === 0 &&
+            action.type === 'gameFlow' &&
+            action.kind === 'closePlay'
+          )
+      )
       const next =
-        current != null && (storedRecordOf(current)?.actions.length ?? 0) > 0
+        current != null && own.length > 0
           ? current.about.atBatIndex + 1
           : session.state.liveData.plays.allPlays.length
       if (body.plays.length > 0 && body.plays[0].index !== next)
