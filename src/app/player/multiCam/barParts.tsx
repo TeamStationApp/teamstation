@@ -88,6 +88,89 @@ export function fractionOf(take: Window, ms: number): number {
 }
 
 /**
+ * The share of the window under which a gap between two of a camera's spans
+ * is not drawn: a fraction of a pixel on any track, so a flaky link's many
+ * short drop-outs over a long game do not each become a view.
+ */
+export const MERGE_FRACTION = 1 / 1000
+
+/**
+ * The spans to draw on a track spanning `take`: those whose gap is under
+ * `MERGE_FRACTION` of it joined, so a row has at most about a thousand
+ * segments however many holes the camera has.
+ */
+export function drawnSpans(take: Window, spans: WallSpan[]): WallSpan[] {
+  const least = Math.max(0, take.toMs - take.fromMs) * MERGE_FRACTION
+  const drawn: WallSpan[] = []
+  for (const [fromMs, toMs] of spans) {
+    const last = drawn.at(-1)
+    if (last != null && fromMs - last[1] < least)
+      drawn[drawn.length - 1] = [last[0], Math.max(last[1], toMs)]
+    else drawn.push([fromMs, toMs])
+  }
+  return drawn
+}
+
+/** Whether two bars' angles draw the same rows: by value, not identity. */
+function sameAngles(a: BarAngle[], b: BarAngle[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  return a.every((angle, index) => {
+    const other = b[index]
+    return (
+      angle.id === other.id &&
+      angle.spans.length === other.spans.length &&
+      angle.spans.every(
+        ([fromMs, toMs], at) =>
+          other.spans[at][0] === fromMs && other.spans[at][1] === toMs
+      )
+    )
+  })
+}
+
+/**
+ * Each camera's row of spans. Its own memoized component, given only the
+ * window and the spans: the playhead's every move (a drag, at a frame a
+ * time) draws the played part and the head again, not every span.
+ */
+const CoverageRows = React.memo(
+  function CoverageRows(props: {
+    fromMs: number
+    toMs: number
+    angles: BarAngle[]
+  }): React.ReactElement {
+    const { fromMs: start, toMs: end, angles } = props
+    const take = { fromMs: start, toMs: end }
+    const theme = useTheme()
+    const styles = getBarStyles(theme)
+    return (
+      <>
+        {angles.flatMap((angle, index) =>
+          drawnSpans(take, angle.spans).map(([fromMs, toMs]) => (
+            <View
+              key={`${angle.id}:${fromMs}`}
+              testID={`trackStrip-${angle.id}`}
+              style={[
+                styles.coverage,
+                {
+                  top: index * theme.rem(0.3125),
+                  left: `${fractionOf(take, fromMs) * 100}%`,
+                  width: `${(fractionOf(take, toMs) - fractionOf(take, fromMs)) * 100}%`
+                }
+              ]}
+            />
+          ))
+        )}
+      </>
+    )
+  },
+  (before, after) =>
+    before.fromMs === after.fromMs &&
+    before.toMs === after.toMs &&
+    sameAngles(before.angles, after.angles)
+)
+
+/**
  * The visible strip of the track: one line per camera, so what each was there
  * for is visible rather than discovered by scrubbing into an empty tile, the
  * part played, and the playhead. Each of a camera's spans is a `coverage`
@@ -103,22 +186,7 @@ export function TrackStrips(props: {
   const styles = getBarStyles(theme)
   return (
     <>
-      {angles.flatMap((angle, index) =>
-        angle.spans.map(([fromMs, toMs]) => (
-          <View
-            key={`${angle.id}:${fromMs}`}
-            testID={`trackStrip-${angle.id}`}
-            style={[
-              styles.coverage,
-              {
-                top: index * theme.rem(0.3125),
-                left: `${fractionOf(take, fromMs) * 100}%`,
-                width: `${(fractionOf(take, toMs) - fractionOf(take, fromMs)) * 100}%`
-              }
-            ]}
-          />
-        ))
-      )}
+      <CoverageRows fromMs={take.fromMs} toMs={take.toMs} angles={angles} />
       <View
         style={[styles.played, { width: `${fractionOf(take, atMs) * 100}%` }]}
       />

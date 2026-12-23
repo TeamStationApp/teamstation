@@ -9,6 +9,7 @@ import { MultiCamBar } from '../MultiCamBar'
 import {
   barReading,
   clock,
+  drawnSpans,
   ExitButton,
   exitClearance,
   exitTopClear,
@@ -164,6 +165,55 @@ describe('the multi-camera bar’s parts', function () {
     expect(percent(second.style.width)).closeTo(30, 1e-9)
     expect(first.style.top).equals(second.style.top)
     expect(first.style.top).not.equals(strips('A')[0].style.top)
+  })
+
+  it('joins a camera’s spans whose gap is under a thousandth of the window', function () {
+    const take = { fromMs: 0, toMs: 10_800_000 }
+    // A three-hour game: 10.8 s is a thousandth.
+    expect(
+      drawnSpans(take, [
+        [0, 1_000_000],
+        [1_005_000, 2_000_000],
+        [2_020_000, 3_000_000],
+        [3_010_000, 3_010_000]
+      ])
+    ).deep.equals([
+      [0, 2_000_000],
+      [2_020_000, 3_010_000]
+    ])
+    expect(drawnSpans(take, [])).deep.equals([])
+    // A short window keeps a short hole.
+    expect(
+      drawnSpans({ fromMs: 0, toMs: 600_000 }, [
+        [0, 100_000],
+        [102_000, 600_000]
+      ])
+    ).lengthOf(2)
+  })
+
+  it('draws a flaky camera’s hundreds of short drop-outs over a long game as the few a track can show', async function () {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const take = { fromMs: 0, toMs: 10_800_000 }
+    // A reconnect every 30 s, each a 3 s hole, and one real 5-minute outage.
+    const spans: Array<[number, number]> = []
+    for (let at = 0; at < 5_400_000; at += 30_000) spans.push([at, at + 27_000])
+    spans.push([5_700_000, 10_800_000])
+    await act(async () => {
+      root?.render(
+        <ThemeProvider>
+          <TrackStrips
+            take={take}
+            atMs={0}
+            angles={[{ id: 'P', name: 'P', spans }]}
+          />
+        </ThemeProvider>
+      )
+    })
+    const strips = host.querySelectorAll('[data-testid="trackStrip-P"]')
+    expect(spans).lengthOf(181)
+    expect(strips).lengthOf(2)
   })
 
   it('shows the way out at the top right only while asked, and it closes', async function () {
