@@ -98,6 +98,21 @@ import { byVenueSql } from '../venues/mainFields'
 import { divisionGameConsent } from './divisionGameConsent'
 
 type GameRow = Selectable<GamesTable>
+
+/** A game between two divisions of a run, as the Auto-Scheduler files it. */
+export interface CrossoverFiling {
+  /** The away team's division; the game's own is its home team's. */
+  crossDivisionId: string
+  countsInBoth: boolean
+}
+
+/** What only the server can say of the games it proposes. */
+interface ProposalOptions {
+  /** The Auto-Scheduler preview publishing these games. */
+  schedulePreviewId?: string
+  /** Its crossovers, by their proposals' idempotency keys. */
+  crossovers?: ReadonlyMap<string, CrossoverFiling>
+}
 /** The batch API cannot represent pending proposals: every affected side must approve now. */
 export async function requireImmediateGameConsent(
   db: Kysely<Database>,
@@ -813,7 +828,9 @@ async function newGameRow(
     status: terms.game.status,
     field_id: terms.game.fieldId ?? null,
     field_size: terms.game.fieldId == null ? null : terms.game.fieldSize,
-    schedule_preview_id: terms.schedulePreviewId ?? null
+    schedule_preview_id: terms.schedulePreviewId ?? null,
+    cross_division_id: terms.crossDivisionId ?? null,
+    counts_in_both: terms.countsInBoth === true
   }
 }
 
@@ -921,9 +938,10 @@ export async function finishGameRequest(
         )
     }
     await requireEditableTeams(trx, current, terms.game)
-    // Everything naming a side follows its team; the update below then
-    // finds the team ids already in place.
-    if (swapsSides(current, terms.game)) await swapGameSides(trx, gameId)
+    // Everything naming a side follows its team, a crossover's divisions
+    // too; the update below then finds the team ids already in place.
+    const swapped = swapsSides(current, terms.game)
+    if (swapped) await swapGameSides(trx, gameId)
     previousFieldId = current.field_id
     cancelsSchedulerGame =
       current.schedule_preview_id != null &&
@@ -934,7 +952,14 @@ export async function finishGameRequest(
       .set({
         home_team_id: terms.game.homeTeamId,
         away_team_id: terms.game.awayTeamId,
-        division_id: terms.game.divisionId,
+        division_id:
+          (swapped ? current.cross_division_id : null) ?? terms.game.divisionId,
+        // Another team in it leaves a crossover an ordinary game.
+        ...(current.cross_division_id != null &&
+          removed.length > 0 && {
+            cross_division_id: null,
+            counts_in_both: false
+          }),
         start_at: new Date(terms.game.startAt),
         ...eventColumns(terms.game),
         venue: terms.game.venue,
@@ -1099,7 +1124,7 @@ async function proposalTerms(
   body: GameProposal,
   old: GameRow | null | undefined,
   resumedTerms: GameRequestTerms | undefined,
-  options: { schedulePreviewId?: string }
+  options: ProposalOptions
 ): Promise<ProposalTerms> {
   const game = {
     ...body.game,
@@ -1200,6 +1225,16 @@ async function proposalTerms(
     throw forbidden(
       'Only a team administrator, coach or assistant can represent the inviting team'
     )
+  // A change that keeps both teams leaves a crossover one.
+  const crossover =
+    options.crossovers?.get(body.idempotencyKey) ??
+    (old?.cross_division_id == null ||
+    originalIds.some(id => !proposedIds.includes(id))
+      ? undefined
+      : {
+          crossDivisionId: old.cross_division_id,
+          countsInBoth: old.counts_in_both
+        })
   const terms: GameRequestTerms = {
     kind: 'game',
     game,
@@ -1231,7 +1266,8 @@ async function proposalTerms(
       : {}),
     ...(options.schedulePreviewId == null
       ? {}
-      : { schedulePreviewId: options.schedulePreviewId })
+      : { schedulePreviewId: options.schedulePreviewId }),
+    ...crossover
   }
   return { game, terms, initiatingTeamId, replacement, originalIds }
 }
@@ -1325,11 +1361,9 @@ export async function proposeGame(
   body: GameProposal,
   clock: Clock = realClock,
   resumingRequestId?: string,
-  options: {
+  options: ProposalOptions & {
     /** When the scheduler sends its requests in a later administrator action. */
     hold?: boolean
-    /** Server-only: the Auto-Scheduler preview publishing this game. */
-    schedulePreviewId?: string
     /**
      * Told, once its transaction commits, of an existing game this call's
      * own acceptance changed; never for a replay or a pending request.
@@ -1537,7 +1571,7 @@ export async function proposeGames(
   actor: Actor,
   bodies: GameProposal[],
   clock: Clock = realClock,
-  options: { schedulePreviewId?: string; hold?: boolean } = {}
+  options: ProposalOptions & { hold?: boolean } = {}
 ): Promise<StoredRequest[]> {
   if (
     bodies.some(body => body.gameId != null) ||
@@ -1566,7 +1600,7 @@ async function sendProposals(
   actor: Actor,
   bodies: GameProposal[],
   clock: Clock,
-  options: { schedulePreviewId?: string; hold?: boolean }
+  options: ProposalOptions & { hold?: boolean }
 ): Promise<StoredRequest[]> {
   await lockKeys(trx, [
     'creation:parent-graph',
@@ -1753,6 +1787,8 @@ async function sendAll(
       noteScopeChange(trx, { teamId: terms.game.awayTeamId })
       if (terms.game.divisionId != null)
         noteScopeChange(trx, { divisionId: terms.game.divisionId })
+      if (terms.crossDivisionId != null && terms.countsInBoth === true)
+        noteScopeChange(trx, { divisionId: terms.crossDivisionId })
     }
     told.push({ game: terms.proposedGameId!, kind: 'game' })
     noteScopeChange(trx, { gameId: terms.proposedGameId! })
@@ -2120,6 +2156,19 @@ export async function resendGameRequest(
         ...(terms.schedulePreviewId == null
           ? {}
           : { schedulePreviewId: terms.schedulePreviewId }),
+        // A crossover waiting for approval is still one when it is resent.
+        ...(terms.crossDivisionId != null &&
+          terms.gameId == null && {
+            crossovers: new Map([
+              [
+                idempotencyKey,
+                {
+                  crossDivisionId: terms.crossDivisionId,
+                  countsInBoth: terms.countsInBoth === true
+                }
+              ]
+            ])
+          }),
         // Told only once this outer transaction commits.
         onAccepted: gameId => {
           acceptedGame = gameId
