@@ -101,6 +101,38 @@ function pin(
   if (opacity != null) box.style.opacity = String(opacity)
 }
 
+/** On the web, takes back what drew the box around a view (`pin`). */
+function release(view: React.ComponentRef<typeof View> | null): void {
+  if (Platform.OS !== 'web') return
+  const box = (view as unknown as HTMLElement | null)?.parentElement
+  if (box == null) return
+  box.style.height = ''
+  box.style.overflow = ''
+  box.style.opacity = ''
+}
+
+/** Where the box around a view is drawn in the window now, on the web. */
+function drawnAt(
+  view: React.ComponentRef<typeof View> | null
+): { top: number; left: number } | undefined {
+  if (Platform.OS !== 'web') return undefined
+  const box = (view as unknown as HTMLElement | null)?.parentElement
+  if (box?.offsetParent == null) return undefined
+  const { top, left } = box.getBoundingClientRect()
+  return { top, left }
+}
+
+/**
+ * On the web, ends the fades that brought in what a view holds: moved into
+ * Reanimated's copy of it, each would start again from nothing.
+ */
+function settle(view: React.ComponentRef<typeof View> | null): void {
+  if (Platform.OS !== 'web') return
+  const node = view as unknown as HTMLElement | null
+  for (const held of node?.querySelectorAll<HTMLElement>('[style]') ?? [])
+    if (held.style.animationName !== '') held.style.animationName = ''
+}
+
 export interface RevealProps {
   /**
    * Whether its children are on show; on by default. Turned off, they go,
@@ -179,8 +211,25 @@ export function Reveal({
   // holds through the render, and what it is given in the render's commit
   // comes only after.
   const autoAtRest = Platform.OS === 'web' || !resizes
+  const room = autoAtRest ? 0 : ROOM
+  // Its height with nothing of its children: the room around them, which its
+  // margins take back. Any less would draw what is beside it into its place.
+  const none = 2 * room
   // Out of the page: gone, or never shown.
   const [out, setOut] = useState(!shown)
+  // Going while it only fades, on the web: where in the window it was last
+  // painted, and how far its place in the page is from there. What holds it
+  // can move in the render that takes it out of the flow (a panel that stands
+  // on its bottom edge shrinks from its top), so it is put back where it was
+  // before its copy is made: measured once what holds it has settled.
+  const painted = useRef<{ top: number; left: number } | undefined>(undefined)
+  const taken = useRef<ViewStyle | undefined>(undefined)
+  const [placing, setPlacing] = useState<{
+    measured: boolean
+    top: number
+    left: number
+  }>()
+  if (shown && placing != null) setPlacing(undefined)
   // On again after it went: it is in the page again, in this render.
   if (shown && out) setOut(false)
   // Going with Reduce Motion on, or still, it is drawn once more on the web,
@@ -213,7 +262,7 @@ export function Reveal({
   const sizing = useRef(false)
   // Whether, on the web, an observer keeps `natural` frame by frame.
   const observing = useRef(false)
-  const height = useSharedValue(appear && moving ? 0 : AUTO)
+  const height = useSharedValue(appear && moving ? none : AUTO)
   const opacity = useSharedValue(appear && moving ? 0 : 1)
   // On the phones its style stays on while it only fades, as tall as its
   // children: Reanimated keeps drawing what it last gave a view it no longer
@@ -222,12 +271,17 @@ export function Reveal({
   // web the style is on only while moving, so it never only fades there.
   const fades = useSharedValue(Platform.OS !== 'web' && !moving)
   const fading = useRef(!moving)
+  // What cuts it part way to its children's height. On the phones `scroll`
+  // cuts as `hidden` does, and also has their layout measured with no limit
+  // on its height: in a box with no room yet, a view that only holds others
+  // would measure none, and the box, standing at that, never make room.
+  const cut = Platform.OS === 'web' ? 'hidden' : 'scroll'
   const animated = useAnimatedStyle(() =>
     fades.value
       ? { height: 'auto', overflow: 'visible' }
       : height.value === AUTO
         ? { opacity: opacity.value, height: 'auto', overflow: 'visible' }
-        : { opacity: opacity.value, height: height.value, overflow: 'hidden' }
+        : { opacity: opacity.value, height: height.value, overflow: cut }
   )
   const gone = useCallback(() => {
     setOut(true)
@@ -255,7 +309,7 @@ export function Reveal({
         !showing.current ||
         !movingNow.current ||
         growing.current ||
-        height.value === AUTO
+        (autoAtRest ? height.value === AUTO : target.current == null)
       )
         return
       if (sizing.current && was != null) {
@@ -268,7 +322,7 @@ export function Reveal({
       }
       if (Math.abs((target.current ?? next) - next) >= 1) ease(next)
     },
-    [ease, height]
+    [ease, height, autoAtRest]
   )
   const grow = useCallback(
     (to: number) => {
@@ -311,7 +365,7 @@ export function Reveal({
       if (!moving) return
       growing.current = true
       pin(inner.current, 0, 0)
-      height.value = 0
+      height.value = none
       opacity.value = 0
       if (now != null) grow(now)
       return
@@ -320,9 +374,12 @@ export function Reveal({
       if (!moving) {
         if (now != null) natural.current = now
         // As tall as its children while it only fades, should it move again.
+        // The web drops its style in this render, which leaves the box as it
+        // was last drawn, perhaps part way.
         if (target.current != null) {
           target.current = undefined
           height.value = AUTO
+          release(inner.current)
         }
         return
       }
@@ -341,7 +398,9 @@ export function Reveal({
       if (now == null) return
       const before = natural.current
       natural.current = now
-      if (height.value !== AUTO) {
+      // On the phones what the shared value was just given is not read back
+      // yet: there the height it was sent to says that it stands or eases.
+      if (autoAtRest ? height.value !== AUTO : target.current != null) {
         // Its children changed size while it eased, or, on the phones, while
         // it stood at their height: it eases to their new one.
         if (Math.abs((target.current ?? now) - now) >= 1) {
@@ -367,6 +426,19 @@ export function Reveal({
       ease(now)
       return
     }
+    if (placing != null) {
+      if (placing.measured) {
+        gone()
+        return
+      }
+      const at = drawnAt(inner.current)
+      setPlacing({
+        measured: true,
+        top: painted.current!.top - (at?.top ?? painted.current!.top),
+        left: painted.current!.left - (at?.left ?? painted.current!.left)
+      })
+      return
+    }
     if (was?.shown !== true) return
     // With Reduce Motion on, or still, it goes now: this render drew it once
     // more where it stands, out of the page's flow, for its fade over the page
@@ -374,14 +446,16 @@ export function Reveal({
     // from.
     const from = moving ? (now ?? natural.current) : undefined
     if (from == null) {
-      gone()
+      settle(inner.current)
+      if (painted.current == null) gone()
+      else setPlacing({ measured: false, top: 0, left: 0 })
       return
     }
     growing.current = false
     sizing.current = false
     natural.current = from
     height.value = from
-    height.value = withTiming(0, SIZE, done => {
+    height.value = withTiming(none, SIZE, done => {
       if (done === true) scheduleOnRN(gone)
     })
     opacity.value = withTiming(0, HIDE)
@@ -421,15 +495,35 @@ export function Reveal({
   if (!drawn) return null
   // Going while it only fades: out of the page's flow where it stands, so what
   // was below takes its place in this render, through its own `layout`.
-  const leaving = !shown && !moving ? placeNow(inner.current) : undefined
-  const room = autoAtRest ? 0 : ROOM
+  const going = !shown && !moving
+  if (!going) {
+    taken.current = undefined
+    painted.current = undefined
+  } else if (placing == null && taken.current == null) {
+    taken.current = placeNow(inner.current)
+    painted.current = drawnAt(inner.current)
+  }
+  const leaving = going
+    ? [
+        taken.current,
+        placing != null && {
+          marginTop: placing.top,
+          marginLeft: placing.left
+        }
+      ]
+    : undefined
   return (
     <Animated.View
       testID={testID}
       // Each way of moving alone: Reanimated's own fades and moves would
       // otherwise fight the opacity it eases.
       entering={!moving && coming ? FADE_IN : undefined}
-      exiting={moving ? undefined : FADE_OUT}
+      // On the web only while it goes of itself: Reanimated's copy of one
+      // unmounted with what holds it would be put back in the page, and fade
+      // there over what took its place.
+      exiting={
+        moving || (Platform.OS === 'web' && shown) ? undefined : FADE_OUT
+      }
       layout={moving ? undefined : layout}
       aria-hidden={!shown}
       style={[

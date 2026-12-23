@@ -12,7 +12,7 @@ import { HeaderSlotProvider } from '../components/headerSlot'
 import { NAV_BOTTOM_GAP } from '../components/navGeometry'
 import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
-import type { PickedFile } from './chatFileTypes'
+import type { PickedFile, StagedFile } from './chatFileTypes'
 import { ChatListScreen } from './ChatListScreen'
 import { ChatOverlayHost } from './ChatOverlayHost'
 import {
@@ -20,6 +20,7 @@ import {
   member,
   message,
   settleChatMessageActions,
+  untilGone,
   view
 } from './chatViews.test.helpers'
 import * as WebScroll from './chatWebInteractions'
@@ -148,10 +149,12 @@ const original = (id = 'msg_original', mine = false): MessageView =>
     body: id === 'msg_original' ? 'Practice notes' : 'Bring water'
   })
 
-const prepared = (fileName = 'notes.pdf'): PickedFile => ({
+let staged = 0
+const prepared = (fileName = 'notes.pdf'): StagedFile => ({
   bytes: new Uint8Array([1]),
   contentType: 'application/pdf',
-  fileName
+  fileName,
+  stagedId: `prepared:${staged++}`
 })
 
 class ReviewEngine implements ChatScreenEngine {
@@ -1177,6 +1180,8 @@ function renderedReadingCallbacks(node: HTMLElement): ScrollCallbacks {
 function terminalReadingPane(): {
   node: HTMLElement
   moves: number[]
+  /** How much lower the content's top padding puts the rows than at first. */
+  lower: () => number
   measure: () => Promise<void>
   deliver: (
     callbacks: ScrollCallbacks,
@@ -1193,14 +1198,16 @@ function terminalReadingPane(): {
   const row = document.querySelector<HTMLElement>(
     '[data-testid="chat-message-msg_original"]'
   )!.parentElement!
+  const opened = parseFloat(body.style.paddingTop)
+  const lower = (): number => parseFloat(body.style.paddingTop) - opened
   const moves: number[] = []
   node.getBoundingClientRect = () => new window.DOMRect(0, 0, 640, 400)
   body.getBoundingClientRect = () =>
-    new window.DOMRect(0, -node.scrollTop, 640, 2200)
+    new window.DOMRect(0, -node.scrollTop, 640, 2200 + lower())
   row.getBoundingClientRect = () =>
-    new window.DOMRect(0, -node.scrollTop, 640, 1000)
+    new window.DOMRect(0, lower() - node.scrollTop, 640, 1000)
   Object.defineProperties(node, {
-    scrollHeight: { configurable: true, value: 2200 },
+    scrollHeight: { configurable: true, get: () => 2200 + lower() },
     clientHeight: { configurable: true, value: 400 },
     offsetHeight: { configurable: true, value: 400 },
     offsetWidth: { configurable: true, value: 640 }
@@ -1212,18 +1219,19 @@ function terminalReadingPane(): {
   })
   Object.defineProperties(row, {
     offsetParent: { configurable: true, value: body },
-    offsetTop: { configurable: true, value: 0 },
+    offsetTop: { configurable: true, get: lower },
     offsetHeight: { configurable: true, value: 1000 },
     offsetWidth: { configurable: true, value: 640 }
   })
   node.scroll = options => {
     const top = (options as ScrollToOptions).top ?? 0
     moves.push(top)
-    node.scrollTop = Math.min(top, 1800)
+    node.scrollTop = Math.min(top, 1800 + lower())
   }
   return {
     node,
     moves,
+    lower,
     measure: async () => {
       await layout(node, 640, 400)
       await layout(body, 640, 2200)
@@ -1301,10 +1309,15 @@ describe('chat measured chrome reader anchors', function () {
       const contentY = 1000 + initialY
       Object.defineProperty(row, 'offsetTop', {
         configurable: true,
-        value: contentY
+        get: () => contentY + reading.lower()
       })
       row.getBoundingClientRect = () =>
-        new window.DOMRect(0, contentY - reading.node.scrollTop, 640, 1000)
+        new window.DOMRect(
+          0,
+          contentY + reading.lower() - reading.node.scrollTop,
+          640,
+          1000
+        )
       document.querySelector<HTMLElement>(
         '[data-testid="chat-bubble-msg_original"]'
       )!.getBoundingClientRect = () =>
@@ -1334,18 +1347,26 @@ describe('chat measured chrome reader anchors', function () {
         await wait(20)
       })
       await layout(
-        document.querySelector('[data-testid="chat-pinned-band"]')!,
+        document.querySelector('[data-testid="chat-pinned-content"]')!,
         640,
-        64
+        56
       )
       expect(
         row.getBoundingClientRect().top,
         'Background remains fixed during exit'
       ).equals(initialY)
       await settleChatMessageActions('closed')
-      await act(async () => {
-        await wait(80)
-      })
+      // The history eases clear of the band once the menu has closed.
+      const places: number[] = []
+      for (let tick = 0; tick < 40; tick += 1) {
+        places.push(row.getBoundingClientRect().top)
+        await act(async () => {
+          await wait(10)
+        })
+      }
+      expect(places, 'one way only').deep.equals(
+        [...places].sort((a, b) => a - b)
+      )
       const expected = initialY === 56 ? 120 : initialY
       expect(
         row.getBoundingClientRect().top,
@@ -1408,10 +1429,15 @@ describe('chat measured chrome reader anchors', function () {
     const contentY = 1800 + initialY
     Object.defineProperty(row, 'offsetTop', {
       configurable: true,
-      value: contentY
+      get: () => contentY + reading.lower()
     })
     row.getBoundingClientRect = () =>
-      new window.DOMRect(0, contentY - reading.node.scrollTop, 640, 1000)
+      new window.DOMRect(
+        0,
+        contentY + reading.lower() - reading.node.scrollTop,
+        640,
+        1000
+      )
     document.querySelector<HTMLElement>(
       '[data-testid="chat-bubble-msg_original"]'
     )!.getBoundingClientRect = () => new window.DOMRect(42, initialY, 210, 1000)
@@ -1420,10 +1446,11 @@ describe('chat measured chrome reader anchors', function () {
       await wait(80)
     })
     expect(reading.node.scrollTop, 'restored at the end').equals(1800)
-    expect(
-      document.querySelector('[data-testid="chat-jump-latest"]'),
-      'nothing below a reader restored at the end'
-    ).equals(null)
+    // Nothing is below a reader restored at the end.
+    await untilGone(
+      () => document.querySelector('[data-testid="chat-jump-latest"]'),
+      'Go to latest'
+    )
   })
 
   it('keeps a reader who pins the newest message from its actions at the live edge', async function () {
@@ -1471,10 +1498,15 @@ describe('chat measured chrome reader anchors', function () {
     const contentY = 1800 + initialY
     Object.defineProperty(row, 'offsetTop', {
       configurable: true,
-      value: contentY
+      get: () => contentY + reading.lower()
     })
     row.getBoundingClientRect = () =>
-      new window.DOMRect(0, contentY - reading.node.scrollTop, 640, 1000)
+      new window.DOMRect(
+        0,
+        contentY + reading.lower() - reading.node.scrollTop,
+        640,
+        1000
+      )
     document.querySelector<HTMLElement>(
       '[data-testid="chat-bubble-msg_original"]'
     )!.getBoundingClientRect = () => new window.DOMRect(42, initialY, 210, 1000)
@@ -1501,9 +1533,9 @@ describe('chat measured chrome reader anchors', function () {
       await wait(20)
     })
     await layout(
-      document.querySelector('[data-testid="chat-pinned-band"]')!,
+      document.querySelector('[data-testid="chat-pinned-content"]')!,
       640,
-      64
+      56
     )
     expect(
       row.getBoundingClientRect().top,
@@ -1569,10 +1601,15 @@ describe('chat measured chrome reader anchors', function () {
     const contentY = 1800 + initialY
     Object.defineProperty(row, 'offsetTop', {
       configurable: true,
-      value: contentY
+      get: () => contentY + reading.lower()
     })
     row.getBoundingClientRect = () =>
-      new window.DOMRect(0, contentY - reading.node.scrollTop, 640, 1000)
+      new window.DOMRect(
+        0,
+        contentY + reading.lower() - reading.node.scrollTop,
+        640,
+        1000
+      )
     document.querySelector<HTMLElement>(
       '[data-testid="chat-bubble-msg_original"]'
     )!.getBoundingClientRect = () => new window.DOMRect(42, initialY, 210, 1000)
@@ -1599,9 +1636,9 @@ describe('chat measured chrome reader anchors', function () {
       await wait(20)
     })
     await layout(
-      document.querySelector('[data-testid="chat-pinned-band"]')!,
+      document.querySelector('[data-testid="chat-pinned-content"]')!,
       640,
-      64
+      56
     )
     expect(
       row.getBoundingClientRect().top,
@@ -1667,10 +1704,15 @@ describe('chat measured chrome reader anchors', function () {
     const contentY = 1800 + initialY
     Object.defineProperty(row, 'offsetTop', {
       configurable: true,
-      value: contentY
+      get: () => contentY + reading.lower()
     })
     row.getBoundingClientRect = () =>
-      new window.DOMRect(0, contentY - reading.node.scrollTop, 640, 1000)
+      new window.DOMRect(
+        0,
+        contentY + reading.lower() - reading.node.scrollTop,
+        640,
+        1000
+      )
     document.querySelector<HTMLElement>(
       '[data-testid="chat-bubble-msg_original"]'
     )!.getBoundingClientRect = () => new window.DOMRect(42, initialY, 210, 1000)
@@ -1697,9 +1739,9 @@ describe('chat measured chrome reader anchors', function () {
       await wait(20)
     })
     await layout(
-      document.querySelector('[data-testid="chat-pinned-band"]')!,
+      document.querySelector('[data-testid="chat-pinned-content"]')!,
       640,
-      64
+      56
     )
     await settleChatMessageActions('closed')
     await act(async () => {
@@ -1913,9 +1955,9 @@ describe('chat measured chrome reader anchors', function () {
       await wait()
     })
     await layout(
-      document.querySelector('[data-testid="chat-pinned-band"]')!,
+      document.querySelector('[data-testid="chat-pinned-content"]')!,
       640,
-      64
+      56
     )
     expect(
       relative(),
@@ -1925,8 +1967,9 @@ describe('chat measured chrome reader anchors', function () {
       engine.update('cnv_aurora', { pins: [] })
       await wait(60)
     })
-    expect(document.querySelector('[data-testid="chat-pinned-band"]')).equals(
-      null
+    await untilGone(
+      () => document.querySelector('[data-testid="chat-pinned-band"]'),
+      'The pinned band'
     )
     expect(relative(), 'Last unpin preserves the same reader').equals(-700)
     expect(reading.node.scrollTop).equals(700)
@@ -6225,7 +6268,8 @@ describe('managed list navigation measurement ordering', function () {
     const measured = deferred<undefined>()
     const state = newChatWorkspaceState()
     state.selectedId = 'cnv_return_0'
-    const picked: PickedFile = {
+    const picked: StagedFile = {
+      stagedId: 'staged-practice',
       fileName: 'practice.png',
       contentType: 'image/png',
       bytes: new Uint8Array([1, 2, 3])

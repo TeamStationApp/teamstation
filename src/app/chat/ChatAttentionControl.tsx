@@ -1,18 +1,19 @@
-import React, { useEffect, useMemo, useRef } from 'react'
-import { Animated, Easing, Pressable, Text, View } from 'react-native'
+import React, { useEffect, useRef } from 'react'
+import { Pressable, StyleSheet, Text, View } from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
 import { ButtonIcon } from '../components'
-import { GlassView } from '../components/GlassView'
+import { useMovedTransition } from '../components/presenceMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
-
-/**
- * Separate sibling targets keep latest navigation independent of attention.
- * Go to latest is offered only while the reader is away from the live edge:
- * at the newest message it would cover that message's actions for nothing.
- */
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
+import { ChatCrossfade } from './ChatCrossfade'
+import { ChatGlassButton } from './ChatGlassButton'
+import { eased } from './chatMotion'
 
 /**
  * How far the attention badge sits above its own place while Go to latest
@@ -22,6 +23,11 @@ const BADGE_ABOVE_LATEST = 30
 /** And how far left the loading and retry strips sit of Go to latest. */
 const STRIP_BESIDE_LATEST = 56
 
+/**
+ * Separate sibling targets keep latest navigation independent of attention.
+ * Go to latest is offered only while the reader is away from the live edge:
+ * at the newest message it would cover that message's actions for nothing.
+ */
 export function ChatAttentionControl(props: {
   /** Offer Go to latest (the reader is away from the newest message). */
   latest: boolean
@@ -36,56 +42,43 @@ export function ChatAttentionControl(props: {
   onRetry: () => void
 }): React.ReactElement {
   const theme = useTheme()
-  const reduced = useMotionPreference()
+  const reduced = useMotionPreference(true)
   // 1 while Go to latest shows, 0 at the live edge. The badge and strips
-  // overlay the history and ease between the two places.
-  const slot = useRef(new Animated.Value(props.latest ? 1 : 0)).current
+  // overlay the history and ease between the two places; with Reduce Motion
+  // on they fade out, move unseen, and fade in.
+  const slot = useSharedValue(props.latest ? 1 : 0)
+  const seen = useSharedValue(1)
+  const placed = useRef(props.latest)
   useEffect(() => {
+    if (placed.current === props.latest) return
+    placed.current = props.latest
     const to = props.latest ? 1 : 0
     if (reduced) {
-      slot.setValue(to)
+      seen.value = withTiming(0, eased(75), () => {
+        slot.value = to
+        seen.value = withTiming(1, eased(75))
+      })
       return
     }
-    const motion = Animated.timing(slot, {
-      toValue: to,
-      duration: 200,
-      easing: Easing.out(value => Easing.cubic(value)),
-      useNativeDriver: true
-    })
-    motion.start()
-    return () => {
-      motion.stop()
-    }
-  }, [props.latest, reduced, slot])
-  const { stripShift, badgeShift } = useMemo(
-    () => ({
-      stripShift: {
-        transform: [
-          {
-            translateX: slot.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0, -STRIP_BESIDE_LATEST]
-            })
-          }
-        ]
-      },
-      badgeShift: {
-        transform: [
-          {
-            translateY: slot.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0, -BADGE_ABOVE_LATEST]
-            })
-          }
-        ]
-      }
-    }),
-    [slot]
-  )
+    slot.value = withTiming(to, eased(200))
+  }, [props.latest, reduced, slot, seen])
+  const stripShift = useAnimatedStyle(() => ({
+    opacity: seen.value,
+    transform: [{ translateX: -STRIP_BESIDE_LATEST * slot.value }]
+  }))
+  const badgeShift = useAnimatedStyle(() => ({
+    opacity: seen.value,
+    transform: [{ translateY: -BADGE_ABOVE_LATEST * slot.value }]
+  }))
+  // It travels with what is below it, which eases; with Reduce Motion on that
+  // changes at once, and this fades to its new place.
+  const moved = useMovedTransition(String(props.bottom))
+  const strip = props.loading ? 'loading' : props.failed ? 'failed' : undefined
   return (
-    <View
+    <Animated.View
       testID="chat-attention-controls"
       pointerEvents="box-none"
+      layout={moved}
       style={{
         position: 'absolute',
         bottom: props.bottom,
@@ -95,126 +88,123 @@ export function ChatAttentionControl(props: {
         height: 76
       }}
     >
-      {props.latest && (
-        <GlassView
-          testID="chat-latest-surface"
-          radius={24}
-          style={{
-            position: 'absolute',
-            right: 0,
-            bottom: 0,
-            borderRadius: 24
-          }}
-        >
-          <Pressable
-            testID="chat-jump-latest"
-            accessibilityRole="button"
-            accessibilityLabel={lstrings.chat_latest}
-            onPress={props.onLatest}
+      <ChatGlassButton
+        shown={props.latest}
+        surfaceTestID="chat-latest-surface"
+        testID="chat-jump-latest"
+        label={lstrings.chat_latest}
+        onPress={props.onLatest}
+        style={{ position: 'absolute', right: 0, bottom: 0 }}
+      >
+        <View style={{ transform: [{ rotate: '90deg' }] }}>
+          <ButtonIcon name="chevron_right" color={theme.primaryTextColor} />
+        </View>
+      </ChatGlassButton>
+      {/* Each piece stands in a frame that keeps its size, so one that goes
+          fades where it stood. */}
+      <Animated.View
+        pointerEvents="box-none"
+        style={[StyleSheet.absoluteFill, styles.corner, stripShift]}
+      >
+        <ChatCrossfade id={strip === 'loading' ? strip : undefined}>
+          <Text
+            testID="chat-attention-loading"
+            accessibilityLiveRegion="polite"
             style={{
-              minHeight: 48,
-              minWidth: 48,
-              alignItems: 'center',
-              justifyContent: 'center'
-            }}
-          >
-            <View style={{ transform: [{ rotate: '90deg' }] }}>
-              <ButtonIcon name="chevron_right" color={theme.primaryTextColor} />
-            </View>
-          </Pressable>
-        </GlassView>
-      )}
-      {props.loading ? (
-        <Animated.Text
-          testID="chat-attention-loading"
-          accessibilityLiveRegion="polite"
-          style={[
-            {
               color: theme.primaryTextColor,
               backgroundColor: theme.containerBackgroundColor,
-              position: 'absolute',
-              right: 0,
-              bottom: 0,
               width: 140,
               padding: theme.rem(0.25)
-            },
-            stripShift
-          ]}
-        >
-          {lstrings.chat_attention_loading}
-        </Animated.Text>
-      ) : props.failed ? (
-        <AnimatedPressable
-          testID="chat-attention-retry"
-          accessibilityRole="button"
-          accessibilityLabel={lstrings.chat_attention_retry}
-          onPress={props.onRetry}
-          style={[
-            {
-              position: 'absolute',
-              right: 0,
-              bottom: 0,
+            }}
+          >
+            {lstrings.chat_attention_loading}
+          </Text>
+        </ChatCrossfade>
+      </Animated.View>
+      <Animated.View
+        pointerEvents="box-none"
+        style={[StyleSheet.absoluteFill, styles.corner, stripShift]}
+      >
+        <ChatCrossfade id={strip === 'failed' ? strip : undefined}>
+          <Pressable
+            testID="chat-attention-retry"
+            accessibilityRole="button"
+            accessibilityLabel={lstrings.chat_attention_retry}
+            onPress={props.onRetry}
+            style={{
               width: 140,
               minHeight: 44,
               justifyContent: 'center',
               backgroundColor: theme.containerBackgroundColor,
               paddingHorizontal: theme.rem(0.5)
-            },
-            stripShift
-          ]}
+            }}
+          >
+            <Text style={{ color: theme.primaryTextColor }}>
+              {lstrings.common_retry}
+            </Text>
+          </Pressable>
+        </ChatCrossfade>
+      </Animated.View>
+      <Animated.View
+        pointerEvents="box-none"
+        // Go to latest's own inset, centred in its 48 point place.
+        style={[
+          StyleSheet.absoluteFill,
+          styles.corner,
+          { bottom: 2, right: 2 },
+          badgeShift
+        ]}
+      >
+        <ChatCrossfade
+          id={strip == null && props.count > 0 ? 'count' : undefined}
         >
-          <Text style={{ color: theme.primaryTextColor }}>
-            {lstrings.common_retry}
-          </Text>
-        </AnimatedPressable>
-      ) : props.count > 0 ? (
-        <AnimatedPressable
-          testID="chat-attention-count"
-          accessibilityRole="button"
-          accessibilityLabel={sprintf(
-            lstrings.chat_attention_count,
-            props.count
-          )}
-          accessibilityState={{ disabled: props.disabled }}
-          disabled={props.disabled}
-          onPress={props.onNext}
-          style={[
-            {
-              position: 'absolute',
-              // Go to latest's own inset, centred in its 48 point place.
-              bottom: 2,
-              right: 2,
+          <Pressable
+            testID="chat-attention-count"
+            accessibilityRole="button"
+            accessibilityLabel={sprintf(
+              lstrings.chat_attention_count,
+              props.count
+            )}
+            accessibilityState={{ disabled: props.disabled }}
+            disabled={props.disabled}
+            onPress={props.onNext}
+            style={{
               minWidth: 44,
               minHeight: 44,
               alignItems: 'center',
               justifyContent: 'center'
-            },
-            badgeShift
-          ]}
-        >
-          <View
-            style={{
-              minWidth: 24,
-              minHeight: 24,
-              borderRadius: 12,
-              paddingHorizontal: 6,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: theme.chatAttentionBackgroundColor
             }}
           >
-            <Text
+            <View
               style={{
-                color: theme.chatAttentionTextColor,
-                fontFamily: theme.boldTextFont,
-                fontSize: theme.rem(0.75)
+                minWidth: 24,
+                minHeight: 24,
+                borderRadius: 12,
+                paddingHorizontal: 6,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: theme.chatAttentionBackgroundColor
               }}
             >
-              {props.count}
-            </Text>
-          </View>
-        </AnimatedPressable>
-      ) : null}
-    </View>
+              <ChatCrossfade id={String(props.count)}>
+                <Text
+                  style={{
+                    color: theme.chatAttentionTextColor,
+                    fontFamily: theme.boldTextFont,
+                    fontSize: theme.rem(0.75)
+                  }}
+                >
+                  {props.count}
+                </Text>
+              </ChatCrossfade>
+            </View>
+          </Pressable>
+        </ChatCrossfade>
+      </Animated.View>
+    </Animated.View>
   )
 }
+
+const styles = StyleSheet.create({
+  corner: { alignItems: 'flex-end', justifyContent: 'flex-end' }
+})

@@ -32,6 +32,7 @@ import {
   member,
   message,
   settleChatMessageActions,
+  untilGone,
   view
 } from './chatViews.test.helpers'
 import { TestComposer as Composer } from './composer.test.helpers'
@@ -1594,7 +1595,7 @@ describe('the composer on its own', function () {
     await press('Attach')
     expect(button('Photos')).not.equals(undefined)
     await press('Close attachments')
-    expect(button('Photos')).equals(undefined)
+    await untilGone(() => button('Photos'), 'The menu')
   })
 })
 

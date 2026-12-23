@@ -3,7 +3,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, Platform, Text } from 'react-native'
+import { AccessibilityInfo, Platform, Text, View } from 'react-native'
 import {
   type BaseAnimationBuilder,
   LinearTransition
@@ -462,6 +462,38 @@ describe('Reveal, on the phones', () => {
     expect(heightOf()).equals('160px')
   })
 
+  it('asked to resize, comes from and goes to the room around its children, no less, so that what is beside it never comes into its place', async () => {
+    await prefer(false)
+    const drawn = laidOutAsDrawn({ r: 40 })
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown} resizes>
+        <Text>One line</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await render(view(true))
+    const heights: number[] = []
+    const look = async (): Promise<void> => {
+      for (let i = 0; i < 12; i++) {
+        const height = parseFloat(outer()?.style.height ?? '')
+        if (Number.isFinite(height)) heights.push(height)
+        await wait(25)
+      }
+    }
+    await look()
+    expect(heights.at(-1)).equals(40)
+    await render(view(false))
+    await look()
+    expect(outer()).equals(null)
+    // Its margins take back 8 points on each side.
+    expect(Math.min(...heights)).greaterThanOrEqual(16)
+  })
+
   it('not asked to resize, stays as tall as its children through a render that changes them, as it grows and shrinks', async () => {
     await prefer(false)
     const heights: Record<string, number> = { r: 40 }
@@ -518,7 +550,8 @@ describe('Reveal, on the phones', () => {
     await render(view('One line'))
     await wait(40)
     expect(heightOf()).equals('40px')
-    expect(outer()!.style.overflowY).equals('hidden')
+    // Cut, and its children measured however little room it has.
+    expect(outer()!.style.overflowY).equals('scroll')
     reduced = true
     await act(async () => {
       for (const hear of heard) hear(true)
@@ -569,6 +602,103 @@ describe('Reveal, still', () => {
       expect(place).equals('absolute')
     } finally {
       restore()
+    }
+  })
+})
+
+/** Runs in the commit that draws it, as a change of layout would. */
+function Commit({ run }: { run: () => void }): null {
+  React.useLayoutEffect(run)
+  return null
+}
+
+describe('Reveal, going from what moves as it goes', () => {
+  it('is put back where it was painted before its copy is made, and ends the fades inside it', async () => {
+    await prefer(false)
+    const unlay = laidOutAsDrawn({ r: 40 })
+    const own = Object.getOwnPropertyDescriptor(
+      window.HTMLElement.prototype,
+      'getBoundingClientRect'
+    )!
+    let top = 100
+    Object.defineProperty(
+      window.HTMLElement.prototype,
+      'getBoundingClientRect',
+      {
+        configurable: true,
+        value(this: HTMLElement) {
+          if (this.dataset.testid !== 'r')
+            return (own.value as () => DOMRect).call(this)
+          // It stands on its holder's top edge, whichever margin moves it.
+          const by = parseFloat(this.style.marginTop)
+          return new window.DOMRect(
+            0,
+            top + (Number.isFinite(by) ? by : 0),
+            300,
+            40
+          )
+        }
+      }
+    )
+    try {
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" still shown={shown}>
+          <View testID="inside">
+            <Text>Field 1</Text>
+          </View>
+        </Reveal>
+      )
+      await render(<>{view(true)}</>)
+      const inside = host.querySelector<HTMLElement>('[data-testid="inside"]')!
+      inside.style.animationName = 'FadeIn'
+      const box = outer()!
+      // Its holder shrinks from its top in the render that takes it away.
+      const holder = (): void => {
+        top = 150
+      }
+      await render(
+        <>
+          {view(false)}
+          <Commit run={holder} />
+        </>
+      )
+      expect(outer()).equals(null)
+      expect(inside.style.animationName).equals('')
+      expect(box.style.marginTop).equals('-50px')
+    } finally {
+      Object.defineProperty(
+        window.HTMLElement.prototype,
+        'getBoundingClientRect',
+        own
+      )
+      unlay()
+    }
+  })
+})
+
+describe('Reveal, unmounted with what holds it', () => {
+  it('leaves no copy of itself fading in the page, still or moving', async () => {
+    await prefer(false)
+    const unlay = laidOutAsDrawn({ r: 40, holder: 40 })
+    try {
+      const view = (held: boolean): React.ReactElement => (
+        <View testID="page">
+          {held && (
+            <View testID="holder">
+              <Reveal testID="r" still>
+                <Text>Field 1</Text>
+              </Reveal>
+            </View>
+          )}
+        </View>
+      )
+      await render(view(true))
+      await render(view(false))
+      await wait(30)
+      expect(outer('page')!.textContent).equals('')
+      expect(host.textContent).not.contains('Field 1')
+    } finally {
+      unlay()
     }
   })
 })

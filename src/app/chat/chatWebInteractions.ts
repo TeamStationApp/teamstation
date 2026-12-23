@@ -573,7 +573,7 @@ export function bindAttachmentMenu(
   toggle: unknown,
   returnToField: () => void,
   dismiss: () => void
-): (() => void) | undefined {
+): ((restoreFocus?: boolean) => void) | undefined {
   if (!(view instanceof HTMLElement)) return
   const unbindKeys = bindPopupKeys(view, returnToField)
   let outside = false
@@ -588,9 +588,9 @@ export function bindAttachmentMenu(
     dismiss()
   }
   view.ownerDocument.addEventListener('click', click, true)
-  return () => {
+  return (restoreFocus = true) => {
     view.ownerDocument.removeEventListener('click', click, true)
-    unbindKeys(!outside)
+    unbindKeys(restoreFocus && !outside)
   }
 }
 
@@ -656,8 +656,10 @@ export function bindPopupKeys(
     const field = initialField
       ? view.querySelector<HTMLElement>('input,textarea')
       : null
-    if (field != null) field.focus()
-    else buttons()[0]?.focus()
+    // The popup may still be below the window, on its way up: the page must not
+    // scroll to it.
+    if (field != null) field.focus({ preventScroll: true })
+    else buttons()[0]?.focus({ preventScroll: true })
   }
   return (restoreFocus = true) => {
     document.removeEventListener('keydown', key, true)

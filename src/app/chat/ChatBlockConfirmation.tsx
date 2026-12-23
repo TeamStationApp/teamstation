@@ -3,6 +3,7 @@ import { Text } from 'react-native'
 
 import { Button } from '../components/Button'
 import { CancelAction } from '../components/CancelAction'
+import { Reveal } from '../components/Reveal'
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { ChatActionOverlay } from './ChatActionOverlay'
@@ -10,18 +11,36 @@ import { getChatStyles } from './chatStyles'
 
 export type ChatSafetyAction = 'block' | 'unblock' | 'report' | 'reportAndBlock'
 
-/** One confirmed write; failures remain open and can be retried. */
+/**
+ * One confirmed write; failures remain open and can be retried. It plays its
+ * own exit, whatever closes it, and says `onClose` once that has ended.
+ */
 export function ChatBlockConfirmation(props: {
   name: string
   action: ChatSafetyAction
   onConfirm: () => Promise<void>
   onClose: () => void
+  /** As soon as the write has succeeded, before the exit. */
   onSuccess?: () => void
+  /** What it asks about has gone: it closes. */
+  withdrawn?: boolean
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getChatStyles(theme)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [closing, setClosing] = useState(false)
+  const leaving = useRef(false)
+  const leave = (): void => {
+    leaving.current = true
+    setClosing(true)
+  }
+  const withdrawn = props.withdrawn === true
+  useEffect(() => {
+    if (!withdrawn) return
+    leaving.current = true
+    setClosing(true)
+  }, [withdrawn])
   const running = useRef(false)
   const live = useRef(true)
   useEffect(() => {
@@ -47,10 +66,10 @@ export function ChatBlockConfirmation(props: {
         props.name
       )
   const close = (): void => {
-    if (!running.current) props.onClose()
+    if (!running.current && !leaving.current) leave()
   }
   const confirm = (): void => {
-    if (running.current) return
+    if (running.current || leaving.current) return
     running.current = true
     setBusy(true)
     setFailed(false)
@@ -58,19 +77,26 @@ export function ChatBlockConfirmation(props: {
       .onConfirm()
       .then(() => {
         if (!live.current) return
+        // It leaves looking as it does now, its button still busy.
         props.onSuccess?.()
-        props.onClose()
+        leave()
       })
       .catch(() => {
-        if (live.current) setFailed(true)
+        if (!live.current) return
+        setFailed(true)
+        setBusy(false)
       })
       .finally(() => {
         running.current = false
-        if (live.current) setBusy(false)
       })
   }
   return (
-    <ChatActionOverlay label={title} onClose={close}>
+    <ChatActionOverlay
+      label={title}
+      onClose={close}
+      closing={closing}
+      onClosed={props.onClose}
+    >
       <Text style={styles.title}>{title}</Text>
       {report && (
         <Text style={styles.muted}>
@@ -82,11 +108,11 @@ export function ChatBlockConfirmation(props: {
           {unblock ? lstrings.chat_unblock_detail : lstrings.chat_block_detail}
         </Text>
       )}
-      {failed && (
+      <Reveal shown={failed} gapBefore={theme.rem(0.25)}>
         <Text style={styles.error} accessibilityLiveRegion="polite">
           {lstrings.chat_block_failed}
         </Text>
-      )}
+      </Reveal>
       <Button
         testID="chat-safety-confirm"
         label={label}

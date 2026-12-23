@@ -163,6 +163,8 @@ exports.mochaHooks = {
   afterEach() {
     document.body.replaceChildren()
     globalThis.localStorage.clear()
+    // Set by a bundle that holds src/app/components/useMotionPreference.ts.
+    globalThis.forgetMotionPreference?.()
     window.history.replaceState(null, '', '/')
   },
   afterAll() {

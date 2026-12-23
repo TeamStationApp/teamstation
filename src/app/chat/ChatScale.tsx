@@ -1,0 +1,83 @@
+import React, { useEffect, useLayoutEffect, useRef } from 'react'
+import type { StyleProp, ViewStyle } from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
+
+import { useMotionPreference } from '../components/useMotionPreference'
+import { eased, useDrawn } from './chatMotion'
+
+interface ChatScaleProps {
+  shown: boolean
+  /** The size it comes from and goes back to, as a part of its own. */
+  from: number
+  /**
+   * Fades in as it grows. Off for glass, which iOS never draws when it is
+   * made under a transparent parent; glass already drawn may fade out.
+   */
+  fadesIn: boolean
+  style?: StyleProp<ViewStyle>
+  testID?: string
+  children: React.ReactNode
+}
+
+/**
+ * A control over the page that comes by scaling up to its size, and goes by
+ * scaling back as it fades out, drawn as it last was and taking no touches.
+ * With Reduce Motion on it is placed at its size, and only fades. What is on
+ * show when this first draws stands there at once.
+ */
+export function ChatScale(props: ChatScaleProps): React.ReactElement | null {
+  const { drawn, gone } = useDrawn(props.shown)
+  const first = useRef(true)
+  useEffect(() => {
+    first.current = false
+  }, [])
+  if (!drawn) return null
+  return <Scaled {...props} comes={!first.current} onGone={gone} />
+}
+
+function Scaled(
+  props: ChatScaleProps & { comes: boolean; onGone: () => void }
+): React.ReactElement {
+  const { shown, from, fadesIn, comes, onGone } = props
+  const reduced = useMotionPreference(true)
+  const scale = useSharedValue(comes && !reduced ? from : 1)
+  const opacity = useSharedValue(comes && fadesIn ? 0 : 1)
+  const animated = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ scale: scale.value }]
+  }))
+  const kept = useRef(props.children)
+  if (shown) kept.current = props.children
+  const wasShown = useRef(!comes)
+  useLayoutEffect(() => {
+    if (wasShown.current === shown) return
+    wasShown.current = shown
+    if (shown) {
+      scale.value = withTiming(1, eased(160))
+      opacity.value = withTiming(1, eased(160))
+      return
+    }
+    if (!reduced) scale.value = withTiming(from, eased(120))
+    opacity.value = withTiming(0, eased(120), done => {
+      if (done === true) scheduleOnRN(onGone)
+    })
+  }, [shown, reduced, from, scale, opacity, onGone])
+  return (
+    <Animated.View
+      testID={props.testID}
+      aria-hidden={!shown}
+      style={[
+        props.style,
+        !shown && { pointerEvents: 'none' as const },
+        animated
+      ]}
+    >
+      {kept.current}
+    </Animated.View>
+  )
+}

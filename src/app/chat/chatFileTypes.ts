@@ -14,6 +14,12 @@ export type PickSource = 'photos' | 'camera' | 'files'
 /** A picked file, its bytes read, ready for `engine.attach`. */
 export type PickedFile = OutgoingFile
 
+/**
+ * A picked file staged in a draft. Two files may share a name, so each has
+ * an id of its own, which it keeps as long as it is staged.
+ */
+export type StagedFile = PickedFile & { stagedId: string }
+
 export interface ChatDropTargetProps {
   children: React.ReactNode
   disabledReason?: string

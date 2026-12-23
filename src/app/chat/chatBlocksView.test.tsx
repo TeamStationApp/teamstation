@@ -16,7 +16,7 @@ import {
   type ChatSafetyAction
 } from './ChatBlockConfirmation'
 import { ChatOverlayHost } from './ChatOverlayHost'
-import { message } from './chatViews.test.helpers'
+import { endModalSlide, message, untilGone } from './chatViews.test.helpers'
 import { MessageMenu } from './MessageMenu'
 import { SafetyNumberScreen } from './SafetyNumberScreen'
 
@@ -64,6 +64,9 @@ async function click(label: string): Promise<void> {
   })
 }
 
+const confirmation = (): Element | null =>
+  document.querySelector('[data-testid="chat-safety-confirm"]')
+
 const person: ChatBlock = {
   userId: userIdOfGumbo(2),
   userIds: [userIdOfGumbo(2)],
@@ -110,6 +113,8 @@ describe('block and report controls', () => {
     expect(document.body.textContent).contains('They will not be notified')
     await click('Cancel')
     expect(writes).equals(0)
+    expect(closes, 'not before its exit has played').equals(0)
+    await untilGone(() => closes === 0, 'The confirmation')
     expect(closes).equals(1)
     await render(React.cloneElement(node, { key: 'retry' }))
     await click('Block')
@@ -124,6 +129,7 @@ describe('block and report controls', () => {
       await wait()
     })
     expect(success).equals(1)
+    await untilGone(() => closes === 1, 'The confirmation')
     expect(closes).equals(2)
   })
   it('ignores a completed write after its owning screen leaves', async () => {
@@ -272,11 +278,15 @@ describe('block and report controls', () => {
     expect(writes).equals(0)
     await click('Cancel')
     expect(writes).equals(0)
+    await untilGone(confirmation, 'The confirmation')
     await click('Unblock Fixture Peer')
     await click('Unblock')
     expect(writes).equals(1)
     expect(document.body.textContent).contains('You have not blocked anyone')
+    await untilGone(confirmation, 'The confirmation')
     await click('Done')
+    expect(done, 'not before the screen has slid away').equals(false)
+    await endModalSlide()
     expect(done).equals(true)
   })
   it('refreshes the open Account list on personal hints and reconnect, ignoring older reads', async () => {
@@ -320,9 +330,7 @@ describe('block and report controls', () => {
       await wait()
     })
     expect(document.body.textContent).contains('You have not blocked anyone')
-    expect(
-      document.querySelector('[data-testid="chat-safety-confirm"]')
-    ).equals(null)
+    await untilGone(confirmation, 'The confirmation')
     await render(<></>)
     expect(unsubscribed).equals(true)
   })
@@ -367,7 +375,10 @@ describe('block and report controls', () => {
     })
     expect(reads).equals(3)
     expect(document.body.textContent).contains('You have not blocked anyone')
-    expect(document.body.textContent).not.contains(person.shortName)
+    await untilGone(
+      () => document.body.textContent?.includes(person.shortName),
+      'The row'
+    )
   })
   it('keeps blocked people and the profile row readable on a dark card', async () => {
     await render(
@@ -419,6 +430,7 @@ describe('block and report controls', () => {
     await click('Block Fixture Peer')
     await click('Block')
     expect(blocked).equals(true)
+    await untilGone(confirmation, 'The confirmation')
     await click('Unblock Fixture Peer')
     await click('Unblock')
     expect(blocked).equals(false)

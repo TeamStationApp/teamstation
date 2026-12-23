@@ -9,7 +9,7 @@ import { Dimensions, Keyboard, Platform } from 'react-native'
 import { userIdOfGumbo } from '../../common/userId'
 import { fakeWindowSize } from '../../test/windowSize'
 import { ThemeProvider } from '../theme/ThemeContext'
-import type { PickedFile } from './chatFileTypes'
+import type { PickedFile, StagedFile } from './chatFileTypes'
 import type { ChatHistoryHandle } from './chatHistoryListTypes'
 import { ChatListScreen } from './ChatListScreen'
 import { ChatOverlayHost } from './ChatOverlayHost'
@@ -18,6 +18,7 @@ import {
   member,
   message,
   settleChatMessageActions,
+  untilGone,
   view
 } from './chatViews.test.helpers'
 import {
@@ -1270,6 +1271,7 @@ describe('chat follow-up reply and personal pin views', function () {
     expect(jumps).deep.equals(['msg_own', 'msg_locked', 'msg_missing'])
     await render(
       <PinnedMessages
+        key="none"
         pins={[]}
         messages={[]}
         onJump={() => {}}
@@ -2427,7 +2429,9 @@ describe('chat follow-up conversation message integration', function () {
     })
     expect(saved.text).equals('Latest draft body')
     expect(saved.replyTo?.id).equals(original.id)
-    expect(saved.picked).deep.equals([prepared])
+    expect(saved.picked.map(({ stagedId: _, ...file }) => file)).deep.equals([
+      prepared
+    ])
     const beforeQueuedCallback = changes.length
     await act(async () => {
       mock.timers.tick(101)
@@ -2450,7 +2454,9 @@ describe('chat follow-up conversation message integration', function () {
     expect(changes.length).equals(beforeQueuedCallback + 2)
     expect(saved.text).equals('Latest draft body')
     expect(saved.replyTo?.id).equals(original.id)
-    expect(saved.picked).deep.equals([prepared])
+    expect(saved.picked.map(({ stagedId: _, ...file }) => file)).deep.equals([
+      prepared
+    ])
     expect(saved.scrollOffset).equals(700)
     expect((labelled('Message') as HTMLTextAreaElement).value).equals(
       'Latest draft body'
@@ -4232,6 +4238,10 @@ describe('chat follow-up conversation message integration', function () {
     await press('Pinned messages: 2')
     expect(labelled('Pinned messages').textContent).contains('Game day')
     await press('Cancel')
+    await untilGone(
+      () => document.querySelector('[aria-label="Pinned messages"]'),
+      'The pin list'
+    )
     await act(async () => {
       engine.current = {
         ...engine.current,
@@ -4250,15 +4260,17 @@ describe('chat follow-up conversation message integration', function () {
       false
     ])
     expect(document.querySelector('[aria-label="Pinned message"]')).equals(null)
-    expect(document.querySelector('[aria-label="Pinned messages: 1"]')).equals(
-      null
+    await untilGone(
+      () => document.querySelector('[aria-label="Pinned messages: 1"]'),
+      'The pinned band'
     )
   })
 
   it('cancelling a reply preserves body and prepared files, while failed sending preserves the reply context', async function () {
     const engine = new FakeEngine()
-    const picked: PickedFile[] = [
+    const picked: StagedFile[] = [
       {
+        stagedId: 'staged',
         fileName: 'notes.pdf',
         contentType: 'application/pdf',
         bytes: new Uint8Array([1])

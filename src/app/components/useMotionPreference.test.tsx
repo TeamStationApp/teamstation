@@ -70,6 +70,51 @@ describe('live motion preference and guidance shadow', () => {
     })
     expect(host.textContent).equals('true')
   })
+  it('asks once for every view, and tells them all', async () => {
+    observe()
+    let asked = 0
+    let heard = 0
+    const listen = AccessibilityInfo.addEventListener
+    AccessibilityInfo.addEventListener = (...given) => {
+      heard += 1
+      return listen(...given)
+    }
+    AccessibilityInfo.isReduceMotionEnabled = async () => {
+      asked += 1
+      return false
+    }
+    await mount(
+      <>
+        {Array.from({ length: 30 }, (_, i) => (
+          <Probe key={i} remembered={i % 2 === 0} />
+        ))}
+      </>
+    )
+    expect([asked, heard]).deep.equals([1, 1])
+    expect(host.textContent).equals('false'.repeat(30))
+    await act(async () => {
+      changed(true)
+    })
+    expect(host.textContent).equals('true'.repeat(30))
+    // One remembered is right as it is first drawn; any other assumes less.
+    const first: string[] = []
+    function Late(props: { remembered: boolean }): null {
+      first.push(String(useMotionPreference(props.remembered)))
+      return null
+    }
+    await act(async () => {
+      changed(false)
+    })
+    await mount(
+      <>
+        <Probe remembered />
+        <Late remembered />
+        <Late remembered={false} />
+      </>
+    )
+    expect(first.slice(0, 2)).deep.equals(['false', 'true'])
+    expect(first.at(-1)).equals('false')
+  })
   it('allows motion after a failed query and ignores a result after unmount', async () => {
     observe()
     AccessibilityInfo.isReduceMotionEnabled = async () => {

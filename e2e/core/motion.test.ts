@@ -8,6 +8,7 @@ import { describe, it } from 'mocha'
 
 import {
   analyzeMotion,
+  appEase,
   type Box,
   changedAfterFirst,
   checkMotion,
@@ -82,6 +83,91 @@ describe('analyzeMotion', () => {
     expect(
       analyzeMotion(samples({ a: [at(0), at(2), at(30), at(30)] }))
     ).to.deep.equal([])
+  })
+
+  it('flags a large first step where it knows the page’s easing', () => {
+    // 80% of the way in the first frame, then eased.
+    const jumped = [500, 500, 180, 140, 115, 105, 100, 100].map(y => at(y))
+    const flags = analyzeMotion(samples({ a: jumped, b: jumped }), {
+      easing: appEase
+    })
+    expect(flags).to.have.length(1)
+    expect(flags[0].tracks).to.deep.equal(['a', 'b'])
+    expect(flags[0].share).to.equal(0.8)
+    expect(flags[0].detail).to.include('one frame, 80% of its whole move')
+    expect(analyzeMotion(samples({ a: jumped }))).to.deep.equal([])
+    // Two frames of the curve in its first, whose start the page drew late.
+    const late = [500, 500, 276, 212, 175, 151, 134, 120, 110, 104, 100]
+    expect(
+      analyzeMotion(samples({ a: late.map(y => at(y)) }), { easing: appEase })
+    ).to.deep.equal([])
+    // As late, but after a first step that had barely begun it.
+    const second = [500, 500, 460, 232, 180, 150, 130, 115, 105, 100, 100]
+    const eased = (ys: number[]): number =>
+      analyzeMotion(samples({ a: ys.map(y => at(y)) }), { easing: appEase })
+        .length
+    expect(eased(second)).to.equal(0)
+    // More than that, or after one that was well on its way, is a jump.
+    expect(eased([500, 500, 460, 140, 120, 110, 105, 100, 100])).to.equal(1)
+    expect(eased([500, 500, 400, 130, 120, 110, 105, 100, 100])).to.equal(1)
+    // The curve itself, and a scale in half the time.
+    const curve = [0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    expect(
+      analyzeMotion(
+        samples({ a: curve.map(n => at(500 - 400 * appEase(n * 16))) }),
+        { easing: appEase }
+      )
+    ).to.deep.equal([])
+    const scaled = curve.map((n): Box => {
+      const size = 44 * appEase(n * 16, true)
+      return [100 - size / 2, 100 - size / 2, size, size, 1, 1]
+    })
+    expect(
+      analyzeMotion(samples({ button: scaled }), { easing: appEase })
+    ).to.deep.equal([])
+  })
+
+  it('counts a step’s time from when the element was last drawn anew, and a scale by its size', () => {
+    // Up with what it stands on, held for two frames, and back in one step.
+    const held = [740, 733, 716, 716, 716, 731, 734, 737, 738, 739, 740]
+    expect(
+      analyzeMotion(samples({ a: held.map(y => at(y)) }), { easing: appEase })
+    ).to.deep.equal([])
+    const mounted = (n: number): Array<Box | null> => [
+      null,
+      ...Array.from({ length: n }, () => at(100, 0.2)),
+      ...[176, 184, 190, 195, 198, 200].map(y => at(y))
+    ]
+    for (const [n, flags] of [
+      [3, 0],
+      [6, 1]
+    ])
+      expect(
+        analyzeMotion(samples({ a: mounted(n) }), { easing: appEase }),
+        `${n} frames after it mounted`
+      ).to.have.length(flags)
+    // Its container goes the other way as it scales in.
+    const scaled = [1, 8, 26, 36, 42, 45, 46, 47, 48].map((size, i): Box => {
+      const down = [0, 0, 0, 14, 17, 20, 22, 23, 24][i]
+      return [100 - size / 2, 100 - size / 2 + down, size, size, 1, 1]
+    })
+    expect(
+      analyzeMotion(samples({ button: scaled }), { easing: appEase })
+    ).to.deep.equal([])
+  })
+
+  it('times a step by the browser’s frames, not by when it could sample them', () => {
+    const ys = [500, 500, 360, 280, 220, 180, 150, 130, 115, 105, 100]
+    const s = samples({ a: ys.map(y => at(y)) })
+    expect(analyzeMotion(s, { easing: appEase })).to.deep.equal([])
+    const late = [500, 500, 180, 150, 130, 115, 105, 100]
+    const drawn = samples({ a: late.map(y => at(y)) })
+    expect(analyzeMotion(drawn, { easing: appEase })).to.have.length(1)
+    // The frame before it was sampled late: the browser drew them 50 ms apart.
+    drawn.frames.forEach((frame, i) => {
+      frame.began = i * 16 + (i >= 2 ? 34 : 0)
+    })
+    expect(analyzeMotion(drawn, { easing: appEase })).to.deep.equal([])
   })
 
   it('passes a move drawn slower than the sampler, and flags jumps held apart', () => {
@@ -405,6 +491,47 @@ describe('analyzeMotion', () => {
     })
   })
 
+  it('takes no place for a wrong way that an element holds while it is not drawn', () => {
+    // Up 100 px in the end, by way of 85 px down.
+    const by = (away: (y: number) => Box): number =>
+      analyzeMotion(
+        samples({
+          row: [
+            at(500),
+            at(500, 0.5),
+            away(585),
+            away(585),
+            at(400, 0.5),
+            at(400)
+          ]
+        })
+      ).filter(flag => flag.kind === 'backwards').length
+    expect(
+      by(y => at(y, 0)),
+      'clear'
+    ).to.equal(0)
+    expect(
+      by(y => at(y, 1, 20, 0)),
+      'cut off by what holds it'
+    ).to.equal(0)
+    expect(
+      by(y => at(y, 0.1)),
+      'faint'
+    ).to.equal(1)
+    expect(
+      by(y => at(y, 1, 20, 0.1)),
+      'cut but for its edge'
+    ).to.equal(1)
+    expect(
+      by(y => at(y, 1, 0, 0)),
+      'of no height'
+    ).to.equal(1)
+    expect(
+      by(() => at(900, 1, 20, 0)),
+      'gone off the window'
+    ).to.equal(1)
+  })
+
   it('flags a text leaf drawn squashed or stretched', () => {
     const flags = analyzeMotion(
       samples(
@@ -563,6 +690,7 @@ describe('stripFrames', () => {
     const flag = {
       kind: 'snap' as const,
       elements: ['a'],
+      tracks: ['0'],
       frames: [1, 2],
       times: [150, 210],
       detail: ''

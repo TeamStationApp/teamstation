@@ -58,7 +58,8 @@ describe('chat UI follow-up model', function () {
     picked: ['first.txt', 'second.txt'].map(fileName => ({
       bytes: new Uint8Array([1]),
       contentType: 'text/plain',
-      fileName
+      fileName,
+      stagedId: `staged:${fileName}`
     })),
     scrollOffset: 80
   })
@@ -178,7 +179,8 @@ describe('chat UI follow-up model', function () {
     const file = {
       bytes: new Uint8Array([1]),
       contentType: 'text/plain',
-      fileName: 'notes.txt'
+      fileName: 'notes.txt',
+      stagedId: 'staged'
     }
     const submitted = {
       ...emptyChatDraft(),
@@ -275,6 +277,7 @@ describe('chat UI follow-up model', function () {
     const b = emptyChatDraft()
     a.text = 'Bring water'
     a.picked.push({
+      stagedId: 'staged',
       bytes: new Uint8Array([1]),
       contentType: 'text/plain',
       fileName: 'notes.txt'

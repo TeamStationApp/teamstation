@@ -55,7 +55,7 @@ async function fileDropAndKeyboard(
     })
     await m.assertVisible({ text: 'Remove notes.txt', timeout: 30000 })
     await m.evalBrowserScript({
-      script: `${listed}if(chat.lastSeq!==window.chatUiDropSeq)throw new Error('File drop sent automatically');if(document.querySelector('[data-testid="chat-drop-overlay"]'))throw new Error('Drop overlay did not clear');return JSON.stringify({preparedChip:true,noAutomaticSend:true,overlayCleared:true});`
+      script: `${listed}if(chat.lastSeq!==window.chatUiDropSeq)throw new Error('File drop sent automatically');for(const until=Date.now()+1000;document.querySelector('[data-testid="chat-drop-overlay"]')&&Date.now()<until;)await new Promise(r=>setTimeout(r,50));if(document.querySelector('[data-testid="chat-drop-overlay"]'))throw new Error('Drop overlay did not clear');return JSON.stringify({preparedChip:true,noAutomaticSend:true,overlayCleared:true});`
     })
     await m.tapOn({ text: 'Remove notes.txt' })
     if (keyboard) {

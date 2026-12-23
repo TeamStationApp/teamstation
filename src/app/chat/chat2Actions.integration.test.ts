@@ -160,12 +160,12 @@ function nativeGlass(
   return exported.GlassView
 }
 
-/** Render the attention surface through the real native material component. */
+/** Render Go to latest's surface through the real native material component. */
 function nativeAttention(platform: 'ios' | 'android'): {
   surface: React.ReactElement<GlassViewProps>
   rendered: React.ReactElement
 } {
-  const source = resolve('src/app/chat/ChatAttentionControl.tsx')
+  const source = resolve('src/app/chat/ChatGlassButton.tsx')
   const compiled = `${source}.native-test.js`
   const transformed = transform(readFileSync(source, 'utf8'), {
     transforms: ['typescript', 'jsx', 'imports'],
@@ -174,43 +174,23 @@ function nativeAttention(platform: 'ios' | 'android'): {
   })
   const GlassView = nativeGlass(platform)
   const loaded = new Module(compiled)
-  // The control is called as a function, outside a render: its hooks keep
-  // their first values, and its badge motion never starts.
+  // The button is called as a function, outside a render: its hooks keep
+  // their first values, and its motion never starts.
+  const ChatScale = 'native-scale'
   const dependencies: Record<string, unknown> = {
     react: {
       ...React,
       useRef: <T>(value: T) => ({ current: value }),
-      useEffect: () => {},
-      useMemo: <T>(make: () => T) => make()
+      useEffect: () => {}
     },
-    'react-native': {
-      Animated: {
-        Value: class {
-          setValue(): void {}
-          interpolate(): number {
-            return 0
-          }
-        },
-        Text: 'native-animated-text',
-        createAnimatedComponent: (component: unknown) => component,
-        timing: () => ({ start: () => {}, stop: () => {} })
-      },
-      Easing: {
-        out: (curve: unknown) => curve,
-        cubic: (value: number) => value
-      },
-      Pressable: 'native-pressable',
-      Text: 'native-text',
-      View: 'native-view'
+    'react-native': { Pressable: 'native-pressable' },
+    'react-native-reanimated': {
+      __esModule: true,
+      default: { View: 'native-animated-view' }
     },
-    '../components': { Icon: 'native-icon' },
     '../components/GlassView': { GlassView },
-    '../components/useMotionPreference': { useMotionPreference: () => true },
-    '../locales/strings': {
-      lstrings: { chat_latest: 'Latest' },
-      sprintf: (text: string) => text
-    },
-    '../theme/ThemeContext': { useTheme: () => tsBallpark }
+    '../components/presenceMotion': { FADE_IN: undefined },
+    './ChatScale': { ChatScale }
   }
   loaded.require = (name: string) => {
     if (!(name in dependencies))
@@ -227,32 +207,13 @@ function nativeAttention(platform: 'ios' | 'android'): {
     compiled
   )
   createRequire(source).cache[compiled] = loaded
-  const Control = (
+  const Button = (
     loaded.exports as {
-      ChatAttentionControl: (
-        props: Record<string, unknown>
-      ) => React.ReactElement
+      ChatGlassButton: (props: Record<string, unknown>) => React.ReactElement
     }
-  ).ChatAttentionControl
-  const node = Control({
-    // Away from the live edge, where Go to latest shows.
-    latest: true,
-    count: 0,
-    loading: false,
-    failed: false,
-    disabled: false,
-    bottom: 12,
-    right: 12,
-    onLatest: () => {},
-    onNext: () => {},
-    onRetry: () => {}
-  })
-  const surface = React.Children.toArray(
-    (node.props as { children: React.ReactNode }).children
-  ).find(
-    child =>
-      React.isValidElement<GlassViewProps>(child) && child.type === GlassView
-  )
+  ).ChatGlassButton
+  const node = Button({ shown: true, label: 'Latest', onPress: () => {} })
+  const surface = (node.props as { children: React.ReactNode }).children
   if (!React.isValidElement<GlassViewProps>(surface))
     throw new Error('Actual native attention glass surface required')
   return { surface, rendered: GlassView(surface.props) }
@@ -318,9 +279,6 @@ describe('chat attention native circular material', function () {
   it('preserves the circular Android filled fallback without creating iOS glass', function () {
     const { surface, rendered } = nativeAttention('android')
     expect((rendered.props as { style: unknown[] }).style).deep.contains({
-      position: 'absolute',
-      right: 0,
-      bottom: 0,
       borderRadius: 24
     })
     expect((rendered.props as { children: React.ReactNode }).children).equals(

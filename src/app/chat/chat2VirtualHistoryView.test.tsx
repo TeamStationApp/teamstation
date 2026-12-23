@@ -995,7 +995,7 @@ describe('virtualized reader saved under the floating pin band', function () {
       await wait(150)
     })
     if (state.shown.pins != null && state.shown.pins.length > 0)
-      await handle('chat-pinned-band', 58)
+      await handle('chat-pinned-content', 50)
     await steady()
   }
   /** Until the history has not moved for 300ms: restorations have run. */
@@ -1063,7 +1063,7 @@ describe('virtualized reader saved under the floating pin band', function () {
       state.update({ ...state.shown, pins: [pinned] })
       await wait()
     })
-    await handle('chat-pinned-band', 58)
+    await handle('chat-pinned-content', 50)
     await steady()
     expect(
       shownAt(layout, 'msg_130'),
@@ -1742,8 +1742,10 @@ async function liveEdgeSequence(): Promise<void> {
     host!.querySelector<HTMLElement>('[data-testid="chat-attention-count"]')
   /** Where the badge sits above the controls' bottom, after any motion. */
   const badgeBottom = (): number => {
-    const moved = /translateY\((-?[\d.]+)px\)/.exec(badge()!.style.transform)
-    return parseFloat(badge()!.style.bottom) - Number(moved?.[1] ?? 0)
+    let frame = badge()!
+    while (frame.style.bottom === '') frame = frame.parentElement!
+    const moved = /translateY\((-?[\d.]+)px\)/.exec(frame.style.transform)
+    return parseFloat(frame.style.bottom) - Number(moved?.[1] ?? 0)
   }
   const arrive = async (messages: MessageView[]): Promise<void> => {
     await act(async () => {
