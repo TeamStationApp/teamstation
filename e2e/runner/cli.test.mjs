@@ -1447,8 +1447,8 @@ exports.runScenario = async (spec, scenario, handoff) => {
         asked[1].only,
         asked[1].secretsFile
       ],
-      // No browser droplets unless asked: a browser row leases a Mason browser.
-      [2, 0, [], '-']
+      // One plain stack unless --stacks or --names asks for more, and no browser droplets unless asked: a browser row leases a Mason browser.
+      [1, 0, [], '-']
     )
     // --names alone: the sweep's stacks, plain and with services, take its names.
     await main(['sweep', '--names', 'pool-06', 'pool-07'], {

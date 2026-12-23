@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- changed: Test infrastructure: a test server nobody has used for two hours is shut down at the next cleanup, every 15 minutes, freeing its testing address instead of holding it for a day; a sweep starts one server by default instead of two (`--stacks` asks for more) and says when a scenario that needs a server to itself would make the others wait
 - fixed: In Safari on an iPhone, a live game in full screen no longer pauses every two seconds while another tab has a game in full screen
 - changed: Test infrastructure: the account settings and location tests read their pages through Mason's own steps, the settings and sign-in tests run on the shared mesh browsers, and the settings tests no longer ask for touch emulation
 - fixed: Tests: `npm run coverage.chat-ui` puts the app's files through the phone bundle's Babel transform outside coverage, so that check no longer runs past its two-minute timeout

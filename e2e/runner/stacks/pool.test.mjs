@@ -61,6 +61,9 @@ import {
   filesOf,
   GOOGLE_MAPS,
   guardLedger,
+  IDLE_GAP_MS,
+  IDLE_MBPS,
+  IDLE_MS,
   imageOutside,
   initScriptOf,
   isLive,
@@ -80,6 +83,7 @@ import {
   postgresSection,
   PUBLISHER_PATHS,
   PUBLISHER_PORT,
+  quietSinceOf,
   readerOf,
   REAL_DICTATION,
   REAL_MODEL,
@@ -114,6 +118,8 @@ import {
   suppliedServices,
   TAG,
   testingSpaceOf,
+  TRAFFIC_COMMAND,
+  trafficOf,
   ufwRules,
   UNITS,
   up,
@@ -2836,6 +2842,147 @@ describe('an e2e stack', () => {
       assert.deepEqual(answers, [])
     })
 
+  describe('an idle stack', () => {
+    const HOUR = 60 * 60 * 1000
+    const at = ms => new Date(NOW.getTime() + ms)
+    /** `exec`, with the stack's machine answering TRAFFIC_COMMAND from `traffic`, each ask counted. */
+    const withTraffic = (exec, traffic) => {
+      const asked = []
+      return {
+        asked,
+        exec: async (file, args, options) => {
+          if (file !== 'ssh' || args[1] !== TRAFFIC_COMMAND)
+            return await exec(file, args, options)
+          asked.push(args[0])
+          return traffic()
+        }
+      }
+    }
+    const counters = (bytes, boot = 'boot-1') => ({
+      code: 0,
+      stdout: `${boot}\n${bytes}\n`,
+      stderr: ''
+    })
+    const brought = async exec =>
+      await up(contextOf(deps({ exec, say: () => {} })), {
+        devSpace: DEV_SPACE,
+        ref: 'develop'
+      })
+    // The reaper's own process, never the one that brought the stack up.
+    const reapAt = async (ms, exec, said = [], extra = {}) =>
+      await reap(
+        contextOf(
+          deps({
+            exec,
+            now: at(ms),
+            pid: 5151,
+            say: line => said.push(line),
+            ...extra
+          })
+        )
+      )
+
+    it('is taken down once its machine has carried no traffic for IDLE_MS, sampled each reap', async () => {
+      let bytes = 1_000_000
+      const { exec, asked } = withTraffic(fakeExec().exec, () =>
+        counters(bytes)
+      )
+      await brought(exec)
+      const said = []
+      // Younger than IDLE_MS: its machine is not asked.
+      assert.deepEqual(await reapAt(HOUR, exec, said), [])
+      assert.deepEqual(asked, [])
+      // The first sample starts the quiet; a few kB a sample keeps it.
+      assert.deepEqual(await reapAt(2 * HOUR, exec, said), [])
+      bytes += 100_000
+      assert.deepEqual(await reapAt(2 * HOUR + 40 * 60_000, exec, said), [])
+      bytes += 100_000
+      assert.deepEqual(await reapAt(3 * HOUR + 20 * 60_000, exec, said), [])
+      assert.equal(ledgerOf(ID).state, 'up')
+      bytes += 100_000
+      assert.deepEqual(await reapAt(4 * HOUR, exec, said), [ID])
+      assert.equal(asked.length, 4)
+      assert.ok(
+        said.includes(
+          `${ID} is up but has carried no traffic for 2 h; taking it down`
+        )
+      )
+      assert.equal(ledgerOf(ID).state, 'removed')
+      assert.deepEqual(left(), [])
+      assert.deepEqual(
+        JSON.parse(readFileSync(filesOf(dirs(), ID).traffic, 'utf8')),
+        {
+          boot: 'boot-1',
+          bytes: 1_300_000,
+          at: at(4 * HOUR).getTime(),
+          quietSince: at(2 * HOUR).getTime()
+        }
+      )
+    })
+
+    it('counts its quiet again from a sample that carried traffic, or from a reboot', async () => {
+      let bytes = 1_000_000
+      let boot = 'boot-1'
+      const { exec } = withTraffic(fakeExec().exec, () => counters(bytes, boot))
+      await brought(exec)
+      assert.deepEqual(await reapAt(2 * HOUR, exec), [])
+      // About 0.17 Mbps over 40 minutes: in use.
+      bytes += 50_000_000
+      assert.deepEqual(await reapAt(2 * HOUR + 40 * 60_000, exec), [])
+      assert.deepEqual(await reapAt(3 * HOUR + 20 * 60_000, exec), [])
+      // A reboot's counters start over, so they say nothing of the time before it.
+      boot = 'boot-2'
+      bytes = 10
+      assert.deepEqual(await reapAt(4 * HOUR, exec), [])
+      assert.deepEqual(await reapAt(4 * HOUR + 40 * 60_000, exec), [])
+      assert.deepEqual(await reapAt(5 * HOUR + 20 * 60_000, exec), [])
+      assert.deepEqual(await reapAt(6 * HOUR, exec), [ID])
+    })
+
+    it('stays, unasked, while a run of this machine holds it, and stays when its machine does not answer', async () => {
+      let answer = counters(1_000_000)
+      const { exec, asked } = withTraffic(fakeExec().exec, () => answer)
+      await brought(exec)
+      for (const ms of [2 * HOUR, 3 * HOUR, 4 * HOUR, 5 * HOUR])
+        assert.deepEqual(await reapAt(ms, exec, [], { alive: () => true }), [])
+      assert.deepEqual(asked, [])
+      // Another machine's stack is never asked either.
+      assert.deepEqual(
+        await reapAt(5 * HOUR, exec, [], { hostname: 'elsewhere' }),
+        []
+      )
+      assert.deepEqual(asked, [])
+      answer = { code: 255, stdout: '', stderr: 'mason ssh: no route\n' }
+      const said = []
+      assert.deepEqual(await reapAt(5 * HOUR, exec, said), [])
+      assert.ok(
+        said.includes(
+          `could not read ${ID}'s traffic, so it stays: ssh exit 255: mason ssh: no route`
+        )
+      )
+      answer = counters('')
+      assert.deepEqual(await reapAt(5 * HOUR, exec, said), [])
+      assert.ok(said.at(-1).startsWith(`could not read ${ID}'s traffic`))
+      assert.equal(ledgerOf(ID).state, 'up')
+    })
+
+    it("is not asked about by up's own reap", async () => {
+      const { exec, asked } = withTraffic(fakeExec().exec, () =>
+        counters(1_000_000)
+      )
+      await brought(exec)
+      await up(
+        contextOf(deps({ exec, now: at(5 * HOUR), pid: 5151, say: () => {} })),
+        {
+          devSpace: DEV_SPACE,
+          ref: 'develop'
+        }
+      )
+      assert.deepEqual(asked, [])
+      assert.equal(ledgerOf(ID).state, 'up')
+    })
+  })
+
   it('lists the pool from Mason, then ledgers, nameless stack machines and Spaces', async () => {
     const { exec } = fakeExec()
     await up(contextOf(deps({ exec, say: () => {} })), {
@@ -5320,5 +5467,54 @@ describe('stopping a stack still coming up (one path for a lone run and a sweep)
     later.answer('failed', {})
     assert.equal(await stopping, 'stopped')
     assert.deepEqual(downs.slice(2), ['s3', 's3'])
+  })
+})
+
+describe("a stack machine's traffic", () => {
+  it('reads the boot id and byte count TRAFFIC_COMMAND prints, and nothing else', () => {
+    assert.deepEqual(trafficOf('5d9a0d7a-0fff\n1118341743\n'), {
+      boot: '5d9a0d7a-0fff',
+      bytes: 1118341743
+    })
+    assert.equal(trafficOf('5d9a0d7a-0fff\n'), undefined)
+    assert.equal(trafficOf('5d9a0d7a-0fff\ncat: no such file\n'), undefined)
+    assert.equal(trafficOf(''), undefined)
+  })
+
+  it('keeps the quiet while the rate stays at or under IDLE_MBPS, and starts it again otherwise', () => {
+    const at = 1_000_000_000
+    const later = at + 15 * 60_000
+    const last = { boot: 'b', bytes: 5000, at, quietSince: at - 60_000 }
+    // Exactly IDLE_MBPS over 15 minutes is still quiet; a byte more is not.
+    const edge = (IDLE_MBPS * 1e6 * 15 * 60) / 8
+    assert.equal(
+      quietSinceOf(last, { boot: 'b', bytes: 5000 + edge }, later),
+      last.quietSince
+    )
+    assert.equal(
+      quietSinceOf(last, { boot: 'b', bytes: 5000 + edge + 1 }, later),
+      later
+    )
+    assert.equal(quietSinceOf(undefined, { boot: 'b', bytes: 1 }, later), later)
+    assert.equal(
+      quietSinceOf(last, { boot: 'other', bytes: 6000 }, later),
+      later
+    )
+    assert.equal(quietSinceOf(last, { boot: 'b', bytes: 10 }, later), later)
+    // A sample no later than the last one says nothing.
+    assert.equal(quietSinceOf(last, { boot: 'b', bytes: 6000 }, at), at)
+    assert.equal(
+      quietSinceOf(last, { boot: 'b', bytes: 6000 }, at + IDLE_GAP_MS + 1),
+      at + IDLE_GAP_MS + 1
+    )
+    assert.equal(
+      quietSinceOf(
+        { ...last, quietSince: 'x' },
+        { boot: 'b', bytes: 6000 },
+        later
+      ),
+      later
+    )
+    assert.ok(IDLE_GAP_MS < IDLE_MS)
   })
 })

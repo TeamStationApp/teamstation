@@ -135,8 +135,10 @@
 // pairs, each name free or held and by which machine, then the ledgers not
 // removed, the key's stack machines holding no name and its live Spaces.
 // `reap` takes down every ledger whose run is over without being up, and
-// destroys the key's stack and browser machines and Spaces no live ledger
-// names once they are left over. A ledger from before Mason (version 2, a
+// every stack this machine brought up whose run has ended and whose machine
+// has carried no traffic for IDLE_MS (isIdle), and destroys the key's stack
+// and browser machines and Spaces no live ledger names once they are left
+// over. A ledger from before Mason (version 2, a
 // DigitalOcean stack) is never acted on: it is named, to be taken down with
 // the old runner before this one is used. Nothing printed holds the Mason
 // key, a Space secret, the database password, the fault token or the
@@ -557,6 +559,19 @@ export const ORPHAN_MS = 24 * 60 * 60 * 1000
  * machine whose sweep no ledger here names waits ORPHAN_MS.
  */
 export const BROWSER_LEFTOVER_MS = 6 * 60 * 60 * 1000
+/** How long a stack that is up, with no run of this machine holding it, may carry no traffic before `reap` takes it down. */
+export const IDLE_MS = 2 * 60 * 60 * 1000
+/**
+ * The most a stack's machine may send and receive together, in Mbps,
+ * averaged between two of `reap`'s samples, and still count as carrying no
+ * traffic.
+ */
+export const IDLE_MBPS = 0.01
+/** Two traffic samples further apart than this say nothing of the time between them: the quiet is counted again from the later one. */
+export const IDLE_GAP_MS = 45 * 60 * 1000
+/** What a stack's machine answers for its traffic: its boot id, then the bytes every interface but loopback has sent and received. */
+export const TRAFFIC_COMMAND =
+  'cat /proc/sys/kernel/random/boot_id; t=0; for f in /sys/class/net/*/statistics/rx_bytes /sys/class/net/*/statistics/tx_bytes; do case $f in */lo/*) ;; *) t=$((t+$(cat $f)));; esac; done; echo $t'
 /**
  * A sweep ledger from before ledgers named their host and pid counts as
  * going on while its ledger, or its newest run's result, changed this
@@ -621,7 +636,9 @@ export function dirsOf(env = process.env) {
 export const filesOf = (dirs, id) => ({
   handle: join(dirs.stacks, `${id}.json`),
   ledger: join(dirs.ledgers, `${id}.json`),
-  logs: join(dirs.stackLogs ?? dirs.ledgers, id)
+  logs: join(dirs.stackLogs ?? dirs.ledgers, id),
+  // reap's last traffic sample of the stack's machine (isIdle), beside the ledger and kept as it is.
+  traffic: join(dirs.ledgers, 'traffic', `${id}.json`)
 })
 
 /** Written whole and renamed into place at mode 0600, so a crash leaves the last good one. */
@@ -742,6 +759,80 @@ function leftOver(ledger, ctx) {
   if (now == null || now.state === 'removed' || isLive(now, ctx))
     return undefined
   return now
+}
+
+/** A machine's answer to TRAFFIC_COMMAND as `{ boot, bytes }`, or undefined when it is not one. */
+export function trafficOf(stdout) {
+  const [boot, bytes] = String(stdout)
+    .split('\n')
+    .map(line => line.trim())
+    .filter(line => line !== '')
+  if (boot == null || !/^\d+$/.test(bytes ?? '')) return undefined
+  return { boot, bytes: Number(bytes) }
+}
+
+/**
+ * Since when, in milliseconds, a stack's machine has carried no traffic,
+ * given reap's last sample of it (`{ boot, bytes, at, quietSince }`, or
+ * none) and this one taken at `now`. A first sample, a reboot, counters that
+ * went back, a gap past IDLE_GAP_MS, or more than IDLE_MBPS between the two
+ * starts the quiet again at `now`.
+ */
+export function quietSinceOf(last, sample, now) {
+  if (
+    last == null ||
+    last.boot !== sample.boot ||
+    !Number.isFinite(last.bytes) ||
+    !Number.isFinite(last.quietSince) ||
+    sample.bytes < last.bytes ||
+    !(now > last.at) ||
+    now - last.at > IDLE_GAP_MS
+  )
+    return now
+  const mbps =
+    ((sample.bytes - last.bytes) * 8) / ((now - last.at) / 1000) / 1e6
+  return mbps > IDLE_MBPS ? now : last.quietSince
+}
+
+/** reap's last traffic sample of a stack, or undefined when there is none or it does not read. */
+function readTraffic(file) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether a stack this machine brought up, which no run of this machine
+ * holds and which is older than IDLE_MS, has carried no traffic for
+ * IDLE_MS. Each call samples its machine's counters through mason ssh and
+ * keeps the sample beside the ledger (filesOf `traffic`), so reap, every 15
+ * minutes, follows it. A machine that does not answer stays.
+ */
+export async function isIdle(ctx, ledger) {
+  const machine = ledger.resources?.machine?.id
+  if (ledger.state !== 'up' || machine == null || ledger.host !== ctx.host)
+    return false
+  // A run still going holds its stacks, whatever they carry: a sweep's are its own process's.
+  if (ledger.pid === ctx.pid ? ctx.ownLive === true : ctx.alive(ledger.pid))
+    return false
+  const now = ctx.now().getTime()
+  if (now - new Date(ledger.createdAt).getTime() < IDLE_MS) return false
+  const answer = await answered(() =>
+    withDeadline(ctx.remoteFor(machine)).ssh(TRAFFIC_COMMAND)
+  )
+  const sample = answer.code === 0 ? trafficOf(answer.stdout) : undefined
+  if (sample == null) {
+    ctx.say(
+      `could not read ${ledger.id}'s traffic, so it stays: ${answer.code === 0 ? `its machine answered ${JSON.stringify(answer.stdout.slice(0, 80))}` : failure('ssh', answer)}`
+    )
+    return false
+  }
+  const file = filesOf(ctx.dirs, ledger.id).traffic
+  const quietSince = quietSinceOf(readTraffic(file), sample, now)
+  writePrivate(file, { ...sample, at: now, quietSince })
+  return now - quietSince >= IDLE_MS
 }
 
 // ---- The Space ------------------------------------------------------------------
@@ -1949,7 +2040,8 @@ export async function up(ctx, options) {
   const benchIp = options.benchIp == null ? undefined : validIp(options.benchIp)
   const size = options.size ?? SIZE
   sizeOf(size)
-  const reaped = await reap(ctx)
+  // Not the idle stacks: sampling each one's machine would hold this up, and the reaper's job takes them.
+  const reaped = await reap(ctx, { idle: false })
   if (reaped.length > 0)
     ctx.say(`reaped what earlier runs left: ${reaped.join(', ')}`)
   const sha = await resolveRef(ctx.exec, options.ref)
@@ -3330,13 +3422,14 @@ export const browserStampOf = labels =>
     .find(stamp => stamp != null)
 
 /**
- * Takes down every ledger that is neither up nor going on, then destroys the
+ * Takes down every ledger that is neither up nor going on, and every stack
+ * that is up but idle (isIdle) unless `idle` is false, then destroys the
  * key's stack machines and deletes its `e2e-stack-*` Spaces that no live
  * ledger names, once left over, and its sweeps' browser machines over
  * BROWSER_LEFTOVER_MS old whose sweep is not going on (isSweepLive). A
  * DigitalOcean stack's ledger is named and left. Answers what went.
  */
-export async function reap(ctx) {
+export async function reap(ctx, { idle: probe = true } = {}) {
   const { machines } = ctx
   const gone = []
   for (const { id } of readLedgers(ctx.dirs)) {
@@ -3355,11 +3448,14 @@ export async function reap(ctx) {
         (await machines.get(ledger.resources.machine.id).catch(() => undefined))
           ?.state
       )
-    if (!ended && leftOver(ledger, ctx) == null) continue
+    const idle = probe && !ended && (await isIdle(ctx, ledger))
+    if (!ended && !idle && leftOver(ledger, ctx) == null) continue
     ctx.say(
       ended
         ? `${ledger.id}'s machine has ended; taking it down`
-        : `${ledger.id} was left ${ledger.state}; taking it down`
+        : idle
+          ? `${ledger.id} is up but has carried no traffic for ${IDLE_MS / 3600000} h; taking it down`
+          : `${ledger.id} was left ${ledger.state}; taking it down`
     )
     try {
       await down(ctx, ledger.id)
