@@ -18,12 +18,18 @@ import { SceneShownProvider } from '../components/sceneShown'
 import { type PaneFrame, PaneFrameProvider } from '../components/useBreakpoint'
 import { lstrings } from '../locales/strings'
 import type { AnglesChange } from '../navigation/gameAngles'
-import type { GameClock } from '../player/gameClock'
+import { forgetGameClocks, type GameClock } from '../player/gameClock'
 import { HAVE_METADATA } from '../player/videoHandle'
 import { MAPPING_WAIT_MS } from '../player/wallMapping'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GameScreen } from './GameScreen'
+
+// The game-clock store keeps a game's clock after its last subscriber
+// leaves: one test's is not the next one's.
+afterEach(function () {
+  forgetGameClocks()
+})
 
 /**
  * The videos page's picture and the full-screen player (U12): a tap opens the

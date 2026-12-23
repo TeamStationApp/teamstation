@@ -2,21 +2,25 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
 import type { TeamStationClient } from '../../common/api'
+import { HttpError } from '../../common/errors'
 import type { GameClock, GameClockAngle } from '../../common/wallTimeline'
 import type { Schedule } from '../scoreboard/scoreboardSocket'
 import {
   angleOf,
+  GAME_CLOCK_KEEP_MS,
   gameClockEntries,
   gameLabel,
   gameSeconds,
   gameWindow,
   heldGameClock,
   joinClock,
+  retryable,
   spanAt,
   subscribeGameClock,
   wallCursor,
   wallOfGameSeconds
 } from './gameClock'
+import { WALL_POLL_MS } from './scoreboardOverlay/useWallTimeline'
 
 const ZERO = 1_791_800_000_000
 
@@ -277,26 +281,30 @@ describe('the game clock (M4)', function () {
       expect(gameClockEntries()).equals(0)
     })
 
-    /** A schedule whose timers run when the test says. */
+    /**
+     * A schedule whose timers run when the test says: those due after `ms`,
+     * or all of them.
+     */
     function manualSchedule(): {
       schedule: Schedule
-      fire: () => void
-      pending: () => number
+      fire: (ms?: number) => void
+      pending: (ms?: number) => number
     } {
-      let queue: Array<() => void> = []
+      let queue: Array<{ run: () => void; ms: number }> = []
       return {
-        schedule: run => {
-          queue.push(run)
+        schedule: (run, ms) => {
+          const timer = { run, ms }
+          queue.push(timer)
           return () => {
-            queue = queue.filter(one => one !== run)
+            queue = queue.filter(one => one !== timer)
           }
         },
-        fire: () => {
-          const due = queue
-          queue = []
-          for (const run of due) run()
+        fire: ms => {
+          const due = queue.filter(one => ms == null || one.ms === ms)
+          queue = queue.filter(one => !due.includes(one))
+          for (const one of due) one.run()
         },
-        pending: () => queue.length
+        pending: ms => queue.filter(one => ms == null || one.ms === ms).length
       }
     }
 
@@ -388,7 +396,15 @@ describe('the game clock (M4)', function () {
       expect(first).lengthOf(2)
       expect(second).lengthOf(3)
 
+      // The last to leave stands the poll down: the clock is kept for the
+      // next, and dropped once the keep runs out.
       leaveSecond()
+      expect(timers.pending(GAME_CLOCK_KEEP_MS)).equals(1)
+      expect(heldGameClock('g1')).equals(second.at(-1))
+      timers.fire(WALL_POLL_MS)
+      await settle()
+      expect(asked).lengthOf(3)
+      timers.fire()
       expect(timers.pending()).equals(0)
       expect(heldGameClock('g1')).equals(null)
       expect(heldGameClock(null)).equals(null)
@@ -453,6 +469,7 @@ describe('the game clock (M4)', function () {
       ])
       expect(timers.pending()).equals(0)
       leave()
+      timers.fire()
     })
 
     it('asks a failed live poll again, and a refused first read never', async function () {
@@ -480,10 +497,11 @@ describe('the game clock (M4)', function () {
       expect(calls).equals(2)
       expect(timers.pending()).equals(1)
       leave()
+      timers.fire()
 
       const refusing = {
         gameClock: async () => {
-          throw new Error('404')
+          throw new HttpError('notFound', 'No such game')
         }
       } as unknown as TeamStationClient
       const heard: Array<GameClock | null> = []
@@ -497,9 +515,195 @@ describe('the game clock (M4)', function () {
       expect(heard).deep.equals([])
       expect(timers.pending()).equals(0)
       leaveRefused()
+      // Nor when a listener comes back to it.
+      const back = subscribeGameClock(
+        refusing,
+        'g4',
+        c => heard.push(c),
+        timers.schedule
+      )
+      await settle()
+      expect(timers.pending()).equals(0)
+      back()
+      timers.fire()
     })
 
-    it('drops an answer that arrives after the last subscriber left', async function () {
+    it('asks a first read the network or the server failed again, until it answers', async function () {
+      const recorded = clockOf([angle('cam', [[ZERO, ZERO + 4000]])])
+      const failures: Error[] = [
+        new TypeError('Network request failed'),
+        new HttpError('internal', 'The server answered 502')
+      ]
+      let calls = 0
+      const client = {
+        gameClock: async () => {
+          calls += 1
+          const failure = failures.shift()
+          if (failure != null) throw failure
+          return recorded
+        }
+      } as unknown as TeamStationClient
+      const heard: Array<GameClock | null> = []
+      const timers = manualSchedule()
+      const leave = subscribeGameClock(
+        client,
+        'g7',
+        c => heard.push(c),
+        timers.schedule
+      )
+      await settle()
+      expect(heard).deep.equals([])
+      expect(timers.pending(WALL_POLL_MS)).equals(1)
+      timers.fire(WALL_POLL_MS)
+      await settle()
+      expect(timers.pending(WALL_POLL_MS)).equals(1)
+      timers.fire(WALL_POLL_MS)
+      await settle()
+      expect(calls).equals(3)
+      expect(heard).deep.equals([recorded])
+      // A recorded game, answered: nothing more to ask.
+      expect(timers.pending()).equals(0)
+      leave()
+      timers.fire()
+    })
+
+    it('tells a failure worth asking again from a refusal', function () {
+      expect(retryable(new TypeError('Network request failed'))).equals(true)
+      expect(retryable(new HttpError('offline', 'offline'))).equals(true)
+      expect(retryable(new HttpError('internal', '500'))).equals(true)
+      expect(retryable(new HttpError('unavailable', '503'))).equals(true)
+      expect(retryable(new HttpError('rateLimited', '429'))).equals(true)
+      expect(retryable(new HttpError('forbidden', '403'))).equals(false)
+      expect(retryable(new HttpError('membersOnly', '403'))).equals(false)
+      expect(retryable(new HttpError('notFound', '404'))).equals(false)
+      expect(retryable(new HttpError('unauthorized', '401'))).equals(false)
+    })
+
+    it('hands a recorded game’s clock from the card to the grid without reading it again', async function () {
+      let calls = 0
+      const recorded = clockOf([angle('cam', [[ZERO, ZERO + 4000]])])
+      const client = {
+        gameClock: async () => {
+          calls += 1
+          return recorded
+        }
+      } as unknown as TeamStationClient
+      const timers = manualSchedule()
+      const leaveCard = subscribeGameClock(
+        client,
+        'g8',
+        () => undefined,
+        timers.schedule
+      )
+      await settle()
+      // One commit: the card's cleanup runs before the grid's subscribe.
+      leaveCard()
+      expect(heldGameClock('g8')).deep.equals(recorded)
+      const leaveGrid = subscribeGameClock(
+        client,
+        'g8',
+        () => undefined,
+        timers.schedule
+      )
+      await settle()
+      expect(calls).equals(1)
+      expect(heldGameClock('g8')).deep.equals(recorded)
+      expect(timers.pending()).equals(0)
+      leaveGrid()
+      timers.fire(GAME_CLOCK_KEEP_MS)
+      expect(heldGameClock('g8')).equals(null)
+    })
+
+    it('keeps a clock for the client that asked, not for another signed in since', async function () {
+      const recorded = clockOf([angle('cam', [[ZERO, ZERO + 4000]])])
+      let calls = 0
+      const clientOf = (): TeamStationClient =>
+        ({
+          gameClock: async () => {
+            calls += 1
+            return recorded
+          }
+        }) as unknown as TeamStationClient
+      const first = clientOf()
+      const second = clientOf()
+      const timers = manualSchedule()
+      subscribeGameClock(first, 'g10', () => undefined, timers.schedule)()
+      await settle()
+      expect(heldGameClock('g10', first)).deep.equals(recorded)
+      expect(heldGameClock('g10', second)).equals(null)
+      const leave = subscribeGameClock(
+        second,
+        'g10',
+        () => undefined,
+        timers.schedule
+      )
+      await settle()
+      expect(calls).equals(2)
+      expect(heldGameClock('g10', second)).deep.equals(recorded)
+      leave()
+      timers.fire()
+    })
+
+    it('stands a live game’s poll down while nobody listens, and carries on from its cursors', async function () {
+      const asked: Array<string | null> = []
+      const answers: GameClock[] = [
+        clockOf([
+          angle('cam', [[ZERO, ZERO + 4000]], { live: true, throughMs: 4000 })
+        ]),
+        clockOf([
+          angle('cam', [[ZERO + 4000, ZERO + 9000]], {
+            live: true,
+            throughMs: 9000
+          })
+        ])
+      ]
+      const client = {
+        gameClock: async (
+          _gameId: string,
+          after?: ReadonlyMap<string, number>
+        ) => {
+          asked.push(
+            after == null
+              ? null
+              : [...after].map(([id, ms]) => `${id}:${ms}`).join(',')
+          )
+          const answer = answers.shift()
+          if (answer == null) throw new Error('no more')
+          return answer
+        }
+      } as unknown as TeamStationClient
+      const timers = manualSchedule()
+      const leave = subscribeGameClock(
+        client,
+        'g9',
+        () => undefined,
+        timers.schedule
+      )
+      await settle()
+      leave()
+      // Its poll comes due with nobody listening: nothing is asked.
+      timers.fire(WALL_POLL_MS)
+      await settle()
+      expect(asked).deep.equals([null])
+      expect(timers.pending(WALL_POLL_MS)).equals(0)
+
+      const heard: Array<GameClock | null> = []
+      const back = subscribeGameClock(
+        client,
+        'g9',
+        c => heard.push(c),
+        timers.schedule
+      )
+      await settle()
+      expect(asked).deep.equals([null, 'cam:4000'])
+      expect(heard.at(-1)?.angles[0].spans).deep.equals([[ZERO, ZERO + 9000]])
+      // The keep it had was ended by the return.
+      expect(timers.pending(GAME_CLOCK_KEEP_MS)).equals(0)
+      back()
+      timers.fire()
+    })
+
+    it('keeps an answer that arrives after the last subscriber left, until the keep runs out', async function () {
       let answer: ((clock: GameClock) => void) | null = null
       let fail: ((error: Error) => void) | null = null
       const client = {
@@ -518,11 +722,16 @@ describe('the game clock (M4)', function () {
         timers.schedule
       )
       leave()
-      ;(answer as unknown as (clock: GameClock) => void)(
-        clockOf([angle('cam', [[ZERO, ZERO + 1000]], { live: true })])
-      )
+      const late = clockOf([
+        angle('cam', [[ZERO, ZERO + 1000]], { live: true })
+      ])
+      ;(answer as unknown as (clock: GameClock) => void)(late)
       await settle()
       expect(heard).deep.equals([])
+      expect(heldGameClock('g5')).deep.equals(late)
+      timers.fire()
+      await settle()
+      expect(heldGameClock('g5')).equals(null)
       expect(timers.pending()).equals(0)
 
       const leaveAgain = subscribeGameClock(
@@ -532,8 +741,10 @@ describe('the game clock (M4)', function () {
         timers.schedule
       )
       leaveAgain()
+      timers.fire()
       ;(fail as unknown as (error: Error) => void)(new Error('late'))
       await settle()
+      expect(heard).deep.equals([])
       expect(timers.pending()).equals(0)
     })
   })

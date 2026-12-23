@@ -35,11 +35,21 @@ import { LivePill } from '../components/LivePill'
 import { lstrings } from '../locales/strings'
 import { GameScreen } from '../screens/GameScreen'
 import { ThemeProvider } from '../theme/ThemeContext'
-import type { GameClock, GameClockAngle } from './gameClock'
+import {
+  forgetGameClocks,
+  type GameClock,
+  type GameClockAngle
+} from './gameClock'
 import { type CardHandle, PARK_TICK_MS, PlayerSurface } from './PlayerSurface'
 import { boardPlaceSpace, logoRect, reelRect } from './sponsors/overlayRects'
 import type { VideoHandle } from './videoHandle'
 import { fromAnchors, fromMedia, type WallMapping } from './wallMapping'
+
+// The game-clock store keeps a game's clock after its last subscriber
+// leaves: one test's is not the next one's.
+afterEach(function () {
+  forgetGameClocks()
+})
 
 let root: Root | undefined
 

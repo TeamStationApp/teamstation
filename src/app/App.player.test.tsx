@@ -18,7 +18,14 @@ import { pageOfGames } from '../test/pageOf'
 import { App } from './App'
 import { lstrings } from './locales/strings'
 import { currentRoute, showRoute } from './navigation/useAddressBar'
+import { forgetGameClocks } from './player/gameClock'
 import { gameFixture } from './scoring/isUnscoredGame.test'
+
+// The game-clock store keeps a game's clock after its last subscriber
+// leaves: one test's is not the next one's.
+afterEach(function () {
+  forgetGameClocks()
+})
 
 /**
  * The shell's side of the full-screen player opened from the videos page

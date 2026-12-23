@@ -22,6 +22,7 @@
 import { useEffect, useState } from 'react'
 
 import type { TeamStationClient } from '../../common/api'
+import { errorStatus, HttpError } from '../../common/errors'
 import {
   type GameClock,
   type GameClockAngle,
@@ -230,6 +231,15 @@ export function wallCursor(
   }
 }
 
+/**
+ * How long a game's clock is kept once its last subscriber leaves, its poll
+ * stood down: the card and the grid hand it to each other in one commit
+ * (the leaver's cleanup runs before the joiner's subscribe), and a page
+ * shown again picks it up from its cursors rather than reading every anchor
+ * again.
+ */
+export const GAME_CLOCK_KEEP_MS = 5 * 60_000
+
 /** One game's clock, shared by every subscriber on screen. */
 interface Entry {
   client: TeamStationClient
@@ -238,7 +248,14 @@ interface Entry {
   /** Each angle's `throughMs`, sent back as its cursor. */
   cursors: Map<string, number>
   listeners: Set<(clock: GameClock | null) => void>
+  /** The next poll, while one is due. */
   cancel: (() => void) | null
+  /** Whether a request is out. */
+  asking: boolean
+  /** The route refused the viewer (a guest, a non-member) or the game. */
+  refused: boolean
+  /** The entry's end, while nobody listens. */
+  expire: (() => void) | null
   /** Angles to read whole on the next poll (a live one that finished). */
   reread: Set<string>
   done: boolean
@@ -246,9 +263,27 @@ interface Entry {
 
 const entries = new Map<string, Entry>()
 
-/** How many game-clock polls are running, for tests. */
+/** Ends an entry: its poll, its keep, and its place in the store. */
+function drop(gameId: string, entry: Entry): void {
+  entry.done = true
+  entry.cancel?.()
+  entry.cancel = null
+  entry.expire?.()
+  entry.expire = null
+  if (entries.get(gameId) === entry) entries.delete(gameId)
+}
+
+/** How many games' clocks are held, for tests. */
 export function gameClockEntries(): number {
   return entries.size
+}
+
+/**
+ * Drops every held clock and its timers, for tests: one test's kept clock is
+ * not the next one's.
+ */
+export function forgetGameClocks(): void {
+  for (const [gameId, entry] of [...entries]) drop(gameId, entry)
 }
 
 function publish(entry: Entry, clock: GameClock): void {
@@ -284,15 +319,35 @@ export function joinClock(
   }
 }
 
+/**
+ * Whether a failed request may answer if asked again: no answer at all (the
+ * network, a deadline), the server's own failure, or a rate limit. A refusal
+ * (a guest, a non-member, a game that is gone) answers the same next time.
+ */
+export function retryable(error: unknown): boolean {
+  if (!(error instanceof HttpError)) return true
+  const status = errorStatus[error.code]
+  return status === 0 || status === 429 || status >= 500
+}
+
+/** Whether the entry has more to ask: no answer yet, or a game still live. */
+function owes(entry: Entry): boolean {
+  if (entry.refused) return false
+  return entry.clock == null || entry.clock.live || entry.reread.size > 0
+}
+
 function ask(gameId: string, entry: Entry): void {
   const sent = new Map<string, number>()
   if (entry.clock != null)
     for (const [videoId, ms] of entry.cursors)
       if (!entry.reread.has(videoId)) sent.set(videoId, ms)
+  const reread = new Set(entry.reread)
   entry.reread.clear()
+  entry.asking = true
   entry.client
     .gameClock(gameId, sent.size === 0 ? undefined : sent)
     .then(answer => {
+      entry.asking = false
       if (entry.done) return
       const before = entry.clock
       const clock = joinClock(before, answer, sent)
@@ -308,26 +363,44 @@ function ask(gameId: string, entry: Entry): void {
         if (was?.live === true && !angle.live) entry.reread.add(angle.videoId)
       }
       publish(entry, clock)
-      if (clock.live || entry.reread.size > 0) later(gameId, entry)
+      if (owes(entry)) later(gameId, entry)
     })
-    .catch(() => {
-      // Refused (a guest, a non-member) or missing: nothing to place. A
-      // live game's poll that failed is asked again from the same cursors.
+    .catch((error: unknown) => {
+      entry.asking = false
       if (entry.done) return
-      if (entry.clock?.live === true) later(gameId, entry)
+      // The angles it was to read whole are still owed.
+      for (const videoId of reread) entry.reread.add(videoId)
+      // A live game's poll that failed is asked again from the same
+      // cursors, and so is a first read the network or the server failed.
+      // A refusal (a guest, a non-member) or a missing game places nothing.
+      if (entry.clock?.live === true || retryable(error)) {
+        later(gameId, entry)
+        return
+      }
+      if (entry.clock == null) entry.refused = true
     })
 }
 
+/** The next poll, `WALL_POLL_MS` on; due with nobody listening, it waits. */
 function later(gameId: string, entry: Entry): void {
+  entry.cancel?.()
   entry.cancel = entry.schedule(() => {
     entry.cancel = null
-    ask(gameId, entry)
+    if (entry.listeners.size > 0) ask(gameId, entry)
   }, WALL_POLL_MS)
+}
+
+/** Picks the poll up for a returning listener, if one is owed and none due. */
+function wake(gameId: string, entry: Entry): void {
+  if (entry.cancel != null || entry.asking || !owes(entry)) return
+  ask(gameId, entry)
 }
 
 /**
  * Listens to one game's clock, starting its poll with the first listener;
- * the returned function stops listening, and the last to stop ends the poll.
+ * the returned function stops listening. Once the last has stopped the poll
+ * stands down, and the clock and its cursors are kept `GAME_CLOCK_KEEP_MS`
+ * for the next listener, which carries on from them.
  */
 export function subscribeGameClock(
   client: TeamStationClient,
@@ -336,6 +409,12 @@ export function subscribeGameClock(
   schedule: Schedule = realSchedule
 ): () => void {
   let entry = entries.get(gameId)
+  // A clock kept for another client (another viewer, signed in since) is
+  // not this one's to share.
+  if (entry != null && entry.client !== client && entry.listeners.size === 0) {
+    drop(gameId, entry)
+    entry = undefined
+  }
   if (entry == null) {
     entry = {
       client,
@@ -344,6 +423,9 @@ export function subscribeGameClock(
       cursors: new Map(),
       listeners: new Set(),
       cancel: null,
+      asking: false,
+      refused: false,
+      expire: null,
       reread: new Set(),
       done: false
     }
@@ -351,32 +433,42 @@ export function subscribeGameClock(
     entry.listeners.add(listener)
     ask(gameId, entry)
   } else {
+    entry.expire?.()
+    entry.expire = null
     entry.listeners.add(listener)
+    wake(gameId, entry)
   }
   const held = entry
   return () => {
     held.listeners.delete(listener)
-    if (held.listeners.size > 0) return
-    held.done = true
-    held.cancel?.()
-    held.cancel = null
-    if (entries.get(gameId) === held) entries.delete(gameId)
+    if (held.listeners.size > 0 || held.done) return
+    held.expire?.()
+    held.expire = held.schedule(() => {
+      drop(gameId, held)
+    }, GAME_CLOCK_KEEP_MS)
   }
 }
 
-/** The clock a game's subscribers already share, if any. */
+/**
+ * The clock a game's subscribers share, or kept since the last left; with
+ * `client`, only one that client asked for.
+ */
 export function heldGameClock(
-  gameId: string | null | undefined
+  gameId: string | null | undefined,
+  client?: TeamStationClient | null
 ): GameClock | null {
-  return gameId == null ? null : (entries.get(gameId)?.clock ?? null)
+  if (gameId == null) return null
+  const entry = entries.get(gameId)
+  if (entry == null || (client != null && entry.client !== client)) return null
+  return entry.clock
 }
 
 /**
  * The game's clock (`GET /games/:gameId/game-clock`), fetched once and, while
  * any angle is live, polled every `WALL_POLL_MS` with each angle's
  * `throughMs`. One poll per game per client, shared by every subscriber on
- * screen; it stops when the last leaves. Null until it is answered, with no
- * game, and for a viewer the route refuses.
+ * screen; it stands down when the last leaves. Null until it is answered,
+ * with no game, and for a viewer the route refuses.
  */
 export function useGameClock(
   client: TeamStationClient | null | undefined,
@@ -384,14 +476,14 @@ export function useGameClock(
   schedule?: Schedule
 ): GameClock | null {
   const [clock, setClock] = useState<GameClock | null>(() =>
-    heldGameClock(gameId)
+    heldGameClock(gameId, client)
   )
   useEffect(() => {
     if (client == null || gameId == null) {
       setClock(null)
       return
     }
-    setClock(heldGameClock(gameId))
+    setClock(heldGameClock(gameId, client))
     return subscribeGameClock(client, gameId, setClock, schedule)
   }, [client, gameId, schedule])
   return gameId == null ? null : clock

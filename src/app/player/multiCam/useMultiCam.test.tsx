@@ -18,6 +18,7 @@ import type {
   WallSpan
 } from '../../../common/wallTimeline'
 import { ThemeProvider } from '../../theme/ThemeContext'
+import { forgetGameClocks } from '../gameClock'
 import { NativeVideoHandle } from '../nativeVideoHandle'
 import { SLOW_RATE } from '../slowMotion'
 import type { VideoEventName } from '../videoHandle'
@@ -39,6 +40,12 @@ import {
   useAutoHide,
   useMultiCam
 } from './useMultiCam'
+
+// The game-clock store keeps a game's clock after its last subscriber
+// leaves: one test's is not the next one's.
+afterEach(function () {
+  forgetGameClocks()
+})
 
 /** A tile that does what it is told and remembers it. */
 class FakeTile implements TileHandle {

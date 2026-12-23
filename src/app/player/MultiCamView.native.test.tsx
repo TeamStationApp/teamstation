@@ -33,12 +33,19 @@ import {
 } from '../../test/overlayFixtures'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { forgetGameClocks } from './gameClock'
 import { tileRects } from './multiCam/layout'
 import { GAP, playerLayout } from './multiCam/playerLayout'
 import { MultiCamView as BrowserGrid } from './MultiCamView'
 import { MultiCamView as PhoneGrid } from './MultiCamView.native'
 import { tileBoardRect } from './scoreboardOverlay/overlayLayout'
 import { logoRect } from './sponsors/overlayRects'
+
+// The game-clock store keeps a game's clock after its last subscriber
+// leaves: one test's is not the next one's.
+afterEach(function () {
+  forgetGameClocks()
+})
 
 /**
  * The phone's grid, bundled for the browser: its own file, drawn with React

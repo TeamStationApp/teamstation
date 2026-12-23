@@ -14,6 +14,7 @@ import {
   type TeamStationClient,
   type TvHighlight
 } from '../../common/api'
+import { HttpError } from '../../common/errors'
 import {
   defaultSponsorSettings,
   type LogoPlacement
@@ -29,10 +30,17 @@ import {
   emitTvPan,
   panRequests
 } from '../../test/tvRemoteRuntime'
+import { forgetGameClocks } from '../player/gameClock'
 import { logoRect } from '../player/sponsors/overlayRects'
 import type { TvClip } from './collections'
 import { timelineFor } from './playbackTimeline'
 import { TvPlayer } from './TvPlayer'
+
+// The game-clock store keeps a game's clock after its last subscriber
+// leaves: one test's is not the next one's.
+afterEach(function () {
+  forgetGameClocks()
+})
 
 const game = asVideoGame({
   id: 'game',
@@ -109,7 +117,8 @@ const client = {
   scoreboardOverlay: async () => SHOWN_OVERLAY,
   gameClock: async () => {
     clockReads++
-    if (clockAnswer == null) throw new Error('Not this viewer’s game')
+    if (clockAnswer == null)
+      throw new HttpError('notFound', 'Not this viewer’s game')
     return clockAnswer
   },
   wallTimeline: async (id: string) =>
