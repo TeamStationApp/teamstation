@@ -410,6 +410,42 @@ describe('Reveal, on a page laid out as it is drawn', () => {
     expect(heightOf()).equals('auto')
   })
 
+  it('drawn again while one in it moves with what grows there, stands at that one’s height and holds nothing back', async () => {
+    await prefer(false)
+    const heights = { o: 100, m: 90, r: 40 }
+    const restore = laidOutAsDrawn(heights)
+    try {
+      const view = (words: string): React.ReactElement => (
+        <Reveal testID="o">
+          <Reveal testID="m">
+            <Reveal testID="r">
+              <Text>{words}</Text>
+            </Reveal>
+          </Reveal>
+        </Reveal>
+      )
+      await render(view('One line'))
+      heights.r = 60
+      await render(view('Two lines'))
+      expect(heightOf()).equals('40px')
+      // What is in the innermost grows by 30 px between renders. It moves with
+      // it at once; the browser has yet to tell the two around it.
+      heights.r = 90
+      heights.m = 120
+      heights.o = 130
+      await layOut(90)
+      expect(parseFloat(heightOf())).at.least(70)
+      await render(view('Two lines '))
+      expect([heightOf('m'), heightOf('o')]).deep.equals(['auto', 'auto'])
+      // A change a render makes itself is still eased from the height it had.
+      heights.o = 160
+      await render(view('Two lines'))
+      expect(heightOf('o')).equals('130px')
+    } finally {
+      restore()
+    }
+  })
+
   it('swapping cards, holds the page’s height while the shorter one is measured, and shrinks to it once the old one has faded', async () => {
     await prefer(false)
     const heights: Record<string, number> = { r: 400 }
