@@ -10,9 +10,10 @@ import {
 import { reads, showsFigure } from '../../../rigs/people/statsPhoneLogic'
 
 /**
- * Below the header and above the foot's bars (Safari's are taller), with a
- * button allowed past the right edge: what these checks count as on screen.
- * Page swipes run down the right edge, clear of the tables' names.
+ * Below the header and above the foot's bars, with a button allowed past the
+ * right edge: what these checks count as on screen in the app. In Safari the
+ * page's own bars are measured (`StatsPhone.clearIn`). Page swipes run down
+ * the right edge, clear of the tables' names.
  */
 const LAYOUT: StatsPhoneLayout = {
   clear: native => ({
@@ -49,9 +50,10 @@ async function tapText(phone: StatsPhone, text: string): Promise<void> {
 }
 
 /**
- * Swipes the row under a table's `heading` (the first on screen, or the
- * last), until `label` shows. `wide` swipes from the right edge to the left
- * one, as across a team's table; otherwise across the middle.
+ * Scrolls a table's `heading` (the first on screen, or the last) and the row
+ * under it clear of the bars, then swipes that row until `label` shows.
+ * `wide` swipes from the right edge to the left one, as across a team's
+ * table; otherwise across the middle.
  */
 async function columnsTo(
   phone: StatsPhone,
@@ -60,11 +62,10 @@ async function columnsTo(
   options: { wide?: boolean; first?: boolean } = {}
 ): Promise<boolean> {
   const { wide = false, first = false } = options
-  const head = await phone.find(heading, !first)
-  expect(head?.bounds, `table for ${label}`).not.equals(undefined)
+  const head = await phone.reach(heading, !first, { below: 40 })
   const { width } = phone.screen
   return await phone.swipeRowUntil(
-    head!.bounds!.y + 38,
+    head.bounds!.y + 38,
     label,
     wide
       ? { tries: 12, from: (width - 35) / width, to: 30 / width }
