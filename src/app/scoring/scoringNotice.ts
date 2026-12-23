@@ -122,20 +122,26 @@ function automaticOutNoticeOf(state: GameState): RuleNotice | undefined {
   }
 }
 
+/** The mark of what the half now up started with, before its first play's. */
+function halfStartMark(state: GameState): number {
+  const { currentInning, isTopInning } = state.liveData.linescore
+  const { allPlays } = state.liveData.plays
+  const first = allPlays.findIndex(
+    play =>
+      play.about.inning === currentInning &&
+      play.about.halfInning === (isTopInning ? 'top' : 'bottom')
+  )
+  return 2 * (first < 0 ? allPlays.length : first)
+}
+
 /** The runner the rules put on second to start the half now up. */
 function runnerNoticeOf(state: GameState): RuleNotice | undefined {
   const runner = state.automaticRunner?.runner
   if (runner == null) return undefined
   const { currentInning, isTopInning } = state.liveData.linescore
-  const half = isTopInning ? 'top' : 'bottom'
-  const { allPlays } = state.liveData.plays
-  const first = allPlays.findIndex(
-    play =>
-      play.about.inning === currentInning && play.about.halfInning === half
-  )
   return {
-    id: `runner-${currentInning}-${half}`,
-    at: 2 * (first < 0 ? allPlays.length : first),
+    id: `runner-${currentInning}-${isTopInning ? 'top' : 'bottom'}`,
+    at: halfStartMark(state),
     text: sprintf(
       lstrings.scoring_rule_notice_extra_runner,
       state.gameData.players[runner]?.fullName ?? ''
@@ -151,10 +157,18 @@ export function unseenNotice(
   return notices.find(each => each.at > done)
 }
 
-/** The newest mark a notice of this game can have: its last play, or its runner. */
+/**
+ * The newest mark a notice of this game can have: its last play's, or that of
+ * the runner its half started with, even once he is moved and no longer named.
+ */
 export function newestMark(state: GameState): number {
   const last = state.liveData.plays.allPlays.at(-1)?.about.atBatIndex ?? -1
-  return Math.max(2 * last + 1, runnerNoticeOf(state)?.at ?? -1)
+  const rule = rulesOf(state).rules.extraInningRunner
+  const started =
+    rule != null &&
+    state.liveData.linescore.currentInning >= rule.fromInning &&
+    state.automaticRunner?.runner !== null
+  return Math.max(2 * last + 1, started ? halfStartMark(state) : -1)
 }
 
 /**

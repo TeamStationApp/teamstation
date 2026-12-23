@@ -733,12 +733,21 @@ export function untouchedAutomaticRunner(state: GameState): number | null {
 }
 
 /**
- * Takes the automatic runner off second, with his row and his event. A half
- * whose first spot was empty placed him in that spot's play, which is filed
- * and keeps them.
+ * Takes the automatic runner off second, with his row and his event, and those
+ * of the courtesy runners who led from him to `runner`: they ran for a man who
+ * is no longer there. A half whose first spot was empty placed him in that
+ * spot's play, which is filed and keeps his.
  */
 function takeBackAutomaticRunner(ctx: Ctx, runner: number): void {
   const play = current(ctx)
+  const dropped = new Set<number>()
+  let ranFor = runner
+  for (const event of [...play.playEvents].reverse()) {
+    if (event.replacedPlayer == null || event.player.id !== ranFor) continue
+    ranFor = event.replacedPlayer.id
+    // A pinch runner took a place in the order, and keeps it.
+    if (event.details.code === 'ts_courtesy_runner') dropped.add(event.index)
+  }
   const at = play.runners.findIndex(
     row => row.details.movementReason === PLACED && row.movement.end === 2
   )
@@ -746,36 +755,91 @@ function takeBackAutomaticRunner(ctx: Ctx, runner: number): void {
     const event = play.runners[at].details.playIndex
     play.runners.splice(at, 1)
     play.source.teamstation.runnerActions?.splice(at, 1)
-    if (event != null) dropEvents(ctx, new Set([event]))
+    if (event != null) dropped.add(event)
   }
+  dropEvents(ctx, dropped)
   setBase(ctx, runner, 0)
   ctx.charges.delete(runner)
   delete ctx.state.automaticRunner
 }
 
 /**
- * A pitcher changed at the start of a half the rules start with a runner
- * begins it: its counts start again with him, and whoever was put on base for
- * it is charged to him. A half set by hand with outs on the board was under
- * way, and its runners stay with their pitcher.
+ * The runners on base who were put there to start a half the rules start with
+ * a runner, until its first pitch. Nobody has batted yet, so a charge that
+ * reads as reached on an error can only be a placed man's (`placedCharge`),
+ * and the game keeps it with his base: a man an override brings from another
+ * half, or corrects onto a base, has none.
  */
-function rechargePlacedRunners(ctx: Ctx): void {
+function placedToStart(ctx: Ctx): number[] {
   const { state } = ctx
-  const l = line(ctx)
-  const half = l.isTopInning ? 'top' : 'bottom'
+  if (extraInningRunnerOf(state) == null || !halfUnbegun(state)) return []
+  return baseIds(state).filter(
+    (id): id is number =>
+      id != null && chargeOf(state, ctx.charges, id).reachedOnError
+  )
+}
+
+/**
+ * An override has set the half as it starts: nothing played, nobody out but
+ * the empty spots due first, and no count yet.
+ */
+function setAtStart(state: GameState): boolean {
+  const { currentInning, isTopInning, outs, balls, strikes } =
+    state.liveData.linescore
+  const { startBalls, startStrikes } = rulesOf(state).rules
+  const half = isTopInning ? 'top' : 'bottom'
   const automaticOuts = state.liveData.plays.allPlays.filter(
     play =>
       play.result.eventType === 'ts_automatic_out' &&
-      play.about.inning === l.currentInning &&
+      play.about.inning === currentInning &&
       play.about.halfInning === half
   ).length
-  if (
-    extraInningRunnerOf(state) == null ||
-    !halfUnbegun(state) ||
-    l.outs !== automaticOuts
+  return (
+    halfUnbegun(state) &&
+    outs <= automaticOuts &&
+    balls === startBalls &&
+    strikes === startStrikes
   )
-    return
-  const placed = baseIds(state).filter((id): id is number => id != null)
+}
+
+/**
+ * Records whom an override put on base to start a half the rules start with a
+ * runner, as one placed by hand is. In the half that was up, he is anybody new
+ * beside or in place of the men placed before. In another half it is the
+ * runner the rules would have put there, alone on second. Anybody else was
+ * already running when the scorer caught up, and stays with his pitcher.
+ */
+function chargeOverridePlacements(ctx: Ctx, before: GameState): void {
+  const { state } = ctx
+  const automatic = extraInningRunnerOf(state)
+  if (automatic == null || !setAtStart(state)) return
+  const was = before.liveData.linescore
+  const now = state.liveData.linescore
+  const on = baseIds(state)
+  const sameHalf =
+    was.currentInning === now.currentInning &&
+    was.isTopInning === now.isTopInning
+  const placed = sameHalf
+    ? baseIds(before).every(
+        id => id == null || chargeOf(before, ctx.charges, id).reachedOnError
+      )
+      ? on.filter(id => !baseIds(before).includes(id))
+      : []
+    : on[0] == null && on[1] === automatic && on[2] == null
+      ? [automatic]
+      : []
+  for (const runner of placed)
+    if (runner != null) ctx.charges.set(runner, placedCharge(state))
+}
+
+/**
+ * A pitcher changed at the start of a half the rules start with a runner
+ * begins it: its counts start again with him, and the men placed to start it
+ * are charged to him, whatever the outs and the count are corrected to. Any
+ * other runner stays with his pitcher.
+ */
+function rechargePlacedRunners(ctx: Ctx): void {
+  const placed = placedToStart(ctx)
   if (placed.length === 0) return
   const pitcher = ctx.state.liveData.linescore.defense.P
   if (pitcher == null || halfPitcher(ctx.state)?.id === pitcher.id) return
@@ -3896,6 +3960,7 @@ function gameFlow(ctx: Ctx, action: GameFlowAction): void {
   })
   // Runners put on base in a new half are charged to its pitcher.
   if (line(ctx).errorlessOuts == null) ctx.charges.clear()
+  chargeOverridePlacements(ctx, state)
   // The man set on second in place of the untouched automatic runner stands
   // in for him, as one placed by hand does.
   const automatic = untouchedAutomaticRunner(state)
@@ -3905,13 +3970,11 @@ function gameFlow(ctx: Ctx, action: GameFlowAction): void {
     ctx.state.automaticRunner != null &&
     second !== automatic
   ) {
-    if (second == null) delete ctx.state.automaticRunner
-    else {
-      if (!baseIds(state).includes(second))
-        ctx.charges.set(second, placedCharge(ctx.state))
-      ctx.state.automaticRunner = { runner: second }
-    }
+    if (second == null || !placedToStart(ctx).includes(second))
+      delete ctx.state.automaticRunner
+    else ctx.state.automaticRunner = { runner: second }
   }
+  rechargePlacedRunners(ctx)
   const saved = ctx.state.beforeRunning
   if (saved != null) {
     saved.bases = chargedBases(ctx)

@@ -3,7 +3,11 @@ import { describe, it } from 'mocha'
 
 import { rulesForGame } from '../../common/gameRules/forGame'
 import { PRESETS } from '../../common/gameRules/presets'
-import { EMPTY_SPOT, type GamePlay } from '../../common/scoring/state'
+import {
+  copyState,
+  EMPTY_SPOT,
+  type GamePlay
+} from '../../common/scoring/state'
 import { after, F, game } from '../../test/scoringGames'
 import { scoringSession } from '../../test/scoringSession'
 import { lstrings } from '../locales/strings'
@@ -151,6 +155,36 @@ describe('a rule’s notice', function () {
     expect(newestMark(hit)).to.be.at.least(done)
     // Undone, the home run can be said again.
     expect(newestMark(opening)).to.be.below(done)
+  })
+
+  it('keeps the runner’s notice put away when he is moved and moved back', function () {
+    const chain = {
+      presetId: 'baseball' as const,
+      rules: {
+        ...PRESETS.baseball.rules,
+        extraInningRunner: { fromInning: 2 }
+      }
+    }
+    const opening = game()
+    opening.gameData.rules = rulesForGame({
+      homeRules: chain,
+      awayRules: chain
+    })
+    const end = { type: 'gameFlow', kind: 'endHalf' } as const
+    const half = after(opening, end, end)
+    const [{ at: done }] = ruleNoticesOf(half)
+    const runner = half.automaticRunner!.runner!
+    const place = { type: 'gameFlow', kind: 'placeRunner', runner } as const
+    const moved = after(half, { ...place, base: '3B' })
+    expect(ruleNoticesOf(moved)).deep.equals([])
+    // The mark stays, so taking the move back brings no notice.
+    expect(newestMark(moved)).to.be.at.least(done)
+    // Taken back past the half's start, he can be named again.
+    expect(newestMark(after(opening, end))).to.be.below(done)
+    // While he waits for the half's first play he is still to be named.
+    const waiting = copyState(half)
+    waiting.automaticRunner = { runner: null }
+    expect(newestMark(waiting)).to.be.below(done)
   })
 
   it('is shown after an earlier one of the same action is done', function () {

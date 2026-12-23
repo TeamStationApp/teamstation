@@ -5,6 +5,7 @@ import {
   projectScoringGame,
   scoringIdsIn
 } from '../../server/scoring/projection'
+import { expandedGameStatLines } from '../../server/stats/expandedStats'
 import {
   after,
   ball,
@@ -1026,6 +1027,286 @@ describe('an empty spot at the edges', function () {
       change
     )
     expect(responsible(caught)?.first?.id).not.equals(pitching)
+  })
+
+  describe('a pitcher who comes in before a half’s first pitch', function () {
+    const change = (player: number): ScoringAction => ({
+      type: 'lineup',
+      kind: 'position',
+      side: 'home',
+      position: 'P',
+      player
+    })
+    const override = (
+      set: Omit<Extract<ScoringAction, { type: 'gameFlow' }>, 'type' | 'kind'>
+    ): ScoringAction => ({ type: 'gameFlow', kind: 'override', ...set })
+    const placed = (
+      runner: number,
+      base: '1B' | '2B' | '3B'
+    ): ScoringAction => ({
+      type: 'gameFlow',
+      kind: 'placeRunner',
+      runner,
+      base
+    })
+    const courtesy: ScoringAction = {
+      type: 'lineup',
+      kind: 'runner',
+      side: 'away',
+      player: 9,
+      base: '2B'
+    }
+    const pinch: ScoringAction[] = [
+      arrives(50),
+      {
+        type: 'lineup',
+        kind: 'substitute',
+        side: 'away',
+        player: 50,
+        replaces: 4
+      }
+    ]
+    /** Who each runner is charged to: the team, the old pitcher or the new. */
+    const charged = (
+      start: GameState,
+      ...actions: ScoringAction[]
+    ): Array<'old' | 'new' | 'team' | null> => {
+      const { defense } = start.liveData.boxscore.teams.home
+      let state = start
+      // An override says who is on base: whoever was, unless it names others.
+      for (const action of actions)
+        state = after(
+          state,
+          action.type === 'gameFlow' && action.kind === 'override'
+            ? { bases: bases(state), ...action }
+            : action
+        )
+      const { responsiblePitcher } = state.liveData.linescore.offense
+      return (['first', 'second', 'third'] as const).map(base => {
+        const id = responsiblePitcher?.[base]?.id
+        return id == null
+          ? null
+          : id === defense.P
+            ? 'old'
+            : id === defense.CF
+              ? 'new'
+              : 'team'
+      })
+    }
+    for (const toTeam of [false, true]) {
+      const rule = {
+        extraInningRunner: { fromInning: 2 },
+        tiebreakerRunChargedToTeam: toTeam
+      }
+      const own = toTeam ? 'team' : 'new'
+      const half = (order = [1, 2, 3, 4], due = 0): GameState => {
+        const state = withOrder(order, rule)
+        state.liveData.boxscore.teams.away.battingIndex = due
+        return after(state, endHalf, endHalf)
+      }
+      const who = toTeam ? 'the team' : 'him'
+
+      it(`leaves ${who} the men put on to start it, on any base and by any way`, function () {
+        const start = half()
+        const pitching = start.liveData.boxscore.teams.home.defense.CF!
+        const { P } = start.liveData.boxscore.teams.home.defense
+        const cases: Array<[string, ScoringAction[], unknown[]]> = [
+          ['himself', [], [null, own, null]],
+          ['another man', [placed(2, '2B')], [null, own, null]],
+          [
+            'another man by override',
+            [override({ bases: [null, 2, null] })],
+            [null, own, null]
+          ],
+          ['moved', [placed(4, '3B')], [null, null, own]],
+          [
+            'moved by override',
+            [override({ bases: [null, null, 4] })],
+            [null, null, own]
+          ],
+          ['a second man', [placed(2, '1B')], [own, own, null]],
+          [
+            'a second man by override',
+            [override({ bases: [2, 4, null] })],
+            [own, own, null]
+          ],
+          ['a courtesy runner', [courtesy], [null, own, null]],
+          ['a pinch runner', pinch, [null, own, null]],
+          [
+            'one moved, then joined',
+            [placed(4, '3B'), override({ bases: [2, null, 4] })],
+            [own, null, own]
+          ]
+        ]
+        for (const [name, setup, expected] of cases) {
+          expect(charged(start, ...setup, change(pitching)), name).deep.equals(
+            expected
+          )
+          // The pitcher named by an override begins the half the same way.
+          expect(
+            charged(start, ...setup, override({ pitcher: pitching })),
+            `${name}, by override`
+          ).deep.equals(expected)
+          // Changed back, the first pitcher begins it after all.
+          expect(
+            charged(start, ...setup, change(pitching), change(P!)),
+            `${name}, changed back`
+          ).deep.equals(expected.map(to => (to === 'new' ? 'old' : to)))
+        }
+        // A half set as it starts, in another inning, has the same runner.
+        expect(
+          charged(
+            start,
+            override({
+              inning: 3,
+              top: true,
+              batter: 1,
+              bases: [null, 4, null]
+            }),
+            change(pitching)
+          )
+        ).deep.equals([null, own, null])
+        // From the first pitch he inherits them.
+        const inherited = charged(start, ball, change(pitching))
+        expect(inherited).deep.equals([null, toTeam ? 'team' : 'old', null])
+      })
+
+      it(`leaves ${who} the runner whatever the outs and the count are corrected to`, function () {
+        const opened = half([1, 2, 3, E], 3)
+        expect(outs(opened)).equals(1)
+        const pitching = opened.liveData.boxscore.teams.home.defense.CF!
+        for (const [start, set] of [
+          [opened, { outs: 0 }],
+          [opened, { outs: 2 }],
+          [half(), { outs: 1 }],
+          [half(), { balls: 2, strikes: 1 }]
+        ] as const)
+          expect(
+            charged(start, override(set), change(pitching)),
+            JSON.stringify(set)
+          ).deep.equals([null, own, null])
+      })
+
+      it(`keeps with their pitcher the runners of a half under way, for ${who} none`, function () {
+        const start = half()
+        const pitching = start.liveData.boxscore.teams.home.defense.CF!
+        const on = { bases: [2, 3, 4] }
+        const inherited = ['old', 'old', 'old']
+        // Caught up to in another half, with nobody out or some out.
+        for (const set of [
+          { inning: 3, top: true, outs: 0, balls: 2, strikes: 1, batter: 1 },
+          { inning: 3, top: true, outs: 0, batter: 1 },
+          { inning: 3, top: true, outs: 2, batter: 1 }
+        ])
+          expect(
+            charged(start, override({ ...set, ...on }), change(pitching)),
+            JSON.stringify(set)
+          ).deep.equals(inherited)
+        // A man then corrected onto a base was running too.
+        expect(
+          charged(
+            start,
+            override({ inning: 3, top: true, batter: 1, ...on }),
+            override({ bases: [null, 3, 4] }),
+            override({ bases: [2, 3, 4] }),
+            change(pitching)
+          )
+        ).deep.equals(inherited)
+        // In the same half only the runner already put on is his.
+        const own4 = toTeam ? 'team' : 'new'
+        for (const set of [{ outs: 1 }, { balls: 2, strikes: 1 }])
+          expect(
+            charged(
+              start,
+              override({ ...set, bases: [3, 4, null] }),
+              change(pitching)
+            ),
+            JSON.stringify(set)
+          ).deep.equals(['old', own4, null])
+      })
+    }
+
+    it('changes nothing in an inning the rules start with nobody', function () {
+      const start = after(
+        withOrder([1, 2, 3, 4], {
+          extraInningRunner: { fromInning: 8 },
+          tiebreakerRunChargedToTeam: false
+        }),
+        endHalf,
+        endHalf,
+        placed(4, '2B')
+      )
+      const pitching = start.liveData.boxscore.teams.home.defense.CF!
+      expect(charged(start, change(pitching))).deep.equals([null, 'old', null])
+    })
+  })
+
+  it('leaves no courtesy runner behind when another man takes the place of the one he ran for', function () {
+    const state = withOrder([1, 2, 3, 4], {
+      extraInningRunner: { fromInning: 2 }
+    })
+    const runs = (player: number): ScoringAction => ({
+      type: 'lineup',
+      kind: 'runner',
+      side: 'away',
+      player,
+      base: '2B'
+    })
+    const place: ScoringAction = {
+      type: 'gameFlow',
+      kind: 'placeRunner',
+      runner: 2,
+      base: '2B'
+    }
+    for (const ran of [[runs(9)], [runs(9), runs(8)]]) {
+      const half = after(state, endHalf, endHalf, ...ran, place)
+      const play = half.liveData.plays.currentPlay!
+      expect(bases(half)).deep.equals([null, 2, null])
+      expect(play.playEvents.map(event => event.details.code)).deep.equals([
+        'placed_runner'
+      ])
+      expect(play.playEvents.map(event => event.index)).deep.equals([0])
+      expect(play.runners.map(row => row.details.runner.id)).deep.equals([2])
+      expect(play.runners[0].details.playIndex).equals(0)
+    }
+    // The man who runs for the new one is his own.
+    const again = after(state, endHalf, endHalf, runs(9), place, runs(8))
+    expect(
+      again.liveData.plays.currentPlay!.playEvents.map(
+        event => event.details.code
+      )
+    ).deep.equals(['placed_runner', 'ts_courtesy_runner'])
+    // Once the new one is home, the stored plays say whom the pitcher left on.
+    const full = withOrder([1, 2, 3, 4, 5, 6], {
+      extraInningRunner: { fromInning: 2 },
+      tiebreakerRunChargedToTeam: false
+    })
+    const { plays } = saved(full, [
+      endHalf,
+      endHalf,
+      runs(9),
+      { ...place, runner: 5 },
+      ...single,
+      { type: 'runnerMovement', runner: 5, to: 'home' },
+      close,
+      ...strikeout,
+      close,
+      ...strikeout,
+      close,
+      ...strikeout,
+      close
+    ])
+    const { away, home } = state.gameData.teams
+    const told = expandedGameStatLines(
+      plays,
+      { homeTeamId: String(home.id), awayTeamId: String(away.id) },
+      new Set(Object.keys(state.gameData.players).map(Number))
+    )
+    if (told.kind !== 'lines') throw new Error(told.detail)
+    const pitching = state.liveData.boxscore.teams.home.defense.P
+    expect(
+      told.lines.find(each => each.gumboId === pitching)?.extra.lob
+    ).equals(1)
   })
 
   it('tells dictation who takes the next pitch while the spot waits', function () {
