@@ -24,6 +24,7 @@ import {
   tapLabel,
   tapText
 } from '../../../rigs/schedule/divisionStages'
+import { scrollToGrid } from '../../../rigs/schedule/gridOnPhone'
 import { gone, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
 
 /**
@@ -257,6 +258,7 @@ async function tabletConstraints(ctx: HarnessContext): Promise<void> {
   const weekdays = `${names.regular} Most games a team plays on weekdays in a week`
   const weekend = `${names.regular} Most games a team plays on the weekend in a week`
   await visit(stagePaths(ids).scheduler)
+  await scrollToGrid(m)
   await m.assertVisible({ text: literal(`${weekdays}: 200`), timeout: 30000 })
   await tap(`${weekdays}: 200`)
   // The number is selected, so what is typed replaces it.
