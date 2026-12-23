@@ -114,11 +114,6 @@ async function render(
     )
   })
 }
-afterEach(async function () {
-  await settle(() => root?.unmount())
-  root = undefined
-})
-
 /** Sizes the window, as the breakpoint reads it; returns the undo. */
 function windowWidth(width: number): () => void {
   const old = Object.getOwnPropertyDescriptor(
@@ -240,6 +235,12 @@ describe('the person Message hero action', function () {
   // The test page's own answer is to reduce motion.
   beforeEach(async () => {
     await rememberMotion(false)
+  })
+  // Inside the suite, so that a sheet unmounts before the shared hook empties
+  // the page from under it.
+  afterEach(async function () {
+    await settle(() => root?.unmount())
+    root = undefined
   })
   afterEach(async () => {
     await restoreMotion()

@@ -4,7 +4,7 @@ import {
   type ChatAttentionSession,
   newAttentionSession
 } from './chatAttentionModel'
-import type { PickedFile } from './chatFileTypes'
+import type { PickedFile, StagedFile } from './chatFileTypes'
 import { type MentionToken, sameMentionTokens } from './chatMentionsModel'
 import type { MessageView } from './engine/apply'
 import { UnconfirmedChatPost } from './engine/context'
@@ -14,7 +14,7 @@ export const CHAT_WIDE_WIDTH = 960
 export interface ChatDraft {
   text: string
   mentionTokens?: MentionToken[]
-  picked: PickedFile[]
+  picked: StagedFile[]
   replyTo?: MessageView
   editing?: MessageView
   scrollOffset: number
@@ -55,6 +55,26 @@ const samePickedFiles = (
   before.length === after.length &&
   before.every((file, index) => file === after[index])
 let nextDraftOwner = 0
+let preparations = 0
+
+/**
+ * The next pick's number, for the ids of the files it stages. Never reset:
+ * a draft outlives the screen that staged its files.
+ */
+export function nextPreparation(): number {
+  return preparations++
+}
+
+/** A pick's files, each with an id of its own (`StagedFile`). */
+export function stageFiles(
+  preparation: number,
+  files: readonly PickedFile[]
+): StagedFile[] {
+  return files.map((file, index) => ({
+    ...file,
+    stagedId: `${preparation}:${index}`
+  }))
+}
 export interface ChatSubmission {
   retry?: () => Promise<unknown>
   readonly draft: ChatDraft
