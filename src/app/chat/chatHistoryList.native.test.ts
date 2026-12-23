@@ -11,6 +11,15 @@ import type {
   ChatHistoryKeyboard,
   ChatHistoryListProps
 } from './chatHistoryListTypes'
+import {
+  hideKeyboard,
+  openPhone,
+  type Phone,
+  type PhoneState,
+  REST,
+  showKeyboard,
+  type Step
+} from './composerLift.test.helpers'
 
 /**
  * The phone's history list over stand-ins for Legend List's keyboard
@@ -27,8 +36,6 @@ describe('native virtualized chat history', function () {
   let listProps: Record<string, unknown> = {}
   const calls: string[] = []
   const listeners: Array<() => void> = []
-  const endListeners = new Set<(atEnd: boolean) => void>()
-  let atEnd = false
   /** When set, Legend holds the next scrollToOffset until the test settles it. */
   let heldOffset:
     { resolve: () => void; reject: (error: Error) => void } | undefined
@@ -54,14 +61,7 @@ describe('native virtualized chat history', function () {
     },
     getState: () => ({
       positionByKey: () => 12,
-      isAtEnd: atEnd,
-      listen: (name: string, callback: (value?: boolean) => void) => {
-        if (name === 'isAtEnd') {
-          endListeners.add(callback)
-          return () => {
-            endListeners.delete(callback)
-          }
-        }
+      listen: (_name: string, callback: () => void) => {
         listeners.push(callback)
         return () => {
           listeners.splice(listeners.indexOf(callback), 1)
@@ -88,8 +88,13 @@ describe('native virtualized chat history', function () {
         get value() {
           return derive()
         }
-      })
+      }),
+      // Read only on Android with a lift, which the phone below has.
+      useAnimatedReaction: () => {},
+      useAnimatedRef: () => () => null,
+      useScrollOffset: () => ({ value: 0 })
     })
+    stand('react-native-worklets', { scheduleOnUI: () => {} })
     stand('react-native-keyboard-controller', {
       KeyboardProvider: (props: {
         enabled: boolean
@@ -159,7 +164,6 @@ describe('native virtualized chat history', function () {
     providers.length = 0
     calls.length = 0
     platform.OS = 'android'
-    atEnd = false
     holdOffsets = false
     heldOffset = undefined
   })
@@ -239,6 +243,7 @@ describe('native virtualized chat history', function () {
   }
 
   it('holds the existing keyboard inset while the source panel replaces the keyboard', async function () {
+    platform.OS = 'ios'
     const { element, state } = harness()
     await mount(element)
     const layout: Parameters<ChatHistoryKeyboard['onComposerLayout']>[0] =
@@ -279,6 +284,7 @@ describe('native virtualized chat history', function () {
   })
 
   it('pads the end for the floating composer and lifts with the keyboard only at the end', async function () {
+    platform.OS = 'ios'
     const { element, state } = harness({ initialScroll: 'end' })
     await mount(element)
     const inset = listProps.contentInsetEndAdjustment as { value: number }
@@ -307,27 +313,12 @@ describe('native virtualized chat history', function () {
     ).equals('msg_1')
   })
 
-  it('keeps the Android end row above the keyboard and leaves an earlier reader in place', async function () {
-    atEnd = true
-    await mount(harness().element)
-    expect(listProps.keyboardLiftBehavior).equals('always')
-    await act(async () => {
-      for (const update of endListeners) update(false)
-    })
-    expect(listProps.keyboardLiftBehavior).equals('whenAtEnd')
-    await act(async () => {
-      for (const update of endListeners) update(true)
-    })
-    expect(listProps.keyboardLiftBehavior).equals('always')
-    await act(async () => {
-      root!.unmount()
-    })
-    root = undefined
-    expect(endListeners.size).equals(0)
-    platform.OS = 'ios'
-    await mount(harness().element)
-    expect(listProps.keyboardLiftBehavior).equals('whenAtEnd')
-    expect(endListeners.size).equals(0)
+  it('asks the library to lift the rows only for a reader at the end', async function () {
+    for (const os of ['android', 'ios']) {
+      platform.OS = os
+      await mount(harness().element)
+      expect(listProps.keyboardLiftBehavior).equals('whenAtEnd')
+    }
   })
 
   it('leaves a saved reader to measured restoration and lays out newly pinned rows at once', async function () {
@@ -349,6 +340,7 @@ describe('native virtualized chat history', function () {
   })
 
   it('scrolls, measures and reports through the native scroll view', async function () {
+    platform.OS = 'ios'
     const { element, state } = harness()
     await mount(element)
     const handle = state.handle.current!
@@ -458,5 +450,667 @@ describe('native virtualized chat history', function () {
       true
     ])
     expect(host!.textContent).equals('History')
+  })
+})
+
+/** The field's foot to the history's end: half a gap, the composer, a gap. */
+const ABOVE = 52 + 16
+
+describe('the Android history’s end', function () {
+  let phone: Phone
+  afterEach(async function () {
+    await phone.unmount()
+    phone.restore()
+  })
+  const open = async (state: Partial<PhoneState> = {}): Promise<void> => {
+    phone = await openPhone({ state })
+    phone.writes.length = 0
+    phone.insets.length = 0
+  }
+  /** Every step's last row stands on the composer. */
+  const expectTogether = (steps: Step[], away = 0): void => {
+    for (const step of steps)
+      expect(step.rows - step.foot).closeTo(ABOVE - away, 0.01)
+  }
+  const writes = (): string[] =>
+    phone.writes.filter(write => write.startsWith('end '))
+  /** The furthest the list may scroll with the composer where it is. */
+  const last = (): number => 2000 - 800 + phone.step().foot + ABOVE
+  const touch = {
+    begin: () => {
+      phone.list().onScrollBeginDrag({})
+    },
+    lift: () => {
+      phone.list().onScrollEndDrag({})
+    },
+    stop: () => {
+      phone.list().onMomentumScrollEnd({})
+    },
+    tap: () => {
+      phone.list().onTouchEnd()
+    }
+  }
+
+  it('moves with the field at every step, by keyboard and by drawer', async function () {
+    await open()
+    expectTogether([phone.step()])
+    expectTogether(await showKeyboard(phone))
+    expectTogether(await hideKeyboard(phone))
+    // Keyboard to drawer and back, then a reply from the drawer.
+    await showKeyboard(phone)
+    await phone.set({ panel: true, handoff: true })
+    expectTogether([phone.step(), ...(await hideKeyboard(phone))])
+    phone.lift().expectKeyboard()
+    await phone.set({ panel: false, returning: true })
+    await phone.set({ keyboard: 300 })
+    expectTogether(await phone.slide(0, 300))
+    await phone.set({ returning: false })
+    expectTogether([phone.step(), ...(await phone.run(50))])
+    await phone.set({ panel: true, handoff: true })
+    await hideKeyboard(phone)
+    phone.lift().expectKeyboard()
+    await phone.set({ panel: false })
+    await phone.set({ keyboard: 300 })
+    expectTogether([...(await phone.slide(0, 300)), ...(await phone.run(50))])
+    expectTogether(await hideKeyboard(phone))
+    // A drawer with no keyboard, its field tapped, the dock measured.
+    await phone.set({ panel: true, handoff: false })
+    expectTogether([phone.step(), ...(await phone.run(250))])
+    phone.lift().expectKeyboard()
+    await phone.set({ panel: false, returning: true })
+    await phone.set({ keyboard: 300, returning: false })
+    expectTogether([...(await phone.slide(0, 300)), ...(await phone.run(50))])
+    expectTogether(await hideKeyboard(phone))
+    // Opened over a keyboard half way up, and closed for nothing.
+    await phone.keyboard('onStart', 300)
+    await phone.set({ keyboard: 300 })
+    await phone.keyboard('onMove', 150, 0.5)
+    await phone.set({ panel: true, handoff: true })
+    const over = [phone.step()]
+    await phone.set({ keyboard: undefined })
+    over.push(...(await phone.slide(150, 0)), ...(await phone.run(250)))
+    expectTogether(over)
+    await phone.set({ panel: false })
+    expectTogether([phone.step(), ...(await phone.run(250))])
+    expect(phone.step().foot).closeTo(REST, 0.01)
+  })
+
+  for (const height of [340, 240])
+    it(`moves with the field from a guessed drawer to a ${height}-point keyboard`, async function () {
+      await open()
+      await phone.set({ panel: true })
+      await phone.run(250)
+      phone.lift().expectKeyboard()
+      await phone.set({ panel: false })
+      await phone.set({ keyboard: height, dock: height })
+      const steps = await phone.slide(0, height)
+      steps.push(...(await phone.run(250)))
+      expectTogether(steps)
+      expect(phone.step().foot).closeTo(height + 8, 0.01)
+    })
+
+  it('sets the inset at the ends of a motion and scrolls on its frames', async function () {
+    await open()
+    await showKeyboard(phone)
+    expect(phone.insets).deep.equals([308 + ABOVE])
+    await hideKeyboard(phone)
+    await phone.set({ panel: true })
+    await phone.run(300)
+    expect(phone.insets.map(Math.round)).deep.equals([
+      308 + ABOVE,
+      REST + ABOVE,
+      308 + ABOVE
+    ])
+    // Settled, nothing writes.
+    phone.writes.length = 0
+    await phone.run(300)
+    expect(phone.writes).deep.equals([])
+    // A second motion during the first, and a message in each.
+    await phone.set({ panel: false })
+    await phone.run(50)
+    await phone.set({ panel: true })
+    const steps = await phone.run(50)
+    await phone.set({ content: 2060 })
+    phone.handle().scrollToEnd({ animated: false })
+    steps.push(...(await phone.run(10)), ...(await phone.run(250)))
+    expectTogether(steps.slice(0, 5))
+    expectTogether([phone.step()])
+    phone.lift().expectKeyboard()
+    await phone.set({ panel: false })
+    await phone.set({ content: 2100 })
+    await phone.run(20)
+    expectTogether([phone.step()])
+  })
+
+  it('follows a message whose scroll lands in the frame a motion starts', async function () {
+    for (const opener of ['drawer', 'keyboard'] as const) {
+      await phone?.unmount()
+      phone?.restore()
+      await open()
+      await phone.set({ content: 2100 })
+      phone.handle().scrollToEnd({ animated: false })
+      if (opener === 'keyboard') await showKeyboard(phone)
+      else {
+        await phone.set({ panel: true })
+        await phone.run(300)
+      }
+      expectTogether([phone.step()])
+      expect(phone.step().foot, opener).greaterThan(REST + 100)
+    }
+  })
+
+  it('keeps a reader near the end where they are from it, and leaves one further up', async function () {
+    await open()
+    await phone.drag(phone.offset() - 40)
+    expectTogether(await showKeyboard(phone), 40)
+    expectTogether(await hideKeyboard(phone), 40)
+    await phone.drag(last() - 49)
+    phone.writes.length = 0
+    const from = phone.offset()
+    await showKeyboard(phone)
+    await hideKeyboard(phone)
+    expect(phone.offset()).equals(from)
+    expect(writes()).deep.equals([])
+    // One who reads past where the closing leaves the end is brought to it.
+    await showKeyboard(phone)
+    await phone.drag(last() - 100)
+    await hideKeyboard(phone)
+    expect(phone.offset()).closeTo(last(), 0.01)
+    // They send during a motion: they are followed too.
+    await phone.drag(last() - 300)
+    await phone.keyboard('onStart', 300)
+    await phone.set({ keyboard: 300 })
+    await phone.keyboard('onMove', 150, 0.5)
+    phone.handle().scrollToEnd({ animated: false })
+    await phone.keyboard('onMove', 160, 160 / 300)
+    const steps = [await phone.keyboard('onMove', 200, 2 / 3)]
+    steps.push(await phone.keyboard('onMove', 250, 250 / 300))
+    steps.push(await phone.keyboard('onEnd', 300), ...(await phone.run(30)))
+    expectTogether(steps)
+  })
+
+  it('writes a step again once its new range is there', async function () {
+    await open()
+    await phone.set({ controls: 92 })
+    await phone.run(20)
+    expect(writes().length).at.least(2)
+    expect(phone.step().rows).closeTo(REST + 92 + 16, 0.01)
+    await phone.set({ rest: 140 })
+    await phone.run(20)
+    expect(phone.step().rows).closeTo(140 + 92 + 16, 0.01)
+  })
+
+  it('leaves a short conversation’s rows until the composer reaches them', async function () {
+    await open({ content: 600 })
+    const check = (steps: Step[]): void => {
+      for (const step of steps)
+        expect(step.rows - 200).closeTo(
+          Math.max(0, step.foot + ABOVE - 200),
+          0.01
+        )
+    }
+    check(await showKeyboard(phone))
+    expect(phone.offset()).closeTo(308 + ABOVE - 200, 0.01)
+    check(await hideKeyboard(phone))
+    expect(phone.offset()).equals(0)
+    await phone.set({ panel: true })
+    check(await phone.run(250))
+    await phone.set({ panel: false })
+    check(await phone.run(250))
+    expect(phone.offset()).equals(0)
+  })
+
+  it('leaves the list to a finger and its momentum while the end moves', async function () {
+    await open()
+    await phone.set({ panel: true })
+    await phone.run(50)
+    touch.begin()
+    phone.writes.length = 0
+    await phone.drag(phone.offset() - 90)
+    await phone.run(30)
+    expect(phone.insets.at(-1), 'the inset is the end').closeTo(
+      phone.step().foot + ABOVE,
+      0.01
+    )
+    touch.lift()
+    await phone.run(30)
+    expect(writes()).deep.equals([])
+    // It stops near the end, and is followed from there.
+    await phone.drag(last() - 40)
+    touch.stop()
+    const away = ABOVE - (phone.step().rows - phone.step().foot)
+    expect(away).within(30, 48)
+    expectTogether(await phone.run(250), away)
+
+    // Further away nothing more is written; and a held drawer is the same.
+    phone.lift().expectKeyboard()
+    await phone.set({ panel: false })
+    touch.begin()
+    touch.lift()
+    await phone.drag(last() - 60)
+    touch.stop()
+    phone.writes.length = 0
+    await phone.set({ keyboard: 300, dock: 300 })
+    await phone.slide(0, 300)
+    await phone.run(50)
+    expect(writes()).deep.equals([])
+    // A tap that stops the momentum ends the drag too.
+    touch.begin()
+    touch.lift()
+    await phone.drag(last())
+    touch.tap()
+    expectTogether(await hideKeyboard(phone))
+    // A tap with no drag changes nothing.
+    touch.tap()
+    expectTogether([phone.step()])
+  })
+
+  for (const kind of ['Go to latest', 'a jump'] as const)
+    it(`leaves the list to a finger that cut ${kind} short`, async function () {
+      for (const twice of [false, true])
+        for (let at = 0; at <= 24; at += 3) {
+          await phone?.unmount()
+          phone?.restore()
+          await open()
+          await showKeyboard(phone)
+          await phone.drag(last() - 150)
+          if (kind === 'a jump')
+            phone
+              .handle()
+              .scrollToJump({ y: last() - 10, animated: true })
+              .catch(() => undefined)
+          else phone.history().scrollToEnd(phone.handle(), true)
+          await phone.run(at * 10)
+          // Android's own order: the drag, and then the end of what it stopped.
+          for (let time = 0; time < (twice ? 2 : 1); time++) {
+            touch.begin()
+            touch.stop()
+          }
+          await phone.drag(last() - 30)
+          phone.writes.length = 0
+          await phone.keyboard('onStart', 0)
+          await phone.set({ keyboard: undefined })
+          for (let step = 9; step >= 0; step--) {
+            const to = phone.offset() - 26
+            await phone.drag(to)
+            await phone.keyboard('onMove', step * 30, step / 10)
+            expect(phone.offset(), `${kind}, frame ${at}`).closeTo(to, 0.01)
+          }
+          expect(writes(), `${kind}, frame ${at}`).deep.equals([])
+          touch.lift()
+          await phone.drag(phone.offset() - 40)
+          touch.stop()
+          await phone.keyboard('onEnd', 0)
+          const left = phone.offset()
+          await phone.run(300)
+          expect(phone.offset(), `${kind}, let go`).closeTo(left, 0.01)
+        }
+    })
+
+  it('brings the rows down with a keyboard the drag closed', async function () {
+    await open()
+    for (const [up, lands] of [
+      [20, 0],
+      [260, 52]
+    ]) {
+      await showKeyboard(phone)
+      touch.begin()
+      await phone.drag(phone.offset() - up)
+      const steps = await hideKeyboard(phone)
+      touch.lift()
+      touch.stop()
+      for (const step of steps)
+        expect(step.rows, 'never past the end').at.most(
+          step.foot + ABOVE + 0.01
+        )
+      await phone.run(30)
+      expect(last() - phone.offset()).closeTo(lands, 0.01)
+      await phone.drag(last())
+    }
+  })
+
+  for (const opener of ['keyboard', 'drawer'] as const) {
+    const raise = async (): Promise<Step[]> => {
+      if (opener === 'keyboard') return await showKeyboard(phone)
+      await phone.set({ panel: true })
+      return [phone.step(), ...(await phone.run(250))]
+    }
+    it(`keeps a drag that is still moving as a ${opener} opens`, async function () {
+      await open()
+      touch.begin()
+      await phone.run(200)
+      await phone.drag(phone.offset() - 30)
+      phone.writes.length = 0
+      await raise()
+      expect(writes()).deep.equals([])
+    })
+    it(`takes a drag that went quiet as over when a ${opener} opens`, async function () {
+      await open()
+      touch.begin()
+      await phone.drag(phone.offset() - 30)
+      await phone.run(120)
+      expectTogether(await raise(), 30)
+      if (opener === 'keyboard') await hideKeyboard(phone)
+      else {
+        await phone.set({ panel: false })
+        await phone.run(250)
+      }
+      touch.begin()
+      await phone.drag(last() - 60)
+      await phone.run(120)
+      phone.writes.length = 0
+      await raise()
+      expect(writes()).deep.equals([])
+    })
+    it(`keeps a flick’s momentum as a ${opener} opens`, async function () {
+      await open()
+      touch.begin()
+      touch.lift()
+      await phone.run(200)
+      phone.writes.length = 0
+      await raise()
+      expect(writes()).deep.equals([])
+    })
+  }
+
+  it('keeps a reader at the end when a keyboard closes under a quiet drag', async function () {
+    await open()
+    await showKeyboard(phone)
+    touch.begin()
+    await phone.run(150)
+    expectTogether(await hideKeyboard(phone))
+  })
+
+  it('lets Go to latest finish its own scroll, then holds the end', async function () {
+    await open()
+    await phone.drag(200)
+    phone.writes.length = 0
+    phone.history().scrollToEnd(phone.handle(), true)
+    await showKeyboard(phone)
+    expect(phone.writes).deep.equals([])
+    await phone.landLatest()
+    await phone.run(30)
+    expect(writes().length).greaterThan(0)
+    expectTogether([phone.step()])
+    await hideKeyboard(phone)
+    // Nor is anything written once its own scroll is nearly there.
+    await phone.drag(last() - 40)
+    phone.history().scrollToEnd(phone.handle(), true)
+    phone.writes.length = 0
+    await showKeyboard(phone)
+    expect(phone.writes).deep.equals([])
+    await phone.landLatest()
+    await phone.run(30)
+    expectTogether([phone.step()])
+    // A drag before it lands leaves the list to the reader.
+    await phone.drag(200)
+    phone.history().scrollToEnd(phone.handle(), true)
+    touch.begin()
+    phone.writes.length = 0
+    await phone.landLatest()
+    await phone.run(30)
+    expect(phone.writes).deep.equals([])
+  })
+
+  it('takes Go to latest to an end that moved while Legend held the scroll', async function () {
+    await open()
+    await phone.drag(200)
+    const scroll = phone.holdScrolls()
+    phone.history().scrollToEnd(phone.handle(), true)
+    // An older page, more than a screen of it.
+    await phone.set({ content: 3500 })
+    scroll()
+    await phone.run(150)
+    expect(phone.offset(), 'on its way').lessThan(last() + 1400)
+    const steps = await phone.run(400)
+    expect(phone.offset()).equals(last() + 1500)
+    expect(
+      Math.max(
+        ...steps
+          .slice(1)
+          .map((step, at) => Math.abs(step.rows - steps[at].rows))
+      ),
+      'no step at its end'
+    ).lessThan(200)
+  })
+
+  it('leaves the list to a finger that cuts Go to latest short', async function () {
+    await open()
+    await showKeyboard(phone)
+    await phone.drag(200)
+    phone.history().scrollToEnd(phone.handle(), true)
+    await phone.run(100)
+    expect(phone.offset(), 'on its way').greaterThan(200)
+    touch.begin()
+    await phone.drag(260)
+    await hideKeyboard(phone)
+    touch.lift()
+    touch.stop()
+    await phone.run(400)
+    expect(phone.offset()).equals(260)
+  })
+
+  for (const reduced of [false, true])
+    for (const by of ['keyboard', 'drawer'] as const)
+      for (const kind of ['Go to latest', 'a jump to the last rows'] as const)
+        for (const up of [60, 250, 600])
+          it(`ends ${kind} from ${up} up at the end that a closing ${by} brings nearer${reduced ? ', with Reduce Motion' : ''}`, async function () {
+            for (let at = -22; at <= 12; at += 2) {
+              await phone?.unmount()
+              phone?.restore()
+              phone = await openPhone({ reduced, state: { dock: 300 } })
+              for (const time of ['first', 'second']) {
+                if (by === 'keyboard') await showKeyboard(phone)
+                else await phone.set({ panel: true })
+                await phone.run(400)
+                await phone.drag(last() - up)
+                await phone.run(30)
+                const target = last()
+                const why = `${time}, from ${up} up, frame ${at}`
+                let turned = 0
+                let heard = phone.offset()
+                let end = last()
+                /** One frame, with the scroll begun before it if it is due. */
+                const turn = async (
+                  frame: () => Promise<unknown>
+                ): Promise<void> => {
+                  if (turned++ === Math.max(0, at)) begin()
+                  await frame()
+                  // The scroll goes by the room of the frame before.
+                  const most = Math.max(end, last())
+                  end = last()
+                  const low = Math.min(heard, phone.offset())
+                  heard = phone.offset()
+                  expect(low, why).at.most(most + 0.5)
+                }
+                const begin = (): void => {
+                  if (kind === 'Go to latest')
+                    phone.history().scrollToEnd(phone.handle(), true)
+                  else
+                    phone
+                      .handle()
+                      .scrollToJump({ y: target, animated: true })
+                      .catch(() => undefined)
+                }
+                if (at < 0) {
+                  begin()
+                  turned = 99
+                  await phone.run(-at * 10)
+                }
+                if (by === 'keyboard') {
+                  await turn(async () => await phone.keyboard('onStart', 0))
+                  await phone.set({ keyboard: undefined })
+                  for (let step = 9; step >= 0; step--)
+                    await turn(
+                      async () =>
+                        await phone.keyboard('onMove', step * 30, step / 10)
+                    )
+                  await turn(async () => await phone.keyboard('onEnd', 0))
+                } else await phone.set({ panel: false })
+                for (let left = 0; left < 60; left++)
+                  await turn(async () => await phone.run())
+                const { rows, foot } = phone.step()
+                expect(rows - foot, `${why}, at rest`).closeTo(ABOVE, 0.5)
+              }
+            }
+          })
+
+  /** Each step of a jump goes its way, and nothing else moves the list. */
+  const expectJump = async (to: number, ms = 400): Promise<void> => {
+    let last = phone.offset()
+    const from = last
+    let between = 0
+    for (let at = 0; at < ms; at += 10) {
+      await phone.run()
+      const now = phone.offset()
+      expect((now - last) * Math.sign(to - from), `at ${at}`).at.least(-0.01)
+      if (now !== last && now !== to) between += 1
+      last = now
+    }
+    expect(last).closeTo(to, 0.01)
+    expect(between, 'places in between').greaterThan(15)
+    expect(writes()).deep.equals([])
+  }
+  const jump = async (y: number): Promise<void> => {
+    await phone.handle().scrollToJump({ y, animated: true })
+  }
+
+  it('leaves the list to a jump that takes the place of Go to latest', async function () {
+    await open()
+    await phone.drag(200)
+    phone.history().scrollToEnd(phone.handle(), true)
+    await phone.run(50)
+    phone.writes.length = 0
+    const jumped = jump(700)
+    await expectJump(700)
+    await jumped
+    // And the reader stays there.
+    await showKeyboard(phone)
+    expect(phone.offset()).closeTo(700, 0.01)
+    expect(writes()).deep.equals([])
+  })
+
+  for (const [name, wait] of [
+    ['during a motion', 20],
+    ['just before one', -20]
+  ] as const)
+    it(`leaves the list to a jump from the end ${name}`, async function () {
+      for (const motion of ['drawer', 'keyboard'] as const) {
+        await phone?.unmount()
+        phone?.restore()
+        await open()
+        if (motion === 'keyboard') await showKeyboard(phone)
+        else {
+          await phone.set({ panel: true })
+          await phone.run(300)
+        }
+        const close = async (): Promise<void> => {
+          if (motion === 'drawer') await phone.set({ panel: false })
+          else {
+            await phone.keyboard('onStart', 0)
+            await phone.set({ keyboard: undefined })
+            await phone.keyboard('onMove', 200, 2 / 3)
+          }
+        }
+        if (wait > 0) {
+          await close()
+          await phone.run(wait)
+        }
+        phone.writes.length = 0
+        const jumped = jump(900)
+        if (wait < 0) {
+          await phone.run(-wait)
+          await close()
+        }
+        if (motion === 'keyboard') await phone.keyboard('onEnd', 0)
+        await expectJump(900)
+        await jumped
+        expect(phone.step().foot).closeTo(REST, 0.01)
+        await showKeyboard(phone)
+        expect(phone.offset(), motion).closeTo(900, 0.01)
+      }
+    })
+
+  it('follows the end again after a jump to it, a send, a message or a drag', async function () {
+    const start = async (): Promise<void> => {
+      await phone?.unmount()
+      phone?.restore()
+      await open()
+      await phone.set({ panel: true })
+      await phone.run(300)
+      await phone.set({ panel: false })
+      await phone.run(20)
+    }
+    const expectFollowed = async (away = 0): Promise<void> => {
+      expectTogether([phone.step()], away)
+      expectTogether(await showKeyboard(phone), away)
+      expectTogether(await hideKeyboard(phone), away)
+    }
+    // A jump to the newest message.
+    await start()
+    const jumped = jump(2000 - 800 + REST + ABOVE - 20)
+    await phone.run(400)
+    await jumped
+    await expectFollowed(20)
+    // A message for a reader who is there.
+    await phone.set({ content: 2060 })
+    phone.handle().scrollToEnd({ animated: false })
+    await expectFollowed()
+    // A send that takes the place of a jump, its drawer still closing.
+    await start()
+    const replaced = jump(300)
+    await phone.run(50)
+    await phone.set({ content: 2060 })
+    phone.handle().scrollToEnd({ animated: false })
+    await phone.run(20)
+    expectTogether([phone.step(), ...(await phone.run(300))])
+    await replaced
+    await expectFollowed()
+    // Go to latest does the same.
+    await start()
+    const left = jump(300)
+    await phone.run(50)
+    phone.history().scrollToEnd(phone.handle(), true)
+    await phone.run(200)
+    await phone.landLatest()
+    await phone.run(30)
+    await left
+    await expectFollowed()
+    // A drag that ends a jump near the end.
+    await start()
+    const dragged = jump(300)
+    await phone.run(50)
+    touch.begin()
+    await phone.drag(last() - 30)
+    touch.lift()
+    touch.stop()
+    await dragged
+    await phone.run(300)
+    await phone.drag(last() - 30)
+    await expectFollowed(30)
+  })
+
+  it('keeps the library still on Android and in charge on iOS', async function () {
+    await open()
+    expect(phone.list().freeze.value).equals(true)
+    expect(phone.enabled).deep.equals([true])
+    phone.history().holdKeyboardInset!()
+    await phone.set({ controls: 72 })
+    expect(phone.list().contentInsetEndAdjustment.value).equals(REST + 72 + 16)
+    await phone.set({ active: false })
+    expect(phone.enabled).deep.equals([true, false])
+    await phone.unmount()
+    phone.restore()
+    phone = await openPhone({ os: 'ios' })
+    phone.writes.length = 0
+    expect(phone.list()).include({
+      keyboardLiftBehavior: 'whenAtEnd',
+      keyboardOffset: 92
+    })
+    expect(phone.list().freeze.value).equals(false)
+    phone.history().holdKeyboardInset!()
+    expect(phone.list().freeze.value).equals(true)
+    phone.history().scrollToEnd(phone.handle(), true)
+    expect(phone.writes).deep.equals(['library'])
   })
 })

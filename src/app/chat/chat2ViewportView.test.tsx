@@ -426,6 +426,7 @@ describe('chat measured chrome and explicit focus', function () {
       let frameHeight = 844
       let refresh: () => void = () => {}
       let nativeKeyboardEnded: (() => void) | undefined
+      let state: ReturnType<typeof useChatViewport>
       function Probe(): React.ReactElement {
         const [handoffWidth, setHandoffWidth] = useState<number>()
         const [band, setBand] = useState(normalBand)
@@ -436,6 +437,7 @@ describe('chat measured chrome and explicit focus', function () {
           handoffWidth
         })
         nativeKeyboardEnded = viewport.keyboardReturnSettled
+        state = viewport
         const handleReturnToKeyboard = viewport.returnToKeyboard
         useEffect(() => {
           Object.defineProperty(viewport.frame.current!, 'measureInWindow', {
@@ -492,6 +494,17 @@ describe('chat measured chrome and explicit focus', function () {
         const height = (): number =>
           Number(node.querySelector('[data-testid="drawer"]')!.textContent)
         expect(height()).equals(260)
+        // The composer's closed place, whatever is open below it now.
+        const rest = state!.restBottom
+        const expectRest = (overlap: number | undefined): void => {
+          expect(state.restBottom).equals(rest)
+          expect(state.dockedOverlap).equals(overlap)
+          expect(state.rideOffset - state.keyboardOffset).equals(
+            state.attachmentHandoff ? 0 : rest - 8
+          )
+        }
+        expect(rest).greaterThan(state!.composerBottom)
+        expectRest(undefined)
         // The app can start in a short split-screen frame on a full-size display.
         await act(async () => {
           frameHeight = 400
@@ -517,12 +530,14 @@ describe('chat measured chrome and explicit focus', function () {
           show(event(530, 390, 314))
         })
         expect(height()).equals(0)
+        expectRest(314)
         await act(async () => {
           frameHeight = 660
           refresh()
           hide(event(844, 390, 0))
         })
         expect(height()).equals(130)
+        expectRest(130)
         // Resizing the app after dismissal keeps the keyboard's height, but
         // moves the dock to the new bottom even when the width is unchanged.
         // In the shorter frame the header and conversation keep 112 points.
@@ -536,6 +551,7 @@ describe('chat measured chrome and explicit focus', function () {
             refresh()
           })
           expect(height()).equals(panelHeight)
+          expectRest(314)
         }
         await act(async () => {
           size.height = frameHeight = 320
@@ -590,6 +606,8 @@ describe('chat measured chrome and explicit focus', function () {
         })
         expect(height()).equals(panel)
         expect(dockBottom() + height() + 4).equals(initial)
+        expect(state!.attachmentHandoff).equals(true)
+        expectRest(314)
         await act(async () => {
           node.querySelector('button')!.click()
         })

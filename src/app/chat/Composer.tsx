@@ -42,6 +42,8 @@ import {
   sizeComposerText,
   watchComposerWidth
 } from './chatWebInteractions'
+import { LiftedView } from './ComposerLift'
+import type { LiftMotion } from './composerLiftModel'
 import { EmojiPicker } from './EmojiPicker'
 
 export type ComposerPicker = 'attachments' | 'emoji' | undefined
@@ -78,8 +80,31 @@ export interface ComposerProps {
   attachmentPanelHeight?: number
   returnToKeyboard?: () => void
   returningToKeyboard?: boolean
+  /** The closed drawer is still on its way out: drawn, and taking nothing. */
+  drawerLeaving?: boolean
+  /** The drawer's own motion, on Android. */
+  panelLift?: LiftMotion
+  /** Called before the drawer closes for a field that asks for the keyboard. */
+  expectKeyboard?: () => void
   /** Register a synchronous user-action focus handoff, scoped to this mount. */
   registerFocus?: (focus: (selection?: ComposerSelection) => void) => () => void
+}
+
+/** Whether files can be attached now, and so whether the drawer is drawn. */
+export function canAttachFiles(state: {
+  enabled: boolean
+  asleep: boolean
+  sending: boolean
+  preparing: boolean
+  editing: boolean
+}): boolean {
+  return (
+    state.enabled &&
+    !state.asleep &&
+    !state.sending &&
+    !state.preparing &&
+    !state.editing
+  )
 }
 
 function DraftPhoto({
@@ -145,8 +170,13 @@ export function Composer(props: ComposerProps): React.ReactElement {
   const emoji = web && picker === 'emoji'
   const choosing = picker === 'attachments'
   const takes = enabled && props.asleep !== true
-  const canAttach =
-    takes && !sending && props.preparing !== true && context?.kind !== 'edit'
+  const canAttach = canAttachFiles({
+    enabled,
+    asleep: props.asleep === true,
+    sending,
+    preparing: props.preparing === true,
+    editing: context?.kind === 'edit'
+  })
   const closePickers = useCallback(() => {
     setPicker(undefined)
   }, [setPicker])
@@ -272,6 +302,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
     () =>
       registerFocus?.(caret => {
         if (!latest.current.enabled || latest.current.asleep === true) return
+        latest.current.expectKeyboard?.()
         closePickers()
         const field = input.current
         // Android keeps a field focused after Back hides its keyboard, and
@@ -345,8 +376,11 @@ export function Composer(props: ComposerProps): React.ReactElement {
   } as const
   const compactSources =
     !web && (props.attachmentPanelHeight ?? 260) < theme.rem(6)
+  const leaving = props.drawerLeaving === true
   const showSources =
-    canAttach && (choosing || (!web && props.returningToKeyboard === true))
+    leaving ||
+    (canAttach && (choosing || (!web && props.returningToKeyboard === true)))
+  const usable = choosing && !leaving
   const sourceButtons =
     showSources &&
     props.sources.map(source => (
@@ -378,12 +412,13 @@ export function Composer(props: ComposerProps): React.ReactElement {
       </Pressable>
     ))
   const panel = showSources && (
-    <View
+    <LiftedView
       ref={panelRef}
-      testID={choosing ? 'chat-attachment-panel' : undefined}
-      pointerEvents={choosing ? 'auto' : 'none'}
-      accessibilityElementsHidden={!choosing}
-      importantForAccessibility={choosing ? 'auto' : 'no-hide-descendants'}
+      lift={props.panelLift}
+      testID={usable ? 'chat-attachment-panel' : undefined}
+      pointerEvents={usable ? 'auto' : 'none'}
+      accessibilityElementsHidden={!usable}
+      importantForAccessibility={usable ? 'auto' : 'no-hide-descendants'}
       style={
         web
           ? styles.webMenu
@@ -403,7 +438,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
           {sourceButtons}
         </ScrollView>
       )}
-    </View>
+    </LiftedView>
   )
 
   return (

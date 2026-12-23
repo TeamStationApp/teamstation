@@ -210,7 +210,8 @@ function nativeAttention(platform: 'ios' | 'android'): {
       lstrings: { chat_latest: 'Latest' },
       sprintf: (text: string) => text
     },
-    '../theme/ThemeContext': { useTheme: () => tsBallpark }
+    '../theme/ThemeContext': { useTheme: () => tsBallpark },
+    './ComposerLift': { LiftedView: 'native-lifted-view' }
   }
   loaded.require = (name: string) => {
     if (!(name in dependencies))
