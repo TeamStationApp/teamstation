@@ -1397,14 +1397,35 @@ async function phoneChecks(
       for (const pitch of devicePitches(rec.plan.pitches)) {
         const wall = tapOf(rec, pitch) + 1000
         if (inside(angle.gaps, wall) || wall < angle.startMs) continue
-        await phone.open(
-          path(`video=${angle.videoId}&gt=${Math.ceil(gameSec(rec, wall))}`)
-        )
-        const read = await phone.read()
+        // A phone plays on for several seconds while its link opens and its
+        // screen is read, and on an angle whose recording closed a gap the
+        // label jumps past the gap when the picture reaches it. So the link
+        // opens a little before the moment, and a read counts only when its
+        // label falls between this tap + 1 s and the next tap; one that does
+        // not moves the link by the difference and reads again.
+        const fromSec = gameSec(rec, wall)
+        const next = rec.plan.pitches.find(one => one.n === pitch.n + 1)
+        const untilSec =
+          next == null
+            ? fromSec + SPEED_HOLD_SEC
+            : gameSec(rec, tapOf(rec, next)) - TOLERANCE_SEC
+        // A label is whole seconds, so up to one behind the picture.
+        const between = (read: ClockRead): boolean =>
+          read.seconds != null &&
+          read.seconds >= Math.ceil(fromSec) &&
+          read.seconds <= untilSec
+        let gt = Math.ceil(fromSec) - PHONE_READ_LAG_SEC
+        let read: ClockRead | null = null
+        for (let tries = 0; tries < 3; tries++) {
+          await phone.open(path(`video=${angle.videoId}&gt=${gt}`))
+          read = await phone.read()
+          if (between(read) || read.seconds == null) break
+          gt += Math.round(fromSec + 1 - read.seconds)
+        }
         checks.check(
           'V4',
-          read.count === pitch.countAfter,
-          `${angle.name}, pitch ${pitch.n} + 1 s (${gameSec(rec, wall).toFixed(1)} s): count ${read.count} at ${read.label}, expected ${pitch.countAfter}`
+          read != null && between(read) && read.count === pitch.countAfter,
+          `${angle.name}, pitch ${pitch.n} + 1 s (${fromSec.toFixed(1)} s): count ${read?.count ?? 'none'} at ${read?.label ?? 'no label'}, expected ${pitch.countAfter}`
         )
       }
     }
