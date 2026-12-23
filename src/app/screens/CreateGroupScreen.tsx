@@ -17,6 +17,7 @@ import { DateRangeDialog, DateRangeRow } from '../components/DateRangeRow'
 import { GroupPictureChooser } from '../components/GroupPictureChooser'
 import { LocationRow } from '../components/LocationRow'
 import { Modal } from '../components/Modal'
+import { useKeptDialog } from '../components/PickerDialog'
 import { offlineCreateFailure } from '../sync/useOffline'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { LocationScreen } from './LocationScreen'
@@ -166,7 +167,7 @@ export function CreateGroupScreen({
   const locked = useRef(false)
   const submitted = useRef<{ body: string; key: string } | undefined>(undefined)
   const [presets] = useState(() => seasonTimeFrames())
-  const [dating, setDating] = useState(false)
+  const dating = useKeptDialog()
   const valid =
     step === 'name'
       ? name.trim().length > 0 && name.trim().length <= 120
@@ -416,21 +417,19 @@ export function CreateGroupScreen({
                   endsOn={range?.endsOn ?? null}
                   emptyText="Not set"
                   onChoose={setRange}
-                  onOpen={() => {
-                    setDating(true)
-                  }}
+                  onOpen={dating.handleOpen}
                 />
               </ListCard>
             </CardThemeScope>
             {/* Beside the card's theme, not in it: the dialog has the screen's background. */}
-            {dating && (
+            {dating.opening > 0 && (
               <DateRangeDialog
+                key={dating.opening}
+                visible={dating.visible}
                 startsOn={range?.startsOn ?? null}
                 endsOn={range?.endsOn ?? null}
                 onChoose={setRange}
-                onClose={() => {
-                  setDating(false)
-                }}
+                onClose={dating.handleClose}
               />
             )}
           </View>

@@ -21,3 +21,13 @@ export function copyOf(node: Element): FadingCopyState {
   }
   throw new Error(`"${node.textContent ?? ''}" is in no fading copy`)
 }
+
+/**
+ * What `node` says, without the old words that still fade out over the new
+ * ones in it.
+ */
+export function wordsOf(node: Element): string {
+  const now = node.cloneNode(true) as Element
+  for (const old of now.querySelectorAll('[aria-hidden="true"]')) old.remove()
+  return now.textContent ?? ''
+}
