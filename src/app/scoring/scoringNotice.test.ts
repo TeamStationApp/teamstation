@@ -3,7 +3,11 @@ import { describe, it } from 'mocha'
 
 import { rulesForGame } from '../../common/gameRules/forGame'
 import { PRESETS } from '../../common/gameRules/presets'
-import { copyState, type GamePlay } from '../../common/scoring/state'
+import {
+  copyState,
+  EMPTY_SPOT,
+  type GamePlay
+} from '../../common/scoring/state'
 import { after, F, game } from '../../test/scoringGames'
 import { scoringSession } from '../../test/scoringSession'
 import { lstrings } from '../locales/strings'
@@ -114,6 +118,36 @@ const ruleNoticeOf = (
 ): RuleNotice | undefined => ruleNoticesOf(state).at(-1)
 
 describe('a rule’s notice', function () {
+  it('says what a play did before the empty spot after it', function () {
+    const chain = {
+      presetId: 'baseball' as const,
+      rules: {
+        ...PRESETS.baseball.rules,
+        shortLineup: 'automaticOut' as const,
+        homeRunLimit: 0,
+        homeRunOverLimit: 'out' as const
+      }
+    }
+    const state = game()
+    state.gameData.rules = rulesForGame({ homeRules: chain, awayRules: chain })
+    const hit = after(
+      state,
+      {
+        type: 'lineup',
+        kind: 'battingOrder',
+        side: 'away',
+        order: [1, EMPTY_SPOT, 3, 4]
+      },
+      { type: 'ballInPlay', contact: 'swing', fielder: F.CF },
+      { type: 'result', eventType: 'home_run' },
+      { type: 'gameFlow', kind: 'closePlay' }
+    )
+    expect(ruleNoticesOf(hit).map(notice => notice.text)).deep.equals([
+      lstrings.scoring_rule_notice_hr_out,
+      'Empty spot — automatic out. 2 outs.'
+    ])
+  })
+
   it('stays put away while its play stands, and comes back with it', function () {
     const chain = {
       presetId: 'baseball' as const,
@@ -233,6 +267,27 @@ describe('a rule’s notice', function () {
     })
     expect(ruleNoticeOf(filed('single'))).equals(undefined)
     expect(ruleNoticeOf(scoringSession(gameFixture))).equals(undefined)
+  })
+
+  it('says an empty spot’s out until something newer, whatever is played after it', function () {
+    const session = filed('ts_automatic_out')
+    const plays = session.liveData.plays.allPlays
+    const said = (outs: number): string | undefined => {
+      Object.assign(plays[0], { count: { outs } })
+      return ruleNoticeOf(session)?.text
+    }
+    expect(said(1)).equals('Empty spot — automatic out. 1 out.')
+    expect(said(2)).equals('Empty spot — automatic out. 2 outs.')
+    const play = (atBatIndex: number, eventType: string): void => {
+      plays.push({
+        about: { atBatIndex },
+        result: { eventType }
+      } as unknown as GamePlay)
+    }
+    play(8, 'single')
+    expect(ruleNoticeOf(session)).deep.include({ id: '7', at: 15 })
+    play(9, 'ts_hr_over_limit')
+    expect(ruleNoticeOf(session)).deep.include({ id: '9', at: 19 })
   })
 
   it('names the runner the rules put on second, for his half', function () {

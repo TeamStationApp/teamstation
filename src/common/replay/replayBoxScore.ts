@@ -3,6 +3,7 @@ import { rulesOf } from '../scoring/gameRules'
 import {
   type GamePlay,
   type GameState,
+  isEmptySpot,
   SELF_PITCH,
   SELF_PITCH_ID,
   type Side
@@ -92,7 +93,9 @@ function playsOf(state: GameState): GamePlay[] {
  */
 function slots(state: GameState, side: Side): number[][] {
   const order = state.liveData.boxscore.teams[side].battingOrder
-  const chains = order.map(id => [id])
+  const chains = order.map((id, slot) =>
+    isEmptySpot(id) ? lastIn(state, side, slot) : [id]
+  )
   const changes = playsOf(state)
     .flatMap(play => play.playEvents)
     .filter(event => event.isSubstitution === true)
@@ -113,7 +116,53 @@ function slots(state: GameState, side: Side): number[][] {
       continue
     chain.unshift(replaced)
   }
+  // Where a batter may leave his spot empty, whoever fills it later has no
+  // change that names him: the plays' own lineups say who held the spot.
+  if (rulesOf(state).rules.shortLineup === 'automaticOut')
+    for (const [slot, chain] of chains.entries())
+      chain.unshift(
+        ...heldBefore(state, side, slot).filter(
+          id => !order.includes(id) && !chains.some(item => item.includes(id))
+        )
+      )
   return chains
+}
+
+/**
+ * The lineups a play opened on. The game's first opened on those it was loaded
+ * with, before any change made ahead of the first pitch: it began on the ones
+ * that played.
+ */
+function firstShown(
+  play: GamePlay,
+  index: number
+): NonNullable<GamePlay['lineups']>['began'] | undefined {
+  return index === 0 ? play.lineups?.began : play.lineups?.opened
+}
+
+/** Everyone who held a place of the order in a play so far, first to last. */
+function heldBefore(state: GameState, side: Side, slot: number): number[] {
+  const held = playsOf(state)
+    .flatMap((play, index) =>
+      play.lineups == null ? [] : [firstShown(play, index)!, play.lineups.began]
+    )
+    .map(lineups => lineups[side].battingOrder.at(slot))
+    .filter((id): id is number => id != null && !isEmptySpot(id))
+  return [...new Set(held)]
+}
+
+/**
+ * Who last held a place of the order that now stands empty, unless he holds
+ * another; nobody when it has been empty all game.
+ */
+function lastIn(state: GameState, side: Side, slot: number): number[] {
+  const order = state.liveData.boxscore.teams[side].battingOrder
+  const id = playsOf(state)
+    .map((play, index) => firstShown(play, index)?.[side].battingOrder[slot])
+    .findLast(
+      held => held != null && !isEmptySpot(held) && !order.includes(held)
+    )
+  return id == null ? [] : [id]
 }
 
 /** The side's pitchers, first to take the mound first. */

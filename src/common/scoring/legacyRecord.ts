@@ -4,6 +4,7 @@ import {
   asGameSetup,
   asLegacyGameSetup,
   type GameSetup,
+  isEmptySpot,
   positionsIn
 } from './state'
 
@@ -63,7 +64,9 @@ export function upgradeRecord(raw: unknown): unknown {
       return {
         ...held,
         players: held.players.map(idOf),
-        battingOrder: held.battingOrder.map(idOf),
+        battingOrder: held.battingOrder.map(id =>
+          isEmptySpot(id) ? id : idOf(id)
+        ),
         defense: Object.fromEntries(
           positionsIn(held.defense).map(position => [
             position,

@@ -8,6 +8,7 @@ import type {
   Direction
 } from '../../common/scoring/actions'
 import { nextDecision } from '../../common/scoring/rules'
+import { EMPTY_SPOT } from '../../common/scoring/state'
 import { scoringSession } from '../../test/scoringSession'
 import {
   answerOf,
@@ -6451,10 +6452,13 @@ describe('a sentence counted by the game’s rules', function () {
   })
 
   /** iPride C with a 5-run limit, the away side one run short of it. */
-  function oneRunShort(): ScoringState {
+  function oneRunShort(
+    change: Partial<(typeof PRESETS)['ipride.C']['rules']> = {}
+  ): ScoringState {
     let state = iprideGame([1, 1], 0, {
       homeRunLimit: null,
-      runsPerHalfInning: { runs: 5, innings: 'all', exemptLastAndExtra: false }
+      runsPerHalfInning: { runs: 5, innings: 'all', exemptLastAndExtra: false },
+      ...change
     })
     for (let run = 0; run < 4; run++)
       state = settle(
@@ -6533,5 +6537,42 @@ describe('a sentence counted by the game’s rules', function () {
       after.session.liveData.plays.allPlays.at(-1)?.source.teamstation
         .halfEndedBy
     ).equals('runLimit')
+  })
+
+  it('under iPride C, a run between pitches reaching a 5-run limit is trimmed at the half when an empty spot leads off the next', function () {
+    const state = oneRunShort({ shortLineup: 'automaticOut' })
+    state.session.liveData.boxscore.teams.home.battingOrder[0] = EMPTY_SPOT
+    state.session.liveData.linescore.offense.third = playerRef(state.session, 7)
+    const kept: ScoringAction[] = [
+      { type: 'pitch', call: 'B' },
+      {
+        type: 'batteryEvent',
+        kind: 'wild_pitch',
+        advances: [{ runner: 7, to: 'home' }]
+      }
+    ]
+    const said: ScoringAction[] = [
+      ...kept,
+      {
+        type: 'ballInPlay',
+        contact: 'swing',
+        trajectory: 'line_drive',
+        fielder: LF
+      },
+      { type: 'result', eventType: 'double' }
+    ]
+    const transcript = 'Ball, wild pitch, runner scores, then a double to left.'
+    const done = sentenceDefaults(state.session, said, transcript)
+    expect(done.actions).deep.equals(kept)
+    expect(done.leftOut).deep.equals([])
+    const after = settle(sayAs(transcript, state, ...said))
+    expect(after.dictation?.problem).equals(undefined)
+    const line = after.session.liveData.linescore
+    expect(line.teams.away.runs).equals(5)
+    expect(line.isTopInning).equals(false)
+    // The empty spot's out was filed after the play the run limit ended.
+    const plays = after.session.liveData.plays.allPlays
+    expect(plays.at(-1)?.result.eventType).equals('ts_automatic_out')
+    expect(plays.at(-2)?.source.teamstation.halfEndedBy).equals('runLimit')
   })
 })

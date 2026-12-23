@@ -1,8 +1,11 @@
 import type { RosterEntry } from '../../common/api'
 import type { PlayerNamePrivacy } from '../../common/playerNamePrivacy'
 import { JERSEY_MAX_LENGTH } from '../../common/playerSettings'
+import { rulesOf } from '../../common/scoring/gameRules'
+import { EMPTY_SPOT, isEmptySpot } from '../../common/scoring/state'
 import { asGumboId } from '../../common/userId'
 import type { GameChangerLineup, GameChangerPlayer } from './lineupQrCodec'
+import { EMPTY_SPOT_ID } from './lineupQrIds'
 import {
   addPlayerDraft,
   addRosteredPlayer,
@@ -271,17 +274,29 @@ export async function applyLineupQr(
     }
     return resolved
   }
-  const batters = await resolveAll(lineup.h, 0)
-  const fielders = await resolveAll(lineup.n, lineup.h.length)
+  const present = lineup.h.filter(player => player.i !== EMPTY_SPOT_ID)
+  const batters = await resolveAll(present, 0)
+  const fielders = await resolveAll(lineup.n, present.length)
   const scanned = new Set(claimed)
   const bench = new Set<number>()
 
   const order = team.battingOrder
-  for (const id of order.slice(0, batters.length))
-    if (!scanned.has(id)) bench.add(id)
+  // The code's empty spots keep their places where the game's rules take an
+  // automatic out for one; elsewhere the order closes up.
+  const takesEmpty = rulesOf(state).rules.shortLineup === 'automaticOut'
+  const named = batters.map(batter => batter.id)
+  const read = lineup.h.flatMap(player =>
+    player.i !== EMPTY_SPOT_ID
+      ? [named.shift()!]
+      : takesEmpty
+        ? [EMPTY_SPOT]
+        : []
+  )
+  for (const id of order.slice(0, read.length))
+    if (!isEmptySpot(id) && !scanned.has(id)) bench.add(id)
   team.battingOrder = [
-    ...batters.map(batter => batter.id),
-    ...order.slice(batters.length).filter(id => !scanned.has(id))
+    ...read,
+    ...order.slice(read.length).filter(id => !scanned.has(id))
   ]
 
   for (const position of Object.keys(team.defense) as Position[]) {

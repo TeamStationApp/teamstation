@@ -14,13 +14,14 @@ import type { CurrentPlay, GumboPlay } from '../gumboPlay'
 import { actionFingerprint, actionKey } from './actionChain'
 import type { Problem, ScoringAction } from './actions'
 import { keyOf, matchTimes, REPLACED_KEEPS_TIME_MS } from './actionTimes'
-import { type Applied, applyAction } from './apply'
+import { type Applied, applyAction, withAutomaticOutsTaken } from './apply'
 import {
   alignAuthors,
   type RemovalRecord,
   type ScoringAuthorship
 } from './authorship'
 import { fenceOf, foldInputsOf, type PlayFolder } from './document'
+import { wonByLastPlay } from './gameLength'
 import { type GameRulesForGame, rulesOf } from './gameRules'
 import {
   FINAL_INDEX,
@@ -28,7 +29,8 @@ import {
   playFolder,
   replayPlays,
   type Segment,
-  segmentAfter
+  type SegmentedPlay,
+  segmentsAfter
 } from './gumbo'
 import { reconcileShownLineup, undoLength } from './lineupHistory'
 import {
@@ -110,7 +112,13 @@ function attributionOf(play: GamePlay): string {
  * brings its session into line with `sync`.
  */
 export { type Applied, applyAction }
-export { atBatUnderWay, endGameFiling, untouchedAutomaticRunner } from './apply'
+export {
+  atBatUnderWay,
+  endGameFiling,
+  untouchedAutomaticRunner,
+  withAutomaticOutsTaken
+} from './apply'
+export { withNewcomer } from './lineup'
 
 // Prior-play corrections use the same session boundary as other scoring edits.
 export {
@@ -123,21 +131,26 @@ export {
  * The game as the next action will find it. A decided play stays open for
  * correction until the next pitch or play is reported, which closes it, so
  * what comes next is about the next at-bat: its batter, its count, its
- * runners. `closed` describes the play that closed.
+ * runners. An empty spot due up is out by then, unless the last play won the
+ * game: that game stands as it was won until the scorer plays on. `closed`
+ * describes the play that closed.
  */
 export function upcoming(session: GameState): {
   state: GameState
   closed?: string
 } {
-  if (nextDecision(session) !== 'close') return { state: session }
+  if (nextDecision(session) !== 'close') return { state: withSpotsOut(session) }
   const applied = applyAction(session, { type: 'gameFlow', kind: 'closePlay' })
   if (applied.problems.length > 0) return { state: session }
   const play = session.liveData.plays.currentPlay
   return {
-    state: applied.state,
+    state: withSpotsOut(applied.state),
     closed: play == null ? 'the last play' : play.result.description
   }
 }
+
+const withSpotsOut = (state: GameState): GameState =>
+  wonByLastPlay(state) ? state : withAutomaticOutsTaken(state)
 
 export interface StoredGame {
   /** Who authored each stored action, and who removed which (`authorship`). */
@@ -406,11 +419,6 @@ function refusedGeneration(error: unknown): number | undefined {
   return typeof generation === 'number' ? generation : undefined
 }
 
-interface Completed {
-  play: GamePlay
-  segment: Segment
-}
-
 /**
  * Where the log stood just after an action that finished a play: enough to
  * pick the game up there again without applying everything before it.
@@ -418,7 +426,7 @@ interface Completed {
 interface Mark {
   logLength: number
   game: GameState
-  completed: number
+  completed: readonly SegmentedPlay[]
   segment: Segment
 }
 
@@ -726,7 +734,7 @@ export class ScoringSession {
   private savedTimes: Array<string | undefined> = []
   private savedPlaybackTimes: Array<string | undefined> = []
   private game: GameState
-  private completed: Completed[] = []
+  private completed: readonly SegmentedPlay[] = []
   private segment: Segment
   /**
    * One per play the log finishes, in order. An Undo or a sync rebuilds the
@@ -750,7 +758,7 @@ export class ScoringSession {
   private foldedPlays: {
     inputs: string
     count: number
-    last: Completed | undefined
+    last: SegmentedPlay | undefined
     plays: Map<number, GumboPlay>
     folder: PlayFolder
     eventIndexes: Map<number, Map<number, number>>
@@ -2524,22 +2532,29 @@ export class ScoringSession {
   private record(action: ScoringAction, applied: Applied, now: string): void {
     const before = this.game
     const startIndex = before.liveData.plays.allPlays.length
-    const split = segmentAfter(before, action, applied, this.segment)
-    split.finished.forEach(({ play, segment }) => {
-      this.completed.push({ play, segment })
+    const split = segmentsAfter(
+      this.completed,
+      before,
+      action,
+      applied,
+      this.segment
+    )
+    split.finished.forEach(({ play }) => {
       const times = this.times.get(play.about.atBatIndex) ?? {}
       times.start ??= now
       times.end ??= now
       this.times.set(play.about.atBatIndex, times)
     })
+    const settled = split.completed !== this.completed
+    this.completed = split.completed
     this.segment = split.current
     this.game = applied.state
     this.revision++
-    if (split.finished.length > 0)
+    if (settled)
       this.marks.push({
         logLength: this.log.length,
         game: this.game,
-        completed: this.completed.length,
+        completed: this.completed,
         segment: this.segment
       })
     if (this.segment.actions.length > 0) {
@@ -2685,7 +2700,7 @@ export class ScoringSession {
       setupBefore: setupOf(game),
       actions: []
     }
-    const completed = this.completed.slice(0, mark?.completed ?? 0)
+    let completed = mark?.completed ?? []
     const kept = this.log.slice(0, mark?.logLength ?? 0)
     for (const action of this.log.slice(kept.length)) {
       // Each step on a copy that shares the finished plays: a whole copy per
@@ -2695,16 +2710,17 @@ export class ScoringSession {
         replay: true
       })
       if (applied.problems.length > 0) break
-      const split = segmentAfter(game, action, applied, segment)
-      completed.push(...split.finished)
+      const split = segmentsAfter(completed, game, action, applied, segment)
+      const settled = split.completed !== completed
+      completed = split.completed
       segment = split.current
       game = applied.state
       kept.push(action)
-      if (split.finished.length > 0)
+      if (settled)
         this.marks.push({
           logLength: kept.length,
           game,
-          completed: completed.length,
+          completed,
           segment
         })
     }

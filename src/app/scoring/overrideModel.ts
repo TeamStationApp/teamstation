@@ -1,10 +1,11 @@
 import type { ScoringAction } from '../../common/scoring/actions'
-import { overrideOf } from '../../common/scoring/rules'
+import { emptySpotWaits, overrideOf } from '../../common/scoring/rules'
 import { type Applied, applyAction } from '../../common/scoring/session'
 import {
   ALL_POSITIONS,
   copyGame,
   type GameState,
+  isEmptySpot,
   setupOf
 } from '../../common/scoring/state'
 import type { OverrideDraft } from './scoringTypes'
@@ -20,7 +21,11 @@ export function overrideDraftOf(state: GameState): OverrideDraft {
         ? team.battingIndex
         : original.batter == null
           ? undefined
-          : team.battingOrder.indexOf(original.batter)
+          : !team.battingOrder.includes(original.batter) &&
+              isEmptySpot(team.battingOrder[team.battingIndex])
+            ? // He finishes his at-bat from the spot he left empty.
+              team.battingIndex
+            : team.battingOrder.indexOf(original.batter)
   }
 }
 
@@ -33,14 +38,20 @@ export function overrideHalf(
   const original = overrideOf(state)
   const team = state.liveData.boxscore.teams[top ? 'away' : 'home']
   const bases = top === original.top ? original.bases : [null, null, null]
-  const due = team.battingOrder[team.battingIndex]
+  // An empty spot due up is out before anybody bats: the next batter is due.
+  const { battingOrder: order, battingIndex } = team
+  const ahead = [...order.slice(battingIndex), ...order.slice(0, battingIndex)]
+  const skipped = ahead.findIndex(id => !isEmptySpot(id))
+  const due = ahead.at(skipped < 0 ? 0 : skipped) ?? null
+  const dueIndex =
+    skipped < 0 ? battingIndex : (battingIndex + skipped) % order.length
   const restored = top === original.top ? overrideDraftOf(state) : undefined
   const batter = restored != null ? restored.batter : due
   return {
     ...draft,
     top,
-    batter: bases.includes(batter) ? null : (batter ?? null),
-    batterIndex: restored != null ? restored.batterIndex : team.battingIndex,
+    batter: bases.includes(batter) ? null : batter,
+    batterIndex: restored != null ? restored.batterIndex : dueIndex,
     pitcher: top === original.top ? original.pitcher : null,
     bases,
     pinchHitter: undefined
@@ -76,8 +87,14 @@ export function overrideActions(
       ...(draft.pitcher == null ? { clearPitcher: true } : {})
     }
   ]
-  // A missing draft batter must not fall back to the live game's batter.
-  if (draft.batter == null)
+  // A missing draft batter must not fall back to the live game's batter. An
+  // empty spot that waits has none, and stays due.
+  const waiting =
+    pinchHitter == null &&
+    draft.top === state.liveData.linescore.isTopInning &&
+    draft.inning === state.liveData.linescore.currentInning &&
+    emptySpotWaits(state)
+  if (draft.batter == null && !waiting)
     return { error: 'Choose a batter from the batting team lineup.' }
   const apply =
     execute ??
@@ -85,7 +102,7 @@ export function overrideActions(
       applyAction(owned, action, { inPlace: true }))
   const first = apply(execute == null ? copyGame(state) : state, actions[0])
   if (first.problems.length > 0) return { error: first.problems[0].message }
-  if (pinchHitter != null) {
+  if (pinchHitter != null && draft.batter != null) {
     const side = draft.top ? 'away' : 'home'
     const setup = setupOf(first.state)
     const team = setup.sides[side]

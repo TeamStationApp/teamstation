@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 
+import { EMPTY_SPOT } from '../../common/scoring/state'
 import { layOutAll, pass, revealOf } from '../../test/easedIn'
 import { mount, preferMotion, unmount } from '../../test/gameFormDom'
 import { scoringSession } from '../../test/scoringSession'
@@ -15,7 +16,7 @@ import {
 import { gameFixture } from './isUnscoredGame.test'
 import { RosterEditor } from './RosterEditor'
 import { ROSTER_CARD_GAP } from './rosterLayout'
-import { defenseRosterMinimum, RosterLists } from './RosterLists'
+import { defenseRosterMinimum, RosterLists, slotKeys } from './RosterLists'
 import { initialScoringState } from './scoringMachine'
 import { POSITIONS } from './scoringTypes'
 
@@ -215,11 +216,16 @@ describe('the roster lists', function () {
         compact
         roomToCome={() => toCome}
         atOnce={false}
+        emptySpots={false}
+        batting={false}
         positions={POSITIONS}
         moves={{
           place: still,
           replace: still,
+          add: still,
           remove: still,
+          leaveGame: still,
+          removeSpot: still,
           clearLineup: still,
           field: still,
           unfield: still,
@@ -286,5 +292,35 @@ describe('the roster lists', function () {
         .getAttribute('data-roster-player')
     ).equals(String(id))
     expect(cards(id)).has.length(1)
+  })
+})
+
+describe('the batting order’s keys', () => {
+  const E = EMPTY_SPOT
+  it('keeps an empty spot’s key as a batter ahead of it goes, and gives a new spot a new key', () => {
+    const first = slotKeys(undefined, [5, E, 7, E])
+    expect(first.keys).deep.equals([5, -1, 7, -2])
+    // The batter ahead of both spots goes: each keeps its key.
+    const fewer = slotKeys(first, [E, 7, E])
+    expect(fewer.keys).deep.equals([-1, 7, -2])
+    // A new spot ahead of them gets a key no spot has had; theirs stay.
+    const more = slotKeys(fewer, [E, E, 7, E])
+    expect(more.keys[0]).equals(-1)
+    expect(more.keys.slice(2)).deep.equals([7, -2])
+    expect([-1, -2, 5, 7]).not.includes(more.keys[1])
+    expect(more.keys[1]).below(0)
+  })
+  it('keeps the key of the spot that stays when an empty spot ahead of it goes', () => {
+    const first = slotKeys(undefined, [E, 7, E])
+    expect(slotKeys(first, [7, E]).keys).deep.equals([7, -2])
+  })
+  it('keeps a spot’s key as it moves, and the same keys for the same order', () => {
+    const first = slotKeys(undefined, [E, 5, 7])
+    expect(slotKeys(first, [5, 7, E]).keys).deep.equals([5, 7, -1])
+    expect(slotKeys(first, [E, 5, 7])).equals(first)
+    // A spot filled by a batter gives its key up; the next spot is new.
+    const filled = slotKeys(first, [9, 5, 7])
+    expect(filled.keys).deep.equals([9, 5, 7])
+    expect(slotKeys(filled, [9, 5, 7, E]).keys).deep.equals([9, 5, 7, -2])
   })
 })

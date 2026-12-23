@@ -33,7 +33,7 @@ import { managesRoster } from '../../common/roles'
 import type { ScoringAction } from '../../common/scoring/actions'
 import { runAheadReached } from '../../common/scoring/gameLength'
 import { rulesOf } from '../../common/scoring/gameRules'
-import { begun } from '../../common/scoring/lineup'
+import { begun, withEmptySpots } from '../../common/scoring/lineup'
 import { undoLength } from '../../common/scoring/lineupHistory'
 import {
   type PlaysLost,
@@ -2183,7 +2183,8 @@ function ScoringPanel(props: {
     session.liveData.boxscore.teams[battingSide(session)].battingOrder.length
   const lineupKey = battingWarningKey(session)
   const lineupAccepted =
-    battingCount >= 9 || (battingCount > 0 && acceptedLineup === lineupKey)
+    battingCount >= rulesOf(session).rules.fullLineup ||
+    (battingCount > 0 && acceptedLineup === lineupKey)
   const hasActivePlay =
     session.pending != null ||
     state.pendingPlay != null ||
@@ -4071,12 +4072,28 @@ function ScoringPanel(props: {
             }
           : setupInstruction === 'Insufficient batting lineup.'
             ? {
-                message: lineupCountMessage(battingCount),
+                message: lineupCountMessage(
+                  battingCount,
+                  rulesOf(session).rules
+                ),
                 onSetLineup: openLineup,
                 onAcceptLineup:
                   battingCount > 0
                     ? () => {
-                        setAcceptedLineup(lineupKey)
+                        // An automatic out for each player missing: the order
+                        // takes its empty spots, and is a full one.
+                        const side = battingSide(session)
+                        const order = withEmptySpots(
+                          session.liveData.boxscore.teams[side].battingOrder,
+                          rulesOf(session).rules
+                        )
+                        if (order.length <= battingCount) {
+                          setAcceptedLineup(lineupKey)
+                          return
+                        }
+                        const draft = copyState(session)
+                        draft.liveData.boxscore.teams[side].battingOrder = order
+                        dispatch({ type: 'ROSTER', draft })
                       }
                     : undefined
               }

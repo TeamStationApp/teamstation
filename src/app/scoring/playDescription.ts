@@ -21,6 +21,7 @@ import {
   type FielderRef,
   type GameState,
   isPosition,
+  lastPlayed,
   type Position
 } from '../../common/scoring/state'
 import { lstrings } from '../locales/strings'
@@ -502,7 +503,9 @@ export function describePlay(
                   ? `${player} to ${lineup.position}`
                   : lineup.kind === 'battingOrder'
                     ? 'Batting order changed'
-                    : 'Roster changed'
+                    : lineup.kind === 'vacate' && player != null
+                      ? `${player} out of the lineup, the spot left empty`
+                      : 'Roster changed'
     } else if (flow?.type === 'gameFlow') {
       const { outs: previousOuts, ...previousSetup } = overrideOf(before)
       const { outs, ...setup } = overrideOf(after)
@@ -958,6 +961,7 @@ export function describeCompletedPlays(
 ): Map<number, PlayDescription> {
   const out = new Map<number, PlayDescription>()
   if (indexes.size === 0) return out
+  const oldest = Math.min(...indexes)
   for (
     let index = log.length - 1;
     index >= 0 && out.size < indexes.size;
@@ -969,12 +973,16 @@ export function describeCompletedPlays(
     const endedHalf = keepsAtBat(action)
     if (!closesPlay(action) && !endedHalf) continue
     const after = gameAt(index + 1)
-    const play = after.liveData.plays.allPlays.at(-1)
+    // The outs of empty spots filed with it are plays of their own.
+    const play = lastPlayed(after.liveData.plays.allPlays)
+    // Nobody made an empty spot's out, so its index is never found.
+    if (play != null && play.about.atBatIndex < oldest) break
     if (
       play == null ||
       (endedHalf &&
-        after.liveData.plays.allPlays.length ===
-          gameAt(index).liveData.plays.allPlays.length) ||
+        play.about.atBatIndex ===
+          lastPlayed(gameAt(index).liveData.plays.allPlays)?.about
+            .atBatIndex) ||
       !indexes.has(play.about.atBatIndex) ||
       out.has(play.about.atBatIndex)
     )

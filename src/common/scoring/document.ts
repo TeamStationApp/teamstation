@@ -29,6 +29,7 @@ import {
   type GamePlay,
   type GameSetup,
   type GameState,
+  isEmptySpot,
   type PlayerRef,
   type PlayEvent,
   type Point,
@@ -1054,7 +1055,9 @@ function leavingFor(
       last(holder),
       last(cast.waiting.get(id)?.replaced),
       last(was.battingOrder[now.battingOrder.indexOf(id)])
-    ].find(who => who != null && who !== id && !inGame(who)) ?? holder
+    ].find(
+      who => who != null && !isEmptySpot(who) && who !== id && !inGame(who)
+    ) ?? holder
   return {
     replaced,
     pinch: replaced == null ? undefined : cast.pinch.get(replaced)
@@ -1435,7 +1438,8 @@ function eventsOfPlay(
       ])
     )
     if (!cast.seeded)
-      for (const id of present) if (id != null) cast.appeared.set(id, undefined)
+      for (const id of present)
+        if (id != null && !isEmptySpot(id)) cast.appeared.set(id, undefined)
     cast.seeded = true
     for (const id of [...cast.appeared.keys()])
       if (!present.has(id)) cast.appeared.delete(id)
@@ -1960,7 +1964,9 @@ function documentBody(
       isTopInning: play.about.halfInning === 'top',
       isComplete: play.about.isComplete,
       isScoringPlay: play.runners.some(scoredRunner),
-      hasOut: play.runners.some(runner => runner.movement.isOut),
+      hasOut:
+        play.result.eventType === 'ts_automatic_out' ||
+        play.runners.some(runner => runner.movement.isOut),
       hasReview: false,
       startTime: stamp.startTime ?? null,
       endTime: stamp.endTime ?? null
@@ -1991,6 +1997,7 @@ function documentBody(
 function resultIsOut(play: GamePlay): boolean {
   return (
     play.result.event === RUNNER_OUT_EVENT ||
+    play.result.eventType === 'ts_automatic_out' ||
     play.runners.some(
       runner => runner.movement.isOut && runner.details.byAction !== true
     )
