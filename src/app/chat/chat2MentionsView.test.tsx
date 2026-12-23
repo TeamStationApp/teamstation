@@ -4,7 +4,6 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import {
   AccessibilityInfo,
-  Animated,
   BackHandler,
   Dimensions,
   Platform
@@ -12,12 +11,18 @@ import {
 
 import { MAX_BODY } from '../../common/chatContent'
 import { userIdOfGumbo } from '../../common/userId'
+import {
+  installFrameClock,
+  runFrames,
+  translationOf
+} from '../../test/frameClock'
 import { fakeWindowSize } from '../../test/windowSize'
 import { AppHeader } from '../components/AppHeader'
 import { Button } from '../components/Button'
 import { TextField } from '../components/TextField'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
+import { ChatActionOverlay } from './ChatActionOverlay'
 import { ChatOverlayHost } from './ChatOverlayHost'
 import { member, message, view } from './chatViews.test.helpers'
 import { setComposerSelection } from './chatWebInteractions'
@@ -230,30 +235,8 @@ function nativePicker(platform: 'ios' | 'android' = 'ios'): {
   const saved = Object.getOwnPropertyDescriptor(Platform, 'OS')!
   Object.defineProperty(Platform, 'OS', { configurable: true, value: platform })
   restorePlatform = () => Object.defineProperty(Platform, 'OS', saved)
-  const timing = Object.getOwnPropertyDescriptor(Animated, 'timing')!
-  const animations: Array<{
-    value: Animated.Value
-    toValue?: unknown
-    end?: (result: { finished: boolean }) => void
-  }> = []
-  Object.defineProperty(Animated, 'timing', {
-    configurable: true,
-    value: (value: Animated.Value, options?: { toValue?: unknown }) => {
-      const run: (typeof animations)[number] = {
-        value,
-        toValue: options?.toValue
-      }
-      animations.push(run)
-      return {
-        start: (end: (result: { finished: boolean }) => void) => {
-          run.end = end
-        },
-        stop: () => {},
-        reset: () => {}
-      }
-    }
-  })
-  restoreAnimation = () => Object.defineProperty(Animated, 'timing', timing)
+  const clock = installFrameClock()
+  restoreAnimation = clock.restore
   let onBack: (() => boolean | null | undefined) | undefined
   const back = Object.getOwnPropertyDescriptor(BackHandler, 'addEventListener')!
   Object.defineProperty(BackHandler, 'addEventListener', {
@@ -269,29 +252,19 @@ function nativePicker(platform: 'ios' | 'android' = 'ios'): {
   })
   restoreBack = () =>
     Object.defineProperty(BackHandler, 'addEventListener', back)
-  let completed: (typeof animations)[number] | undefined
+  // Longer than the scene takes either way.
+  const play = async (): Promise<void> => {
+    await runFrames(clock, 300)
+    await act(wait)
+  }
   return {
-    arrive: async () => {
-      const entrance = animations.findLast(run => run.toValue === 1)!
-      await act(async () => {
-        entrance.value.setValue(1)
-        entrance.end?.({ finished: true })
-        await wait()
-      })
-    },
-    finish: async () => {
-      completed = animations.at(-1)!
-      await act(async () => {
-        completed!.value.setValue(0)
-        completed!.end?.({ finished: true })
-        await wait()
-      })
-    },
+    arrive: play,
+    finish: play,
     back: () => {
       onBack?.()
     },
     late: () => {
-      completed?.end?.({ finished: true })
+      clock.advance(300)
     }
   }
 }
@@ -347,6 +320,7 @@ describe('current-member mention picker', function () {
       )
     }
     await render(<Scene />)
+    await native.arrive()
     expect(document.activeElement).equals(labelled('Search members'))
     await choose(userIdOfGumbo(2))
     expect(
@@ -412,6 +386,7 @@ describe('current-member mention picker', function () {
           )
         }
         await render(<Scene />)
+        await native.arrive()
         await act(async () => {
           if (method === 'Cancel') button('Cancel').click()
           else if (method === 'hardware Back') native.back()
@@ -461,7 +436,8 @@ describe('current-member mention picker', function () {
           {
             bytes: new Uint8Array([1]),
             fileName: 'notes.pdf',
-            contentType: 'application/pdf'
+            contentType: 'application/pdf',
+            stagedId: 'staged'
           }
         ]
       }
@@ -470,6 +446,7 @@ describe('current-member mention picker', function () {
         '[data-testid="chat-composer"]'
       )!
       await type(input, '@')
+      await native.arrive()
       const selected = host!.querySelector<HTMLElement>(
         `[data-testid="chat-mention-member-${userIdOfGumbo(3)}"]`
       )!
@@ -511,6 +488,7 @@ describe('current-member mention picker', function () {
         '[data-testid="chat-composer"]'
       )!
       await type(input, '@')
+      await native.arrive()
       await choose(userIdOfGumbo(2))
       if (change === 'unmount') await render(<div />)
       else if (change === 'background')
@@ -540,6 +518,7 @@ describe('current-member mention picker', function () {
       '[data-testid="chat-composer"]'
     )!
     await type(input, '@')
+    await native.arrive()
     await choose(userIdOfGumbo(2))
     await act(async () => {
       native.back()
@@ -564,6 +543,7 @@ describe('current-member mention picker', function () {
       '[data-testid="chat-composer"]'
     )!
     await type(input, draft.text + '@')
+    await native.arrive()
     await type(labelled('Search members') as HTMLInputElement, 'Aaron')
     await choose(userIdOfGumbo(2))
     expect(host!.querySelector('[aria-label="Search members"]')).equals(null)
@@ -578,6 +558,7 @@ describe('current-member mention picker', function () {
     expect(input.value).equals(draft.text + '@')
     await type(input, '')
     await type(input, '@')
+    await native.arrive()
     await choose(userIdOfGumbo(3))
     await native.finish()
     expect(input.value).equals('@Aaron Judge ')
@@ -645,6 +626,7 @@ describe('current-member mention picker', function () {
         />
       </React.StrictMode>
     )
+    await native.arrive()
     await choose(userIdOfGumbo(2))
     await native.finish()
     expect(selections).equals(1)
@@ -764,34 +746,8 @@ describe('current-member mention picker', function () {
     })
     restoreMotion = () =>
       Object.defineProperty(AccessibilityInfo, 'isReduceMotionEnabled', saved)
-    const originalTiming = Object.getOwnPropertyDescriptor(Animated, 'timing')!
-    const runs: Array<{
-      value: Animated.Value
-      duration: number | undefined
-      stopped: boolean
-    }> = []
-    const timing: typeof Animated.timing = (value, options) => {
-      const run = {
-        value: value as Animated.Value,
-        duration: options.duration,
-        stopped: false
-      }
-      runs.push(run)
-      return {
-        start: () => {},
-        stop: () => {
-          run.stopped = true
-        },
-        reset: () => {}
-      }
-    }
-    Object.defineProperty(Animated, 'timing', {
-      configurable: true,
-      writable: true,
-      value: timing
-    })
-    restoreAnimation = () =>
-      Object.defineProperty(Animated, 'timing', originalTiming)
+    const clock = installFrameClock()
+    restoreAnimation = clock.restore
     const node = await render(
       <MentionPicker
         members={[member(userIdOfGumbo(2), 'Aaron Judge')]}
@@ -814,20 +770,56 @@ describe('current-member mention picker', function () {
     )!
     expect(parseFloat(getComputedStyle(row).minHeight)).at.least(48)
     expect(node.textContent).contains('Mention a member').and.contains('Cancel')
-    expect(transition.style.transform)
-      .contains('translateY(')
-      .and.not.equals('translateY(0px)')
-    expect(runs.at(-1)!.duration).equals(200)
-    await act(async () => {
-      runs.at(-1)!.value.setValue(1)
-    })
+    const seen: number[] = []
+    for (let passed = 0; passed < 192; passed += 16) {
+      await runFrames(clock, 16)
+      seen.push(translationOf(transition).y)
+    }
+    expect(seen, 'it eases up').deep.equals([...seen].sort((a, b) => b - a))
+    expect(seen[0], 'from the bottom edge').greaterThan(400)
+    expect(new Set(seen).size).greaterThan(8)
+    expect(Number(transition.style.opacity)).within(0.01, 0.9999)
+    await runFrames(clock, 48)
+    expect(translationOf(transition).y).equals(0)
     expect(getComputedStyle(transition).opacity).equals('1')
-    expect(transition.style.transform).equals('translateY(0px)')
+  })
+
+  it('tells once that the scene is there and that it has gone, and nothing of a run cut short', async function () {
+    const clock = installFrameClock()
+    restoreAnimation = clock.restore
+    const told: string[] = []
+    const scene = (closing: boolean): React.ReactElement => (
+      <ChatActionOverlay
+        scene
+        label="Choose"
+        closing={closing}
+        onClose={() => {}}
+        onEntered={() => told.push('entered')}
+        onClosed={() => told.push('closed')}
+      >
+        {null}
+      </ChatActionOverlay>
+    )
+    const play = async (ms: number): Promise<void> => {
+      await runFrames(clock, ms)
+      await act(wait)
+    }
+    await render(scene(false))
+    await play(32)
+    // Closed while it still comes, it never was there.
+    await render(scene(true))
+    await play(32)
+    await render(scene(false))
+    await play(400)
+    expect(told).deep.equals(['entered'])
+    await render(scene(true))
+    await play(400)
+    expect(told).deep.equals(['entered', 'closed'])
+    await render(scene(false))
+    await play(32)
     await render(<div />)
-    expect(
-      runs.every(run => run.stopped),
-      'Scene teardown stops its animations'
-    ).equals(true)
+    await play(400)
+    expect(told, 'gone before it was there').deep.equals(['entered', 'closed'])
   })
 
   it('shows searchable rows with avatars and role detail; keyboard arrows skip the search clear control', async function () {
@@ -1081,7 +1073,8 @@ describe('mention send/edit and draft compatibility', function () {
                 {
                   bytes: new Uint8Array([1]),
                   fileName: 'notes.pdf',
-                  contentType: 'application/pdf'
+                  contentType: 'application/pdf',
+                  stagedId: 'staged'
                 }
               ]
             })
