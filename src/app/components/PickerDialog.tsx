@@ -1,6 +1,14 @@
-import React, { useEffect, useRef } from 'react'
-import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  type StyleProp,
+  View,
+  type ViewStyle
+} from 'react-native'
 import Animated, {
+  type AnimatedStyle,
   useAnimatedStyle,
   useSharedValue
 } from 'react-native-reanimated'
@@ -18,6 +26,13 @@ export interface PickerDialogProps {
    * open while drawn and the `Modal` fades it in and out itself.
    */
   visible?: boolean
+  /**
+   * With `visible`, the `Modal` fades it in and out where it stands instead:
+   * for a calendar, which gives the focus back as it starts to leave.
+   */
+  fades?: boolean
+  /** With `fades`, the panel's own look while it changes, over the scrim. */
+  panelStyle?: StyleProp<AnimatedStyle<ViewStyle>>
   onClose: () => void
   /** The widest the dialog is drawn, in rem. */
   maxWidthRem?: number
@@ -34,6 +49,42 @@ export interface PickerDialogProps {
   children: React.ReactNode
 }
 
+/** A dialog that leaves as it came (`useKeptDialog`). */
+export interface KeptDialog {
+  /**
+   * Which opening this is, the dialog's `key`, so each starts afresh, even
+   * while the last is still leaving. 0 before the first, when there is no
+   * dialog to draw.
+   */
+  opening: number
+  visible: boolean
+  /** Opens it; while it is on show, as at a double tap, does nothing. */
+  handleOpen: () => void
+  handleClose: () => void
+}
+
+/**
+ * A dialog drawn from its first opening on and closed by turning `visible`
+ * off, so it leaves as it came rather than vanishing as it is unmounted.
+ */
+export function useKeptDialog(): KeptDialog {
+  const [opening, setOpening] = useState(0)
+  const [visible, setVisible] = useState(false)
+  // Known at once: a second tap can come before the first is drawn.
+  const open = useRef(false)
+  const handleOpen = useCallback(() => {
+    if (open.current) return
+    open.current = true
+    setOpening(count => count + 1)
+    setVisible(true)
+  }, [])
+  const handleClose = useCallback(() => {
+    open.current = false
+    setVisible(false)
+  }, [])
+  return { opening, visible, handleOpen, handleClose }
+}
+
 /**
  * The dialog a picker opens in, over the dimmed screen: a calendar, a time or
  * a wheel. It rises above the keyboard, which a calendar's Year field raises,
@@ -42,31 +93,55 @@ export interface PickerDialogProps {
  */
 export function PickerDialog({
   visible,
+  fades = false,
+  panelStyle,
   ...props
 }: PickerDialogProps): React.ReactElement {
-  return visible === undefined ? (
-    <FadingPickerDialog {...props} />
+  return visible === undefined || fades ? (
+    <FadingPickerDialog
+      {...props}
+      visible={visible ?? true}
+      panelStyle={panelStyle}
+    />
   ) : (
     <ScalingPickerDialog {...props} visible={visible} />
   )
 }
 
-/** Open while drawn; the `Modal`'s own fade brings it and takes it away. */
-function FadingPickerDialog(
-  props: Omit<PickerDialogProps, 'visible'>
-): React.ReactElement {
-  const { onClose, maxWidthRem = 28, scrollable = true, children } = props
+type DrawnDialogProps = Omit<PickerDialogProps, 'visible' | 'fades'> & {
+  visible: boolean
+}
+
+/** Open while `visible`; the `Modal`'s own fade brings it and takes it away. */
+function FadingPickerDialog(props: DrawnDialogProps): React.ReactElement {
+  const {
+    visible,
+    onClose,
+    maxWidthRem = 28,
+    scrollable = true,
+    panelStyle,
+    children
+  } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   return (
-    <Modal transparent animationType="fade" visible onRequestClose={onClose}>
+    <Modal
+      transparent
+      animationType="fade"
+      visible={visible}
+      onRequestClose={onClose}
+    >
       <KeyboardAvoidingView
         style={styles.backdrop}
         behavior={avoidingBehavior()}
       >
-        <View
+        <Animated.View
           accessibilityViewIsModal
-          style={[styles.dialog, { maxWidth: theme.rem(maxWidthRem) }]}
+          style={[
+            styles.dialog,
+            { maxWidth: theme.rem(maxWidthRem) },
+            panelStyle
+          ]}
         >
           {scrollable ? (
             <ScrollView
@@ -78,7 +153,7 @@ function FadingPickerDialog(
           ) : (
             children
           )}
-        </View>
+        </Animated.View>
       </KeyboardAvoidingView>
     </Modal>
   )
@@ -89,9 +164,7 @@ function FadingPickerDialog(
  * that fades, on the UI thread, and the modal goes once the body has had
  * its exit.
  */
-function ScalingPickerDialog(
-  props: Omit<PickerDialogProps, 'visible'> & { visible: boolean }
-): React.ReactElement {
+function ScalingPickerDialog(props: DrawnDialogProps): React.ReactElement {
   const {
     visible,
     onClose,
