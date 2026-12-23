@@ -14,7 +14,8 @@ describe('chat send failure messages', () => {
     const file = {
       fileName: 'lineup.txt',
       contentType: 'text/plain',
-      bytes: new Uint8Array([1])
+      bytes: new Uint8Array([1]),
+      stagedId: 'staged'
     }
     const retry = async (): Promise<void> => {}
     owner.write('A', {

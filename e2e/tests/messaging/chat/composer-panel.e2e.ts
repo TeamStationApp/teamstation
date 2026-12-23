@@ -303,6 +303,12 @@ async function attach(ctx: HarnessContext): Promise<void> {
           await m.tapOn({ css: '[role="button"][aria-label="grinning face"]' })
           caption += '😀'
           await m.tapOn({ css: '[role="button"][aria-label="Cancel"]' })
+          // The picker shrinks away under the row: up to a second is given to
+          // it before the composer is measured.
+          await web.page.waitForFunction(
+            () => document.querySelector('[aria-label="More emoji"]') === null,
+            { timeout: 1000 }
+          )
         }
         assert.equal(await draft(), caption)
         // Typing can finish while the software keyboard is still moving.
@@ -522,9 +528,21 @@ async function attach(ctx: HarnessContext): Promise<void> {
                   const image = document.querySelector<HTMLImageElement>(
                     '[data-testid="chat-draft-photo"] img'
                   )
-                  return (
-                    image != null && image.complete && image.naturalWidth > 0
+                  if (
+                    image == null ||
+                    !image.complete ||
+                    image.naturalWidth === 0
                   )
+                    return false
+                  // Loaded, it fades in: the picture is looked at once it has.
+                  // React Native Web's own img is never shown; its parent is.
+                  for (
+                    let node: Element | null = image.parentElement;
+                    node !== null;
+                    node = node.parentElement
+                  )
+                    if (Number(getComputedStyle(node).opacity) < 1) return false
+                  return true
                 })
                 const thumbnail = await web.page.$(
                   '[data-testid="chat-draft-photo"]'

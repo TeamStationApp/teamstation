@@ -1,0 +1,96 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type StyleProp, View, type ViewStyle } from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
+
+import { Reveal, useLeaving } from '../components/Reveal'
+import { useMotionPreference } from '../components/useMotionPreference'
+import { eased } from './chatMotion'
+
+const NOTHING: string[] = []
+const itself = (id: string): string => id
+
+interface CrossfadeProps {
+  id: string | undefined
+  style?: StyleProp<ViewStyle>
+  children: React.ReactNode
+}
+
+/**
+ * What `id` names, crossfading in place with what it named before: the old,
+ * drawn as it last was, fades out as the new fades in. With no `id` it draws
+ * nothing. What it first draws stands there at once. A change of height is
+ * its parent's to ease (`Reveal`).
+ */
+export function ChatCrossfade({
+  inTurn = false,
+  ...props
+}: CrossfadeProps & {
+  /**
+   * With Reduce Motion on, the new comes once the old has gone: for what
+   * holds them cutting off all beyond it, and taking the new one's height at
+   * once.
+   */
+  inTurn?: boolean
+}): React.ReactElement {
+  const reduced = useMotionPreference(true)
+  return inTurn && reduced ? <InTurn {...props} /> : <AtOnce {...props} />
+}
+
+function InTurn({ id, style, children }: CrossfadeProps): React.ReactElement {
+  const [held, setHeld] = useState(id)
+  const kept = useRef(children)
+  if (held === id) kept.current = children
+  const opacity = useSharedValue(1)
+  const animated = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  const latest = useRef(id)
+  latest.current = id
+  const swap = useCallback(() => {
+    setHeld(latest.current)
+  }, [])
+  useEffect(() => {
+    if (held === id) opacity.value = withTiming(1, eased(160))
+    else
+      opacity.value = withTiming(0, eased(120), done => {
+        if (done === true) scheduleOnRN(swap)
+      })
+  }, [held, id, opacity, swap])
+  return (
+    <Animated.View
+      style={[held !== id && { pointerEvents: 'none' as const }, animated]}
+    >
+      {held != null && (
+        <View key={held} style={style}>
+          {kept.current}
+        </View>
+      )}
+    </Animated.View>
+  )
+}
+
+function AtOnce({ id, style, children }: CrossfadeProps): React.ReactElement {
+  const ids = useMemo(() => (id == null ? NOTHING : [id]), [id])
+  const { entries, gone } = useLeaving(ids, itself)
+  return (
+    <>
+      {entries.map(({ key, shown, fresh }) => (
+        <Reveal
+          key={key}
+          still
+          shown={shown}
+          appear={fresh}
+          onGone={() => {
+            gone(key)
+          }}
+          style={style}
+        >
+          {children}
+        </Reveal>
+      ))}
+    </>
+  )
+}

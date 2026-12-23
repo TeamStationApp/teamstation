@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, Animated, Keyboard, Platform } from 'react-native'
+import { AccessibilityInfo, Keyboard, Platform } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import { userIdOfGumbo } from '../../common/userId'
@@ -22,7 +22,7 @@ import * as HistoryList from './ChatHistoryList'
 import { ChatInfoScreen } from './ChatInfoScreen'
 import { ChatListScreen } from './ChatListScreen'
 import { ChatOverlayHost } from './ChatOverlayHost'
-import { message, view } from './chatViews.test.helpers'
+import { message, untilGone, view } from './chatViews.test.helpers'
 import { ChatWorkspace } from './ChatWorkspace'
 import { ChatDraftOwner, newChatWorkspaceState } from './chatWorkspaceModel'
 import { ConversationScreen, OPEN_TRIES } from './ConversationScreen'
@@ -248,6 +248,12 @@ const luminance = (hex: string): number => {
   })
   return values[0] * 0.2126 + values[1] * 0.7152 + values[2] * 0.0722
 }
+/** The frame that places the badge in the controls' corner, and moves it. */
+function badgeFrame(badge: HTMLElement): CSSStyleDeclaration {
+  let frame = badge
+  while (frame.style.bottom === '') frame = frame.parentElement!
+  return frame.style
+}
 describe('attention controls and synchronized reading visits', function () {
   for (const theme of [tsBallpark, tsDark])
     it(`keeps distinct native-safe targets and a fixed latest position in ${theme.isDark ? 'dark' : 'light'} presentation`, async function () {
@@ -279,21 +285,24 @@ describe('attention controls and synchronized reading visits', function () {
       const badge = node.querySelector<HTMLElement>(
         '[data-testid="chat-attention-count"]'
       )!
+      const corner = badgeFrame(badge)
       expect(
         parseFloat(outer.style.height) -
-          parseFloat(badge.style.bottom) -
+          parseFloat(corner.bottom) -
           parseFloat(badge.style.minHeight)
       ).at.least(0)
       expect(
         parseFloat(outer.style.width) -
-          parseFloat(badge.style.right) -
+          parseFloat(corner.right) -
           parseFloat(badge.style.minWidth)
       ).at.least(0)
       const color = badge.firstElementChild as HTMLElement
       expect(color.style.backgroundColor).equals('rgb(0, 101, 209)')
-      expect((color.firstElementChild as HTMLElement).style.color).equals(
-        'rgb(255, 255, 255)'
-      )
+      expect(
+        [...color.querySelectorAll<HTMLElement>('*')].find(
+          part => part.style.color !== ''
+        )!.style.color
+      ).equals('rgb(255, 255, 255)')
       expect(
         (luminance(theme.chatAttentionTextColor) + 0.05) /
           (luminance(theme.chatAttentionBackgroundColor) + 0.05)
@@ -357,8 +366,9 @@ describe('attention controls and synchronized reading visits', function () {
       const badge = host!.querySelector<HTMLElement>(
         '[data-testid="chat-attention-count"]'
       )!
-      const moved = /translateY\((-?[\d.]+)px\)/.exec(badge.style.transform)
-      return parseFloat(badge.style.bottom) - Number(moved?.[1] ?? 0)
+      const frame = badgeFrame(badge)
+      const moved = /translateY\((-?[\d.]+)px\)/.exec(frame.transform)
+      return parseFloat(frame.bottom) - Number(moved?.[1] ?? 0)
     }
     const unmountControls = async (): Promise<void> => {
       if (root != null)
@@ -376,38 +386,6 @@ describe('attention controls and synchronized reading visits', function () {
         })
     }
 
-    it('builds its motion once, not on every render', async function () {
-      const interpolate = Object.getOwnPropertyDescriptor(
-        Animated.Value.prototype,
-        'interpolate'
-      )!
-      let built = 0
-      Object.defineProperty(Animated.Value.prototype, 'interpolate', {
-        configurable: true,
-        writable: true,
-        value: function (this: Animated.Value, config: never) {
-          built += 1
-          return (interpolate.value as Animated.Value['interpolate']).call(
-            this,
-            config
-          )
-        }
-      })
-      try {
-        await render(<ChatAttentionControl {...props} />)
-        const first = built
-        await render(<ChatAttentionControl {...props} count={3} />)
-        await render(<ChatAttentionControl {...props} count={4} loading />)
-        expect(built, 'no new interpolation per render').equals(first)
-      } finally {
-        Object.defineProperty(
-          Animated.Value.prototype,
-          'interpolate',
-          interpolate
-        )
-      }
-    })
-
     it("takes Go to latest's place while that button is hidden", async function () {
       await render(<ChatAttentionControl {...props} />)
       expect(
@@ -418,7 +396,7 @@ describe('attention controls and synchronized reading visits', function () {
         '[data-testid="chat-attention-count"]'
       )!
       expect(badgeBottom(), "the hidden button's bottom inset").equals(2)
-      expect(parseFloat(badge.style.right)).equals(2)
+      expect(parseFloat(badgeFrame(badge).right)).equals(2)
       expect(parseFloat(badge.style.minWidth)).equals(44)
       expect(parseFloat(badge.style.minHeight)).equals(44)
       await render(<ChatAttentionControl {...props} latest />)
@@ -426,47 +404,46 @@ describe('attention controls and synchronized reading visits', function () {
       expect(badgeBottom(), 'above Go to latest once it shows').equals(32)
     })
 
-    it('eases to its new place instead of jumping, and moves at once with reduced motion', async function () {
-      const started: Array<{
-        value: Animated.Value
-        config: Animated.TimingAnimationConfig
-      }> = []
-      const timing = Object.getOwnPropertyDescriptor(Animated, 'timing')!
-      Object.defineProperty(Animated, 'timing', {
-        configurable: true,
-        writable: true,
-        value: ((value, config) => {
-          started.push({ value: value as Animated.Value, config })
-          return { start: () => {}, stop: () => {}, reset: () => {} }
-        }) satisfies typeof Animated.timing
-      })
-      try {
-        motion(false)
-        await render(<ChatAttentionControl {...props} latest />)
-        expect(badgeBottom()).equals(32)
-        await render(<ChatAttentionControl {...props} />)
-        const eased = started.at(-1)
-        expect(eased, 'the move is an animation').not.equals(undefined)
-        expect(eased!.config.toValue).equals(0)
-        expect(eased!.config.easing, 'it eases to a stop').a('function')
-        expect(eased!.config.easing!(0.5)).greaterThan(0.5)
-        expect(badgeBottom(), 'not already there: no jump').equals(32)
-        await act(async () => {
-          eased!.value.setValue(0)
-          await wait()
-        })
-        expect(badgeBottom()).equals(2)
-
-        motion(true)
-        await unmountControls()
-        started.length = 0
-        await render(<ChatAttentionControl {...props} />)
-        await render(<ChatAttentionControl {...props} latest />)
-        expect(started, 'reduced motion starts no animation').deep.equals([])
-        expect(badgeBottom(), 'and moves it at once').equals(32)
-      } finally {
-        Object.defineProperty(Animated, 'timing', timing)
+    it('eases to its new place instead of jumping, and with reduced motion fades out, moves unseen and fades in', async function () {
+      const opacity = (): number => {
+        const value = badgeFrame(
+          host!.querySelector<HTMLElement>(
+            '[data-testid="chat-attention-count"]'
+          )!
+        ).opacity
+        return value === '' ? 1 : Number(value)
       }
+      const watch = async (): Promise<
+        Array<{ bottom: number; opacity: number }>
+      > => {
+        const seen = []
+        for (let tick = 0; tick < 40; tick += 1) {
+          await act(async () => {
+            await wait(10)
+          })
+          seen.push({ bottom: badgeBottom(), opacity: opacity() })
+        }
+        return seen
+      }
+      motion(false)
+      await render(<ChatAttentionControl {...props} latest />)
+      await until(() => badgeBottom() === 32)
+      await render(<ChatAttentionControl {...props} />)
+      const eased = await watch()
+      expect(eased.some(at => at.bottom > 2 && at.bottom < 32)).equals(true)
+      expect(eased.every(at => at.opacity === 1)).equals(true)
+      expect(eased.at(-1)!.bottom).equals(2)
+
+      motion(true)
+      await unmountControls()
+      await render(<ChatAttentionControl {...props} />)
+      await render(<ChatAttentionControl {...props} latest />)
+      const faded = await watch()
+      expect(faded.every(at => at.bottom === 2 || at.bottom === 32)).equals(
+        true
+      )
+      expect(faded.some(at => at.opacity < 1)).equals(true)
+      expect(faded.at(-1)).deep.equals({ bottom: 32, opacity: 1 })
     })
   })
   it('waits for this visit fresh read synchronization despite an old cached ready view, and preserves a real zero', async function () {
@@ -547,6 +524,9 @@ describe('attention controls and synchronized reading visits', function () {
     expect(owner.attention('cnv_1')!.seen.size).equals(2)
     await click('chat-jump-latest')
     // Latest puts the reader at the live edge, where it is not offered.
+    await untilGone(() =>
+      host!.querySelector('[data-testid="chat-jump-latest"]')
+    )
     expect(host!.querySelector('[data-testid="chat-jump-latest"]')).equals(null)
   })
   it('does not open a hidden photo while discovering an old original, then ordinary Load earlier reveals cached rows after exhaustion', async function () {
@@ -1179,8 +1159,13 @@ describe('attention gestures, long quotes and retry intent', function () {
       const body = node.querySelector<HTMLElement>(
         '[data-testid="chat-message-body-msg_quoted"]'
       )!
-      row.getBoundingClientRect = () => rect(600 - history.scrollTop, 2400)
-      body.getBoundingClientRect = () => rect(1200 - history.scrollTop, 1800)
+      // The rows sit below the content's own top padding, as in a browser.
+      const opened = parseFloat(content.style.paddingTop)
+      const lower = (): number => parseFloat(content.style.paddingTop) - opened
+      row.getBoundingClientRect = () =>
+        rect(600 + lower() - history.scrollTop, 2400)
+      body.getBoundingClientRect = () =>
+        rect(1200 + lower() - history.scrollTop, 1800)
       for (const [element, parent, top, height] of [
         [content, history, 0, 3000],
         [row, content, 600, 2400],
@@ -1188,7 +1173,10 @@ describe('attention gestures, long quotes and retry intent', function () {
       ] as const) {
         Object.defineProperties(element, {
           offsetParent: { configurable: true, value: parent },
-          offsetTop: { configurable: true, value: top },
+          offsetTop: {
+            configurable: true,
+            get: () => (element === content ? top : top + lower())
+          },
           offsetWidth: { configurable: true, value: 360 },
           offsetHeight: { configurable: true, value: height }
         })
@@ -1268,9 +1256,9 @@ describe('attention gestures, long quotes and retry intent', function () {
         await wait()
       })
       await layout(
-        node.querySelector<HTMLElement>('[data-testid="chat-pinned-band"]')!,
+        node.querySelector<HTMLElement>('[data-testid="chat-pinned-content"]')!,
         0,
-        64
+        56
       )
       await until(() => body.getBoundingClientRect().top === 120)
       expect(owner.draft('cnv_1').scrollAnchor).deep.equals({
@@ -1298,10 +1286,11 @@ describe('attention gestures, long quotes and retry intent', function () {
         owner.draft('cnv_1').followNewest,
         'Within the ordinary 48px follow threshold'
       ).equals(true)
-      expect(
-        node.querySelector('[data-testid="chat-jump-latest"]'),
-        'The live edge offers no Latest'
-      ).equals(null)
+      // The live edge offers no Latest.
+      await untilGone(
+        () => node.querySelector('[data-testid="chat-jump-latest"]'),
+        'Go to latest'
+      )
       await act(async () => {
         const callbacks = readingCallbacks(history)
         callbacks.onScrollBeginDrag()
@@ -1312,8 +1301,9 @@ describe('attention gestures, long quotes and retry intent', function () {
       expect(owner.draft('cnv_1').followNewest).equals(false)
       await click('chat-jump-latest')
       expect(history.scrollTop, 'Latest reaches the exact end').equals(2156)
-      expect(node.querySelector('[data-testid="chat-jump-latest"]')).equals(
-        null
+      await untilGone(
+        () => node.querySelector('[data-testid="chat-jump-latest"]'),
+        'Go to latest'
       )
     })
   it('queues Retry while a cancelled old discovery response still owns the history coordinator', async function () {
@@ -1908,7 +1898,7 @@ describe('conversation information navigation reader ownership', function () {
       workspace.drafts.set('cnv_1', {
         text: 'Unsent information draft',
         replyTo: current,
-        picked: [picked],
+        picked: [{ ...picked, stagedId: 'staged' }],
         hasScrollPosition: true,
         followNewest: following,
         scrollOffset: 0
@@ -2058,7 +2048,9 @@ describe('conversation information navigation reader ownership', function () {
         'Unsent information draft'
       )
       expect(workspace.drafts.get('cnv_1')?.replyTo?.id).equals(current.id)
-      expect(workspace.drafts.get('cnv_1')?.picked).deep.equals([picked])
+      expect(workspace.drafts.get('cnv_1')?.picked).deep.equals([
+        { ...picked, stagedId: 'staged' }
+      ])
     })
 
   for (const answered of [true, false])
@@ -2201,7 +2193,7 @@ describe('conversation width reflow reader ownership', function () {
     workspace.drafts.set('cnv_1', {
       text: 'Unsent width draft',
       replyTo: current,
-      picked: [picked],
+      picked: [{ ...picked, stagedId: 'staged' }],
       scrollOffset: 600,
       hasScrollPosition: true,
       followNewest: false,
@@ -2343,7 +2335,9 @@ describe('conversation width reflow reader ownership', function () {
     expect(row.getBoundingClientRect().y).equals(50)
     expect(owner.draft('cnv_1').text).equals('Unsent width draft')
     expect(owner.draft('cnv_1').replyTo?.id).equals(current.id)
-    expect(owner.draft('cnv_1').picked).deep.equals([picked])
+    expect(owner.draft('cnv_1').picked).deep.equals([
+      { ...picked, stagedId: 'staged' }
+    ])
     expect(owner.draft('cnv_1').followNewest).equals(false)
     await act(async () => {
       windowSize.width = 390
@@ -3034,26 +3028,27 @@ describe('a browser reader at the live edge as its end clearance changes', funct
   it('keeps following through a keyboard that closes after a message, a swipe up and back to the end', async function () {
     // The keyboard is open: its clearance is in the content.
     const pane = await livePane(3000)
-    const step = (name: string, following: boolean): void => {
+    const step = async (name: string, following: boolean): Promise<void> => {
       expect(pane.owner.draft('cnv_1').followNewest, name).equals(following)
+      if (following) await untilGone(pane.latestShown, `${name}: Go to latest`)
       expect(pane.latestShown(), `${name}: Go to latest`).equals(!following)
       expect(pane.badgeShown(), `${name}: no badge`).equals(false)
     }
-    step('Opened at the live edge', true)
+    await step('Opened at the live edge', true)
     await pane.arrive(310, 3100)
     await until(() => pane.history.scrollTop === 3100 - 844)
-    step('A message arrives and is followed', true)
+    await step('A message arrives and is followed', true)
     // The keyboard is dismissed: the clearance shrinks, the browser clamps.
     await pane.resize(3100 - KEYBOARD, 3100 - 844 - KEYBOARD)
-    step('The keyboard closes at the live edge', true)
+    await step('The keyboard closes at the live edge', true)
     // A screen up, then back to the real end.
     await pane.scrollTo(3100 - 844 - KEYBOARD - 844)
-    step('A screen up', false)
+    await step('A screen up', false)
     await pane.scrollTo(3100 - 844 - KEYBOARD)
-    step('Back at the live edge', true)
+    await step('Back at the live edge', true)
     await pane.arrive(320, 3100 - KEYBOARD + 100)
     await until(() => pane.history.scrollTop === 3100 - KEYBOARD + 100 - 844)
-    step('The next message is followed', true)
+    await step('The next message is followed', true)
   })
 
   it('keeps following a reader back at the end when the scroll settles after a message grew it', async function () {
@@ -3539,7 +3534,7 @@ describe('terminal older pin with late measured pinned clearance', function () {
         '[data-testid="chat-composer-band"]'
       )!
       const pins = node.querySelector<HTMLElement>(
-        '[data-testid="chat-pinned-band"]'
+        '[data-testid="chat-pinned-content"]'
       )!
       const body = node.querySelector<HTMLElement>(
         `[data-testid="chat-message-body-${tall.id}"]`
@@ -3632,7 +3627,7 @@ describe('terminal older pin with late measured pinned clearance', function () {
       const beforePinPadding = padding('paddingTop')
       // Pin dimensions arrive after the rows' own ResizeObserver notifications.
       // Only content padding changes: those unchanged rows do not resize.
-      await layout(pins, 104, 58, 1072)
+      await layout(pins, 104, 50, 1072)
       expect(padding('paddingTop') - beforePinPadding).equals(58)
       await act(async () => {
         if (acknowledgement === 'retained header')
@@ -3881,7 +3876,7 @@ describe('Go to latest at the live edge', function () {
 
     await click('chat-jump-latest')
     expect(history.scrollTop).equals(2156)
-    expect(latest(), 'back at the live edge').equals(null)
+    await untilGone(latest, 'Go to latest')
 
     await wheel(2130)
     expect(
@@ -4088,15 +4083,17 @@ describe('an Android wheel or trackpad above the list’s own end inset', functi
   for (const band of ['within the inset', 'past the inset'] as const)
     it(`stops following a reader who wheels up ${band}, and follows again back at the end`, async function () {
       const pane = await insetPane()
-      const step = (name: string, following: boolean): void => {
+      const step = async (name: string, following: boolean): Promise<void> => {
         expect(pane.owner.draft('cnv_1').followNewest, name).equals(following)
+        if (following)
+          await untilGone(pane.latestShown, `${name}: Go to latest`)
         expect(pane.latestShown(), `${name}: Go to latest`).equals(!following)
         expect(pane.badgeShown(), `${name}: no badge`).equals(false)
       }
-      step('At the end', true)
+      await step('At the end', true)
       const notch = band === 'within the inset' ? 100 : pane.inset + 100
       await pane.wheel(pane.end - notch)
-      step('Wheeled up', false)
+      await step('Wheeled up', false)
       const before = pane.moves.length
       await pane.arrive()
       expect(
@@ -4104,7 +4101,7 @@ describe('an Android wheel or trackpad above the list’s own end inset', functi
         'The next message does not pull the reader down'
       ).equals(before)
       await pane.wheel(pane.end + 100)
-      step('Back at the end', true)
+      await step('Back at the end', true)
     })
 
   it('keeps following through the keyboard closing at the end', async function () {
@@ -4782,7 +4779,7 @@ describe('a phone reader restored near the end before its end clearance', functi
         (target as HTMLElement & { __reactLayoutHandler: (e: unknown) => void })
           .__reactLayoutHandler
       const band = node.querySelector<HTMLElement>(
-        '[data-testid="chat-pinned-band"]'
+        '[data-testid="chat-pinned-content"]'
       )!
       const composer = node.querySelector<HTMLElement>(
         '[data-testid="chat-composer-band"]'
@@ -4791,14 +4788,14 @@ describe('a phone reader restored near the end before its end clearance', functi
         nativeEvent: { layout: { x: 0, y, width: 360, height } }
       })
       if (before === 'pin band') {
-        await layout(band, 0, 64)
+        await layout(band, 0, 56)
         await act(async () => {
           await wait(80)
         })
         await layout(composer, 0, 300)
       } else if (before === 'pin band with the inset')
         await act(async () => {
-          handler(band)(at(0, 64))
+          handler(band)(at(0, 56))
           handler(composer)(at(0, 300))
           await wait(80)
         })
@@ -4953,9 +4950,9 @@ describe('a phone reader restored near the end before its end clearance', functi
 
     // 2. The pin band measures.
     await layout(
-      node.querySelector<HTMLElement>('[data-testid="chat-pinned-band"]')!,
+      node.querySelector<HTMLElement>('[data-testid="chat-pinned-content"]')!,
       0,
-      64
+      56
     )
     await act(async () => {
       await wait(80)

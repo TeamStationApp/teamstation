@@ -15,6 +15,7 @@ import {
   testPasswordParameters
 } from '../../test/passwordFixtures'
 import { App } from '../App'
+import { endModalSlide, untilGone } from '../chat/chatViews.test.helpers'
 import { holdsStore } from '../chat/engine/links'
 import { newRecord } from '../chat/keyRecord'
 import { KEY_DATABASE, keyStore } from '../chat/keyStore'
@@ -542,7 +543,29 @@ describe('Account settings screen', () => {
     })
     expect(text()).contains('You have not blocked anyone.')
     await press('Done')
-    expect(text()).not.contains('You have not blocked anyone.')
+    expect(text(), 'still sliding away').contains(
+      'You have not blocked anyone.'
+    )
+    await endModalSlide()
+    await untilGone(
+      () => text().includes('You have not blocked anyone.'),
+      'Blocked people'
+    )
+  })
+  it('leaves nothing behind when it goes with blocked people sliding away', async () => {
+    const f = fixture()
+    f.client.chatBlocks = async () => []
+    await render(<AccountScreen {...f} onSignOut={() => {}} />)
+    await act(async () => {
+      ;[...document.querySelectorAll<HTMLElement>('[role="button"],button')]
+        .find(node => node.textContent?.includes('Blocked people') === true)!
+        .click()
+      await delay()
+    })
+    await press('Done')
+    await act(async () => root?.unmount())
+    root = undefined
+    expect(text()).not.contains('Blocked people')
   })
   it('shows chat devices only when the screen is given that action', async () => {
     const f = fixture()

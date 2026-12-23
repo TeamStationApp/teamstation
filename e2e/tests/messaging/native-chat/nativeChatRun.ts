@@ -6078,8 +6078,16 @@ async function runMode(
       await photo('pinned-messages-after')
       await m.tapOn({ text: fixture.targetText })
       await m.assertVisible({ text: fixture.targetText })
+      // The list slides away: up to a second is given to it.
+      const listGoneBy = Date.now() + 1000
+      let listShown = true
+      do
+        listShown = strings(flatten(await m.hierarchy())).includes(
+          'Pinned messages'
+        )
+      while (listShown && Date.now() < listGoneBy)
       assert(
-        !strings(flatten(await m.hierarchy())).includes('Pinned messages'),
+        !listShown,
         'Pinned-message modal must dismiss after activating its jump entry'
       )
       pass(
