@@ -301,7 +301,14 @@ async function phoneWindowsMove(ctx: HarnessContext): Promise<void> {
       async () => {
         await m.tapOn({ text: 'Add date window', timeout: 20000 })
         await m.assertVisible({ text: 'Use this range', timeout: 20000 })
-        await m.tapOn({ text: 'Next month' })
+        // The month after this one by this computer's clock: the phone's can
+        // be in another month.
+        for (let steps = 0; steps < 2; steps++) {
+          const shown = await nodesOf(m)
+          if (shown.some(node => node.text === added.from)) break
+          await m.tapOn({ text: 'Next month' })
+          await m.waitForAnimationToEnd()
+        }
         await m.tapOn({ text: added.from, timeout: 20000 })
         await m.tapOn({ text: added.until, timeout: 20000 })
         await m.tapOn({ text: 'Use this range' })
