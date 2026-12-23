@@ -55,6 +55,9 @@
 - changed: A venue or field with no date windows is open all day, every day, and each date windows section says what an empty list means for it.
 - changed: A notice at the bottom of the screen rises into place and sinks away when it is done, or fades in and out with Reduce Motion on, rather than appearing all at once.
 - changed: On a phone, a tile held on a game's angle grid follows the finger and the tiles it passes slide aside, the tile let go settles into its place, and the angle sheet pulls, closes and returns without bouncing
+- changed: In a browser, closing a dialog puts the focus back on what opened it as the dialog starts to leave, without scrolling the page, and a dialog on its way out takes no press.
+- changed: A date window or blackout date added or removed opens or closes in place, moving what is below it, and one whose dates change stays the same card and slides to its new place; with Reduce Motion on they only fade. The dialogs that choose the dates fade out as they close.
+- changed: The count beside a section's title fades to its new number in place.
 - fixed: On an Android phone, switching a game's camera or opening its angle grid starts each camera at the moment being watched instead of showing its first frame before jumping there
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - changed: Scoring: an app older than this release must update to save or replay a scored game, and an older TV app shows no game statistics; until then score on the web
@@ -75,7 +78,6 @@
 - fixed: Searching for people by name no longer waits about two seconds on each search
 - changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
 - changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
-- changed: In a browser, closing a dialog puts the focus back on what opened it as the dialog starts to leave, without scrolling the page, and a dialog on its way out takes no press.
 - added: League admins create seasons, set their dates for every division in them, sort and copy their divisions, and move divisions between seasons. A team plays in one division per season.
 - added: A game between teams of two divisions of a season counts in either team's division. Schedule admins choose it in Game Settings until the first pitch, a home/away swap offers to move it to the new home team's division, and a new away game goes in the home team's division.
 
