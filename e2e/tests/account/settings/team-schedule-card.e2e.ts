@@ -4,13 +4,16 @@ import { makeId } from '../../../../src/common/ids'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   contains,
+  evaluate,
   EVENING_CLOCK,
+  exists,
   go,
   openAs,
   type Opened,
   openSettings,
   sql,
-  tap
+  tap,
+  waitForCss
 } from './settingsScreens'
 
 /**
@@ -95,7 +98,7 @@ export default defineHarness({
       await go(opened, web, schedulePath(opened), 'Add Game')
       await web.m.scrollUntilVisible({ element: { text: 'Add Game' } })
       // The schedule ends with Add Game, centred under the rows.
-      const size = await web.page.evaluate(() => {
+      const size = await evaluate(web, () => {
         const button = document.querySelector('[data-testid="add-game-button"]')
         const row = document.querySelector('[data-testid="scheduleGame"]')
         if (button == null || row == null) throw new Error('No Add Game or row')
@@ -128,9 +131,9 @@ export default defineHarness({
           schedulePath(opened),
           `Bluebirds ${opened.nonce}`
         )
-        await other.page.waitForSelector('[data-testid="scheduleGame"]')
+        await waitForCss(other, '[data-testid="scheduleGame"]')
         expect(
-          (await other.page.$('[data-testid="add-game-button"]')) != null,
+          await exists(other, '[data-testid="add-game-button"]'),
           role
         ).equals(allowed)
         await ctx.checkpoint(
@@ -155,10 +158,9 @@ export default defineHarness({
       await contains(coach, 'Create Practice')
       await coach.m.scrollUntilVisible({ element: { text: 'Create event' } })
       await tap(coach, 'Create event')
-      await coach.page.waitForFunction(
-        () => location.pathname.startsWith('/games/'),
-        { timeout: 20000 }
-      )
+      await coach.web.waitFor(() => location.pathname.startsWith('/games/'), {
+        timeout: 20000
+      })
       await contains(coach, 'Practice')
       await ctx.checkpoint(
         'practice-created',
@@ -209,9 +211,11 @@ export default defineHarness({
         'Add Game'
       )
       await web.m.scrollUntilVisible({ element: { text: 'Add Game' } })
-      const background = await web.page.$eval(
-        '[data-testid="add-game-button"]',
-        node => getComputedStyle(node).backgroundColor
+      const background = await evaluate(
+        web,
+        (css: string) =>
+          getComputedStyle(document.querySelector(css)!).backgroundColor,
+        '[data-testid="add-game-button"]'
       )
       expect(background).equals('rgb(29, 78, 216)')
       await tap(web, 'Add Game')

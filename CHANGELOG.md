@@ -3,6 +3,7 @@
 ## Unreleased
 
 - fixed: In Safari on an iPhone, a live game in full screen no longer pauses every two seconds while another tab has a game in full screen
+- changed: Test infrastructure: the account settings and location tests read their pages through Mason's own steps, the settings and sign-in tests run on the shared mesh browsers, and the settings tests no longer ask for touch emulation
 - fixed: Tests: `npm run coverage.chat-ui` puts the app's files through the phone bundle's Babel transform outside coverage, so that check no longer runs past its two-minute timeout
 - changed: Builds: each branch counts its own develop app builds, so all branches together can make more than 99 a day
 - fixed: Tests: the phone playback scenarios read the test pattern's frame counter by matching its own digits, so a clear 8 is no longer read as a 3, and a blank or unclear digit leaves the counter unread

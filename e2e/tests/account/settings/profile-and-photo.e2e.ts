@@ -9,6 +9,7 @@ import {
   api,
   contains,
   control,
+  evaluate,
   fill,
   gone,
   labelled,
@@ -19,7 +20,8 @@ import {
   PHONE,
   sql,
   tap,
-  TEST_PICTURE_WEBP
+  TEST_PICTURE_WEBP,
+  waitForCss
 } from './settingsScreens'
 
 /**
@@ -123,9 +125,9 @@ export default defineHarness({
         }
       })
       await web.m.openLink({ link: `${opened.origin}/account` })
-      await web.page.waitForSelector('[aria-label="Change photo"]')
+      await waitForCss(web, '[aria-label="Change photo"]')
       await contains(web, 'Mookie Betts')
-      await web.page.waitForFunction(() =>
+      await web.web.waitFor(() =>
         [...document.images].some(
           image =>
             image.complete &&
@@ -139,7 +141,7 @@ export default defineHarness({
       await tap(web, 'Back')
       // The picture stays on Account, so only the page going says Back landed.
       await gone(web, 'EMAIL ADDRESSES')
-      await web.page.waitForSelector('[aria-label^="Account, Mookie Betts"]')
+      await waitForCss(web, '[aria-label^="Account, Mookie Betts"]')
       await reopenAccount(opened)
       await ctx.checkpoint('name-and-photo-stored', {
         expect: [{ text: 'EMAIL ADDRESSES' }],
@@ -158,7 +160,7 @@ export default defineHarness({
       const { web } = await openAccount(ctx)
       await contains(web, 'Save name')
       // The Save name label clears both of the pill's arcs.
-      const geometry = await web.page.evaluate(() => {
+      const geometry = await evaluate(web, () => {
         const element = [
           ...document.querySelectorAll<HTMLElement>('[role="button"]')
         ].find(node => node.textContent === 'Save name')
@@ -182,14 +184,14 @@ export default defineHarness({
       await ctx.checkpoint('account-top', {
         expect: [{ text: 'EMAIL ADDRESSES' }]
       })
-      expect(
-        await web.page.evaluate(() => document.body.textContent)
-      ).not.includes('PROFILE')
+      expect(await evaluate(web, () => document.body.textContent)).not.includes(
+        'PROFILE'
+      )
       await tap(web, 'Add photo')
       await contains(web, 'Save photo')
       expect(await labelled(web, 'Baseball')).equals(false)
       expect(
-        await web.page.evaluate(() =>
+        await evaluate(web, () =>
           [...document.querySelectorAll('[role="button"]')].some(
             node => node.textContent === 'Add Photo'
           )
@@ -220,7 +222,7 @@ export default defineHarness({
           expect(row.avatar_path).not.equals(null)
         }
       })
-      const order = await web.page.evaluate(() => {
+      const order = await evaluate(web, () => {
         const actions = [
           ...document.querySelectorAll<HTMLElement>('[role="button"]')
         ]
