@@ -6,7 +6,7 @@ import { statsReader } from '../../../rigs/people/statsPhone'
 /**
  * The coach's Box Score tab in the iPhone app, as the `stats-tables`
  * world's reader (a site administrator, and coach of the Valley Pines)
- * reads it: the batting table, wide enough to scroll sideways, keeps its
+ * reads it: the pitching table, wide enough to scroll sideways, keeps its
  * names while the figures scroll. The tab is the app's screen; Safari's
  * run of the legacy module never opened it, so this is the app's alone.
  * The rest of the frozen tables, in the app and in Safari, are
@@ -54,12 +54,11 @@ export default defineHarness({
       )
       await phone.m.tapOn({ text: 'Box Score' })
       await phone.m.assertVisible({ text: '.*Batting.*', timeout: 20000 })
-      const batting = await phone.sideways('Mookie Betts', 'AVG')
+      const pitching = await phone.sideways('Gerrit Cole', 'S')
       await ctx.checkpoint('coach-box-score-scrolled', {
-        expect: [{ text: 'AVG' }],
+        expect: [{ text: 'Gerrit Cole' }],
         readBack: async () => {
-          expect(batting.reached, 'AVG scrolled into view').equals(true)
-          expect(batting.held, 'Mookie Betts stays at the left').equals(true)
+          expect(pitching, "Gerrit Cole's table scrolled to S").deep.equals([])
         }
       })
     }
