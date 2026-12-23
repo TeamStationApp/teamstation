@@ -105,7 +105,9 @@ the thumb and right above the keyboard it opens.
 
 Search (`SearchScreen`), Add Player (`AddPlayerScene`, `AddSeasonPlayerScene`)
 and the screen that finds a group to link (`GroupLinkScreen`: Add existing
-division, Join a division and every management relationship) are the examples.
+division, Join a division and every management relationship) are the examples,
+as are the pickers with a search: Choose Team (`TeamSelectorScene`), the field
+picker (`FieldPickerScene`) and the time zone picker (`TimezonePicker`).
 `ScoringPlayerSearchField` (scoring colours, in `ExistingPlayerSheet`) is an
 older one, still raised by a `KeyboardAvoidingView`, to move to these the next
 time it is changed, as is a screen with a search field at the top.
@@ -147,8 +149,8 @@ and every text column at the same left edge, regardless of the number of lines.
 - **Search and other unbounded or infinite scrolling results:** give each item
   its own white (theme card background) card with rounded corners, a subtle border
   and shadow, and space between cards. Do not wrap the whole result list in one
-  white card. Discover and Add Team/management-relationship searches use
-  `GroupSearchCard`, which wraps the Home row in a single `Card`. This applies to
+  white card. Discover, Add Team/management-relationship searches and Choose
+  Team use `GroupSearchCard`, which wraps the Home row in a single `Card`. This applies to
   team, division and league search results, including additional relationship changes.
 - **Static collections on Home and settings screens:** group related people,
   teams, divisions or leagues in one `ListCard`, with padded rows and hairline

@@ -318,6 +318,18 @@ describe('native pinned schedule anchoring', () => {
       await settle()
       expect(offsets.at(-1)).equals(400)
       expect(room()).equals(0)
+      // The card eases taller: held on its row, it is anchored on that frame,
+      // where the head holds as it was.
+      const held = offsets.length
+      await act(async () => {
+        head.cardBand.ease!(40, 300)
+        head.pillBand.handleLayout!(layout(240, 60))
+        head.content.handleLayout!(layout(300, 700))
+      })
+      await settle()
+      expect(offsets.length).greaterThan(held)
+      expect(offsets.at(-1)).equals(400)
+      expect(room()).equals(0)
       // Once a finger has the page, the page is left where it is taken.
       await act(async () => {
         worklet({ eventName: 'onScrollBeginDrag' })
@@ -793,6 +805,66 @@ describe('native pinned schedule anchoring', () => {
       expect(page.renders()).equals(renders + 1)
     } finally {
       await page.cleanup()
+    }
+  })
+
+  it('sizes the room once as the card eases its height, pushing the pills, and keeps a page that follows its end at it', async () => {
+    const at = (y: number, height: number): never =>
+      ({
+        nativeEvent: { layout: { x: 0, y, width: 390, height } }
+      }) as unknown as never
+    const push = async (
+      page: { head: () => PinnedHead; wait: (ms: number) => Promise<void> },
+      by: number,
+      height: number
+    ): Promise<void> => {
+      await act(async () => {
+        page.head().pillBand.handleLayout!(at(200 + by, 60))
+        page.head().content.handleLayout!(at(260 + by, height))
+      })
+      await page.wait(20)
+    }
+    const resting = await landAtTop({ followEnd: false })
+    try {
+      const renders = resting.renders()
+      await act(async () => {
+        resting.head().cardBand.ease!(-60, 300)
+      })
+      // Room for the page as it is, once, and nothing on the way.
+      expect(resting.room()).equals(60)
+      for (const by of [-10, -30, -60]) await push(resting, by, 1500)
+      expect(resting.renders()).equals(renders + 1)
+      await resting.wait(450)
+      expect(resting.room()).equals(0)
+      expect(resting.renders()).equals(renders + 2)
+    } finally {
+      await resting.cleanup()
+    }
+    const following = await landAtTop({ followEnd: true })
+    try {
+      await following.toEnd(false)
+      await following.wait(1000)
+      await following.scroll(following.end())
+      const renders = following.renders()
+      const told = following.positions.length
+      await act(async () => {
+        following.head().cardBand.ease!(48, 300)
+      })
+      for (const by of [12, 30, 48]) {
+        await push(following, by, 1500)
+        expect(following.sent.at(-1)).deep.equals({
+          y: following.end() + by,
+          animated: false
+        })
+      }
+      expect(following.renders()).equals(renders)
+      expect(following.positions.length).equals(told)
+      await following.wait(450)
+      expect(following.positions.slice(told)).deep.equals([
+        { y: following.end() + 48, end: following.end() + 48 }
+      ])
+    } finally {
+      await following.cleanup()
     }
   })
 
