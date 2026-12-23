@@ -25,11 +25,11 @@ describe('group identity composition boundaries', () => {
     ],
     [
       'screens/TeamSelectorScene.tsx',
-      "kind: 'team',\n                        id: row.id,"
+      "kind: 'team',\n                  id: row.id,"
     ],
     [
       'screens/GameFormScreen.tsx',
-      "kind: 'team',\n          id: choice.group.id,"
+      "kind: 'team',\n            id: choice.group.id,"
     ],
     ['screens/HomeScreen.tsx', "kind: 'team',\n                  id: team.id,"],
     [
