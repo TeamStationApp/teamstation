@@ -125,3 +125,21 @@ export function stillApartFromGlass(a: Raster, b: Raster): boolean {
   }
   return true
 }
+
+/**
+ * The largest amount any red, green or blue channel moves between two frames
+ * of one size, or undefined when their sizes differ or any pixel's alpha
+ * differs (0 for identical pixels).
+ */
+export function maxChannelDelta(a: Raster, b: Raster): number | undefined {
+  if (a.width !== b.width || a.height !== b.height) return undefined
+  let most = 0
+  for (let at = 0; at < a.data.length; at += 4) {
+    if (a.data[at + 3] !== b.data[at + 3]) return undefined
+    for (let channel = 0; channel < 3; channel++) {
+      const delta = Math.abs(a.data[at + channel] - b.data[at + channel])
+      if (delta > most) most = delta
+    }
+  }
+  return most
+}

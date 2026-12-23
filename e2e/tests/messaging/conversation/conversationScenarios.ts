@@ -32,6 +32,7 @@ import type { Chat2UI } from '../../../../src/test/chat2Ui'
 import {
   decodeRaster,
   GLASS_SHIMMER_LEVELS,
+  maxChannelDelta,
   type Raster,
   roundHalfEven
 } from '../../../../src/test/rasterImage'
@@ -822,8 +823,10 @@ export async function observeSpotlightCaptureReady(
 ): Promise<Json> {
   type Box = NonNullable<PublicNode['bounds']>
   const samples: Json[] = []
-  // One phone sample (a raw tree and a full screenshot) takes about 2 s, so
-  // the simulator budget leaves a phone four samples to see two equal ones.
+  // One phone sample (a raw tree, a full screenshot and its decode) takes
+  // about 2 s, so the simulator budget leaves a phone four samples to see two
+  // with the same geometry and frames within GLASS_SHIMMER_LEVELS of the
+  // stable run's first frame.
   const budget = ui.physical
     ? Math.max(timeout, PHYSICAL_SPOTLIGHT_MS)
     : timeout
@@ -831,7 +834,7 @@ export async function observeSpotlightCaptureReady(
     name: 'Settled spotlight capture readiness',
     outcome: 'failed',
     method: ui.native
-      ? 'Public bounds and unchanged raw Maestro screenshot hashes'
+      ? 'Public bounds and raw screenshot pixels within GLASS_SHIMMER_LEVELS of the reference frame'
       : 'Atomic public DOM geometry, computed opacity and transform',
     stableForMs: 200,
     timeoutMs: budget,
@@ -844,6 +847,12 @@ export async function observeSpotlightCaptureReady(
     await ui.present('chat-message-spotlight')
     const deadline = Date.now() + budget
     let reference: string | undefined
+    // A native stable run is measured against its first frame, never the
+    // previous sample, so slow drift cannot creep through the tolerance.
+    let referenceRaster: Raster | undefined
+    let referenceSha256: string | undefined
+    // The last decoder refusal, cleared by the next frame that decodes.
+    let lastDecodeError: string | undefined
     let stableSince = Date.now()
     for (;;) {
       const sample: Json = { startedAt: new Date().toISOString() }
@@ -851,6 +860,8 @@ export async function observeSpotlightCaptureReady(
       if (samples.length > 24) samples.splice(1, 1)
       let geometry: Record<string, Box>
       let opaque = true
+      let current: Raster | undefined
+      let currentSha256: string | undefined
       if (ui.native) {
         if (ui.surface === 'ios' && expected != null) {
           const api = ui.device as unknown as {
@@ -897,16 +908,30 @@ export async function observeSpotlightCaptureReady(
             : await ui.device.screenshot()
         )
         lastImage = bytes
-        sample.image = {
-          sha256: createHash('sha256').update(bytes).digest('hex'),
-          bytes: bytes.length
-        }
+        currentSha256 = createHash('sha256').update(bytes).digest('hex')
+        sample.image = { sha256: currentSha256, bytes: bytes.length }
         const raster = captureRaster(bytes)
         sample.image = { ...(sample.image as Json), ...raster }
         assert(
           raster.width > 0 && raster.height > 0,
           'Positive native screenshot dimensions required'
         )
+        // A frame with the reference's bytes is unchanged without being
+        // decoded, even if the decoder would refuse them, as identical hashes
+        // were before. A refused frame (cut short, say) that differs from the
+        // reference is an unstable sample.
+        if (currentSha256 !== referenceSha256)
+          try {
+            current = decodeRaster(bytes)
+            lastDecodeError = undefined
+          } catch (error) {
+            lastDecodeError =
+              error instanceof Error ? error.message : String(error)
+            sample.image = {
+              ...(sample.image as Json),
+              decodeError: lastDecodeError
+            }
+          }
       } else {
         const actual = await ui.dom(`
           const root=document.querySelector('[data-testid="chat-message-spotlight"]');
@@ -954,17 +979,60 @@ export async function observeSpotlightCaptureReady(
       sample.ready = finite && opaque
       const signature = JSON.stringify({
         geometry,
-        publicDOM: sample.publicDOM,
-        image: sample.image
+        publicDOM: sample.publicDOM
       })
-      const stable = finite && opaque && signature === reference
+      // Native frames are the same still screen when every pixel keeps its
+      // alpha and moves at most GLASS_SHIMMER_LEVELS from the reference frame:
+      // iOS 27's keyboard glass shimmers a few levels while nothing moves.
+      let still = !ui.native
+      if (
+        ui.native &&
+        finite &&
+        opaque &&
+        signature === reference &&
+        currentSha256 === referenceSha256
+      ) {
+        sample.image = {
+          ...(sample.image as Json),
+          maxChannelDelta: 0,
+          referenceSha256
+        }
+        still = true
+      } else if (
+        ui.native &&
+        finite &&
+        opaque &&
+        signature === reference &&
+        current != null &&
+        referenceRaster != null
+      ) {
+        const delta = maxChannelDelta(referenceRaster, current)
+        sample.image = {
+          ...(sample.image as Json),
+          maxChannelDelta: delta,
+          referenceSha256
+        }
+        still = delta != null && delta <= GLASS_SHIMMER_LEVELS
+      }
+      const stable = finite && opaque && signature === reference && still
       if (!stable) {
         reference = finite && opaque ? signature : undefined
+        // A frame with the reference's bytes was not decoded; the reference's
+        // raster is already the decode of those bytes, so it carries over.
+        referenceRaster =
+          finite && opaque
+            ? (current ??
+              (currentSha256 === referenceSha256 ? referenceRaster : undefined))
+            : undefined
+        referenceSha256 = finite && opaque ? currentSha256 : undefined
         stableSince = Date.now()
       }
       assert(
         Date.now() < deadline,
-        'Timed out waiting for settled spotlight presentation'
+        'Timed out waiting for settled spotlight presentation' +
+          (lastDecodeError == null
+            ? ''
+            : ' (last decode error: ' + lastDecodeError + ')')
       )
       if (stable && Date.now() - stableSince >= 200) {
         observation.outcome = 'passed'
