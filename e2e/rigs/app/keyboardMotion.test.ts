@@ -183,6 +183,10 @@ describe('keyboard motion in a recording of the screen', function () {
     const wide = [{ top: 255, bottom: 340 }]
     expect(rowShows(picture, STOOD, wide)).equals(true)
     expect(rowShows(picture, REST, wide)).equals(false)
+    // A strip of it, shaded by what floats beside it, is too little.
+    const strip = [{ top: 268, bottom: 400 }]
+    expect(rowShows(picture, STOOD, strip)).equals(true)
+    expect(rowShows(picture, REST, strip)).equals(false)
     expect(rowTopPerFrame(over, picture, STOOD, REST, wide)).deep.equals([
       200,
       215,
