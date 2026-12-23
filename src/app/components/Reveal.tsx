@@ -13,7 +13,10 @@ import {
   type ViewStyle
 } from 'react-native'
 import Animated, {
+  type AnimationObject,
   type BaseAnimationBuilder,
+  defineAnimation,
+  Easing,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
@@ -55,6 +58,83 @@ const HIDE = {
   reduceMotion: ReduceMotion.Never
 }
 
+// On the phones a tall card moves what is below it by most of the screen, and
+// `EASE_OUT` is steepest at its start: its first frame would show most of the
+// way. So there the height starts slowly, coming as well as going, for one
+// that takes another's place to grow just as the other shrinks, and it fades
+// evenly.
+const PHONE_SIZE = {
+  duration: 220,
+  easing: Easing.inOut(Easing.sin),
+  reduceMotion: ReduceMotion.Never
+}
+const PHONE_FADE = {
+  duration: 160,
+  easing: Easing.linear,
+  reduceMotion: ReduceMotion.Never
+}
+
+/**
+ * The most of `withPace` one drawn frame may play, in ms: a frame's time at
+ * 60 Hz.
+ */
+const PACE_MS = 17
+
+interface PacedAnimation extends AnimationObject<number> {
+  from: number
+  last: number
+  /** How much of its time it has played, in ms. */
+  played: number
+}
+
+/**
+ * `withTiming` for the phones, for a card that comes or goes. Drawing a tall
+ * card, and closing the sheet it was made in, can hold the thread that draws
+ * for up to 200 ms; an ease timed by the clock is over by then, and is seen as
+ * a jump. This one plays no more than `PACE_MS` in each frame drawn, so it
+ * takes longer instead.
+ */
+function withPace(
+  to: number,
+  config: { duration: number; easing: (part: number) => number },
+  callback?: (finished?: boolean) => void
+): number {
+  const { duration, easing } = config
+  const start = (): PacedAnimation => {
+    'worklet'
+    return {
+      current: to,
+      // The caller has read the viewer's setting already.
+      reduceMotion: false,
+      callback,
+      from: 0,
+      last: 0,
+      played: 0,
+      onStart: (animation: PacedAnimation, value: number, now: number) => {
+        'worklet'
+        animation.from = value
+        animation.last = now
+        animation.played = 0
+        animation.current = value
+      },
+      onFrame: (animation: PacedAnimation, now: number) => {
+        'worklet'
+        const { from, last } = animation
+        animation.played += Math.min(Math.max(0, now - last), PACE_MS)
+        animation.last = now
+        const done = animation.played >= duration
+        animation.current = done
+          ? to
+          : from + (to - from) * easing(animation.played / duration)
+        return done
+      }
+    }
+  }
+  // Given to a shared value as `withTiming`'s own animation is, typed as the
+  // value it ends at.
+  return defineAnimation(start(), start) as unknown as number
+}
+
 /**
  * The height a view has just been laid out at, read in the commit that drew
  * it, before the frame is painted: the browser lays a page out in that commit,
@@ -78,18 +158,65 @@ function heightNow(
  */
 function placeNow(
   view: React.ComponentRef<typeof View> | null
-): ViewStyle | undefined {
+): Place | undefined {
   if (Platform.OS !== 'web') return undefined
   const box = (view as unknown as HTMLElement | null)?.parentElement
   if (box?.offsetParent == null) return undefined
   return {
-    position: 'absolute',
     top: box.offsetTop,
-    left: box.offsetLeft,
-    width: box.offsetWidth,
-    marginTop: 0,
-    marginBottom: 0
+    scrolled: scrolledBy(box),
+    style: {
+      position: 'absolute',
+      top: box.offsetTop,
+      left: box.offsetLeft,
+      width: box.offsetWidth,
+      marginTop: 0,
+      marginBottom: 0,
+      height: 0,
+      overflow: 'hidden'
+    }
   }
+}
+
+/** Where a box stood as it left, and how it is drawn out of the flow. */
+interface Place {
+  top: number
+  /** How far what it is in was scrolled. */
+  scrolled: number
+  /** No height of its own, so it does not hold up the end of the page. */
+  style: ViewStyle
+}
+
+/** How far everything a node is in is scrolled down. */
+function scrolledBy(node: HTMLElement): number {
+  let sum = 0
+  for (let at = node.parentElement; at != null; at = at.parentElement)
+    sum += at.scrollTop
+  return sum
+}
+
+/**
+ * Puts the box around `view`, just taken out of the flow, where it stood in
+ * the window. A page scrolled to its end is scrolled back as it gets shorter,
+ * and would carry the box along. Drawn inside that box, so that it has its
+ * place before Reanimated reads it, in the same commit.
+ */
+function Placed({
+  view,
+  place
+}: {
+  view: React.RefObject<React.ComponentRef<typeof View> | null>
+  place: Place
+}): null {
+  useLayoutEffect(() => {
+    const box = (view.current as unknown as HTMLElement).parentElement!
+    // Reading it lays the page out at its new height, without this box.
+    const top = place.top + scrolledBy(box) - place.scrolled
+    box.style.top = `${top}px`
+    box.style.height = 'auto'
+    box.style.overflow = 'visible'
+  }, [view, place])
+  return null
 }
 
 /**
@@ -126,6 +253,11 @@ export interface RevealProps {
    */
   still?: boolean
   /**
+   * With Reduce Motion on too, eases a change of its children's height, by a
+   * line or so: for one that is always on show.
+   */
+  eases?: boolean
+  /**
    * The gap its parent leaves before it (the parent's `gap`), which comes
    * and goes with it. Not for its parent's first child.
    */
@@ -141,9 +273,9 @@ export interface RevealProps {
   /**
    * On the phones too, eases a change of its children's height made in a
    * render (the web always does), standing at their height in pixels so that
-   * the render is drawn at the old one: for children a render resizes, never
-   * for one that holds `Reveal`s of its own, which it would follow a frame
-   * late. A `style` with padding of its own takes the place of the room it
+   * the render is drawn at the old one: for children a render resizes. A
+   * `Reveal` in it that eases its own height it follows a frame late. A
+   * `style` with padding of its own takes the place of the room it
    * leaves around them there.
    */
   resizes?: boolean
@@ -181,6 +313,7 @@ export function Reveal({
   shown = true,
   appear = false,
   still = false,
+  eases = false,
   resizes = false,
   swaps = false,
   gapBefore = 0,
@@ -193,7 +326,7 @@ export function Reveal({
   children
 }: RevealProps): React.ReactElement | null {
   const reduced = useMotionPreference(true)
-  const moving = !reduced && !still
+  const moving = (!reduced || eases) && !still
   const movingNow = useRef(moving)
   movingNow.current = moving
   // Standing, on the web it is as tall as its children, which an observer
@@ -226,6 +359,8 @@ export function Reveal({
   const coming =
     drawn && last.current?.drawn !== true && (last.current != null || appear)
   const inner = useRef<React.ComponentRef<typeof View>>(null)
+  // Where it stood as it left, while it only fades.
+  const left = useRef<Place | undefined>(undefined)
   // Its children's height as last laid out; none before they have been.
   const natural = useRef<number | undefined>(undefined)
   // The height it eases to.
@@ -235,6 +370,9 @@ export function Reveal({
   // Whether it eases a change of its children's height made in a render,
   // rather than growing from nothing, or shrinking.
   const sizing = useRef(false)
+  // On the phones, whether a box of a height in pixels (`resizes`) is known to
+  // stand at its children's, no ease of its own under way.
+  const standing = useRef(false)
   // Whether, on the web, an observer keeps `natural` frame by frame.
   const observing = useRef(false)
   const height = useSharedValue(appear && moving ? 0 : AUTO)
@@ -246,12 +384,17 @@ export function Reveal({
   // web the style is on only while moving, so it never only fades there.
   const fades = useSharedValue(Platform.OS !== 'web' && !moving)
   const fading = useRef(!moving)
+  // On the phones a box of a set height squeezes its children into it, so that
+  // a card that grows would be as tall as it is itself so far, and never grow
+  // evenly. Only one that `scroll`s lets them be as tall as they are; a plain
+  // view cuts them just as `hidden` does, and scrolls nothing.
+  const clip = Platform.OS === 'web' || resizes ? 'hidden' : 'scroll'
   const animated = useAnimatedStyle(() =>
     fades.value
       ? { height: 'auto', overflow: 'visible' }
       : height.value === AUTO
         ? { opacity: opacity.value, height: 'auto', overflow: 'visible' }
-        : { opacity: opacity.value, height: height.value, overflow: 'hidden' }
+        : { opacity: opacity.value, height: height.value, overflow: clip }
   )
   const gone = useCallback(() => {
     setOut(true)
@@ -262,9 +405,15 @@ export function Reveal({
   const ease = useCallback(
     (to: number) => {
       target.current = to
-      const easing = withTiming(to, SIZE, done => {
+      standing.current = false
+      const end = (done?: boolean): void => {
+        'worklet'
         if (done === true && autoAtRest) height.value = AUTO
-      })
+      }
+      const easing =
+        Platform.OS === 'web' || sizing.current
+          ? withTiming(to, SIZE, end)
+          : withPace(to, PHONE_SIZE, end)
       const wait = fadedAt.current - Date.now()
       height.value =
         wait > 0 && to < height.value
@@ -277,7 +426,9 @@ export function Reveal({
   // Standing as tall as they are (on the web), it follows them as it is.
   // Since it eased a render's change, it moves with them in the same frame,
   // easing only what was left of its own; otherwise it eases to their new
-  // height.
+  // height. On the phones a box that stands at their height in pixels takes
+  // the new one as it is: something in it is easing to it already, and an
+  // ease begun again at each frame of that one would hardly move.
   const follow = useCallback(
     (next: number) => {
       const was = natural.current
@@ -286,9 +437,21 @@ export function Reveal({
         !showing.current ||
         !movingNow.current ||
         growing.current ||
-        height.value === AUTO
+        // On the phones, not laid out in pixels yet.
+        (!autoAtRest && target.current == null)
       )
         return
+      // Reading the height waits for the thread that draws, so once is enough.
+      if (
+        !autoAtRest &&
+        (standing.current || height.value === target.current)
+      ) {
+        standing.current = true
+        target.current = next
+        height.value = next
+        return
+      }
+      if (height.value === AUTO) return
       if (sizing.current && was != null) {
         if (Math.abs(next - was) < 0.5) return
         const at = height.value + next - was
@@ -299,14 +462,15 @@ export function Reveal({
       }
       if (Math.abs((target.current ?? next) - next) >= 1) ease(next)
     },
-    [ease, height]
+    [ease, height, autoAtRest]
   )
   const grow = useCallback(
     (to: number) => {
       growing.current = false
       sizing.current = false
       natural.current = to
-      opacity.value = withTiming(1, SHOW)
+      opacity.value =
+        Platform.OS === 'web' ? withTiming(1, SHOW) : withPace(1, PHONE_FADE)
       ease(to)
     },
     [ease, opacity]
@@ -389,7 +553,8 @@ export function Reveal({
       if (was?.shown === false) {
         // On again while it was going: back to its height.
         sizing.current = false
-        opacity.value = withTiming(1, SHOW)
+        opacity.value =
+          Platform.OS === 'web' ? withTiming(1, SHOW) : withPace(1, PHONE_FADE)
         ease(now ?? natural.current!)
         return
       }
@@ -437,10 +602,13 @@ export function Reveal({
     sizing.current = false
     natural.current = from
     height.value = from
-    height.value = withTiming(0, SIZE, done => {
+    const web = Platform.OS === 'web'
+    const end = (done?: boolean): void => {
+      'worklet'
       if (done === true) scheduleOnRN(gone)
-    })
-    opacity.value = withTiming(0, HIDE)
+    }
+    height.value = web ? withTiming(0, SIZE, end) : withPace(0, PHONE_SIZE, end)
+    opacity.value = web ? withTiming(0, HIDE) : withPace(0, PHONE_FADE)
   })
 
   // On the web, its children's height as each frame lays them out, before
@@ -477,7 +645,9 @@ export function Reveal({
   if (!drawn) return null
   // Going while it only fades: out of the page's flow where it stands, so what
   // was below takes its place in this render, through its own `layout`.
-  const leaving = !shown && !moving ? placeNow(inner.current) : undefined
+  if (shown || moving) left.current = undefined
+  else left.current ??= placeNow(inner.current)
+  const leaving = left.current
   const room = autoAtRest ? 0 : ROOM
   return (
     <Animated.View
@@ -502,7 +672,7 @@ export function Reveal({
           marginHorizontal: -room
         },
         !shown && { pointerEvents: 'none' },
-        leaving,
+        leaving?.style,
         (moving || Platform.OS !== 'web') && animated
       ]}
     >
@@ -520,6 +690,7 @@ export function Reveal({
       >
         {shown ? children : kept.current}
       </View>
+      {leaving != null && <Placed view={inner} place={leaving} />}
     </Animated.View>
   )
 }

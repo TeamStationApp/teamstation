@@ -12,6 +12,7 @@ import { Button, ListCard, ListRow, StepHeader } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
 import { BluePillButton } from '../components/BluePillButton'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { useMoved } from '../components/Moved'
 import { FADE_IN, useMovedTransition } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
@@ -54,6 +55,8 @@ export const LeagueTimeWindowsList = React.memo(function LeagueTimeWindowsList({
   const theme = useTheme()
   const styles = getStyles(theme)
   const gap = theme.rem(0.75)
+  // The list's own place, as what is above it on the field's page changes.
+  const placed = useMoved()
   const [times, setTimes] = useState<LeagueTimes>()
   const [failed, setFailed] = useState(false)
   const [revision, setRevision] = useState(0)
@@ -117,7 +120,7 @@ export const LeagueTimeWindowsList = React.memo(function LeagueTimeWindowsList({
         }
   const today = calendarDateText(new Date())!
   return (
-    <Animated.View entering={FADE_IN} style={styles.section}>
+    <Animated.View entering={FADE_IN} layout={placed} style={styles.section}>
       <StepHeader title="League time windows" />
       <Reveal shown={failed} gapBefore={gap} style={styles.section}>
         <Text accessibilityRole="alert" style={styles.error}>
