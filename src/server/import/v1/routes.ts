@@ -41,7 +41,10 @@ export interface ImportGameV1 {
   venue: string | null
   status: string
   importedFrom: unknown
-  /** True once the game's plays differ from what its last import wrote. */
+  /**
+   * True once the game's plays, its at-bat in progress or its lineups differ
+   * from what its last import wrote.
+   */
   changedSinceImport: boolean
 }
 
@@ -71,6 +74,18 @@ async function gamesOf(
             (select max(e."updatedAt") from events e where e."gameId" = g.id)
               > (g.imported_from->>'writtenAt')::timestamptz,
             false
+          )
+          -- The at-bat in progress is on the game row, not in its plays: a
+          -- scoring post moves the game's scoring mutation, a lineup post
+          -- its lineups, and a radar reading neither.
+          or (
+            g.imported_from ? 'mutation'
+            and g.scoring_mutation is distinct from
+              nullif(g.imported_from->'mutation', 'null'::jsonb)
+          )
+          or (
+            g.imported_from ? 'lineups'
+            and g.lineups_digest is distinct from g.imported_from->>'lineups'
           )
         )
       `.as('changed')

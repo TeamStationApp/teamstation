@@ -697,7 +697,7 @@ export function importOpenApiDocument(): Record<string, unknown> {
             status: enumOf('scheduled', 'inProgress', 'final', 'cancelled'),
             importedFrom: {
               description:
-                'What the last import wrote: `{ system, eventId, plays, writtenAt }`, or null for a game no import wrote.',
+                'What the last import wrote: `{ system, eventId, plays, writtenAt, mutation, lineups }`, or null for a game no import wrote.',
               oneOf: [
                 {
                   type: 'object',
@@ -705,7 +705,15 @@ export function importOpenApiDocument(): Record<string, unknown> {
                     system: { type: 'string' },
                     eventId: { type: ['string', 'null'] },
                     plays: { type: 'integer' },
-                    writtenAt: { type: ['string', 'null'] }
+                    writtenAt: { type: ['string', 'null'] },
+                    mutation: {
+                      description:
+                        'The game’s last scoring change as the import left it.'
+                    },
+                    lineups: {
+                      type: ['string', 'null'],
+                      description: 'Its lineups as the import left them.'
+                    }
                   }
                 },
                 { type: 'null' }
@@ -714,7 +722,7 @@ export function importOpenApiDocument(): Record<string, unknown> {
             changedSinceImport: {
               type: 'boolean',
               description:
-                'True once the game’s plays differ in count from, or were written after, what its last import wrote: a scorer’s correction, an undo, or any later post. A tool leaves such a game alone.'
+                'True once the game’s plays differ in count from, or were written after, what its last import wrote, or its at-bat in progress or lineups have changed since: a scorer’s correction, an undo, a pitch added, or any later post. The radar filling in a pitch’s speed is not a change. A tool leaves such a game alone.'
             }
           }
         },

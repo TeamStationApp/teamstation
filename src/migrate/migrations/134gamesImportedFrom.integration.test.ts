@@ -116,11 +116,20 @@ describe('134: the games imported before import v1', function () {
       string,
       unknown
     >
-    expect(marked).to.have.keys('system', 'eventId', 'plays', 'writtenAt')
+    expect(marked).to.have.keys(
+      'system',
+      'eventId',
+      'plays',
+      'writtenAt',
+      'mutation',
+      'lineups'
+    )
     expect(marked).to.include({
       system: 'gamechanger',
       eventId: 'gc-event-7',
-      plays: 3
+      plays: 3,
+      mutation: null,
+      lineups: null
     })
     expect(new Date(marked.writtenAt as string).toISOString()).equals(
       '2026-05-01T18:20:00.000Z'

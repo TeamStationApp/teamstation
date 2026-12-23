@@ -1039,7 +1039,9 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     const taggedStored =
       rewritten.length > 0 ? await readPlays(trx, gameId) : stored
     // What the import wrote, once its rows are: their count and latest
-    // write, so a later change to them reads as made since the import.
+    // write, and the game's scoring mutation and lineups as it left them, so
+    // a later change to its plays, to the at-bat in progress (kept on the
+    // game row) or to its lineups reads as made since the import.
     if (options.importedFrom != null)
       await sql`
         update games set imported_from = jsonb_build_object(
@@ -1049,7 +1051,9 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
           'writtenAt', (
             select to_jsonb(max("updatedAt")) from events
             where "gameId" = ${gameId}
-          )
+          ),
+          'mutation', scoring_mutation,
+          'lineups', lineups_digest
         )
         where id = ${gameId}
       `.execute(trx)

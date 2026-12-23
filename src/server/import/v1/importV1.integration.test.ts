@@ -10,6 +10,7 @@ import { Client } from 'pg'
 import { memoryStore } from '../../../app/scoring/scoringSource'
 import { TeamStationClient } from '../../../common/api'
 import { makeId } from '../../../common/ids'
+import { NO_OVERRIDES } from '../../../common/scoreboard'
 import type { ScoringAction } from '../../../common/scoring/actions'
 import { recordOf } from '../../../common/scoring/gumbo'
 import {
@@ -18,6 +19,7 @@ import {
   setupToV1,
   type SetupV1
 } from '../../../common/scoring/importBody'
+import { radarTargets } from '../../../common/scoring/radarSpeeds'
 import {
   type EventStore,
   type SaveChange,
@@ -41,6 +43,7 @@ import { hashToken, makeToken } from '../../auth/tokens'
 import type { Database } from '../../db/database'
 import { storeLegacyGame } from '../../dev/legacyGame'
 import { readPlays } from '../../events/postPlays'
+import { refreshRadarSpeeds } from '../../events/radarSpeeds'
 import { jsonBody } from '../../jsonBody'
 import type { MediaContext } from '../../media/mediaContext'
 import { withApiKeyCeiling } from '../../middleware/apiKeyCeiling'
@@ -50,6 +53,7 @@ import { eventRoutes } from '../../routes/events'
 import { startingContext } from '../../routes/lineups'
 import { scoreboardRoutes } from '../../routes/scoreboard'
 import { teamRoutes } from '../../routes/teams'
+import { logScoreboard } from '../../scoreboard/scoreboardLog'
 import type { ScoreboardStore } from '../../scoreboard/scoreboardStore'
 import { GAME_CHANGES_CHANNEL } from '../../socket/gameChanges'
 import { drain } from '../../statsBuilder/builder'
@@ -1105,6 +1109,92 @@ describe('import API v1', function () {
       undoing.close()
     }
     expect(await changed()).equals(true)
+  })
+
+  it('answers changedSinceImport true once a scorer adds a pitch to the at-bat in progress, its stored plays untouched', async function () {
+    const made = await call('POST', '/api/import/v1/games', {
+      homeTeamId: home,
+      awayTeamId: away,
+      startAt: new Date(START + 4 * 3_600_000).toISOString(),
+      externalId: { system: 'demo', kind: 'event', id: 'changed-open' }
+    })
+    const gameId = (made.body.game as { id: string }).id
+    const changed = async (): Promise<boolean> => {
+      const found = await call(
+        'GET',
+        '/api/import/v1/games?externalSystem=demo&externalKind=event&externalId=changed-open'
+      )
+      const [game] = found.body.games as Array<{ changedSinceImport: boolean }>
+      return game.changedSinceImport
+    }
+    expect((await plays(gameId, body)).status).equals(200)
+    expect(await changed()).equals(false)
+    const stamps = async (): Promise<unknown> =>
+      (
+        await db
+          .selectFrom('events')
+          .select(['id', 'updatedAt'])
+          .where('gameId', '=', gameId)
+          .orderBy('atBatIndex')
+          .execute()
+      ).map(row => [row.id, new Date(row.updatedAt).toISOString()])
+    const before = await stamps()
+
+    // A ball to the next batter: the at-bat in progress, kept on the game
+    // row, takes it; no stored play moves.
+    const scoring = await appSession(gameId)
+    try {
+      expect(scoring.apply({ type: 'pitch', call: 'B' }).problems).deep.equals(
+        []
+      )
+      await scoring.flush()
+      expect(scoring.problem).equals(null)
+    } finally {
+      scoring.close()
+    }
+    expect(await stamps()).deep.equals(before)
+    expect(await changed()).equals(true)
+  })
+
+  it('answers changedSinceImport false after the radar fills in a speed an import left out', async function () {
+    const made = await call('POST', '/api/import/v1/games', {
+      homeTeamId: home,
+      awayTeamId: away,
+      startAt: new Date(START + 5 * 3_600_000).toISOString(),
+      externalId: { system: 'demo', kind: 'event', id: 'changed-radar' }
+    })
+    const gameId = (made.body.game as { id: string }).id
+    const changed = async (): Promise<boolean> => {
+      const found = await call(
+        'GET',
+        '/api/import/v1/games?externalSystem=demo&externalKind=event&externalId=changed-radar'
+      )
+      const [game] = found.body.games as Array<{ changedSinceImport: boolean }>
+      return game.changedSinceImport
+    }
+    expect((await plays(gameId, body)).status).equals(200)
+    expect(await changed()).equals(false)
+    // A reading at the first pitch's moment, logged after the import.
+    const stored = await rows(gameId)
+    const target = stored
+      .flatMap(row => radarTargets(row.gumbo))
+      .find(one => !one.inPlay)
+    expect(target, 'a timed pitch').not.equals(undefined)
+    await logScoreboard(db, {
+      gameId,
+      version: 1,
+      at: target!.at,
+      cause: 'publisher',
+      actorId: null,
+      publisher: { state: { pitchSpeed: 83 }, receivedAt: Date.now() },
+      overrides: NO_OVERRIDES,
+      radar: { pitchSpeed: 83 }
+    })
+    await refreshRadarSpeeds(db, gameId)
+    expect(JSON.stringify(await rows(gameId))).not.equals(
+      JSON.stringify(stored)
+    )
+    expect(await changed()).equals(false)
   })
 
   it('refuses someone who may not score the game', async function () {
