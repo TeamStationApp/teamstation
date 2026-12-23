@@ -314,6 +314,9 @@ const appSuites = [
   'src/app/screens/LeagueFieldTimesScreen.test.tsx',
   // Their sections' motion, and the shell's toast.
   'src/app/components/Reveal.test.tsx',
+  'src/app/components/Moved.test.tsx',
+  'src/app/components/modalPresence.test.tsx',
+  'src/app/components/ChoiceSheet.test.tsx',
   'src/app/components/SuccessToast.test.tsx'
 ]
 

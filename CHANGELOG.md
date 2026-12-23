@@ -153,6 +153,9 @@
 - changed: Test infrastructure: on the Android app, the two-, three- and four-angle recorded rows and the two-angle live row film each grid scrub to date its start, judge the grid's freezes from when every camera played, and read where it landed and how it plays on from screenshots right after the film
 - changed: Scoring: the play menus and the Safe, Out and Back buttons grow from what they belong to and shrink back when they close; with Reduce Motion on they only fade
 - changed: Scoring: after a double play, or an Undo of one, the fielders and runners run back to their places
+- changed: In a browser, closing a dialog puts the focus back on what opened it as the dialog starts to leave, without scrolling the page, and a dialog on its way out takes no press.
+- changed: A date window or blackout date added or removed opens or closes in place, moving what is below it, and one whose dates change stays the same card and slides to its new place; with Reduce Motion on they only fade. The dialogs that choose the dates leave the way they came.
+- changed: The count beside a section's title fades to its new number in place.
 - fixed: On an Android phone, switching a game's camera or opening its angle grid starts each camera at the moment being watched instead of showing its first frame before jumping there
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - fixed: Merging two people into one, by an operator's script as well, moves the leagues and seasons the closed one follows, where only its teams moved
@@ -227,7 +230,6 @@
 - fixed: On the phone app, turning on Use league hours opens the week into place instead of showing it all at once
 - changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
 - changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
-- changed: In a browser, closing a dialog puts the focus back on what opened it as the dialog starts to leave, without scrolling the page, and a dialog on its way out takes no press.
 - added: League admins create seasons, set their dates for every division in them, sort and copy their divisions, and move divisions between seasons. A team plays in one division per season.
 - added: A player can be in a season without being on a team. League admins, and nobody else, see everybody in a season from the Players row on its page, search them, add people to it from the league and take them back, and through the API (`GET`, `POST` and `DELETE /seasons/{seasonId}/players`, `GET /users?forSeason=`).
 - added: Every assessment and every draft belongs to a season of its league: a draft can take teams of any division of that season, and the draft and its publication name the season. Those made before join the season they were for
