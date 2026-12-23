@@ -7,12 +7,14 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import type { PlannedGame } from '../../common/autoScheduler/types'
 import type { GameProposal } from '../../common/gameApprovals'
 import { withQueryReplies } from '../../test/queryReplies'
+import * as access from '../access'
 import * as cancel from '../autoScheduler/cancel'
 import { proposePlanned } from '../autoScheduler/propose'
 import type { Snapshot } from '../autoScheduler/snapshot'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { withRolesRead } from '../db/readOnce'
+import * as lineups from '../events/teamLineups'
 import * as requests from '../groups/requests'
 import * as rights from '../groups/rights'
 import { frozenNamesOf } from '../notifications/requestInformation'
@@ -20,7 +22,13 @@ import * as teamFacts from '../teams/teamFacts'
 import * as umpires from '../umpires/assignments'
 import * as fieldWarnings from '../venues/fieldWarnings'
 import { divisionGameConsent } from './divisionGameConsent'
-import { proposeGame, proposeGames } from './gameApprovals'
+import {
+  gameVersion,
+  materialGame,
+  proposeGame,
+  proposeGames,
+  resendGameRequest
+} from './gameApprovals'
 
 /**
  * `proposeGames` against `proposeGame` one game at a time, on a database
@@ -231,6 +239,51 @@ function memory(): Memory {
         return []
       throw new Error(`Unexpected SQL: ${sql}`)
     }
+  }
+  return m
+}
+
+/**
+ * A memory whose games and requests change as well: an update by id sets its
+ * columns, and a game is read back as it stands, with no play stored.
+ */
+function changing(): Memory {
+  const m = memory()
+  const proposing = m.reply
+  m.reply = query => {
+    const { sql, parameters: p } = query
+    if (/^select .* from "games" where "id" = \$1( for update)?$/s.test(sql))
+      return m.tables.games
+        .filter(row => row.id === p[0])
+        .map(row => ({ ...row }))
+    // Where a crossover that counts for both was counted before its change:
+    // the first value given for each team, its own division.
+    if (sql.startsWith('select coalesce($1::text, (select counted_member'))
+      return [{ home: p[0] ?? p[3], away: p[4] ?? p[7] }]
+    const update =
+      /^update "(games|group_requests)" set (.*) where "id" = \$(\d+)$/s.exec(
+        sql
+      )
+    if (update != null) {
+      for (const row of m.tables[update[1]])
+        if (row.id === p[Number(update[3]) - 1])
+          for (const [, column, at] of update[2].matchAll(/"(\w+)" = \$(\d+)/g))
+            row[column] = p[Number(at) - 1]
+      return []
+    }
+    if (
+      sql.startsWith('update "notification_events" set "metadata" = metadata')
+    )
+      return proposing(query)
+    // No plays, no earlier answer, no newer request, and no preview's row.
+    const nothing = [
+      'select "id" from "events"',
+      'select "response" from "creation_idempotency"',
+      'select "id" from "group_requests"',
+      'select "preview_id" from "schedule_preview_games"',
+      'update "'
+    ]
+    return nothing.some(start => sql.startsWith(start)) ? [] : proposing(query)
   }
   return m
 }
@@ -559,6 +612,205 @@ describe('proposing new games together', () => {
     expect(m.tables.group_requests).lengthOf(1)
   })
 
+  describe('a crossover of a run', () => {
+    const KEY = body(1).idempotencyKey
+    const FILED = { crossDivisionId: 'sea_b', countsInBoth: true }
+
+    /** What the game's row says of where it is filed. */
+    const filed = (m: Memory): Row => {
+      expect(m.tables.games).lengthOf(1)
+      const [game] = m.tables.games
+      return {
+        home: game.home_team_id,
+        away: game.away_team_id,
+        division: game.division_id,
+        cross: game.cross_division_id,
+        counts: game.counts_in_both
+      }
+    }
+
+    it('is filed in its home team’s division, with the away team’s beside it, the same either way', async () => {
+      const team = (n: number, side: string): string => `tem_${side}${n}`
+      const snap = {
+        engine: {
+          fields: [],
+          divisions: [
+            { id: 'sea_a', participants: [team(1, 'home'), team(2, 'home')] },
+            { id: 'sea_b', participants: [team(1, 'away')] },
+            { id: 'sea_c', participants: [team(2, 'away')] }
+          ]
+        },
+        run: {
+          leagues: [],
+          countInBoth: true,
+          groups: [
+            {
+              divisionIds: ['sea_a', 'sea_b'],
+              interleagueGames: 1,
+              exhibition: true
+            }
+          ]
+        }
+      } as unknown as Snapshot
+      const planned: PlannedGame[] = [1, 2].map(n => ({
+        key: `game${n}`,
+        divisionId: 'sea_a',
+        homeTeamId: team(n, 'home'),
+        awayTeamId: team(n, 'away'),
+        startAt: body(n).game.startAt,
+        endAt: body(n).game.endAt!,
+        fieldId: 'fld_a',
+        size: '50/70',
+        exhibition: false
+      }))
+      const run = async (oneByOne: boolean): Promise<Memory> => {
+        const m = memory()
+        await inMemory(m, async trx => {
+          await proposePlanned(
+            trx,
+            actor,
+            'spv_a',
+            snap,
+            planned,
+            clock,
+            new Map(),
+            { oneByOne }
+          )
+        })
+        return m
+      }
+      const together = await run(false)
+      expect(named(await run(true)).tables).deep.equals(named(together).tables)
+      expect(
+        together.tables.games.map(game => [
+          game.away_team_id,
+          game.division_id,
+          game.cross_division_id,
+          game.counts_in_both,
+          game.exhibition
+        ])
+      ).deep.equals([
+        ['tem_away1', 'sea_a', 'sea_b', true, true],
+        // The other division is in no group of this one's.
+        ['tem_away2', 'sea_a', null, false, false]
+      ])
+    })
+
+    it('exchanges its divisions with its sides, and is an ordinary game once another team is in it', async () => {
+      mock.method(access, 'roleScopes', async () => ({}))
+      mock.method(access, 'canScore', () => false)
+      mock.method(lineups, 'changedLineupsDigest', async () => 'swapped')
+      const m = changing()
+      await inMemory(
+        m,
+        async trx =>
+          await proposeGame(trx, actor, body(1), clock, undefined, {
+            crossovers: new Map([[KEY, FILED]])
+          })
+      )
+      expect(filed(m)).deep.equals({
+        home: 'tem_home1',
+        away: 'tem_away1',
+        division: 'sea_a',
+        cross: 'sea_b',
+        counts: true
+      })
+      // What the table fills in for a new game.
+      Object.assign(m.tables.games[0], {
+        currentPlay: null,
+        pregame: null,
+        guests: null,
+        unrostered: null,
+        play_generation: 0,
+        home_score: 0,
+        away_score: 0,
+        cancellation_reason: null
+      })
+      const change = async (
+        key: string,
+        teams: Partial<GameProposal['game']>
+      ): Promise<unknown> => {
+        const row = m.tables.games[0] as unknown as Parameters<
+          typeof materialGame
+        >[0]
+        const stands = materialGame(row)
+        return await inMemory(
+          m,
+          async trx =>
+            await proposeGame(
+              trx,
+              actor,
+              {
+                sender: { kind: 'team', id: stands.homeTeamId },
+                gameId: row.id,
+                expected: gameVersion(stands),
+                game: { ...stands, ...teams },
+                idempotencyKey: key
+              },
+              clock
+            )
+        )
+      }
+      expect(
+        await change('swap', {
+          homeTeamId: 'tem_away1',
+          awayTeamId: 'tem_home1'
+        })
+      ).deep.include({ status: 'accepted' })
+      expect(filed(m)).deep.equals({
+        home: 'tem_away1',
+        away: 'tem_home1',
+        division: 'sea_b',
+        cross: 'sea_a',
+        counts: true
+      })
+      // The division it was filed in is told, and the one it is filed in now.
+      for (const divisionId of ['sea_a', 'sea_b'])
+        expect(m.told.some(each => each.includes(divisionId))).equals(true)
+
+      expect(await change('replace', { awayTeamId: 'tem_other' })).deep.include(
+        { status: 'accepted' }
+      )
+      expect(filed(m)).deep.equals({
+        home: 'tem_away1',
+        away: 'tem_other',
+        division: 'sea_b',
+        cross: null,
+        counts: false
+      })
+    })
+
+    it('is still one when its waiting proposal is sent again', async () => {
+      unapproved.add('tem_away1')
+      const m = changing()
+      const first = await inMemory(
+        m,
+        async trx =>
+          await proposeGame(trx, actor, body(1), clock, undefined, {
+            crossovers: new Map([[KEY, FILED]])
+          })
+      )
+      expect(first).deep.include({ status: 'pending' })
+      const again = await inMemory(
+        m,
+        async trx =>
+          await resendGameRequest(
+            trx,
+            actor,
+            (first as { id: string }).id,
+            'again',
+            clock
+          )
+      )
+      expect(again).deep.include({
+        status: 'pending',
+        supersedes_id: (first as { id: string }).id
+      })
+      expect((again as { terms: unknown }).terms).deep.include(FILED)
+      expect(m.tables.games).deep.equals([])
+    })
+  })
+
   it('answers nothing for no games', async () => {
     const nothing: object = {}
     expect(
@@ -655,7 +907,9 @@ describe('cancelling and telling a publication’s teams', () => {
               field_id: 'fld_a',
               home_team_id: 'tem_a',
               away_team_id: 'tem_b',
-              division_id: 'sea_a'
+              division_id: 'sea_a',
+              cross_division_id: 'sea_b',
+              counts_in_both: true
             },
             {
               id: 'gam_2',
@@ -694,6 +948,7 @@ describe('cancelling and telling a publication’s teams', () => {
       { teamId: 'tem_a' },
       { teamId: 'tem_b' },
       { divisionId: 'sea_a', ofGames: true },
+      { divisionId: 'sea_b', ofGames: true },
       { gameId: 'gam_2' },
       { teamId: 'tem_nobody' }
     ])
@@ -751,6 +1006,57 @@ describe('a division’s game consent', () => {
             divisionId: null
           })
         ).equals(false)
+      }
+    )
+  })
+})
+
+describe('a side of a crossover', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+
+  it('is approved by an administrator of both divisions, and by nobody who has only one', async () => {
+    mock.method(rights, 'currentActor', async () => actor)
+    mock.method(rights, 'canScheduleFor', async () => false)
+    let administers = new Set(['sea_a', 'sea_b'])
+    mock.method(
+      rights,
+      'canAdminister',
+      async (_db: unknown, _actor: unknown, ref: { id: string }) =>
+        administers.has(ref.id)
+    )
+    const terms = {
+      kind: 'game',
+      game: body(1).game,
+      gameId: null,
+      crossDivisionId: 'sea_b',
+      countsInBoth: true
+    }
+    await withQueryReplies(
+      query => {
+        expect(query.sql).includes('from "division_teams"')
+        return [
+          {
+            team_id: query.parameters[0] === 'sea_a' ? 'tem_home1' : 'tem_away1'
+          }
+        ]
+      },
+      async db => {
+        const approves = async (): Promise<boolean> =>
+          await requests.approvesSide(
+            db,
+            actor,
+            { kind: 'team', id: 'tem_away1' },
+            { kind: 'game', terms } as unknown as Parameters<
+              typeof requests.approvesSide
+            >[3]
+          )
+        expect(await approves()).equals(true)
+        for (const only of ['sea_a', 'sea_b']) {
+          administers = new Set([only])
+          expect(await approves(), only).equals(false)
+        }
       }
     )
   })

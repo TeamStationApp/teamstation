@@ -28,6 +28,7 @@ import {
   engineResult,
   type EngineSession
 } from './scheduler/engine'
+import { userIdOfValue } from './userId'
 
 const SETTINGS: ScheduleSettings = {
   fieldIds: [],
@@ -180,11 +181,48 @@ describe('api client scheduling setup', () => {
     ])
   })
 
+  it('names the run’s other leagues with a send of several leagues’ divisions', async () => {
+    const { api, calls } = client([{ teams: 4, released: 2 }])
+    await api.sendSchedules('league/a', ['spring'], { runLeagueIds: ['b'] })
+    expect(calls).deep.equals([
+      [
+        'POST',
+        '/api/v1/leagues/league%2Fa/schedule-sends',
+        { divisionIds: ['spring'], runLeagueIds: ['b'] }
+      ]
+    ])
+  })
+
+  it('narrows a division’s and a player’s statistics to games in season', async () => {
+    const division = { divisionId: 'division/a', batting: [], pitching: [] }
+    const { api, calls } = client([
+      division,
+      division,
+      {
+        userId: userIdOfValue(7n),
+        filter: { divisionId: null, teamId: null, year: null },
+        games: 0,
+        batting: null,
+        pitching: null,
+        options: { divisions: [], teams: [], years: [] }
+      }
+    ])
+    await api.divisionStats('division/a', { includeExhibitions: false })
+    await api.divisionStats('division/a')
+    await api.playerStats(userIdOfValue(7n), { includeExhibitions: false })
+    expect(calls.map(([, path]) => path)).deep.equals([
+      '/api/v1/divisions/division%2Fa/stats?includeExhibitions=false',
+      '/api/v1/divisions/division%2Fa/stats',
+      `/api/v1/players/${userIdOfValue(7n)}/stats?includeExhibitions=false`
+    ])
+  })
+
   it('previews a clearing and applies the same chosen divisions, dates and event kinds', async () => {
     const counts = {
       games: { cleared: 2, kept: 1 },
       practices: { deleted: 4 },
       pendingRequests: 1,
+      interleagueLeft: { games: 2, leagueNames: ['Westside'] },
       reviewToken: 'review'
     }
     const selection = {
@@ -204,6 +242,25 @@ describe('api client scheduling setup', () => {
       ['POST', path + '?dryRun=1', selection],
       ['POST', path, { ...selection, reviewToken: counts.reviewToken }]
     ])
+  })
+
+  it('reads a clearing from a server that counts no interleague games left', async () => {
+    const { api } = client([
+      {
+        games: { cleared: 2, kept: 1 },
+        practices: { deleted: 0 },
+        pendingRequests: 0,
+        reviewToken: 'review'
+      }
+    ])
+    const counts = await api.clearSchedule('league/a', {
+      divisionIds: ['regular'],
+      from: '2027-03-01',
+      until: '2027-04-30',
+      games: true,
+      practices: false
+    })
+    expect(counts.interleagueLeft).deep.equals({ games: 0, leagueNames: [] })
   })
 
   it('loads the selected practice fields and saves division-specific settings', async () => {

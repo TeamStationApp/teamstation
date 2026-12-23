@@ -6507,22 +6507,32 @@ export class TeamStationClient {
         games: asObject({ cleared: asNumber, kept: asNumber }),
         practices: asObject({ deleted: asNumber }),
         pendingRequests: asNumber,
+        // Absent from a server that does not count them yet.
+        interleagueLeft: asOptional(
+          asObject({ games: asNumber, leagueNames: asArray(asString) }),
+          () => ({ games: 0, leagueNames: [] })
+        ),
         reviewToken: asString
       }),
       { ...selection, reviewToken }
     )
   }
 
-  /** Release pending game approvals and send the selected divisions' current team summaries. */
+  /**
+   * Release pending game approvals and send the selected divisions' current
+   * team summaries, those of the leagues scheduled with it (`runLeagueIds`)
+   * included.
+   */
   async sendSchedules(
     leagueId: string,
-    divisionIds: string[]
+    divisionIds: string[],
+    options: { runLeagueIds?: string[] } = {}
   ): Promise<{ teams: number; released: number }> {
     return await this.request(
       'POST',
       `/leagues/${encodeURIComponent(leagueId)}/schedule-sends`,
       asObject({ teams: asNumber, released: asNumber }),
-      { divisionIds }
+      { divisionIds, ...options }
     )
   }
 
@@ -8893,12 +8903,19 @@ export class TeamStationClient {
    */
   async playerStats(
     userId: string,
-    filter: { divisionId?: string; teamId?: string; year?: number } = {}
+    filter: {
+      divisionId?: string
+      teamId?: string
+      year?: number
+      includeExhibitions?: boolean
+    } = {}
   ): Promise<PlayerStats> {
     const query = new URLSearchParams()
     if (filter.divisionId != null) query.set('divisionId', filter.divisionId)
     if (filter.teamId != null) query.set('teamId', filter.teamId)
     if (filter.year != null) query.set('year', String(filter.year))
+    if (filter.includeExhibitions != null)
+      query.set('includeExhibitions', String(filter.includeExhibitions))
     const text = query.toString()
     return await this.request(
       'GET',
@@ -8933,10 +8950,13 @@ export class TeamStationClient {
     )
   }
 
-  async divisionStats(divisionId: string): Promise<DivisionStats> {
+  async divisionStats(
+    divisionId: string,
+    filter: { includeExhibitions?: boolean } = {}
+  ): Promise<DivisionStats> {
     return await this.request(
       'GET',
-      `/divisions/${encodeURIComponent(divisionId)}/stats`,
+      `/divisions/${encodeURIComponent(divisionId)}/stats${filter.includeExhibitions == null ? '' : `?includeExhibitions=${String(filter.includeExhibitions)}`}`,
       asDivisionStats
     )
   }

@@ -4,11 +4,13 @@ import {
   Platform,
   ScrollView,
   type StyleProp,
+  View,
   type ViewStyle
 } from 'react-native'
 import Animated, { type AnimatedStyle } from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { CardSwap } from './CardSwap'
 import { Modal } from './Modal'
 
 /** A dialog that leaves as it came (`useKeptDialog`). */
@@ -68,6 +70,12 @@ export function PickerDialog(props: {
   panelStyle?: StyleProp<AnimatedStyle<ViewStyle>>
   /** The dialog's own scroll view, for a host that scrolls it to a place. */
   scrollRef?: React.Ref<React.ComponentRef<typeof ScrollView>>
+  /**
+   * What a dialog whose size changes while it is open now holds. With motion
+   * on its parts move; with Reduce Motion on, each change of this fades a new
+   * dialog in over the last (`CardSwap`), so what is in it starts afresh.
+   */
+  holds?: string
   children: React.ReactNode
 }): React.ReactElement {
   const {
@@ -77,10 +85,29 @@ export function PickerDialog(props: {
     visible = true,
     panelStyle,
     scrollRef,
+    holds,
     children
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
+  const dialog = (
+    <Animated.View
+      accessibilityViewIsModal
+      style={[styles.dialog, { maxWidth: theme.rem(maxWidthRem) }, panelStyle]}
+    >
+      {scrollable ? (
+        <ScrollView
+          ref={scrollRef}
+          style={styles.scroll}
+          keyboardShouldPersistTaps="handled"
+        >
+          {children}
+        </ScrollView>
+      ) : (
+        children
+      )}
+    </Animated.View>
+  )
   return (
     <Modal
       transparent
@@ -102,26 +129,13 @@ export function PickerDialog(props: {
               : undefined
         }
       >
-        <Animated.View
-          accessibilityViewIsModal
-          style={[
-            styles.dialog,
-            { maxWidth: theme.rem(maxWidthRem) },
-            panelStyle
-          ]}
-        >
-          {scrollable ? (
-            <ScrollView
-              ref={scrollRef}
-              style={styles.scroll}
-              keyboardShouldPersistTaps="handled"
-            >
-              {children}
-            </ScrollView>
-          ) : (
-            children
-          )}
-        </Animated.View>
+        {holds == null ? (
+          dialog
+        ) : (
+          <CardSwap holds={holds} fill style={styles.dialogs}>
+            <View style={styles.middle}>{dialog}</View>
+          </CardSwap>
+        )}
       </KeyboardAvoidingView>
     </Modal>
   )
@@ -134,6 +148,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
     padding: theme.rem(1)
+  },
+  dialogs: { flex: 1, alignSelf: 'stretch' as const },
+  middle: {
+    flex: 1,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const
   },
   dialog: {
     backgroundColor: theme.backgroundColor,

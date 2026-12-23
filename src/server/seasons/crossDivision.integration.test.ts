@@ -11,21 +11,25 @@ import {
   testDatabaseUrlOf
 } from '../../migrate/testDatabase'
 import {
+  addCrossover,
   type CrossDivisionWorld,
   crossDivisionWorld
 } from '../../test/crossDivisionWorld'
 import { type Database, makeDatabase } from '../db/database'
 import {
+  countedDivision,
   countedIn,
   type CountingDivision,
   elsewhereDivisions,
   elsewhereQuery,
   type ElsewhereScope,
   gameTeamDivisions,
+  type GameTeamsRow,
   listedIn,
   listedInDivision,
   statDivision,
-  statDivisionJoin
+  statDivisionJoin,
+  statDivisionOn
 } from './crossDivision'
 import { teamDivisionForGame } from './teamDivision'
 
@@ -69,16 +73,16 @@ describe('where a game counts across the divisions of a season', function () {
         .execute()
     ).map(row => row.id)
 
-  const rowOf = async (
-    gameId: string
-  ): Promise<{
-    home_team_id: string
-    away_team_id: string
-    division_id: string | null
-  }> =>
+  const rowOf = async (gameId: string): Promise<GameTeamsRow> =>
     await the()
       .selectFrom('games')
-      .select(['home_team_id', 'away_team_id', 'division_id'])
+      .select([
+        'home_team_id',
+        'away_team_id',
+        'division_id',
+        'cross_division_id',
+        'counts_in_both'
+      ])
       .where('id', '=', gameId)
       .executeTakeFirstOrThrow()
 
@@ -194,9 +198,101 @@ describe('where a game counts across the divisions of a season', function () {
         await countedIn(the(), {
           home_team_id: world.teams.c1,
           away_team_id: world.teams.b1,
-          division_id: null
+          division_id: null,
+          cross_division_id: null,
+          counts_in_both: false
         })
       ).deep.equals([])
+    })
+  })
+
+  describe('a crossover', function () {
+    /** Its division for each team, by every reader of one. */
+    const counted = async (
+      gameId: string,
+      team: string
+    ): Promise<Array<string | null>> => {
+      const row = await rowOf(gameId)
+      const divisions = await gameTeamDivisions(the(), row)
+      const joined = await the()
+        .selectFrom('games')
+        .leftJoin(statDivisionJoin(elsewhereQuery(), 'own'), join =>
+          join.on(statDivisionOn('own', sql.val(team)))
+        )
+        .select(countedDivision('own', sql.val(team)).as('division'))
+        .where('games.id', '=', gameId)
+        .executeTakeFirstOrThrow()
+      return [
+        await lineDivision(gameId, team),
+        team === row.home_team_id ? divisions.home : divisions.away,
+        await teamDivisionForGame(the(), row.division_id, team, row),
+        joined.division
+      ]
+    }
+    const four = (division: string): string[] => Array(4).fill(division)
+    /** The divisions that list a game, by both forms of the rule. */
+    const listing = async (gameId: string): Promise<string[]> => {
+      const found: string[] = []
+      for (const division of [world.c, world.b, world.d, world.l]) {
+        const lists = async (
+          where: ReturnType<typeof listedIn>
+        ): Promise<boolean> =>
+          (await the()
+            .selectFrom('games')
+            .select('id')
+            .where('id', '=', gameId)
+            .where(where)
+            .executeTakeFirst()) != null
+        const one = await lists(listedIn([division]))
+        expect(
+          await lists(await listedInDivision(the(), division)),
+          division
+        ).equals(one)
+        if (one) found.push(division)
+      }
+      return found.sort()
+    }
+
+    it('counts in each team’s own division and is on both schedules, whatever their seasons', async function () {
+      const { teams } = world
+      const game = await addCrossover(the(), world, {
+        home: 'c1',
+        away: 'd1',
+        countsInBoth: true
+      })
+      expect(await counted(game, teams.c1)).deep.equals(four(world.c))
+      expect(await counted(game, teams.d1)).deep.equals(four(world.d))
+      expect(await listing(game)).deep.equals([world.c, world.d].sort())
+      expect((await countedIn(the(), await rowOf(game))).sort()).deep.equals(
+        [world.c, world.d].sort()
+      )
+    })
+
+    it('counts only where it is filed with the switch off, for both teams', async function () {
+      const { teams } = world
+      // Another season's, and one of the season the two divisions share, where
+      // the same teams' own game counts in both.
+      for (const away of ['d1', 'b1'] as const) {
+        const game = await addCrossover(the(), world, {
+          home: 'c1',
+          away,
+          countsInBoth: false
+        })
+        expect(await counted(game, teams.c1), away).deep.equals(four(world.c))
+        expect(await counted(game, teams[away]), away).deep.equals(
+          four(world.c)
+        )
+        expect(await listing(game), away).deep.equals([world.c])
+        expect(await countedIn(the(), await rowOf(game)), away).deep.equals([
+          world.c
+        ])
+      }
+      expect(await counted(world.games.bcInC, teams.b1)).deep.equals(
+        four(world.b)
+      )
+      expect(await listing(world.games.bcInC)).deep.equals(
+        [world.b, world.c].sort()
+      )
     })
   })
 
@@ -214,7 +310,12 @@ describe('where a game counts across the divisions of a season', function () {
         for (const gameDivision of [world.c, world.b, world.d, world.l]) {
           const { counted } = await the()
             .selectNoFrom(
-              statDivision(sql.val(team), sql.val(gameDivision)).as('counted')
+              // Of no game's row, so of no crossover.
+              statDivision(
+                sql.val(team),
+                sql.val(gameDivision),
+                sql<string | null>`null::text`
+              ).as('counted')
             )
             .executeTakeFirstOrThrow()
           if (counted !== gameDivision)
@@ -399,11 +500,7 @@ describe('where a game counts across the divisions of a season', function () {
     const owls = 'tem_xd_open_owls'
     const game = 'gam_xd_open'
     const season = 'szn_xd_open'
-    const filed = async (): Promise<{
-      home_team_id: string
-      away_team_id: string
-      division_id: string | null
-    }> => await rowOf(game)
+    const filed = async (): Promise<GameTeamsRow> => await rowOf(game)
     /** Whether `divisionId`'s schedule lists the game. */
     const onSchedule = async (divisionId: string): Promise<boolean> =>
       (

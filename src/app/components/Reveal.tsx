@@ -25,6 +25,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
+import { FADE_IN_MS } from './CrossFade'
 import { useLeavingCopy } from './leavingCopy'
 import {
   FADE_EASE,
@@ -53,6 +54,10 @@ const SIZE = {
   easing: SIZE_EASE,
   reduceMotion: ReduceMotion.Never
 }
+// What a box that `resizes` or `swaps` grows in: as long as a new card in it
+// fades in (`CrossFade`), so that it uncovers none of it already drawn at full
+// strength.
+const GROW = { ...SIZE, duration: FADE_IN_MS }
 // As long as it takes to open, and slower to start: what sits at its foot is
 // still faint as the box uncovers it, never drawn whole in one frame.
 const SHOW = {
@@ -221,6 +226,14 @@ function Placed({
 }
 
 /**
+ * How a box cuts what is taller than it. In the browser a box that hides its
+ * overflow is what a sticky view in it sticks to, so a week's pinned header
+ * would leave the page's top for the box's: `clip` cuts and holds nothing.
+ */
+type Cut = 'hidden' | 'scroll'
+const CLIP = 'clip' as Cut
+
+/**
  * On the web, draws the box around a view at a height (and an opacity) in the
  * frame being laid out: what Reanimated is given now, it draws only in its
  * next frame.
@@ -228,13 +241,14 @@ function Placed({
 function pin(
   view: React.ComponentRef<typeof View> | null,
   height: number,
+  cut: Cut,
   opacity?: number
 ): void {
   if (Platform.OS !== 'web') return
   const box = (view as unknown as HTMLElement | null)?.parentElement
   if (box == null) return
   box.style.height = `${height}px`
-  box.style.overflow = 'hidden'
+  box.style.overflow = cut
   if (opacity != null) box.style.opacity = String(opacity)
 }
 
@@ -300,9 +314,15 @@ export interface RevealProps {
    * Its children are a `CrossFade` of whole cards, one far shorter than the
    * other perhaps: it shrinks to a shorter one once the old one has faded,
    * rather than cutting it, and on the web the page's scroll goes along as it
-   * shrinks, rather than jumping as the shorter one is laid out.
+   * shrinks, rather than jumping as the shorter one is laid out. What is
+   * sticky in them stays where it sticks.
    */
   swaps?: boolean
+  /**
+   * Grows once a card below it that `swaps` would have faded, so that what is
+   * under both moves one way, however much the card shrinks.
+   */
+  waits?: boolean
   /**
    * One of many a heavy render moves at once, as a table's rows: on the web,
    * its ease waits for the page to draw it (`withPacedTiming`).
@@ -343,6 +363,7 @@ export function Reveal({
   eases = false,
   resizes = false,
   swaps = false,
+  waits = false,
   paced = false,
   fadesOut = true,
   gapBefore = 0,
@@ -424,19 +445,20 @@ export function Reveal({
   // the lines they had, and stay cut. Only one that `scroll`s lets them be as
   // tall as they are; a plain view cuts them just as `hidden` does, and
   // scrolls nothing.
-  const clip = Platform.OS === 'web' ? 'hidden' : 'scroll'
+  const cut = Platform.OS !== 'web' ? 'scroll' : swaps ? CLIP : 'hidden'
   const animated = useAnimatedStyle(() =>
     fades.value
       ? { height: 'auto', overflow: 'visible' }
       : height.value === AUTO
         ? { opacity: opacity.value, height: 'auto', overflow: 'visible' }
-        : { opacity: opacity.value, height: height.value, overflow: clip }
+        : { opacity: opacity.value, height: height.value, overflow: cut }
   )
   const gone = useCallback(() => {
     setOut(true)
     ended.current?.()
   }, [])
-  // With `swaps`, when the old card will have faded, for it to shrink from.
+  // With `swaps`, when the old card will have faded, for it to shrink from;
+  // with `waits`, for it to grow from.
   const fadedAt = useRef(0)
   const ease = useCallback(
     (to: number, following = false) => {
@@ -447,17 +469,18 @@ export function Reveal({
         if (done === true && autoAtRest) height.value = AUTO
       }
       const timed = following && !paced ? withTiming : timing
+      const grows = (resizes || swaps) && to > height.value
       const easing =
         Platform.OS === 'web' || sizing.current
-          ? timed(to, SIZE, end)
+          ? timed(to, grows ? GROW : SIZE, end)
           : withPace(to, PHONE_SIZE, end)
       const wait = fadedAt.current - Date.now()
       height.value =
-        wait > 0 && to < height.value
+        wait > 0 && (waits || to < height.value)
           ? withDelay(wait, easing, ReduceMotion.Never)
           : easing
     },
-    [height, autoAtRest, paced, timing]
+    [height, autoAtRest, paced, resizes, swaps, timing, waits]
   )
   // A height its children take between renders (one growing inside it, say).
   // Standing as tall as they are (on the web), it follows them as it is.
@@ -492,25 +515,29 @@ export function Reveal({
       if (sizing.current && was != null) {
         if (Math.abs(next - was) < 0.5) return
         const at = height.value + next - was
-        pin(inner.current, at)
+        pin(inner.current, at, cut)
         height.value = at
         ease(next, true)
         return
       }
       if (Math.abs((target.current ?? next) - next) >= 1) ease(next, true)
     },
-    [ease, height, autoAtRest]
+    [ease, height, autoAtRest, cut]
   )
   const grow = useCallback(
     (to: number) => {
       growing.current = false
       sizing.current = false
       natural.current = to
-      opacity.value =
-        Platform.OS === 'web' ? timing(1, SHOW) : withPace(1, PHONE_FADE)
+      if (waits) fadedAt.current = Date.now() + HIDE.duration
       ease(to)
+      const show =
+        Platform.OS === 'web' ? timing(1, SHOW) : withPace(1, PHONE_FADE)
+      opacity.value = waits
+        ? withDelay(HIDE.duration, show, ReduceMotion.Never)
+        : show
     },
-    [ease, opacity, timing]
+    [ease, opacity, timing, waits]
   )
 
   // With `swaps`, on the web, the box is held at the height it stands at
@@ -569,7 +596,7 @@ export function Reveal({
         return
       }
       growing.current = true
-      pin(inner.current, 0, 0)
+      pin(inner.current, 0, cut, 0)
       height.value = 0
       opacity.value = 0
       if (now != null) grow(now)
@@ -622,7 +649,7 @@ export function Reveal({
       if (before == null || Math.abs(now - before) < 1) return
       if (Platform.OS !== 'web') return
       sizing.current = true
-      pin(inner.current, before)
+      pin(inner.current, before, cut)
       height.value = before
       if (swaps && now < before) fadedAt.current = Date.now() + HIDE.duration
       ease(now)
