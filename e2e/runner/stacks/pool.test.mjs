@@ -109,6 +109,7 @@ import {
   spaceCorsOf,
   spaceRegionOf,
   STACK_BUILDS,
+  STACK_DISK_GB,
   STACK_TTL_MINUTES,
   stackIdOf,
   stackServices,
@@ -648,6 +649,7 @@ describe('an e2e stack', () => {
         stackBody.addressPairName,
         stackBody.minCores,
         stackBody.minMemoryGb,
+        stackBody.minDiskGb,
         stackBody.ttlMinutes,
         stackBody.labels
       ],
@@ -656,6 +658,7 @@ describe('an e2e stack', () => {
         'pool-01.stacks.example.test',
         4,
         8,
+        STACK_DISK_GB,
         STACK_TTL_MINUTES,
         [TAG, ID, 'name:pool-01']
       ]
@@ -673,6 +676,7 @@ describe('an e2e stack', () => {
         publisherBody.platform,
         publisherBody.minCores,
         publisherBody.minMemoryGb,
+        publisherBody.minDiskGb,
         publisherBody.publicIp,
         publisherBody.labels,
         publisherBody.addressPairName
@@ -681,6 +685,7 @@ describe('an e2e stack', () => {
         { os: 'ubuntu', version: '24.04' },
         1,
         2,
+        undefined,
         true,
         [TAG, ID, 'publisher'],
         undefined
@@ -1405,6 +1410,72 @@ describe('an e2e stack', () => {
       assert.deepEqual(
         builders().filter(body => body.region === 'east').length,
         1
+      )
+    })
+
+    it("goes on to another region when Mason offers no size with the stack's disk in the first, asking each for the same disk", async () => {
+      mason.refuse(
+        'POST',
+        /test-machines$/,
+        422,
+        `No size has ${STACK_DISK_GB} GB of disk for ubuntu 24.04 in local-west`,
+        undefined,
+        body => body.addressPairName != null && body.region === 'west'
+      )
+      const handle = await bring()
+      assert.equal(handle.name, 'pool-01', handle.message)
+      const stacks = posted().filter(body => body.addressPairName != null)
+      assert.deepEqual(
+        stacks.map(body => [body.region, body.minDiskGb]),
+        [
+          ['west', STACK_DISK_GB],
+          ['east', STACK_DISK_GB]
+        ]
+      )
+      assert.deepEqual(
+        builders().map(body => body.region),
+        ['west', 'east']
+      )
+    })
+
+    it("blocks on Mason's disk refusal when the refused place held the stack's only name: one it was given, or the last free one", async () => {
+      const noDisk = new RegExp(
+        `^mason-gap:machine-region: Mason POST \\S+ answered 422: No size has ${STACK_DISK_GB} GB of disk for ubuntu 24\\.04 in local-far`
+      )
+      const refuseFar = () =>
+        mason.refuse(
+          'POST',
+          /test-machines$/,
+          422,
+          `No size has ${STACK_DISK_GB} GB of disk for ubuntu 24.04 in local-far`,
+          undefined,
+          body => body.addressPairName != null && body.region === 'far'
+        )
+      refuseFar()
+      const named = await bring({ name: 'pool-06' })
+      assert.equal(named.name, 'Blocked', named.message)
+      assert.match(named.message, noDisk)
+      fresh()
+      span()
+      hold('pool-01', 'pool-02', 'pool-03', 'pool-04', 'pool-05')
+      refuseFar()
+      const last = await bring()
+      assert.equal(last.name, 'Blocked', last.message)
+      assert.match(
+        last.message,
+        new RegExp(
+          `${noDisk.source}; east-acct-a has no free address pair; west-acct-a has no free address pair$`
+        )
+      )
+      // One ask in far for each run, with the stack's disk, and none after the refusal.
+      assert.deepEqual(
+        posted()
+          .filter(body => body.addressPairName != null)
+          .map(body => [body.region, body.minDiskGb]),
+        [
+          ['far', STACK_DISK_GB],
+          ['far', STACK_DISK_GB]
+        ]
       )
     })
 

@@ -815,6 +815,12 @@ no stack.
 
 A size is a DigitalOcean slug or `<cores>x<GB>` (`4x8`), read as Mason's
 minimum cores and memory; Mason picks the cheapest size that meets them.
+A pool stack also asks for a 100 GB disk (`STACK_DISK_GB` in
+`stacks/pool.mjs`): `npm ci`, the build and the images fill the 10 GB a
+VM host gives its VM by default, while DigitalOcean's 4-core sizes
+already carry 160 GB. A VM host offers disks only up to what it has free, so
+one with less refuses the create (`No size has 100 GB of disk …`), and `up`
+leaves that place for the next one rather than asking for less.
 A Mason request names no CPU class, so a slug's `-amd` is dropped: every
 machine is a Regular droplet (`lscpu`: DO-Regular), slower than the Premium AMD
 droplets these sizes named before Mason. Wall-clock tests on these machines
