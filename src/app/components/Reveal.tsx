@@ -1,5 +1,7 @@
 import React, {
+  createContext,
   useCallback,
+  useContext,
   useInsertionEffect,
   useLayoutEffect,
   useRef,
@@ -190,6 +192,16 @@ function placeNow(
     }
   }
 }
+
+/**
+ * On the web, has the `Reveal` around one take its height again. The browser
+ * tells a box of a new size only in the next frame when something deeper in
+ * the page took its own in this one, as a box does that moves with what is in
+ * it. A render before then would find the box around it changed, and hold it
+ * back to ease what is moving already: a row opening in both would be
+ * uncovered late, and then all at once.
+ */
+const Around = createContext<(() => void) | undefined>(undefined)
 
 /** Where a box stood as it left, and how it is drawn out of the flow. */
 interface Place {
@@ -482,6 +494,13 @@ export function Reveal({
     },
     [height, autoAtRest, paced, resizes, swaps, timing, waits]
   )
+  const around = useContext(Around)
+  // Something in it has taken a new height: standing, it has taken it too.
+  const retake = useCallback(() => {
+    if (height.value !== AUTO) return
+    natural.current = heightNow(inner.current) ?? natural.current
+    around?.()
+  }, [around, height])
   // A height its children take between renders (one growing inside it, say).
   // Standing as tall as they are (on the web), it follows them as it is.
   // Since it eased a render's change, it moves with them in the same frame,
@@ -517,12 +536,13 @@ export function Reveal({
         const at = height.value + next - was
         pin(inner.current, at, cut)
         height.value = at
+        if (Platform.OS === 'web') around?.()
         ease(next, true)
         return
       }
       if (Math.abs((target.current ?? next) - next) >= 1) ease(next, true)
     },
-    [ease, height, autoAtRest, cut]
+    [around, ease, height, autoAtRest, cut]
   )
   const grow = useCallback(
     (to: number) => {
@@ -759,7 +779,9 @@ export function Reveal({
         ]}
         onLayout={onLayout}
       >
-        {shown ? children : kept.current}
+        <Around.Provider value={retake}>
+          {shown ? children : kept.current}
+        </Around.Provider>
       </View>
       {leaving != null && <Placed view={inner} place={leaving} />}
     </Animated.View>
