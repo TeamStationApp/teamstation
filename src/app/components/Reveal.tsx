@@ -28,7 +28,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 import { ContentEase } from './contentEase'
 import { START_FRAMES, useDrawnStart } from './drawnStart'
 import { clippingOn, leastHeightOn } from './Expanding'
-import { useLeavingCopy } from './leavingCopy'
+import { endFades, useLeavingCopy } from './leavingCopy'
 import { ONE_FRAME, paced, standStill } from './pacedMotion'
 import { FADE_EASE, FADE_IN, FADE_OUT, SIZE_EASE } from './presenceMotion'
 import { easeInOutCubic, steadyTiming } from './stateMotion'
@@ -642,6 +642,8 @@ function MovingReveal({
     // from.
     const full = now ?? natural.current
     if (!moving || full == null) {
+      if (Platform.OS === 'web')
+        endFades(inner.current as unknown as HTMLElement | null)
       gone()
       return
     }

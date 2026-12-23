@@ -1204,9 +1204,11 @@ export class CachingClient extends TeamStationClient {
       queued.lineupRecovery = options?.deviceLineupRecovery
     if (queued != null)
       return cleaner(
-        background
-          ? await this.outbox.submitBackground(queued)
-          : await this.outbox.submit(queued, options?.handoff)
+        options?.unqueued === true
+          ? await this.outbox.sendUnqueued(queued)
+          : background
+            ? await this.outbox.submitBackground(queued)
+            : await this.outbox.submit(queued, options?.handoff)
       )
     const schedule =
       method === 'GET' && opened != null ? scheduleReadOf(path) : undefined

@@ -22,6 +22,7 @@ import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import { onSteadyClock, steadily } from '../../test/steadyClock'
 import { LeavingCards } from '../scoring/RosterLists'
 import { ContentEase } from './contentEase'
+import { leftNoCopy } from '../../test/motionDom'
 import {
   useMovedTransition,
   useMovedTransitions,
@@ -1268,6 +1269,38 @@ describe('Reveal, on the phones', () => {
     expect(gone).equals(1)
   })
 
+  for (const resizes of [true, false])
+    it(`on a phone, ${resizes ? 'asked to resize, ' : ''}opens to its children’s whole height, the first time and again`, async () => {
+      await prefer(false)
+      const drawn = laidOutAsDrawn({ r: 60 })
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown} resizes={resizes} gapBefore={12}>
+          <Text>Withdraw Demo Hawks?</Text>
+        </Reveal>
+      )
+      await render(view(false))
+      for (const time of ['first', 'again']) {
+        await render(view(true))
+        await wait(100)
+        const midway = parseFloat(heightOf())
+        expect(midway, time).greaterThan(0).and.lessThan(60)
+        await wait(80)
+        // Past all that its padding alone would open it to.
+        expect(parseFloat(heightOf()), time).greaterThan(28)
+        await wait(250)
+        expect(heightOf(), time).equals(resizes ? '60px' : 'auto')
+        expect(opacityOf(), time).equals(1)
+        await render(view(false))
+        await wait(400)
+        expect(outer(), time).equals(null)
+      }
+    })
+
   it('not asked to resize, stays as tall as its children through a render that changes them, as it grows and shrinks', async () => {
     await prefer(false)
     const heights: Record<string, number> = { r: 40 }
@@ -1802,6 +1835,27 @@ describe('Reveal, still', () => {
     } finally {
       restore()
     }
+  })
+})
+
+describe('Reveal, gone with what is around it', () => {
+  it('leaves no copy of its own on the web, as it does when it goes itself', async () => {
+    await prefer(false)
+    const line = (shown: boolean): React.ReactElement => (
+      <Reveal still shown={shown} testID="r">
+        <Text>Loading</Text>
+      </Reveal>
+    )
+    await render(line(true))
+    const whole = outer()!
+    await render(<Text>Another screen</Text>)
+    expect(whole.isConnected).equals(false)
+    expect(leftNoCopy(whole)).equals(true)
+    await render(line(true))
+    const itself = outer()!
+    await render(line(false))
+    expect(itself.isConnected).equals(false)
+    expect(leftNoCopy(itself)).equals(false)
   })
 })
 
