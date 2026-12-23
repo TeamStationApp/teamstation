@@ -291,7 +291,10 @@ export async function measure(
     raisedAt == null
       ? undefined
       : bandOf(start, restRow(raisedAt.y, screen, size.height), size.height)
-  const positions = fieldTopPerFrame(all, start, { band, times })
+  // The element's own height in the picture: its look, top and bottom, is
+  // what is followed, never the keyboard's far stronger top edge.
+  const height = Math.round((at.height * size.height) / screen)
+  const positions = fieldTopPerFrame(all, start, { band, times, height })
   const motion = motionOf(positions)
   const gaps = intervalsOf(times)
   const bandLine =
@@ -302,6 +305,7 @@ export async function measure(
     `$ keyboardMotion ${name} on ${ctx.device('phone')} (${positions.length} frames of ${size.width}x${size.height})`,
     `frame intervals ${gaps.min}–${gaps.max} ms (${source === 'probe' ? 'ffprobe times' : 'spread over the recording'})`,
     bandLine,
+    `matched by its own look, ${height} rows tall`,
     `field top per frame: ${positions.join(' ')}`,
     `rest ${motion.up.rest}, raised ${motion.up.raised}`,
     `up: ${motion.up.between.length} places between (${motion.up.animated ? 'animated' : 'jumped'})`,

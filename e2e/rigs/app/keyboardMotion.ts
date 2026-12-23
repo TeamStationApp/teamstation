@@ -85,15 +85,100 @@ export interface EdgeSearch {
   times?: number[]
   /** A fixed reach in rows a frame, for every frame. */
   reach?: number
+  /**
+   * The element's height in the picture's rows. Given, each frame is
+   * searched for the element's own look at rest (its top edge and the rows
+   * just inside its bottom, from the first frame) rather than for the
+   * strongest edge, which is the keyboard's top whenever one shows.
+   */
+  height?: number
 }
 
 /**
- * The field's top edge in each frame: the strongest change in brightness
- * down the centre column within a frame's reach of where it was in the
- * frame before, starting from its place at rest, and inside `band` when one
- * is given. A keyboard crosses a third of a phone's height in a quarter
- * second: eight frames at 30 a second, so a 30th of a second's reach is a
- * twelfth of the picture, and a frame that comes longer after the one
+ * How far an element's look may differ from the first frame's and still be
+ * it: a mean of three grey levels a row. The element itself matches within
+ * about one and a half; a plain page around it is five or more away.
+ */
+export const MATCH_LEVELS = 3
+
+/** The rows either side of an edge its look is matched over. */
+function lookRows(picture: number): number {
+  return Math.max(4, Math.round(picture / 234))
+}
+
+/** The element's look with its top at `y`: its top edge, and its bottom. */
+function lookAt(frame: Frame, y: number, height: number, k: number): number[] {
+  const rows: number[] = []
+  for (let r = y - k; r <= y + k; r++) rows.push(rowLevel(frame, r))
+  for (let r = y + height - 2 * k; r < y + height; r++)
+    rows.push(rowLevel(frame, r))
+  return rows
+}
+
+/** How far `frame` with the element's top at `y` is from `look`. */
+function lookDistance(
+  frame: Frame,
+  y: number,
+  height: number,
+  k: number,
+  look: number[]
+): number {
+  const rows = lookAt(frame, y, height, k)
+  let sum = 0
+  for (let i = 0; i < rows.length; i++) sum += Math.abs(rows[i] - look[i])
+  return sum / rows.length
+}
+
+/**
+ * The element's top in each frame, matched by its look at rest: the closest
+ * match within the frame's reach of where it was before, else the closest
+ * anywhere in the band (an element that jumped), else where it was (an
+ * element nowhere to be seen, such as one under the keyboard mid-way).
+ */
+function lookTopPerFrame(
+  all: Frame[],
+  start: number,
+  height: number,
+  reachOf: (frame: Frame, i: number) => number,
+  band?: [number, number]
+): number[] {
+  const k = lookRows(all[0].height)
+  const look = lookAt(all[0], start, height, k)
+  const positions: number[] = []
+  let last = start
+  all.forEach((frame, i) => {
+    const low = Math.max(k, band?.[0] ?? k)
+    const high = Math.min(frame.height - height, band?.[1] ?? frame.height)
+    const closest = (from: number, to: number): number | undefined => {
+      let best: number | undefined
+      let nearest = MATCH_LEVELS
+      for (let y = from; y <= to; y++) {
+        const distance = lookDistance(frame, y, height, k, look)
+        if (distance <= nearest) {
+          nearest = distance
+          best = y
+        }
+      }
+      return best
+    }
+    const near = reachOf(frame, i)
+    const found =
+      closest(Math.max(low, last - near), Math.min(high, last + near)) ??
+      closest(low, high)
+    if (found != null) last = found
+    positions.push(last)
+  })
+  return positions
+}
+
+/**
+ * The field's top edge in each frame. With the element's `height`, its own
+ * look is matched (`lookTopPerFrame`). Without, the strongest change in
+ * brightness down the centre column within a frame's reach of where it was
+ * in the frame before, starting from its place at rest, and inside `band`
+ * when one is given. A keyboard crosses a third of a phone's height in a
+ * quarter second: eight frames at 30 a second, so a 30th of a second's reach
+ * is a twelfth of the picture, and a frame that comes longer after the one
  * before (a recording at 12 a second, or one that skips still frames)
  * reaches that much further.
  */
@@ -102,21 +187,33 @@ export function fieldTopPerFrame(
   start: number,
   search: EdgeSearch = {}
 ): number[] {
-  const { band, times, reach } = search
-  const positions: number[] = []
-  let last = start
-  all.forEach((frame, i) => {
+  const { band, times, reach, height } = search
+  const reachOf = (frame: Frame, i: number): number => {
     const interval =
       times != null && i > 0 && i < times.length
         ? times[i] - times[i - 1]
         : 1 / BASE_FPS
     const scale = Math.max(1, interval * BASE_FPS)
-    const near =
+    return (
       reach ??
       Math.min(
         frame.height,
         Math.round(Math.max(60, frame.height / 12) * scale)
       )
+    )
+  }
+  if (
+    height != null &&
+    all.length > 0 &&
+    start - lookRows(all[0].height) >= 0 &&
+    start + height <= all[0].height &&
+    height > 2 * lookRows(all[0].height)
+  )
+    return lookTopPerFrame(all, start, height, reachOf, band)
+  const positions: number[] = []
+  let last = start
+  all.forEach((frame, i) => {
+    const near = reachOf(frame, i)
     const low = Math.max(1, band?.[0] ?? 1)
     const high = Math.min(frame.height - 1, band?.[1] ?? frame.height - 1)
     let best = Math.min(Math.max(last, low), high)

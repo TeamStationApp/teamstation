@@ -37,6 +37,28 @@ function framedRow(edge: number, rowAt: number, width = 20): Frame {
   return { width, height, data }
 }
 
+/**
+ * A 600-row picture of a grey page: a field 60 rows tall with a rule along
+ * its top and bottom (none when `top` is null), a card 100 rows tall with
+ * the same rules from `card`, and a black keyboard from `keys` down.
+ */
+function scene(top: number | null, keys = 600, card?: number): Frame {
+  const width = 20
+  const height = 600
+  const level = new Array<number>(height).fill(245)
+  const box = (from: number, tall: number): void => {
+    for (let y = from; y < from + tall && y < height; y++)
+      level[y] = y < from + 3 || y >= from + tall - 3 ? 230 : 255
+  }
+  if (card != null) box(card, 100)
+  if (top != null) box(top, 60)
+  for (let y = keys; y < height; y++) level[y] = 23
+  const data = new Uint8Array(width * height)
+  for (let y = 0; y < height; y++)
+    data.fill(level[y], y * width, (y + 1) * width)
+  return { width, height, data }
+}
+
 /** Frame times at `fps` a second, from zero. */
 const at = (fps: number, count: number): number[] =>
   Array.from({ length: count }, (_, i) => i / fps)
@@ -164,6 +186,48 @@ describe('keyboard motion in a recording of the screen', function () {
       source: 'spread'
     })
     expect(timesOf(0, [0.1], 2)).deep.equals({ times: [], source: 'spread' })
+  })
+
+  // A field 60 rows tall rising from 500 to 250, a keyboard's black top 20
+  // rows under it from the third frame: far the strongest edge in reach.
+  const rise = [500, 500, 450, 400, 350, 300, 250, 250]
+  const rising = rise.map((top, i) => scene(top, i < 2 ? 600 : top + 80))
+
+  it('follows the field by its own look, never the keyboard’s top', function () {
+    const followed = fieldTopPerFrame(rising, 500, {
+      band: bandOf(500, 250, 600),
+      height: 60
+    })
+    expect(followed).deep.equals(rise)
+    expect(motionOf(followed).up.animated).equals(true)
+    // The strongest edge in reach is the keyboard's top.
+    expect(fieldTopPerFrame(rising, 500)[2]).equals(530)
+  })
+
+  it('keeps the field’s place while it is nowhere, past a card’s like top', function () {
+    // A card with the field's own top rule, but taller: its bottom differs.
+    const tops = [250, 290, null, 370, 400, 400]
+    const followed = fieldTopPerFrame(
+      tops.map(top => scene(top, 600, 465)),
+      250,
+      { reach: 100, height: 60 }
+    )
+    expect(followed).deep.equals([250, 290, 290, 370, 400, 400])
+  })
+
+  it('finds a field that jumped past its reach anywhere in the band', function () {
+    const jump = [500, 500, 250, 250, 250, 500, 500]
+    const followed = fieldTopPerFrame(
+      jump.map((top, i) => scene(top, i >= 3 && i <= 4 ? 330 : 600)),
+      500,
+      { band: bandOf(500, 250, 600), height: 60 }
+    )
+    expect(followed).deep.equals(jump)
+    const motion = motionOf(followed)
+    expect([motion.up.animated, motion.down.animated]).deep.equals([
+      false,
+      false
+    ])
   })
 
   it('reports the frame intervals’ spread in milliseconds', function () {
