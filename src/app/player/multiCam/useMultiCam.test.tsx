@@ -1,7 +1,7 @@
 import { mock } from 'node:test'
 
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { OnLoadData, VideoRef } from 'react-native-video'
@@ -4421,5 +4421,444 @@ describe('useMultiCam opening a tile’s source at its moment (openingSec)', fun
     expect(mc().atWallMs).equals(null)
     expect(mc().openingSec('A')).equals(null)
     expect(mc().openingSec('B')).equals(null)
+  })
+})
+
+describe('useMultiCam in a hidden page (#709)', function () {
+  /** A tile that plays by the clock and sends its events as a browser does. */
+  class EventTile extends FakeTile {
+    plays = 0
+    /** How many times it has been sent somewhere. */
+    seeks = 0
+    private readonly heard = new Map<string, Array<() => void>>()
+
+    constructor() {
+      super()
+      let at = 0
+      let since = Date.now()
+      const settle = (): void => {
+        const now = Date.now()
+        if (!this.paused && this.readyState > 2) at += (now - since) / 1000
+        since = now
+      }
+      let paused = true
+      Object.defineProperty(this, 'paused', {
+        get: () => paused,
+        set: (next: boolean) => {
+          if (next === paused) return
+          settle()
+          paused = next
+        }
+      })
+      Object.defineProperty(this, 'currentTime', {
+        get: () => {
+          settle()
+          return at
+        },
+        set: (to: number) => {
+          settle()
+          this.seeks += 1
+          at = to
+        }
+      })
+    }
+
+    async play(): Promise<void> {
+      this.plays += 1
+      if (!this.paused) return
+      this.paused = false
+      this.send('play')
+    }
+
+    pause(): void {
+      if (this.paused) return
+      super.pause()
+      this.send('pause')
+    }
+
+    /** Tells the listeners, after the call that caused it. */
+    send(type: VideoEventName): void {
+      queueMicrotask(() => {
+        for (const listener of this.heard.get(type) ?? []) listener()
+      })
+    }
+
+    addEventListener(type: VideoEventName, listener: () => void): void {
+      this.heard.set(type, [...(this.heard.get(type) ?? []), listener])
+    }
+  }
+
+  let visibility: 'visible' | 'hidden' = 'visible'
+  let original: PropertyDescriptor | undefined
+  beforeEach(function () {
+    visibility = 'visible'
+    original = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visibility
+    })
+  })
+  afterEach(function () {
+    if (original == null) Reflect.deleteProperty(document, 'visibilityState')
+    else Object.defineProperty(document, 'visibilityState', original)
+  })
+
+  /** Hides or shows the page. */
+  const turn = async (to: 'visible' | 'hidden'): Promise<void> => {
+    await act(async () => {
+      visibility = to
+      document.dispatchEvent(new window.Event('visibilitychange'))
+    })
+  }
+
+  /** Lets the grid run `ms`. */
+  const run = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+
+  interface Playing {
+    mc: () => MultiCam
+    a: EventTile
+    b: EventTile
+  }
+
+  /** A grid playing A, heard, and B beside it when `both`. */
+  const playing = async (
+    both = false,
+    options: Partial<MultiCamOptions> = {},
+    patch: Partial<MultiCamProps> = {}
+  ): Promise<Playing> => {
+    const a = new EventTile()
+    const b = new EventTile()
+    const { mc } = await grid(
+      {
+        videos: both ? [video('A', 0), video('B', 60)] : [video('A', 0)],
+        order: both ? ['A', 'B'] : ['A'],
+        ...patch
+      },
+      options,
+      tiles => {
+        tiles.A = a
+        if (both) tiles.B = b
+        else delete (tiles as Partial<Record<string, FakeTile>>).B
+      }
+    )
+    await until(() => !a.paused && (!both || !b.paused))
+    expect(a.paused, 'opened').equals(false)
+    return { mc, a, b }
+  }
+
+  /** The same, given way: hidden, then A paused by something else. */
+  const givenWay = async (
+    both = false,
+    options: Partial<MultiCamOptions> = {}
+  ): Promise<Playing> => {
+    const made = await playing(both, options)
+    await turn('hidden')
+    await act(async () => {
+      made.a.pause()
+    })
+    await run(1200)
+    expect(made.a.paused, 'gave way').equals(true)
+    return made
+  }
+
+  it('leaves the sound to another tab whose video paused it, instead of the two pausing each other (U1)', async function () {
+    this.timeout(12_000)
+    const { mc, a, b } = await playing(true)
+    await turn('hidden')
+    // The other tab, on show: iOS gives one tab the sound, so each player
+    // that starts pauses the other tab's, this hidden one's about 100 ms
+    // after its own start. The other's grid plays again at its next look.
+    let otherPlaying = false
+    let interrupted = 0
+    a.addEventListener('play', () => {
+      if (otherPlaying) interrupted += 1
+      otherPlaying = false
+      setTimeout(() => {
+        a.pause()
+      }, 100)
+    })
+    const look = (): void => {
+      if (otherPlaying) return
+      otherPlaying = true
+      a.pause()
+    }
+    look()
+    const other = setInterval(look, WATCHDOG_MS)
+    const plays = a.plays
+    try {
+      await run(6000)
+    } finally {
+      clearInterval(other)
+    }
+    expect(interrupted, 'the other tab interrupted').equals(0)
+    expect(a.plays, 'played again').equals(plays)
+    expect([a.paused, b.paused]).deep.equals([true, true])
+    expect([...mc().intents.current.values()]).deep.equals([false, false])
+  })
+
+  it('plays on from where it stopped as soon as its page is shown (U2)', async function () {
+    this.timeout(6000)
+    const { mc, a, b } = await playing(true)
+    await turn('hidden')
+    // B plays on past A until the grid looks, later in a hidden page.
+    await act(async () => {
+      a.pause()
+      b.currentTime += 0.6
+    })
+    const at = a.currentTime
+    expect(b.currentTime + 60 - at, 'B ahead').greaterThan(0.5)
+    await run(1200)
+    expect([a.paused, b.paused], 'gave way').deep.equals([true, true])
+    expect([...mc().intents.current.values()]).deep.equals([false, false])
+    expect(a.currentTime, 'A is not moved').equals(at)
+    // B starts a minute into the take.
+    expect(b.currentTime + 60, 'B is put back').closeTo(at, 0.01)
+    expect(mc().atWallMs, 'the clock').closeTo(T0 + at * 1000, 10)
+    await turn('visible')
+    expect([a.paused, b.paused]).deep.equals([false, false])
+    expect(a.currentTime).closeTo(at, 0.2)
+    expect(b.currentTime + 60).closeTo(a.currentTime, 0.1)
+  })
+
+  it('moves a lone tile nowhere as it gives way and plays on (U2)', async function () {
+    this.timeout(8000)
+    const { mc, a } = await playing()
+    await turn('hidden')
+    const { seeks, plays, pauses } = a
+    await act(async () => {
+      a.pause()
+    })
+    await run(1200)
+    expect([...mc().intents.current.values()]).deep.equals([false])
+    // The one pause is the other tab's.
+    expect([a.seeks, a.plays, a.pauses]).deep.equals([seeks, plays, pauses + 1])
+    await turn('visible')
+    await run(1200)
+    expect(a.paused).equals(false)
+    expect([...mc().intents.current.values()]).deep.equals([true])
+    expect([a.seeks, a.plays, a.pauses]).deep.equals([
+      seeks,
+      plays + 1,
+      pauses + 1
+    ])
+  })
+
+  it('plays every tile once the heard one is played from outside, and for no other (U3)', async function () {
+    this.timeout(8000)
+    const { mc, a, b } = await givenWay(true)
+    await act(async () => {
+      await b.play()
+    })
+    await run(1200)
+    expect(a.paused, 'the other tile starts nothing').equals(true)
+    await act(async () => {
+      b.pause()
+      await a.play()
+    })
+    await run(1200)
+    expect([a.paused, b.paused]).deep.equals([false, false])
+    expect([...mc().intents.current.values()]).deep.equals([true, true])
+  })
+
+  it('plays on hidden while nothing else pauses it, through its own holds (U4)', async function () {
+    this.timeout(12_000)
+    const { a } = await playing()
+    await turn('hidden')
+    await run(3100)
+    expect(a.paused).equals(false)
+    a.readyState = 2
+    fill(a, [0, a.currentTime])
+    await run(600)
+    expect(a.paused, 'held, short of pictures').equals(true)
+    a.readyState = 4
+    fill(a, [0, 600])
+    await run(1200)
+    expect(a.paused, 'started again').equals(false)
+  })
+
+  it('plays a tile paused from outside again while its page is on show (U5)', async function () {
+    this.timeout(5000)
+    const { a } = await playing()
+    await act(async () => {
+      a.pause()
+    })
+    await run(1200)
+    expect(a.paused).equals(false)
+  })
+
+  it('plays a tile again after a reload, hidden (U6)', async function () {
+    this.timeout(8000)
+    const { a } = await playing()
+    await turn('hidden')
+    // `load()` pauses without a `pause` event.
+    await act(async () => {
+      a.paused = true
+      a.readyState = 0
+      a.send('emptied')
+    })
+    await run(500)
+    a.readyState = 4
+    await run(2200)
+    expect(a.paused).equals(false)
+  })
+
+  it('plays a live tile again after it ran out of footage, hidden (U7)', async function () {
+    this.timeout(8000)
+    const { a } = await playing(false, {}, { videos: [liveVideo('A', 0)] })
+    let newest = a.currentTime
+    a.duration = Number.POSITIVE_INFINITY
+    Object.assign(a, { seekable: { length: 1, end: () => newest } })
+    await turn('hidden')
+    await act(async () => {
+      a.ended = true
+      a.pause()
+      a.send('ended')
+    })
+    await run(1200)
+    a.ended = false
+    newest += 60
+    await until(() => !a.paused, 4000)
+    expect(a.paused).equals(false)
+  })
+
+  it('starts no tile handed a new source while it gives way (U8)', async function () {
+    this.timeout(6000)
+    const { mc } = await givenWay()
+    const next = new EventTile()
+    await act(async () => {
+      mc().takeElement('A')(null)
+      mc().takeElement('A')(next)
+      mc().attached('A', next, mc().attaching('A'))
+    })
+    await run(1200)
+    expect(next.plays).equals(0)
+    expect(next.paused).equals(true)
+  })
+
+  it('stays paused by the viewer when its page is shown (U9)', async function () {
+    this.timeout(6000)
+    const { mc, a } = await playing()
+    await act(async () => {
+      mc().toggle()
+    })
+    await turn('hidden')
+    await run(1200)
+    await turn('visible')
+    await run(1200)
+    expect(a.paused).equals(true)
+  })
+
+  it('gives way while also short of pictures, and stays so once full (U10)', async function () {
+    this.timeout(6000)
+    const { a } = await playing()
+    await turn('hidden')
+    const plays = a.plays
+    await act(async () => {
+      a.readyState = 2
+      fill(a, [0, a.currentTime])
+      a.pause()
+    })
+    await run(DRY_CHECK_MS + 100)
+    a.readyState = 4
+    fill(a, [0, 600])
+    await run(2200)
+    expect(a.plays).equals(plays)
+    expect(a.paused).equals(true)
+  })
+
+  it('never gives way where there is no page, as in the phone app (U11)', async function () {
+    this.timeout(6000)
+    const { a } = await playing()
+    const page = Object.getOwnPropertyDescriptor(globalThis, 'document')!
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: undefined
+    })
+    try {
+      a.pause()
+      await run(1500)
+    } finally {
+      Object.defineProperty(globalThis, 'document', page)
+    }
+    expect(a.paused).equals(false)
+  })
+
+  it('draws its readout while it gives way (U12)', async function () {
+    this.timeout(6000)
+    setTracing(true)
+    try {
+      const { mc } = await givenWay(false, { debug: true })
+      const [, clock, traceA] = mc().readout
+      expect(clock).match(/^clock .* {2}held {2}/)
+      expect(traceA).match(/ gave-way /)
+    } finally {
+      setTracing(undefined)
+    }
+  })
+
+  it('plays an unheard tile again when only that one is paused (U13)', async function () {
+    this.timeout(10_000)
+    const { a, b } = await playing(true)
+    await turn('hidden')
+    const pauses = a.pauses
+    await act(async () => {
+      b.pause()
+    })
+    expect(b.paused).equals(true)
+    // It joins ahead of the game, and is started when the game gets there.
+    await until(() => !b.paused, 6000)
+    expect(a.pauses, 'the heard tile plays on').equals(pauses)
+    expect([a.paused, b.paused]).deep.equals([false, false])
+  })
+
+  it('takes no landing for a play from outside (U14)', async function () {
+    this.timeout(8000)
+    const { mc, a } = await givenWay()
+    startLanding(a)
+    try {
+      await act(async () => {
+        await a.play()
+      })
+      await run(2200)
+      // Its landing still plays it, through two looks at least.
+      expect(a.paused, 'landing').equals(false)
+      expect([...mc().intents.current.values()]).deep.equals([false])
+      await act(async () => {
+        a.pause()
+      })
+    } finally {
+      endLanding(a)
+    }
+    const plays = a.plays
+    await run(1200)
+    expect(a.plays, 'played after its landing').equals(plays)
+    expect(a.paused).equals(true)
+    expect([...mc().intents.current.values()]).deep.equals([false])
+  })
+
+  it('gives way to a pause during a landing once the landing is over (U14)', async function () {
+    this.timeout(6000)
+    const { mc, a } = await playing()
+    await turn('hidden')
+    const plays = a.plays
+    startLanding(a)
+    try {
+      await act(async () => {
+        a.pause()
+      })
+      // One look at least, with the landing still under way.
+      await run(DRY_CHECK_MS + 100)
+      expect([...mc().intents.current.values()]).deep.equals([true])
+    } finally {
+      endLanding(a)
+    }
+    await run(2200)
+    expect([...mc().intents.current.values()]).deep.equals([false])
+    expect(a.plays).equals(plays)
+    expect(a.paused).equals(true)
   })
 })

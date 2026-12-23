@@ -10,6 +10,7 @@ import {
 import type { TeamStationClient, VideoSummary } from '../../../common/api'
 import type { GameSponsors } from '../../../common/sponsors/types'
 import { lstrings } from '../../locales/strings'
+import { watchForeground } from '../../sync/foreground'
 import { CARD_HIDE_MS } from '../cardScrub'
 import { type SeekFlash, useFlash } from '../GestureFeedback'
 import { livePlaybackRetryDelay } from '../liveRejoin'
@@ -720,6 +721,15 @@ export function useMultiCam(
    * when it last started, and none has run dry since. See `buffering.ts`.
    */
   const flowing = useRef(false)
+  /**
+   * Whether the grid stands aside for whatever paused its heard tile while
+   * the page was hidden (`yieldToOther`): every tile held, none started.
+   */
+  const gaveWay = useRef(false)
+  /** Tiles whose `pause` and `play` are heard (`hearPauses`). */
+  const pausesHeard = useRef(new WeakSet<TileHandle>())
+  /** Tiles something other than the grid has paused, until they play again. */
+  const pausedByOther = useRef(new WeakSet<TileHandle>())
   /** When each tile the grid is waiting for was first seen short of enough. */
   const shortSince = useRef(new Map<string, number>())
   /** Where each held tile was last moved to by the gate (`placeHeld`). */
@@ -957,6 +967,31 @@ export function useMultiCam(
     }
   }, [askAgain, chosen, liveAsks, liveRetryDelay, pendingUrls, urls])
 
+  /**
+   * Notes when something other than the grid pauses a tile: iOS, for another
+   * tab that has taken the sound. By the event, because a reload, and a live
+   * tile out of footage, also leave a wanted tile paused. The grid's own
+   * pauses are told apart by the intent, false by the time theirs is heard.
+   */
+  const hearPauses = useCallback((id: string, node: TileHandle): void => {
+    if (pausesHeard.current.has(node)) return
+    pausesHeard.current.add(node)
+    const forget = (): void => {
+      pausedByOther.current.delete(node)
+    }
+    node.addEventListener('pause', () => {
+      if (
+        node.paused &&
+        node.ended !== true &&
+        intents.current.get(id) === true
+      )
+        pausedByOther.current.add(node)
+    })
+    node.addEventListener('play', forget)
+    node.addEventListener('emptied', forget)
+    node.addEventListener('ended', forget)
+  }, [])
+
   const takeElement = useCallback(
     (id: string) =>
       (node: TileHandle | null): void => {
@@ -965,12 +1000,13 @@ export function useMultiCam(
           return
         }
         elements.current.set(id, node)
+        hearPauses(id, node)
         if (crawl.current != null) slowTile(crawl.current, id, node)
         // A heard tile's new element joins at the game's volume of the moment.
         if (id === heardRef.current && node.volume !== gameVolume.current)
           node.volume = gameVolume.current
       },
-    []
+    [hearPauses]
   )
 
   /**
@@ -1724,6 +1760,62 @@ export function useMultiCam(
   }, [chosen, heardId])
 
   /**
+   * Whether the grid stands aside for whatever paused its heard tile.
+   *
+   * iOS lets one tab have the sound: playing a tile in a hidden tab pauses
+   * the tab on show, whose own grid then plays again and pauses this one, and
+   * the video being watched stops every two seconds. So a hidden grid whose
+   * heard tile was paused by something else holds every tile, until its page
+   * is shown or that tile is played from outside: a lock-screen or
+   * picture-in-picture control. A muted tile takes no sound from anybody, so
+   * one paused alone is played again as before.
+   *
+   * The other angles play on past the heard one until this look, so they are
+   * put back where it stopped, and the grid starts again from there together.
+   */
+  const yieldToOther = (): boolean => {
+    // The phone app has no `document`, and looks here all the same.
+    const page = globalThis as { document?: { visibilityState?: string } }
+    const hidden = page.document?.visibilityState === 'hidden'
+    const heard = heardId == null ? null : elements.current.get(heardId)
+    if (gaveWay.current) {
+      // Every tile was held, so one running was not started by the grid. A
+      // landing plays too, and is not running (`runningNow`).
+      gaveWay.current = hidden && (heard == null || !runningNow(heard))
+      return gaveWay.current
+    }
+    if (
+      !hidden ||
+      !flowing.current ||
+      heardId == null ||
+      heard == null ||
+      !pausedByOther.current.has(heard) ||
+      !heard.paused ||
+      heard.ended === true ||
+      isLanding(heard) ||
+      intents.current.get(heardId) !== true
+    )
+      return false
+    gaveWay.current = true
+    noteTile(heard, 'gave-way')
+    hold()
+    // `hold` passes over a tile already paused, and a reload plays any tile
+    // still wanted.
+    for (const id of intents.current.keys()) intents.current.set(id, false)
+    // `hold` read the clock from a tile still running, not from this one.
+    // A lone tile stands where it stopped, and has nobody to match.
+    const heardVideo = chosen.find(video => video.id === heardId)
+    const stoppedAt =
+      heardVideo == null ? null : wallAt(heardVideo, heard.currentTime)
+    if (chosen.length > 1 && stoppedAt != null) {
+      atWallRef.current = stoppedAt
+      setAtWallMs(stoppedAt)
+      alignTo(stoppedAt, undefined, false)
+    }
+    return true
+  }
+
+  /**
    * Moves a held tile that holds nothing where the gate measures it to that
    * place, once for each place (`strayed`), and says whether it did: its
    * player loads around where it stands, so left there it never comes to hold
@@ -1796,6 +1888,7 @@ export function useMultiCam(
    */
   const gate = useCallback(
     (asked: number, finished?: Map<string, boolean>): boolean => {
+      if (gaveWay.current) return false
       const now = Date.now()
       // Where the game goes on from, when nothing shows this moment.
       const instant = crossingRef.current(asked) ?? asked
@@ -1929,6 +2022,7 @@ export function useMultiCam(
   const dryCheck = useRef(() => {})
   dryCheck.current = () => {
     if (!playing || !flowing.current || crawl.current != null) return
+    if (yieldToOther()) return
     const instant = atWallRef.current
     if (instant == null) return
     const now = Date.now()
@@ -2025,6 +2119,11 @@ export function useMultiCam(
                 : ''))
       )
       setReadout([...lines, ...traces])
+    }
+
+    if (playing && yieldToOther()) {
+      if (debug) showReadout(atWallRef.current ?? 0, AHEAD_SEC)
+      return
     }
 
     // A tile that has stopped moving on its own. By the clock, never by the
@@ -2308,6 +2407,16 @@ export function useMultiCam(
       clearInterval(timer)
     }
   }, [])
+  // A grid that gave way starts as its page is shown, not at the next look.
+  useEffect(
+    () =>
+      watchForeground(() => {
+        if (!gaveWay.current) return
+        gaveWay.current = false
+        watchdog.current()
+      }),
+    []
+  )
 
   /**
    * The address follows the moment, every few seconds.
