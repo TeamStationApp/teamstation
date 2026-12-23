@@ -1473,8 +1473,20 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     (): WallMapping | null => selectedMapping.current(),
     []
   )
-  /** The game's clock as the card has it, for where a recorded game opens. */
+  /**
+   * The game's clock as the card first has it, for where a recorded game
+   * opens (`openedFirst`): taken until that has run for the game, and not
+   * on each poll after, which would draw the whole page again for nothing.
+   */
   const [cardClock, setCardClock] = useState<GameClock | null>(null)
+  const openedFirst = useRef<string | null>(null)
+  const takeCardClock = useCallback(
+    (clock: GameClock | null): void => {
+      if (clock == null || openedFirst.current === gameId) return
+      setCardClock(clock)
+    },
+    [gameId]
+  )
   /**
    * Zero on the game clock: the game's start, from the game the page holds,
    * so the highlight rows read it without asking the clock's route.
@@ -1585,11 +1597,13 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * Where the player stood as its screen was covered, read from the element
    * before the source is detached (a layout effect runs before the detach's
    * cleanup): the last time update can be a moment behind, and a play the
-   * page started itself is not an intent the viewer stated.
+   * page started itself is not an intent the viewer stated. A card parked
+   * where its angle has no pictures stood at its cursor's moment (`wallMs`),
+   * read before it unparks for the covering screen.
    */
-  const covered = useRef<{ sec: number; playing: boolean } | undefined>(
-    undefined
-  )
+  const covered = useRef<
+    { sec: number; wallMs?: number; playing: boolean } | undefined
+  >(undefined)
   /**
    * Whether this screen's player has had its source. A screen mounted out
    * of sight (beneath the top) has played nothing: it keeps the moment it
@@ -1608,13 +1622,16 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const playAfterAddress = useRef(false)
   useLayoutEffect(() => {
     const element = playerNode
+    const held =
+      onShow || showAngles ? null : (cardRef.current?.parked() ?? null)
     covered.current =
       onShow || showAngles || element == null
         ? undefined
         : {
             sec:
               element.currentTime > 0 ? element.currentTime : lastTime.current,
-            playing: viewerWants.current || !element.paused
+            ...(held == null ? {} : { wallMs: held.wallMs }),
+            playing: held?.playing ?? (viewerWants.current || !element.paused)
           }
   }, [playerNode, onShow, showAngles])
 
@@ -1625,11 +1642,18 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     // Where it had got to, so the re-attach on the way back picks it up. The
     // source itself is detached below — four tiles on a phone should not be
     // sharing the decoder with a fifth player nobody is looking at.
-    setResumeAt({
-      videoId: video.id,
-      sec: covered.current?.sec ?? lastTime.current,
-      playing: covered.current?.playing ?? viewerWants.current
-    })
+    // A parked card resumes at its cursor's moment, parked again there.
+    const wallMs = covered.current?.wallMs
+    const playing = covered.current?.playing ?? viewerWants.current
+    setResumeAt(
+      wallMs == null
+        ? {
+            videoId: video.id,
+            sec: covered.current?.sec ?? lastTime.current,
+            playing
+          }
+        : { videoId: video.id, wallMs, playing }
+    )
     element.pause()
     // Only as it stands down.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2214,7 +2238,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * picture (`firstPictureMs`), even before the game's start, on the angle
    * that has it: by its wall time, the angle switch's own path.
    */
-  const openedFirst = useRef<string | null>(null)
   useEffect(() => {
     if (cardClock == null || game == null || video == null) return
     if (openedFirst.current === gameId) return
@@ -2333,11 +2356,18 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       }
     }
     if (next !== 'watch' && player != null && video != null) {
-      setResumeAt({
-        videoId: video.id,
-        sec: player.currentTime,
-        playing: !player.paused
-      })
+      // A parked card's moment is its cursor's, not the paused picture's:
+      // the return parks it there again.
+      const held = cardRef.current?.parked() ?? null
+      setResumeAt(
+        held == null
+          ? {
+              videoId: video.id,
+              sec: player.currentTime,
+              playing: !player.paused
+            }
+          : { videoId: video.id, wallMs: held.wallMs, playing: held.playing }
+      )
     }
     explicitSelection.current = true
     selectTab(next)
@@ -2680,7 +2710,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           sponsors={sponsors}
           gameId={gameId}
           mapping={cardMapping}
-          onClock={setCardClock}
+          onClock={takeCardClock}
           handle={cardRef}
           holdWallMs={
             resumeAt != null && resumeAt.videoId === videoId

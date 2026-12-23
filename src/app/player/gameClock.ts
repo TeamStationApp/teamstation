@@ -167,6 +167,8 @@ export function spanAt(
  *
  * - `start(wallMs, untilMs?)` sets it running from `wallMs`; with `untilMs`
  *   it stops there, as a player stops at its end.
+ * - `extend(untilMs)` moves that end, as a live game's window grows: from
+ *   where it stands, without a jump.
  * - `pause()` and `resume()` hold it and let it run on.
  * - `at()` is where it is now; null before it is started.
  * - `ended()` is whether it has reached `untilMs`.
@@ -174,6 +176,7 @@ export function spanAt(
  */
 export interface WallCursor {
   start: (wallMs: number, untilMs?: number | null) => void
+  extend: (untilMs: number | null) => void
   pause: () => void
   resume: () => void
   stop: () => void
@@ -203,6 +206,15 @@ export function wallCursor(
       from = wallMs
       until = untilMs ?? null
       since = now()
+    },
+    extend: untilMs => {
+      if (from == null) return
+      // Held at the old end, it runs on from there, not from where it would
+      // have got to with no end.
+      const value = at()
+      if (since != null) since = now()
+      from = value
+      until = untilMs
     },
     pause: () => {
       from = at()
@@ -469,22 +481,44 @@ export function heldGameClock(
  * `throughMs`. One poll per game per client, shared by every subscriber on
  * screen; it stands down when the last leaves. Null until it is answered,
  * with no game, and for a viewer the route refuses.
+ *
+ * `standDown`, for a screen kept covered beneath another or a player that has
+ * given the screen up: this subscriber stops listening, so the poll is not
+ * kept up for it, and the clock it last had stays until it listens again.
  */
 export function useGameClock(
   client: TeamStationClient | null | undefined,
   gameId: string | null | undefined,
-  schedule?: Schedule
+  options: { standDown?: boolean; schedule?: Schedule } = {}
 ): GameClock | null {
-  const [clock, setClock] = useState<GameClock | null>(() =>
-    heldGameClock(gameId, client)
-  )
+  const { standDown = false, schedule } = options
+  const [held, setHeld] = useState<{
+    gameId: string | null | undefined
+    clock: GameClock | null
+  }>(() => ({ gameId, clock: heldGameClock(gameId, client) }))
   useEffect(() => {
     if (client == null || gameId == null) {
-      setClock(null)
+      setHeld({ gameId, clock: null })
       return
     }
-    setClock(heldGameClock(gameId, client))
-    return subscribeGameClock(client, gameId, setClock, schedule)
-  }, [client, gameId, schedule])
-  return gameId == null ? null : clock
+    if (standDown) return
+    // The store's, kept or shared; else the last this one had of the game.
+    const kept = heldGameClock(gameId, client)
+    setHeld(was =>
+      kept != null
+        ? { gameId, clock: kept }
+        : was.gameId === gameId
+          ? was
+          : { gameId, clock: null }
+    )
+    return subscribeGameClock(
+      client,
+      gameId,
+      clock => {
+        setHeld({ gameId, clock })
+      },
+      schedule
+    )
+  }, [client, gameId, schedule, standDown])
+  return gameId == null || held.gameId !== gameId ? null : held.clock
 }

@@ -196,6 +196,33 @@ describe('the game clock (M4)', function () {
   })
 
   describe('the cursor with no picture', function () {
+    it('moves its end as a live window grows, running on from where it stood', function () {
+      let now = 0
+      const cursor = wallCursor(() => now)
+      cursor.extend(ZERO + 1000)
+      expect(cursor.at()).equals(null)
+      cursor.start(ZERO, ZERO + 4000)
+      now += 3000
+      cursor.extend(ZERO + 8000)
+      now += 2000
+      expect(cursor.at()).equals(ZERO + 5000)
+      // Held at the end it had: the next runs on from there, with no jump.
+      now += 10_000
+      expect(cursor.ended()).equals(true)
+      cursor.extend(ZERO + 20_000)
+      expect(cursor.at()).equals(ZERO + 8000)
+      expect(cursor.running()).equals(true)
+      now += 1000
+      expect(cursor.at()).equals(ZERO + 9000)
+      cursor.pause()
+      cursor.extend(null)
+      now += 60_000
+      expect(cursor.at()).equals(ZERO + 9000)
+      cursor.resume()
+      now += 60_000
+      expect(cursor.at()).equals(ZERO + 69_000)
+    })
+
     it('runs at 1× from where it started, pauses, resumes and stops at its end', function () {
       let now = 1000
       const cursor = wallCursor(() => now)

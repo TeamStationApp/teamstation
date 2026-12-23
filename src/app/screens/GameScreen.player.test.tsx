@@ -1776,6 +1776,57 @@ describe('the videos page on the game clock (M4)', function () {
     expect(moments.at(-1)?.gameAt).equals(75)
   })
 
+  /** Parked by a link in `a`'s hole at 0:01:15, paused. */
+  async function parkedInHole(): Promise<Page> {
+    const view = await page(
+      [a, b],
+      { initialVideoId: 'a', gameAt: 75, autoPlay: false },
+      { startAt: START, clock, timelines }
+    )
+    const video = inline()
+    drive(video, 0)
+    await loaded(video)
+    expect(notice()).equals(lstrings.angles_hole)
+    expect(label()).equals('0:01:15')
+    return view
+  }
+
+  it('comes back to Videos parked at the clock’s moment, not at the paused picture', async function () {
+    await parkedInHole()
+    const section = async (name: string): Promise<void> => {
+      await act(async () => {
+        document
+          .querySelector<HTMLElement>(
+            `[aria-label="Game sections"] [aria-label="${name}"]`
+          )!
+          .click()
+      })
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 30))
+      })
+    }
+    await section('Box score')
+    await section('Videos')
+    const video = inline()
+    drive(video, 0)
+    await loaded(video)
+    expect(notice()).equals(lstrings.angles_hole)
+    expect(label()).equals('0:01:15')
+  })
+
+  it('comes back from under a covering screen parked at the clock’s moment', async function () {
+    const view = await parkedInHole()
+    sceneShown = false
+    await view.rerender({})
+    sceneShown = true
+    await view.rerender({})
+    const video = inline()
+    drive(video, 0)
+    await loaded(video)
+    expect(notice()).equals(lstrings.angles_hole)
+    expect(label()).equals('0:01:15')
+  })
+
   it('reads a highlight row’s time on the game clock, the same on every angle', async function () {
     await page(
       [a, b],

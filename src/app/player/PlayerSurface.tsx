@@ -11,6 +11,7 @@ import { type GestureResponderEvent, Pressable, Text, View } from 'react-native'
 import type { GameSponsors } from '../../common/sponsors/types'
 import { HOLE_MS, type WallTimeline } from '../../common/wallTimeline'
 import { livePillBox, LivePillTop } from '../components/LivePill'
+import { useSceneShown } from '../components/sceneShown'
 import { lstrings } from '../locales/strings'
 import { elevationFor } from '../theme/elevation'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -125,6 +126,8 @@ interface OnClock {
   window: Window
   zeroMs: number
   mapping: WallMapping
+  /** Whether any angle is live: the window's end then moves on. */
+  live: boolean
 }
 
 export interface PlayerSurfaceProps {
@@ -251,10 +254,13 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
   const [place, setPlace] = useState({ at: 0, length: 0 })
 
   // The game's clock, asked only while the card has the screen, as its board
-  // is: behind the full-screen player the grid asks for it itself.
+  // is: behind the full-screen player the grid asks for it itself, and a
+  // page covered beneath another asks nothing. Either keeps the clock it had.
+  const sceneShown = useSceneShown()
   const gameClock = useGameClock(
-    active ? (scoreboard?.client ?? null) : null,
-    active ? (scoreboard?.gameId ?? null) : null
+    scoreboard?.client ?? null,
+    scoreboard?.gameId ?? null,
+    { standDown: !active || !sceneShown }
   )
   useEffect(() => {
     onClock?.(gameClock)
@@ -282,7 +288,8 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
           angle: selected,
           window: gameWin,
           zeroMs: gameClock.zeroMs,
-          mapping: mappingNow
+          mapping: mappingNow,
+          live: gameClock.live
         }
   const onGameRef = useRef(onGame)
   onGameRef.current = onGame
@@ -414,47 +421,61 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     if (!player.paused && spanAt(game.angle, wallMs).kind === 'hole')
       park(wallMs, 'hole', true)
   }
-  // While parked, the cursor is read four times a second: the label and the
-  // track move with it, and at the angle's next picture the card hands back
-  // to its player. With no later picture it stops at the window's end.
-  const isParked = parked != null
+  // While parked and playing, the cursor is read four times a second: the
+  // label and the track move with it, and at the angle's next picture the
+  // card hands back to its player. With no later picture it stops at the
+  // window's end, or, while the game is live, waits there as the window
+  // grows. Held (paused, or stopped at the end), nothing moves: no tick.
+  const runs = parked?.playing === true
   useEffect(() => {
-    if (!isParked) return
+    if (!runs) return
+    let shownAt = cursor.at()
     const timer = setInterval(() => {
       const game = onGameRef.current
       const held = parkedRef.current
       const at = cursor.at()
       if (game == null || held == null || at == null) return
-      if (held.playing) {
-        const where = spanAt(game.angle, at)
-        if (where.kind === 'inside') {
-          const sec = mappingRef.current?.()?.secAt(where.span[0]) ?? null
-          cursor.stop()
-          setParked(null)
-          const video = videoRef.current
-          if (video != null && sec != null) {
-            seekTo(video, sec, 'restore')
-            video.play().catch(() => undefined)
-          }
-          return
+      const where = spanAt(game.angle, at)
+      if (where.kind === 'inside') {
+        const sec = mappingRef.current?.()?.secAt(where.span[0]) ?? null
+        cursor.stop()
+        setParked(null)
+        const video = videoRef.current
+        if (video != null && sec != null) {
+          seekTo(video, sec, 'restore')
+          video.play().catch(() => undefined)
         }
-        if (cursor.ended()) setParked({ ...held, playing: false })
+        return
       }
+      if (cursor.ended() && !game.live) {
+        setParked({ ...held, playing: false })
+        return
+      }
+      // At a live window's edge the cursor stands still until it grows.
+      if (at === shownAt) return
+      shownAt = at
       setTick(tick => tick + 1)
     }, PARK_TICK_MS)
     return () => {
       clearInterval(timer)
     }
-  }, [isParked, cursor, videoRef])
-  // Another angle, another player, or the card giving the screen up: the
-  // notice was this one's, and the moment goes with the page's resume.
+  }, [runs, cursor, videoRef])
+  // A live game's window grows with each answer: the cursor's end with it.
+  const windowEnd = gameWin?.toMs ?? null
+  useEffect(() => {
+    if (parkedRef.current == null) return
+    cursor.extend(windowEnd)
+  }, [windowEnd, cursor])
+  // Another angle, another player, or the card giving the screen up (to the
+  // grid, or to a screen pushed over the page): the notice was this one's,
+  // and the moment goes with the page's resume (`parked()`, read before).
   const selectedId = scoreboard?.videoId
   const placesGame = onGame != null
   useEffect(() => {
     if (parkedRef.current == null) return
     cursor.stop()
     setParked(null)
-  }, [selectedId, player, active, placesGame, cursor])
+  }, [selectedId, player, active, sceneShown, placesGame, cursor])
   /** The wall time on screen: the cursor's while parked, else the picture's. */
   const wallOnScreen = (): number | null => {
     const game = onGameRef.current
