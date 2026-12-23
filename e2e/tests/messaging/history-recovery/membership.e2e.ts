@@ -23,9 +23,10 @@ async function blocked(
   shot: string
 ): Promise<void> {
   await p.m.assertVisible({ text: reason, timeout: 30000 })
+  // The composer takes a moment to leave: up to a second is given to it.
   const state = await r.read(
     p,
-    `return JSON.stringify({writable:!!document.querySelector('textarea[aria-label="Message"]:not([readonly]):not([disabled])'),send:!!document.querySelector('[aria-label="Send"]:not([aria-disabled="true"])')})`
+    `const read=()=>({writable:!!document.querySelector('textarea[aria-label="Message"]:not([readonly]):not([disabled])'),send:!!document.querySelector('[aria-label="Send"]:not([aria-disabled="true"])')});let state=read();for(const until=Date.now()+1000;(state.writable||state.send)&&Date.now()<until;state=read())await new Promise(r=>setTimeout(r,50));return JSON.stringify(state)`
   )
   assert.deepEqual(JSON.parse(state), { writable: false, send: false })
   await r.shot(p, shot)

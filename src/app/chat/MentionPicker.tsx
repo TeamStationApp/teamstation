@@ -21,7 +21,6 @@ export function MentionPicker(props: {
   const { onSelect, onClose } = props
   const [query, setQuery] = useState('')
   const [closing, setClosing] = useState(false)
-  const [searchHeight, setSearchHeight] = useState<number>()
   const [completion, setCompletion] = useState(0)
   const search = useRef<React.ComponentRef<typeof TextInput>>(null)
   const latest = useRef({ onSelect, onClose })
@@ -65,7 +64,7 @@ export function MentionPicker(props: {
     if (!live.current || phase.current !== 'closing' || choice == null) return
     pending.current = undefined
     phase.current = 'settled'
-    // Search is already unmounted and the background host is released.
+    // The live Search is unmounted and the background host is released.
     invoke(choice)
     if (live.current) setCompletion(value => value + 1)
   }
@@ -102,26 +101,29 @@ export function MentionPicker(props: {
       }}
       keyboardRows='[data-testid^="chat-mention-member-"]'
     >
-      <View
-        onLayout={event => {
-          setSearchHeight(event.nativeEvent.layout.height)
-        }}
-        style={closing ? { height: searchHeight } : undefined}
-      >
-        {!closing && (
-          <TextField
-            label={lstrings.chat_mention_search}
-            value={query}
-            onChangeText={setQuery}
-            inputRef={search}
-            autoFocus={Platform.OS === 'web'}
-            onSubmitEditing={() => {
-              const first = candidates[0]
-              if (first != null) request({ userId: first.userId })
-            }}
-          />
-        )}
-      </View>
+      {closing ? (
+        // Another in its place, which takes no focus from the composer.
+        <TextField
+          key="left"
+          label={lstrings.chat_mention_search}
+          value={query}
+          onChangeText={setQuery}
+          disabled
+        />
+      ) : (
+        // In a browser the overlay gives it the focus, without scrolling to it.
+        <TextField
+          key="search"
+          label={lstrings.chat_mention_search}
+          value={query}
+          onChangeText={setQuery}
+          inputRef={search}
+          onSubmitEditing={() => {
+            const first = candidates[0]
+            if (first != null) request({ userId: first.userId })
+          }}
+        />
+      )}
       {props.error != null && (
         <Text
           accessibilityLiveRegion="polite"
