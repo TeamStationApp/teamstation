@@ -1,0 +1,57 @@
+/**
+ * In a browser Reanimated fades a copy of a view that goes: it empties the
+ * view into the copy, and places that where it last saw the view. What these
+ * do to the page as a view is about to go keeps that copy as the view was.
+ */
+
+/** Each element held at its size, by how many holds, with its own style's. */
+const held = new Map<
+  HTMLElement,
+  { holds: number; height: string; width: string }
+>()
+
+/**
+ * Holds what `view` is placed in at the size it has now, until the function
+ * returned is called. Emptying the view would make what it stands in smaller,
+ * and so could move it (a centred column, a sheet that stands on the screen's
+ * foot): the copy would be placed off by as much.
+ */
+export function holdAround(view: HTMLElement | null): (() => void) | undefined {
+  const around = view?.offsetParent
+  if (!(around instanceof HTMLElement)) return undefined
+  const { style } = around
+  const hold = held.get(around) ?? {
+    holds: 0,
+    height: style.height,
+    width: style.width
+  }
+  if (hold.holds === 0) {
+    const { offsetHeight, offsetWidth } = around
+    style.height = `${offsetHeight}px`
+    style.width = `${offsetWidth}px`
+  }
+  hold.holds++
+  held.set(around, hold)
+  return () => {
+    if (--hold.holds > 0) return
+    held.delete(around)
+    style.height = hold.height
+    style.width = hold.width
+  }
+}
+
+/**
+ * Takes the fades that have ended off everything in `view`. Each view that
+ * faded in keeps its animation's name, and moved into a copy it would fade
+ * in again: what stood there would vanish as the copy starts to fade out.
+ */
+export function endFades(view: HTMLElement | null): void {
+  for (const node of view?.querySelectorAll<HTMLElement>('*') ?? [])
+    if (
+      node.style.animationName !== '' &&
+      // Still on its way, it goes on.
+      (typeof node.getAnimations !== 'function' ||
+        node.getAnimations().length === 0)
+    )
+      node.style.animationName = ''
+}
