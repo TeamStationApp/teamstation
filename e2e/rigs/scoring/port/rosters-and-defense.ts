@@ -5,8 +5,13 @@ import type { HarnessContext, WebSession } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
 import type { Page } from '../../../core/web'
 import { scriptLiteral } from '../../pageScript'
-import { openScoringBrowser, pageFor, requestList } from '../scoringPage'
-import { enabled, pressControl } from '../webScorer'
+import {
+  openScoringBrowser,
+  pageFor,
+  requestList,
+  type WatchOptions
+} from '../scoringPage'
+import { enabled, pressControl, type WebScorer, webScorer } from '../webScorer'
 
 /**
  * The scoring screen's roster editor, defense, overrides and sheets in the
@@ -111,6 +116,8 @@ export interface Rosters {
   page: Page
   /** Writes the page sent that the screen makes only by mistake; needs `observeNetwork`. */
   unexpected: string[]
+  /** What opens the game's pages, and with `watchWrites` accounts for their writes. */
+  scorer: WebScorer
   /** A player's gumbo id, as `data-roster-player` holds it: `away1` … `home9`. */
   player: (side: 'away' | 'home', n: number) => string
   /** Presses the visible, enabled control labelled `label`, once it is still. */
@@ -180,7 +187,7 @@ export interface RostersParts {
   world: FixtureManifest
   web: WebSession
   /** What the session was opened with: `observeNetwork` keeps `unexpected`. */
-  asked?: Emulation
+  asked?: Emulation & WatchOptions
   /** The page as it is read: the session's own for `asked` unless given. */
   page?: Page
   /** A wait between looks for a page that has not settled; 100 ms by default. */
@@ -242,6 +249,11 @@ export function rostersOn({
     m,
     page,
     unexpected,
+    scorer: webScorer(web, ctx.stack.origin, {
+      page,
+      watchWrites: asked.watchWrites,
+      watched: { ctx, world }
+    }),
     player: (side, n) => {
       const id = world.ids[`${side}${n}`]
       if (id == null) throw new Error(`The world has no ${side}${n}`)
@@ -426,7 +438,7 @@ export function revealScript(css: string): string {
 export async function openRosters(
   ctx: HarnessContext,
   size: { width: number; height: number },
-  emulation: Emulation = {},
+  emulation: Emulation & WatchOptions = {},
   prepare?: (world: FixtureManifest) => Promise<void>
 ): Promise<Rosters> {
   const world = await ctx.fixture(WORLD)
@@ -439,7 +451,7 @@ export async function openOn(
   ctx: HarnessContext,
   world: FixtureManifest,
   size: { width: number; height: number },
-  emulation: Emulation = {}
+  emulation: Emulation & WatchOptions = {}
 ): Promise<Rosters> {
   const control = ctx.stack.control
   if (control == null)
@@ -460,9 +472,7 @@ export async function openOn(
   if (signIn.height !== size.height) await web.resize(size)
   // Writes are watched from the scoring screen on: the sign-in's are its own.
   const rosters = rostersOn({ ctx, world, web, asked: emulation, page })
-  await web.m.openLink({
-    link: `${ctx.stack.origin}/games/${world.ids.game}/score`
-  })
+  await rosters.scorer.go(`/games/${world.ids.game}/score`)
   await rosters.shown(enabled('Open scoring menu'), 30000)
   return rosters
 }

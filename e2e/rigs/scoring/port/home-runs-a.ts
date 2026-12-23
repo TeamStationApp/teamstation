@@ -84,7 +84,8 @@ export async function openScoring(
   {
     bats = 'switch',
     size = { width: 1200, height: 900 },
-    observeNetwork
+    observeNetwork,
+    watchWrites
   }: {
     bats?: Bats
     size?: { width: number; height: number }
@@ -100,7 +101,9 @@ export async function openScoring(
     clear: ['password', 'passwordParameters']
   })
   const scorer = await openWebScorer(ctx, 'scorer', size, {
-    observeNetwork
+    observeNetwork,
+    watchWrites,
+    world
   })
   const unexpected = requestList<string>({ observeNetwork }, '`unexpected`')
   const saves = requestList<Promise<any>>({ observeNetwork }, '`saves`')
@@ -410,6 +413,7 @@ export async function withScoring(
   let failed = false
   try {
     await work(s)
+    await s.scorer.finished()
   } catch (error) {
     failed = true
     throw error

@@ -29,6 +29,13 @@ export interface WatchOptions {
    * Only a row that asserts on it asks: a mesh browser has none (mason#77).
    */
   observeNetwork?: boolean
+  /**
+   * Accounts for every write of the game's pages from inside them, and for
+   * the stored game while they load (`gameWrites.ts`), on any Mason browser:
+   * what a row that says "no unexpected write" asks instead. `'bodies'` keeps
+   * each write's body as well. The row settles them on its scorer's `game`.
+   */
+  watchWrites?: boolean | 'bodies'
 }
 
 const REACH = 10000
@@ -325,7 +332,7 @@ export async function openScoringBrowser(
     ) => Promise<WebSession>
   },
   size: { width: number; height: number },
-  asked: Emulation = {}
+  { watchWrites: _inPage, ...asked }: Emulation & WatchOptions = {}
 ): Promise<{ session: WebSession; page: Page }> {
   const session = await ctx.browser(
     size,

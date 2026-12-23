@@ -130,6 +130,7 @@ for (const [how, webOf] of [
         open: [],
         started: 1,
         writes: 1,
+        sent: [{ method: 'POST', url: `${GAME}?a=1` }],
         unseen: []
       })
     })
@@ -148,19 +149,90 @@ for (const [how, webOf] of [
       await web.evaluate(installRequestWatch)
       window.fetch(GAME)
       window.fetch({ url: GAME, method: 'HEAD' })
-      window.fetch('/api/v1/analytics/batch', { method: 'POST' })
+      window.fetch('/api/v1/analytics/events', { method: 'POST' })
       window.fetch('https://other.example.test/x', { method: 'POST' })
       window.fetch({ url: GAME, method: 'DELETE' })
-      const { open, writes } = await requestsNow(web)
+      window.fetch(GAME, { method: 'OPTIONS' })
+      window.fetch('/api/v1/analytics/other', { method: 'POST' })
+      const { open, writes, sent } = await requestsNow(web)
       expect(open.map(request => request.write)).deep.equals([
         false,
         false,
         false,
         false,
+        true,
+        false,
         true
       ])
-      expect(writes).equals(1)
+      expect(writes).equals(2)
+      // All that is not a GET is listed, reads by another name too.
+      expect(sent).deep.equals([
+        { method: 'HEAD', url: GAME },
+        { method: 'DELETE', url: GAME },
+        { method: 'OPTIONS', url: GAME },
+        { method: 'POST', url: `${ORIGIN}/api/v1/analytics/other` }
+      ])
     })
+
+    it('keeps the bodies it is asked for, and names those it cannot read', async () => {
+      const { web, window, client } = drawn(webOf)
+      await web.evaluate(installRequestWatch, true)
+      client
+        .doFetch(GAME, { method: 'POST', body: '{"plays":[]}' })
+        .catch(() => undefined)
+      client.doFetch(GAME, { method: 'POST' }).catch(() => undefined)
+      window.fetch(GAME, {
+        method: 'POST',
+        body: new window.URLSearchParams({ a: '1 2' })
+      })
+      window.fetch(GAME, { method: 'POST', body: new window.FormData() })
+      window.fetch(GAME, { method: 'PUT', body: new window.Uint8Array(2) })
+      window.fetch({ url: GAME, method: 'POST', body: {} })
+      expect((await requestsNow(web)).sent).deep.equals([
+        { method: 'POST', url: GAME, body: '{"plays":[]}' },
+        { method: 'POST', url: GAME },
+        { method: 'POST', url: GAME, body: 'a=1+2' },
+        { method: 'POST', url: GAME, unread: 'FormData' },
+        { method: 'PUT', url: GAME, unread: 'Uint8Array' },
+        { method: 'POST', url: GAME, unread: 'Request' }
+      ])
+    })
+
+    // A rig may have the client send through the page's `fetch` as it is at
+    // each call, and put a stand-in there that holds a request back.
+    for (const order of ['before', 'after'] as const)
+      it(`counts a request once with the client sent through the page's fetch ${order} the watch, and still names a missed one`, async () => {
+        const { web, window, client, finished } = drawn(webOf)
+        const native = window.fetch
+        const share = (): void => {
+          client.doFetch = async (input: any, init?: any) =>
+            window.fetch(input, init)
+        }
+        if (order === 'before') share()
+        await web.evaluate(installRequestWatch)
+        if (order === 'after') share()
+        const own = window.fetch
+        window.fetch = async (input: any, init?: any) => {
+          await new Promise(resolve => setTimeout(resolve, 5))
+          return own(input, init)
+        }
+        client.doFetch(GAME, { method: 'POST' }).catch(() => undefined)
+        client.doFetch(GAME).catch(() => undefined)
+        await new Promise(resolve => setTimeout(resolve, 30))
+        expect(await requestsNow(web)).deep.include({
+          started: 2,
+          writes: 1,
+          sent: [{ method: 'POST', url: GAME }],
+          unseen: []
+        })
+        finished({ name: GAME })
+        finished({ name: GAME })
+        expect((await requestsNow(web)).unseen).deep.equals([])
+        // The third goes round the watch: two were seen, so it is one more.
+        native(GAME)
+        finished({ name: GAME })
+        expect((await requestsNow(web)).unseen).deep.equals([GAME])
+      })
 
     it('names a finished request to the API that it did not see start', async () => {
       const { web, client, finished } = drawn(webOf)
@@ -173,7 +245,7 @@ for (const [how, webOf] of [
       // From before the watch, not a request a script made, and not the API's.
       finished({ name: GAME, startTime: 0 })
       finished({ name: GAME, initiatorType: 'img' })
-      finished({ name: `${ORIGIN}/api/v1/analytics/batch` })
+      finished({ name: `${ORIGIN}/api/v1/analytics/events` })
       finished({ name: `${ORIGIN}/main.js` })
       expect((await requestsNow(web)).unseen).deep.equals([GAME, `${GAME}/2`])
     })
@@ -206,6 +278,7 @@ describe('openLines', () => {
       ],
       started: 2,
       writes: 1,
+      sent: [],
       unseen: []
     }
     expect(openLines(requests, true)).deep.equals([`POST ${GAME} for 3 s`])

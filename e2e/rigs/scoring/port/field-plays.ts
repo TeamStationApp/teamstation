@@ -273,7 +273,11 @@ export async function openFieldPlays(
     ctx,
     'scorer',
     options.size ?? { width: 1200, height: 900 },
-    { observeNetwork: options.observeNetwork }
+    {
+      observeNetwork: options.observeNetwork,
+      watchWrites: options.watchWrites,
+      world
+    }
   )
   const plays = fieldPlays(ctx, scorer, options)
   await scorer.go(`/games/${world.ids.game}/score`)
@@ -290,6 +294,7 @@ export async function withFieldPlays(
 ): Promise<void> {
   const plays = await openFieldPlays(ctx, options)
   await body(plays)
+  await plays.scorer.finished()
   // A failed scenario's browser stays up for the harness's evidence.
   await plays.scorer.session.close()
 }

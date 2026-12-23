@@ -41,6 +41,7 @@ import {
   setTrajectory
 } from '../../../rigs/fieldPointer'
 import { liveView, scenarioState } from '../../../rigs/scenarioState'
+import { setOfflineMode } from '../../../rigs/scoring/offlineMode'
 import { uncaughtErrors } from '../../../rigs/scoring/scoringPage'
 import {
   enabled,
@@ -193,7 +194,7 @@ class Page {
   }
 
   async setOfflineMode(offline: boolean): Promise<void> {
-    await this.m.setNetworkConditions({ offline })
+    await setOfflineMode(this.m, this.scorer.session.web, offline)
   }
 
   /** Each tab is a window of its own, which maestro-d drives directly. */

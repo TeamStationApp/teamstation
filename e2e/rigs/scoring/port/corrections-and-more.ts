@@ -105,13 +105,18 @@ export async function openGame(
     ])
   }
   const size = options.size ?? SCORE_SIZE
-  const { observeNetwork } = options
+  const { observeNetwork, watchWrites } = options
   const { session, page } = await openScoringBrowser(ctx, size, {
     observeNetwork,
     ...(options.touch === true ? { touch: size } : {})
   })
   page.setDefaultTimeout(15000)
-  const scorer = webScorer(session, ctx.stack.origin, { page, observeNetwork })
+  const scorer = webScorer(session, ctx.stack.origin, {
+    page,
+    observeNetwork,
+    watchWrites,
+    watched: { ctx, world }
+  })
   const unexpected = requestList<string>(options, '`unexpected`')
   // Only the scoring screen's own writes count: the sign-in's are its form's.
   let scoring = false
@@ -152,6 +157,7 @@ export async function withGame(
 ): Promise<void> {
   const desk = await openGame(ctx, options)
   await work(desk)
+  await desk.scorer.finished()
   await desk.session.close()
 }
 

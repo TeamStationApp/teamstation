@@ -367,7 +367,9 @@ export async function openScoring(
   for (const [text, values] of statements) await control!.sql(text, values)
   await clearSignInLimits(ctx)
   const scorer = await openWebScorer(ctx, 'scorer', setup.size ?? DESKTOP, {
-    observeNetwork: setup.observeNetwork
+    observeNetwork: setup.observeNetwork,
+    watchWrites: setup.watchWrites,
+    world
   })
   const scoring = new ScoringWeb(ctx, world, scorer, setup)
   await scorer.go(setup.path(world.ids.game))
@@ -384,6 +386,7 @@ export async function withScoring(
   let failed = false
   try {
     await body(s)
+    await s.scorer.finished()
   } catch (error) {
     failed = true
     throw error

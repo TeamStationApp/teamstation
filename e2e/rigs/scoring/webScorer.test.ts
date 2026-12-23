@@ -1,10 +1,14 @@
 import { expect } from 'chai'
-import { describe, it } from 'mocha'
+import { afterEach, describe, it } from 'mocha'
 
-import { HarnessError } from '../../core/result'
+import { userIdOfGumbo } from '../../../src/common/userId'
+import { testPasswordParameters } from '../../../src/test/passwordFixtures'
+import { BlockedError, HarnessError } from '../../core/result'
 import type { WebSession } from '../../core/spec'
 import { fakeMason } from './fakeMason'
+import { stubGlobal } from './port/stubGlobal'
 import {
+  accounted,
   enabled,
   openWebScorer,
   pressControl,
@@ -139,8 +143,62 @@ function sessionOf(session: WebSession): any {
   return { web, deviceClass, resize, close }
 }
 
+/**
+ * The stack's API, for the stored game a `watchWrites` scorer reads as the
+ * signed-in scorer: `asked` lists the reads, `signIns` the sign-in's calls.
+ */
+function fakeApi(): {
+  asked: string[]
+  signIns: string[]
+  restore: () => void
+} {
+  const stored: Record<string, any> = {
+    [SAVE]: { plays: [] },
+    '/api/v1/games/G/lineups': { digest: 'd' },
+    '/api/v1/games/G': { status: 'scheduled' },
+    '/api/v1/teams/A/roster': [],
+    '/api/v1/teams/H/roster': []
+  }
+  const asked: string[] = []
+  const signIn: Record<string, unknown> = {
+    '/api/v1/auth/password/parameters': testPasswordParameters,
+    '/api/v1/auth/password': {
+      token: 'fixture',
+      expiresAt: 'date',
+      user: { id: userIdOfGumbo(101), displayName: 'Demo', isAdmin: false }
+    }
+  }
+  const signIns: string[] = []
+  const restore = stubGlobal('fetch', async (input: any, init?: any) => {
+    const { pathname } = new URL(String(input.url ?? input))
+    if (signIn[pathname] == null)
+      asked.push(
+        `${pathname} ${new Headers(init.headers).get('authorization')}`
+      )
+    else signIns.push(pathname)
+    return new Response(JSON.stringify(signIn[pathname] ?? stored[pathname]), {
+      headers: { 'content-type': 'application/json' }
+    })
+  })
+  return { asked, signIns, restore }
+}
+
+const WATCHED: any = {
+  ctx: { stack: { origin: ORIGIN, control: { rateLimits: async () => {} } } },
+  world: {
+    ids: { game: 'G', awayTeam: 'A', homeTeam: 'H' },
+    accounts: { scorer: { email: 'a@example.test', password: 'b' } }
+  }
+}
+
 describe('webScorer', function () {
-  this.timeout(10000)
+  this.timeout(20000)
+  let restores: Array<() => void> = []
+
+  afterEach(function () {
+    for (const restore of restores) restore()
+    restores = []
+  })
 
   it('names an enabled control by its label', function () {
     expect(enabled('Ball')).equals(
@@ -162,6 +220,91 @@ describe('webScorer', function () {
     await pressControl(m, page, enabled('Ball'), 'Ball')
     expect(steps[0]).deep.include.members(['evalBrowserScript'])
     expect(steps.at(-1)).deep.equals(['tapOnPoint', { point: '27,40' }])
+  })
+
+  it('scrolls a list of its own to a control outside it, and waits for what covers one', async function () {
+    let top = 500
+    const steps: string[] = []
+    const rect = (y: number, height: number): unknown => ({
+      x: 0,
+      y,
+      left: 0,
+      right: 100,
+      top: y,
+      bottom: y + height,
+      width: 100,
+      height
+    })
+    const list = (style: object): any => ({
+      parentElement: null,
+      style,
+      getBoundingClientRect: () => rect(0, 200)
+    })
+    const node: any = {
+      checkVisibility: () => true,
+      // Reached at its centre only once the list shows it.
+      contains: () => top < 200,
+      getBoundingClientRect: () => rect(top, 20)
+    }
+    restores = [
+      stubGlobal('innerWidth', 800),
+      stubGlobal('innerHeight', 800),
+      stubGlobal('getComputedStyle', (box: any) => box.style),
+      stubGlobal('document', {
+        querySelectorAll: () => [node],
+        elementFromPoint: () => null
+      })
+    ]
+    const page: any = {
+      // eslint-disable-next-line no-eval
+      evaluate: async (script: string) => (0, eval)(script)
+    }
+    const m = {
+      evalBrowserScript: async () => {
+        steps.push('scroll')
+        top = 100
+      },
+      tapOnPoint: async ({ point }: { point: string }) => {
+        steps.push(point)
+      }
+    }
+    for (const style of [
+      { overflowX: 'visible', overflowY: 'auto' },
+      { overflowX: 'visible', overflowY: 'scroll' }
+    ]) {
+      top = 500
+      node.parentElement = list(style)
+      await pressControl(m, page, 'x', 'Row')
+    }
+    expect(steps).deep.equals(['scroll', '50,110', 'scroll', '50,110'])
+    // Past the side of a list that scrolls sideways.
+    top = 500
+    node.parentElement = {
+      ...list({ overflowX: 'auto', overflowY: 'visible' }),
+      getBoundingClientRect: () => ({ left: 200, right: 300 })
+    }
+    await pressControl(m, page, 'x', 'Row')
+    expect(steps).length(6)
+    // Covered inside its list, or in none: nothing to scroll.
+    steps.length = 0
+    for (const parent of [
+      { ...list({ overflowX: 'auto', overflowY: 'auto' }), covered: true },
+      null
+    ]) {
+      top = 500
+      node.parentElement =
+        parent == null
+          ? null
+          : { ...parent, getBoundingClientRect: () => rect(400, 400) }
+      expect(
+        String(
+          await failure(async () => {
+            await pressControl(m, page, 'x', 'Row', 300)
+          })
+        )
+      ).includes('Row has no box to press')
+    }
+    expect(steps).deep.equals([])
   })
 
   it('gives up on a control that never shows', async function () {
@@ -284,6 +427,97 @@ describe('webScorer', function () {
       })
     )
     expect(String(error)).includes('not both')
+  })
+
+  it("reaches the scoring screen through the game's watched page, and holds the row to its writes", async function () {
+    const web = watchedPage()
+    const api = fakeApi()
+    restores = [api.restore]
+    const links: string[] = []
+    const taps: unknown[] = []
+    const session: any = {
+      ...sessionOf(web.session),
+      m: new Proxy(web.session.m, {
+        get: (target: any, name) =>
+          name === 'openLink'
+            ? async ({ link }: { link: string }) => {
+                links.push(link.replace(ORIGIN, ''))
+                await target.openLink()
+              }
+            : name === 'tapOnPoint'
+              ? async (options: unknown) => {
+                  taps.push(options)
+                }
+              : target[name]
+      })
+    }
+    const page = fakePage([[0, 0, 10, 10]])
+    const scorer = webScorer(session, ORIGIN, {
+      page,
+      watchWrites: 'bodies',
+      watched: WATCHED
+    })
+    await scorer.go('/')
+    // The sign-in's page, drawn before the game's is asked for.
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(api.asked).deep.equals([])
+    await scorer.go('/games/G/score')
+    expect(links).deep.equals(['/', '/games/G'])
+    expect(page.evaluated.join('\n'))
+      .includes('Score')
+      .and.includes('Full game scoring')
+    expect(taps).length(2)
+    // Read before the page and again once it is quiet, by one sign-in.
+    expect(api.asked).length(10)
+    expect(api.signIns).length(2)
+    expect(api.asked[0]).equals(`${SAVE} Bearer fixture`)
+    const saved = web.client.doFetch(SAVE, { method: 'POST', body: '{"a":1}' })
+    web.answer()
+    await saved
+    // Neither another page nor the row's end goes by an unsettled write.
+    for (const work of [
+      async () => {
+        await scorer.go('/games/G')
+      },
+      async () => {
+        await accounted({ scorer }, async () => undefined)
+      }
+    ])
+      expect(String(await failure(work))).includes('never settled: 1 sent')
+    expect(
+      await scorer.game.settle({ writes: [scorer.game.saves(1)] })
+    ).deep.equals([{ method: 'POST', path: SAVE, body: '{"a":1}' }])
+    await accounted({ scorer }, async () => undefined)
+    await scorer.go('/games/G')
+    expect(links.at(-1)).equals('/games/G')
+    expect(taps).length(2)
+    expect(await scorer.game.settle({ writes: [] })).deep.equals([])
+    expect(
+      String(
+        await failure(async () => {
+          await scorer.go('/games/G/lineups')
+        })
+      )
+    ).includes('not /games/G/lineups')
+  })
+
+  it("needs a world to watch a game's writes, and blocks a row that did not ask", async function () {
+    const web = watchedPage()
+    expect(
+      String(
+        await failure(async () =>
+          webScorer(web.session, ORIGIN, { watchWrites: true })
+        )
+      )
+    ).includes('needs the world')
+    const plain = webScorer(web.session, ORIGIN, {
+      watchRequests: true,
+      watched: WATCHED
+    })
+    await plain.finished()
+    const error = await failure(async () => plain.game)
+    expect(error).instanceOf(BlockedError)
+    expect(String(error)).includes('watchWrites or observeNetwork')
   })
 
   it('opens a watched page with nothing asked of the browser', async function () {
