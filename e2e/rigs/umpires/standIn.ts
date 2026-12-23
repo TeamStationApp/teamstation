@@ -66,7 +66,7 @@ export async function standIn(web: Web, rules: StandInRule[]): Promise<void> {
 
 /** How many requests the rule named `name` has matched in this tab. */
 export async function standInSeen(web: Web, name: string): Promise<number> {
-  const text = await web.page.evaluate(
+  const text = await web.web.evaluate(
     (key: string) => sessionStorage.getItem(key),
     STAND_IN_KEY
   )

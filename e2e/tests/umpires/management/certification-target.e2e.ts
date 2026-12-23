@@ -7,6 +7,7 @@ import { NARROW, signedIn } from '../../../rigs/umpires/session'
 import {
   attribute,
   element,
+  evaluate,
   saveSettled,
   tap,
   until
@@ -94,7 +95,7 @@ export default defineHarness({
         ).catch((error: unknown) => {
           throw new Error(`At ${width} px, never ${settled}: ${String(error)}`)
         })
-        const geometry = await web.page.evaluate(() => {
+        const geometry = await evaluate(web, () => {
           const table = document.querySelector(
             '[data-testid="umpire-management-table"]'
           )!
@@ -148,10 +149,14 @@ export default defineHarness({
       // The league's administrator reads its umpire in full.
       const control = '[aria-label="Uma Lee, majors, Plate"]'
       const before = await attribute(web, control, 'aria-pressed')
-      const point = await web.page.$eval(control, n => {
-        const r = n.getBoundingClientRect()
-        return { x: Math.round(r.x + 2), y: Math.round(r.y + 2) }
-      })
+      const point = await evaluate(
+        web,
+        (css: string) => {
+          const r = document.querySelector(css)!.getBoundingClientRect()
+          return { x: Math.round(r.x + 2), y: Math.round(r.y + 2) }
+        },
+        control
+      )
       await web.m.tapOnPoint(tapPoint(point))
       await until(
         web,

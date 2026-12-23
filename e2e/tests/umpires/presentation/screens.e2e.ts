@@ -28,6 +28,7 @@ import {
   allText,
   contains,
   element,
+  evaluate,
   present,
   reveal,
   tap,
@@ -84,7 +85,7 @@ const leaguePath = (world: FixtureManifest): string =>
 
 /** A requirement's pills start under its season's name, and the page fits. */
 async function aligned(web: Web): Promise<void> {
-  const bounds = await web.page.evaluate(() => {
+  const bounds = await evaluate(web, () => {
     const name = [...document.querySelectorAll('div')].find(
       el => el.textContent === 'Demo Regular' && el.children.length === 0
     )!
@@ -107,7 +108,8 @@ async function aligned(web: Web): Promise<void> {
 
 /** Leaves on the page whose whole text is exactly `text`. */
 async function leaves(web: Web, text: string): Promise<number> {
-  return await web.page.evaluate(
+  return await evaluate(
+    web,
     (wanted: string) =>
       [...document.querySelectorAll('*')].filter(
         el => el.childElementCount === 0 && el.textContent === wanted
@@ -223,36 +225,49 @@ export default defineHarness({
         { expect: [{ text: 'Sign Up' }], golden: umpireGolden() },
         web.m
       )
-      const row = await web.page.$eval(GAME_ROW(world), el => ({
-        height: el.getBoundingClientRect().height,
-        text: String(el.textContent)
-      }))
+      const row = await evaluate(
+        web,
+        (css: string) => {
+          const el = document.querySelector(css)!
+          return {
+            height: el.getBoundingClientRect().height,
+            text: String(el.textContent)
+          }
+        },
+        GAME_ROW(world)
+      )
       expect(row.text).contains('Apr 3').and.contains('5:00 pm')
-      const targets = await web.page.$$eval(
-        '[aria-label="Conflict"], [aria-label^="Sign Up,"]',
-        els =>
-          els.map(el => ({
+      const targets = await evaluate(
+        web,
+        (css: string) =>
+          [...document.querySelectorAll(css)].map(el => ({
             target: el.getBoundingClientRect().height,
             shell: el.firstElementChild!.getBoundingClientRect().height
-          }))
+          })),
+        '[aria-label="Conflict"], [aria-label^="Sign Up,"]'
       )
       for (const target of targets) {
         expect(target.target).at.least(48)
         expect(target.shell).equals(24)
       }
-      const headers = await web.page.$eval(
-        '[data-testid="umpire-table-header"]',
-        el => [...el.children].map(cell => cell.textContent)
+      const headers = await evaluate(
+        web,
+        (css: string) =>
+          [...document.querySelector(css)!.children].map(
+            cell => cell.textContent
+          ),
+        '[data-testid="umpire-table-header"]'
       )
       expect(headers.at(-1)).equals('Conflicts')
       expect(headers.at(-2)).equals('Jersey Color')
-      const tabs = await web.page.$$eval(
-        '[aria-label="Umpire pages"] [role="tab"], [aria-label="Schedule view"] [role="tab"]',
-        els =>
-          els.map(el => ({
+      const tabs = await evaluate(
+        web,
+        (css: string) =>
+          [...document.querySelectorAll(css)].map(el => ({
             target: el.getBoundingClientRect().height,
             shell: el.firstElementChild!.getBoundingClientRect().height
-          }))
+          })),
+        '[aria-label="Umpire pages"] [role="tab"], [aria-label="Schedule view"] [role="tab"]'
       )
       expect(tabs).length(2)
       for (const tab of tabs) {
@@ -403,9 +418,13 @@ export default defineHarness({
         { expect: [{ text: 'UMPIRES' }], golden: umpireGolden() },
         web.m
       )
-      const groups = await web.page.$$eval(
-        '[data-testid="game-umpires"], [data-testid^="attendance-"]',
-        els => els.map(el => el.getAttribute('data-testid'))
+      const groups = await evaluate(
+        web,
+        (css: string) =>
+          [...document.querySelectorAll(css)].map(el =>
+            el.getAttribute('data-testid')
+          ),
+        '[data-testid="game-umpires"], [data-testid^="attendance-"]'
       )
       expect(groups[0]).equals('game-umpires')
       expect(await textOf(web, '[data-testid="game-umpires"]'))
@@ -505,7 +524,7 @@ export default defineHarness({
           'First and Third Base: 1 required, 0 optional'
         )
         await aligned(web)
-        const bounds = await web.page.evaluate(() => {
+        const bounds = await evaluate(web, () => {
           const detail = document.querySelector(
             '[data-testid^="season-requirements-"]'
           )!

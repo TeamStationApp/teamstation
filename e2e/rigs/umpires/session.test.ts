@@ -26,7 +26,10 @@ function fakeContext(): {
         links.push(link)
       }
     },
-    page: { evaluate: async (fn: () => Promise<void>) => undefined }
+    web: {
+      waitFor: async () => true,
+      evaluate: async () => undefined
+    }
   }
   return {
     opened,
@@ -81,22 +84,45 @@ describe('the umpire world session', function () {
       timeZone: 'America/Chicago'
     })
     expect(opened[2].emulation).deep.equals({ timeZone: 'America/Chicago' })
-    expect(links).lengthOf(4)
+    await signedIn(ctx, WORLD, 'ada', NARROW)
+    expect(opened[3].emulation).deep.equals({
+      timeZone: 'America/Los_Angeles',
+      clock: '2038-04-01T12:00:00Z'
+    })
+    expect(links).lengthOf(5)
   })
 
-  it('opens a path and waits for its text', async function () {
+  it('opens a path and waits, through web, for its text and the fonts', async function () {
     const { ctx } = fakeContext()
-    const waited: unknown[] = []
+    const steps: unknown[] = []
     const web = {
-      m: { openLink: async () => undefined },
-      page: {
-        waitForFunction: async (...args: unknown[]) => {
-          waited.push(args[2])
+      m: {
+        openLink: async ({ link }: { link: string }) => {
+          steps.push(['openLink', link])
+        }
+      },
+      web: {
+        waitFor: async (...args: unknown[]) => {
+          steps.push(['waitFor', args[1], args[2]])
+          return true
         },
-        evaluate: async () => undefined
+        evaluate: async (fn: () => unknown) => {
+          steps.push(['evaluate', String(fn)])
+          return undefined
+        }
       }
     }
     await openPath(ctx, web as never, '/x', 'Sign Up')
-    expect(waited).deep.equals(['Sign Up'])
+    expect(steps.slice(0, 2)).deep.equals([
+      ['openLink', 'https://stack.example.test/x'],
+      ['waitFor', { pollMs: 250, timeout: 20000 }, 'Sign Up']
+    ])
+    expect((steps[2] as unknown[])[0]).equals('evaluate')
+    expect(String((steps[2] as unknown[])[1])).contains('document.fonts.ready')
+    await openPath(ctx, web as never, '/y')
+    expect(steps.slice(3).map(step => (step as unknown[])[0])).deep.equals([
+      'openLink',
+      'evaluate'
+    ])
   })
 })

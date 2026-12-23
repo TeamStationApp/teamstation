@@ -38,12 +38,13 @@ export const BROWSER_GAP = 'runner:needs-mason-browser'
 
 /**
  * The Mason gap behind each emulation a Mason browser cannot yet apply,
- * by the key the spec passes: each was CDP's through puppeteer.
+ * by the key the spec passes: each was CDP's through puppeteer. `timeZone`
+ * is not here: a mesh browser serves the zone it already runs in, checked
+ * after the attach (`zoneOf`, `zoneGap`).
  */
 const EMULATION_GAPS: Partial<Record<keyof Emulation, [string, string]>> = {
   clock: ['browser-init-script', 'mason#80: no script runs before a page'],
   beforeLoad: ['browser-init-script', 'mason#80: no script runs before a page'],
-  timeZone: ['browser-emulation', 'mason#79: no time zone emulation'],
   reducedMotion: ['browser-emulation', 'mason#79: no reduced-motion emulation'],
   touch: ['browser-emulation', 'mason#79: no touch emulation'],
   observeNetwork: [
@@ -79,6 +80,41 @@ export async function viewportOf(
   if (typeof result?.data !== 'string') return undefined
   const [width, height] = JSON.parse(result.data) as [number, number]
   return { width, height }
+}
+
+/** The page's own time zone, read in the browser; undefined from a device that runs no script or answers no zone. */
+export async function zoneOf(m: any): Promise<string | undefined> {
+  if (typeof m?.evalBrowserScript !== 'function') return undefined
+  const result = (await m.evalBrowserScript({
+    script: 'return Intl.DateTimeFormat().resolvedOptions().timeZone'
+  })) as { data?: unknown }
+  return typeof result?.data === 'string' && result.data !== ''
+    ? result.data
+    : undefined
+}
+
+/** The zone's canonical IANA name as Node's ICU knows it (US/Pacific is America/Los_Angeles); a name it does not know is left as it is. */
+function canonicalZone(zone: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone: zone
+    }).resolvedOptions().timeZone
+  } catch {
+    return zone
+  }
+}
+
+/** Whether a browser that runs in `runs` serves the zone asked, by any of its IANA names (Chromium answers Asia/Calcutta for Asia/Kolkata). */
+export function servesZone(asked: string, runs: string | undefined): boolean {
+  return runs != null && canonicalZone(asked) === canonicalZone(runs)
+}
+
+/** The Blocked reason for a Mason browser that runs in another zone than the spec asked (Mason cannot set one: mason#79). */
+export function zoneGap(asked: string, runs: string | undefined): string {
+  return masonGap(
+    'browser-emulation',
+    `mason#79: no time zone emulation (ctx.browser timeZone: asked ${asked}, the browser runs in ${runs ?? 'an unread zone'})`
+  )
 }
 
 /** The Blocked reason for a resize of a Mason browser's page. */

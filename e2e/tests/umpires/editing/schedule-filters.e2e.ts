@@ -19,6 +19,7 @@ import {
   address,
   attribute,
   contains,
+  evaluate,
   present,
   tap,
   until
@@ -90,8 +91,13 @@ export default defineHarness({
     'days-and-times': async ctx => {
       const { web } = await openSchedule(ctx, () => '?view=league', 'Field 2')
       expect(
-        await web.page.$$eval('[data-testid^="umpire-game-"]', ns =>
-          ns.some(n => String(n.textContent).includes('Optional'))
+        await evaluate(
+          web,
+          (css: string) =>
+            [...document.querySelectorAll(css)].some(n =>
+              String(n.textContent).includes('Optional')
+            ),
+          '[data-testid^="umpire-game-"]'
         )
       ).equals(false)
       await tap(web, 'Schedule filters')
@@ -113,7 +119,7 @@ export default defineHarness({
         await web.resize(size)
         await tap(web, 'Schedule filters')
         await tap(web, 'Start time')
-        const geometry = await web.page.evaluate(() => {
+        const geometry = await evaluate(web, () => {
           const a = document
             .querySelector('[data-testid="umpire-filter-times"]')!
             .getBoundingClientRect()
@@ -132,9 +138,9 @@ export default defineHarness({
         await tap(web, 'Cancel time picker')
         await tap(web, 'Clear filters')
         expect(await present(web, '[aria-label="Start time"]')).equals(true)
-        expect(web.page.url()).contains('days=')
+        expect(await web.web.url()).contains('days=')
         await tap(web, 'Cancel')
-        expect(web.page.url()).contains('days=')
+        expect(await web.web.url()).contains('days=')
       }
       await tap(web, 'Schedule filters')
       await tap(web, 'Clear filters')
@@ -145,7 +151,7 @@ export default defineHarness({
         {
           expect: [{ text: '.*Field 2.*' }],
           readBack: async () => {
-            expect(address(web).searchParams.has('days')).equals(false)
+            expect((await address(web)).searchParams.has('days')).equals(false)
           }
         },
         web.m
@@ -171,9 +177,10 @@ export default defineHarness({
               .querySelector('[aria-label="Schedule filters"]')!
               .getBoundingClientRect().right <= innerWidth
         ).catch(() => undefined)
-        const bounds = await web.page.$eval(
-          '[aria-label="Schedule filters"]',
-          node => {
+        const bounds = await evaluate(
+          web,
+          (css: string) => {
+            const node = document.querySelector(css)!
             const pill = node.getBoundingClientRect()
             const label = node.lastElementChild!
             return {
@@ -182,7 +189,8 @@ export default defineHarness({
               viewport: innerWidth,
               overflow: getComputedStyle(label).textOverflow
             }
-          }
+          },
+          '[aria-label="Schedule filters"]'
         )
         expect(bounds.left).at.least(0)
         expect(bounds.right).at.most(bounds.viewport)

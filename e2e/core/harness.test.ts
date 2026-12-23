@@ -2340,14 +2340,6 @@ describe('the harness entry', function () {
           ['lease', 'attach', 'detach', 'release']
         ],
         [
-          'timeZone',
-          async ctx => {
-            await ctx.browser(SIZE, { timeZone: 'America/Los_Angeles' })
-          },
-          /^mason-gap:browser-emulation: mason#79: no time zone emulation \(ctx\.browser timeZone\)$/,
-          []
-        ],
-        [
           'beforeLoad',
           async ctx => {
             await ctx.browser(SIZE, { beforeLoad: 'window.x = 1' })
@@ -2391,6 +2383,200 @@ describe('the harness entry', function () {
           calls.map(call => call.split(' ')[0]),
           name
         ).deep.equals(steps)
+      }
+    })
+
+    /** A Mason device whose page draws SIZE and runs in `zone` (a non-string answer when undefined), recording each script by what it reads. */
+    const zoned = (
+      calls: string[],
+      zone: unknown
+    ): Record<string, unknown> => ({
+      evalBrowserScript: async ({ script }: { script: string }) => {
+        if (script.includes('innerWidth')) {
+          calls.push('viewport')
+          return { data: '[1280,800]' }
+        }
+        if (script.includes('timeZone')) {
+          calls.push('zone')
+          return { data: zone }
+        }
+        calls.push(`script ${script}`)
+        return { data: undefined }
+      }
+    })
+
+    it('U1 time zone: serves the zone a leased browser already runs in, reading it once after the viewport', async function () {
+      const calls: string[] = []
+      let opened: unknown
+      const result = await runScenario(
+        webSpec(async ctx => {
+          opened = await ctx.browser(SIZE, { timeZone: 'America/Los_Angeles' })
+        }),
+        'go',
+        meshHandoff(),
+        {
+          maestro: meshClient(calls, [], zoned(calls, 'America/Los_Angeles')),
+          browser: meshPool(calls, ['browser-generic-1@node-m'])
+        },
+        deps
+      )
+      expect(result.status).equals('passed', result.reason)
+      expect(opened).to.have.property(
+        'deviceClass',
+        'chromium-1280x800-158-mesh'
+      )
+      expect(calls).deep.equals([
+        'lease browser-generic-1@node-m',
+        'attach browser-generic-1@node-m',
+        'viewport',
+        'zone',
+        'detach browser-generic-1@node-m',
+        'release browser-generic-1@node-m'
+      ])
+    })
+
+    it('U2 time zone: blocks a browser that runs in another zone, or answers none, naming both, and releases its lease', async function () {
+      const cases: Array<[unknown, string]> = [
+        ['Europe/Zurich', 'Europe/Zurich'],
+        [undefined, 'an unread zone'],
+        ['', 'an unread zone']
+      ]
+      for (const [zone, runs] of cases) {
+        const calls: string[] = []
+        let after = false
+        const result = await runScenario(
+          webSpec(async ctx => {
+            await ctx.browser(SIZE, { timeZone: 'America/Los_Angeles' })
+            after = true
+          }),
+          'go',
+          meshHandoff(),
+          {
+            maestro: meshClient(calls, [], zoned(calls, zone)),
+            browser: meshPool(calls, ['browser-generic-1@node-m'])
+          },
+          deps
+        )
+        expect(result.status, runs).equals('blocked')
+        expect(result.reason, runs).equals(
+          `mason-gap:browser-emulation: mason#79: no time zone emulation (ctx.browser timeZone: asked America/Los_Angeles, the browser runs in ${runs})`
+        )
+        expect(after, runs).equals(false)
+        expect(calls, runs).deep.equals([
+          'lease browser-generic-1@node-m',
+          'attach browser-generic-1@node-m',
+          'viewport',
+          'zone',
+          'detach browser-generic-1@node-m',
+          'release browser-generic-1@node-m'
+        ])
+      }
+    })
+
+    it('U3 time zone: still refuses a clock, a script before load or a network log asked beside a zone, before any lease', async function () {
+      const cases: Array<[Record<string, unknown>, RegExp]> = [
+        [
+          { clock: '2026-06-01T17:00:00Z', timeZone: 'America/Los_Angeles' },
+          /^mason-gap:browser-init-script: mason#80: no script runs before a page \(ctx\.browser clock\)$/
+        ],
+        [
+          { beforeLoad: 'window.x = 1', timeZone: 'America/Los_Angeles' },
+          /^mason-gap:browser-init-script: mason#80: no script runs before a page \(ctx\.browser beforeLoad\)$/
+        ],
+        [
+          { observeNetwork: true, timeZone: 'America/Los_Angeles' },
+          /^mason-gap:browser-network-log: mason#77/
+        ]
+      ]
+      for (const [emulation, reason] of cases) {
+        const calls: string[] = []
+        const name = Object.keys(emulation)[0]
+        const result = await runScenario(
+          webSpec(async ctx => {
+            await ctx.browser(SIZE, emulation)
+          }),
+          'go',
+          meshHandoff(),
+          {
+            maestro: meshClient(calls, [], zoned(calls, 'America/Los_Angeles')),
+            browser: meshPool(calls, ['browser-generic-1@node-m'])
+          },
+          deps
+        )
+        expect(result.status, name).equals('blocked')
+        expect(result.reason, name).match(reason)
+        expect(calls, name).deep.equals([])
+      }
+    })
+
+    it('U4 time zone: reads no zone for a browser that asks none', async function () {
+      const calls: string[] = []
+      const result = await runScenario(
+        webSpec(async ctx => {
+          await ctx.browser(SIZE)
+        }),
+        'go',
+        meshHandoff(),
+        {
+          maestro: meshClient(calls, [], zoned(calls, 'Europe/Zurich')),
+          browser: meshPool(calls, ['browser-generic-1@node-m'])
+        },
+        deps
+      )
+      expect(result.status).equals('passed', result.reason)
+      expect(calls).deep.equals([
+        'lease browser-generic-1@node-m',
+        'attach browser-generic-1@node-m',
+        'viewport',
+        'detach browser-generic-1@node-m',
+        'release browser-generic-1@node-m'
+      ])
+    })
+
+    it('U5 time zone: serves a zone asked by another of its IANA names, and still blocks an alias of another zone or an unknown name', async function () {
+      const cases: Array<[string, string, string | undefined]> = [
+        ['US/Pacific', 'America/Los_Angeles', undefined],
+        ['Etc/UTC', 'UTC', undefined],
+        ['Asia/Kolkata', 'Asia/Calcutta', undefined],
+        [
+          'US/Eastern',
+          'America/Los_Angeles',
+          'mason-gap:browser-emulation: mason#79: no time zone emulation (ctx.browser timeZone: asked US/Eastern, the browser runs in America/Los_Angeles)'
+        ],
+        [
+          'Mars/Olympus',
+          'UTC',
+          'mason-gap:browser-emulation: mason#79: no time zone emulation (ctx.browser timeZone: asked Mars/Olympus, the browser runs in UTC)'
+        ]
+      ]
+      for (const [asked, zone, blocked] of cases) {
+        const calls: string[] = []
+        const result = await runScenario(
+          webSpec(async ctx => {
+            await ctx.browser(SIZE, { timeZone: asked })
+          }),
+          'go',
+          meshHandoff(),
+          {
+            maestro: meshClient(calls, [], zoned(calls, zone)),
+            browser: meshPool(calls, ['browser-generic-1@node-m'])
+          },
+          deps
+        )
+        if (blocked == null) {
+          expect(result.status, asked).equals('passed', result.reason)
+        } else {
+          expect(result.status, asked).equals('blocked')
+          expect(result.reason, asked).equals(blocked)
+        }
+        expect(calls, asked).deep.equals([
+          'lease browser-generic-1@node-m',
+          'attach browser-generic-1@node-m',
+          'viewport',
+          'zone',
+          'detach browser-generic-1@node-m',
+          'release browser-generic-1@node-m'
+        ])
       }
     })
 

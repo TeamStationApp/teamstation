@@ -168,7 +168,13 @@ describe('maestro-d through a hub', function () {
     }
     const daemon = hubDaemon(hub, 5)
     await daemon.attach({ device: 'PHONE-UDID@hub' })
-    await new Promise(resolve => setTimeout(resolve, 30))
+    // Waits for the renewals themselves, not a fixed span: on a loaded
+    // machine a 5 ms interval can fire once in 30 ms.
+    const deadline = Date.now() + 5000
+    const renewedTwice = (): boolean => renewed >= 2
+    while (!renewedTwice() && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
     await daemon.shutdown()
     const atEnd = renewed
     expect(atEnd).greaterThan(1)
