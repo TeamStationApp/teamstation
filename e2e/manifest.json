@@ -71468,7 +71468,7 @@
       "services": [],
       "apps": [],
       "secrets": [],
-      "costUsd": 0,
+      "costUsd": 0.05,
       "minutes": 8,
       "guards": [],
       "faults": [],
