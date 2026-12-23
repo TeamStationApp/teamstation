@@ -1,0 +1,177 @@
+import type { LayoutChangeEvent } from 'react-native'
+import type { SharedValue } from 'react-native-reanimated'
+
+import type { ChatViewportState } from './ChatViewport'
+
+/**
+ * How near the end of the history a reader still counts as at its end, and
+ * so follows the newest message.
+ */
+export const FOLLOW_THRESHOLD = 48
+
+export interface ComposerLiftOptions {
+  viewport: Pick<
+    ChatViewportState,
+    | 'attachmentPanelHeight'
+    | 'composerBottom'
+    | 'contentBottom'
+    | 'dockedOverlap'
+    | 'restBottom'
+    | 'returningToKeyboard'
+    | 'rideOffset'
+    | 'softwareKeyboardOpen'
+  >
+  /** The band as it was last laid out, and the drawer's share of it. */
+  size: { height: number; drawer: number }
+  /** The composer draws its attachment drawer in this commit. */
+  drawn: boolean
+  /** The conversation owns the keyboard (shown, no overlay scene). */
+  active: boolean
+}
+
+/** Where a `LiftedView` stands off its place, on every frame. */
+export interface LiftMotion {
+  /** Points down. */
+  y?: SharedValue<number>
+  opacity?: SharedValue<number>
+}
+
+export interface ComposerLift {
+  /** The composer band's `bottom`. */
+  bandBottom: number
+  /** The `bottom` of what stands above the composer. */
+  controlsBottom: number
+  /** The end clearance the history's reader has, drawer or keyboard included. */
+  contentBottom: number
+  drawerHeight: number
+  /** A drawer already closed is still drawn, on its way out. */
+  drawerLeaving: boolean
+  /** Raises the band and what stands above it. */
+  raised: LiftMotion | undefined
+  /** The drawer's own travel inside the band. */
+  panel: LiftMotion | undefined
+  /** The history's cross-fade under Reduce Motion. */
+  fade: LiftMotion | undefined
+  onBandLayout: (event: LayoutChangeEvent, drawer: number) => void
+  /** The field is about to ask for the keyboard while the drawer is drawn. */
+  expectKeyboard: () => void
+  /** Shared values the phone's history list reads (`ChatHistoryKeyboardOptions`). */
+  history: unknown
+}
+
+const nothing = (): void => {}
+
+/** iOS and the web: the composer stands where the viewport puts it. */
+export function plainLift(options: ComposerLiftOptions): ComposerLift {
+  const { viewport } = options
+  return {
+    bandBottom: viewport.composerBottom,
+    controlsBottom: viewport.contentBottom,
+    contentBottom: viewport.contentBottom,
+    drawerHeight: viewport.attachmentPanelHeight,
+    drawerLeaving: false,
+    raised: undefined,
+    panel: undefined,
+    fade: undefined,
+    onBandLayout: nothing,
+    expectKeyboard: nothing,
+    history: undefined
+  }
+}
+
+/** Where React's own numbers put the field, `half` a gap below its foot. */
+export function settledLift(input: {
+  rest: number
+  composerBottom: number
+  half: number
+  /** The drawer's share of the band. */
+  drawer: number
+  drawn: boolean
+}): number {
+  'worklet'
+  const place = input.composerBottom - input.half
+  return input.drawn ? place + input.drawer : Math.max(input.rest, place)
+}
+
+/**
+ * The `bottom` of the band and of what stands above it, before any lift. The
+ * drawer hangs below the field, so its height never moves the field.
+ */
+export function restPlaces(input: {
+  controls: number
+  drawer: number
+  gap: number
+}): { band: number; controls: number } {
+  'worklet'
+  const half = input.gap / 2
+  return {
+    band: half - input.drawer,
+    controls: input.controls + input.gap + half
+  }
+}
+
+/** How far the band is raised. `edge` is the keyboard's, from the frame's foot. */
+export function liftOf(input: {
+  following: boolean
+  settled: number
+  rest: number
+  ride: number
+  floor: number | null
+  edge: number
+}): number {
+  'worklet'
+  if (!input.following) return input.settled
+  return input.floor == null
+    ? input.rest + input.ride
+    : Math.max(input.floor, input.edge)
+}
+
+/** How far above the frame's foot the history ends. */
+export function endOf(controls: number, gap: number, lift: number): number {
+  'worklet'
+  return controls + gap + gap / 2 + lift
+}
+
+/**
+ * Where a released floor eases down to, or undefined when the keyboard
+ * already holds the field there and the floor can go at once.
+ */
+export function releaseOf(floor: number, keyboard: number): number | undefined {
+  'worklet'
+  return floor <= keyboard + 0.5 ? undefined : keyboard
+}
+
+/** The offset that leaves a reader `distance` from the end of the history. */
+export function scrollOf(input: {
+  content: number
+  viewport: number
+  end: number
+  distance: number
+}): number {
+  'worklet'
+  return Math.max(
+    0,
+    input.content - input.viewport + input.end - input.distance
+  )
+}
+
+/** The keyboard frame that matches what React knows of the keyboard. */
+export function seedOf(input: {
+  open: boolean
+  drawn: boolean
+  composerBottom: number
+  half: number
+  /** The part of the keyboard below the conversation's frame. */
+  under: number
+}): { height: number; progress: number } {
+  'worklet'
+  return input.open && !input.drawn
+    ? { height: input.composerBottom - input.half + input.under, progress: 1 }
+    : { height: 0, progress: 0 }
+}
+
+/** The keyboard's frames and React disagree on whether it raises the field. */
+export function strayed(ride: number, raised: number): boolean {
+  'worklet'
+  return Math.min(ride, raised) === 0 && Math.max(ride, raised) > 8
+}

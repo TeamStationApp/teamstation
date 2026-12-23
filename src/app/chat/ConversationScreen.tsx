@@ -104,7 +104,9 @@ import {
   emptyChatDraft,
   newChatWorkspaceState
 } from './chatWorkspaceModel'
-import { Composer, type ComposerPicker } from './Composer'
+import { canAttachFiles, Composer, type ComposerPicker } from './Composer'
+import { FadedHistory, LiftedView, useComposerLift } from './ComposerLift'
+import { FOLLOW_THRESHOLD } from './composerLiftModel'
 import { EmojiPicker } from './EmojiPicker'
 import { type MessageView, reactionKey } from './engine/apply'
 import type { ConversationView, GrantApproval } from './engine/engine'
@@ -144,6 +146,8 @@ export interface ConversationScreenProps {
    * It is a hook, so the screen reads it once, when it mounts.
    */
   historyKeyboard?: typeof useChatHistoryKeyboard
+  /** Test-only: the composer's lift in place of the platform's, a hook too. */
+  composerLift?: typeof useComposerLift
   embedded?: boolean
   /** Wide workspaces keep their identity inside the conversation pane. */
   paneHeader?: boolean
@@ -190,12 +194,6 @@ export const JUMP_SCROLL_START_MAX_MS = 900
  * before the screen stops checking the row (each check is 150 ms later).
  */
 const CUT_SHORT_ANSWERS = 8
-
-/**
- * How near the end of the history a reader still counts as at its end: the
- * same 48 the screen's follow checks use.
- */
-const FOLLOW_THRESHOLD = 48
 
 /** An explicit jump's animated scroll, from its request until it lands. */
 interface JumpLanding {
@@ -598,19 +596,49 @@ export function ConversationScreen(
   const useKeyboard = useRef(
     props.historyKeyboard ?? useChatHistoryKeyboard
   ).current
+  const active =
+    props.active !== false && mentionChoosing == null && reacting == null
+  const useLift = useRef(props.composerLift ?? useComposerLift).current
+  const drawerDrawn =
+    Platform.OS !== 'web' &&
+    (attachmentPanel || viewport.returningToKeyboard) &&
+    canAttachFiles({
+      enabled: view?.composer === 'enabled',
+      asleep: props.active === false,
+      sending,
+      preparing: preparing > 0,
+      editing: editing != null
+    })
+  const lift = useLift({
+    viewport,
+    size: composerSize,
+    drawn: drawerDrawn,
+    active
+  })
+  const { contentBottom } = lift
+  // A scene over the conversation takes the keyboard, and on Android the
+  // drawer goes with it.
+  useEffect(() => {
+    if (Platform.OS === 'android' && !active) setComposerPicker(undefined)
+  }, [active])
+  const { expectKeyboard } = lift
+  const { returnToKeyboard } = viewport
+  const handleReturnToKeyboard = useCallback(() => {
+    expectKeyboard()
+    returnToKeyboard()
+  }, [expectKeyboard, returnToKeyboard])
   const keyboard = useKeyboard({
     closedClearance: viewport.closedClearance,
     keyboardOffset: viewport.keyboardOffset,
     attachmentHandoff: viewport.attachmentHandoff,
     onKeyboardReturnSettled: viewport.keyboardReturnSettled,
-    active:
-      props.active !== false && mentionChoosing == null && reacting == null
+    active,
+    lift: lift.history
   })
   const { endPadding, managesEndInset } = keyboard
   // Clearance the list keeps as a scroll inset instead of content padding.
   const insetOutsideContent = useCallback(
-    (contentBottom: number): number =>
-      contentBottom - endPadding(contentBottom),
+    (clearance: number): number => clearance - endPadding(clearance),
     [endPadding]
   )
   const readRevision = useRef<number | undefined>(undefined)
@@ -2029,7 +2057,7 @@ export function ConversationScreen(
   }, [menu, view?.messages, props.active, theme, syncLiveEdge])
   const previousClearances = useRef({
     top: viewport.readableTop,
-    bottom: viewport.contentBottom,
+    bottom: contentBottom,
     keyboard: viewport.softwareKeyboardOpen,
     drawer: composerOverlay
   })
@@ -2037,18 +2065,26 @@ export function ConversationScreen(
     const previous = previousClearances.current
     previousClearances.current = {
       top: viewport.readableTop,
-      bottom: viewport.contentBottom,
+      bottom: contentBottom,
       keyboard: viewport.softwareKeyboardOpen,
       drawer: composerOverlay
     }
+    // On Android the end eases up after this, and each scroll event on the way
+    // reads as short of it: a follower stays one until they scroll away.
+    if (
+      Platform.OS === 'android' &&
+      contentBottom > previous.bottom &&
+      scrolled.current.followNewest
+    )
+      atBottom.current = true
     // An end inset outside the scroll content (native) still ends the history.
     if (scrolled.current.content > 0)
       scrolled.current.content +=
-        insetOutsideContent(viewport.contentBottom) -
+        insetOutsideContent(contentBottom) -
         insetOutsideContent(previous.bottom)
     if (
       previous.top === viewport.readableTop &&
-      (previous.bottom === viewport.contentBottom || managesEndInset)
+      (previous.bottom === contentBottom || managesEndInset)
     ) {
       // The list's own end inset grew: a saved reader held short of its place
       // can reach it now. A keyboard or drawer lifts the end on its own, also
@@ -2056,7 +2092,7 @@ export function ConversationScreen(
       // keyboard grows the end as it closes).
       const short = heldShort.current
       if (
-        viewport.contentBottom > previous.bottom &&
+        contentBottom > previous.bottom &&
         short != null &&
         restoreAnchor.current?.id === short.id &&
         !viewport.softwareKeyboardOpen &&
@@ -2132,7 +2168,7 @@ export function ConversationScreen(
     }
   }, [
     viewport.readableTop,
-    viewport.contentBottom,
+    contentBottom,
     viewport.softwareKeyboardOpen,
     composerOverlay,
     theme,
@@ -2406,7 +2442,7 @@ export function ConversationScreen(
       if (frame == null) return
       const area = {
         top: frame.top + viewport.readableTop,
-        bottom: frame.top + frame.height - viewport.contentBottom
+        bottom: frame.top + frame.height - contentBottom
       }
       const measured = await Promise.all(
         targets.map(async target => ({
@@ -2427,7 +2463,7 @@ export function ConversationScreen(
         return
       const below: string[] = []
       const readingBottom =
-        scrolled.current.offset + frame.height - viewport.contentBottom
+        scrolled.current.offset + frame.height - contentBottom
       for (const { target, body } of measured) {
         // A row the virtualized window has not mounted is never viewed. One
         // laid out below the reading band still waits there; cached rows
@@ -2475,7 +2511,7 @@ export function ConversationScreen(
     composerOverlay,
     resolvingJump,
     viewport.readableTop,
-    viewport.contentBottom,
+    contentBottom,
     attentionRevision
   ])
   const discoverPageNow = useRef(discoverPage)
@@ -3536,261 +3572,154 @@ export function ConversationScreen(
             />
           </View>
         )}
-        <ChatHistoryList
-          testID="chat-message-history"
-          listRef={scroller}
-          data={view.messages}
-          keyOf={keyOfMessage}
-          renderItem={renderRow}
-          extraData={rowContext}
-          header={historyHeaderRow}
-          footer={historyFooterRow}
-          alwaysRender={alwaysRender}
-          initialScroll={initialScroll.current}
-          estimatedItemSize={theme.rem(4)}
-          // The history fills the window behind its overlays.
-          estimatedListSize={window}
-          drawDistance={theme.rem(24)}
-          onPositions={syncPositions}
-          keyboard={keyboard.listProps}
-          style={styles.fill}
-          contentContainerStyle={[
-            styles.messages,
-            {
-              paddingTop: viewport.contentTop,
-              paddingBottom: keyboard.endPadding(viewport.contentBottom),
-              paddingLeft: Math.max(margin, insets.left),
-              paddingRight: Math.max(margin, insets.right)
-            }
-          ]}
-          keyboardShouldPersistTaps="handled"
-          onTouchStart={() => {
-            if (Platform.OS === 'android')
-              touchFirst.current = latestView.current?.messages[0]?.id
-          }}
-          onTouchEnd={() => {
-            touchFirst.current = undefined
-            if (Platform.OS !== 'web' && attachmentPanel)
-              setComposerPicker(undefined)
-          }}
-          onTouchCancel={() => {
-            touchFirst.current = undefined
-          }}
-          onScroll={event => {
-            const { x = 0, y } = event.nativeEvent.contentOffset
-            const content = event.nativeEvent.contentSize?.height ?? 0
-            const first = latestView.current?.messages[0]?.id
-            const previous = gestureOffset.current
-            const moved = x !== previous.x || y !== previous.y
-            if (Platform.OS === 'android' && moved) {
-              // A page that landed during this touch moves the list again as
-              // its rows measure; a following reader's end scroll grows the
-              // content by as much, but below the rows, so it never counts.
-              const following =
-                initialFollow.current ||
-                headingToLatest.current ||
-                scrolled.current.followNewest ||
-                atBottom.current
-              listMovedItself.current =
-                content !== previous.content &&
-                Math.abs(y - previous.y - (content - previous.content)) <= 1
-              movedUp.current = y < previous.y && !listMovedItself.current
-              listHeldRows.current =
-                listMovedItself.current &&
-                (first !== previous.first ||
-                  (touchFirst.current !== undefined &&
-                    first !== touchFirst.current &&
-                    !following))
-            }
-            // Web motion is observed before RNW throttles notifications.
-            // Native packets cancel on actual motion or uncertain coordinates,
-            // except Android's list holding the rows still for an older page.
-            if (
-              Platform.OS !== 'web' &&
-              (!Number.isFinite(x) ||
-                !Number.isFinite(y) ||
-                (moved && !(Platform.OS === 'android' && listHeldRows.current)))
-            )
-              gestureGeneration.current += 1
-            gestureOffset.current = { x, y, content, first }
-            rememberNativeScroll(event)
-          }}
-          // A throttled Android stream need not send its last edge offset.
-          // End events carry the authoritative settled position.
-          onScrollEndDrag={event => {
-            rememberNativeScroll(event, 'drag')
-            keyboardDragStart.current = undefined
-          }}
-          onMomentumScrollEnd={event => {
-            rememberNativeScroll(event, 'momentum')
-          }}
-          onMomentumScrollBegin={() => {
-            // A wheel starts no drag on Android, only this momentum. The list's
-            // own momentum, after it held the rows still for an older page,
-            // is not the reader.
-            if (
-              Platform.OS === 'android' &&
-              (nativeMomentumFromDrag.current || !listHeldRows.current)
-            )
-              gestureGeneration.current += 1
-            // Its offset first, then this: a wheel or trackpad moving up away
-            // from the end is the reader leaving it. The list's own moves (a
-            // closing keyboard's frames, rows held still) start no momentum.
-            if (
-              Platform.OS === 'android' &&
-              !nativeMomentumFromDrag.current &&
-              movedUp.current &&
-              !scrolled.current.followNewest
-            ) {
-              atBottom.current = false
-              syncLiveEdge()
-            }
-            if (
-              Platform.OS !== 'web' &&
-              mounted.current &&
-              paneActive.current &&
-              nativeMomentumFromDrag.current &&
-              nativeUserScroll.current !== 'drag'
-            ) {
-              nativeUserScroll.current = 'momentum'
-              userScrolled()
-            }
-          }}
-          onScrollBeginDrag={event => {
-            gestureGeneration.current += 1
-            if (
-              Platform.OS !== 'web' &&
-              mounted.current &&
-              paneActive.current
-            ) {
-              keyboardDragStart.current = viewport.softwareKeyboardOpen
-                ? (event?.nativeEvent.contentOffset.y ??
-                  gestureOffset.current.y)
-                : undefined
-              nativeUserScroll.current = 'drag'
-              nativeMomentumFromDrag.current = true
-              userScrolled()
-            }
-          }}
-          onLayout={event => {
-            if (!mounted.current || !paneActive.current) return
-            if (scrolled.current.width !== event.nativeEvent.layout.width) {
-              widthRevision.current += 1
-              if (restoringAnchor.current) restoreAnchorDirty.current = true
-            }
-            scrolled.current.width = event.nativeEvent.layout.width
-            scrolled.current.height = event.nativeEvent.layout.height
-            awaitingWidthLayout.current = false
-            acknowledgeInitialFollow()
-            if (
-              restoreTarget.current != null &&
-              restoreAnchor.current == null &&
-              widthLayoutReady()
-            )
-              scroller.current?.scrollTo({
-                y: restoreTarget.current,
-                animated: false
-              })
-            restoreReadingAnchor()
-          }}
-          onContentSizeChange={(width, contentHeight) => {
-            if (!mounted.current || !paneActive.current) return
-            // The reader's extent includes the end clearance wherever the
-            // platform keeps it: content padding, or the scroll view's inset.
-            const height =
-              contentHeight + insetOutsideContent(viewport.contentBottom)
-            // The content changed: a reader held for the end inset stays
-            // where the list put it.
-            if (height !== scrolled.current.content)
-              heldShort.current = undefined
-            if (scrolled.current.contentWidth !== width) {
-              widthRevision.current += 1
-              if (restoringAnchor.current) restoreAnchorDirty.current = true
-            }
-            scrolled.current.contentWidth = width
-            acknowledgeInitialFollow()
-            const background = backgroundReading.current
-            if (background != null) {
-              scrolled.current.content = height
-              if (
-                (initialFollow.current ||
-                  scrolled.current.followNewest ||
-                  atBottom.current) &&
-                menuReading.current == null
-              )
-                scroller.current?.scrollToEnd({ animated: false })
-              return
-            }
-            if (prepend.current != null) {
-              const previous = prepend.current
-              const firstSeq = view.messages[0]?.seq
-              if (
-                firstSeq != null &&
-                (previous.firstSeq == null || firstSeq < previous.firstSeq)
-              ) {
-                prepend.current = undefined
-                scrolled.current.content = height
-                // The list holds the first visible row in the commit that
-                // added the page (the browser's list itself, a phone's scroll
-                // view natively), before this later notification; an offset
-                // from it would move that reader again. Only a reader with no
-                // row in view is placed by the content's growth.
-                if (previous.anchor == null || measuringJump.current != null) {
-                  const target = rememberPosition(
-                    Math.max(0, previous.offset + height - previous.content)
-                  )
-                  scroller.current?.scrollTo({ y: target, animated: false })
-                }
-                if (previous.anchor != null && measuringJump.current == null) {
-                  const anchor = previous.anchor
-                  const generation = jumpGeneration.current
-                  const cancelled = (): boolean =>
-                    generation !== jumpGeneration.current ||
-                    !mounted.current ||
-                    !paneActive.current ||
-                    engine.view(conversationId) == null
-                  historyRestorations.current += 1
-                  // Total height also includes quote/image changes below the
-                  // reader. Preserve the same existing row's viewport position.
-                  measurePosition(anchor.id, cancelled)
-                    .then(y => {
-                      if (y == null || cancelled()) return
-                      const measured = rememberPosition(
-                        Math.max(0, y - anchor.relativeY),
-                        anchor
-                      )
-                      scroller.current?.scrollTo({
-                        y: measured,
-                        animated: false
-                      })
-                    })
-                    .catch(() => undefined)
-                    .finally(() => {
-                      historyRestorations.current -= 1
-                    })
-                }
-                return
+        <FadedHistory fade={lift.fade}>
+          <ChatHistoryList
+            testID="chat-message-history"
+            listRef={scroller}
+            data={view.messages}
+            keyOf={keyOfMessage}
+            renderItem={renderRow}
+            extraData={rowContext}
+            header={historyHeaderRow}
+            footer={historyFooterRow}
+            alwaysRender={alwaysRender}
+            initialScroll={initialScroll.current}
+            estimatedItemSize={theme.rem(4)}
+            // The history fills the window behind its overlays.
+            estimatedListSize={window}
+            drawDistance={theme.rem(24)}
+            onPositions={syncPositions}
+            keyboard={keyboard.listProps}
+            style={styles.fill}
+            contentContainerStyle={[
+              styles.messages,
+              {
+                paddingTop: viewport.contentTop,
+                paddingBottom: keyboard.endPadding(contentBottom),
+                paddingLeft: Math.max(margin, insets.left),
+                paddingRight: Math.max(margin, insets.right)
               }
-              // An appended post or a layout pass is not an older page.
-              // Exclude its height from the eventual prepend compensation.
-              restoreExhaustedPage()
-              previous.content = height
-            }
-            const held = menuReading.current
-            if (held != null) {
-              scrolled.current.content = height
-              if (held.anchor != null) {
-                restoreAnchor.current = held.anchor
-                restoreReadingAnchor()
-              } else
-                scroller.current?.scrollTo({ y: held.offset, animated: false })
-              return
-            }
-            if (
-              restoreTarget.current != null ||
-              restoreAnchor.current != null
-            ) {
-              scrolled.current.content = height
+            ]}
+            keyboardShouldPersistTaps="handled"
+            onTouchStart={() => {
+              if (Platform.OS === 'android')
+                touchFirst.current = latestView.current?.messages[0]?.id
+            }}
+            onTouchEnd={() => {
+              touchFirst.current = undefined
+              if (Platform.OS !== 'web' && attachmentPanel)
+                setComposerPicker(undefined)
+            }}
+            onTouchCancel={() => {
+              touchFirst.current = undefined
+            }}
+            onScroll={event => {
+              const { x = 0, y } = event.nativeEvent.contentOffset
+              const content = event.nativeEvent.contentSize?.height ?? 0
+              const first = latestView.current?.messages[0]?.id
+              const previous = gestureOffset.current
+              const moved = x !== previous.x || y !== previous.y
+              if (Platform.OS === 'android' && moved) {
+                // A page that landed during this touch moves the list again as
+                // its rows measure; a following reader's end scroll grows the
+                // content by as much, but below the rows, so it never counts.
+                const following =
+                  initialFollow.current ||
+                  headingToLatest.current ||
+                  scrolled.current.followNewest ||
+                  atBottom.current
+                listMovedItself.current =
+                  content !== previous.content &&
+                  Math.abs(y - previous.y - (content - previous.content)) <= 1
+                movedUp.current = y < previous.y && !listMovedItself.current
+                listHeldRows.current =
+                  listMovedItself.current &&
+                  (first !== previous.first ||
+                    (touchFirst.current !== undefined &&
+                      first !== touchFirst.current &&
+                      !following))
+              }
+              // Web motion is observed before RNW throttles notifications.
+              // Native packets cancel on actual motion or uncertain coordinates,
+              // except Android's list holding the rows still for an older page.
+              if (
+                Platform.OS !== 'web' &&
+                (!Number.isFinite(x) ||
+                  !Number.isFinite(y) ||
+                  (moved &&
+                    !(Platform.OS === 'android' && listHeldRows.current)))
+              )
+                gestureGeneration.current += 1
+              gestureOffset.current = { x, y, content, first }
+              rememberNativeScroll(event)
+            }}
+            // A throttled Android stream need not send its last edge offset.
+            // End events carry the authoritative settled position.
+            onScrollEndDrag={event => {
+              rememberNativeScroll(event, 'drag')
+              keyboardDragStart.current = undefined
+            }}
+            onMomentumScrollEnd={event => {
+              rememberNativeScroll(event, 'momentum')
+            }}
+            onMomentumScrollBegin={() => {
+              // A wheel starts no drag on Android, only this momentum. The list's
+              // own momentum, after it held the rows still for an older page,
+              // is not the reader.
+              if (
+                Platform.OS === 'android' &&
+                (nativeMomentumFromDrag.current || !listHeldRows.current)
+              )
+                gestureGeneration.current += 1
+              // Its offset first, then this: a wheel or trackpad moving up away
+              // from the end is the reader leaving it. The list's own moves (a
+              // closing keyboard's frames, rows held still) start no momentum.
+              if (
+                Platform.OS === 'android' &&
+                !nativeMomentumFromDrag.current &&
+                movedUp.current &&
+                !scrolled.current.followNewest
+              ) {
+                atBottom.current = false
+                syncLiveEdge()
+              }
+              if (
+                Platform.OS !== 'web' &&
+                mounted.current &&
+                paneActive.current &&
+                nativeMomentumFromDrag.current &&
+                nativeUserScroll.current !== 'drag'
+              ) {
+                nativeUserScroll.current = 'momentum'
+                userScrolled()
+              }
+            }}
+            onScrollBeginDrag={event => {
+              gestureGeneration.current += 1
+              if (
+                Platform.OS !== 'web' &&
+                mounted.current &&
+                paneActive.current
+              ) {
+                keyboardDragStart.current = viewport.softwareKeyboardOpen
+                  ? (event?.nativeEvent.contentOffset.y ??
+                    gestureOffset.current.y)
+                  : undefined
+                nativeUserScroll.current = 'drag'
+                nativeMomentumFromDrag.current = true
+                userScrolled()
+              }
+            }}
+            onLayout={event => {
+              if (!mounted.current || !paneActive.current) return
+              if (scrolled.current.width !== event.nativeEvent.layout.width) {
+                widthRevision.current += 1
+                if (restoringAnchor.current) restoreAnchorDirty.current = true
+              }
+              scrolled.current.width = event.nativeEvent.layout.width
+              scrolled.current.height = event.nativeEvent.layout.height
+              awaitingWidthLayout.current = false
+              acknowledgeInitialFollow()
               if (
                 restoreTarget.current != null &&
                 restoreAnchor.current == null &&
@@ -3801,39 +3730,158 @@ export function ConversationScreen(
                   animated: false
                 })
               restoreReadingAnchor()
-              return
-            }
-            if (measuringJump.current != null) {
+            }}
+            onContentSizeChange={(width, contentHeight) => {
+              if (!mounted.current || !paneActive.current) return
+              // The reader's extent includes the end clearance wherever the
+              // platform keeps it: content padding, or the scroll view's inset.
+              const height = contentHeight + insetOutsideContent(contentBottom)
+              // The content changed: a reader held for the end inset stays
+              // where the list put it.
+              if (height !== scrolled.current.content)
+                heldShort.current = undefined
+              if (scrolled.current.contentWidth !== width) {
+                widthRevision.current += 1
+                if (restoringAnchor.current) restoreAnchorDirty.current = true
+              }
+              scrolled.current.contentWidth = width
+              acknowledgeInitialFollow()
+              const background = backgroundReading.current
+              if (background != null) {
+                scrolled.current.content = height
+                if (
+                  (initialFollow.current ||
+                    scrolled.current.followNewest ||
+                    atBottom.current) &&
+                  menuReading.current == null
+                )
+                  scroller.current?.scrollToEnd({ animated: false })
+                return
+              }
+              if (prepend.current != null) {
+                const previous = prepend.current
+                const firstSeq = view.messages[0]?.seq
+                if (
+                  firstSeq != null &&
+                  (previous.firstSeq == null || firstSeq < previous.firstSeq)
+                ) {
+                  prepend.current = undefined
+                  scrolled.current.content = height
+                  // The list holds the first visible row in the commit that
+                  // added the page (the browser's list itself, a phone's scroll
+                  // view natively), before this later notification; an offset
+                  // from it would move that reader again. Only a reader with no
+                  // row in view is placed by the content's growth.
+                  if (
+                    previous.anchor == null ||
+                    measuringJump.current != null
+                  ) {
+                    const target = rememberPosition(
+                      Math.max(0, previous.offset + height - previous.content)
+                    )
+                    scroller.current?.scrollTo({ y: target, animated: false })
+                  }
+                  if (
+                    previous.anchor != null &&
+                    measuringJump.current == null
+                  ) {
+                    const anchor = previous.anchor
+                    const generation = jumpGeneration.current
+                    const cancelled = (): boolean =>
+                      generation !== jumpGeneration.current ||
+                      !mounted.current ||
+                      !paneActive.current ||
+                      engine.view(conversationId) == null
+                    historyRestorations.current += 1
+                    // Total height also includes quote/image changes below the
+                    // reader. Preserve the same existing row's viewport position.
+                    measurePosition(anchor.id, cancelled)
+                      .then(y => {
+                        if (y == null || cancelled()) return
+                        const measured = rememberPosition(
+                          Math.max(0, y - anchor.relativeY),
+                          anchor
+                        )
+                        scroller.current?.scrollTo({
+                          y: measured,
+                          animated: false
+                        })
+                      })
+                      .catch(() => undefined)
+                      .finally(() => {
+                        historyRestorations.current -= 1
+                      })
+                  }
+                  return
+                }
+                // An appended post or a layout pass is not an older page.
+                // Exclude its height from the eventual prepend compensation.
+                restoreExhaustedPage()
+                previous.content = height
+              }
+              const held = menuReading.current
+              if (held != null) {
+                scrolled.current.content = height
+                if (held.anchor != null) {
+                  restoreAnchor.current = held.anchor
+                  restoreReadingAnchor()
+                } else
+                  scroller.current?.scrollTo({
+                    y: held.offset,
+                    animated: false
+                  })
+                return
+              }
+              if (
+                restoreTarget.current != null ||
+                restoreAnchor.current != null
+              ) {
+                scrolled.current.content = height
+                if (
+                  restoreTarget.current != null &&
+                  restoreAnchor.current == null &&
+                  widthLayoutReady()
+                )
+                  scroller.current?.scrollTo({
+                    y: restoreTarget.current,
+                    animated: false
+                  })
+                restoreReadingAnchor()
+                return
+              }
+              if (measuringJump.current != null) {
+                scrolled.current.content = height
+                return
+              }
+              const { offset, content } = scrolled.current
+              // At the bottom of what was there before it grew (or asked to
+              // go there by a send): follow it down.
+              const following =
+                initialFollow.current ||
+                atBottom.current ||
+                content === 0 ||
+                offset + scrolled.current.height >= content - 48
               scrolled.current.content = height
-              return
-            }
-            const { offset, content } = scrolled.current
-            // At the bottom of what was there before it grew (or asked to
-            // go there by a send): follow it down.
-            const following =
-              initialFollow.current ||
-              atBottom.current ||
-              content === 0 ||
-              offset + scrolled.current.height >= content - 48
-            scrolled.current.content = height
-            // Keep following on web and Android when a card grows again before
-            // the previous end scroll arrives. User scrolling clears this flag.
-            atBottom.current =
-              following &&
-              (Platform.OS === 'web' ||
-                Platform.OS === 'android' ||
-                initialFollow.current)
-            if (following) scroller.current?.scrollToEnd({ animated: false })
-            else recaptureLiveAnchor()
-          }}
-        />
+              // Keep following on web and Android when a card grows again before
+              // the previous end scroll arrives. User scrolling clears this flag.
+              atBottom.current =
+                following &&
+                (Platform.OS === 'web' ||
+                  Platform.OS === 'android' ||
+                  initialFollow.current)
+              if (following) scroller.current?.scrollToEnd({ animated: false })
+              else recaptureLiveAnchor()
+            }}
+          />
+        </FadedHistory>
         <ChatAttentionControl
           latest={!atLiveEdge}
           count={attentionCount}
           loading={attentionLoading}
           failed={attentionFailed}
           disabled={resolvingJump}
-          bottom={viewport.contentBottom + (notice ? noticeHeight : 0)}
+          bottom={lift.controlsBottom + (notice ? noticeHeight : 0)}
+          lift={lift.raised}
           right={Math.max(margin, insets.right)}
           onLatest={() => {
             heldShort.current = undefined
@@ -3865,66 +3913,72 @@ export function ConversationScreen(
         {notice && (
           // Floating above the composer band, not in it: the band's height is
           // the history's bottom inset, and a notice must not move the reader.
-          <GlassView
-            testID="chat-history-notice"
-            radius={theme.rem(1.5)}
-            onLayout={event => {
-              setNoticeHeight(event.nativeEvent.layout.height)
-            }}
+          <LiftedView
+            lift={lift.raised}
             style={{
               position: 'absolute',
               left: Math.max(margin, insets.left),
               right: Math.max(margin, insets.right),
-              bottom: viewport.contentBottom - theme.rem(0.5),
-              zIndex: 4,
-              gap: theme.rem(0.25),
-              paddingHorizontal: theme.rem(theme.spaceMdRem),
-              paddingVertical: theme.rem(theme.spaceXsRem),
-              borderWidth: 1,
-              borderColor: theme.glassBorderColor,
-              borderRadius: theme.rem(1.5)
+              bottom: lift.controlsBottom - theme.rem(0.5),
+              zIndex: 4
             }}
           >
-            {error != null && <Text style={shared.error}>{error}</Text>}
-            {jumpRetry != null && !resolvingJump && (
-              <Button
-                testID="chat-history-jump-retry"
-                label={lstrings.common_retry}
-                kind="text"
-                onPress={() => {
-                  jumpTo(jumpRetry.id, jumpRetry.attention)
-                }}
-              />
-            )}
-            {resolvingJump && (
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: theme.rem(0.5)
-                }}
-              >
-                <Text style={shared.small} accessibilityLiveRegion="polite">
-                  {lstrings.common_loading}
-                </Text>
+            <GlassView
+              testID="chat-history-notice"
+              radius={theme.rem(1.5)}
+              onLayout={event => {
+                setNoticeHeight(event.nativeEvent.layout.height)
+              }}
+              style={{
+                gap: theme.rem(0.25),
+                paddingHorizontal: theme.rem(theme.spaceMdRem),
+                paddingVertical: theme.rem(theme.spaceXsRem),
+                borderWidth: 1,
+                borderColor: theme.glassBorderColor,
+                borderRadius: theme.rem(1.5)
+              }}
+            >
+              {error != null && <Text style={shared.error}>{error}</Text>}
+              {jumpRetry != null && !resolvingJump && (
                 <Button
-                  testID="chat-history-jump-cancel"
-                  label={lstrings.chat_cancel}
+                  testID="chat-history-jump-retry"
+                  label={lstrings.common_retry}
                   kind="text"
-                  textColor={theme.dangerColor}
                   onPress={() => {
-                    jumpGeneration.current += 1
-                    measuringJump.current = undefined
-                    setMountedTarget(undefined)
-                    setResolvingJump(false)
-                    restoreReadingAnchor()
+                    jumpTo(jumpRetry.id, jumpRetry.attention)
                   }}
                 />
-              </View>
-            )}
-          </GlassView>
+              )}
+              {resolvingJump && (
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: theme.rem(0.5)
+                  }}
+                >
+                  <Text style={shared.small} accessibilityLiveRegion="polite">
+                    {lstrings.common_loading}
+                  </Text>
+                  <Button
+                    testID="chat-history-jump-cancel"
+                    label={lstrings.chat_cancel}
+                    kind="text"
+                    textColor={theme.dangerColor}
+                    onPress={() => {
+                      jumpGeneration.current += 1
+                      measuringJump.current = undefined
+                      setMountedTarget(undefined)
+                      setResolvingJump(false)
+                      restoreReadingAnchor()
+                    }}
+                  />
+                </View>
+              )}
+            </GlassView>
+          </LiftedView>
         )}
-        <View
+        <LiftedView
           testID="chat-composer-band"
           ref={keyboard.composerRef}
           pointerEvents="box-none"
@@ -3933,9 +3987,8 @@ export function ConversationScreen(
             // this layout so its next height calculation reserves the controls once.
             const height = event.nativeEvent.layout.height
             const drawer =
-              Platform.OS !== 'web' &&
-              (attachmentPanel || viewport.returningToKeyboard)
-                ? viewport.attachmentPanelHeight + theme.rem(theme.spaceXsRem)
+              drawerDrawn || lift.drawerLeaving
+                ? lift.drawerHeight + theme.rem(theme.spaceXsRem)
                 : 0
             setComposerSize(previous =>
               previous.height === height && previous.drawer === drawer
@@ -3943,12 +3996,14 @@ export function ConversationScreen(
                 : { height, drawer }
             )
             keyboard.onComposerLayout(event)
+            lift.onBandLayout(event, drawer)
           }}
+          lift={lift.raised}
           style={{
             position: 'absolute',
             left: Math.max(margin, insets.left),
             right: Math.max(margin, insets.right),
-            bottom: viewport.composerBottom,
+            bottom: lift.bandBottom,
             zIndex: 4
           }}
         >
@@ -3978,13 +4033,13 @@ export function ConversationScreen(
               {lstrings.chat_reported}
             </Text>
           )}
-          {view.composer === 'closed' ? (
+          {view.composer === 'closed' && !lift.drawerLeaving ? (
             <View style={shared.banner}>
               <Text style={shared.bannerText}>
                 {lstrings.chat_closed_notice}
               </Text>
             </View>
-          ) : view.composer === 'readOnly' ? (
+          ) : view.composer === 'readOnly' && !lift.drawerLeaving ? (
             <View style={shared.banner}>
               <Text style={shared.bannerText}>{lstrings.chat_read_only}</Text>
             </View>
@@ -4000,8 +4055,11 @@ export function ConversationScreen(
               }}
               picker={composerPicker}
               onPickerChange={setComposerPicker}
-              attachmentPanelHeight={viewport.attachmentPanelHeight}
-              returnToKeyboard={viewport.returnToKeyboard}
+              attachmentPanelHeight={lift.drawerHeight}
+              drawerLeaving={lift.drawerLeaving}
+              panelLift={lift.panel}
+              expectKeyboard={lift.expectKeyboard}
+              returnToKeyboard={handleReturnToKeyboard}
               returningToKeyboard={viewport.returningToKeyboard}
               registerFocus={registerComposerFocus}
               onRead={() => {
@@ -4077,7 +4135,7 @@ export function ConversationScreen(
               onSend={send}
             />
           )}
-        </View>
+        </LiftedView>
       </ChatViewport>
       {mentionChoosing?.text === text &&
         view.composer === 'enabled' &&

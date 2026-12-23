@@ -40,6 +40,8 @@ export interface ChatHistoryHandle {
    */
   scrollToJump: (options: { y: number; animated?: boolean }) => Promise<void>
   scrollToEnd: (options?: { animated?: boolean }) => void
+  /** Scrolls to the end with an animation, and settles when it is over. */
+  scrollToLatest?: () => Promise<void>
   /** A row's own measured height, before the list's observer may report it. */
   reportRowHeight: (key: string, height: number) => void
   /** The scroll viewport's host view (the scroll element on the web). */
@@ -97,6 +99,8 @@ export interface ChatHistoryKeyboardOptions {
   keyboardOffset: number
   /** Whether this conversation owns the keyboard (shown, no overlay scene). */
   active: boolean
+  /** On Android, the composer's lift (`ComposerLift.history`): the end follows it. */
+  lift?: unknown
 }
 
 export interface ChatHistoryKeyboard {

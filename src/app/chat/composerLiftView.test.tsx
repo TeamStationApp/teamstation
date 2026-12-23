@@ -1,0 +1,378 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { createRoot, type Root } from 'react-dom/client'
+import { Platform } from 'react-native'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
+
+import { userIdOfGumbo } from '../../common/userId'
+import { fakeWindowSize } from '../../test/windowSize'
+import { HeaderSlotProvider } from '../components/headerSlot'
+import { lstrings } from '../locales/strings'
+import { ThemeProvider } from '../theme/ThemeContext'
+import { ChatOverlayHost } from './ChatOverlayHost'
+import { message, view } from './chatViews.test.helpers'
+import { ChatDraftOwner, newChatWorkspaceState } from './chatWorkspaceModel'
+import {
+  canAttachFiles,
+  Composer,
+  type ComposerPicker,
+  type ComposerProps
+} from './Composer'
+import { useComposerLift } from './ComposerLift'
+import type { ComposerLift, ComposerLiftOptions } from './composerLiftModel'
+import {
+  ConversationScreen,
+  type ConversationScreenProps
+} from './ConversationScreen'
+import type { ConversationView } from './engine/engine'
+import type { ChatEngineListener } from './engine/store'
+import type { ChatScreenEngine } from './screenEngine'
+
+let root: Root | undefined
+let host: HTMLElement
+let undo: Array<() => void> = []
+afterEach(async function () {
+  await act(async () => {
+    root?.unmount()
+  })
+  root = undefined
+  host.remove()
+  for (const run of undo.reverse()) run()
+  undo = []
+})
+
+const settle = async (): Promise<void> => {
+  await new Promise(resolve => setTimeout(resolve, 30))
+}
+async function render(element: React.ReactElement): Promise<void> {
+  if (root == null) {
+    undo.push(fakeWindowSize({ width: 390, height: 844 }))
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+  }
+  await act(async () => {
+    root!.render(
+      <ThemeProvider>
+        <HeaderSlotProvider headerHeight={48} onHandoff={() => {}}>
+          <GestureHandlerRootView style={{ flex: 1 }}>
+            <ChatOverlayHost>{element}</ChatOverlayHost>
+          </GestureHandlerRootView>
+        </HeaderSlotProvider>
+      </ThemeProvider>
+    )
+    await settle()
+  })
+}
+const find = (id: string): HTMLElement | null =>
+  host.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+
+async function layout(node: HTMLElement, height: number): Promise<void> {
+  await act(async () => {
+    ;(
+      node as HTMLElement & { __reactLayoutHandler: (event: unknown) => void }
+    ).__reactLayoutHandler({
+      nativeEvent: { layout: { x: 0, y: 0, width: 360, height } }
+    })
+    await settle()
+  })
+}
+
+const files = {
+  PICK_SOURCES: ['files' as const],
+  pickFiles: async () => [],
+  bytesUri: async () => 'data:image/jpeg;base64,AA==',
+  releaseUri: async () => {},
+  saveFile: async () => {}
+}
+
+function conversation(over: Partial<ConversationView> = {}): {
+  screen: (
+    props?: Partial<ConversationScreenProps>
+  ) => React.ReactElement<ConversationScreenProps>
+  update: (over: Partial<ConversationView>) => Promise<void>
+} {
+  const messages = [message({ id: 'msg_lift', seq: 1 })]
+  let shown = view({ messages, ...over })
+  const listeners = new Set<ChatEngineListener>()
+  const engine: ChatScreenEngine = {
+    start: async () => 'ready',
+    refresh: async () => [shown.conversation],
+    conversations: () => [shown.conversation],
+    subscribe: listener => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    open: async () => shown,
+    close: () => {},
+    view: () => shown,
+    loadEarlier: async () => shown,
+    sendText: async () => undefined,
+    attach: async () => undefined,
+    react: async () => {},
+    edit: async () => {},
+    deleteMessage: async () => {},
+    moderatorDelete: async () => {},
+    report: async () => ({ id: 'crp_test', verified: true }),
+    markRead: async () => {},
+    typing: () => true,
+    openAttachment: async () => new Uint8Array([1]),
+    approvals: () => [],
+    approve: async () => {},
+    fillGrants: async () => 0,
+    safetyNumber: async () => undefined
+  }
+  return {
+    screen: props => (
+      <ConversationScreen
+        engine={engine}
+        userId={userIdOfGumbo(1)}
+        conversationId="cnv_1"
+        onMembers={() => {}}
+        files={files}
+        {...props}
+      />
+    ),
+    update: async next => {
+      shown = view({ messages, ...next })
+      await act(async () => {
+        for (const listener of listeners)
+          listener({ type: 'conversation', conversationId: 'cnv_1' })
+        await settle()
+      })
+    }
+  }
+}
+
+/** The browser's visual viewport, whose keyboard the test raises. */
+function browserKeyboard(): (height: number) => Promise<void> {
+  const saved = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+  const viewport = Object.assign(new window.EventTarget(), {
+    offsetTop: 0,
+    width: 390,
+    height: 844,
+    scale: 1
+  })
+  Object.defineProperty(window, 'visualViewport', {
+    configurable: true,
+    value: viewport
+  })
+  undo.push(() => {
+    if (saved == null) Reflect.deleteProperty(window, 'visualViewport')
+    else Object.defineProperty(window, 'visualViewport', saved)
+  })
+  return async height => {
+    await act(async () => {
+      find('chat-composer')!.focus()
+      viewport.height = 844 - height
+      viewport.dispatchEvent(new window.Event('resize'))
+      await settle()
+    })
+  }
+}
+
+describe('the composer’s lift on the web', function () {
+  it('stands the band, Go to latest and the notice where the viewport puts them', async function () {
+    const raise = browserKeyboard()
+    const workspace = newChatWorkspaceState()
+    // A send that failed earlier: its notice shows as the screen opens.
+    const owner = new ChatDraftOwner(workspace)
+    owner.failure = () => 'Not sent'
+    await render(conversation().screen({ draftOwner: owner }))
+    const frame = find('chat-viewport')!
+    frame.getBoundingClientRect = () => new window.DOMRect(0, 0, 390, 844)
+    const band = find('chat-composer-band')!
+    await layout(band, 60)
+    const places = (): Array<[string, string, string]> =>
+      [
+        band,
+        find('chat-attention-controls')!,
+        find('chat-history-notice')!.parentElement!
+      ].map(({ style }) => [style.bottom, style.left, style.right])
+    // The composer's place, then the band and a gap above it; the notice
+    // stands half a gap lower, and Go to latest clears its height.
+    const expected = (composer: number, notice: number): unknown => [
+      [`${composer}px`, '16px', '16px'],
+      [`${composer + 76 + notice}px`, '', '16px'],
+      [`${composer + 68}px`, '16px', '16px']
+    ]
+    expect(places()).deep.equals(expected(99, 0))
+    await layout(find('chat-history-notice')!, 40)
+    expect(places()).deep.equals(expected(99, 40))
+    await raise(300)
+    expect(places()).deep.equals(expected(308, 40))
+    await raise(0)
+    expect(places()).deep.equals(expected(99, 40))
+  })
+
+  it('keeps the attachment menu in the composer’s row, beside its toggle', async function () {
+    await render(conversation().screen())
+    expect(find('chat-attachment-panel')).equals(null)
+    await act(async () => {
+      find('chat-attachment-toggle')!.click()
+      await settle()
+    })
+    const panel = find('chat-attachment-panel')!
+    expect(panel.parentElement).equals(
+      find('chat-attachment-toggle')!.parentElement
+    )
+    expect(panel.style.transform).equals('')
+    expect(getComputedStyle(panel).position).equals('absolute')
+    // Its keyboard handling holds the menu: Escape closes it.
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+      )
+      await settle()
+    })
+    expect(find('chat-attachment-panel')).equals(null)
+  })
+
+  for (const [composer, line] of [
+    ['readOnly', lstrings.chat_read_only],
+    ['closed', lstrings.chat_closed_notice]
+  ] as const)
+    it(`draws a ${composer} conversation’s line once the drawer has gone`, async function () {
+      let leaving = false
+      const useLeavingLift = (options: ComposerLiftOptions): ComposerLift => ({
+        ...useComposerLift(options),
+        drawerLeaving: leaving
+      })
+      const { screen, update } = conversation()
+      const element = (): React.ReactElement =>
+        screen({ composerLift: useLeavingLift })
+      await render(element())
+      leaving = true
+      await update({ composer })
+      const field = find('chat-composer') as HTMLTextAreaElement
+      expect(field.readOnly || field.disabled, 'takes no input').equals(true)
+      expect(host.textContent).not.contains(line)
+      leaving = false
+      await render(element())
+      expect(find('chat-composer')).equals(null)
+      expect(host.textContent).contains(line)
+    })
+
+  it('draws the line at once with the web’s own lift', async function () {
+    const { screen, update } = conversation()
+    await render(screen())
+    await update({ composer: 'readOnly' })
+    expect(find('chat-composer')).equals(null)
+    expect(host.textContent).contains(lstrings.chat_read_only)
+  })
+})
+
+describe('the composer’s drawer', function () {
+  const props = (over: Partial<ComposerProps> = {}): ComposerProps => ({
+    text: '',
+    onText: () => {},
+    enabled: true,
+    sending: false,
+    context: undefined,
+    onCancelContext: () => {},
+    attachments: [],
+    onRemoveAttachment: () => {},
+    sources: ['files'],
+    onAttach: () => {},
+    onSend: () => {},
+    picker: undefined,
+    onPickerChange: () => {},
+    ...over
+  })
+  const asPhone = (): void => {
+    const saved = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', {
+      configurable: true,
+      value: 'android'
+    })
+    undo.push(() => {
+      Object.defineProperty(Platform, 'OS', saved)
+    })
+  }
+
+  it('takes files unless the conversation is off, asleep or busy', function () {
+    const ready = {
+      enabled: true,
+      asleep: false,
+      sending: false,
+      preparing: false,
+      editing: false
+    }
+    host = document.createElement('div')
+    expect(canAttachFiles(ready)).equals(true)
+    for (const reason of [
+      { enabled: false },
+      { asleep: true },
+      { sending: true },
+      { preparing: true },
+      { editing: true }
+    ])
+      expect(canAttachFiles({ ...ready, ...reason })).equals(false)
+  })
+
+  it('stays drawn on its way out, and takes nothing', async function () {
+    asPhone()
+    const open = props({ picker: 'attachments' })
+    await render(<Composer {...open} />)
+    const label = find('chat-attachment-panel')!.textContent
+    expect(label).not.equals('')
+    const leaving = { ...open, enabled: false, drawerLeaving: true }
+    await render(<Composer {...leaving} />)
+    expect(find('chat-attachment-panel')).equals(null)
+    const drawn = [...host.querySelectorAll<HTMLElement>('div')].find(
+      node => node.style.height === '260px'
+    )!
+    expect(drawn.textContent).equals(label)
+    expect(getComputedStyle(drawn).pointerEvents).equals('none')
+    await render(<Composer {...leaving} drawerLeaving={false} />)
+    expect(host.textContent).not.contains(label)
+  })
+
+  it('expects the keyboard before a focus request closes the picker', async function () {
+    asPhone()
+    const calls: string[] = []
+    let focus: (() => void) | undefined
+    const input = props({
+      expectKeyboard: () => {
+        calls.push('expect')
+      },
+      returnToKeyboard: () => {
+        calls.push('return')
+      },
+      registerFocus: next => {
+        focus = next
+        return () => {}
+      }
+    })
+    function Field(): React.ReactElement {
+      const [picker, setPicker] = useState<ComposerPicker>('attachments')
+      return (
+        <Composer
+          {...input}
+          picker={picker}
+          onPickerChange={next => {
+            // The composer's own cleanup asks again as the menu unmounts.
+            if (calls.includes('close')) return
+            calls.push('close')
+            // A phone's focus event comes after this commit; the browser's
+            // would come before it.
+            flushSync(() => {
+              setPicker(next)
+            })
+          }}
+        />
+      )
+    }
+    await render(<Field />)
+    await act(async () => {
+      focus!()
+      await settle()
+    })
+    expect(calls).deep.equals(['expect', 'close'])
+    expect(document.activeElement).equals(find('chat-composer'))
+  })
+})

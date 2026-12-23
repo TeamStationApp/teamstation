@@ -24,6 +24,12 @@ export type ChatViewportState = ReturnType<typeof chatLayout> & {
   closedClearance: number
   /** The part of a keyboard's height that the closed clearance covers. */
   keyboardOffset: number
+  /** The composer's `bottom` with no keyboard and no drawer. */
+  restBottom: number
+  /** `keyboardOffset` for that place, whatever is open now. */
+  rideOffset: number
+  /** What the last docked keyboard covers of the frame, once measured. */
+  dockedOverlap?: number
   softwareKeyboardOpen: boolean
   dockedKeyboardWidth?: number
   attachmentHandoff: boolean
@@ -246,6 +252,7 @@ export function useChatViewport(
       input.keyboardOverlap -
       (attachmentHandoff ? theme.rem(theme.spaceXsRem) : 0)
   )
+  const under = Math.max(0, window.height - frameBottom)
   return {
     ...chatLayout(input),
     frame,
@@ -264,8 +271,13 @@ export function useChatViewport(
     returnToKeyboard,
     keyboardReturnSettled,
     closedClearance: closedBottom + input.gap,
-    keyboardOffset:
-      closedBottom - input.gap / 2 + Math.max(0, window.height - frameBottom)
+    keyboardOffset: closedBottom - input.gap / 2 + under,
+    restBottom: closed.composerBottom,
+    rideOffset: closed.composerBottom - input.gap / 2 + under,
+    dockedOverlap:
+      remembered == null
+        ? undefined
+        : keyboardOverlap(frameBottom, screenBottom - remembered.height)
   }
 }
 

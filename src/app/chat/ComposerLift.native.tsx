@@ -1,0 +1,723 @@
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
+import { type LayoutChangeEvent, Platform, View } from 'react-native'
+import { useGenericKeyboardHandler } from 'react-native-keyboard-controller'
+import Animated, {
+  ReduceMotion,
+  type SharedValue,
+  useAnimatedStyle,
+  useDerivedValue,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
+
+import { EASE_OUT } from '../components/presenceMotion'
+import { useMotionPreference } from '../components/useMotionPreference'
+// A phone-only module, so it takes the phone's dock by name.
+import { dockShift } from '../screens/SearchDock.native'
+import { useTheme } from '../theme/ThemeContext'
+import {
+  type ComposerLift,
+  type ComposerLiftOptions,
+  endOf,
+  type LiftMotion,
+  liftOf,
+  plainLift,
+  releaseOf,
+  restPlaces,
+  seedOf,
+  settledLift,
+  strayed
+} from './composerLiftModel'
+
+const OPEN_MS = 200
+const CLOSE_MS = 150
+/** Each half of the cross-fade that replaces an ease under Reduce Motion. */
+const FADE_MS = 80
+/** A frame this recent means the keyboard is still reporting. */
+const FRESH_MS = 100
+/** How long after a change React's keyboard state is compared with the frames. */
+const CHECK_MS = 600
+/** How long a closed drawer waits for a keyboard that sends no frame. */
+const HOLD_MS = 500
+
+/** What React says, as one value: its parts reach the screen in one frame. */
+interface Places {
+  active: boolean
+  drawn: boolean
+  /** Counts the drawer's openings, so a late "gone" cannot end a newer one. */
+  opening: number
+  reduced: boolean
+  /** The lift at rest, above the tab bar or the safe area. */
+  rest: number
+  /** The drawer's slide with its top at the frame's foot, out of view. */
+  away: number
+  /** The part of the keyboard below the conversation's frame. */
+  under: number
+  settled: number
+  seedHeight: number
+  seedProgress: number
+}
+
+/**
+ * What holds the field while there is a drawer: `held` on show, `waiting`
+ * closed for a keyboard that is coming, `leaving` on its way out.
+ */
+type Phase = 'none' | 'held' | 'waiting' | 'leaving'
+
+interface Goal {
+  floor: number
+  slide: number
+}
+
+interface LiftValues {
+  places: SharedValue<Places>
+  height: SharedValue<number>
+  progress: SharedValue<number>
+  /** When the last keyboard frame came, and whether more are due. */
+  lastFrame: SharedValue<number>
+  moving: SharedValue<boolean>
+  /** The height the keyboard is going to. */
+  target: SharedValue<number>
+  /** The lift follows the keyboard's frames, not React's numbers. */
+  following: SharedValue<boolean>
+  /** The lift the drawer holds the field at. */
+  floor: SharedValue<number | null>
+  slide: SharedValue<number>
+  phase: SharedValue<Phase>
+  waitingSince: SharedValue<number>
+  /** Where a running ease of the floor and the drawer ends. */
+  goal: SharedValue<Goal | null>
+  /** A missed keyboard frame is being made up. */
+  mending: SharedValue<boolean>
+  fade: SharedValue<number>
+  fadingOut: SharedValue<boolean>
+  /** Counts what may open under a reader: a drawer or a keyboard. */
+  opened: SharedValue<number>
+}
+
+interface KeyboardFrame {
+  height: number
+  progress: number
+}
+
+function rideOf(places: Places, height: number, progress: number): number {
+  'worklet'
+  return 0 - dockShift(-height, progress, places.rest + places.under)
+}
+
+function placeOf(places: Places, height: number, progress: number): number {
+  'worklet'
+  return places.rest + rideOf(places, height, progress)
+}
+
+function liftAt(
+  places: Places,
+  height: number,
+  progress: number,
+  floor: number | null,
+  following: boolean
+): number {
+  'worklet'
+  return liftOf({
+    following,
+    settled: places.settled,
+    rest: places.rest,
+    ride: rideOf(places, height, progress),
+    floor,
+    edge: height - places.under
+  })
+}
+
+const timing = (
+  duration: number
+): {
+  duration: number
+  easing: typeof EASE_OUT
+  reduceMotion: ReduceMotion
+} => {
+  'worklet'
+  // `useMotionPreference` already chose between an ease and a cross-fade.
+  return { duration, easing: EASE_OUT, reduceMotion: ReduceMotion.Never }
+}
+
+/** What the history's list reads of the lift. */
+export interface HistoryLift {
+  /** How far above the frame's foot the history ends, this frame. */
+  end: SharedValue<number>
+  /** The end is moving, or held for a keyboard that is coming. */
+  running: SharedValue<boolean>
+  /** The furthest up the running motion takes the end. */
+  peak: SharedValue<number>
+  /** Counts what may open under a reader: a drawer or a keyboard. */
+  opened: SharedValue<number>
+}
+
+/** The lift's own logic, all of it on the UI thread. */
+function liftWorklets(
+  values: LiftValues,
+  gone: (opening: number) => void,
+  armHold: (ms: number) => void,
+  armCheck: () => void
+): {
+  commit: (next: Places, coming: boolean) => void
+  check: () => void
+  holdOver: () => void
+  start: (event: KeyboardFrame) => void
+  move: (event: KeyboardFrame) => void
+  end: (event: KeyboardFrame) => void
+} {
+  const {
+    places,
+    height,
+    progress,
+    lastFrame,
+    moving,
+    target,
+    following,
+    floor,
+    slide,
+    phase,
+    waitingSince,
+    goal,
+    mending,
+    fade,
+    fadingOut,
+    opened
+  } = values
+
+  /** Away from the conversation the lift takes React's numbers, once at rest. */
+  const letGo = (): void => {
+    'worklet'
+    if (
+      !places.value.active &&
+      floor.value == null &&
+      height.value === 0 &&
+      !moving.value
+    )
+      following.value = false
+  }
+
+  const drop = (): void => {
+    'worklet'
+    floor.value = null
+    goal.value = null
+    phase.value = 'none'
+    slide.value = places.value.away
+    letGo()
+    scheduleOnRN(gone, places.value.opening)
+  }
+
+  const arrive = (): void => {
+    'worklet'
+    const reached = goal.value
+    if (reached == null) return
+    goal.value = null
+    floor.value = reached.floor
+    slide.value = reached.slide
+    // The two readings of a keyboard agree only at its ends.
+    if (phase.value === 'leaving' && !moving.value) drop()
+  }
+
+  const mended = (): void => {
+    'worklet'
+    if (!mending.value) return
+    mending.value = false
+    height.value = places.value.seedHeight
+    progress.value = places.value.seedProgress
+    target.value = places.value.seedHeight
+    if (!places.value.active) following.value = false
+  }
+
+  /** Reduce Motion: what an ease would move changes while nothing shows. */
+  const crossFade = (): void => {
+    'worklet'
+    if (fadingOut.value) return
+    fadingOut.value = true
+    fade.value = withTiming(0, timing(FADE_MS), finished => {
+      'worklet'
+      if (finished !== true) return
+      fadingOut.value = false
+      arrive()
+      mended()
+      fade.value = withTiming(1, timing(FADE_MS))
+    })
+  }
+
+  const easeTo = (next: Goal, duration: number): void => {
+    'worklet'
+    const running = goal.value
+    if (running?.floor === next.floor && running.slide === next.slide) return
+    goal.value = next
+    if (places.value.reduced) {
+      crossFade()
+      return
+    }
+    slide.value = withTiming(next.slide, timing(duration))
+    floor.value = withTiming(next.floor, timing(duration), finished => {
+      'worklet'
+      if (finished === true) arrive()
+    })
+  }
+
+  const release = (): void => {
+    'worklet'
+    const held = floor.value
+    if (held == null) return
+    phase.value = 'leaving'
+    const now = places.value
+    const keyboard = moving.value
+      ? placeOf(now, target.value, target.value > 0 ? 1 : 0)
+      : placeOf(now, height.value, progress.value)
+    const to = releaseOf(held, keyboard)
+    if (to != null) {
+      // The drawer stays put under a keyboard, else it leaves with the field.
+      const covered = to > now.rest + 0.5
+      easeTo({ floor: to, slide: covered ? 0 : now.away }, CLOSE_MS)
+    } else if (moving.value) {
+      goal.value = null
+      floor.value = held
+    } else drop()
+  }
+
+  const open = (): void => {
+    'worklet'
+    const now = places.value
+    const from = liftAt(
+      now,
+      height.value,
+      progress.value,
+      floor.value,
+      following.value
+    )
+    const place = now.settled
+    phase.value = 'held'
+    opened.value += 1
+    goal.value = null
+    if (Math.abs(from - place) <= 0.5) {
+      floor.value = place
+      slide.value = 0
+      return
+    }
+    floor.value = from
+    easeTo({ floor: place, slide: 0 }, OPEN_MS)
+  }
+
+  const commit = (next: Places, coming: boolean): void => {
+    'worklet'
+    const before = places.value
+    places.value = next
+    if (next.active && !before.active) {
+      following.value = true
+      if (Date.now() - lastFrame.value > FRESH_MS) {
+        mending.value = false
+        moving.value = false
+        height.value = next.seedHeight
+        progress.value = next.seedProgress
+        target.value = next.seedHeight
+      }
+    }
+    if (next.drawn) {
+      if (!before.drawn) open()
+      else if (next.settled !== before.settled) {
+        if (goal.value != null)
+          easeTo({ floor: next.settled, slide: 0 }, OPEN_MS)
+        else floor.value = next.settled
+      }
+    } else if (before.drawn) {
+      if (coming && (moving.value || height.value === 0)) {
+        phase.value = 'waiting'
+        waitingSince.value = Date.now()
+        scheduleOnRN(armHold, HOLD_MS)
+      } else release()
+    } else if (phase.value === 'leaving' && goal.value != null) release()
+    else if (floor.value == null) slide.value = next.away
+    letGo()
+  }
+
+  const holdOver = (): void => {
+    'worklet'
+    if (phase.value !== 'waiting') return
+    const quiet = Date.now() - Math.max(lastFrame.value, waitingSince.value)
+    if (quiet < HOLD_MS) {
+      scheduleOnRN(armHold, HOLD_MS - quiet)
+      return
+    }
+    moving.value = false
+    release()
+  }
+
+  /** A keyboard that moved while the controller was attaching sent no frames. */
+  const check = (): void => {
+    'worklet'
+    if (Date.now() - lastFrame.value < FRESH_MS) {
+      scheduleOnRN(armCheck)
+      return
+    }
+    moving.value = false
+    if (phase.value === 'leaving') release()
+    if (floor.value != null || !following.value) return
+    const now = places.value
+    const ride = rideOf(now, height.value, progress.value)
+    if (!strayed(ride, now.settled - now.rest)) {
+      if (!now.active) following.value = false
+      return
+    }
+    mending.value = true
+    if (now.reduced) {
+      crossFade()
+      return
+    }
+    height.value = withTiming(now.seedHeight, timing(CLOSE_MS))
+    progress.value = withTiming(
+      now.seedProgress,
+      timing(CLOSE_MS),
+      finished => {
+        'worklet'
+        if (finished === true) mended()
+      }
+    )
+  }
+
+  const move = (event: KeyboardFrame): void => {
+    'worklet'
+    lastFrame.value = Date.now()
+    mending.value = false
+    height.value = event.height
+    progress.value = event.progress
+  }
+
+  // Android reports the height the keyboard is going to, not where it is.
+  const start = (event: KeyboardFrame): void => {
+    'worklet'
+    lastFrame.value = Date.now()
+    moving.value = true
+    if (event.height > 0 && target.value === 0) opened.value += 1
+    target.value = event.height
+  }
+
+  const end = (event: KeyboardFrame): void => {
+    'worklet'
+    move(event)
+    moving.value = false
+    target.value = event.height
+    // The end of a keyboard going away is not the one the field waits for.
+    if (
+      phase.value === 'leaving' ||
+      (phase.value === 'waiting' && event.height > 0)
+    )
+      release()
+    if (places.value.settled === places.value.rest) letGo()
+  }
+
+  return { commit, check, holdOver, start, move, end }
+}
+
+/**
+ * Android: the composer rests in one place, and one transform raises it with
+ * the keyboard's own frames, or to the attachment drawer's place. What stands
+ * above the composer takes the same transform, and the history's end the same
+ * number, so nothing steps when React hears of the keyboard.
+ */
+function useAndroidLift(options: ComposerLiftOptions): ComposerLift {
+  const { viewport, size, drawn, active } = options
+  const theme = useTheme()
+  const reduced = useMotionPreference(true)
+  const gap = theme.rem(1)
+  const half = gap / 2
+  const panelGap = theme.rem(theme.spaceXsRem)
+
+  // A drawer that should go stays drawn until the UI thread has put it away.
+  const [shown, setShown] = useState(false)
+  if (drawn && !shown) setShown(true)
+  const drawerLeaving = shown && !drawn
+  const measuredHeight = Math.max(
+    0,
+    Math.min(
+      viewport.attachmentPanelHeight,
+      (viewport.dockedOverlap ?? Infinity) - panelGap
+    )
+  )
+  const lastDrawer = useRef(measuredHeight)
+  if (drawn) lastDrawer.current = measuredHeight
+  const drawerHeight = drawerLeaving ? lastDrawer.current : measuredHeight
+  const drawer = drawn || drawerLeaving ? drawerHeight + panelGap : 0
+
+  const rest = viewport.restBottom - half
+  const under = viewport.rideOffset - rest
+  const { composerBottom, softwareKeyboardOpen, returningToKeyboard } = viewport
+  const settled = settledLift({ rest, composerBottom, half, drawer, drawn })
+  const { height: seedHeight, progress: seedProgress } = seedOf({
+    open: softwareKeyboardOpen,
+    drawn,
+    composerBottom,
+    half,
+    under
+  })
+
+  const values: LiftValues = {
+    places: useSharedValue<Places>({
+      active,
+      drawn: false,
+      opening: 0,
+      reduced,
+      rest,
+      away: rest + half,
+      under,
+      settled,
+      seedHeight,
+      seedProgress
+    }),
+    height: useSharedValue(seedHeight),
+    progress: useSharedValue(seedProgress),
+    lastFrame: useSharedValue(0),
+    moving: useSharedValue(false),
+    target: useSharedValue(seedHeight),
+    following: useSharedValue(active),
+    floor: useSharedValue<number | null>(null),
+    slide: useSharedValue(rest + half),
+    phase: useSharedValue<Phase>('none'),
+    waitingSince: useSharedValue(0),
+    goal: useSharedValue<Goal | null>(null),
+    mending: useSharedValue(false),
+    fade: useSharedValue(1),
+    fadingOut: useSharedValue(false),
+    opened: useSharedValue(0)
+  }
+  const controls = useSharedValue(size.height - size.drawer)
+
+  const opening = useRef(0)
+  const holdTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const checkTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const [ui] = useState(() => {
+    const armCheck = (): void => {
+      clearTimeout(checkTimer.current)
+      checkTimer.current = setTimeout(() => {
+        scheduleOnUI(worklets.check)
+      }, CHECK_MS)
+    }
+    const armHold = (ms: number): void => {
+      clearTimeout(holdTimer.current)
+      holdTimer.current = setTimeout(() => {
+        scheduleOnUI(worklets.holdOver)
+      }, ms)
+    }
+    const gone = (which: number): void => {
+      if (which !== opening.current) return
+      setShown(false)
+      // The keyboard may have gone behind the drawer without its frames.
+      armCheck()
+    }
+    const worklets = liftWorklets(values, gone, armHold, armCheck)
+    return { ...worklets, armCheck }
+  })
+
+  const drawnNow = useRef(false)
+  const keyboardAsked = useRef(false)
+  const wasReturning = useRef(false)
+  const expectKeyboard = useCallback(() => {
+    if (drawnNow.current) keyboardAsked.current = true
+  }, [])
+  // Before the composer's own effect puts the keyboard away.
+  useLayoutEffect(() => {
+    if (drawn && !drawnNow.current) {
+      opening.current += 1
+      keyboardAsked.current = false
+    }
+    // A return that is over with no keyboard has already timed out.
+    const coming =
+      softwareKeyboardOpen || (keyboardAsked.current && !wasReturning.current)
+    if (!drawn) keyboardAsked.current = false
+    drawnNow.current = drawn
+    wasReturning.current = returningToKeyboard
+    scheduleOnUI(
+      ui.commit,
+      {
+        active,
+        drawn,
+        opening: opening.current,
+        reduced,
+        rest,
+        away: rest + half,
+        under,
+        settled,
+        seedHeight,
+        seedProgress
+      },
+      coming
+    )
+  }, [
+    ui,
+    active,
+    drawn,
+    reduced,
+    rest,
+    half,
+    under,
+    settled,
+    seedHeight,
+    seedProgress,
+    softwareKeyboardOpen,
+    returningToKeyboard
+  ])
+  useEffect(() => {
+    ui.armCheck()
+  }, [ui, active, softwareKeyboardOpen])
+  useEffect(
+    () => () => {
+      clearTimeout(holdTimer.current)
+      clearTimeout(checkTimer.current)
+    },
+    []
+  )
+
+  const { start, move, end: ended } = ui
+  useGenericKeyboardHandler(
+    {
+      onStart: event => {
+        'worklet'
+        start(event)
+      },
+      onMove: event => {
+        'worklet'
+        move(event)
+      },
+      onInteractive: event => {
+        'worklet'
+        move(event)
+      },
+      onEnd: event => {
+        'worklet'
+        ended(event)
+      }
+    },
+    [ui]
+  )
+
+  // Read by name, so each one's change draws a frame.
+  const {
+    places,
+    height,
+    progress,
+    moving,
+    target,
+    following,
+    floor,
+    slide,
+    phase,
+    goal,
+    mending,
+    fade,
+    opened
+  } = values
+  const lift = useDerivedValue(() =>
+    liftAt(
+      places.value,
+      height.value,
+      progress.value,
+      floor.value,
+      following.value
+    )
+  )
+  const end = useDerivedValue(() => endOf(controls.value, gap, lift.value))
+  const running = useDerivedValue(
+    () =>
+      (following.value && moving.value) ||
+      goal.value != null ||
+      mending.value ||
+      phase.value === 'waiting'
+  )
+  // The furthest up the motion now running takes the history's end.
+  const peak = useDerivedValue(() => {
+    const now = places.value
+    let top = lift.value
+    if (following.value && moving.value)
+      top = Math.max(top, placeOf(now, target.value, target.value > 0 ? 1 : 0))
+    if (goal.value != null) top = Math.max(top, goal.value.floor)
+    if (mending.value) top = Math.max(top, now.settled)
+    return endOf(controls.value, gap, top)
+  })
+  const [history] = useState((): HistoryLift => ({
+    end,
+    running,
+    peak,
+    opened
+  }))
+
+  const y = useDerivedValue(() => -lift.value)
+  const [motions] = useState(() => ({
+    raised: { y, opacity: fade },
+    panel: { y: slide },
+    fade: { opacity: fade }
+  }))
+  const onBandLayout = useCallback(
+    (event: LayoutChangeEvent, share: number) => {
+      controls.value = event.nativeEvent.layout.height - share
+    },
+    [controls]
+  )
+  const bottoms = restPlaces({
+    controls: size.height - size.drawer,
+    drawer,
+    gap
+  })
+  return {
+    bandBottom: bottoms.band,
+    controlsBottom: bottoms.controls,
+    // Final from the commit that opens or closes the drawer, before the band
+    // is laid out again.
+    contentBottom: viewport.contentBottom - size.drawer + (drawn ? drawer : 0),
+    drawerHeight,
+    drawerLeaving,
+    ...motions,
+    onBandLayout,
+    expectKeyboard,
+    history
+  }
+}
+
+const android = Platform.OS === 'android'
+
+/** How a conversation's composer is raised: on Android with every frame. */
+export const useComposerLift: (options: ComposerLiftOptions) => ComposerLift =
+  android ? useAndroidLift : plainLift
+
+type LiftedViewProps = React.ComponentProps<typeof View> & {
+  lift?: LiftMotion
+}
+
+/** A view that stands where its lift says, on every frame. */
+function RaisedView(props: LiftedViewProps): React.ReactElement {
+  const { lift, style, ...rest } = props
+  const y = lift?.y
+  const opacity = lift?.opacity
+  const place = useAnimatedStyle(() => ({
+    opacity: opacity == null ? 1 : opacity.value,
+    transform: [{ translateY: y == null ? 0 : y.value }]
+  }))
+  return <Animated.View {...rest} style={[style, place]} />
+}
+
+/** A view the lift raises: the composer band, its drawer, what stands above. */
+export const LiftedView = (
+  android ? RaisedView : View
+) as React.ComponentType<LiftedViewProps>
+
+/** The history, which only a cross-fade under Reduce Motion touches. */
+export function FadedHistory(props: {
+  fade: LiftMotion | undefined
+  children: React.ReactElement
+}): React.ReactElement {
+  if (!android) return props.children
+  return (
+    <LiftedView lift={props.fade} style={{ flex: 1, minHeight: 0 }}>
+      {props.children}
+    </LiftedView>
+  )
+}

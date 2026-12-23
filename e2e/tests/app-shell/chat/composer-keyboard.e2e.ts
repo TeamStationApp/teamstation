@@ -67,6 +67,8 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/chat/ChatHistoryList.native.tsx',
+    'src/app/chat/ComposerLift.native.tsx',
+    'src/app/chat/composerLiftModel.ts',
     'src/app/components/keyboardControllerOwner.native.ts'
   ],
   stack: 'isolated',

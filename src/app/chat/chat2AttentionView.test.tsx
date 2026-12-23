@@ -3974,6 +3974,9 @@ describe('an Android wheel or trackpad above the list’s own end inset', functi
     inset: number
     wheel: (top: number) => Promise<void>
     closeKeyboard: (by: number, steps: number[]) => Promise<void>
+    openDrawer: (by: number) => Promise<void>
+    ease: (top: number) => Promise<void>
+    dragTo: (top: number) => Promise<void>
     arrive: () => Promise<void>
     moves: number[]
     latestShown: () => boolean
@@ -4065,6 +4068,28 @@ describe('an Android wheel or trackpad above the list’s own end inset', functi
         inset -= by
         await layout(composer, 0, 300 - by)
       },
+      // The band grows by the drawer at once; the list's end eases up after.
+      openDrawer: async by => {
+        inset += by
+        await layout(composer, 0, 300 + by)
+      },
+      ease: async top => {
+        await act(async () => {
+          history.scrollTop = top
+          readingCallbacks(history).onScroll(packet(top))
+          await wait()
+        })
+      },
+      dragTo: async top => {
+        await act(async () => {
+          const callbacks = readingCallbacks(history)
+          callbacks.onScrollBeginDrag()
+          history.scrollTop = top
+          callbacks.onScroll(packet(top))
+          callbacks.onScrollEndDrag(packet(top))
+          await wait()
+        })
+      },
       arrive: async () => {
         rows += 100
         await act(async () => {
@@ -4126,6 +4151,54 @@ describe('an Android wheel or trackpad above the list’s own end inset', functi
     await until(() => pane.moves.length > before)
     step('The next message is followed')
   })
+
+  const DRAWER = 200
+  const expectFollows = async (
+    pane: Awaited<ReturnType<typeof insetPane>>,
+    follows: boolean
+  ): Promise<void> => {
+    expect(pane.latestShown(), 'Go to latest').equals(!follows)
+    const before = pane.moves.length
+    await pane.arrive()
+    if (follows) await until(() => pane.moves.length > before)
+    else expect(pane.moves.length).equals(before)
+  }
+
+  it('keeps following while the end eases up with a drawer', async function () {
+    const pane = await insetPane()
+    // Up and back to the end first, as a reader does.
+    await pane.dragTo(pane.end - 300)
+    expect(pane.latestShown()).equals(true)
+    await pane.dragTo(pane.end)
+    expect(pane.latestShown()).equals(false)
+    await pane.openDrawer(DRAWER)
+    for (const short of [180, 120, 60]) {
+      await pane.ease(pane.end + DRAWER - short)
+      expect(pane.latestShown(), `${short} short of the new end`).equals(false)
+    }
+    await expectFollows(pane, true)
+  })
+
+  it('does not follow a reader who had scrolled away as a drawer opens', async function () {
+    const pane = await insetPane()
+    await pane.dragTo(pane.end - 300)
+    await pane.openDrawer(DRAWER)
+    await expectFollows(pane, false)
+  })
+
+  for (const [name, short, follows] of [
+    ['leaves the end', 260, false],
+    ['ends within reach of the new end', 40, true]
+  ] as const)
+    it(`takes a drag during the ease that ${name}`, async function () {
+      const pane = await insetPane()
+      await pane.openDrawer(DRAWER)
+      await pane.ease(pane.end + 80)
+      await pane.dragTo(pane.end - 60)
+      expect(pane.latestShown()).equals(true)
+      await pane.dragTo(pane.end + DRAWER - short)
+      await expectFollows(pane, follows)
+    })
 
   it('keeps following a wheel notch smaller than the threshold at the end', async function () {
     const pane = await insetPane()

@@ -1,0 +1,765 @@
+import Module from 'node:module'
+
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+
+import type {
+  ChatHistoryHandle,
+  ChatHistoryKeyboard,
+  ChatHistoryListProps
+} from './chatHistoryListTypes'
+import type {
+  ComposerLift,
+  ComposerLiftOptions,
+  LiftMotion
+} from './composerLiftModel'
+
+/**
+ * An Android phone's conversation over stand-ins for React Native,
+ * keyboard-controller, Reanimated and Legend List, on a clock the test turns:
+ * the lift and the history's end are the real modules, and each `frame` is
+ * one frame of the UI thread. The scroll view is as late as a phone's: a new
+ * inset is there for the next frame's scroll, and an offset is heard a frame
+ * after it changed.
+ */
+
+const GAP = 16
+const HALF = GAP / 2
+/** The gap between the composer's row and its drawer. */
+const PANEL_GAP = 4
+const CONTROLS = 52
+const WINDOW = 800
+/** The composer's `bottom` at rest, above a tab bar. */
+export const REST = 100
+
+interface Timing {
+  timing: true
+  to: number
+  duration: number
+  easing: (progress: number) => number
+  reduceMotion: unknown
+  done?: (finished: boolean) => void
+}
+
+interface Shared {
+  value: unknown
+}
+
+interface Place {
+  y: number
+  opacity: number
+}
+
+/** The keyboard and drawer as React knows them, and the conversation's frame. */
+export interface PhoneState {
+  active: boolean
+  /** The picker is open. */
+  panel: boolean
+  returning: boolean
+  handoff: boolean
+  /** The software keyboard's height, as `keyboardDidShow` gave it. */
+  keyboard: number | undefined
+  /** The docked keyboard measured in this conversation. */
+  dock: number | undefined
+  canAttach: boolean
+  rest: number
+  /** How far the conversation's frame ends above the window's foot. */
+  under: number
+  controls: number
+  content: number
+}
+
+const CLOSED: PhoneState = {
+  active: true,
+  panel: false,
+  returning: false,
+  handoff: false,
+  keyboard: undefined,
+  dock: undefined,
+  canAttach: true,
+  rest: REST,
+  under: 0,
+  controls: CONTROLS,
+  content: 2000
+}
+
+function viewportOf(
+  state: PhoneState,
+  height: number
+): ComposerLiftOptions['viewport'] {
+  const panel = state.panel || state.returning
+  const handoff = panel && state.handoff
+  const over = (keyboard: number): number => Math.max(0, keyboard - state.under)
+  const overlap = handoff ? 0 : over(state.keyboard ?? 0)
+  const composerBottom =
+    panel || state.keyboard != null ? overlap + HALF : state.rest
+  return {
+    composerBottom,
+    contentBottom: composerBottom + height + GAP,
+    restBottom: state.rest,
+    rideOffset: state.rest - HALF + state.under,
+    dockedOverlap: state.dock == null ? undefined : over(state.dock),
+    attachmentPanelHeight: Math.max(
+      0,
+      (state.dock == null ? 260 : over(state.dock)) -
+        overlap -
+        (handoff ? PANEL_GAP : 0)
+    ),
+    softwareKeyboardOpen: state.keyboard != null,
+    returningToKeyboard: state.returning
+  }
+}
+
+/** One step of the field and what goes with it. */
+export interface Step {
+  /** The field's foot above the frame's foot. */
+  foot: number
+  /** The drawer's top above the frame's foot. */
+  panelTop: number
+  /** The foot of Go to latest and the notice above the frame's foot. */
+  controls: number
+  /** The last row's foot above the frame's foot. */
+  rows: number
+  opacity: number
+  historyOpacity: number
+  leaving: boolean
+  drawer: number
+}
+
+export interface Phone {
+  lift: () => ComposerLift
+  /** Commits a change of what React knows. */
+  set: (change: Partial<PhoneState>) => Promise<void>
+  /** One 10 ms frame, or as many as `ms` holds; every step is returned. */
+  run: (ms?: number) => Promise<Step[]>
+  keyboard: (
+    event: 'onStart' | 'onMove' | 'onInteractive' | 'onEnd',
+    height: number,
+    progress?: number
+  ) => Promise<Step>
+  /** Moves the keyboard from one height to another, a frame at a time. */
+  slide: (from: number, to: number, end?: boolean) => Promise<Step[]>
+  step: () => Step
+  list: () => Record<string, any>
+  handle: () => ChatHistoryHandle
+  history: () => ChatHistoryKeyboard
+  /** The finger moves the list. */
+  drag: (offset: number) => Promise<void>
+  /** The offsets the hook wrote, and Legend's own scrolls. */
+  writes: string[]
+  /** Every change of the list's inset. */
+  insets: number[]
+  offset: () => number
+  /** Lets Legend's held animated scroll end. */
+  landLatest: () => Promise<void>
+  reduce: (reduced: boolean) => Promise<void>
+  timers: () => number
+  unmount: () => Promise<void>
+  restore: () => void
+  enabled: boolean[]
+  modules: { ComposerLift: any; ChatHistoryList: any }
+}
+
+export async function openPhone(
+  options: {
+    os?: 'android' | 'ios'
+    state?: Partial<PhoneState>
+    reduced?: boolean
+  } = {}
+): Promise<Phone> {
+  const os = options.os ?? 'android'
+  let state: PhoneState = { ...CLOSED, ...options.state }
+  let now = 1_000_000
+  let reduced = options.reduced ?? false
+  const saved = new Map<string, NodeJS.Module | undefined>()
+  const load = (name: string, exports?: object): void => {
+    const path = require.resolve(name)
+    if (!saved.has(path)) saved.set(path, require.cache[path])
+    if (exports == null) {
+      Reflect.deleteProperty(require.cache, path)
+      return
+    }
+    const module = new Module(path)
+    module.filename = path
+    module.loaded = true
+    module.exports = exports
+    require.cache[path] = module
+  }
+
+  // The clock: frames, eases, reactions and the long timers.
+  const running = new Map<
+    object,
+    { animation: Timing; from: number; since: number; set: (v: number) => void }
+  >()
+  let frames: Array<() => void> = []
+  let toReact: Array<() => void> = []
+  const reactions = new Set<{ run: () => void }>()
+  const timers = new Map<number, { at: number; run: () => void }>()
+  let timerId = 1e9
+  const clock = {
+    now: Date.now,
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+    raf: globalThis.requestAnimationFrame
+  }
+  Date.now = () => now
+  globalThis.requestAnimationFrame = callback => {
+    frames.push(() => {
+      callback(now)
+    })
+    return 0
+  }
+  globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: any[]) => {
+    if ((ms ?? 0) < 100) return clock.setTimeout(run, ms, ...rest)
+    timers.set(++timerId, { at: now + ms!, run })
+    return timerId
+  }) as typeof globalThis.setTimeout
+  globalThis.clearTimeout = id => {
+    if (typeof id === 'number' && timers.delete(id)) return
+    clock.clearTimeout(id as never)
+  }
+
+  const shared = (initial: unknown): Shared => {
+    let current = initial
+    const self = {
+      get value() {
+        return current
+      },
+      set value(next: unknown) {
+        const animation = next as Timing | null
+        const old = running.get(self)
+        running.delete(self)
+        if (animation?.timing === true)
+          running.set(self, {
+            animation,
+            from: current as number,
+            since: now,
+            set: value => {
+              current = value
+            }
+          })
+        else current = next
+        old?.animation.done?.(false)
+      }
+    }
+    return self
+  }
+  const flush = (): void => {
+    for (const reaction of [...reactions]) reaction.run()
+  }
+  const useReaction = (
+    prepare: () => unknown,
+    react: (value: any, before: any) => void
+  ): void => {
+    const latest = React.useRef({ prepare, react })
+    latest.current = { prepare, react }
+    React.useEffect(() => {
+      let before: unknown = null
+      let text: string | undefined
+      const one = {
+        run: () => {
+          const value = latest.current.prepare()
+          const next = JSON.stringify(value)
+          if (next === text) return
+          text = next
+          latest.current.react(value, before)
+          before = value
+        }
+      }
+      reactions.add(one)
+      one.run()
+      return () => {
+        reactions.delete(one)
+      }
+    }, [])
+  }
+  const useRead = (derive: () => unknown): { value: unknown } => {
+    const latest = React.useRef(derive)
+    latest.current = derive
+    return React.useRef({
+      get value() {
+        return latest.current()
+      }
+    }).current
+  }
+
+  // The native scroll view.
+  const native = { offset: 0, inset: 0 }
+  const heard: Shared[] = []
+  const viewportHeight = (): number => WINDOW - state.under
+  const range = (): number =>
+    Math.max(0, state.content - viewportHeight() + native.inset)
+  const writes: string[] = []
+  const insets: number[] = []
+  const scrollView = {
+    scrollTo: ({ y }: { y: number }) => {
+      native.offset = Math.min(Math.max(0, y), range())
+    }
+  }
+  let landing: (() => void) | undefined
+  let listProps: Record<string, any> = {}
+  const legend = {
+    getNativeScrollRef: () => scrollView,
+    getScrollableNode: () => scrollView,
+    scrollToEnd: async (how?: { animated?: boolean }) => {
+      writes.push(`list ${how?.animated === true ? 'animated' : 'at once'}`)
+      if (how?.animated === true)
+        await new Promise<void>(resolve => {
+          landing = resolve
+        })
+      native.offset = range()
+    },
+    scrollToOffset: async () => {},
+    getState: () => ({ scroll: native.offset, listen: () => () => {} })
+  }
+
+  const handlers = new Set<Record<string, (event: object) => void>>()
+  const motion = new Set<(value: boolean) => void>()
+  const enabled: boolean[] = []
+  const controller = {
+    setEnabled: (on: boolean) => {
+      enabled.push(on)
+    }
+  }
+  const animatedRef = (): unknown => {
+    let node: unknown = null
+    return Object.assign(
+      (next?: unknown) => {
+        if (next !== undefined) node = next
+        return node
+      },
+      { current: null, observe: () => () => {} }
+    )
+  }
+  const plain = (props: any): React.ReactElement =>
+    React.createElement('div', null, props.children)
+
+  // The lifted views on the screen: where each one's style puts it.
+  const views = new Map<string, () => Place>()
+  const placeOf = (style: any): Place => ({
+    y: style?.transform?.[0].translateY ?? 0,
+    opacity: style?.opacity ?? 1
+  })
+  const AnimatedView = (props: any): React.ReactElement => {
+    const latest = React.useRef<any[]>([])
+    latest.current = [props.style].flat(3)
+    const name: string = props.testID ?? 'history'
+    React.useLayoutEffect(() => {
+      views.set(name, () =>
+        placeOf(
+          latest.current.find(one => one != null && 'value' in one)?.value
+        )
+      )
+      return () => {
+        views.delete(name)
+      }
+    }, [name])
+    return plain(props)
+  }
+
+  load('react-native', {
+    Platform: { OS: os },
+    View: plain,
+    AccessibilityInfo: {
+      isReduceMotionEnabled: async () => reduced,
+      addEventListener: (_: string, listener: (value: boolean) => void) => {
+        motion.add(listener)
+        return { remove: () => motion.delete(listener) }
+      }
+    }
+  })
+  const builder = { duration: () => ({ reduceMotion: () => ({}) }) }
+  load('react-native-reanimated', {
+    __esModule: true,
+    default: { View: AnimatedView },
+    ReduceMotion: { Never: 'never' },
+    Easing: { bezierFn: () => (t: number) => 1 - (1 - t) ** 3 },
+    FadeIn: builder,
+    FadeOut: builder,
+    FadingTransition: builder,
+    useSharedValue: (initial: unknown) =>
+      React.useState(() => shared(initial))[0],
+    useDerivedValue: useRead,
+    useAnimatedStyle: useRead,
+    useAnimatedReaction: useReaction,
+    useAnimatedRef: () => React.useState(animatedRef)[0],
+    useScrollOffset: (_: unknown, offset?: Shared) => {
+      React.useEffect(() => {
+        if (offset != null) heard.push(offset)
+        return () => {
+          heard.length = 0
+        }
+      }, [offset])
+    },
+    scrollTo: (view: () => typeof scrollView, _x: number, y: number) => {
+      writes.push(`end ${Math.round(y * 100) / 100}`)
+      view().scrollTo({ y })
+    },
+    withTiming: (
+      to: number,
+      config: Pick<Timing, 'duration' | 'easing' | 'reduceMotion'>,
+      done?: Timing['done']
+    ): Timing => {
+      if (config.reduceMotion !== 'never') throw new Error('asks the system')
+      return { timing: true, to, ...config, done }
+    }
+  })
+  load('react-native-worklets', {
+    scheduleOnUI: (run: (...args: any[]) => void, ...args: any[]) => {
+      run(...args)
+      flush()
+    },
+    scheduleOnRN: (run: (...args: any[]) => void, ...args: any[]) => {
+      toReact.push(() => {
+        run(...args)
+      })
+    }
+  })
+  load('react-native-keyboard-controller', {
+    useGenericKeyboardHandler: (handler: any) => {
+      React.useLayoutEffect(() => {
+        handlers.add(handler)
+        return () => {
+          handlers.delete(handler)
+        }
+      }, [handler])
+    },
+    useReanimatedKeyboardAnimation: () => ({}),
+    useKeyboardController: () => controller,
+    KeyboardController: { isVisible: () => false },
+    KeyboardEvents: { addListener: () => ({ remove: () => {} }) },
+    KeyboardProvider: plain
+  })
+  load('@legendapp/list/keyboard', {
+    KeyboardAwareLegendList: React.forwardRef(
+      (props: Record<string, unknown>, ref: React.Ref<unknown>) => {
+        listProps = props
+        React.useImperativeHandle(ref, () => legend)
+        return null
+      }
+    ),
+    useKeyboardChatComposerInset: () => ({
+      contentInsetEndAdjustment: shared(CONTROLS),
+      onComposerLayout: () => {}
+    }),
+    useKeyboardScrollToEnd: () => ({
+      freeze: shared(false),
+      scrollMessageToEnd: async () => {
+        writes.push('library')
+      }
+    })
+  })
+  load('../theme/ThemeContext', {
+    useTheme: () => ({ rem: (n: number) => n * 16, spaceXsRem: 0.25 })
+  })
+  for (const name of [
+    '../components/presenceMotion',
+    '../components/useMotionPreference',
+    '../components/keyboardControllerOwner.native',
+    '../screens/SearchDock.native',
+    './composerLiftModel',
+    './ComposerLift.native',
+    './ChatHistoryList.native'
+  ])
+    load(name)
+  const modules = {
+    ComposerLift: await import('./ComposerLift.native'),
+    ChatHistoryList: await import('./ChatHistoryList.native')
+  }
+
+  // The screen's part: what it hands the lift and the list, and the layout
+  // that follows a commit.
+  let lift: ComposerLift
+  let keyboard: ChatHistoryKeyboard
+  let drawer = 0
+  let change: (next: PhoneState) => void = () => {}
+  const handle = React.createRef<ChatHistoryHandle>()
+  function Screen(): React.ReactElement {
+    const [shown, setShown] = React.useState(state)
+    change = setShown
+    const [size, setSize] = React.useState({
+      height: CONTROLS,
+      drawer: 0
+    })
+    const viewport = viewportOf(shown, size.height)
+    const drawn = shown.canAttach && (shown.panel || shown.returning)
+    lift = modules.ComposerLift.useComposerLift({
+      viewport,
+      size,
+      drawn,
+      active: shown.active
+    })
+    drawer = drawn || lift.drawerLeaving ? lift.drawerHeight + PANEL_GAP : 0
+    const share = drawer
+    const { onBandLayout } = lift
+    React.useLayoutEffect(() => {
+      const height = shown.controls + share
+      const event = { nativeEvent: { layout: { height } } }
+      onBandLayout(event as never, share)
+      setSize(before =>
+        before.height === height && before.drawer === share
+          ? before
+          : { height, drawer: share }
+      )
+    }, [shown.controls, share, onBandLayout])
+    keyboard = modules.ChatHistoryList.useChatHistoryKeyboard({
+      closedClearance: REST + GAP,
+      keyboardOffset: REST - HALF,
+      active: shown.active,
+      lift: lift.history
+    })
+    const noop = (): void => {}
+    const props: ChatHistoryListProps<string> = {
+      listRef: handle,
+      testID: 'chat-message-history',
+      data: [],
+      keyOf: id => id,
+      renderItem: id => React.createElement('div', { key: id }),
+      extraData: undefined,
+      header: null,
+      footer: null,
+      estimatedItemSize: 64,
+      estimatedListSize: { width: 390, height: WINDOW },
+      style: undefined,
+      contentContainerStyle: undefined,
+      keyboardShouldPersistTaps: 'handled',
+      onScroll: noop,
+      onScrollBeginDrag: noop,
+      onScrollEndDrag: noop,
+      onMomentumScrollBegin: noop,
+      onMomentumScrollEnd: noop,
+      onLayout: noop,
+      onContentSizeChange: noop,
+      keyboard: keyboard.listProps
+    }
+    const faded = {
+      fade: lift.fade,
+      children: React.createElement(
+        modules.ChatHistoryList.ChatHistoryList<string>,
+        props
+      )
+    }
+    const lifted = (
+      testID: string,
+      motion: LiftMotion | undefined
+    ): React.ReactElement =>
+      React.createElement(modules.ComposerLift.LiftedView, {
+        key: testID,
+        testID,
+        lift: motion
+      })
+    return React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(modules.ComposerLift.FadedHistory, faded),
+      lifted('band', lift.raised),
+      lifted('controls', lift.raised),
+      lifted('panel', lift.panel)
+    )
+  }
+
+  const step = (): Step => {
+    const shown = (name: string): Place =>
+      views.get(name)?.() ?? placeOf(undefined)
+    const band = shown('band')
+    const foot = lift.bandBottom + drawer - band.y
+    return {
+      foot,
+      panelTop: foot - shown('panel').y,
+      controls: lift.controlsBottom - shown('controls').y,
+      rows: native.offset + viewportHeight() - state.content,
+      opacity: band.opacity,
+      historyOpacity: shown('history').opacity,
+      leaving: lift.drawerLeaving,
+      drawer
+    }
+  }
+  const insetNow = (): number =>
+    (listProps.contentInsetEndAdjustment as { value: number }).value
+  const takeInset = (): void => {
+    const inset = insetNow()
+    if (insets.at(-1) !== inset) insets.push(inset)
+    // The native view keeps its offset when its inset shrinks.
+    native.inset = inset
+  }
+  /** What the UI thread asked of React, and the commits it makes. */
+  const settle = async (): Promise<void> => {
+    await act(async () => {
+      while (toReact.length > 0) {
+        const asked = toReact
+        toReact = []
+        for (const run of asked) run()
+        await Promise.resolve()
+      }
+    })
+    flush()
+    takeInset()
+  }
+  const frame = async (): Promise<Step> => {
+    now += 10
+    for (const offset of heard) offset.value = native.offset
+    const due = frames
+    frames = []
+    for (const run of due) run()
+    for (const [target, one] of [...running]) {
+      const { animation, from, since, set } = one
+      const progress = Math.min(1, (now - since) / animation.duration)
+      set(from + (animation.to - from) * animation.easing(progress))
+      if (progress < 1) continue
+      if (running.get(target) === one) running.delete(target)
+      set(animation.to)
+      animation.done?.(true)
+    }
+    flush()
+    await act(async () => {
+      for (const [id, timer] of [...timers])
+        if (timer.at <= now) {
+          timers.delete(id)
+          timer.run()
+        }
+    })
+    await settle()
+    return step()
+  }
+
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root: Root = createRoot(host)
+  await act(async () => {
+    root.render(React.createElement(Screen))
+  })
+  const layout = async (): Promise<void> => {
+    await act(async () => {
+      listProps.onLayout({
+        nativeEvent: { layout: { height: viewportHeight() } }
+      })
+      listProps.onContentSizeChange(390, state.content)
+    })
+    flush()
+  }
+  await layout()
+  await settle()
+  native.offset = range()
+  await frame()
+
+  const phone: Phone = {
+    lift: () => lift,
+    set: async next => {
+      const before = state
+      state = { ...state, ...next }
+      await act(async () => {
+        change(state)
+      })
+      if (before.content !== state.content || before.under !== state.under)
+        await layout()
+      await settle()
+    },
+    run: async (ms = 10) => {
+      const steps: Step[] = []
+      for (let at = 0; at < ms; at += 10) steps.push(await frame())
+      return steps
+    },
+    keyboard: async (event, height, progress) => {
+      for (const handler of [...handlers])
+        handler[event]({ height, progress: progress ?? (height > 0 ? 1 : 0) })
+      flush()
+      return await frame()
+    },
+    slide: async (from, to, end = true) => {
+      const steps = [await phone.keyboard('onStart', to)]
+      const full = Math.max(from, to)
+      for (let at = 1; at <= 10; at++) {
+        const height = from + ((to - from) * at) / 10
+        steps.push(await phone.keyboard('onMove', height, height / full))
+      }
+      if (end) steps.push(await phone.keyboard('onEnd', to))
+      return steps
+    },
+    step,
+    list: () => listProps,
+    handle: () => handle.current!,
+    history: () => keyboard,
+    drag: async offset => {
+      native.offset = Math.min(Math.max(0, offset), range())
+      await frame()
+    },
+    writes,
+    insets,
+    offset: () => native.offset,
+    landLatest: async () => {
+      await act(async () => {
+        landing?.()
+        await Promise.resolve()
+      })
+      await settle()
+    },
+    reduce: async next => {
+      reduced = next
+      await act(async () => {
+        for (const tell of motion) tell(next)
+      })
+    },
+    timers: () => timers.size,
+    unmount: async () => {
+      await act(async () => {
+        root.unmount()
+      })
+    },
+    restore: () => {
+      host.remove()
+      Date.now = clock.now
+      globalThis.setTimeout = clock.setTimeout
+      globalThis.clearTimeout = clock.clearTimeout
+      globalThis.requestAnimationFrame = clock.raf
+      for (const [path, module] of saved) {
+        if (module != null) require.cache[path] = module
+        else Reflect.deleteProperty(require.cache, path)
+      }
+    },
+    enabled,
+    modules
+  }
+  return phone
+}
+
+/** The largest move between one step and the next. */
+export function largestMove(steps: Step[]): number {
+  let most = 0
+  for (let at = 1; at < steps.length; at++)
+    most = Math.max(most, Math.abs(steps[at].foot - steps[at - 1].foot))
+  return most
+}
+
+/** Opens the keyboard as Android does: React hears of its end at the start. */
+export async function showKeyboard(
+  phone: Phone,
+  height = 300
+): Promise<Step[]> {
+  const steps = [await phone.keyboard('onStart', height)]
+  await phone.set({
+    keyboard: height,
+    dock: height,
+    returning: false,
+    panel: false
+  })
+  steps.push(phone.step())
+  for (let at = 1; at <= 10; at++)
+    steps.push(await phone.keyboard('onMove', (height * at) / 10, at / 10))
+  steps.push(await phone.keyboard('onEnd', height))
+  return [...steps, ...(await phone.run(30))]
+}
+
+/** Closes it the same way. */
+export async function hideKeyboard(
+  phone: Phone,
+  height = 300,
+  change: Partial<PhoneState> = {}
+): Promise<Step[]> {
+  const steps = [await phone.keyboard('onStart', 0)]
+  await phone.set({ keyboard: undefined, ...change })
+  steps.push(phone.step())
+  for (let at = 9; at >= 0; at--)
+    steps.push(await phone.keyboard('onMove', (height * at) / 10, at / 10))
+  steps.push(await phone.keyboard('onEnd', 0))
+  return [...steps, ...(await phone.run(30))]
+}

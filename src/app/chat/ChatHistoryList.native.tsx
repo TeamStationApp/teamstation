@@ -17,10 +17,16 @@ import {
   KeyboardProvider
 } from 'react-native-keyboard-controller'
 import {
+  type AnimatedRef,
+  scrollTo,
   type SharedValue,
+  useAnimatedReaction,
+  useAnimatedRef,
   useDerivedValue,
+  useScrollOffset,
   useSharedValue
 } from 'react-native-reanimated'
+import { scheduleOnUI } from 'react-native-worklets'
 
 // A phone-only module, so it takes the phone's owner by name.
 import { useKeyboardControllerOwner } from '../components/keyboardControllerOwner.native'
@@ -30,6 +36,8 @@ import type {
   ChatHistoryKeyboardOptions,
   ChatHistoryListProps
 } from './chatHistoryListTypes'
+import type { HistoryLift } from './ComposerLift.native'
+import { FOLLOW_THRESHOLD, scrollOf } from './composerLiftModel'
 
 export type { ChatHistoryHandle } from './chatHistoryListTypes'
 
@@ -37,6 +45,8 @@ interface NativeKeyboardProps {
   contentInsetEndAdjustment: SharedValue<number>
   freeze: SharedValue<boolean>
   keyboardOffset: number
+  /** Android: the list's side of an end that follows the composer's lift. */
+  end?: HistoryEnd
 }
 
 interface NativeScroll {
@@ -64,6 +74,14 @@ export function ChatHistoryList<T>(
   }
   const scroll = (): NativeScroll | undefined =>
     list.current?.getNativeScrollRef() ?? undefined
+  const keys = props.keyboard as NativeKeyboardProps | undefined
+  const end = keys?.end
+  const liftedEnd = useRef(end)
+  liftedEnd.current = end
+  useLayoutEffect(() => {
+    end?.view(scroll())
+  }, [end])
+  useScrollOffset(end?.view ?? null, end?.offset)
   useImperativeHandle(
     props.listRef,
     (): ChatHistoryHandle => ({
@@ -81,6 +99,12 @@ export function ChatHistoryList<T>(
       },
       scrollToEnd: options => {
         list.current?.scrollToEnd(options).catch(() => undefined)
+        liftedEnd.current?.sent()
+      },
+      scrollToLatest: async () => {
+        await list.current
+          ?.scrollToEnd({ animated: true })
+          .catch(() => undefined)
       },
       // The native list measures each container in the same layout pass.
       reportRowHeight: () => {},
@@ -94,21 +118,13 @@ export function ChatHistoryList<T>(
     }),
     []
   )
-  // On Android the scroll view's raw content height includes the floating
-  // composer's inset. Legend knows when the last row is already at the end.
-  const [atInsetAdjustedEnd, setAtInsetAdjustedEnd] = useState(false)
-  useLayoutEffect(() => {
-    if (Platform.OS !== 'android') return
-    const state = list.current?.getState()
-    if (state == null) return
-    setAtInsetAdjustedEnd(state.isAtEnd)
-    return state.listen('isAtEnd', setAtInsetAdjustedEnd)
-  }, [])
   const positions = useRef(props.onPositions)
   positions.current = props.onPositions
   useEffect(
     () =>
       list.current?.getState().listen('lastPositionUpdate', () => {
+        const at = list.current?.getState().scroll
+        if (at != null) liftedEnd.current?.opened(at)
         positions.current?.()
       }),
     []
@@ -122,10 +138,9 @@ export function ChatHistoryList<T>(
     header,
     footer,
     onPositions: _onPositions,
-    keyboard,
+    keyboard: _keyboard,
     ...rest
   } = props
-  const keys = keyboard as NativeKeyboardProps | undefined
   return (
     <KeyboardAwareLegendList
       {...rest}
@@ -143,7 +158,7 @@ export function ChatHistoryList<T>(
       ListFooterComponent={footer}
       maintainVisibleContentPosition={{ size: true, data: false }}
       recycleItems={false}
-      keyboardLiftBehavior={atInsetAdjustedEnd ? 'always' : 'whenAtEnd'}
+      keyboardLiftBehavior="whenAtEnd"
       // The list itself reads every frame; the reader's bookkeeping keeps the
       // pace the history's ScrollView had before virtualization.
       scrollEventThrottle={100}
@@ -154,8 +169,351 @@ export function ChatHistoryList<T>(
             freeze: keys.freeze,
             keyboardOffset: keys.keyboardOffset
           })}
+      {...(end == null ? {} : readerEvents(props, end))}
     />
   )
+}
+
+/** The reader's own events, told to the end before the screen's handlers. */
+function readerEvents<T>(
+  props: ChatHistoryListProps<T>,
+  end: HistoryEnd
+): Pick<
+  ChatHistoryListProps<T>,
+  | 'onContentSizeChange'
+  | 'onLayout'
+  | 'onMomentumScrollEnd'
+  | 'onScrollBeginDrag'
+  | 'onScrollEndDrag'
+  | 'onTouchEnd'
+> {
+  return {
+    onContentSizeChange: (width, height) => {
+      end.content.value = height
+      props.onContentSizeChange(width, height)
+    },
+    onLayout: event => {
+      end.viewport.value = event.nativeEvent.layout.height
+      props.onLayout(event)
+    },
+    onScrollBeginDrag: event => {
+      end.dragged()
+      props.onScrollBeginDrag(event)
+    },
+    onScrollEndDrag: event => {
+      end.letGo()
+      props.onScrollEndDrag(event)
+    },
+    onMomentumScrollEnd: event => {
+      end.settled()
+      props.onMomentumScrollEnd(event)
+    },
+    onTouchEnd: () => {
+      end.settled()
+      props.onTouchEnd?.()
+    }
+  }
+}
+
+/**
+ * A finger on the list that has sent no scroll event for this long is held
+ * still, or Android took the drag away without saying so.
+ */
+const STILL_MS = 100
+
+/** What the list tells the end that follows the composer's lift. */
+interface HistoryEnd {
+  /** The list's native scroll view. */
+  view: AnimatedRef<any>
+  offset: SharedValue<number>
+  content: SharedValue<number>
+  viewport: SharedValue<number>
+  /** The reader began a drag. */
+  dragged: () => void
+  /** The finger left the list; its momentum is still the reader's. */
+  letGo: () => void
+  /** The momentum is over, or a tap stopped it. */
+  settled: () => void
+  /** The screen sent the reader to the end. */
+  sent: () => void
+  /** Where the list opened, which it need not report as a scroll. */
+  opened: (offset: number) => void
+}
+
+/** Everything the end's place depends on, read together in one frame. */
+interface EndFrame {
+  end: number
+  running: boolean
+  peak: number
+  opened: number
+  content: number
+  viewport: number
+}
+
+interface EndValues {
+  view: AnimatedRef<any>
+  offset: SharedValue<number>
+  /** The offset the list opened at, read until its first scroll event. */
+  openedAt: SharedValue<number>
+  inset: SharedValue<number>
+  frame: SharedValue<EndFrame | null>
+  /** How far from the end a followed reader stays; null follows nobody. */
+  distance: SharedValue<number | null>
+  drag: SharedValue<'none' | 'finger' | 'momentum'>
+  dragSince: SharedValue<number>
+  lastScroll: SharedValue<number>
+  /** The Go to latest scroll now running, or 0. */
+  latest: SharedValue<number>
+}
+
+/** The history's end on Android, all of it on the UI thread. */
+function endWorklets(values: EndValues): {
+  step: (now: EndFrame) => void
+  dragged: () => void
+  letGo: () => void
+  settled: () => void
+  sent: () => void
+  beginLatest: (id: number) => void
+  endLatest: (id: number) => void
+} {
+  const {
+    view,
+    offset,
+    openedAt,
+    inset,
+    frame,
+    distance,
+    drag,
+    dragSince,
+    lastScroll,
+    latest
+  } = values
+
+  const offsetNow = (): number => {
+    'worklet'
+    return lastScroll.value === 0 ? openedAt.value : offset.value
+  }
+
+  /** A reader near enough to the end to be kept where they are from it. */
+  const record = (at: EndFrame): void => {
+    'worklet'
+    const away = Math.max(0, at.content - at.viewport + at.end - offsetNow())
+    distance.value =
+      at.content > 0 && at.viewport > 0 && away <= FOLLOW_THRESHOLD
+        ? away
+        : null
+  }
+
+  const place = (): void => {
+    'worklet'
+    const now = frame.value
+    if (now == null || now.content <= 0 || now.viewport <= 0) return
+    // An animated scroll to the end is on its way there itself.
+    if (latest.value !== 0 || (view as () => unknown)() == null) return
+    const followed = distance.value
+    const target = scrollOf({ ...now, distance: followed ?? 0 })
+    // Anyone else is only brought back from past the end: the native view
+    // keeps its offset when its padding shrinks.
+    if (followed != null || offsetNow() > target + 0.5)
+      scrollTo(view, 0, target, false)
+  }
+
+  /** Once more, when the new range and the list's own scroll are native. */
+  const placeAgain = (): void => {
+    'worklet'
+    requestAnimationFrame(() => {
+      'worklet'
+      if (distance.value == null) return
+      place()
+      if (frame.value?.running !== true) distance.value = null
+    })
+  }
+
+  const step = (now: EndFrame): void => {
+    'worklet'
+    const before = frame.value
+    frame.value = now
+    if (before == null) {
+      inset.value = now.end
+      return
+    }
+    if (
+      now.opened !== before.opened &&
+      drag.value === 'finger' &&
+      Date.now() - Math.max(lastScroll.value, dragSince.value) >= STILL_MS
+    ) {
+      drag.value = 'none'
+      record(before)
+    }
+    const moved = now.end !== before.end
+    const began = now.running && !before.running
+    const ended = !now.running && before.running
+    if (
+      drag.value === 'none' &&
+      distance.value == null &&
+      (began || (moved && !now.running && !ended))
+    )
+      record(before)
+    // The room for a motion is there from its start: the list hears of its
+    // inset at the ends of a motion, and on each frame only under a finger.
+    if (!now.running || drag.value !== 'none') inset.value = now.end
+    else
+      inset.value = Math.max(
+        now.end,
+        now.peak,
+        began ? before.end : inset.value
+      )
+    if (!now.running && !ended && !moved) return
+    place()
+    if (!now.running || now.content !== before.content) placeAgain()
+  }
+
+  const dragged = (): void => {
+    'worklet'
+    drag.value = 'finger'
+    dragSince.value = Date.now()
+    distance.value = null
+    latest.value = 0
+    if (frame.value != null) inset.value = frame.value.end
+  }
+
+  const letGo = (): void => {
+    'worklet'
+    if (drag.value === 'finger') drag.value = 'momentum'
+  }
+
+  const settled = (): void => {
+    'worklet'
+    if (drag.value === 'none') return
+    drag.value = 'none'
+    const now = frame.value
+    if (now?.running !== true) return
+    record(now)
+    inset.value = Math.max(now.end, now.peak)
+    place()
+  }
+
+  const sent = (): void => {
+    'worklet'
+    if (frame.value?.running !== true || drag.value !== 'none') return
+    distance.value = 0
+    place()
+    placeAgain()
+  }
+
+  const beginLatest = (id: number): void => {
+    'worklet'
+    latest.value = id
+    drag.value = 'none'
+    distance.value = null
+  }
+
+  const endLatest = (id: number): void => {
+    'worklet'
+    if (latest.value !== id) return
+    latest.value = 0
+    distance.value = 0
+    place()
+    placeAgain()
+  }
+
+  return { step, dragged, letGo, settled, sent, beginLatest, endLatest }
+}
+
+/**
+ * On Android the history ends where the composer's lift says, in the same
+ * frame: this owns the list's end inset and, for a reader at the end, its
+ * scroll. Without a lift (iOS) it does nothing.
+ */
+function useLiftedEnd(
+  lift: HistoryLift | undefined,
+  closedClearance: number
+): {
+  inset: SharedValue<number>
+  list: HistoryEnd | undefined
+  toLatest: (list: ChatHistoryHandle | null) => void
+} {
+  const values: EndValues = {
+    view: useAnimatedRef<any>(),
+    offset: useSharedValue(0),
+    openedAt: useSharedValue(0),
+    inset: useSharedValue(closedClearance),
+    frame: useSharedValue<EndFrame | null>(null),
+    distance: useSharedValue<number | null>(null),
+    drag: useSharedValue<'none' | 'finger' | 'momentum'>('none'),
+    dragSince: useSharedValue(0),
+    lastScroll: useSharedValue(0),
+    latest: useSharedValue(0)
+  }
+  const { offset, openedAt, inset, lastScroll } = values
+  const content = useSharedValue(0)
+  const viewport = useSharedValue(0)
+  const jumps = useRef(0)
+  const [ui] = useState(() => {
+    const worklets = endWorklets(values)
+    const list: HistoryEnd = {
+      view: values.view,
+      offset,
+      content,
+      viewport,
+      dragged: () => {
+        scheduleOnUI(worklets.dragged)
+      },
+      letGo: () => {
+        scheduleOnUI(worklets.letGo)
+      },
+      settled: () => {
+        scheduleOnUI(worklets.settled)
+      },
+      sent: () => {
+        scheduleOnUI(worklets.sent)
+      },
+      opened: at => {
+        openedAt.value = at
+      }
+    }
+    const toLatest = (handle: ChatHistoryHandle | null): void => {
+      const id = ++jumps.current
+      scheduleOnUI(worklets.beginLatest, id)
+      const over = (): void => {
+        scheduleOnUI(worklets.endLatest, id)
+      }
+      Promise.resolve(handle?.scrollToLatest?.()).then(over, over)
+    }
+    return { step: worklets.step, list, toLatest }
+  })
+  const { step } = ui
+  const end = lift?.end
+  const running = lift?.running
+  const peak = lift?.peak
+  const opened = lift?.opened
+  useAnimatedReaction(
+    (): EndFrame | null =>
+      end == null || running == null || peak == null || opened == null
+        ? null
+        : {
+            end: end.value,
+            running: running.value,
+            peak: peak.value,
+            opened: opened.value,
+            content: content.value,
+            viewport: viewport.value
+          },
+    now => {
+      if (now != null) step(now)
+    }
+  )
+  useAnimatedReaction(
+    () => offset.value,
+    (now, before) => {
+      if (before != null && now !== before) lastScroll.value = Date.now()
+    }
+  )
+  return {
+    inset,
+    list: lift == null ? undefined : ui.list,
+    toLatest: ui.toLatest
+  }
 }
 
 /** The scroll view's inset already holds the composer and the keyboard. */
@@ -233,9 +591,18 @@ export function useChatHistoryKeyboard(
     () => heldInset.value != null || freeze.value
   )
   useKeyboardControllerOwner(options.active)
+  const lift = options.lift as HistoryLift | undefined
+  const {
+    inset,
+    list: end,
+    toLatest
+  } = useLiftedEnd(lift, options.closedClearance)
+  // The library then writes neither padding nor scroll of its own.
+  const frozen = useSharedValue(true)
   return {
     composerRef,
     holdKeyboardInset: () => {
+      if (end != null) return
       holdingInset.current = true
       heldInset.value = contentInsetEndAdjustment.value + clearance.value
     },
@@ -245,13 +612,18 @@ export function useChatHistoryKeyboard(
     },
     listProps: {
       // Read only by the scroll view's worklets.
-      contentInsetEndAdjustment: endInset,
-      freeze: freezeInset,
-      keyboardOffset: options.keyboardOffset
+      contentInsetEndAdjustment: end == null ? endInset : inset,
+      freeze: end == null ? freezeInset : frozen,
+      keyboardOffset: options.keyboardOffset,
+      end
     } satisfies NativeKeyboardProps,
     managesEndInset: true,
     endPadding: noEndPadding,
     scrollToEnd: (list, animated) => {
+      if (end != null) {
+        toLatest(list)
+        return
+      }
       scrollTarget.current = list
       scrollMessageToEnd({ animated, closeKeyboard: false }).catch(
         () => undefined
