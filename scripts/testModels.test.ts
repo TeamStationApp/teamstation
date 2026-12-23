@@ -36,6 +36,7 @@ import {
   spendText
 } from './testModels.mjs'
 
+const TESS_MODELS = 'src/server/tess/tess.models.ts'
 const NONE = { input: 0, output: 0, write5m: 0, write1h: 0, read: 0 }
 
 describe('testModels', function () {
@@ -177,7 +178,12 @@ describe('testModels', function () {
       ['--file', 'src/server/recap/other.models.ts'],
       ['--file', file, '--again'],
       [file],
-      ['--files', file]
+      ['--files', file],
+      // Only Tess's cases can be asked of another model.
+      ['--file', file, '--model', 'claude-demo-1'],
+      ['--file', TESS_MODELS, '--model'],
+      ['--file', TESS_MODELS, '--model', '--again'],
+      ['--file', TESS_MODELS, '--model', 'claude-demo-1', 'more']
     ])
       expect(() => chosenTests(argv), argv.join(' ')).throws(
         'usage: npm run test.models'
@@ -203,6 +209,28 @@ describe('testModels', function () {
         [test]
       ).lines
     ).lengthOf(1)
+  })
+
+  it("asks Tess's cases of the model --model names", function () {
+    const ran: string[][] = []
+    const [test] = chosenTests([
+      '--file',
+      TESS_MODELS,
+      '--model',
+      'claude-demo-1'
+    ])
+    runModels(
+      { TS_DICTATION_CONFIG: '/keys/dictation.json' },
+      () => null,
+      (_node: string, args: string[]) => {
+        ran.push(args.slice(-3))
+        return { status: 0 }
+      },
+      [test]
+    )
+    expect(ran).deep.equals([[TESS_MODELS, '--model', 'claude-demo-1']])
+    // The list itself is as it was: the next run asks the default.
+    expect(chosenTests(['--file', TESS_MODELS])[0]).not.have.property('extra')
   })
 
   it('names the models it could not price', function () {

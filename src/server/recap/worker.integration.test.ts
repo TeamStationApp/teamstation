@@ -15,6 +15,7 @@ import {
   fixtureUserId,
   insertFixtureUsers
 } from '../../test/insertFixtureUsers'
+import { nodeInstance } from '../../test/nodeInstance'
 import { asManual, walkOffGame, withTyped } from '../../test/recapGames'
 import { type RecapWorld, recapWorld } from '../../test/recapWorld'
 import {
@@ -185,6 +186,48 @@ describe('the recap worker', function () {
     // Ids and teams, and nobody's name.
     expect(JSON.stringify(scope)).not.match(/Judge|Aaron/)
     expect(await world.heard()).deep.equals([gameId, gameId])
+  })
+
+  it('asks for the model set through another server process, from the next recap on', async function () {
+    const provider = { apiKey: 'test-key', baseUrl: model.baseUrl }
+    const other = await nodeInstance(await databaseUrlOf(db), {
+      tess: provider,
+      recap: provider
+    })
+    try {
+      await insertFixtureUsers(db, {
+        id: 9401,
+        display_name: 'Demo Admin',
+        login_enabled: true,
+        is_admin: true
+      })
+      const { token } = await createSession(db, fixtureUserId(9401), 'admin')
+      // The worker runs before, during and after the change.
+      work(writer())
+      const askedOf = async (): Promise<string | undefined> => {
+        const gameId = await due()
+        await until('the recap', async () => (await status(gameId)) === 'ready')
+        return model.calls.filter(({ recap }) => recap != null).at(-1)?.model
+      }
+      expect(await askedOf()).equals('claude-sonnet-5-6')
+      for (const [recapSlug, asked] of [
+        ['claude-demo-1', 'claude-demo-1'],
+        [null, 'claude-sonnet-5-6']
+      ]) {
+        const change = { recapSlug }
+        const saved = await other.request(
+          'PUT',
+          '/node/model-settings',
+          change,
+          token
+        )
+        expect(saved.status).equals(200)
+        expect(await askedOf()).equals(asked)
+      }
+    } finally {
+      await other.close()
+      await db.deleteFrom('system_settings').execute()
+    }
   })
 
   it('sends the model no surname and no part of a typed name', async function () {

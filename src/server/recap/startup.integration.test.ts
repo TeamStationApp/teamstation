@@ -53,6 +53,7 @@ it('serves a game’s recap, and writes it, from the production server’s own s
   const h = await accountHarness()
   const world = await recapWorld(h.db)
   const model = await fakeAnthropic()
+  const tess = await fakeAnthropic()
   const folder = await mkdtemp(join(tmpdir(), 'recap-startup-'))
   try {
     await h.db
@@ -78,7 +79,8 @@ it('serves a game’s recap, and writes it, from the production server’s own s
         sessionSecret: 'synthetic-session-fixture',
         mediaSecret: 'synthetic-media-fixture',
         logRequests: false,
-        recap: { apiKey: 'test-key-placeholder', baseUrl: model.baseUrl }
+        recap: { apiKey: 'test-key-placeholder', baseUrl: model.baseUrl },
+        tess: { apiKey: 'test-key-placeholder', baseUrl: tess.baseUrl }
       })
     )
     const child = spawn(
@@ -126,6 +128,18 @@ it('serves a game’s recap, and writes it, from the production server’s own s
           throw new Error(`The server exited ${child.exitCode}: ${logs}`)
         return logs.includes(' listening on ') ? true : undefined
       })
+      // Each feature's own provider is asked about its slug.
+      const changed = await request('PUT', '/node/model-settings', {
+        tessSlug: 'claude-demo-1',
+        recapSlug: 'claude-demo-2'
+      })
+      expect(changed.unchecked).deep.equals([])
+      expect(tess.calls).deep.equals([
+        { path: '/v1/models/claude-demo-1', model: 'claude-demo-1' }
+      ])
+      expect(model.calls.splice(0)).deep.equals([
+        { path: '/v1/models/claude-demo-2', model: 'claude-demo-2' }
+      ])
       expect((await recap()).status).equals('pending')
       const written = await until('the recap', async () => {
         const answer = await recap()
@@ -133,6 +147,7 @@ it('serves a game’s recap, and writes it, from the production server’s own s
       })
       expect(written.status, logs).equals('ready')
       expect(model.calls.map(call => call.path)).deep.equals(['/v1/messages'])
+      expect(model.calls[0].model).equals('claude-demo-2')
       expect(written.document).deep.equals(fakeRecap(model.calls[0].recap!))
     } finally {
       child.kill('SIGTERM')
@@ -142,6 +157,7 @@ it('serves a game’s recap, and writes it, from the production server’s own s
     expect(child.exitCode, logs).equals(0)
   } finally {
     await model.close()
+    await tess.close()
     await world.close()
     await h.close()
     await rm(folder, { recursive: true, force: true })

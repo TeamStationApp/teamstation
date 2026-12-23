@@ -27,6 +27,10 @@ import { sseOf, streamEvents } from './anthropicStream'
  * what it answers (`setRecap`). It is kept with the game it was given, and
  * with no usage, which is Tess's to add up.
  *
+ * `GET /v1/models/{id}` knows every model, and what each can do, but those a
+ * test says it does not (`setUnknown`), which no message is answered with
+ * either; `setSlugCheck` fails the question itself.
+ *
  * Every request is kept, without the system prompt and the tool
  * definitions, which are the same each time, and served at
  * `GET /__tess/requests`.
@@ -76,6 +80,8 @@ export interface FakeCall {
   stopReason?: string
   /** It was asked for as a stream. */
   stream?: boolean
+  /** The request's length in characters: its system prompt, tools and messages. */
+  characters?: number
   /** The game a recap was asked of, listed as the request arrives. */
   recap?: Record<string, any>
   usage?: {
@@ -120,7 +126,30 @@ export interface FakeAnthropic {
    * script they arrived under says, unless this one holds too.
    */
   setRecap: (script?: FakeRecapScript) => void
+  /** The model slugs it does not know, in place of those given before. */
+  setUnknown: (slugs: readonly string[]) => void
+  /** Fails every `GET /v1/models/{id}` with this status; null answers again. */
+  setSlugCheck: (status: number | null) => void
+  /**
+   * Counts a request's tokens by its length, this many to a character, both
+   * for `count_tokens` and as the input each answer says it read. Null puts
+   * the fixed figures back.
+   */
+  setTokens: (perCharacter: number | null) => void
+  /** What `GET /v1/models/{id}` says the models can do. */
+  setCapabilities: (capabilities: unknown) => void
   close: () => Promise<void>
+}
+
+/** What a model of today can do, as far as TeamStation asks. */
+export const FAKE_CAPABILITIES = {
+  effort: {
+    supported: true,
+    medium: { supported: true },
+    high: { supported: true }
+  },
+  structured_outputs: { supported: true },
+  thinking: { supported: true, types: { adaptive: { supported: true } } }
 }
 
 /** Each answer's tokens, the same every time so a test can add them up. */
@@ -272,6 +301,10 @@ export async function fakeAnthropic(
   let script = options.script ?? []
   let recap: FakeRecapScript = {}
   const held = new Set<() => void>()
+  let unknown: ReadonlySet<string> = new Set()
+  let slugCheck: number | null = null
+  let perCharacter: number | null = null
+  let capabilities: unknown = FAKE_CAPABILITIES
   const delayMs = options.streamDelayMs ?? STREAM_DELAY_MS
   const calls: FakeCall[] = []
   const server: Server = createServer((req, res) => {
@@ -284,15 +317,38 @@ export async function fakeAnthropic(
       send(200, calls)
       return
     }
+    const asked = /^\/v1\/models\/([^/]+)$/.exec(path)?.[1]
+    if (req.method === 'GET' && asked != null) {
+      const id = decodeURIComponent(asked)
+      calls.push({ path, model: id })
+      if (slugCheck != null)
+        send(slugCheck, { type: 'error', error: { type: 'fake_error' } })
+      else if (unknown.has(id))
+        send(404, { type: 'error', error: { type: 'not_found_error' } })
+      else send(200, { type: 'model', id, lifecycle: 'active', capabilities })
+      return
+    }
     if (req.method !== 'POST' || !path.startsWith('/v1/messages')) {
       send(404, { type: 'error', error: { type: 'not_found_error' } })
       return
     }
     bodyOf(req)
       .then(async body => {
-        if (path === '/v1/messages/count_tokens') {
+        if (unknown.has(String(body.model))) {
           calls.push({ path, model: body.model })
-          send(200, { input_tokens: 2000 })
+          send(404, { type: 'error', error: { type: 'not_found_error' } })
+          return
+        }
+        const characters = JSON.stringify([
+          body.system,
+          body.tools,
+          body.messages
+        ]).length
+        const counted = (fixed: number): number =>
+          perCharacter == null ? fixed : Math.ceil(characters * perCharacter)
+        if (path === '/v1/messages/count_tokens') {
+          calls.push({ path, model: body.model, characters })
+          send(200, { input_tokens: counted(2000) })
           return
         }
         if (body.output_config?.format != null) {
@@ -337,7 +393,7 @@ export async function fakeAnthropic(
         }
         const answer = answerFor(script, request)
         const usage = {
-          input_tokens: FAKE_INPUT_TOKENS,
+          input_tokens: counted(FAKE_INPUT_TOKENS),
           output_tokens: FAKE_OUTPUT_TOKENS,
           cache_creation_input_tokens: options.cacheTokens?.write ?? 0,
           cache_read_input_tokens: options.cacheTokens?.read ?? 0
@@ -345,6 +401,7 @@ export async function fakeAnthropic(
         calls.push({
           path,
           model: body.model,
+          characters,
           request,
           stopReason: answer.stopReason ?? 'end_turn',
           usage,
@@ -423,6 +480,18 @@ export async function fakeAnthropic(
       if (next.hold === true) return
       for (const answer of held) answer()
       held.clear()
+    },
+    setUnknown: slugs => {
+      unknown = new Set(slugs)
+    },
+    setSlugCheck: status => {
+      slugCheck = status
+    },
+    setTokens: next => {
+      perCharacter = next
+    },
+    setCapabilities: next => {
+      capabilities = next
     },
     close: async () => {
       await new Promise<void>((resolve, reject) => {

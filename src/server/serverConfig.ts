@@ -1,5 +1,7 @@
 import { makeConfig } from 'cleaner-config'
+import type { Cleaner } from 'cleaners'
 
+import { modelSettingLabel } from '../common/modelSettings'
 import {
   asAuthority,
   type Authority,
@@ -16,9 +18,30 @@ export {
   type SmtpSettings
 } from './serverConfigSchema'
 
+/**
+ * `asServerConfig` for the file a server starts from. It says, once, that a
+ * `tess.model` left in the file names nobody's model any more: loading the
+ * file drops it from there.
+ */
+export function loadedConfig(
+  say: (line: string) => void
+): Cleaner<ServerConfig> {
+  let said = false
+  return raw => {
+    const { tess } = (raw ?? {}) as { tess?: { model?: unknown } | null }
+    if (!said && tess?.model !== undefined) {
+      said = true
+      say(
+        `serverConfig.json: tess.model is ignored. Tess's model is the "${modelSettingLabel('tessSlug')}" setting on Node administration.`
+      )
+    }
+    return asServerConfig(raw)
+  }
+}
+
 function loadServerConfig(): ServerConfig {
   try {
-    return makeConfig(asServerConfig, './serverConfig.json')
+    return makeConfig(loadedConfig(console.error), './serverConfig.json')
   } catch {
     // cleaner-config includes the entire input in validation errors, which
     // can contain OAuth client secrets and other private configuration.
@@ -66,36 +89,28 @@ export function requestDatabaseUrl(
     : config.databasePoolUrl
 }
 
-/** What Tess calls the Messages API with. Never sent to a client. */
-export interface TessSettings {
+/** Where a feature reaches Anthropic, and its key. Never sent to a client. */
+export interface AnthropicProvider {
   apiKey: string
   baseUrl: string
-  model: string
 }
 
-/** Tess's settings, or null when nothing has a key for her. */
+/** Tess's provider, or null when nothing has a key for her. */
 export function tessSettings(
   config: Pick<ServerConfig, 'tess' | 'dictation'>
-): TessSettings | null {
+): AnthropicProvider | null {
   const apiKey = config.tess?.apiKey ?? config.dictation?.anthropic?.apiKey
   if (apiKey == null || apiKey === '') return null
   return {
     apiKey,
-    baseUrl: config.tess?.baseUrl ?? 'https://api.anthropic.com/v1',
-    model: config.tess?.model ?? 'claude-sonnet-5-5'
+    baseUrl: config.tess?.baseUrl ?? 'https://api.anthropic.com/v1'
   }
 }
 
-/** What a recap is written with. Never sent to a client. */
-export interface RecapSettings {
-  apiKey: string
-  baseUrl: string
-}
-
-/** The recaps' settings, or null when they have no key of their own. */
+/** The recaps' provider, or null when they have no key of their own. */
 export function recapSettings(
   config: Pick<ServerConfig, 'recap'>
-): RecapSettings | null {
+): AnthropicProvider | null {
   const { recap } = config
   const apiKey = recap?.apiKey?.trim() ?? ''
   return recap == null || apiKey === ''

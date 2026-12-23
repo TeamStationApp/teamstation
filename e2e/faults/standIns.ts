@@ -532,6 +532,11 @@ function recapScript(body: unknown): FakeRecapScript {
  *   GET /__e2e/model/calls   { calls, totals }
  *   PUT /__e2e/model/recap   { hold?, fail?, document? }
  *   DELETE /__e2e/model/recap  releases what is held, and resets
+ *   PUT /__e2e/model/unknown  the model slugs it does not know
+ *   PUT /__e2e/model/slugCheck  { status }: fails every question about a slug,
+ *                               or answers again when null
+ *   PUT /__e2e/model/tokens  how many tokens a character takes, or null for
+ *                            the fixed counts
  *   PUT /__e2e/speech        { heard }
  *   GET /__e2e/speech        { heard, begun, said }
  *   PUT /__e2e/delay         { prefix, ms } | null
@@ -610,6 +615,37 @@ export function standInRoute(
   } else if (route === 'model/recap' && req.method === 'DELETE') {
     standIns.model.setRecap()
     json(res, 200, { released: true })
+  } else if (route === 'model/unknown' && req.method === 'PUT') {
+    put(body => {
+      if (!Array.isArray(body) || body.some(slug => typeof slug !== 'string'))
+        throw new Error('the unknown models are a list of slugs')
+      standIns.model.setUnknown(body as string[])
+      return { unknown: body as string[] }
+    })
+  } else if (route === 'model/slugCheck' && req.method === 'PUT') {
+    put(body => {
+      const status = (body as { status?: unknown } | null)?.status
+      if (
+        status !== null &&
+        !(
+          Number.isInteger(status) &&
+          Number(status) >= 400 &&
+          Number(status) <= 599
+        )
+      )
+        throw new Error('the slug check is { status: 400 to 599, or null }')
+      standIns.model.setSlugCheck(status as number | null)
+      return { status }
+    })
+  } else if (route === 'model/tokens' && req.method === 'PUT') {
+    put(body => {
+      if (body !== null && !(typeof body === 'number' && body > 0))
+        throw new Error(
+          'the tokens of a character are a number above 0, or null'
+        )
+      standIns.model.setTokens(body)
+      return { perCharacter: body }
+    })
   } else if (route === 'model/calls' && req.method === 'GET') {
     json(res, 200, {
       calls: standIns.model.calls,

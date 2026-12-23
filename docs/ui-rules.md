@@ -102,6 +102,12 @@ the thumb and right above the keyboard it opens.
 - The scene's title and red Cancel stay at the top.
 - Typing asks the server once it pauses for half a second
   (`useDebouncedValue`), never on every keystroke.
+- On a screen with text fields of its own the dock fades out while one of
+  them is typed in, since it rides any keyboard and would cover that field.
+  Where what it finds stands further down a long page, the page scrolls to it
+  as the answer comes. Node administration (`NodeAdministrationScreen`) is
+  the example of both; its browser field stays in the page, above what it
+  finds.
 - In a browser the field sits at the top of its screen instead, under the
   title, with its suggestions directly under it and the results below: a
   browser has no keyboard to rise over and a pointer is not a thumb. The

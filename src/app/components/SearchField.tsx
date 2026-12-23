@@ -1,18 +1,18 @@
 import React from 'react'
-import {
-  Pressable,
-  TextInput,
-  type TextInputKeyPressEvent,
-  View
-} from 'react-native'
+import { Pressable, TextInput, type TextInputKeyPressEvent } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
+import { useEasedOpacity } from './EasedHolds'
 import { FadeSlot } from './FadeSlot'
 import { LocationPill } from './LocationPill'
 
 /** The field's height before it is measured. */
 export const SEARCH_FIELD_HEIGHT = 48
+
+/** How faint it is while it cannot be typed in. */
+const DISABLED_OPACITY = 0.5
 
 /**
  * The search field Search, Add Player and the group link screen share
@@ -59,8 +59,9 @@ export function SearchField({
   const styles = getStyles(theme)
   const handleRemove = place?.onRemove
   const clearable = value !== '' && !disabled
+  const held = useEasedOpacity(disabled ? DISABLED_OPACITY : 1)
   return (
-    <View testID={testID} style={[styles.field, disabled && styles.disabled]}>
+    <Animated.View testID={testID} style={[styles.field, held]}>
       <ButtonIcon name="search" size={1.25} color={theme.secondaryTextColor} />
       {place != null && (
         <LocationPill label={place.label} onRemove={handleRemove} />
@@ -107,7 +108,7 @@ export function SearchField({
           />
         </Pressable>
       </FadeSlot>
-    </View>
+    </Animated.View>
   )
 }
 
@@ -129,7 +130,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     shadowOffset: { width: 0, height: 4 },
     elevation: 5
   },
-  disabled: { opacity: 0.5 },
   // The input takes all the width the pill leaves, up to the clear button,
   // and never less than 25% of the field: past that the pill's label
   // ellipsizes instead. Longer text scrolls to the caret.

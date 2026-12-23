@@ -641,6 +641,40 @@ describe('Tess and the person’s chats', function () {
     )
   })
 
+  it('keeps a reply that waits for the app on the model it started with, and asks the next question of the one set meanwhile', async () => {
+    const slug = {
+      key: 'models.tessSlug',
+      value: JSON.stringify('claude-demo-1')
+    }
+    const answers = ruth.chats.stream(
+      new TeamStationClient({
+        baseUrl: workers[1],
+        token: f().tokenOf('Hc')
+      })
+    )
+    try {
+      model.reply(callTools([reads()]), say('They are on their way.'))
+      const turn = await tell(ruth, 'What did they say?', {
+        onAsk: async ask => {
+          await db().insertInto('system_settings').values(slug).execute()
+          await answers.answer(ask)
+        }
+      })
+      expect([turn.status, turn.asks.length]).deep.equals([200, 1])
+      model.reply(say('You are welcome.'))
+      expect((await tell(ruth, 'Thanks')).status).equals(200)
+      expect(model.messageCalls().map(({ model: asked }) => asked)).deep.equals(
+        [TEST_SETTINGS.model, TEST_SETTINGS.model, 'claude-demo-1']
+      )
+    } finally {
+      answers.end()
+      await db()
+        .deleteFrom('system_settings')
+        .where('key', '=', slug.key)
+        .execute()
+    }
+  })
+
   it('takes one answer to an ask, from its own person and in its time: any other is 404', async () => {
     const answer = async (
       who: string,

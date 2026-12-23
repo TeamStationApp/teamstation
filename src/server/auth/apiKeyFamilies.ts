@@ -385,6 +385,7 @@ export const KEPT_REFUSED: readonly string[] = [
   '* /node/jev-key',
   '* /node/logins',
   '* /node/mail',
+  '* /node/model-settings',
   '* /node/ownership-preflight',
   '* /node/sessions',
   '* /node/settings',

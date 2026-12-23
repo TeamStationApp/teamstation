@@ -1,10 +1,11 @@
 // The real-model evals, `*.models.ts`, which ask Claude, cost money and need
 // an Anthropic key:
 //
-//   npm run test.models [-- --file <path>]
+//   npm run test.models [-- --file <path> [--model <slug>]]
 //
 // runs each one, or the one `--file` names, with the command its header
-// gives. The key comes from TS_DICTATION_CONFIG (a file holding
+// gives. `--model` has Tess's cases ask that Anthropic model. The key comes
+// from TS_DICTATION_CONFIG (a file holding
 // `{ "dictation": { "anthropic": { "apiKey": … } } }`), or from the
 // `anthropic` testing secret the end-to-end runner hands over (run it as
 // `npm run e2e -- exec --secret-names anthropic -- npm run test.models`
@@ -71,7 +72,8 @@ export const MODEL_TESTS = [
   {
     file: 'src/server/tess/tess.models.ts',
     args: ['-r', 'sucrase/register', '-r', './scripts/modelUsage.cjs'],
-    config: 'TS_TESS_CONFIG'
+    config: 'TS_TESS_CONFIG',
+    takesModel: true
   }
 ]
 
@@ -158,11 +160,17 @@ export function chosenTests(argv) {
   if (argv.length === 0) return MODEL_TESTS
   const [flag, file, ...rest] = argv
   const test = MODEL_TESTS.find(each => each.file === file)
-  if (flag !== '--file' || test == null || rest.length > 0)
+  const [modelFlag, model] = rest
+  const asksModel =
+    test?.takesModel === true &&
+    rest.length === 2 &&
+    modelFlag === '--model' &&
+    /^[A-Za-z0-9]/.test(model)
+  if (flag !== '--file' || test == null || (rest.length > 0 && !asksModel))
     throw new Error(
-      `usage: npm run test.models [-- --file <path>], with one of:\n${MODEL_TESTS.map(each => `  ${each.file}`).join('\n')}`
+      `usage: npm run test.models [-- --file <path>], with one of:\n${MODEL_TESTS.map(each => `  ${each.file}${each.takesModel === true ? ' [--model <slug>]' : ''}`).join('\n')}`
     )
-  return [test]
+  return [asksModel ? { ...test, extra: rest } : test]
 }
 
 /**
@@ -194,16 +202,20 @@ export function runModels(env, secret, run = spawnSync, tests = MODEL_TESTS) {
       const once = attempt => {
         const usage = join(out, `${at}-${attempt}-usage.json`)
         const told = join(out, `${at}-${attempt}-cases.json`)
-        const status = run(process.execPath, [...test.args, test.file], {
-          stdio: 'inherit',
-          env: {
-            ...env,
-            TS_DICTATION_CONFIG: config.file,
-            [test.config ?? 'TS_DICTATION_CONFIG']: config.file,
-            TS_MODEL_USAGE: usage,
-            TS_MODEL_CASES: told
+        const status = run(
+          process.execPath,
+          [...test.args, test.file, ...(test.extra ?? [])],
+          {
+            stdio: 'inherit',
+            env: {
+              ...env,
+              TS_DICTATION_CONFIG: config.file,
+              [test.config ?? 'TS_DICTATION_CONFIG']: config.file,
+              TS_MODEL_USAGE: usage,
+              TS_MODEL_CASES: told
+            }
           }
-        }).status
+        ).status
         spend = addSpend(spend, readJson(usage))
         cases = readJson(told)
         return status

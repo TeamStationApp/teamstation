@@ -3,12 +3,12 @@ import { type Kysely, sql } from 'kysely'
 import type { TessChange, TessMessage } from '../../common/api'
 import { isRecord } from '../../common/groupCreation'
 import type { Database } from '../db/database'
-import type { TessSettings } from '../serverConfig'
 import {
   attachmentBlock,
   type AttachmentContent,
   type AttachmentInfo,
-  PLAYS_HEAD_BYTES
+  PLAYS_HEAD_BYTES,
+  undescribedNote
 } from './attachments'
 import {
   administeredLeagues,
@@ -26,6 +26,7 @@ import {
   type MessagesResponse,
   type MessagesStreamEvent,
   streamMessage,
+  type TessSettings,
   TessStopped,
   type TextBlock,
   type ThinkingBlock,
@@ -383,13 +384,21 @@ export async function attachmentInfoById(
       'kind',
       'description',
       'plays',
-      sql<boolean>`data is null`.as('described'),
+      sql<boolean>`data is null`.as('cleared'),
       sql<number | null>`octet_length(data)`.as('bytes')
     ])
     .where('user_id', '=', userId)
     .where('id', 'in', [...ids])
     .execute()
-  return new Map(rows.map(row => [row.id, row]))
+  return new Map(
+    rows.map(({ cleared, ...row }) => {
+      const undescribed = cleared && row.description === undescribedNote(row)
+      return [
+        row.id,
+        { ...row, described: cleared && !undescribed, undescribed }
+      ]
+    })
+  )
 }
 
 /** What a hidden private registration date reads as. */
@@ -646,7 +655,8 @@ export function viewMessages(
                   id: row.id,
                   name: row.name,
                   kind: row.kind,
-                  described: row.described
+                  described: row.described,
+                  ...(row.undescribed ? { undescribed: true } : {})
                 }
               ]
         }),

@@ -3,11 +3,11 @@ import {
   type RecapDocument,
   validateRecap
 } from '../../common/gameRecap'
-import type { RecapSettings } from '../serverConfig'
+import { modelSettingLabel } from '../../common/modelSettings'
+import type { AnthropicProvider } from '../serverConfig'
 import type { RecapInput } from './input'
 import { RECAP_PROMPT } from './prompt'
 
-export const RECAP_MODEL = 'claude-sonnet-5-6'
 /** What a request and its answer may hold together, in tokens. */
 export const RECAP_CONTEXT_TOKENS = 200_000
 export const RECAP_MAX_TOKENS = 16_000
@@ -64,6 +64,8 @@ export interface RecapAttempt {
 
 export interface RecapCall extends RecapAttempt {
   input: RecapInput
+  /** The Anthropic model slug to write it with. */
+  model: string
   /** Ends the call early: the server is stopping. */
   signal?: AbortSignal
 }
@@ -114,9 +116,14 @@ function retryAfterMs(response: Response, now: number): number | null {
 /** What an answer that is not a 2xx came to. */
 function refused(response: Response, now: number): RecapOutcome {
   const { status } = response
-  return status === 429 || status === 529
-    ? { kind: 'busy', status, retryAfterMs: retryAfterMs(response, now) }
-    : failed('outside', `HTTP ${status}`)
+  if (status === 429 || status === 529)
+    return { kind: 'busy', status, retryAfterMs: retryAfterMs(response, now) }
+  return failed(
+    'outside',
+    status === 404
+      ? `HTTP 404: check "${modelSettingLabel('recapSlug')}" on Node administration`
+      : `HTTP ${status}`
+  )
 }
 
 interface Message {
@@ -169,7 +176,7 @@ function read(message: Message, input: RecapInput): RecapOutcome {
  * no input, text or name.
  */
 export function recapWriter(
-  settings: RecapSettings | null,
+  settings: AnthropicProvider | null,
   deps: RecapWriterDeps = {}
 ): RecapWriter {
   const {
@@ -181,8 +188,8 @@ export function recapWriter(
   } = deps
 
   async function ask(
-    { apiKey, baseUrl }: RecapSettings,
-    { input, signal }: RecapCall
+    { apiKey, baseUrl }: AnthropicProvider,
+    { input, model, signal }: RecapCall
   ): Promise<Answered> {
     const deadline = AbortSignal.timeout(DEADLINE_MS)
     const stop = signal == null ? deadline : AbortSignal.any([signal, deadline])
@@ -198,7 +205,7 @@ export function recapWriter(
         signal: stop
       })
     const prompt = {
-      model: RECAP_MODEL,
+      model,
       system: RECAP_PROMPT,
       messages: [{ role: 'user', content: JSON.stringify(input) }]
     }

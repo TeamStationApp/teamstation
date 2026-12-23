@@ -2,7 +2,8 @@ import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
-import { sql } from '../eventWeb'
+import { scoringSession } from '../../tests/playback/scoreboard-server/boardSockets'
+import { sql, tokenOf } from '../eventWeb'
 import { stackControl } from '../media/stackSpace'
 import type { PlaysApp } from '../plays/playsApp'
 
@@ -29,6 +30,36 @@ export function recapGames(world: FixtureManifest): {
 
 const pause = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/** Everything the scorer does to end the live game on its last strike. */
+export const LAST_OUT = [
+  { type: 'pitch', call: 'S' },
+  { type: 'gameFlow', kind: 'closePlay' },
+  { type: 'gameFlow', kind: 'endGame' }
+]
+/** Posts `actions` as the scorer, after `undone` of the last ones, in one go. */
+export async function score(
+  ctx: HarnessContext,
+  world: FixtureManifest,
+  gameId: string,
+  undone: number,
+  actions: unknown[]
+): Promise<{ post: () => Promise<number> }> {
+  const session = await scoringSession(
+    ctx,
+    await tokenOf(ctx, world.accounts.scorer),
+    gameId
+  )
+  for (let step = 0; step < undone; step++) session.undo()
+  for (const action of actions) session.apply(action as never)
+  return {
+    post: async () => {
+      const at = Date.now()
+      await session.flush()
+      return Date.now() - at
+    }
+  }
 }
 
 /** Checks twice a second until `check` answers, or fails naming `what`. */
