@@ -2,9 +2,16 @@ import type { FixtureManifest } from '../../../core/fixtures'
 import { BlockedError } from '../../../core/result'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import type { Page } from '../../../core/web'
-import { type FieldDriver, maestroDriver } from '../../fieldPointer'
-import { FIELD_SCENE_PROBE, THREE_STATE } from '../../fieldScene.cjs'
+import type { FieldDriver } from '../../fieldPointer'
+import { THREE_STATE } from '../../fieldScene.cjs'
 import { scriptLiteral } from '../../pageScript'
+import {
+  fieldDriver,
+  openScoringBrowser,
+  pageFor,
+  requestList,
+  type WatchOptions
+} from '../scoringPage'
 import { enabled, pressControl } from '../webScorer'
 
 /**
@@ -133,7 +140,7 @@ export function sceneScript(body: string): string {
 })()`
 }
 
-export interface FieldOptions {
+export interface FieldOptions extends WatchOptions {
   /** The window, and whether it is a phone's touch screen. */
   size: { width: number; height: number }
   touch?: boolean
@@ -176,7 +183,8 @@ export interface FieldDevice {
 
 /** What a scenario has open: the world, the browser, and how it is driven. */
 export class ScoringField {
-  readonly unexpected: string[] = []
+  /** Writes to the API that are no save; needs `observeNetwork`. */
+  readonly unexpected: string[]
   private refusing = false
   /**
    * Whether writes are counted: from the game's page on, so the sign-in
@@ -187,26 +195,27 @@ export class ScoringField {
   constructor(
     readonly ctx: HarnessContext,
     readonly world: FixtureManifest,
-    readonly session: WebSession
+    readonly session: WebSession,
+    asked: WatchOptions = {},
+    /** The page as it is read: the session's Mason page unless given. */
+    readonly page: Page = pageFor(session, asked)
   ) {
-    session.page.on('request', request => {
-      const url = new URL(request.url())
-      if (this.watching && unexpectedWrite(request.method(), url.pathname))
-        this.unexpected.push(`${request.method()} ${url.pathname}`)
-    })
+    this.unexpected = requestList(asked, '`unexpected`')
+    if (asked.observeNetwork === true)
+      page.on('request', request => {
+        const url = new URL(request.url())
+        if (this.watching && unexpectedWrite(request.method(), url.pathname))
+          this.unexpected.push(`${request.method()} ${url.pathname}`)
+      })
   }
 
   get m(): FieldDevice {
     return this.session.m as FieldDevice
   }
 
-  get page(): Page {
-    return this.session.page
-  }
-
   /** The field, driven through Mason. */
   get field(): FieldDriver {
-    return maestroDriver(this.session.m)
+    return fieldDriver(this.session.m)
   }
 
   /** The game's page address, with `suffix` after it. */
@@ -359,8 +368,7 @@ export class ScoringField {
 
 /**
  * A fresh `scoring-field` world set up as `options` asks, the stack's web
- * build in this machine's browser at `options.size` with the field's scene
- * probe, the scorer signed in through the real password form, and the
+ * build in a browser at `options.size`, the scorer signed in through the real password form, and the
  * game's scoring screen (or `options.path`) open.
  */
 export async function openField(
@@ -373,13 +381,12 @@ export async function openField(
   const world = await ctx.fixture(WORLD)
   for (const [text, values] of setupStatements(world, options))
     await control.sql(text, values)
-  const session = await ctx.browser(options.size, {
-    observeNetwork: true,
-    beforeLoad: FIELD_SCENE_PROBE,
+  const { session, page } = await openScoringBrowser(ctx, options.size, {
+    observeNetwork: options.observeNetwork,
     ...(options.touch === true ? { touch: options.size } : {})
   })
-  session.page.setDefaultTimeout(30000)
-  const field = new ScoringField(ctx, world, session)
+  page.setDefaultTimeout(30000)
+  const field = new ScoringField(ctx, world, session, options, page)
   await field.go('/')
   await control.rateLimits({
     clear: ['password', 'passwordParameters', 'emailCode']

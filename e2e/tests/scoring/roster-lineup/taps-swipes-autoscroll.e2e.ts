@@ -69,7 +69,10 @@ export default defineHarness({
   scenarios: {
     'phone-touch': async ctx => {
       const size = { width: 390, height: 740 }
-      const r = await openRosters(ctx, size, { touch: size })
+      const r = await openRosters(ctx, size, {
+        touch: size,
+        observeNetwork: true
+      })
       await r.rosters('Lineup')
       await r.tap('Remove Player 2')
       await r.tap('Remove Player 3')

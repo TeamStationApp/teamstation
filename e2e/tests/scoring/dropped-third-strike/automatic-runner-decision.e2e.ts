@@ -40,7 +40,7 @@ async function droppedThird(
   const loaded = scenario.startsWith('loaded')
   await withFieldGame(
     ctx,
-    { size: { width: 390, height: 844 } },
+    { size: { width: 390, height: 844 }, observeNetwork: true },
     async ({ scorer, page, m, unexpected }) => {
       if (loaded) await overrideBases({ scorer, page }, LOADED)
       await scorer.click('Open scoring menu')

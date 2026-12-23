@@ -45,7 +45,7 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'bases-loaded-triple': async ctx => {
-      await withGame(ctx, {}, async desk => {
+      await withGame(ctx, { observeNetwork: true }, async desk => {
         await overrideBases(desk, [
           ['First base', 'Player 6'],
           ['Second base', 'Player 7'],

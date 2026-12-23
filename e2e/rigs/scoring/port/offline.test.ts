@@ -192,7 +192,10 @@ async function opened(
   const page = fakePage(answer)
   const { m, steps } = fakeDevice(fail)
   const fake = fakeCtx(page, m)
-  const s = await openScoring(fake.ctx, { path: game => `/games/${game}` })
+  const s = await openScoring(fake.ctx, {
+    path: game => `/games/${game}`,
+    observeNetwork: true
+  })
   s.signIn = async () => 'token'
   return { s, page, steps, fake }
 }
@@ -267,7 +270,8 @@ describe('scoring port: offline', function () {
     const fake = fakeCtx(page, m)
     const s = await openScoring(fake.ctx, {
       path: game => `/games/${game}/score`,
-      scored: true
+      scored: true,
+      observeNetwork: true
     })
     expect(fake.sql).length(1)
     expect(steps.at(-1)).deep.equals([

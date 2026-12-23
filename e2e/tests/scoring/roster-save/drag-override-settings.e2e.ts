@@ -41,7 +41,11 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'desktop-window': async ctx => {
-      const r = await openRosters(ctx, { width: 1200, height: 900 })
+      const r = await openRosters(
+        ctx,
+        { width: 1200, height: 900 },
+        { observeNetwork: true }
+      )
       await r.rosters('Lineup')
       await r.tap('Remove Player 2')
       await r.idle()

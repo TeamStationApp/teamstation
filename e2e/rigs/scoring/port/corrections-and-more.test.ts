@@ -227,7 +227,8 @@ describe('corrections-and-more rig', function () {
     const desk = await openGame(ctx, {
       bats: 'right',
       touch: true,
-      size: { width: 390, height: 844 }
+      size: { width: 390, height: 844 },
+      observeNetwork: true
     })
     expect(log[0]).deep.equals(['fixture', 'scoring-field'])
     expect(log[1]).deep.equals([
@@ -262,7 +263,7 @@ describe('corrections-and-more rig', function () {
     const page = fakePage()
     const { m } = fakeDevice()
     const { ctx, log } = fakeCtx(page, m)
-    await openGame(ctx, { bats: 'switch' })
+    await openGame(ctx, { bats: 'switch', observeNetwork: true })
     expect(log.some(entry => entry[0] === 'sql')).equals(false)
     expect(log[1]).deep.equals([
       'browser',
@@ -286,14 +287,14 @@ describe('corrections-and-more rig', function () {
     const { m } = fakeDevice()
     const { ctx, log } = fakeCtx(page, m)
     let seen: Desk | undefined
-    await withGame(ctx, {}, async desk => {
+    await withGame(ctx, { observeNetwork: true }, async desk => {
       seen = desk
     })
     expect(seen?.page).equals(page)
     expect(log.at(-1)).deep.equals(['close'])
     const failing = fakeCtx(page, m)
     let error: unknown
-    await withGame(failing.ctx, {}, async () => {
+    await withGame(failing.ctx, { observeNetwork: true }, async () => {
       throw new Error('no')
     }).catch((e: unknown) => {
       error = e

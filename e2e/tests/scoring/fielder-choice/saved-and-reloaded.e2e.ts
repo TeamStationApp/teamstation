@@ -191,7 +191,7 @@ async function completes(
   mask: number,
   outIds: number[]
 ): Promise<void> {
-  await withScoring(ctx, {}, async s => {
+  await withScoring(ctx, { observeNetwork: true }, async s => {
     const press = async (label: string): Promise<void> => {
       await s.scorer.press(
         `${labelled(label)}:not([aria-disabled="true"])`,

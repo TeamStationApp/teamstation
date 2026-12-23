@@ -2278,11 +2278,10 @@ export default defineHarness({
       await coach.ball()
       await coach.endHalf()
       const sent = Date.now()
-      // The card waits out the app's own request deadline; the wait here is
-      // on the card alone (the scenario's limit bounds it), as a busy Mac
-      // draws it later (sweep 17b).
+      // The card waits out the app's own request deadline, and a busy browser
+      // draws it later still. A Mason page takes 0 as no time at all.
       await coach.page.waitForSelector('[data-testid="planSyncNotice"]', {
-        timeout: 0
+        timeout: 60_000
       })
       const waited = Date.now() - sent
       const lines = [

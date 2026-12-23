@@ -162,7 +162,8 @@ describe('controls-and-layout-b rig', function () {
       size: { width: 390, height: 844 },
       touch: true,
       bats: 'left',
-      awayTeamName: 'Long Name'
+      awayTeamName: 'Long Name',
+      observeNetwork: true
     })
     expect(s.world.ids.game).equals('g9')
     expect(sql).deep.equals([
@@ -191,7 +192,10 @@ describe('controls-and-layout-b rig', function () {
     })
     expect(s.unexpected).deep.equals(['PATCH /api/v1/games/g9'])
 
-    const plain = await openScoringScreen({ ...ctx, stack: { ...ctx.stack } })
+    const plain = await openScoringScreen(
+      { ...ctx, stack: { ...ctx.stack } },
+      { observeNetwork: true }
+    )
     expect(plain.unexpected).deep.equals([])
     expect(opened[1]).deep.equals([
       { width: 1200, height: 900 },

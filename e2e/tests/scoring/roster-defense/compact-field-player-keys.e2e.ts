@@ -51,7 +51,11 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'phone-window': async ctx => {
-      const r = await openRosters(ctx, { width: 390, height: 844 })
+      const r = await openRosters(
+        ctx,
+        { width: 390, height: 844 },
+        { observeNetwork: true }
+      )
       await r.rosters()
       await r.check('one-cancel-no-player-form', async () => {
         expect(

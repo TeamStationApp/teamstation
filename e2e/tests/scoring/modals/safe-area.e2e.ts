@@ -68,7 +68,11 @@ export default defineHarness({
   scenarios: {
     'home-indicator-inset': async ctx => {
       const height = 844
-      const r = await openRosters(ctx, { width: 390, height })
+      const r = await openRosters(
+        ctx,
+        { width: 390, height },
+        { observeNetwork: true }
+      )
       await emulateSafeArea(r, { bottom: 34 })
       for (const label of [
         'Overrides',

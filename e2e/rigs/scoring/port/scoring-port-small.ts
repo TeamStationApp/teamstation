@@ -7,15 +7,19 @@ import type { HarnessContext } from '../../../core/spec'
 import type { Page } from '../../../core/web'
 import {
   aimLanding,
-  FIELD_SCENE_PROBE,
   type FieldDriver,
-  maestroDriver,
   placeOffered,
   setTrajectory
 } from '../../fieldPointer'
 import { THREE_STATE } from '../../fieldScene.cjs'
 import { scriptLiteral } from '../../pageScript'
 import { tapPoint } from '../../tapPoint'
+import {
+  fieldDriver,
+  openScoringBrowser,
+  requestList,
+  type WatchOptions
+} from '../scoringPage'
 
 /**
  * The web scoring screen on the `scoring-field` world (Owls at Hawks, nine
@@ -74,18 +78,21 @@ export interface Field {
   world: FixtureManifest
   /** The field, pressed and dragged through Mason. */
   field: FieldDriver
-  /** Writes the page sent that are no save: none is expected. */
+  /** Writes the page sent that are no save: none is expected; needs `observeNetwork`. */
   unexpected: string[]
 }
 
-export interface FieldOptions {
+export interface FieldOptions extends WatchOptions {
   /** The window; 1200 × 900 by default. */
   size?: { width: number; height: number }
   /** Emulates a touch screen (a phone) at the window's size. */
   touch?: boolean
   /** How the away team's pitcher, Jordan K., bats. */
   bats?: 'switch' | 'left' | 'right'
-  /** A script run in the page before its own, after the field's scene probe. */
+  /**
+   * A script run in the page before its own; only for a row whose
+   * assertions need it, since no Mason browser can (mason#80).
+   */
   beforeLoad?: string
 }
 
@@ -145,18 +152,19 @@ export async function openField(
   const origin = ctx.stack.origin
   const token = await signer.signIn(`${origin}/api/v1`, world.accounts.scorer)
   const size = options.size ?? { width: 1200, height: 900 }
-  const session = await ctx.browser(size, {
-    observeNetwork: true,
-    beforeLoad: FIELD_SCENE_PROBE + ';' + (options.beforeLoad ?? ''),
+  const { session, page } = await openScoringBrowser(ctx, size, {
+    observeNetwork: options.observeNetwork,
+    ...(options.beforeLoad == null ? {} : { beforeLoad: options.beforeLoad }),
     ...(options.touch === true ? { touch: size } : {})
   })
   const m = session.m as WebDevice
-  const unexpected: string[] = []
-  session.page.on('request', request => {
-    const url = new URL(request.url())
-    if (unexpectedWrite(request.method(), url.pathname))
-      unexpected.push(`${request.method()} ${url.pathname}`)
-  })
+  const unexpected = requestList<string>(options, '`unexpected`')
+  if (options.observeNetwork === true)
+    page.on('request', request => {
+      const url = new URL(request.url())
+      if (unexpectedWrite(request.method(), url.pathname))
+        unexpected.push(`${request.method()} ${url.pathname}`)
+    })
   await m.openBrowser({ url: `${origin}/` })
   await m.setCookies({
     cookies: [
@@ -174,9 +182,9 @@ export async function openField(
   return {
     ctx,
     m,
-    page: session.page,
+    page,
     world,
-    field: maestroDriver(m),
+    field: fieldDriver(m),
     unexpected
   }
 }
