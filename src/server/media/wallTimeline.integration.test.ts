@@ -986,18 +986,18 @@ describe("a video's wall-clock timeline (U20)", function () {
       })
     })
 
-    it('reads every anchor of a stretch asked as a span, and bounds a stretch across a gap to the pictures around its wall time, as a whole read does', async function () {
+    it('reads only the holes of a stretch asked as a span, and bounds a stretch across a gap to the pictures around its wall time, as a whole read does', async function () {
       const { videoId, video } = await closedRecording()
       // A play 5 s before the first gap, its stretch running 40 s past it;
       // one 10 s after it, its stretch starting 15 s before it.
       const before = [T0 + 595_000, T0 + 590_000, T0 + 640_000] as const
       const after = [T0 + 630_000, T0 + 605_000, T0 + 635_000] as const
-      const statements: string[] = []
+      const statements: CompiledQuery[] = []
       const pool = new Pool({ connectionString: url, max: 1 })
       const logged = new Kysely<Database>({
         dialect: new PostgresDialect({ pool }),
         log: event => {
-          if (event.level === 'query') statements.push(event.query.sql)
+          if (event.level === 'query') statements.push(event.query)
         }
       })
       try {
@@ -1005,6 +1005,7 @@ describe("a video's wall-clock timeline (U20)", function () {
           await bracketAnchors(logged, [
             {
               video,
+              walls: [...before, ...after],
               spans: [
                 [before[1], before[2]],
                 [after[1], after[2]]
@@ -1013,8 +1014,11 @@ describe("a video's wall-clock timeline (U20)", function () {
           ])
         ).get(videoId)!
         expect(spanned.read).equals('bracket')
-        expect(statements.length).equals(2)
-        expect(statements[1]).includes('union all')
+        expect(statements.length).equals(3)
+        expect(statements[2].sql).includes('lead(')
+        // The two stretches overlap and are read as one, and only the pair
+        // of points the gap parts comes back.
+        expect((await db.executeQuery(statements[2])).rows.length).equals(1)
         const rows = await db
           .selectFrom('video_wall_anchors')
           .select(['media_ms', 'wall'])
@@ -1031,10 +1035,10 @@ describe("a video's wall-clock timeline (U20)", function () {
         expect(spanned.run(...before)).deep.equals([T0 + 590_000, T0 + 600_000])
         expect(spanned.run(...after)).deep.equals([T0 + 620_000, T0 + 635_000])
         for (const [play, from, to] of [before, after]) {
-          expect(spanned.run(play, from, to)).deep.equals(
-            memory.run(play, from, to)
-          )
-          for (let wall = from; wall <= to; wall += 2_500)
+          const run = spanned.run(play, from, to)
+          expect(run).deep.equals(memory.run(play, from, to))
+          // Each wall time asked, and the ends the run answers.
+          for (const wall of [play, from, to, ...run])
             expect(spanned.place(wall)).deep.equals(memory.place(wall))
         }
         // Wall times outside every stretch are left to their own brackets.

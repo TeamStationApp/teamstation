@@ -49,6 +49,7 @@ import {
   HIGHLIGHT_EVENT_COLUMNS,
   highlightEvent,
   highlightSpans,
+  highlightWalls,
   withDropped
 } from '../highlights'
 import { cleanBody } from '../jsonBody'
@@ -557,15 +558,20 @@ export function playerRoutes(
           const covering = videos.filter(item => item.gameId === row.gameId)
           return [{ row, mine, event, covering }]
         })
-        // One anchor read for the batch: every play's moments on every video
-        // of its game, whatever the number of videos.
+        // One anchor read for the batch: every play's moments and stretch
+        // on every video of its game, whatever the number of videos.
+        const walls = new Map<string, number[]>()
         const spans = new Map<string, Array<[number, number]>>()
         for (const { event, covering } of candidates) {
-          const moments = highlightSpans([event], settings)
+          const moments = highlightWalls([event], settings)
+          const stretches = highlightSpans([event], settings)
           for (const video of covering) {
-            const held = spans.get(video.id)
-            if (held == null) spans.set(video.id, [...moments])
-            else held.push(...moments)
+            const heldWalls = walls.get(video.id)
+            if (heldWalls == null) walls.set(video.id, [...moments])
+            else heldWalls.push(...moments)
+            const heldSpans = spans.get(video.id)
+            if (heldSpans == null) spans.set(video.id, [...stretches])
+            else heldSpans.push(...stretches)
           }
         }
         const placements = await bracketAnchors(
@@ -574,6 +580,7 @@ export function playerRoutes(
             .filter(video => spans.has(video.id))
             .map(video => ({
               video: placementVideoOf(video),
+              walls: walls.get(video.id) ?? [],
               spans: spans.get(video.id) ?? []
             }))
         )

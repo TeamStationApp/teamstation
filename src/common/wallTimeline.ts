@@ -148,7 +148,7 @@ export function splitsAt(
 }
 
 /** The longest stretch of media with no point that is still pictures. */
-function filledAfter(source: WallSource): number {
+export function filledAfter(source: WallSource): number {
   return source === 'sei' ? HOLE_MS : SEGMENT_MS + HOLE_MS
 }
 

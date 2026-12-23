@@ -3,7 +3,7 @@ import { describe, it } from 'mocha'
 
 import { ScoringSession } from '../common/scoring/session'
 import { measureOffset } from '../common/serverClock'
-import type { WallAnchor } from '../common/wallTimeline'
+import { splitsAt, type WallAnchor } from '../common/wallTimeline'
 import { game } from '../test/scoringGames'
 import {
   computeHighlights,
@@ -18,7 +18,12 @@ import {
   playMoments,
   withDropped
 } from './highlights'
-import { placementOf, runOf, startPlacement } from './media/wallTimeline'
+import {
+  placementOf,
+  runAcross,
+  runOf,
+  startPlacement
+} from './media/wallTimeline'
 import type { HighlightSettings } from './settings'
 
 const settings: HighlightSettings = {
@@ -856,6 +861,31 @@ describe('highlights placed by the wall anchors', function () {
     expect(
       runOf(filled, 'start', 0, videoStart.getTime(), videoStart.getTime() + 1)
     ).deep.equals([videoStart.getTime(), videoStart.getTime() + 1])
+    // And from the stretch's holes alone (`runAcross`, as `bracketAnchors`
+    // reads a span), the same as from every point, on either side of each
+    // hole and across both.
+    const twoHoles = [...filled, ...sei(1_200_000, 1_800_000, 60_000)]
+    const holes = twoHoles
+      .slice(1)
+      .map((b, k): [WallAnchor, WallAnchor] => [twoHoles[k], b])
+      .filter(([a, b]) => splitsAt(a, b, 'sei'))
+    expect(holes.length).equals(2)
+    const t = (sec: number): number => videoStart.getTime() + sec * 1000
+    for (const [play, from, to] of [
+      [598, 568, 603],
+      [620, 590, 625],
+      [601, 590, 1300],
+      [1250, 590, 1300],
+      [1250, 1230, 1255],
+      [300, 270, 305]
+    ])
+      expect(runAcross(holes, 'sei', t(play), t(from), t(to))).deep.equals(
+        runOf(twoHoles, 'sei', t(play), t(from), t(to))
+      )
+    expect(runAcross(holes, 'start', t(598), t(568), t(603))).deep.equals([
+      t(568),
+      t(603)
+    ])
   })
 
   it('leaves out a play before the first picture or after the last, and keeps one past the last of a live recording', function () {

@@ -70,6 +70,7 @@ import {
   HIGHLIGHT_EVENT_COLUMNS,
   highlightEvent,
   highlightSpans,
+  highlightWalls,
   withDropped
 } from '../highlights'
 import { cleanBody } from '../jsonBody'
@@ -958,7 +959,11 @@ export function teamRoutes(
       // the stills and `whyEmpty` are worked out from its answer.
       const placement = (
         await bracketAnchors(db, [
-          { video: placed, spans: highlightSpans(plays, settings) }
+          {
+            video: placed,
+            walls: highlightWalls(plays, settings),
+            spans: highlightSpans(plays, settings)
+          }
         ])
       ).get(videoId)
       const computed = withDropped(

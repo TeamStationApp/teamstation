@@ -347,9 +347,11 @@ describe('the highlight routes', function () {
       const read = await anchorStatements(async () => {
         holedAnswer = (await get(`/videos/${holed}/highlights`)).body
       })
-      // One placement: each angle's ends, then the anchors around each wall time.
-      expect(read.length, read.map(q => q.sql).join('\n')).equals(2)
+      // One placement: each angle's ends, the anchors around each wall time,
+      // and the holes of each play's stretch.
+      expect(read.length, read.map(q => q.sql).join('\n')).equals(3)
       expect(read[1].sql).includes('with ordinality')
+      expect(read[2].sql).includes('lead(')
       const wholeAnswer = (await get(`/videos/${whole}/highlights`)).body
 
       expect(eventIdsOf(holedAnswer)).deep.equals([
@@ -512,13 +514,33 @@ describe('the highlight routes', function () {
       })
       expect(cleanAnswer.highlights.length).equals(40)
       expect(cleanAnswer.highlights[0].playOffsetSec).equals(3600)
-      expect(cleanRead.length).equals(2)
+      expect(cleanRead.length).equals(3)
       expect(cleanRead[1].sql).includes('with ordinality')
-      const [ends, brackets] = await Promise.all(cleanRead.map(examined))
+      expect(cleanRead[2].sql).includes('lead(')
+      const [ends, brackets, stretches] = await Promise.all(
+        cleanRead.map(examined)
+      )
       // The first statement reads two points on the key, the first and the
       // last; the brackets a few points per wall time.
       expect(ends).lessThanOrEqual(2)
       expect(brackets).lessThanOrEqual(3 * 40 * (HOLE_MS / KEEP_EVERY_MS + 2))
+      // Holes are not indexed: each play's stretch, lead-in to tail, is
+      // examined, with `HOLE_MS` past each end, the point before it and the
+      // one after; and on a recording with no hole nothing comes back.
+      const settings = await highlightSettings(db!, true)
+      const longestMs =
+        (Math.max(
+          settings.leadSec,
+          ...Object.values(settings.leadSecByEventType)
+        ) +
+          settings.tailSec) *
+        1000
+      expect(stretches).lessThanOrEqual(
+        40 * ((longestMs + 2 * HOLE_MS) / KEEP_EVERY_MS + 4)
+      )
+      expect((await db!.executeQuery(cleanRead[2])).rows).deep.equals([])
+      // Still less than one read of the recording.
+      expect(ends + brackets + stretches).lessThan(10_800)
       // And each play is where a whole read of the recording places it.
       expect(closedAnswer.highlights.map((h: any) => h.playWallMs)).deep.equals(
         cleanAnswer.highlights.map((h: any) => h.playWallMs)
