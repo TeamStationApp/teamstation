@@ -78062,6 +78062,56 @@
       "file": "e2e/tests/scoring/undo-history/full-width-history.e2e.ts"
     },
     {
+      "id": "scoring/undo-history/strip-motion#live-and-disabled",
+      "title": "The Undo strip eases between live and disabled, and its words cross-fade in place",
+      "kind": "e2e",
+      "covers": [
+        "src/app/field/BaseballScreen.tsx",
+        "src/app/scoring/UndoTicker.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/undo-history/strip-motion",
+      "file": "e2e/tests/scoring/undo-history/strip-motion.e2e.ts"
+    },
+    {
       "id": "scoring/walk-up/dj-game#apple-music-walkthrough",
       "title": "The iPhone DJ Game jogs a clip finely, walks through Apple Music setup, and opens the walkthrough on a first visit",
       "kind": "e2e",
