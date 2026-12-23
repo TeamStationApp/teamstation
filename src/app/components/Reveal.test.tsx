@@ -1080,6 +1080,31 @@ describe('Reveal, with Reduce Motion on', () => {
     expect(heightOf()).equals('')
   })
 
+  it('fades where it stood, taking no part in how long the page is', async () => {
+    await prefer(true)
+    const restore = laidOutAsDrawn({ r: 20 })
+    try {
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown}>
+          <Text>Field 1</Text>
+        </Reveal>
+      )
+      await render(view(true))
+      await render(view(false))
+      expect(outer()!.style.position).equals('absolute')
+      expect(heightOf()).equals('0px')
+      // On again before it has gone: back in its place, as tall as it was.
+      await render(view(true))
+      expect(outer()!.style.position).not.equals('absolute')
+      expect(heightOf()).equals('')
+      await render(view(false))
+      await wait(300)
+      expect(outer()).equals(null)
+    } finally {
+      restore()
+    }
+  })
+
   it('tells an item drawn first already gone that it has gone', async () => {
     await prefer(true)
     let gone = 0
