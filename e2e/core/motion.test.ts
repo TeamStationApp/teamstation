@@ -412,6 +412,31 @@ describe('analyzeMotion', () => {
     expect(flags[0].detail).to.include('its enter had frames')
   })
 
+  it('takes a view that shrank away and is transparent in its last frame as one that left with frames', () => {
+    const scaled = (part: number, opacity = 1): Box => [
+      100 * (1 - part),
+      100 * (1 - part),
+      200 * part,
+      40 * part,
+      opacity,
+      1
+    ]
+    const entered = new Set(['dialog'])
+    const shrunk = [0.8, 0.6, 0.4, 0.2, 0.1].map(part => scaled(part))
+    expect(
+      analyzeMotion(
+        samples({ dialog: [scaled(1), ...shrunk, scaled(0.05, 0), null] }),
+        { entered }
+      ).map(flag => flag.kind)
+    ).to.deep.equal([])
+    // Whole until it is transparent, it left in one frame.
+    expect(
+      analyzeMotion(samples({ dialog: [at(100), at(100, 0), null] }), {
+        entered
+      }).map(flag => flag.kind)
+    ).to.deep.equal(['exit-snap'])
+  })
+
   it('flags a move that starts the wrong way', () => {
     const flags = analyzeMotion(
       samples({ step2: [at(500), at(650), at(300), at(120), at(100)] })
@@ -1007,6 +1032,58 @@ function samplerDom(body: string): {
 }
 
 describe('SAMPLER', () => {
+  it('reads a frame once its callbacks have run: a view whose enter starts in one was never drawn whole', () => {
+    const { window, frames, install } = samplerDom('<div id="a"></div>')
+    const told: Array<() => void> = []
+    let watching = true
+    Object.assign(window, {
+      ResizeObserver: class {
+        constructor(tell: () => void) {
+          told.push(tell)
+        }
+
+        observe(): void {}
+        disconnect(): void {
+          watching = false
+        }
+      }
+    })
+    const motion = install()
+    // One frame: its callbacks, then the resizes, then the paint.
+    const frame = (): void => {
+      for (const callback of frames.splice(0)) callback()
+      for (const tell of told) tell()
+    }
+    frame()
+    const box = window.document.getElementById('a')!
+    box.innerHTML = '<span data-rect="100,100,200,20">Choose date</span>'
+    const text = box.firstElementChild!
+    // As Reanimated gives a view its enter: in a callback of the next frame.
+    frames.push(() => {
+      text.setAttribute('data-rect', '200,110,0,0')
+    })
+    frame()
+    for (const rect of [
+      '175,107.5,50,5',
+      '125,102.5,150,15',
+      '100,100,200,20'
+    ]) {
+      frames.push(() => {
+        text.setAttribute('data-rect', rect)
+      })
+      frame()
+    }
+    const s = motion.stop()
+    expect(watching).to.equal(false)
+    expect(window.document.documentElement.children).to.have.length(2)
+    expect(
+      seriesOf(s)
+        .get('0')!
+        .map(b => b?.[2])
+        .filter(w => w !== undefined)
+    ).to.deep.equal([50, 150, 200, 200])
+  })
+
   it('flags text that changes in one frame, and text that appears where there was none', () => {
     const { window, install } = samplerDom(
       '<div><span id="msg" data-rect="10,100,100,20">Saved</span><span id="err" data-rect="10,200,100,20"></span></div>'
@@ -1128,6 +1205,24 @@ describe('SAMPLER', () => {
     expect(
       analyzeMotion(s).map(f => `${f.kind}: ${f.elements.join()}`)
     ).to.deep.equal(['pop-in: Mar 8'])
+  })
+
+  it('leaves a track with the copy that stands where its text did, not with the same words drawn elsewhere before it', () => {
+    const { window, install } = samplerDom(
+      '<div id="list"><span data-rect="10,100,100,20">Home</span></div>'
+    )
+    const motion = install()
+    motion.sample()
+    window.document.getElementById('list')!.innerHTML =
+      '<span style="opacity: 0" data-rect="10,174,100,20">Home</span><span style="opacity: 0" data-rect="10,100,100,20">Home</span><span data-rect="10,100,100,20">Home</span>'
+    motion.sample()
+    const s = motion.stop()
+    expect(
+      seriesOf(s)
+        .get('0')!
+        .map(b => b?.[1])
+    ).to.deep.equal([100, 100, 100])
+    expect(analyzeMotion(s)).to.deep.equal([])
   })
 
   it('gives a hidden element a new track when it is drawn again', () => {
