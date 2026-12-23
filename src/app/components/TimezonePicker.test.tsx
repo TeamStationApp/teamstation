@@ -4,14 +4,18 @@ import React, { act } from 'react'
 
 import type { TeamStationClient } from '../../common/api'
 import type { Locality } from '../../common/locality'
+import { propsAround } from '../../test/drawnProps'
 import {
   fill,
+  find,
   mount,
+  preferMotion,
   press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import { byId, shrinksAway, tap } from '../../test/motionDom'
 import { TimezonePicker } from './EventScheduleFields'
 
 const city = {
@@ -61,6 +65,74 @@ describe('timezone city selection', () => {
     expect(text()).includes('Powered by Google')
     await press(`Use city ${city.primary}, ${city.secondary}`)
     expect(chosen).deep.equals(['America/Chicago'])
+  })
+  it('takes no tap on a city that arrives or a zone it pushes until they stand', async () => {
+    const still = preferMotion(false)
+    try {
+      const chosen: string[] = []
+      await mount(
+        <TimezonePicker
+          client={{
+            citySuggestions: async () => result,
+            location: async () => location
+          }}
+          value="UTC"
+          onChoose={zone => {
+            chosen.push(zone)
+          }}
+          onCancel={() => undefined}
+        />
+      )
+      const zone = 'Use time zone America/Chicago'
+      expect(await tap(find(zone))).equals(true)
+      await fill('Find time zone', 'Chicago')
+      await settle(280)
+      const found = `Use city ${city.primary}, ${city.secondary}`
+      expect(await tap(find(found))).equals(false)
+      expect(await tap(find(zone))).equals(false)
+      expect(chosen).length(1)
+      await settle(300)
+      expect(await tap(find(found))).equals(true)
+      expect(chosen).length(2)
+    } finally {
+      still()
+    }
+  })
+  it('draws no time zone again as a search’s spinner, cities and settling come and go', async () => {
+    const still = preferMotion(false)
+    try {
+      let answer!: (found: typeof result) => void
+      await mount(
+        <TimezonePicker
+          client={{
+            citySuggestions: async () =>
+              await new Promise(resolve => {
+                answer = resolve
+              }),
+            location: async () => location
+          }}
+          value="UTC"
+          onChoose={() => undefined}
+          onCancel={() => undefined}
+        />
+      )
+      await fill('Find time zone', 'Chicago')
+      const props = (): unknown =>
+        propsAround(
+          find('Use time zone America/Chicago')!,
+          'accessibilityLabel'
+        )
+      const drawn = props()
+      await settle(300)
+      await act(async () => {
+        answer(result)
+      })
+      expect(text()).includes(city.secondary)
+      await settle(350)
+      expect(props()).equals(drawn)
+    } finally {
+      still()
+    }
   })
   it('retries failed searches and failed city resolution', async () => {
     const chosen: string[] = []
@@ -138,4 +210,52 @@ describe('timezone city selection', () => {
         exit === 'cancel' ? ['cancel'] : exit === 'zone' ? ['UTC'] : []
       )
     })
+  it('shrinks its lines and its cities away as the search changes', async () => {
+    const still = preferMotion(false)
+    try {
+      let answer!: (value: typeof result) => void
+      let fail!: (error: Error) => void
+      await open(
+        {
+          citySuggestions: async () =>
+            await new Promise((resolve, reject) => {
+              answer = resolve
+              fail = reject
+            }),
+          location: async () => location
+        },
+        []
+      )
+      await settle(300)
+      await shrinksAway('zone-loading', async () => {
+        await act(async () => {
+          answer(result)
+        })
+      })
+      expect(byId(`zone-city-${city.id}`)).not.equals(null)
+      expect(byId('zone-attribution')).not.equals(null)
+      await shrinksAway(`zone-city-${city.id}`, async () => {
+        await fill('Find time zone', 'Nowhere')
+      })
+      await settle(300)
+      await act(async () => {
+        answer({ ...result, suggestions: [], attribution: '' })
+      })
+      await settle(300)
+      await shrinksAway('zone-none', async () => {
+        await fill('Find time zone', 'Elsewhere')
+      })
+      await settle(300)
+      await act(async () => {
+        fail(Error('offline'))
+      })
+      await settle(300)
+      expect(byId('zone-error')).not.equals(null)
+      await shrinksAway('zone-retry', async () => {
+        await press('Retry city search')
+      })
+    } finally {
+      still()
+    }
+  })
 })
