@@ -91,6 +91,10 @@ describe('scoring UI updates', () => {
         },
         canFinish: true
       })
+      // The strip's pill takes a new theme's colours in the frame after.
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50))
+      })
       const bottom = node('Bottom Finish at-bat')!
       const schedule = node('Home Plate Camera')!
       for (const property of [
