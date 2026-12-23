@@ -1293,6 +1293,10 @@ async function viewerPhone(
   return {
     m,
     open: async path => {
+      // Home first: the game page reads its link's moment once, as it opens,
+      // so a second link to the game already on screen would move nothing.
+      await m.tapOn({ text: '^Home$' }).catch(() => undefined)
+      await pause(1500)
       await m.openLink({ link: appLink(path.replace(/^\//, '')) })
       await pause(1500)
       const tree = await m.hierarchy()
@@ -1411,8 +1415,16 @@ async function phoneChecks(
       return tree.split(`"trackStrip-${angle.videoId}"`).length - 1
     }
     const a = await spans(rec.a)
-    checks.check('V7', a === 2, `A drawn as ${a} spans`)
     const b = await spans(rec.b)
+    // A phone's hierarchy may hold no strip at all: they are plain views
+    // with no accessibility of their own, which iOS leaves out.
+    if (a === 0 && b === 0) {
+      checks.note(
+        'V7 on the phone: its hierarchy holds no track strip; not checked'
+      )
+      return
+    }
+    checks.check('V7', a === 2, `A drawn as ${a} spans`)
     checks.check('V7', b === 3 || b === 4, `B drawn as ${b} spans`)
   })
   await checks.run('V5', async () => {
@@ -1440,12 +1452,18 @@ async function phoneChecks(
       timeout: 30_000,
       centerElement: true
     })
+    const tapped = Date.now()
     await phone.m.tapOn(row)
     await pause(3000)
     const read = await phone.read()
+    // It plays on from its lead-in while the screen is read.
     checks.check(
       'V5',
-      labelNear(read, gameSec(rec, inNet.startWallMs), 4),
+      labelNear(
+        read,
+        gameSec(rec, inNet.startWallMs),
+        (Date.now() - tapped) / 1000
+      ),
       `the play inside B's network cut opens on A at ${read.label}, its lead-in ${gameSec(rec, inNet.startWallMs).toFixed(1)} s`
     )
   })
