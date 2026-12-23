@@ -10,6 +10,7 @@ import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
 import {
+  addCrossover,
   type CrossDivisionWorld,
   crossDivisionWorld
 } from '../../test/crossDivisionWorld'
@@ -1000,6 +1001,63 @@ describe('one player’s figures', function () {
           world.c,
           world.c
         ])
+      }
+    })
+
+    it('counts a crossover in each team’s own division’s table and standings, exhibitions only when asked for', async function () {
+      const the = db!
+      const { teams } = world
+      const game = await addCrossover(the, world, {
+        home: 'd1',
+        away: 'c1',
+        countsInBoth: true,
+        exhibition: true,
+        score: [2, 6]
+      })
+      await the
+        .insertInto('game_player_stats')
+        .values({
+          id: makeId('gamePlayerStats'),
+          game_id: game,
+          gumbo_id: cPlayer,
+          team_id: teams.c1,
+          pa: 10,
+          ab: 10,
+          h: 1
+        })
+        .execute()
+      const table = async (query: string): Promise<number | undefined> =>
+        (
+          (await ask(`/divisions/${world.c}/stats${query}`, cMember)).body
+            .batting as any[]
+        ).find(line => line.userId === userIdOfGumbo(cPlayer))?.ab
+      const played = async (query: string): Promise<number | undefined> =>
+        (
+          (await ask(`/divisions/${world.c}/standings${query}`, cMember))
+            .body as any[]
+        ).find(row => row.teamId === teams.c1)?.played
+      try {
+        expect(await table('')).equals(17)
+        expect(await table('?includeExhibitions=true')).equals(17)
+        expect(await table('?includeExhibitions=false')).equals(7)
+        expect(await played('')).equals(1)
+        expect(await played('?includeExhibitions=false')).equals(0)
+        expect((await statsOf(`?divisionId=${world.c}`)).batting.ab).equals(17)
+        expect(
+          (await statsOf(`?divisionId=${world.c}&includeExhibitions=false`))
+            .batting.ab
+        ).equals(7)
+        for (const path of [
+          `/divisions/${world.c}/stats?includeExhibitions=yes`,
+          `/players/${userIdOfGumbo(cPlayer)}/stats?includeExhibitions=yes`
+        ])
+          expect((await ask(path, cMember)).status, path).equals(400)
+      } finally {
+        await the
+          .deleteFrom('game_player_stats')
+          .where('game_id', '=', game)
+          .execute()
+        await the.deleteFrom('games').where('id', '=', game).execute()
       }
     })
   })

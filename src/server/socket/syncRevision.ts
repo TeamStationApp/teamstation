@@ -1,7 +1,11 @@
 import { type Kysely, sql } from 'kysely'
 
 import type { Database } from '../db/database'
-import { countedIn, statDivision } from '../seasons/crossDivision'
+import {
+  countedIn,
+  type GameTeamsRow,
+  statDivision
+} from '../seasons/crossDivision'
 
 /**
  * The channel a write that changes a screen scope announces itself on. The
@@ -106,12 +110,8 @@ export function noteScopeChange(
   else list.push(ids)
 }
 
-/** A game's teams and division, as a row names them. */
-export interface GameFigureIds {
-  home_team_id: string
-  away_team_id: string
-  division_id: string | null
-}
+/** A game's teams and divisions, as a row names them. */
+export type GameFigureIds = GameTeamsRow
 
 /**
  * Notes a change to what a game counts for on Home's lists, beyond the game
@@ -139,6 +139,8 @@ export async function noteGameFigures(
       'home_team_id',
       'away_team_id',
       'division_id',
+      'cross_division_id',
+      'counts_in_both',
       statDivision(sql.ref('games.home_team_id')).as('homeDivisionId'),
       statDivision(sql.ref('games.away_team_id')).as('awayDivisionId')
     ])

@@ -165,6 +165,13 @@ export interface GameRequestTerms {
    */
   schedulePreviewId?: string
   /**
+   * The away team's division, for a crossover the Auto-Scheduler placed
+   * between two divisions, and whether it counts in both. Set only by the
+   * server; a client can't send them.
+   */
+  crossDivisionId?: string
+  countsInBoth?: boolean
+  /**
    * A scorekeeper's swap of home and away, accepted as it was sent, with no
    * scheduling authority asked for. Set only by the server; a client can't
    * send it.
