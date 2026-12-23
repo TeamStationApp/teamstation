@@ -1,10 +1,11 @@
-import React from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, { useLayoutEffect, useRef } from 'react'
+import { Platform, Pressable, Text, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Badge, type BadgeTone } from './Badge'
 import { ButtonIcon } from './ButtonIcon'
 import { Emblem } from './Emblem'
+import { Fading, FadingText } from './FadingText'
 import { GroupEmblem, type GroupEmblemProps } from './GroupEmblem'
 import type { IconName } from './Icon'
 import { PersonEmblem, type PersonEmblemProps } from './PersonEmblem'
@@ -66,6 +67,13 @@ export interface ListRowProps {
   trailing?: string
   /** Sits where a badge would, ahead of the chevron. */
   end?: React.ReactNode
+  /**
+   * Its title and subtitle cross-fade in place when they change
+   * (`FadingText`), its height easing where the subtitle may wrap. It is then
+   * one element whether or not it opens anything, its chevron fading in and
+   * out.
+   */
+  fadesText?: boolean
   onPress?: () => void
 }
 
@@ -91,10 +99,29 @@ export function ListRow(props: ListRowProps): React.ReactElement {
     badgeTone,
     trailing,
     end,
+    fadesText = false,
     onPress
   } = props
   const theme = useTheme()
   const styles = getListRowStyles(theme)
+  const titleProps = {
+    style: [styles.title, props.muted === true && styles.muted],
+    numberOfLines: props.titleNumberOfLines ?? 1
+  }
+  const subtitleProps = {
+    style: [styles.subtitle, props.muted === true && styles.muted],
+    numberOfLines: subtitleNumberOfLines
+  }
+  const chevron = (
+    <ButtonIcon
+      name="chevron_right"
+      color={
+        props.muted === true
+          ? theme.tertiaryTextColor
+          : theme.secondaryTextColor
+      }
+    />
+  )
 
   const content = (
     <>
@@ -114,20 +141,22 @@ export function ListRow(props: ListRowProps): React.ReactElement {
           )
         ))}
       <View style={props.keepTitle === true ? styles.keptText : styles.text}>
-        <Text
-          style={[styles.title, props.muted === true && styles.muted]}
-          numberOfLines={props.titleNumberOfLines ?? 1}
-        >
-          {title}
-        </Text>
-        {subtitle != null && (
-          <Text
-            style={[styles.subtitle, props.muted === true && styles.muted]}
-            numberOfLines={subtitleNumberOfLines}
-          >
-            {subtitle}
-          </Text>
+        {fadesText ? (
+          <FadingText {...titleProps}>{title}</FadingText>
+        ) : (
+          <Text {...titleProps}>{title}</Text>
         )}
+        {subtitle != null &&
+          (fadesText ? (
+            <FadingText
+              {...subtitleProps}
+              resizes={subtitleNumberOfLines !== 1}
+            >
+              {subtitle}
+            </FadingText>
+          ) : (
+            <Text {...subtitleProps}>{subtitle}</Text>
+          ))}
         {props.detail != null && (
           <Text
             style={[styles.subtitle, props.muted === true && styles.muted]}
@@ -146,34 +175,47 @@ export function ListRow(props: ListRowProps): React.ReactElement {
       )}
       {badgeLabel != null && <Badge label={badgeLabel} tone={badgeTone} />}
       {end}
-      {onPress != null && (
-        <ButtonIcon
-          name="chevron_right"
-          color={
-            props.muted === true
-              ? theme.tertiaryTextColor
-              : theme.secondaryTextColor
-          }
-        />
+      {fadesText ? (
+        <Fading id={onPress == null ? null : 'chevron'}>{chevron}</Fading>
+      ) : (
+        onPress != null && chevron
       )}
     </>
   )
 
-  if (onPress == null) return <View style={styles.row}>{content}</View>
+  const opens = onPress != null
+  // A browser's button role draws a `<button>`, another element than the
+  // `<div>` of a row that opens nothing: its texts would be mounted again,
+  // and jump, as it comes to open something. So there a row that fades keeps
+  // its `<div>`, and is told its role here.
+  const attributed = fadesText && Platform.OS === 'web'
+  const root = useRef<React.ComponentRef<typeof View>>(null)
+  useLayoutEffect(() => {
+    if (!attributed) return
+    const node = root.current as unknown as HTMLElement
+    if (opens) node.setAttribute('role', 'button')
+    else node.removeAttribute('role')
+  }, [attributed, opens])
+
+  if (!opens && !fadesText) return <View style={styles.row}>{content}</View>
 
   return (
     <Pressable
+      ref={root}
       testID={props.testID}
-      accessibilityRole="button"
-      aria-selected={props.selected}
-      accessibilityState={{
-        disabled: props.disabled,
-        selected: props.selected
-      }}
-      disabled={props.disabled}
+      accessibilityRole={opens && !attributed ? 'button' : undefined}
+      aria-selected={opens ? props.selected : undefined}
+      accessibilityState={
+        opens
+          ? { disabled: props.disabled, selected: props.selected }
+          : undefined
+      }
+      disabled={!opens || props.disabled}
       accessibilityLabel={
-        props.accessibilityLabel ??
-        (subtitle == null ? title : `${title}, ${subtitle}`)
+        !opens
+          ? undefined
+          : (props.accessibilityLabel ??
+            (subtitle == null ? title : `${title}, ${subtitle}`))
       }
       onPress={onPress}
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}

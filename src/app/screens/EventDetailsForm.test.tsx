@@ -14,6 +14,8 @@ import {
   pressSchedule,
   typeSchedule
 } from '../../test/eventScheduleDom'
+import * as dom from '../../test/gameFormDom'
+import { byId, cameIn, fadesOut, shrinksAway } from '../../test/motionDom'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { EventDetailsForm } from './EventDetailsForm'
 
@@ -293,5 +295,73 @@ describe('title event creation and event detail editing', () => {
     expect(saved).deep.equals(['tev_demo'])
     await click('Back')
     expect(saved).deep.equals(['tev_demo', 'cancel'])
+  })
+})
+
+describe('the event form as it changes', () => {
+  let still: (() => void) | undefined
+  afterEach(async () => {
+    await dom.unmount()
+    still?.()
+    still = undefined
+  })
+  const dinner = asEventInfo({
+    id: 'tev_demo',
+    eventKind: 'event',
+    title: 'Team dinner',
+    teamId: 'tem_demo',
+    teamName: 'Owls',
+    startAt: '2027-04-10T18:00:00Z',
+    endAt: null,
+    timezone: 'UTC',
+    venue: null,
+    address: null,
+    latitude: null,
+    longitude: null,
+    status: 'scheduled',
+    canManage: true,
+    replyUserIds: [],
+    attendees: []
+  })
+  async function open(client: TeamStationClient): Promise<void> {
+    await dom.mount(
+      <EventDetailsForm
+        client={client}
+        teamId="tem_demo"
+        info={dinner}
+        onSaved={() => undefined}
+        onCancel={() => undefined}
+      />
+    )
+  }
+
+  it('cross-fades Cancel event and Canceled in place, both ways', async () => {
+    await open(new TeamStationClient({ baseUrl: '/api/v1' }))
+    await fadesOut(dom.find('Cancel event')!.parentElement, async () => {
+      await dom.press('Cancel event')
+    })
+    expect(cameIn(dom.find('Canceled')!.parentElement)).equals(true)
+    await fadesOut(dom.find('Canceled')!.parentElement, async () => {
+      await dom.press('Canceled')
+    })
+    expect(cameIn(dom.find('Cancel event')!.parentElement)).equals(true)
+  })
+
+  it('shrinks away an error once the next save is under way', async () => {
+    still = dom.preferMotion(false)
+    const client = new TeamStationClient({ baseUrl: '/api/v1' })
+    let refuse = true
+    client.updateEventInfo = async () => {
+      if (refuse) throw new Error('Not saved')
+      return dinner
+    }
+    await open(client)
+    await dom.press('Save event details')
+    await dom.settle(300)
+    expect(byId('event-error')!.textContent).equals('Not saved')
+    refuse = false
+    await shrinksAway('event-error', async () => {
+      await dom.press('Save event details')
+    })
   })
 })
