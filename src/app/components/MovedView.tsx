@@ -79,11 +79,16 @@ interface Moved {
  *
  * `held` says that the page keeps it where it is, moving with what is above
  * (`PinnedHead.holds`), as the browser lays that out: it then makes no move.
+ *
+ * `whole` is for all that a page holds, which nothing above it moves: the
+ * browser does, scrolling a page that gets shorter under a reader at its end.
+ * The phones see no move of it.
  */
 export function useMoved(
   arrangement: string,
   carried = false,
-  held?: () => boolean
+  held?: () => boolean,
+  whole = false
 ): Moved {
   const web = Platform.OS === 'web'
   const transition = useMovedTransition(arrangement)
@@ -129,7 +134,16 @@ export function useMoved(
       dx -= outer.was.current.left - taken.left
       dy -= outer.was.current.top - taken.top
     }
-    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) {
+      // Back where it was before an earlier move had carried it off: that
+      // move is over, and it is seen again where it stands.
+      if (x.value !== 0 || y.value !== 0) {
+        x.value = 0
+        y.value = 0
+        opacity.value = fromFirstFrame(withTiming(1, MOVE_IN))
+      }
+      return
+    }
     // What Reanimated is given now, the web draws only in its next frame.
     element.style.transform = `translateX(${dx}px) translateY(${dy}px)`
     x.value = dx
@@ -159,7 +173,7 @@ export function useMoved(
   return {
     node,
     place,
-    layout: web || carried ? undefined : transition,
+    layout: web || carried || whole ? undefined : transition,
     style: reduced && (web || carried) ? animated : undefined
   }
 }
@@ -169,6 +183,7 @@ export function MovedView({
   arrangement,
   carried,
   held,
+  whole,
   style,
   testID,
   children
@@ -176,11 +191,12 @@ export function MovedView({
   arrangement: string
   carried?: boolean
   held?: () => boolean
+  whole?: boolean
   style?: StyleProp<ViewStyle>
   testID?: string
   children?: React.ReactNode
 }): React.ReactElement {
-  const moved = useMoved(arrangement, carried, held)
+  const moved = useMoved(arrangement, carried, held, whole)
   return (
     <Around.Provider value={moved.place}>
       <Animated.View
