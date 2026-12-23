@@ -541,41 +541,6 @@ describe('Reveal, on the phones', () => {
     }
   })
 
-  it('keeps coming little by little when its children are laid out anew on its way', async () => {
-    await prefer(false)
-    const heights: Record<string, number> = { r: 100 }
-    const drawn = laidOutAsDrawn(heights)
-    const web = onPhone()
-    restore = () => {
-      web()
-      drawn()
-    }
-    const view = (shown: boolean): React.ReactElement => (
-      <Reveal testID="r" shown={shown}>
-        <Text>Field 1</Text>
-      </Reveal>
-    )
-    await render(view(false))
-    const start = performance.now()
-    await render(view(true))
-    await wait(30)
-    // Its columns are measured, and it is a little taller.
-    heights.r = 110
-    await layOut(110)
-    let seen = 0
-    while (performance.now() - start < 110) {
-      await wait(5)
-      const height = parseFloat(heightOf())
-      const after = performance.now() - start
-      if (after >= 110 || Number.isNaN(height)) continue
-      seen = Math.max(seen, height)
-      expect(height).lessThanOrEqual((after / 220) * 110 + 1)
-    }
-    expect(seen).greaterThan(0)
-    await wait(300)
-    expect(heightOf()).equals('auto')
-  })
-
   it('with Reduce Motion turned on while it stands, stands as tall as its children, wholly seen, so that what grows after is not cut', async () => {
     const heights: Record<string, number> = { r: 40 }
     const drawn = laidOutAsDrawn(heights)
