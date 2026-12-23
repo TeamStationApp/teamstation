@@ -244,7 +244,7 @@ export function practicePreviewPaths(
         summary: 'Prepare selected divisions for a practice build',
         security,
         description:
-          'The body must carry supportsRunInput: true, as the current app and web send it and as an API script that builds must: an older app’s builder reads one practice length, same day and sharing for the division, which now belong to each date window, so without it the request answers 410, “Update the app or open TeamStation on the web to build schedules.”',
+          'For an admin of the league, which needs a season (400 otherwise). The body must carry supportsRunInput: true, as the current app and web send it and as an API script that builds must: an older app’s builder reads one practice length, same day and sharing for the division, which now belong to each date window, so without it the request answers 410, “Update the app or open TeamStation on the web to build schedules.”',
         parameters: [path('leagueId')],
         requestBody: body({
           type: 'object',

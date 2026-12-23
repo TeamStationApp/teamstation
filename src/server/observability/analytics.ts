@@ -9,7 +9,7 @@ import {
   parseEvent,
   SERVER_EVENTS
 } from '../../common/observability/contract'
-import { canSeeGame, visibleScopes } from '../access'
+import { canSeeGame, crossDivisionScope, visibleScopes } from '../access'
 import type { Actor } from '../auth/sessions'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
@@ -95,7 +95,8 @@ export async function storeAnalytics(
             'videos.hidden',
             'games.home_team_id as homeTeamId',
             'games.away_team_id as awayTeamId',
-            'games.division_id as divisionId'
+            'games.division_id as divisionId',
+            crossDivisionScope.as('crossDivisionId')
           ])
           .where('videos.id', '=', String(row.P.vi))
           .executeTakeFirst()

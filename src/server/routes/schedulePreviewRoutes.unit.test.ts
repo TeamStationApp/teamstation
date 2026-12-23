@@ -360,8 +360,63 @@ describe('league schedule administration routes', () => {
         actor,
         'league',
         ['regular', 'playoffs'],
-        clock
+        clock,
+        []
       ])
+    })
+  })
+  it('sends a run of several leagues, with as many divisions as they can schedule together', async () => {
+    const result = { teams: 4, released: 1 }
+    const service = mock.method(sends, 'sendSchedules', async () => result)
+    await withQueryReplies([], async db => {
+      const router = schedulePreviewRoutes(db, { clock })
+      const path = '/leagues/league/schedule-sends'
+      const divisions = (count: number): string[] =>
+        Array.from({ length: count }, (_, n) => `division_${n}`)
+      const runLeagueIds = ['east', 'north']
+      expect(
+        await post(router, path, { divisionIds: divisions(24), runLeagueIds })
+      ).deep.equals(result)
+      expect(service.mock.calls[0].arguments.slice(2)).deep.equals([
+        'league',
+        divisions(24),
+        clock,
+        runLeagueIds
+      ])
+      await post(router, path, {
+        divisionIds: divisions(40),
+        runLeagueIds: ['east']
+      })
+      expect(service.mock.callCount()).equals(2)
+      for (const [count, others] of [
+        [21, undefined],
+        [21, []],
+        [41, ['east']]
+      ] as Array<[number, string[] | undefined]>)
+        await assert.rejects(
+          post(router, path, {
+            divisionIds: divisions(count),
+            runLeagueIds: others
+          }),
+          { code: 'badRequest', message: 'Choose the divisions to send' }
+        )
+      const eight = Array.from({ length: 8 }, (_, n) => `league_${n}`)
+      for (const others of [
+        ['league'],
+        ['east', 'east'],
+        eight,
+        [''],
+        [4],
+        'east'
+      ])
+        await assert.rejects(
+          post(router, path, {
+            divisionIds: ['regular'],
+            runLeagueIds: others
+          }),
+          { code: 'badRequest', message: 'Choose the leagues of this run.' }
+        )
+      expect(service.mock.callCount()).equals(2)
     })
   })
   it('validates a clearing and only previews it for dryRun=1', async () => {

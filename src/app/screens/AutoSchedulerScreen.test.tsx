@@ -30,7 +30,7 @@ import type { SeasonSummary } from '../../common/seasons'
 import { TEAM_TINTS } from '../../common/teamTints'
 import type { VenueSummary } from '../../common/venues'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
-import { copyOf, firstStanding } from '../../test/fadingCopy'
+import { copyOf, firstStanding, standingText } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import {
   fill,
@@ -418,9 +418,12 @@ async function showCoverable(client: TeamStationClient): Promise<void> {
   await settle(50)
 }
 
+/** Presses a key in the field being typed in, not one still fading out. */
 async function key(name: string): Promise<void> {
   await act(async () => {
-    document.querySelector('input')!.dispatchEvent(
+    const focused = document.activeElement
+    const field = focused?.tagName === 'INPUT' ? focused : null
+    ;(field ?? document.querySelector('input')!).dispatchEvent(
       new window.KeyboardEvent('keydown', {
         key: name,
         bubbles: true,
@@ -630,6 +633,7 @@ describe('the Auto-Scheduler setup', () => {
       games: { cleared: 3, kept: 2 },
       practices: { deleted: 7 },
       pendingRequests: 2,
+      interleagueLeft: { games: 0, leagueNames: [] },
       reviewToken: 'review'
     }
     let refreshes = 0
@@ -660,14 +664,14 @@ describe('the Auto-Scheduler setup', () => {
     }
     expect(requests).deep.equals([[both, undefined]])
     expect(text()).includes('Games to clear3')
-    expect(text()).includes('Pending game requests to withdraw2')
+    expect(text()).includes('Requests your side sent or already accepted2')
     expect(text()).includes('Games kept2')
     expect(text()).includes('Practices to delete7')
     await tapText('Edit selection')
     await tapLabel('Games')
     await tapText('Review clearing')
-    expect(text()).not.includes('Games to clear')
-    expect(text()).not.includes('Pending game requests')
+    expect(standingText()).not.includes('Games to clear')
+    expect(standingText()).not.includes('Pending game requests')
     expect(text()).includes('Practices to delete7')
     await tapLabel('Confirm clearing')
     await settle(20)
@@ -692,6 +696,7 @@ describe('the Auto-Scheduler setup', () => {
         games: { cleared: 2, kept: 0 },
         practices: { deleted: 0 },
         pendingRequests: 0,
+        interleagueLeft: { games: 0, leagueNames: [] },
         reviewToken: 'review'
       }
     }
@@ -714,11 +719,12 @@ describe('the Auto-Scheduler setup', () => {
     expect(text()).includes('Review unavailable')
     await tapText('Review clearing')
     expect(text()).not.includes('Practices to delete')
+    await settle(200)
     await tapLabel('Confirm clearing')
     expect(text()).includes('Review the clearing again.')
-    expect(hasLabel('Confirm clearing')).equals(false)
+    expect(firstStanding('[aria-label="Confirm clearing"]')).equals(null)
     await tapText('Review clearing')
-    expect(hasLabel('Confirm clearing')).equals(true)
+    expect(firstStanding('[aria-label="Confirm clearing"]')).not.equals(null)
     await tapText('Cancel')
     expect(attempts).equals(4)
     expect(hasLabel('Confirm clearing')).equals(false)
@@ -1651,6 +1657,52 @@ describe('the Auto-Scheduler setup', () => {
       } finally {
         stop()
       }
+    })
+
+    it('sends the notifications of every league its run scheduled, or changed since', async () => {
+      const { fake } = run(undefined, [majors()])
+      // Changed since it was sent, though the run leaves it out now.
+      const east = fake.client.scheduleSetup.bind(fake.client)
+      fake.client.scheduleSetup = async (...args) => {
+        const setup = await east(...args)
+        return {
+          ...setup,
+          divisions: setup.divisions.map(division =>
+            division.id === 'sea_f'
+              ? { ...division, changedAt: '2027-02-01T12:00:00.000Z' }
+              : division
+          )
+        }
+      }
+      const sent: unknown[] = []
+      fake.client.sendSchedules = async (...args) => {
+        sent.push(args)
+        return { teams: 2, released: 0 }
+      }
+      await open(fake.client, 'szn_now')
+      await tapText('Send notifications…')
+      const rows = [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="schedule-send-sheet"] [role="checkbox"]'
+        )
+      ]
+      expect(rows[2].textContent).includes('Changes not sent')
+      expect(rows[1].textContent).not.includes('Changes not sent')
+      expect(
+        rows.map(row => [
+          row.getAttribute('aria-label'),
+          row.getAttribute('aria-checked')
+        ])
+      ).deep.equals([
+        ['Demo Regular · Demo League A', 'true'],
+        ['East Regular · Eastside', 'true'],
+        ['East Fall · Eastside', 'true']
+      ])
+      await tapLabel('Send divisional notifications')
+      await settle(20)
+      expect(sent).deep.equals([
+        ['lea_a', ['sea_a', 'sea_e', 'sea_f'], { runLeagueIds: [EAST] }]
+      ])
     })
 
     it('writes what a group plays at into each of its divisions, and the rest into the run', async () => {
@@ -3034,6 +3086,42 @@ describe('the Auto-Scheduler setup', () => {
       run: runOf('sea_a')
     })
     expect(calls.builds).equals(2)
+  })
+
+  it('lists, counts and places again only the canceled games of the divisions it schedules, in the season it is on', async () => {
+    const fall: GameToReschedule = {
+      ...TO_RESCHEDULE[0],
+      gameKey: 'g3',
+      divisionId: 'sea_c',
+      homeTeamId: 'tem_geese',
+      awayTeamId: 'tem_ducks',
+      homeTeamName: 'Demo Geese',
+      awayTeamName: 'Demo Ducks'
+    }
+    const fake = fakeClient(setupOf())
+    const asked: string[][] = []
+    fake.client.gamesToReschedule = async (...of) => {
+      asked.push(of)
+      return [...TO_RESCHEDULE, fall]
+    }
+    await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
+    expect(asked).deep.equals([['lea_a', SPRING.id]])
+    const count = (): string | undefined =>
+      propsOf<{ title: string; note?: string }>(StepHeader).find(
+        ({ title }) => title === 'Needs rescheduling'
+      )?.note
+    expect(count()).equals(String(TO_RESCHEDULE.length))
+    expect(text()).not.includes('Demo Ducks at Demo Geese')
+    await tapText('Recalculate just these teams')
+    await settle(20)
+    expect(fake.builds.at(-1)?.teamIds).not.includes('tem_geese')
+    await tapLabel('Auto-schedule Demo Fall')
+    await settle(50)
+    expect(count()).equals(String(TO_RESCHEDULE.length + 1))
+    expect(text()).includes('Demo Ducks at Demo Geese')
+    await tapText('Recalculate just these teams')
+    await settle(20)
+    expect(fake.builds.at(-1)?.teamIds).includes('tem_geese')
   })
 
   it('shows a build in the modal, with its log, and opens the preview', async () => {

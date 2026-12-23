@@ -8,7 +8,7 @@ import { Client, Pool } from 'pg'
 
 import { divisionStandings } from '../../common/divisionStandings'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
-import { crossDivisionWorld } from '../../test/crossDivisionWorld'
+import { addCrossover, crossDivisionWorld } from '../../test/crossDivisionWorld'
 import {
   ANSWER_GAMES,
   answersDivision,
@@ -19,7 +19,13 @@ import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
 import type { Database } from '../db/database'
 import { divisionRoutes } from '../routes/divisions'
 import { statsRoutes } from '../routes/stats'
-import { divisionParticipants, divisionResults } from './divisionTeams'
+import {
+  divisionGameCounts,
+  divisionParticipantCounts,
+  divisionParticipants,
+  divisionResults,
+  schedulingTeamsOf
+} from './divisionTeams'
 
 /** Every statement the counted routes ran, with the rows it returned. */
 const counted: Array<{ text: string; rows: number }> = []
@@ -260,5 +266,69 @@ describe('division teams and standings without the division game rows', function
     // b1 won it at home, in B's table; C's table has no game of c1's.
     expect(await played(world.b, teams.b1)).equals(1)
     expect(await played(world.c, teams.c1)).equals(0)
+  })
+
+  it('counts a crossover in both teams’ standings, or its home team’s alone, and lists the away team in neither’s teams but its own', async () => {
+    const db = f.h.db
+    const world = await crossDivisionWorld(db, 'crossover')
+    const { teams } = world
+    const own = [teams.c1, teams.c2].sort()
+    const earlier = await divisionGameCounts(db, [world.c, world.d])
+    for (const countsInBoth of [true, false]) {
+      const game = await addCrossover(db, world, {
+        home: 'c1',
+        away: 'd1',
+        countsInBoth,
+        score: [5, 3]
+      })
+      const table = async (
+        divisionId: string,
+        exhibitions = true
+      ): Promise<Record<string, number>> =>
+        Object.fromEntries(
+          divisionStandings(
+            (await divisionParticipants(db, divisionId)).teams,
+            await divisionResults(db, divisionId),
+            exhibitions
+          ).map(row => [row.teamId, row.played])
+        )
+      const listedIn = async (divisionId: string): Promise<string[]> =>
+        (await divisionParticipants(db, divisionId)).teams
+          .map(team => team.id)
+          .sort()
+      // The games entered by hand in C still list their visitors, b1 and x.
+      expect(await listedIn(world.c)).deep.equals(
+        [...own, teams.b1, teams.x].sort()
+      )
+      expect(await listedIn(world.d)).deep.equals([teams.c1, teams.d1].sort())
+      expect(
+        (await divisionParticipantCounts(db, [world.c])).get(world.c)
+      ).equals(4)
+      expect(
+        (await schedulingTeamsOf(db, [world.c]))
+          .get(world.c)!
+          .map(({ id }) => id)
+      ).not.include(teams.d1)
+      const home = await table(world.c)
+      expect(home[teams.c1]).equals(1)
+      expect(home).not.have.property(teams.d1)
+      expect((await table(world.d))[teams.d1]).equals(countsInBoth ? 1 : 0)
+      // Its cards count the game where its schedule lists it.
+      const cards = await divisionGameCounts(db, [world.c, world.d])
+      expect(cards.get(world.c)!.games).equals(earlier.get(world.c)!.games + 1)
+      expect(cards.get(world.d)!.games).equals(
+        earlier.get(world.d)!.games + (countsInBoth ? 1 : 0)
+      )
+      // As an exhibition it counts in either only with every game shown.
+      await db
+        .updateTable('games')
+        .set({ exhibition: true })
+        .where('id', '=', game)
+        .execute()
+      expect((await table(world.c, false))[teams.c1]).equals(0)
+      expect((await table(world.d, false))[teams.d1]).equals(0)
+      expect((await table(world.c))[teams.c1]).equals(1)
+      await db.deleteFrom('games').where('id', '=', game).execute()
+    }
   })
 })

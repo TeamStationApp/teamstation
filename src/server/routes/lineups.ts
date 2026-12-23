@@ -69,6 +69,8 @@ import {
   canKeepSongs,
   canSeeGame,
   canSeeTeam,
+  GAME_SCOPE_COLUMNS,
+  gameScope,
   lineupTeams,
   roleScopes,
   visibleScopes
@@ -425,9 +427,7 @@ export function lineupRoutes(
       const game = await db
         .selectFrom('games')
         .select([
-          'home_team_id',
-          'away_team_id',
-          'division_id',
+          ...GAME_SCOPE_COLUMNS,
           'currentPlay',
           'pregame',
           'lineups_digest',
@@ -439,14 +439,7 @@ export function lineupRoutes(
         .executeTakeFirst()
       if (game == null) throw notFound()
       const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
-      if (
-        !canSeeGame(scopes, {
-          homeTeamId: game.home_team_id,
-          awayTeamId: game.away_team_id,
-          divisionId: game.division_id
-        })
-      )
-        throw notFound()
+      if (!canSeeGame(scopes, gameScope(game))) throw notFound()
       res.json(await lineupsAnswer(db, { id: gameId, ...game }))
     })
   )
@@ -553,25 +546,12 @@ export function lineupRoutes(
       const gameId = pathParam(req.params.gameId)
       const game = await db
         .selectFrom('games')
-        .select([
-          'home_team_id',
-          'away_team_id',
-          'division_id',
-          'currentPlay',
-          'pregame'
-        ])
+        .select([...GAME_SCOPE_COLUMNS, 'currentPlay', 'pregame'])
         .where('id', '=', gameId)
         .executeTakeFirst()
       if (game == null) throw notFound()
       const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
-      if (
-        !canSeeGame(scopes, {
-          homeTeamId: game.home_team_id,
-          awayTeamId: game.away_team_id,
-          divisionId: game.division_id
-        })
-      )
-        throw notFound()
+      if (!canSeeGame(scopes, gameScope(game))) throw notFound()
       const roles = await roleScopes(db, actor.userId, actor.isAdmin)
       const reader = readerOf(actor)
       const lineups = await gameLineups(

@@ -1,4 +1,5 @@
 import { expect } from 'chai'
+import { sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { userIdOfGumbo } from '../../common/userId'
@@ -128,6 +129,33 @@ describe('scoped pending schedules and request-local authority', function () {
       })
     ).deep.equals([])
     expect(m.counts().queries).equals(0)
+  })
+  it('lists a waiting crossover that counts in both on both divisions’ schedules, and any other only where it is filed', async () => {
+    const id = await send('crossover')
+    const listed = async (divisionId: string): Promise<string[]> =>
+      (
+        await pendingSchedule(f.h.db, actor(101), f.clock.now(), {
+          divisionIds: [divisionId]
+        })
+      ).flatMap(row => row.pendingRequestId ?? [])
+    const shown = async (divisionId: string): Promise<number> =>
+      (await publicGames(f.h.db, { kind: 'division', id: divisionId })).length
+    expect(await listed(f.divisionB)).deep.equals([])
+    for (const countsInBoth of [true, false]) {
+      const crossover = JSON.stringify({
+        crossDivisionId: f.divisionB,
+        countsInBoth
+      })
+      await f.h.db
+        .updateTable('group_requests')
+        .set({ terms: sql`terms || ${crossover}::jsonb` })
+        .where('id', '=', id)
+        .execute()
+      expect(await listed(f.divisionA)).deep.equals([id])
+      expect(await listed(f.divisionB)).deep.equals(countsInBoth ? [id] : [])
+      expect(await shown(f.divisionA)).equals(1)
+      expect(await shown(f.divisionB)).equals(countsInBoth ? 1 : 0)
+    }
   })
   it('reuses authority across many relevant rows and keeps spectators, API tokens, disabled actors and revoked rights private', async () => {
     for (let index = 0; index < 20; index++) await send('own-' + index)

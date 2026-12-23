@@ -59,6 +59,8 @@ export interface LoadedGame {
     swap?: SwapEffect
   }
   field?: GameFieldSummary | null
+  /** A crossover's other division, whose administrators approve too. */
+  crossDivisionId?: string
 }
 
 export const otherSide = (side: Side): Side =>

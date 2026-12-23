@@ -122,6 +122,7 @@ describe('practice previews and publication', () => {
     await withQueryReplies(
       q => {
         if (q.sql.includes('pg_advisory_xact_lock')) return []
+        if (q.sql.includes('from "seasons"')) return [{ id: 'szn' }]
         if (q.sql.startsWith('delete from "practice_previews"')) {
           expect(q.parameters).includes('building')
           used.push('sweep')
@@ -164,6 +165,26 @@ describe('practice previews and publication', () => {
     )
     expect(used).deep.equals(['sweep', 'prepare'])
   })
+  it('refuses a league with no season before it reads its calendars', async () => {
+    const read = mock.method(calendars, 'practiceInput', async () => snapshot)
+    await withQueryReplies(
+      q => {
+        expect(q.sql).includes('from "seasons"')
+        expect(q.parameters[0]).equals('l')
+        return []
+      },
+      async db => {
+        await assert.rejects(
+          preparePracticePreview(db, actor, 'l', ['s'], clock),
+          {
+            status: 400,
+            message: 'Every league in a schedule needs a season of its own'
+          }
+        )
+      }
+    )
+    expect(read.mock.callCount()).equals(0)
+  })
   it('gives the device a time limit sized to its practices, or a test server the league’s own', async () => {
     // Forty teams wanting two weekday practices a week over five weeks: 400.
     const [division] = snapshot.input.divisions
@@ -198,6 +219,7 @@ describe('practice previews and publication', () => {
       let prepared: number | undefined
       await withQueryReplies(
         q => {
+          if (q.sql.includes('from "seasons"')) return [{ id: 'szn' }]
           if (!q.sql.includes('"league_schedule_setups"')) return []
           // Only a test server reads it.
           expect(testSettings).equals(true)

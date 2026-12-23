@@ -879,6 +879,8 @@ describe('the glass tab strip', function () {
     expect(parseFloat(slotOf('Upcoming').style.width)).equals(0)
     const clock = holdClock()
     await layOutSlot('Upcoming', 120)
+    // It eases from the first frame that draws it.
+    await clock.tick(0)
     await clock.tick(60)
     const midway = parseFloat(slotOf('Upcoming').style.width)
     expect(midway).greaterThan(0)
@@ -949,6 +951,52 @@ describe('the glass tab strip', function () {
     })
     await settle()
     expect(placed()).deep.equals(under(WIDTHS[0], WIDTHS[1]))
+  })
+
+  it('shows a tab leave, though the page it leaves is slow to draw', async function () {
+    for (const reduced of [false, true]) {
+      if (reduced) reduceMotion()
+      await render(<Harness initial="all" />)
+      await layOut()
+      await layOutSlot('Upcoming', 120)
+      await settle()
+      await rerender(<Harness tabs={[TABS[0], TABS[2]]} />)
+      // The rest of the page takes longer than the whole ease.
+      const drawn = performance.now() + 250
+      while (performance.now() < drawn);
+      await settle(20)
+      expect(slots()).length(3)
+      expect(opacity(slotOf('Upcoming'))).greaterThan(0.5)
+      await settle()
+      expect(slots()).length(2)
+      await act(async () => {
+        root?.unmount()
+      })
+      host?.remove()
+    }
+  })
+
+  it('under Reduce Motion, cross-fades the tabs after one that goes to their places, the pill with its label', async function () {
+    reduceMotion()
+    const seen: number[] = []
+    await render(<Harness initial="all" />)
+    await layOut()
+    await settle()
+    expect(placed()).deep.equals(under(200, WIDTHS[2]))
+    await rerender(<Harness tabs={[TABS[0], TABS[2]]} />)
+    // Its room is held until it has faded.
+    expect(placed()).deep.equals(under(200, WIDTHS[2]))
+    for (let look = 0; look < 60 && slots().length === 3; look++)
+      await settle(10)
+    // Out where it stood, and in at its label's new place.
+    for (let look = 0; look < 40; look++) {
+      await settle(10)
+      seen.push(opacity(pill()))
+    }
+    expect(Math.min(...seen)).lessThan(0.5)
+    await settle()
+    expect(opacity(pill())).equals(1)
+    expect(placed()).deep.equals(under(WIDTHS[0], WIDTHS[2]))
   })
 
   it('fades a joining and a leaving tab where they stand under Reduce Motion', async function () {

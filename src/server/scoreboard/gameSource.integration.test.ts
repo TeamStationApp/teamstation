@@ -208,6 +208,7 @@ describe('the game as a scoreboard source', function () {
       homeTeamId: home,
       awayTeamId: away,
       divisionId: null,
+      crossDivisionId: null,
       homeTeam: 'Hawks',
       awayTeam: 'Gulls',
       homeScore: 3,

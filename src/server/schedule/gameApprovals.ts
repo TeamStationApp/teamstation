@@ -42,6 +42,7 @@ import {
   requestNeedsAttention
 } from '../autoScheduler/attention'
 import { lockKeys } from '../db/advisoryLocks'
+import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
 import type {
   Database,
@@ -96,13 +97,29 @@ import {
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
 import { byVenueSql } from '../venues/mainFields'
 import { divisionGameConsent } from './divisionGameConsent'
+import { proposalDivisions } from './pendingProjection'
 
 type GameRow = Selectable<GamesTable>
+
+/** A game between two divisions of a run, as the Auto-Scheduler files it. */
+export interface CrossoverFiling {
+  /** The away team's division; the game's own is its home team's. */
+  crossDivisionId: string
+  countsInBoth: boolean
+}
+
+/** What only the server can say of the games it proposes. */
+interface ProposalOptions {
+  /** The Auto-Scheduler preview publishing these games. */
+  schedulePreviewId?: string
+  /** Its crossovers, by their proposals' idempotency keys. */
+  crossovers?: ReadonlyMap<string, CrossoverFiling>
+}
 /** The batch API cannot represent pending proposals: every affected side must approve now. */
 export async function requireImmediateGameConsent(
   db: Kysely<Database>,
   actor: Actor,
-  games: GameIntent[]
+  games: Array<GameIntent & { crossDivisionId?: string | null }>
 ): Promise<void> {
   const fresh = await currentActor(db, actor)
   const sides = new Map<string, GroupRef>()
@@ -435,7 +452,7 @@ export function noteProposalScheduleScopes(
   for (const teamId of teams) noteScopeChange(db, { teamId })
   const divisions = new Set([
     ...(terms.game.divisionId == null ? [] : [terms.game.divisionId]),
-    ...(terms.hostDivisionIds ?? [])
+    ...proposalDivisions(terms)
   ])
   for (const divisionId of divisions)
     noteScopeChange(db, { divisionId, ofGames: true })
@@ -814,7 +831,9 @@ async function newGameRow(
     status: terms.game.status,
     field_id: terms.game.fieldId ?? null,
     field_size: terms.game.fieldId == null ? null : terms.game.fieldSize,
-    schedule_preview_id: terms.schedulePreviewId ?? null
+    schedule_preview_id: terms.schedulePreviewId ?? null,
+    cross_division_id: terms.crossDivisionId ?? null,
+    counts_in_both: terms.countsInBoth === true
   }
 }
 
@@ -922,9 +941,10 @@ export async function finishGameRequest(
         )
     }
     await requireEditableTeams(trx, current, terms.game)
-    // Everything naming a side follows its team; the update below then
-    // finds the team ids already in place.
-    if (swapsSides(current, terms.game)) await swapGameSides(trx, gameId)
+    // Everything naming a side follows its team, a crossover's divisions
+    // too; the update below then finds the team ids already in place.
+    const swapped = swapsSides(current, terms.game)
+    if (swapped) await swapGameSides(trx, gameId)
     previousFieldId = current.field_id
     cancelsSchedulerGame =
       current.schedule_preview_id != null &&
@@ -935,7 +955,14 @@ export async function finishGameRequest(
       .set({
         home_team_id: terms.game.homeTeamId,
         away_team_id: terms.game.awayTeamId,
-        division_id: terms.game.divisionId,
+        division_id:
+          (swapped ? current.cross_division_id : null) ?? terms.game.divisionId,
+        // Another team in it leaves a crossover an ordinary game.
+        ...(current.cross_division_id != null &&
+          removed.length > 0 && {
+            cross_division_id: null,
+            counts_in_both: false
+          }),
         start_at: new Date(terms.game.startAt),
         ...eventColumns(terms.game),
         venue: terms.game.venue,
@@ -1100,7 +1127,7 @@ async function proposalTerms(
   body: GameProposal,
   old: GameRow | null | undefined,
   resumedTerms: GameRequestTerms | undefined,
-  options: { schedulePreviewId?: string }
+  options: ProposalOptions
 ): Promise<ProposalTerms> {
   const game = {
     ...body.game,
@@ -1201,6 +1228,16 @@ async function proposalTerms(
     throw forbidden(
       'Only a team administrator, coach or assistant can represent the inviting team'
     )
+  // A change that keeps both teams leaves a crossover one.
+  const crossover =
+    options.crossovers?.get(body.idempotencyKey) ??
+    (old?.cross_division_id == null ||
+    originalIds.some(id => !proposedIds.includes(id))
+      ? undefined
+      : {
+          crossDivisionId: old.cross_division_id,
+          countsInBoth: old.counts_in_both
+        })
   const terms: GameRequestTerms = {
     kind: 'game',
     game,
@@ -1232,7 +1269,8 @@ async function proposalTerms(
       : {}),
     ...(options.schedulePreviewId == null
       ? {}
-      : { schedulePreviewId: options.schedulePreviewId })
+      : { schedulePreviewId: options.schedulePreviewId }),
+    ...crossover
   }
   return { game, terms, initiatingTeamId, replacement, originalIds }
 }
@@ -1326,11 +1364,9 @@ export async function proposeGame(
   body: GameProposal,
   clock: Clock = realClock,
   resumingRequestId?: string,
-  options: {
+  options: ProposalOptions & {
     /** When the scheduler sends its requests in a later administrator action. */
     hold?: boolean
-    /** Server-only: the Auto-Scheduler preview publishing this game. */
-    schedulePreviewId?: string
     /**
      * Told, once its transaction commits, of an existing game this call's
      * own acceptance changed; never for a replay or a pending request.
@@ -1538,7 +1574,7 @@ export async function proposeGames(
   actor: Actor,
   bodies: GameProposal[],
   clock: Clock = realClock,
-  options: { schedulePreviewId?: string; hold?: boolean } = {}
+  options: ProposalOptions & { hold?: boolean } = {}
 ): Promise<StoredRequest[]> {
   if (
     bodies.some(body => body.gameId != null) ||
@@ -1567,7 +1603,7 @@ async function sendProposals(
   actor: Actor,
   bodies: GameProposal[],
   clock: Clock,
-  options: { schedulePreviewId?: string; hold?: boolean }
+  options: ProposalOptions & { hold?: boolean }
 ): Promise<StoredRequest[]> {
   await lockKeys(trx, [
     'creation:parent-graph',
@@ -1755,6 +1791,11 @@ async function sendAll(
       if (terms.game.divisionId != null)
         noteScopeChange(trx, {
           divisionId: terms.game.divisionId,
+          ofGames: true
+        })
+      if (terms.crossDivisionId != null && terms.countsInBoth === true)
+        noteScopeChange(trx, {
+          divisionId: terms.crossDivisionId,
           ofGames: true
         })
     }
@@ -1962,14 +2003,38 @@ export async function hideDeclinedGame(
   })
 }
 
-/** A sender or a scheduler for a consenting team may withdraw the request. */
+/** The teams that approved each of these requests, by the request's id. */
+export async function approvingTeams(
+  db: Kysely<Database>,
+  requestIds: readonly string[]
+): Promise<Map<string, string[]>> {
+  const teams = new Map<string, string[]>()
+  const sides = await db
+    .selectFrom('group_request_sides')
+    .select(['request_id', 'scope_id'])
+    .where('request_id', '=', anyOf(requestIds))
+    .where('scope_type', '=', 'team')
+    .where('approved_by', 'is not', null)
+    .execute()
+  for (const { request_id: id, scope_id: team } of sides)
+    teams.set(id, [...(teams.get(id) ?? []), team])
+  return teams
+}
+
+/**
+ * A sender or a scheduler for a consenting team may withdraw the request.
+ * One who asks of many requests gives `approvals`, which reads the teams that
+ * approved them all at once; it is asked only where the sender is not theirs.
+ */
 export async function canWithdrawGameRequest(
   db: Kysely<Database>,
   actor: Actor,
   request: Pick<
     StoredRequest,
     'id' | 'kind' | 'sender_id' | 'sender_scope_type' | 'sender_scope_id'
-  >
+  >,
+  approvals: () => Promise<Map<string, string[]>> = async () =>
+    await approvingTeams(db, [request.id])
 ): Promise<boolean> {
   if (
     request.sender_id === actor.userId ||
@@ -1982,16 +2047,8 @@ export async function canWithdrawGameRequest(
   )
     return true
   if (request.kind !== 'game' && request.kind !== 'gameChange') return false
-  const approved = await db
-    .selectFrom('group_request_sides')
-    .select('scope_id')
-    .where('request_id', '=', request.id)
-    .where('scope_type', '=', 'team')
-    .where('approved_by', 'is not', null)
-    .execute()
-  for (const side of approved)
-    if (await canScheduleFor(db, actor, { kind: 'team', id: side.scope_id }))
-      return true
+  for (const id of (await approvals()).get(request.id) ?? [])
+    if (await canScheduleFor(db, actor, { kind: 'team', id })) return true
   return false
 }
 
@@ -2124,6 +2181,19 @@ export async function resendGameRequest(
         ...(terms.schedulePreviewId == null
           ? {}
           : { schedulePreviewId: terms.schedulePreviewId }),
+        // A crossover waiting for approval is still one when it is resent.
+        ...(terms.crossDivisionId != null &&
+          terms.gameId == null && {
+            crossovers: new Map([
+              [
+                idempotencyKey,
+                {
+                  crossDivisionId: terms.crossDivisionId,
+                  countsInBoth: terms.countsInBoth === true
+                }
+              ]
+            ])
+          }),
         // Told only once this outer transaction commits.
         onAccepted: gameId => {
           acceptedGame = gameId
@@ -2224,7 +2294,7 @@ export async function scheduleProposals(
       (ref.kind === 'team' && request.initiating_team_id === ref.id)
     const relevant =
       ref.kind === 'division'
-        ? terms.hostDivisionIds.includes(ref.id)
+        ? proposalDivisions(terms).includes(ref.id)
         : ref.kind === 'team'
           ? terms.affectedTeamIds.includes(ref.id)
           : false
@@ -2261,6 +2331,8 @@ export async function schedulingGame(
 ): Promise<{
   game: GameIntent
   version: string
+  /** A crossover's other division, whose administrators approve too. */
+  crossDivisionId?: string
   canPropose: boolean
   withdrawTeamIds: string[]
   administeredTeamIds: string[]
@@ -2307,6 +2379,9 @@ export async function schedulingGame(
   return {
     game: materialGame(row),
     version: gameVersion(materialGame(row)),
+    ...(row.cross_division_id != null && {
+      crossDivisionId: row.cross_division_id
+    }),
     canPropose: teamIds.length > 0 && !withdrawn,
     withdrawTeamIds: teamIds,
     administeredTeamIds: teamIds,

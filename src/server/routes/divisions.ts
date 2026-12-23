@@ -42,6 +42,7 @@ import { scheduleRights } from '../schedule/scheduleGames'
 import { visibleScheduleGame } from '../schedule/visibleGames'
 import { listedIn, statDivision } from '../seasons/crossDivision'
 import {
+  divisionGameCounts,
   divisionParticipantCounts,
   divisionParticipants
 } from '../stats/divisionTeams'
@@ -146,23 +147,9 @@ export function divisionRoutes(
           if (held != null) held.teams = total
         }
 
-        const gameRows = await db
-          .selectFrom('games')
-          .leftJoin('videos', join =>
-            join.onRef('videos.game_id', '=', 'games.id').on(isRealVideo)
-          )
-          .select(['games.division_id as divisionId', 'games.id as gameId'])
-          .select(eb => eb.fn.count<number>('videos.id').as('videoCount'))
-          .where('games.division_id', 'in', ids)
-          .where(visibleScheduleGame())
-          .groupBy(['games.division_id', 'games.id'])
-          .execute()
-        for (const row of gameRows) {
-          const held =
-            row.divisionId == null ? undefined : counts.get(row.divisionId)
-          if (held == null) continue
-          held.games += 1
-          held.videos += Number(row.videoCount)
+        for (const [id, of] of await divisionGameCounts(db, ids)) {
+          const held = counts.get(id)
+          if (held != null) Object.assign(held, of)
         }
       }
 
@@ -816,37 +803,56 @@ export async function scheduleOf(
  * opponent's division of the season is the team's own division's, and its
  * stats and standings are read there.
  */
-async function teamCounts(
+async function countedDivision(
   db: Kysely<Database>,
-  filter: ScheduleFilter,
-  counts: ListCounts
-): Promise<ListCounts> {
-  const filed = counts.newestDivisionId
-  if (filter.teamId == null || filed == null) return counts
-  const { counted } = await db
-    .selectNoFrom(
-      statDivision(sql.val(filter.teamId), sql.val(filed)).as('counted')
-    )
-    .executeTakeFirstOrThrow()
-  return { ...counts, newestDivisionId: counted ?? filed }
+  teamId: string,
+  gameId: string,
+  filed: string
+): Promise<string> {
+  const team = sql.val(teamId)
+  // From the game's own row, whose columns say where a crossover counts; a
+  // proposed game has none yet.
+  const { counted } =
+    (await db
+      .selectFrom('games')
+      .select(statDivision(team).as('counted'))
+      .where('id', '=', gameId)
+      .executeTakeFirst()) ??
+    (await db
+      .selectNoFrom(
+        statDivision(team, sql.val(filed), sql<string | null>`null::text`).as(
+          'counted'
+        )
+      )
+      .executeTakeFirstOrThrow())
+  return counted ?? filed
 }
 
-/** What a paged list's first page says of the whole list, read in `order`. */
-export function listCounts(
+/**
+ * What a paged list's first page says of the whole list, read in `order`:
+ * of the team `teamId`'s list, or of a list of no one team's without it.
+ */
+export async function listCounts(
+  db: Kysely<Database>,
+  teamId: string | undefined,
   rows: ListedRow[],
   order: 'asc' | 'desc',
   nowMs: number
-): ListCounts {
+): Promise<ListCounts> {
   const hasDivision = (row: ListedRow): boolean => row.divisionId != null
   const newest =
     order === 'desc' ? rows.find(hasDivision) : rows.findLast(hasDivision)
+  const filed = newest?.divisionId ?? null
   return {
     total: rows.length,
     upcoming: rows.filter(row => inSchedule(row, { upcoming: true }, nowMs))
       .length,
     withVideo: rows.filter(row => row.videoCount > 0).length,
     videos: rows.reduce((total, row) => total + row.videoCount, 0),
-    newestDivisionId: newest?.divisionId ?? null
+    newestDivisionId:
+      teamId == null || newest == null || filed == null
+        ? filed
+        : await countedDivision(db, teamId, newest.id, filed)
   }
 }
 
@@ -888,7 +894,7 @@ export async function schedulePage(
     limit: undefined
   })
   const listed = whole.filter(row => inSchedule(row, filter, nowMs))
-  const counts = await teamCounts(db, filter, listCounts(whole, order, nowMs))
+  const counts = await listCounts(db, filter.teamId, whole, order, nowMs)
   if (!ask.around) {
     return { ...firstPage(listed, limit, order), anchorId: null, counts }
   }

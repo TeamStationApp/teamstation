@@ -18,6 +18,7 @@ import {
   type GroupDetail
 } from '../../common/publicGroups'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { standingText } from '../../test/fadingCopy'
 import { listProps, reachEnd } from '../../test/PagedListStandIn'
 import { pageOfGames } from '../../test/pageOf'
 import type { TabCorrection } from '../chat/AgeGate'
@@ -476,7 +477,8 @@ describe('the division screen', function () {
     await calls.refresh!(privateDetail())
     expect(statisticsScroll()).equals(table)
     expect(table.scrollLeft).equals(73)
-    expect(text()).not.includes('Loading standings')
+    // The first read's line may still be fading out over the table.
+    expect(standingText()).not.includes('Loading standings')
     expect(calls.filters).deep.equals([false, true, true])
     await act(async () => {
       finish([standing('tem_new', 'New participant', { w: 1 })])
@@ -1424,6 +1426,15 @@ describe('the division screen', function () {
     expect(text()).includes('Bay Stars')
     expect(text()).includes('-12')
     expect(text()).includes('Alta Hawks')
+  })
+
+  it('counts one team in the standings as one', async function () {
+    await mount({
+      standings: async () => STANDINGS.slice(0, 1),
+      initialTab: 'standings'
+    })
+    expect(text()).includes('1 team')
+    expect(text()).not.includes('1 teams')
   })
 
   it('says when nothing in the division has been scored', async function () {

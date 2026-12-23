@@ -12,6 +12,7 @@ import {
   fill,
   find,
   mount,
+  preferMotion,
   press,
   settle,
   text,
@@ -207,6 +208,43 @@ describe('the search for leagues to schedule with', () => {
     await settle(300)
     expect(added()).deep.equals(['Northside', 'Eastside'])
     expect(document.activeElement).equals(input())
+  })
+
+  it('draws no league for a letter typed, and the two an arrow moves between', async () => {
+    const back = preferMotion(false)
+    try {
+      server.answer = () => ({
+        results: [...LEAGUES, league('Lakeside')]
+      })
+      await show(
+        fake({
+          leagues: [{ leagueId: 'lea_eastside', seasonId: 'szn_e' }],
+          groups: [],
+          countInBoth: true
+        }).client
+      )
+      await fill(FIELD, 'side')
+      await settle(300)
+      const drawn = (): object[] => [
+        ...propsOf<object>(GroupSearchCard),
+        ...propsOf<object>(GroupRelationshipRow)
+      ]
+      const before = drawn()
+      expect(before).length(4)
+      /** Which of them were drawn since. */
+      const again = (): number[] =>
+        drawn().flatMap((props, index) =>
+          props === before[index] ? [] : [index]
+        )
+      // The answer to it is still to come.
+      server.answer = undefined
+      await fill(FIELD, 'sid')
+      expect(again()).deep.equals([])
+      await key('ArrowDown')
+      expect(again()).deep.equals([0, 1])
+    } finally {
+      back()
+    }
   })
 
   it('adds nothing with Enter until what was typed last is answered', async () => {

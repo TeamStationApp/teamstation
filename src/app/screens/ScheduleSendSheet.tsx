@@ -2,14 +2,12 @@ import React, { useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
-import type {
-  ScheduleSetup,
-  SetupDivision
-} from '../../common/divisionScheduling'
+import type { SetupDivision } from '../../common/divisionScheduling'
 import { Button, ListCard, SectionHeader } from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { CheckRow } from '../components/CheckRow'
 import { PickerDialog } from '../components/PickerDialog'
+import { Reveal } from '../components/Reveal'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -24,35 +22,58 @@ export function changesNotSent(
   )
 }
 
+/** A division as the sheet lists it. */
+export interface SendDivision {
+  id: string
+  /** Its name, with its league's in a run of several. */
+  name: string
+  /** Whether its schedule changed since it was last sent. */
+  changed: boolean
+  /** Ticked as the sheet opens. */
+  checked: boolean
+}
+
+/**
+ * Chooses the divisions whose teams are told of their schedules: the league's
+ * own, or every one its run scheduled in each of its leagues.
+ */
 export function ScheduleSendSheet({
   client,
   leagueId,
-  setup,
+  runLeagueIds = [],
+  divisions,
   onClose,
   onSent
 }: {
   client: TeamStationClient
   leagueId: string
-  setup: ScheduleSetup
+  /** The leagues scheduled with it. */
+  runLeagueIds?: string[]
+  divisions: readonly SendDivision[]
   onClose: () => void
   onSent: () => void
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
-  const [selected, setSelected] = useState(() =>
-    setup.divisions.filter(s => setup.divisionIds.includes(s.id)).map(s => s.id)
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const [selected, setSelected] = useState<ReadonlySet<string>>(
+    () => new Set(divisions.flatMap(({ id, checked }) => (checked ? [id] : [])))
   )
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const begin = useLatestRequest()
   const pending = useRef(false)
   async function send(): Promise<void> {
-    if (pending.current || selected.length === 0) return
+    if (pending.current || selected.size === 0) return
     pending.current = true
     const current = begin()
     setBusy(true)
     setError('')
     try {
-      await client.sendSchedules(leagueId, selected)
+      await client.sendSchedules(
+        leagueId,
+        [...selected],
+        runLeagueIds.length === 0 ? {} : { runLeagueIds }
+      )
       if (current()) onSent()
     } catch (cause) {
       if (current())
@@ -73,6 +94,7 @@ export function ScheduleSendSheet({
       onClose={() => {
         if (!busy) onClose()
       }}
+      holds={error}
     >
       <View style={styles.layout} testID="schedule-send-sheet">
         <SectionHeader title="Send notifications" />
@@ -81,33 +103,33 @@ export function ScheduleSendSheet({
           respond to the waiting game requests.
         </Text>
         <ListCard>
-          {setup.divisions.map(division => (
+          {divisions.map(({ id, name, changed }) => (
             <CheckRow
-              key={division.id}
-              label={division.name}
-              checked={selected.includes(division.id)}
+              key={id}
+              label={name}
+              checked={selected.has(id)}
               disabled={busy}
-              detail={changesNotSent(division) ? 'Changes not sent' : undefined}
+              detail={changed ? 'Changes not sent' : undefined}
               onToggle={() => {
-                setSelected(ids =>
-                  ids.includes(division.id)
-                    ? ids.filter(id => id !== division.id)
-                    : [...ids, division.id]
-                )
+                setSelected(ids => {
+                  const next = new Set(ids)
+                  if (!next.delete(id)) next.add(id)
+                  return next
+                })
               }}
             />
           ))}
         </ListCard>
-        {error !== '' && (
+        <Reveal shown={error !== ''} gapBefore={theme.rem(0.75)}>
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
-        )}
+        </Reveal>
         <Button
           label="Send notifications"
           accessibilityLabel="Send divisional notifications"
           busy={busy}
-          disabled={busy || selected.length === 0}
+          disabled={busy || selected.size === 0}
           onPress={() => {
             send().catch(() => undefined)
           }}

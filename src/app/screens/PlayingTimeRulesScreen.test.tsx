@@ -8,7 +8,13 @@ import {
   type PlayingTimeRules
 } from '../../common/playingTimeRules'
 import { asGroupDetail, type GroupDetail } from '../../common/publicGroups'
-import { mount, settle, text, unmount } from '../../test/gameFormDom'
+import {
+  endLeavingDialogs,
+  mount,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
 import { PlayingTimeRulesScreen } from './PlayingTimeRulesScreen'
 
 const rules = (changes: Partial<PlayingTimeRules> = {}): PlayingTimeRules => ({
@@ -328,6 +334,7 @@ describe('Playing Time Rules screen', function () {
         node.click()
       })
       await settle(0)
+      await endLeavingDialogs()
     }
     const f = fake(detail('division', DIVISION_RULES, null))
     const events: string[] = []

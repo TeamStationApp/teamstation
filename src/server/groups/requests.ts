@@ -249,11 +249,10 @@ export async function approvesSide(
     side.kind === 'team' &&
     ((request.terms as GameRequestTerms).game.homeTeamId === side.id ||
       (request.terms as GameRequestTerms).game.awayTeamId === side.id) &&
-    (await divisionGameConsent(
-      db,
-      fresh,
-      (request.terms as GameRequestTerms).game
-    ))
+    (await divisionGameConsent(db, fresh, {
+      ...(request.terms as GameRequestTerms).game,
+      crossDivisionId: (request.terms as GameRequestTerms).crossDivisionId
+    }))
   )
     return true
   if (request.kind === 'game' || request.kind === 'gameChange')

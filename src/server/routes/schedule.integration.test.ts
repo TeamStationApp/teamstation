@@ -2639,6 +2639,42 @@ describe('scheduling a team’s games over HTTP', function () {
       return audited
     }
 
+    it('answers where a crossover counts for each team, and refuses to move it', async function () {
+      for (const countsInBoth of [true, false]) {
+        const gameId = await newGame()
+        const crossover = {
+          division_id: s2,
+          cross_division_id: s1,
+          counts_in_both: countsInBoth
+        }
+        await db!
+          .updateTable('games')
+          .set(crossover)
+          .where('id', '=', gameId)
+          .execute()
+        const answer = await client('leagueAdmin').gameDivision(gameId)
+        expect(answer.canMove).equals(false)
+        expect(answer.options).deep.equals([
+          options.s2ForB(false),
+          countsInBoth
+            ? options.s1ForA(false)
+            : { ...options.s2ForB(false), teamId: teamA }
+        ])
+        const refused = await move('leagueAdmin', gameId, { divisionId: s1 })
+        expect(refused.status).equals(409)
+        expect(JSON.stringify(refused.body)).includes(
+          'This game was scheduled across divisions by the Auto-Scheduler. Clear it there to change where it counts.'
+        )
+        expect(
+          await db!
+            .selectFrom('games')
+            .select(['division_id', 'cross_division_id', 'counts_in_both'])
+            .where('id', '=', gameId)
+            .executeTakeFirstOrThrow()
+        ).deep.equals(crossover)
+      }
+    })
+
     it('answers where a game counts, where it could, and who may move it', async function () {
       const gameId = await newGame()
       expect(await client('leagueAdmin').gameDivision(gameId)).deep.equals({
@@ -3576,6 +3612,286 @@ describe('scheduling a team’s games over HTTP', function () {
       expect(await between(startB)).deep.equals([inS2])
       expect((await stored(inS2)).division_id).equals(s2)
       expect(await holder('counts-named-2')).equals(inS2)
+    })
+
+    for (const both of [true, false])
+      it(`lands either team’s row on a crossover of two seasons that counts in ${both ? 'both' : 'one'}, its opponent given by id or by name, and never makes a second game`, async function () {
+        const startOf = async (gameId: string): Promise<Date> =>
+          (
+            await db!
+              .selectFrom('games')
+              .select('start_at')
+              .where('id', '=', gameId)
+              .executeTakeFirstOrThrow()
+          ).start_at
+        const between = async (start: Date): Promise<string[]> =>
+          (
+            await db!
+              .selectFrom('games')
+              .select('id')
+              .where('start_at', '=', start)
+              .where(eb =>
+                eb.or(
+                  [teamA, teamE].flatMap(team => [
+                    eb('home_team_id', '=', team),
+                    eb('away_team_id', '=', team)
+                  ])
+                )
+              )
+              .execute()
+          ).map(row => row.id)
+        const send = async (
+          who: string,
+          team: { id: string; side: 'home' | 'away'; start: Date },
+          opponent: { teamId: string } | { name: string },
+          id: string,
+          fields: Record<string, unknown> = {}
+        ): Promise<any> =>
+          (
+            await call(who, 'POST', `/teams/${team.id}/games`, {
+              games: [
+                {
+                  opponent,
+                  side: team.side,
+                  startAt: team.start.toISOString(),
+                  externalId: {
+                    system: 'otherLeague',
+                    id: `cross-${both}-${id}`
+                  },
+                  ...fields
+                }
+              ]
+            })
+          ).body.results[0]
+        const holder = async (id: string): Promise<unknown> =>
+          (
+            await db!
+              .selectFrom('external_ids')
+              .select('entity_id')
+              .where('system', '=', 'otherLeague')
+              .where('external_id', '=', `cross-${both}-${id}`)
+              .executeTakeFirst()
+          )?.entity_id
+        const namesakes = async (): Promise<number> =>
+          (
+            await db!
+              .selectFrom('teams')
+              .select('id')
+              .where('name', 'in', ['Demo A', 'Demo E'])
+              .execute()
+          ).length
+        const teams = await namesakes()
+
+        // E at home to A, filed in Y1; and A at home to E, filed in S1.
+        const atE = await newGame({
+          home_team_id: teamE,
+          away_team_id: teamA,
+          division_id: y1,
+          cross_division_id: s1,
+          counts_in_both: both
+        })
+        const atA = await newGame({
+          home_team_id: teamA,
+          away_team_id: teamE,
+          division_id: s1,
+          cross_division_id: y1,
+          counts_in_both: both
+        })
+        const away = {
+          id: teamA,
+          side: 'away',
+          start: await startOf(atE)
+        } as const
+        const home = {
+          id: teamA,
+          side: 'home',
+          start: await startOf(atA)
+        } as const
+
+        // S1's admin, who does not run Y1: A's rows match both, unchanged,
+        // and keep no id.
+        for (const [team, gameId] of [
+          [away, atE],
+          [home, atA]
+        ] as const)
+          for (const opponent of [{ teamId: teamE }, { name: 'demo e' }])
+            expect(await send('s1Admin', team, opponent, 'own')).deep.equals({
+              index: 0,
+              result: 'unchanged',
+              gameId,
+              status: 'scheduled'
+            })
+        expect(await holder('own')).equals(undefined)
+        // What would change one asks for Y1's consent as well.
+        const venue = { venue: 'Demo Field 9' }
+        const hosts = {
+          code: 'forbidden',
+          message:
+            'A hosting division administrator of Demo Y1 must authorize division placement'
+        }
+        const byName = { name: 'Demo E' }
+        expect(
+          (await send('s1Admin', away, byName, 'own', venue)).error
+        ).deep.equals(hosts)
+        expect(
+          (
+            await send('s1Admin', away, byName, 'own', {
+              ...venue,
+              divisionId: s1
+            })
+          ).error
+        ).deep.equals(
+          both
+            ? hosts
+            : {
+                code: 'conflict',
+                message:
+                  'This game counts in Demo Y1: name Demo Y1, or leave the division out'
+              }
+        )
+        expect(
+          (await send('s1Admin', home, byName, 'own', venue)).error
+        ).deep.equals({
+          code: 'forbidden',
+          message: 'Additional approval is required; use game proposals'
+        })
+
+        // The admin of both: each team's row takes its own id, and changes it.
+        expect(
+          await send('leagueAdmin', away, byName, 'away', venue)
+        ).deep.include({ result: 'updated', gameId: atE })
+        expect(
+          await send(
+            'leagueAdmin',
+            { id: teamE, side: 'home', start: away.start },
+            { name: 'Demo A' },
+            'home'
+          )
+        ).deep.include({ result: 'updated', gameId: atE })
+        expect(await holder('away')).equals(atE)
+        expect(await holder('home')).equals(atE)
+        expect(await between(away.start)).deep.equals([atE])
+        expect(await between(home.start)).deep.equals([atA])
+
+        // A game held against no one yet never moves onto it.
+        expect(
+          (await send('leagueAdmin', away, { name: 'TBD' }, 'unknown')).result
+        ).equals('created')
+        for (const opponent of [{ teamId: teamE }, byName])
+          expect(
+            (await send('leagueAdmin', away, opponent, 'unknown')).error
+          ).deep.equals({
+            code: 'conflict',
+            message: 'Demo E already has this game'
+          })
+        expect(await namesakes()).equals(teams)
+      })
+
+    it('lands a row on a crossover that stands, then on its own division’s team of that name, and on a canceled crossover last', async function () {
+      // A team of one name in A's own division, S1, and in Y1.
+      const inS1 = makeId('team')
+      const inY1 = makeId('team')
+      const twins = [
+        [s1, inS1],
+        [y1, inY1]
+      ] as const
+      await db!
+        .insertInto('teams')
+        .values(
+          twins.map(([, id]) => ({ id, name: 'Demo Twin', league_id: leagueZ }))
+        )
+        .execute()
+      const plays = twins.map(([division, team]) => ({
+        division_id: division,
+        team_id: team
+      }))
+      await db!.insertInto('division_teams').values(plays).execute()
+      await db!.insertInto('division_team_parents').values(plays).execute()
+      /** A at home to a team of Y1, filed in S1. */
+      const crossover = async (
+        start: string,
+        away: string,
+        status: 'scheduled' | 'cancelled',
+        createdAt = '2027-01-01T00:00:00Z'
+      ): Promise<string> =>
+        await newGame({
+          home_team_id: teamA,
+          away_team_id: away,
+          division_id: s1,
+          cross_division_id: y1,
+          start_at: new Date(start),
+          created_at: new Date(createdAt),
+          status
+        })
+      const send = async (
+        name: string,
+        startAt: string,
+        id: string
+      ): Promise<any> =>
+        (
+          await call('leagueAdmin', 'POST', `/teams/${teamA}/games`, {
+            games: [
+              {
+                opponent: { name },
+                side: 'home',
+                startAt,
+                status: 'scheduled',
+                externalId: { system: 'otherLeague', id: `twin-${id}` }
+              }
+            ]
+          })
+        ).body.results[0]
+      const gameOf = async (id: string): Promise<unknown> =>
+        await db!
+          .selectFrom('games')
+          .select(['away_team_id', 'status'])
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow()
+      try {
+        // One canceled against Y1's: the feed's game is of the division's own.
+        const first = nextStart()
+        const gone = await crossover(first, inY1, 'cancelled')
+        const own = await send('Demo Twin', first, 'own')
+        expect(own).deep.include({ result: 'created', status: 'scheduled' })
+        expect(await gameOf(own.gameId)).deep.equals({
+          away_team_id: inS1,
+          status: 'scheduled'
+        })
+        expect(await gameOf(gone)).deep.equals({
+          away_team_id: inY1,
+          status: 'cancelled'
+        })
+
+        // One that stands is the row's, beside an older one canceled.
+        const second = nextStart()
+        await crossover(second, inY1, 'cancelled')
+        const standing = await crossover(
+          second,
+          inY1,
+          'scheduled',
+          '2027-01-02T00:00:00Z'
+        )
+        expect(await send('Demo Twin', second, 'standing')).deep.include({
+          result: 'updated',
+          gameId: standing
+        })
+
+        // A canceled one is found again where S1 has nobody of the name.
+        const third = nextStart()
+        const back = await crossover(third, teamE, 'cancelled')
+        expect(await send('Demo E', third, 'back')).deep.equals({
+          index: 0,
+          result: 'updated',
+          gameId: back,
+          status: 'scheduled'
+        })
+      } finally {
+        await db!
+          .updateTable('division_teams')
+          .set({ active: false })
+          .where('team_id', 'in', [inS1, inY1])
+          .execute()
+      }
     })
 
     it('lands a row on its own division’s copy of a game filed in both teams’ divisions', async function () {

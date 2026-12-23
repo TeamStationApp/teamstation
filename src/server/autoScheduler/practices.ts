@@ -36,7 +36,7 @@ import {
   practiceInput,
   type PracticeSnapshot
 } from './practiceInput'
-import { lockScheduleForWrite, solverLimitFor } from './previews'
+import { lockLeaguesForWrite, requireSeason, solverLimitFor } from './previews'
 import { markSchedulesChanged } from './scheduleChanges'
 
 type Db = Kysely<Database>
@@ -221,6 +221,7 @@ export async function preparePracticePreview(
 ): Promise<PracticePreparation> {
   return await atomic(db, async trx => {
     await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
+    await requireSeason(trx, leagueId)
     const snapshot = await practiceInput(
       trx,
       actor,
@@ -358,7 +359,7 @@ export async function publishPracticePreview(
   return await atomic(db, async trx => {
     await lockKeys(trx, [`schedule-preview:${id}`])
     const row = await previewRow(trx, actor, id, true)
-    await lockScheduleForWrite(trx, actor, row.league_id)
+    await lockLeaguesForWrite(trx, actor, [row.league_id])
     if (row.status === 'published') return view(row)
     if (row.status !== 'open')
       throw conflict('Only an open practice preview can be published')

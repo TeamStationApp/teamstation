@@ -20,7 +20,7 @@ import {
 import { GroupSearchCard } from '../components/GroupSearchCard'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { MoveScope } from '../components/Moved'
-import { useMovedTransition } from '../components/presenceMotion'
+import { MovedReveal } from '../components/MovedReveal'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useColumnSide } from '../components/Screen'
@@ -74,6 +74,89 @@ function cardGroup({ id, name, imageUrl }: SearchGroupResult): PublicGroup {
     leaguePictureUrl: null
   }
 }
+
+/** What the rows ask of their page, the same for its whole life. */
+interface RowSteps {
+  add: (league: SearchGroupResult) => void
+  /** A league no longer found has left the page. */
+  gone: (leagueId: string) => void
+  handleOpen: (leagueId: string) => void
+  handleRemove: (leagueId: string) => void
+}
+
+/**
+ * A league found, in a card a tap on which adds it. Memoized: a letter typed
+ * draws none of them, and an arrow key the two it moves between.
+ */
+const FoundLeague = React.memo(function FoundLeague({
+  league,
+  name,
+  listed,
+  fresh,
+  gap,
+  added,
+  highlighted,
+  disabled,
+  steps
+}: {
+  league: SearchGroupResult
+  /** Its name, with what tells it from another of that name. */
+  name: string
+  /** False as it goes. */
+  listed: boolean
+  fresh: boolean
+  gap: number
+  added: boolean
+  /** Whether the keyboard is on it; undefined where there is none. */
+  highlighted: boolean | undefined
+  /** No league can be added now. */
+  disabled: boolean
+  steps: RowSteps
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const joins = canJoin(league)
+  return (
+    <MovedReveal
+      shown={listed}
+      appear={fresh}
+      gapBefore={gap}
+      onGone={() => {
+        steps.gone(league.id)
+      }}
+    >
+      <GroupSearchCard
+        group={cardGroup(league)}
+        detail={[league.associations, joins ? '' : NEEDS_SEASON]
+          .filter(Boolean)
+          .join('\n')}
+        muted={!joins}
+        accessibilityLabel={
+          !joins
+            ? `${name}, ${NEEDS_SEASON}`
+            : added
+              ? `${name}, added`
+              : `Add ${name}`
+        }
+        highlighted={highlighted}
+        disabled={!listed || !joins || added || disabled}
+        onPress={() => {
+          steps.add(league)
+        }}
+        action={
+          joins && (
+            <View style={styles.action}>
+              <InPlaceFade id={added ? 'added' : 'add'} anchor="end">
+                <Text style={added ? styles.added : styles.add}>
+                  {added ? 'Added' : 'Add'}
+                </Text>
+              </InPlaceFade>
+            </View>
+          )
+        }
+      />
+    </MovedReveal>
+  )
+})
 
 /**
  * Finds the leagues to schedule together with the Auto-Scheduler's own, among
@@ -217,6 +300,13 @@ export function LeagueSearchScreen({
     () => found.filter(result => result.id !== leagueId),
     [found, leagueId]
   )
+  /** The names more than one of them has. */
+  const alike = useMemo(() => {
+    const once = new Set<string>()
+    const twice = new Set<string>()
+    for (const { name } of results) (once.has(name) ? twice : once).add(name)
+    return twice
+  }, [results])
   const { entries, gone } = useLeaving(results, idOf)
   // Those the keyboard moves among.
   const choices = results.filter(canJoin)
@@ -292,7 +382,25 @@ export function LeagueSearchScreen({
     results.map(idOf).join(' '),
     run.leagues.map(league => league.leagueId).join(' ')
   ].join('\n')
-  const moved = useMovedTransition(arrangement)
+  // Each row calls the latest of these through steps kept for the page's
+  // life, so that a change draws only the rows it changes.
+  const does = useRef({ add, client, gone, leagueId, onOpenLeague })
+  does.current = { add, client, gone, leagueId, onOpenLeague }
+  const [steps] = useState<RowSteps>(() => ({
+    add: league => {
+      does.current.add(league)
+    },
+    gone: id => {
+      does.current.gone(id)
+    },
+    handleOpen: id => {
+      does.current.onOpenLeague(id)
+    },
+    handleRemove: id => {
+      const { client, leagueId } = does.current
+      removeRunLeague(client, leagueId, id)
+    }
+  }))
   const said = useRef({ alert, error })
   if (alert !== '') said.current.alert = alert
   if (error !== '') said.current.error = error
@@ -350,71 +458,35 @@ export function LeagueSearchScreen({
               {`A schedule holds at most ${MAX_RUN_LEAGUES} leagues.`}
             </Text>
           </Reveal>
-          {entries.map(({ key, item, shown: listed, fresh }) => {
-            const added = isAdded(key)
-            const joins = canJoin(item)
-            const alike =
-              results.filter(other => other.name === item.name).length > 1
-            const name = `${item.name}${alike && item.associations !== '' ? `, ${item.associations}` : ''}`
-            return (
-              <Reveal
-                key={key}
-                shown={listed}
-                appear={fresh}
-                gapBefore={gap}
-                layout={moved}
-                onGone={() => {
-                  gone(key)
-                }}
-              >
-                <GroupSearchCard
-                  group={cardGroup(item)}
-                  detail={[item.associations, joins ? '' : NEEDS_SEASON]
-                    .filter(Boolean)
-                    .join('\n')}
-                  muted={!joins}
-                  accessibilityLabel={
-                    !joins
-                      ? `${name}, ${NEEDS_SEASON}`
-                      : added
-                        ? `${name}, added`
-                        : `Add ${name}`
-                  }
-                  highlighted={
-                    top ? listed && choices[at]?.id === key : undefined
-                  }
-                  disabled={!listed || !joins || added || full || !run.loaded}
-                  onPress={() => {
-                    add(item)
-                  }}
-                  action={
-                    joins && (
-                      <View style={styles.action}>
-                        <InPlaceFade id={added ? 'added' : 'add'} anchor="end">
-                          <Text style={added ? styles.added : styles.add}>
-                            {added ? 'Added' : 'Add'}
-                          </Text>
-                        </InPlaceFade>
-                      </View>
-                    )
-                  }
-                />
-              </Reveal>
-            )
-          })}
-          <Reveal shown={run.leagues.length > 0} gapBefore={gap} layout={moved}>
+          {entries.map(({ key, item, shown: listed, fresh }) => (
+            <FoundLeague
+              key={key}
+              league={item}
+              name={
+                alike.has(item.name) && item.associations !== ''
+                  ? `${item.name}, ${item.associations}`
+                  : item.name
+              }
+              listed={listed}
+              fresh={fresh}
+              gap={gap}
+              added={isAdded(key)}
+              highlighted={top ? listed && choices[at]?.id === key : undefined}
+              disabled={full || !run.loaded}
+              steps={steps}
+            />
+          ))}
+          <MovedReveal shown={run.leagues.length > 0} gapBefore={gap}>
             <StepHeader
               title="In this schedule"
               note={String(run.leagues.length)}
             />
-          </Reveal>
+          </MovedReveal>
           <AddedLeagues
             leagues={run.leagues}
             gap={gap}
-            onOpen={onOpenLeague}
-            onRemove={id => {
-              removeRunLeague(client, leagueId, id)
-            }}
+            onOpen={steps.handleOpen}
+            onRemove={steps.handleRemove}
           />
           {!top && (
             <SearchFieldClearance
