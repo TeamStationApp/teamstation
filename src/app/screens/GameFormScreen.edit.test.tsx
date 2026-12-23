@@ -11,12 +11,24 @@ import { pressSchedule, typeSchedule } from '../../test/eventScheduleDom'
 import {
   fill,
   find,
+  layOutAll,
   mount as mountElement,
+  preferMotion,
   press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import {
+  byId,
+  cameIn,
+  copyAround,
+  endModalMotion,
+  fadesOut,
+  frame,
+  modalUp,
+  shrinksAway
+} from '../../test/motionDom'
 import { CachingClient } from '../sync/cachingClient'
 import { GameFormScreen, type GameSettingsResult } from './GameFormScreen'
 
@@ -475,9 +487,9 @@ describe('game settings in the shared game scene', () => {
     await mount(f)
     await change('Demo Eagles')
     await fill('Search all teams', 'Co')
-    await settle()
+    await settle(600)
     await fill('Search all teams', 'Comets')
-    await settle()
+    await settle(600)
     expect(button('Choose Demo Comets')).not.equals(null)
     await act(async () => {
       resolveOld([home])
@@ -504,6 +516,7 @@ describe('game settings in the shared game scene', () => {
     await act(async () => {
       resolveChoice(await normalGroup({ kind: 'team', id: replacement.id }))
     })
+    await endModalMotion()
     expect(button('Demo Eagles, Away')).not.equals(null)
     expect(text()).not.includes('Demo Comets')
     expect(f.sent).length(0)
@@ -976,5 +989,287 @@ describe('game settings in the shared game scene', () => {
     expect(f.withdrawn).deep.equals([home.id])
     expect(f.sent).length(0)
     expect(f.saved[0].status).equals('withdrawn')
+  })
+
+  describe('as it changes', () => {
+    let still: (() => void) | undefined
+    let restoreTops: (() => void) | undefined
+    afterEach(async () => {
+      still?.()
+      restoreTops?.()
+      still = undefined
+      restoreTops = undefined
+    })
+
+    /** Lays the two side rows out one under the other, 50 points apart. */
+    function stackRows(): void {
+      const proto = window.HTMLElement.prototype
+      const saved = Object.getOwnPropertyDescriptor(proto, 'offsetTop')!
+      Object.defineProperty(proto, 'offsetTop', {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.dataset.testid === 'game-side-away' ? 50 : 0
+        }
+      })
+      restoreTops = () => {
+        Object.defineProperty(proto, 'offsetTop', saved)
+      }
+    }
+    const sides = (homeId: string | null, awayId: string | null) => async () =>
+      asGameScheduling({
+        game: { ...game, homeTeamId: homeId ?? '', awayTeamId: awayId ?? '' },
+        version: 'a'.repeat(64),
+        canPropose: true,
+        withdrawTeamIds: [home.id, away.id],
+        administeredTeamIds: [home.id]
+      })
+    /** How far the row is drawn from its place. */
+    const travelled = (side: 'home' | 'away'): number => {
+      const found = /translateY\((-?[\d.]+)/.exec(
+        byId(`game-side-${side}`)!.style.transform
+      )
+      return found == null ? 0 : Number(found[1])
+    }
+    const words = (side: 'home' | 'away', said: string): Element =>
+      [...byId(`game-side-${side}`)!.querySelectorAll('[dir]')].find(
+        node => node.textContent === said
+      )!
+
+    it('moves each row from the other’s place on a swap, its words fading on the way', async () => {
+      still = preferMotion(false)
+      stackRows()
+      const f = fixture()
+      f.client.gameScheduling = sides(home.id, null)
+      await mount(f)
+      const [first, second] = [byId('game-side-home'), byId('game-side-away')]
+      const subtitle = words('away', 'Away · Team to be decided')
+      // Where the commit that swaps them draws them, read before any frame.
+      const drawn: number[] = []
+      const watching = new window.MutationObserver(() => {
+        if (byId('game-side-away') === first && drawn.length === 0)
+          drawn.push(travelled('away'), travelled('home'))
+      })
+      for (const row of [first!, second!])
+        watching.observe(row, { attributes: true })
+      await act(async () => {
+        button('Swap home and away').click()
+      })
+      watching.disconnect()
+      // The same rows, drawn where they were in the frame that swaps them.
+      expect(byId('game-side-away')).equals(first)
+      expect(byId('game-side-home')).equals(second)
+      expect(drawn).deep.equals([-50, 50])
+      expect(subtitle.isConnected).equals(false)
+      await settle(500)
+      expect([travelled('home'), travelled('away')]).deep.equals([0, 0])
+      expect(cameIn(words('home', 'Home · Team to be decided'))).equals(true)
+      expect(cameIn(words('home', 'TBD'))).equals(false)
+    })
+
+    it('ends on the right rows when it is swapped again on the way', async () => {
+      still = preferMotion(false)
+      stackRows()
+      const f = fixture()
+      await mount(f)
+      await act(async () => {
+        button('Swap home and away').click()
+      })
+      await settle(60)
+      await act(async () => {
+        button('Swap home and away').click()
+      })
+      // From where the row is, not from the other's place.
+      expect(Math.abs(travelled('away'))).lessThan(50)
+      await settle(500)
+      expect([travelled('home'), travelled('away')]).deep.equals([0, 0])
+      expect(button('Demo Hawks, Home')).not.equals(null)
+      expect(button('Demo Eagles, Away')).not.equals(null)
+    })
+
+    it('moves nothing when both sides are TBD, and only fades with Reduce Motion on', async () => {
+      stackRows()
+      still = preferMotion(false)
+      const open = fixture()
+      open.client.gameScheduling = sides(null, null)
+      await mount(open)
+      const first = byId('game-side-home')
+      await press('Swap home and away')
+      expect(byId('game-side-home')).equals(first)
+      expect([travelled('home'), travelled('away')]).deep.equals([0, 0])
+      await unmount()
+      still()
+
+      still = preferMotion(true)
+      const f = fixture()
+      await mount(f)
+      const [home1, away1] = [byId('game-side-home'), byId('game-side-away')]
+      // The whole of each row gives way, its team's tile and name with it.
+      const went = [words('home', 'Demo Hawks'), words('away', 'Demo Eagles')]
+      await press('Swap home and away')
+      expect([travelled('home'), travelled('away')]).deep.equals([0, 0])
+      await frame()
+      expect(
+        went.map(node => copyAround(node as HTMLElement)?.style.animationName)
+      ).deep.equals(['FadeOut', 'FadeOut'])
+      expect([byId('game-side-home'), byId('game-side-away')]).deep.equals([
+        home1,
+        away1
+      ])
+      for (const [side, name] of [
+        ['home', 'Demo Eagles'],
+        ['away', 'Demo Hawks']
+      ] as const) {
+        const row = words(side, name).closest('[role="button"]')
+        expect(cameIn(row!.parentElement), name).equals(true)
+      }
+    })
+
+    it('keeps the side rows as they are while it saves and after a refusal, only disabled', async () => {
+      const f = fixture()
+      let refuse!: (error: Error) => void
+      f.client.proposeGame = async () =>
+        await new Promise((_resolve, reject) => {
+          refuse = reject
+        })
+      await mount(f)
+      const row = button('Demo Eagles, Away')
+      const drawn = row.innerHTML
+      await press('Save')
+      expect(button('Demo Eagles, Away')).equals(row)
+      expect(row.getAttribute('aria-disabled')).equals('true')
+      expect(row.innerHTML).equals(drawn)
+      await act(async () => {
+        refuse(new Error('Not now'))
+      })
+      expect(text()).includes('Not now')
+      expect(button('Demo Eagles, Away')).equals(row)
+      expect(row.getAttribute('aria-disabled')).not.equals('true')
+      expect(row.innerHTML).equals(drawn)
+    })
+
+    it('shrinks away its approval, its error and its withdrawal question, their words kept', async () => {
+      still = preferMotion(false)
+      const f = fixture([home.id, away.id])
+      f.client.proposeGame = async () => {
+        throw new Error('Refused for now')
+      }
+      f.client.gameScheduling = sides(home.id, null)
+      await mount(f)
+      const pick = async (row: string, choice: string): Promise<void> => {
+        await press(row)
+        await settle()
+        await press(choice)
+        await endModalMotion()
+        await settle(300)
+      }
+      await pick('TBD, Away · Team to be decided', 'Choose Demo Comets')
+      expect(byId('game-approval-line')!.textContent).includes('Demo Comets')
+      await shrinksAway('game-approval-line', async () => {
+        await press('Demo Comets, Away')
+        await settle()
+        await press('TBD, Choose the team later')
+      })
+      await endModalMotion()
+      await press('Save')
+      await settle(300)
+      expect(byId('game-form-error')!.textContent).includes(
+        'Reload game settings'
+      )
+      await shrinksAway('game-form-error', async () => {
+        await press('TBD, Away · Team to be decided')
+        await settle()
+        await press('Choose Demo Eagles')
+      })
+      await endModalMotion()
+      expect(byId(`game-withdraw-${home.id}`)).not.equals(null)
+      await press('Withdraw Demo Hawks')
+      await settle(300)
+      await fadesOut(
+        byId('game-withdrawal')!.querySelector('[role="button"]'),
+        async () => {
+          await press('Withdraw team')
+        }
+      )
+      expect(text()).includes('Withdraw this team? The game stays')
+      await shrinksAway('game-withdrawal', async () => {
+        await press('Keep game')
+      })
+    })
+
+    it('turns Save to Reset and Swap in place, and takes the warning away with it', async () => {
+      still = preferMotion(false)
+      const f = fixture([])
+      f.client.gameScheduling = async () => scorer({ atBats: 5, innings: 2 })
+      await mount(f)
+      expect(byId('game-change-refused')).not.equals(null)
+      await press('Swap home and away')
+      await fadesOut(find('Save')!.parentElement, async () => {
+        await press('Save')
+      })
+      expect(cameIn(find('Reset and Swap')!.parentElement)).equals(true)
+      await shrinksAway('game-reset-warning', async () => {
+        await press('Swap home and away')
+      })
+      expect(cameIn(find('Save')!.parentElement)).equals(true)
+    })
+
+    it('gives the form up to its loading line on Reload, and to a failed load', async () => {
+      const f = fixture()
+      f.client.proposeGame = async () => {
+        throw new Error('Stale')
+      }
+      await mount(f)
+      expect(byId('game-form-game')!.style.animationName).equals('FadeIn')
+      await press('Save')
+      let fail!: (error: Error) => void
+      f.client.gameScheduling = async () =>
+        await new Promise((_resolve, reject) => {
+          fail = reject
+        })
+      const heading = document.querySelector('[role="heading"]')
+      const page = byId('game-form-page')!
+      await layOutAll(900)
+      expect(page.style.minHeight).equals('')
+      await fadesOut(byId('game-form-game'), async () => {
+        await press('Reload game settings')
+      })
+      expect(byId('game-form-loading')!.style.animationName).equals('FadeIn')
+      // A page scrolled down the form stays where it was.
+      expect(getComputedStyle(page).minHeight).equals('900px')
+      await fadesOut(byId('game-form-loading'), async () => {
+        await act(async () => {
+          fail(new Error('Game unavailable'))
+        })
+      })
+      expect(byId('game-form-failed')!.textContent).includes('Game unavailable')
+      expect(getComputedStyle(page).minHeight).not.equals('900px')
+      expect(document.querySelector('[role="heading"]')).equals(heading)
+    })
+
+    it('sends a named game’s swap by the team ids it loaded', async () => {
+      const f = fixture()
+      f.client.gameScheduling = async () => scorer(undefined, true)
+      const asked = swapsOf(f)
+      await mount(f)
+      await press('Swap home and away')
+      await press('Save')
+      expect(asked).length(1)
+      expect(asked[0]).deep.include({
+        homeTeamId: home.id,
+        awayTeamId: away.id
+      })
+    })
+
+    it('keeps a closed selector drawn until it has gone, and lets it choose nothing', async () => {
+      const f = fixture()
+      await mount(f)
+      await change('Demo Eagles')
+      await press('Cancel team selector')
+      expect(modalUp(byId('team-selector'))).equals(false)
+      await frame()
+      expect(byId('team-selector')).not.equals(null)
+      await endModalMotion()
+      expect(byId('team-selector')).equals(null)
+    })
   })
 })
