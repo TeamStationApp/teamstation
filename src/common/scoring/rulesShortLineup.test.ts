@@ -1166,6 +1166,34 @@ describe('an empty spot at the edges', function () {
             change(pitching)
           )
         ).deep.equals([null, own, null])
+        // Whoever takes his place does, whatever else the override corrects.
+        for (const set of [
+          { balls: 1 },
+          { outs: 1 },
+          { balls: 2, strikes: 1, outs: 1 }
+        ]) {
+          const swap = override({ ...set, bases: [null, 2, null] })
+          expect(
+            charged(start, swap, change(pitching)),
+            JSON.stringify(set)
+          ).deep.equals([null, own, null])
+          const swapped = after(start, swap)
+          expect(swapped.automaticRunner).deep.equals({ runner: 2 })
+          expect(
+            swapped.liveData.linescore.offense.reachedOnError?.second
+          ).equals(true)
+        }
+        // A pitcher who came in while nobody was on begins it too.
+        const nobody = override({ bases: [null, null, null] })
+        for (const [way, expected] of [
+          [placed(2, '1B'), [own, null, null]],
+          [placed(4, '2B'), [null, own, null]],
+          [override({ bases: [null, 2, null] }), [null, own, null]]
+        ] as const)
+          expect(
+            charged(start, nobody, change(pitching), way),
+            JSON.stringify(way)
+          ).deep.equals(expected)
         // From the first pitch he inherits them.
         const inherited = charged(start, ball, change(pitching))
         expect(inherited).deep.equals([null, toTeam ? 'team' : 'old', null])
@@ -1212,6 +1240,19 @@ describe('an empty spot at the edges', function () {
             change(pitching)
           )
         ).deep.equals(inherited)
+        // So were those of a half caught up to in two steps.
+        const caught = [
+          override({ inning: 3, top: true, batter: 1, bases: [] }),
+          override({ bases: [2, null, 3] })
+        ]
+        expect(charged(start, ...caught, change(pitching))).deep.equals([
+          'old',
+          null,
+          'old'
+        ])
+        expect(
+          after(start, ...caught).liveData.linescore.offense.reachedOnError
+        ).deep.equals({ first: false, second: false, third: false })
         // In the same half only the runner already put on is his.
         const own4 = toTeam ? 'team' : 'new'
         for (const set of [{ outs: 1 }, { balls: 2, strikes: 1 }])
@@ -1225,6 +1266,20 @@ describe('an empty spot at the edges', function () {
           ).deep.equals(['old', own4, null])
       })
     }
+
+    it('charges the first inning’s runner to the starter who pitches it', function () {
+      const start = withOrder([1, 2, 3, 4], {
+        extraInningRunner: { fromInning: 1 },
+        tiebreakerRunChargedToTeam: false
+      })
+      start.automaticRunner = { runner: null }
+      const pitching = start.liveData.boxscore.teams.home.defense.CF!
+      expect(charged(start, change(pitching), ball)).deep.equals([
+        null,
+        'new',
+        null
+      ])
+    })
 
     it('changes nothing in an inning the rules start with nobody', function () {
       const start = after(

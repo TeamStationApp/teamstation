@@ -683,6 +683,8 @@ function placeOnBase(ctx: Ctx, runner: number, base: number): void {
     playIndex: current(ctx).playEvents.length - 1
   })
   moved(ctx, movement)
+  // A pitcher who came in before him is the one who begins the half.
+  rechargePlacedRunners(ctx)
 }
 
 /**
@@ -780,7 +782,7 @@ function placedToStart(ctx: Ctx): number[] {
 }
 
 /**
- * An override has set the half as it starts: nothing played, nobody out but
+ * An override has set a half with nothing played as it starts: nobody out but
  * the empty spots due first, and no count yet.
  */
 function setAtStart(state: GameState): boolean {
@@ -795,41 +797,53 @@ function setAtStart(state: GameState): boolean {
       play.about.halfInning === half
   ).length
   return (
-    halfUnbegun(state) &&
-    outs <= automaticOuts &&
-    balls === startBalls &&
-    strikes === startStrikes
+    outs <= automaticOuts && balls === startBalls && strikes === startStrikes
   )
 }
 
 /**
- * Records whom an override put on base to start a half the rules start with a
- * runner, as one placed by hand is. In the half that was up, he is anybody new
- * beside or in place of the men placed before. In another half it is the
- * runner the rules would have put there, alone on second. Anybody else was
- * already running when the scorer caught up, and stays with his pitcher.
+ * Whom an override put on base to start a half the rules start with a runner:
+ * - whoever takes the untouched automatic runner's place on second, whatever
+ *   else the override corrects;
+ * - in a half set as it starts, anybody new beside the men placed before;
+ * - in a half set as it starts with nobody placed yet, one man alone on
+ *   second. In a half the override itself turns to, he is the runner the
+ *   rules would have put there.
+ * Anybody else was already running when the scorer caught up.
  */
-function chargeOverridePlacements(ctx: Ctx, before: GameState): void {
+function placedByOverride(ctx: Ctx, before: GameState): number[] {
   const { state } = ctx
   const automatic = extraInningRunnerOf(state)
-  if (automatic == null || !setAtStart(state)) return
+  if (automatic == null || !halfUnbegun(state)) return []
   const was = before.liveData.linescore
   const now = state.liveData.linescore
-  const on = baseIds(state)
   const sameHalf =
     was.currentInning === now.currentInning &&
     was.isTopInning === now.isTopInning
-  const placed = sameHalf
-    ? baseIds(before).every(
-        id => id == null || chargeOf(before, ctx.charges, id).reachedOnError
-      )
-      ? on.filter(id => !baseIds(before).includes(id))
+  const earlier = sameHalf ? baseIds(before).filter(id => id != null) : []
+  const on = baseIds(state)
+  const second = on[1]
+  const added = on.filter(
+    (id): id is number => id != null && !earlier.includes(id)
+  )
+  const untouched = sameHalf ? untouchedAutomaticRunner(before) : null
+  if (!setAtStart(state))
+    return second != null &&
+      added.includes(second) &&
+      untouched != null &&
+      !on.includes(untouched)
+      ? [second]
       : []
-    : on[0] == null && on[1] === automatic && on[2] == null
-      ? [automatic]
+  if (earlier.length === 0)
+    return second != null &&
+      added.length === 1 &&
+      added[0] === second &&
+      (sameHalf || second === automatic)
+      ? added
       : []
-  for (const runner of placed)
-    if (runner != null) ctx.charges.set(runner, placedCharge(state))
+  return earlier.every(id => chargeOf(before, ctx.charges, id).reachedOnError)
+    ? added
+    : []
 }
 
 /**
@@ -3960,7 +3974,9 @@ function gameFlow(ctx: Ctx, action: GameFlowAction): void {
   })
   // Runners put on base in a new half are charged to its pitcher.
   if (line(ctx).errorlessOuts == null) ctx.charges.clear()
-  chargeOverridePlacements(ctx, state)
+  // Those put on to start an extra half are charged as one placed by hand is.
+  for (const runner of placedByOverride(ctx, state))
+    ctx.charges.set(runner, placedCharge(ctx.state))
   // The man set on second in place of the untouched automatic runner stands
   // in for him, as one placed by hand does.
   const automatic = untouchedAutomaticRunner(state)
