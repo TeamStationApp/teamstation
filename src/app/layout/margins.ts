@@ -18,3 +18,13 @@ export function edgeMarginRem(theme: Theme, breakpoint: Breakpoint): number {
     ? theme.spaceLgRem * 0.8
     : theme.spaceLgRem * 1.2
 }
+
+/**
+ * The gap between one card and the next, in rem: on a phone the margin at
+ * their sides, and in a wider window the column's own space.
+ */
+export function cardGapRem(theme: Theme, breakpoint: Breakpoint): number {
+  return breakpoint === 'phone'
+    ? edgeMarginRem(theme, breakpoint)
+    : theme.spaceLgRem
+}

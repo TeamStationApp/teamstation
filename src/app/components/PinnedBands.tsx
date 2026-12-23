@@ -58,7 +58,7 @@ export function CardBand(props: {
         // measures against the band's padded content box, not its edge.
         style={[styles.backdrop, { top: -headerHeight, height: headerHeight }]}
       />
-      {children}
+      <ContentEase.Provider value={part.ease}>{children}</ContentEase.Provider>
     </Band>
   )
 }

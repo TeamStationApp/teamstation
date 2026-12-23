@@ -11,7 +11,8 @@ import {
 
 import { transitionOf } from '../../test/handbackTransition'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { PillBand, PinnedContent } from './PinnedBands'
+import { ContentEase, type EaseContent } from './contentEase'
+import { CardBand, PillBand, PinnedContent } from './PinnedBands'
 import { markPinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
 import { TabPages } from './TabPages'
@@ -114,6 +115,32 @@ describe('pinned content in pill pages', function () {
       pages(layout(140, 600))
     })
     expect(seen.at(-1)).equals(156)
+  })
+
+  it('tells the head of what eases in the card, and of what eases in the content', async function () {
+    const card: EaseContent = () => undefined
+    const content: EaseContent = () => undefined
+    const told: Array<EaseContent | undefined> = []
+    function Box(): null {
+      told.push(React.useContext(ContentEase))
+      return null
+    }
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <CardBand part={{ style: {}, ease: card }}>
+            <Box />
+          </CardBand>
+          <PinnedContent part={{ ease: content }}>
+            <Box />
+          </PinnedContent>
+        </ThemeProvider>
+      )
+    })
+    expect(told).deep.equals([card, content])
   })
 
   it('reports again for a page that comes back mid-slide', async function () {
