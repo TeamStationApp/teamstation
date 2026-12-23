@@ -123,6 +123,7 @@ function ScalingPickerDialog(
       transparent
       animationType="none"
       visible={present}
+      leaving={!visible}
       onRequestClose={onClose}
     >
       <Animated.View style={[styles.scrim, dimmed]} />
