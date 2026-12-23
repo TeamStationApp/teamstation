@@ -202,9 +202,21 @@ function band(nodes: Node[]): {
 }
 
 /**
- * Taps `text` once it sits clear of the header and the tab bar; with
- * `scope`, only the `text` inside that container (a division tab, never the
- * tab bar's item of the same name).
+ * Whether the division's section strip lies over a point this far down the
+ * screen: docked under the header, it covers what scrolls beneath it, which
+ * the hierarchy lists all the same.
+ */
+function underStrip(nodes: Node[], y: number): boolean {
+  const strip = nodes.find(
+    n => n.id === DIVISION_SECTIONS.id && n.bounds != null
+  )?.bounds
+  return strip != null && y > strip.y - 24 && y < strip.y + strip.height + 24
+}
+
+/**
+ * Taps `text` once it sits clear of the header, the docked section strip and
+ * the tab bar; with `scope`, only the `text` inside that container (a
+ * division tab, never the tab bar's item of the same name).
  */
 async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
   const element = scope == null ? { text } : { text, childOf: scope }
@@ -232,7 +244,7 @@ async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
     if (node?.bounds == null) throw new Error('Native action missing: ' + text)
     const { top, bottom } = band(nodes)
     const center = node.bounds.y + node.bounds.height / 2
-    if (center < top + 24) {
+    if (center < top + 24 || (scope == null && underStrip(nodes, center))) {
       await m.swipe({ start: '50%,35%', end: '50%,75%', duration: 400 })
       continue
     }
@@ -388,9 +400,10 @@ export default defineHarness({
       await m.assertVisible({ text: 'Withdraw invitation', timeout: 15000 })
       await open(`/groups/division/${s.ids.division}`)
       await m.assertVisible({ text: 'In-Season', timeout: 15000 })
-      await m.swipe({ direction: 'UP', duration: 450 })
       await m.assertVisible({ text: 'Standings', timeout: 15000 })
       await nativeTap(m, 'Include Exhibitions')
+      // Its team's row can stand below the fold.
+      await m.scrollUntilVisible({ element: { text: '.625' }, timeout: 15000 })
       await m.assertVisible({ text: '.625', timeout: 15000 })
       const docked = await dockDivisionStrip(m)
       expect(docked.bounds.y).at.least(250)
