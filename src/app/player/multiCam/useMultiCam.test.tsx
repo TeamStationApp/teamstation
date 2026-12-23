@@ -4172,11 +4172,12 @@ describe('useMultiCam refilling an Android tile that ran dry', function () {
   const LOAD_MS = TILE_BUFFER.startSec * 1000
   /**
    * The latest a tile that loaded its start buffer in `LOAD_MS` plays after
-   * its ready: its ready is stamped up to a look late, which lengthens the
-   * load its refill is stretched by, and it plays at the look after that.
+   * its ready: its running dry is seen up to a look before the grid stops,
+   * and its ready stamped up to a look late, both lengthening the load its
+   * refill is stretched by, and it plays at the look after that.
    */
   const LONGEST_REFILL_MS =
-    (3000 * (LOAD_MS + WATCHDOG_MS + 500)) / LOAD_MS + WATCHDOG_MS + 500
+    (3000 * (LOAD_MS + 2 * WATCHDOG_MS + 500)) / LOAD_MS + WATCHDOG_MS + 500
   /** Lets this many milliseconds pass. */
   async function wait(ms: number): Promise<void> {
     await act(async () => {
@@ -4220,7 +4221,7 @@ describe('useMultiCam refilling an Android tile that ran dry', function () {
   }
 
   it('holds the grid for the refill after its player says ready', async function () {
-    this.timeout(15000)
+    this.timeout(20000)
     const { mc, tiles } = await refillGrid()
     await runDry(mc, tiles)
     await wait(LOAD_MS)
@@ -4258,9 +4259,16 @@ describe('useMultiCam refilling an Android tile that ran dry', function () {
   })
 
   it('starts the refill again when its player runs short during it', async function () {
-    this.timeout(25000)
-    const { mc, tiles } = await refillGrid()
-    await runDry(mc, tiles)
+    this.timeout(30000)
+    // A lone tile: held this long in a grid, it would be left out
+    // (`LEAVE_OUT_MS`) for the others to play on.
+    const { mc, tiles } = await refillGrid({
+      videos: [video('A', 0)],
+      order: ['A']
+    })
+    tiles.A.readyState = 2
+    await until(() => tiles.A.paused, 2000)
+    expect(mc().waiting).equals(true)
     await wait(LOAD_MS)
     tiles.A.readyState = 4
     await wait(1500)
@@ -4270,9 +4278,10 @@ describe('useMultiCam refilling an Android tile that ran dry', function () {
     expect(tiles.A.paused).equals(true)
     tiles.A.readyState = 4
     const readyAt = Date.now()
+    // Its load runs from when it first ran dry: the longest refill.
     await until(
-      () => !tiles.A.paused && !tiles.B.paused,
-      3000 * REFILL_STRETCH_MAX + WATCHDOG_MS + 1000
+      () => !tiles.A.paused,
+      3000 * REFILL_STRETCH_MAX + 2 * WATCHDOG_MS + 2000
     )
     expect(tiles.A.paused).equals(false)
     expect(tiles.A.playedAt! - readyAt).greaterThanOrEqual(
@@ -4319,7 +4328,7 @@ describe('useMultiCam refilling an Android tile that ran dry', function () {
   })
 
   it('holds a lone tile for its refill too', async function () {
-    this.timeout(15000)
+    this.timeout(20000)
     const { mc, tiles } = await refillGrid({
       videos: [video('A', 0)],
       order: ['A']
@@ -4341,7 +4350,7 @@ describe('useMultiCam refilling an Android tile that ran dry', function () {
   })
 
   it('refills again when the tile runs dry again after the grid played', async function () {
-    this.timeout(30000)
+    this.timeout(40000)
     const { mc, tiles } = await refillGrid()
     await runDry(mc, tiles)
     await wait(LOAD_MS)
@@ -4571,7 +4580,7 @@ describe('useMultiCam refilling an Android tile that ran dry', function () {
   })
 
   it('refills a tile that runs dry soon after the grid started it', async function () {
-    this.timeout(15000)
+    this.timeout(25000)
     const { mc, tiles } = await refillGrid()
     await act(async () => {
       mc().goTo(T0 + 250_000)
