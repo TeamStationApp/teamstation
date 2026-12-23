@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { exists } from '../../../core/webReads'
 import {
   type HeroWindow,
   originOf,
@@ -55,17 +56,19 @@ async function publicPages(
   const { ids } = world
   const who = role ?? 'anonymous'
   const session = await windowAs(ctx, role, WINDOW)
-  const { m, page } = session
+  const { m } = session
   const open = async (path: string, expected: string): Promise<void> => {
     await m.openLink({ link: `${originOf(ctx)}${path}` })
-    await waitForText(page, expected)
+    await waitForText(session, expected)
   }
   try {
     await open(`/teams/${ids.wolves}?tab=videos`, 'GAME VIDEO LIBRARY')
     await ctx.checkpoint(`${who}-videos`, {
       expect: [{ id: 'teamTabContent' }],
       readBack: async () => {
-        expect(await page.$('[data-testid="teamTabContent"]')).not.equals(null)
+        expect(await exists(session, '[data-testid="teamTabContent"]')).equals(
+          true
+        )
       }
     })
     await m.tapOn({
@@ -74,11 +77,13 @@ async function publicPages(
     })
     await m.assertVisible({ id: 'gameVideoPreview', timeout: 20000 })
     await m.tapOn({ css: '[data-testid="gameVideoPreview"]' })
-    await waitForText(page, MEMBERS_ONLY)
+    await waitForText(session, MEMBERS_ONLY)
     await ctx.checkpoint(`${who}-video-warning`, {
       expect: [{ text: MEMBERS_ONLY }],
       readBack: async () => {
-        expect(await page.$('video[src]'), 'no video plays').equals(null)
+        expect(await exists(session, 'video[src]'), 'no video plays').equals(
+          false
+        )
       }
     })
     await m.tapOn({ text: 'Close warning', role: 'button', index: 1 })
@@ -89,7 +94,7 @@ async function publicPages(
       index: 0,
       timeout: 10000
     })
-    await waitForPath(page, path => path.includes('/games/'), 'a game')
+    await waitForPath(session, path => path.includes('/games/'), 'a game')
 
     await open(
       `/games/${ids.finalGame}?tab=boxScore`,
@@ -98,26 +103,33 @@ async function publicPages(
     await ctx.checkpoint(`${who}-game`, {
       expect: [{ text: 'Private team notes', absent: true }],
       readBack: async () => {
-        expect(await shownText(page)).not.includes('Private team notes')
+        expect(await shownText(session)).not.includes('Private team notes')
       }
     })
 
     await open(`/teams/${ids.wolves}?tab=team`, 'ADMINS')
-    await waitForText(page, 'Babe R')
-    await waitForText(page, 'League admin')
-    const inert = (await page.evaluate(`(() => {
-      const sections = document.querySelectorAll('[data-testid="public-staff"], [data-testid="teamTabContent"]');
-      return sections.length > 0 && Array.from(sections).every(section =>
-        section.querySelector('[role="button"], a, [tabindex="0"]') === null);
-    })()`)) as boolean
-    const staffAddress = page.url()
+    await waitForText(session, 'Babe R')
+    await waitForText(session, 'League admin')
+    const inert = await session.web.evaluate(() => {
+      const sections = document.querySelectorAll(
+        '[data-testid="public-staff"], [data-testid="teamTabContent"]'
+      )
+      return (
+        sections.length > 0 &&
+        Array.from(sections).every(
+          section =>
+            section.querySelector('[role="button"], a, [tabindex="0"]') === null
+        )
+      )
+    })
+    const staffAddress = await session.web.url()
     await m.tapOn({ text: 'Babe R' })
     await m.pressKey({ key: 'ENTER' })
     await ctx.checkpoint(`${who}-staff`, {
       expect: [{ text: 'Babe R' }, { text: 'League admin' }],
       readBack: async () => {
         expect(inert, 'the staff list has nothing to press').equals(true)
-        expect(page.url(), 'nothing opened').equals(staffAddress)
+        expect(await session.web.url(), 'nothing opened').equals(staffAddress)
       }
     })
 
