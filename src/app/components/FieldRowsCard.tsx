@@ -61,6 +61,8 @@ export function FieldRowsCard<F extends { id: string }>({
                       key={key}
                       shown={shown}
                       appear={fresh}
+                      // Its screen may draw much else as it comes.
+                      paced
                       onGone={() => {
                         rows.gone(key)
                       }}

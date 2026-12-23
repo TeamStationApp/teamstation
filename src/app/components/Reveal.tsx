@@ -1,4 +1,5 @@
 import React, {
+  createContext,
   useCallback,
   useContext,
   useImperativeHandle,
@@ -29,6 +30,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 import { ContentEase } from './contentEase'
 import { START_FRAMES, useDrawnStart } from './drawnStart'
 import { clippingOn, leastHeightOn } from './Expanding'
+import { FADE_IN_MS } from './InPlaceFade'
 import { useLeavingCopy } from './leavingCopy'
 import { ONE_FRAME, paced as byFrames, standStill } from './pacedMotion'
 import {
@@ -66,6 +68,12 @@ const SIZE = {
   easing: SIZE_EASE,
   reduceMotion: ReduceMotion.Never
 }
+/**
+ * What a box on show that `swaps` grows in, and on the web one that `resizes`
+ * too: as long as a new card in it fades in (`InPlaceFade`), so that it
+ * uncovers none of it already drawn at full strength.
+ */
+const GROW = { ...SIZE, duration: FADE_IN_MS }
 /**
  * `gentle`'s own: slow at both ends, and long enough that a phone which shows
  * none of the first frames, still drawing the block, has missed only its first
@@ -157,6 +165,16 @@ function placeNow(
   }
 }
 
+/**
+ * On the web, has the `Reveal` around one take its height again. The browser
+ * tells a box of a new size only in the next frame when something deeper in
+ * the page took its own in this one, as a box does that moves with what is in
+ * it. A render before then would find the box around it changed, and hold it
+ * back to ease what is moving already: a row opening in both would be
+ * uncovered late, and then all at once.
+ */
+const Around = createContext<(() => void) | undefined>(undefined)
+
 /** Where a box stood as it left, and how it is drawn out of the flow. */
 interface Place {
   /** In what it is in, and in the window. */
@@ -192,6 +210,14 @@ function Placed({
 }
 
 /**
+ * How a box cuts what is taller than it. In the browser a box that hides its
+ * overflow is what a sticky view in it sticks to, so a week's pinned header
+ * would leave the page's top for the box's: `clip` cuts and holds nothing.
+ */
+type Cut = 'hidden' | 'scroll'
+const CLIP = 'clip' as Cut
+
+/**
  * On the web, draws the box around a view at a height (and an opacity) in the
  * frame being laid out: what Reanimated is given now, it draws only in its
  * next frame.
@@ -199,13 +225,14 @@ function Placed({
 function pin(
   view: React.ComponentRef<typeof View> | null,
   height: number,
+  cut: Cut,
   opacity?: number
 ): void {
   if (Platform.OS !== 'web') return
   const box = (view as unknown as HTMLElement | null)?.parentElement
   if (box == null) return
   box.style.height = `${height}px`
-  box.style.overflow = 'hidden'
+  box.style.overflow = cut
   if (opacity != null) box.style.opacity = String(opacity)
 }
 
@@ -330,9 +357,15 @@ export interface RevealProps {
    * Its children are an `InPlaceFade` of whole cards, one far shorter than the
    * other perhaps: it shrinks to a shorter one once the old one has faded,
    * rather than cutting it, and on the web the page's scroll goes along as it
-   * shrinks, rather than jumping as the shorter one is laid out.
+   * shrinks, rather than jumping as the shorter one is laid out. What is
+   * sticky in them stays where it sticks.
    */
   swaps?: boolean
+  /**
+   * Grows once a card below it that `swaps` would have faded, so that what is
+   * under both moves one way, however much the card shrinks.
+   */
+  waitsForSwap?: boolean
   /**
    * One of many a heavy render moves at once, as a table's rows: on the web,
    * its ease waits for the page to draw it (`withPacedTiming`).
@@ -401,6 +434,7 @@ function MovingReveal({
   waits = false,
   leavesAtOnce = false,
   swaps = false,
+  waitsForSwap = false,
   paced = false,
   fadesOut = true,
   gapBefore = 0,
@@ -497,8 +531,9 @@ function MovingReveal({
   const [firstMoved] = useState(moving)
   // At a height in pixels it clips as `Expanding` does, never quite at none, so
   // that on the phones what grows from nothing has its own height from the
-  // first, a text's too.
+  // first, a text's too. With `swaps`, on the web, it holds nothing sticky.
   const { overflow } = clippingOn(Platform.OS)
+  const cut = web && swaps ? CLIP : overflow
   const thinnest = leastHeightOn(Platform.OS)
   const animated = useAnimatedStyle(() =>
     fades.value
@@ -508,7 +543,7 @@ function MovingReveal({
         : {
             opacity: opacity.value,
             height: Math.max(height.value, thinnest),
-            overflow
+            overflow: cut
           }
   )
   const gone = useCallback(() => {
@@ -566,7 +601,8 @@ function MovingReveal({
     },
     [height, stands, tell]
   )
-  // With `swaps`, when the old card will have faded, for it to shrink from.
+  // With `swaps`, when the old card will have faded, for it to shrink from;
+  // with `waitsForSwap`, for it to grow from.
   const fadedAt = useRef(0)
   // Eases to a height: from `from` as a change of its own starts, or else from
   // where it is, to one its children took: one they are easing to already
@@ -590,11 +626,21 @@ function MovingReveal({
         const gently = steady && from != null
         // To a shorter card, only once the old one has faded.
         const wait =
-          end < height.value ? Math.max(0, fadedAt.current - Date.now()) : 0
+          waitsForSwap || end < height.value
+            ? Math.max(0, fadedAt.current - Date.now())
+            : 0
+        // One that comes fades in whole, as long as another goes: the two then
+        // move what is under them one way.
+        const grows =
+          !held &&
+          (swaps || (web && resizes)) &&
+          sizing.current &&
+          end > height.value
+        const size = grows ? GROW : SIZE
         if (from != null || Date.now() >= followsUntil.current)
           tell?.(
             end - (from ?? height.value),
-            wait + (gently ? GENTLE.duration : SIZE.duration)
+            wait + (gently ? GENTLE : size).duration
           )
         const done = (finished?: boolean): void => {
           'worklet'
@@ -606,18 +652,22 @@ function MovingReveal({
           : held
             ? byFrames(withTiming(end, SIZE, done), ONE_FRAME)
             : web || sizing.current
-              ? timed(end, SIZE, done)
+              ? timed(end, size, done)
               : phoneSize(end, done)
         height.value =
           wait > 0 ? withDelay(wait, easing, ReduceMotion.Never) : easing
         if (!shows) return
-        opacity.value = held
+        const show = held
           ? byFrames(withTiming(1, SIZE), ONE_FRAME)
           : steady
             ? steadyTiming(1, SHOW)
             : web
               ? timing(1, SHOW)
               : phoneFade(1)
+        opacity.value =
+          waitsForSwap && wait > 0
+            ? withDelay(wait, show, ReduceMotion.Never)
+            : show
       }
       if (from == null) begin()
       else move(begin)
@@ -629,12 +679,22 @@ function MovingReveal({
       held,
       move,
       paced,
+      resizes,
       steady,
+      swaps,
       tell,
       timing,
+      waitsForSwap,
       web
     ]
   )
+  const around = useContext(Around)
+  // Something in it has taken a new height: standing, it has taken it too.
+  const retake = useCallback(() => {
+    if (height.value !== AUTO) return
+    natural.current = heightNow(inner.current) ?? natural.current
+    around?.()
+  }, [around, height])
   // A height its children take between renders (one growing inside it, say).
   // Standing as tall as they are (on the web), it follows them as it is.
   // Since it eased a render's change, it moves with them in the same frame,
@@ -663,24 +723,26 @@ function MovingReveal({
       if (sizing.current && was != null) {
         if (Math.abs(next - was) < 0.5) return
         const at = height.value + next - was
-        pin(inner.current, at)
+        pin(inner.current, at, cut)
         height.value = at
+        if (web) around?.()
         ease(next, { following: true })
         return
       }
       if (Math.abs((target.current ?? next) - next) >= 1)
         ease(next, { following: true })
     },
-    [ease, height, autoAtRest, stands]
+    [around, ease, height, autoAtRest, cut, stands, web]
   )
   const grow = useCallback(
     (to: number) => {
       growing.current = false
       sizing.current = false
       natural.current = to
+      if (waitsForSwap) fadedAt.current = Date.now() + HIDE.duration
       ease(to, { from: least, shows: true })
     },
-    [ease, least]
+    [ease, least, waitsForSwap]
   )
 
   // With `swaps`, on the web, the box is held at the height it stands at
@@ -752,7 +814,7 @@ function MovingReveal({
         return
       }
       growing.current = true
-      pin(inner.current, 0, 0)
+      pin(inner.current, 0, cut, 0)
       height.value = least
       opacity.value = 0
       if (now != null) grow(now)
@@ -812,7 +874,7 @@ function MovingReveal({
         now < before && !swaps
           ? pulledBack(inner.current as unknown as HTMLElement, before - now)
           : undefined
-      pin(inner.current, before)
+      pin(inner.current, before, cut)
       pulled?.putBack()
       height.value = before
       if (swaps && now < before) fadedAt.current = Date.now() + HIDE.duration
@@ -947,7 +1009,9 @@ function MovingReveal({
         onLayout={still || watches ? undefined : onLayout}
       >
         <ContentEase.Provider value={tell == null ? undefined : tellInside}>
-          {shown ? children : kept.current}
+          <Around.Provider value={retake}>
+            {shown ? children : kept.current}
+          </Around.Provider>
         </ContentEase.Provider>
       </View>
       {leaving != null && <Placed view={inner} place={leaving} />}

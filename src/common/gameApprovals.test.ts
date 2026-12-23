@@ -44,3 +44,27 @@ it('reads whether a game field’s venue alone names it, false from a server tha
   )
   expect(asGameScheduling({ ...scheduling, field: null }).field).equals(null)
 })
+
+it('reads a crossover’s other division, none from a server that does not say', () => {
+  const scheduling = {
+    game: {
+      homeTeamId: 'tem_a',
+      awayTeamId: 'tem_b',
+      divisionId: 'sea_a',
+      startAt: '2027-03-02T18:00:00.000Z',
+      timezone: 'UTC',
+      exhibition: false,
+      venue: 'Example Park',
+      outsideTournament: null,
+      status: 'scheduled'
+    },
+    version: 'a'.repeat(64),
+    canPropose: true,
+    withdrawTeamIds: []
+  }
+  expect(
+    asGameScheduling({ ...scheduling, crossDivisionId: 'sea_b' })
+      .crossDivisionId
+  ).equals('sea_b')
+  expect(asGameScheduling(scheduling)).not.property('crossDivisionId')
+})

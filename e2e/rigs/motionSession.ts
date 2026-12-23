@@ -26,7 +26,8 @@ export interface Session {
 
 /**
  * A browser of `size`, Reduce Motion on with `reduced`, taking touches with
- * `touch`, signed in as `role`. The checks need the puppeteer page, so a mesh
+ * `touch`, signed in as `role`. With `observeNetwork` the scenario can answer
+ * the page's requests itself. The checks need the puppeteer page, so a mesh
  * browser's row is Blocked here, naming the gap, before any step is taken.
  */
 export async function session(
@@ -35,11 +36,13 @@ export async function session(
   size: { width: number; height: number },
   reduced = false,
   /** A phone's screen: touches, and a mobile page. */
-  touch = false
+  touch = false,
+  observeNetwork = false
 ): Promise<Session> {
   const web = await ctx.browser(size, {
     ...(reduced ? { reducedMotion: true } : {}),
-    ...(touch ? { touch: size } : {})
+    ...(touch ? { touch: size } : {}),
+    ...(observeNetwork ? { observeNetwork } : {})
   })
   pageFor(web, MOTION_FRAMES_GAP)
   await web.m.openLink({ link: ctx.stack.origin })

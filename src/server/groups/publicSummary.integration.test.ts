@@ -1039,6 +1039,62 @@ describe('public games a page at a time', function () {
       expect(division.anchorId).equals(null)
     })
 
+    it('names the division a crossover’s away team counts it in, one its own page shows', async () => {
+      const newest = async (team: string): Promise<unknown> => {
+        const { counts }: Answer = await read(
+          `/teams/${team}/games?public=1&paged=1&limit=1`
+        )
+        return counts?.newestDivisionId
+      }
+      const crossover = makeId('game')
+      const joined = await f.h.db
+        .insertInto('division_teams')
+        .values({ team_id: f.teamA, division_id: f.divisionA, active: true })
+        .onConflict(oc => oc.columns(['team_id', 'division_id']).doNothing())
+        .returning('team_id')
+        .execute()
+      try {
+        for (const countsInBoth of [true, false]) {
+          await f.h.db
+            .insertInto('games')
+            .values({
+              id: crossover,
+              home_team_id: f.teamB,
+              away_team_id: f.teamA,
+              division_id: f.divisionB,
+              cross_division_id: f.divisionA,
+              counts_in_both: countsInBoth,
+              start_at: new Date(Date.now() + 120 * DAY),
+              status: 'scheduled'
+            })
+            .execute()
+          const own = countsInBoth ? f.divisionA : f.divisionB
+          expect(await newest(f.teamA), String(countsInBoth)).equals(own)
+          // The team it was merged into answers for it.
+          expect(await newest(merged), String(countsInBoth)).equals(own)
+          expect(await newest(f.teamB), String(countsInBoth)).equals(
+            f.divisionB
+          )
+          await f.h.db.deleteFrom('games').where('id', '=', crossover).execute()
+        }
+        // Nothing a guest is not shown already: the team's page names its
+        // division, whose own page opens to anybody.
+        const page = await read(`/teams/${f.teamA}`)
+        expect(
+          page.participatingDivisions.map((group: { id: string }) => group.id)
+        ).includes(f.divisionA)
+        await read(`/divisions/${f.divisionA}`)
+      } finally {
+        await f.h.db.deleteFrom('games').where('id', '=', crossover).execute()
+        if (joined.length > 0)
+          await f.h.db
+            .deleteFrom('division_teams')
+            .where('team_id', '=', f.teamA)
+            .where('division_id', '=', f.divisionA)
+            .execute()
+      }
+    })
+
     it('reads a merged team as the team it became, and a missing group as 404', async () => {
       const { rows } = await walk(`/teams/${merged}/games?order=asc`, 50)
       expect(ids(rows)).deep.equals(

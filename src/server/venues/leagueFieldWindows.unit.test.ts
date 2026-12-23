@@ -77,6 +77,45 @@ describe('league field hours storage', () => {
     )
   })
 
+  it('reads several leagues’ rows on the fields in one read, each under its league and field', async () => {
+    const row = {
+      windows,
+      blackouts: [],
+      timed_blackouts: []
+    }
+    await withQueryReplies(
+      [
+        [
+          'league_id = any($1::text[]) and "field_id" in ($2, $3)',
+          [
+            { ...row, league_id: 'west', field_id: 'first' },
+            { ...row, league_id: 'east', field_id: 'first', windows: null }
+          ],
+          query => {
+            expect(query.parameters).deep.equals([
+              ['west', 'east', 'north'],
+              'first',
+              'second'
+            ])
+          }
+        ]
+      ],
+      async db => {
+        const read = await leagueFieldWindowsOf(
+          db,
+          ['west', 'east', 'north'],
+          ['first', 'second']
+        )
+        expect([...read.keys()]).deep.equals([
+          rowKey('west', 'first'),
+          rowKey('east', 'first')
+        ])
+        expect(read.get(rowKey('west', 'first'))?.windows).deep.equals(windows)
+        expect(read.get(rowKey('east', 'first'))?.windows).equals(null)
+      }
+    )
+  })
+
   it('validates before storage, rejects an absent field and respects league administration', async () => {
     const permission = mock.method(rights, 'requireGroupAdmin', async () => {
       throw forbidden()

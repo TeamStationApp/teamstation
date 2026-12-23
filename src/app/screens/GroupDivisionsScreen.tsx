@@ -261,6 +261,14 @@ export function GroupDivisionsScreen({
   )
   const ready = run.loaded && league != null
   const { groups } = run
+  // The same one for the screen's life, so that neither a tap nor a change of
+  // the groups draws a division that it leaves as it was.
+  const grouped = useRef(groups)
+  grouped.current = groups
+  const toggle = useCallback((id: string): void => {
+    const groups = grouped.current
+    setSelected(now => toggled(now, id, groups))
+  }, [])
   // A division that left the run is selected no more.
   const listed = new Set(
     columns.flatMap(column => column.divisions.map(({ id }) => id))
@@ -353,9 +361,7 @@ export function GroupDivisionsScreen({
               columns={columns}
               groups={groups}
               selected={chosen}
-              onToggle={id => {
-                setSelected(now => toggled(now, id, groups))
-              }}
+              onToggle={toggle}
               onRename={(groupId, name) => {
                 changeRunGroup(client, leagueId, groupId, { name })
               }}
