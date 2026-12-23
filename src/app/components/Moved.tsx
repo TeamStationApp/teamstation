@@ -1,0 +1,509 @@
+import React, {
+  createContext,
+  use,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState
+} from 'react'
+import { Platform, type StyleProp, View, type ViewStyle } from 'react-native'
+import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
+
+import type { TimedBlackout } from '../../common/blackouts'
+import type { WindowPeriod } from '../../common/windowPeriods'
+import { InPlaceFade } from './InPlaceFade'
+import {
+  FADE_OUT,
+  MOVE_FADE,
+  MOVE_FADE_MS,
+  PHONE_CROSS_FADE
+} from './presenceMotion'
+import { useMotionPreference } from './useMotionPreference'
+
+interface Scope {
+  /** Names what is on the page that can move something else, as drawn now. */
+  arrangement: string
+  /** Says that something its host does not know of came, went or resized. */
+  nudge: () => void
+}
+
+const MoveScopeContext = createContext<Scope>({
+  arrangement: '',
+  nudge: () => undefined
+})
+
+/**
+ * The page's arrangement, or none while it is not `wanted`: a view that does
+ * not want it is not drawn again as it changes.
+ */
+function useArrangement(wanted: boolean): string | undefined {
+  return wanted ? use(MoveScopeContext).arrangement : undefined
+}
+
+/** Whether the page changed: beginning or ceasing to ask is no change. */
+const rearranged = (
+  before: string | undefined,
+  now: string | undefined
+): boolean => before != null && now != null && before !== now
+
+/**
+ * A page's stack, in which each view that keeps its own size (`Moved`, or one
+ * given `useMoved`'s layout) cross-fades from its old place to its new one
+ * when, with Reduce Motion on, something else on the page comes, goes or
+ * resizes in one render. `arrangement` names everything that can: an error
+ * line, a list's items (`dateArrangement`). With motion on nothing here
+ * moves: what comes and goes eases its own height (`Reveal`), and the rest
+ * goes along through the layout.
+ */
+export function MoveScope({
+  arrangement,
+  style,
+  children
+}: {
+  arrangement: string
+  style?: StyleProp<ViewStyle>
+  children: React.ReactNode
+}): React.ReactElement {
+  const [nudges, setNudges] = useState(0)
+  const nudge = useCallback(() => {
+    setNudges(count => count + 1)
+  }, [])
+  const scope = useMemo(
+    () => ({ arrangement: `${nudges} ${arrangement}`, nudge }),
+    [arrangement, nudges, nudge]
+  )
+  const page = useRef<React.ComponentRef<typeof View>>(null)
+  useFadesGoOn(page, scope.arrangement)
+  // On the web Reanimated leaves the name of a fade that has ended on its
+  // view, and the browser plays it again when the view is put elsewhere on
+  // the page, as in Reanimated's copy of a card that fades out.
+  useEffect(() => {
+    if (Platform.OS !== 'web') return
+    const node = page.current as unknown as HTMLElement
+    const forget = (event: Event): void => {
+      ;(event.target as HTMLElement).style.animationName = ''
+    }
+    node.addEventListener('animationend', forget)
+    return () => {
+      node.removeEventListener('animationend', forget)
+    }
+  }, [])
+  return (
+    <MoveScopeContext.Provider value={scope}>
+      <Animated.View ref={page} style={style}>
+        {children}
+      </Animated.View>
+    </MoveScopeContext.Provider>
+  )
+}
+
+/**
+ * On the web with Reduce Motion on, a view moved again while it still fades
+ * goes on from how much of it shows: a new fade starts whole, and would bring
+ * back at once what had already gone.
+ */
+function useFadesGoOn(
+  page: React.RefObject<React.ComponentRef<typeof View> | null>,
+  arrangement: string
+): void {
+  const reduced = useMotionPreference(true)
+  const last = useRef(arrangement)
+  const fading: Array<{ node: HTMLElement; name: string; opacity: number }> = []
+  // Read before the change is drawn.
+  if (reduced && Platform.OS === 'web' && last.current !== arrangement)
+    for (const node of (
+      page.current as unknown as HTMLElement
+    ).querySelectorAll<HTMLElement>(`[style*="${MOVE_NAME}"]`))
+      fading.push({
+        node,
+        name: node.style.animationName,
+        opacity: Number(getComputedStyle(node).opacity)
+      })
+  // After every view inside has started its move.
+  useLayoutEffect(() => {
+    last.current = arrangement
+    for (const { node, name, opacity } of fading) {
+      const { style } = node
+      if (style.animationName === name || !isMove(style.animationName)) continue
+      style.animationDelay = `${-(1 - opacity) * MOVE_OUT_MS}ms`
+    }
+  })
+}
+
+/**
+ * Runs `then` once the next frame has started, on the web: a view drawn again
+ * before the frame its fade in starts in would stand there whole until it
+ * does. Elsewhere at once.
+ */
+export function nextFrame(then: () => void): void {
+  if (Platform.OS !== 'web') then()
+  else
+    requestAnimationFrame(() => {
+      then()
+    })
+}
+
+/** The arrangement of a page's date editors: what of them can move the rest. */
+export function dateArrangement({
+  error = '',
+  windows,
+  blackouts,
+  timedBlackouts = []
+}: {
+  error?: string
+  windows: ReadonlyArray<Pick<WindowPeriod, 'from' | 'until'>>
+  blackouts: readonly string[]
+  timedBlackouts?: readonly TimedBlackout[]
+}): string {
+  return [
+    error,
+    windows.map(({ from, until }) => `${from}/${until ?? ''}`).join(' '),
+    blackouts.join(' '),
+    timedBlackouts
+      .map(({ date, start, end }) => `${date}/${start}/${end}`)
+      .join(' ')
+  ].join('\n')
+}
+
+/** Tells the page's scope of a line that comes, goes or changes on its own. */
+export function useNudge(): () => void {
+  return useContext(MoveScopeContext).nudge
+}
+
+/**
+ * Past the fade out of what the same press took away, and past the move of
+ * what was below it, which the line's going would start again.
+ */
+const FADED_MS = 200
+const WEB_FADED_MS = MOVE_FADE_MS + 40
+
+/**
+ * What a page's error line says. With Reduce Motion on, one that goes stays
+ * until what went with it has faded where it stood: gone at once, the line
+ * would carry it up as it fades. Only one the `loaded` page drew stays: why a
+ * load failed never does, over what the next one brings.
+ */
+export function useErrorLine(error: string, loaded: boolean): string {
+  const reduced = useMotionPreference(true)
+  // What the loaded page says, or last said while that is still to go.
+  const [line, setLine] = useState('')
+  const next = !loaded ? '' : error === '' && reduced ? line : error
+  if (next !== line) setLine(next)
+  const going = error === '' && next !== ''
+  useEffect(() => {
+    if (!going) return
+    const timer = setTimeout(
+      () => {
+        setLine('')
+      },
+      Platform.OS === 'web' ? WEB_FADED_MS : FADED_MS
+    )
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [going])
+  return going ? next : error
+}
+
+/**
+ * On the phones, draws its host again once a move `given` in this render is
+ * over. A view there plays the `layout` it was last given at every later
+ * change of its place, so a host that nothing else draws again has to take it
+ * back: not before, as a move still to start would not be played.
+ */
+export function useTakenBack(given: boolean): void {
+  const [, drawAgain] = useReducer((count: number) => count + 1, 0)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useLayoutEffect(() => {
+    if (!given || Platform.OS === 'web') return
+    clearTimeout(timer.current)
+    timer.current = setTimeout(drawAgain, FADED_MS)
+  })
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current)
+    },
+    []
+  )
+}
+
+const NOTHING: ReadonlySet<string> = new Set()
+
+/**
+ * The move of a list's cards and lines, as `useMoved` gives it, and which of
+ * them are not to take it: those whose own height the same change altered,
+ * which a cross-fade would draw squashed. `sizes` is what decides each one's
+ * height besides its own state, by its key. Those in `shifted` changed places
+ * in the list, and take the move whole all the same. With motion on nothing
+ * moves, so its host is not drawn for a change of the page and `resized` is
+ * empty, unless it `always` asks which they are.
+ */
+export function useMovedAround(
+  sizes: ReadonlyMap<string, string>,
+  shifted: ReadonlySet<string> = NOTHING,
+  always = false
+): {
+  moved: BaseAnimationBuilder | undefined
+  resized: ReadonlySet<string>
+} {
+  const reduced = useMotionPreference(true)
+  const arrangement = useArrangement(always || reduced)
+  const moveFade = Platform.OS === 'web' ? MOVE_FADE : PHONE_CROSS_FADE
+  // The arrangement and the sizes of the last commit.
+  const last = useRef({ arrangement, sizes })
+  // On the phones, what the last change gave, until the next frame.
+  const held = useRef<ReadonlySet<string> | undefined>(undefined)
+  const changed = rearranged(last.current.arrangement, arrangement)
+  let resized = held.current
+  if (changed) {
+    const before = last.current.sizes
+    resized = new Set(
+      [...sizes].flatMap(([key, size]) =>
+        before.has(key) && before.get(key) !== size && !shifted.has(key)
+          ? [key]
+          : []
+      )
+    )
+  }
+  useLayoutEffect(() => {
+    last.current = { arrangement, sizes }
+    if (!changed || resized == null || Platform.OS === 'web') return
+    // A phone mounts what was committed at its next frame, and a `Reveal`
+    // that goes at once has its list drawn again before that: the render
+    // after the change must not take the move away.
+    const given = resized
+    held.current = given
+    requestAnimationFrame(() => {
+      if (held.current === given) held.current = undefined
+    })
+  })
+  useTakenBack(changed && reduced)
+  return {
+    moved: reduced && resized != null ? moveFade : undefined,
+    resized: resized ?? NOTHING
+  }
+}
+
+const NO_SIZES: ReadonlyMap<string, string> = new Map()
+
+/**
+ * The `layout` of a view that keeps its own size while the page around it
+ * changes: with Reduce Motion on, a cross-fade from its old place to its new
+ * one, only in the render in which its scope's arrangement changed (on the
+ * phones, until the host is next drawn after the next frame, which it is once
+ * the fade is over at the latest). None outside a `MoveScope`.
+ * A view that takes it never holds another that does.
+ */
+export function useMoved(): BaseAnimationBuilder | undefined {
+  return useMovedAround(NO_SIZES).moved
+}
+
+/** Siblings that keep their size and move together (`useMoved`). */
+export function Moved({
+  style,
+  children
+}: {
+  style?: StyleProp<ViewStyle>
+  children: React.ReactNode
+}): React.ReactElement {
+  return (
+    <Animated.View layout={useMoved()} style={style}>
+      {children}
+    </Animated.View>
+  )
+}
+
+type CarriedFadeProps = Omit<React.ComponentProps<typeof InPlaceFade>, 'appear'>
+
+/**
+ * An `InPlaceFade` in a view that a change elsewhere on the page may move
+ * (`useMoved`). On the web with Reduce Motion on, words that change as their
+ * card moves have no fade of their own, which would play at the card's new
+ * place while the card still fades out at its old one: the card's fade
+ * carries them. The old words stand over the new until the card can't be
+ * seen, then go. The new ones are laid out, pressed and read from the start.
+ * In a card that stays where it is, and anywhere else, it is an `InPlaceFade`.
+ */
+export function CarriedFade(props: CarriedFadeProps): React.ReactElement {
+  return Platform.OS === 'web' ? (
+    <WebCarriedFade {...props} />
+  ) : (
+    <InPlaceFade {...props} />
+  )
+}
+
+/** `MOVE_FADE` hides a view from 20% to 60% of the way: halfway between. */
+const HIDDEN_MS = MOVE_FADE_MS * 0.4
+
+/** `MOVE_FADE` fades a view out over the first fifth. */
+const MOVE_OUT_MS = MOVE_FADE_MS * 0.2
+
+/** How Reanimated's names for its moves start. */
+const MOVE_NAME = 'REA-LAYOUT'
+const isMove = (name: string | undefined): boolean =>
+  name?.startsWith(MOVE_NAME) === true
+
+/** Reanimated's name for the latest move of whatever holds a view, if any. */
+function moveOf(view: React.ComponentRef<typeof View> | null): string {
+  let node = view as unknown as HTMLElement | null
+  while (node != null) {
+    const name = node.style.animationName
+    if (isMove(name)) return name
+    node = node.parentElement
+  }
+  return ''
+}
+
+/** What a `WebCarriedFade` draws. */
+interface Carried {
+  id: string
+  /** The page's as last drawn; none with motion on. */
+  arrangement: string | undefined
+  /** Names the view the words are in: a new one stands with no fade. */
+  view: number
+  /** That view fades in, its card having stayed where it is. */
+  appear: boolean
+  /** The view of the words before, over them, until they go. */
+  old?: {
+    view: number
+    id: string
+    node: React.ReactNode
+    width?: number
+    /** Fades out: the card has not moved. */
+    fades: boolean
+  }
+}
+
+function WebCarriedFade({
+  id,
+  anchor,
+  style,
+  children,
+  ...props
+}: CarriedFadeProps): React.ReactElement {
+  const reduced = useMotionPreference(true)
+  const arrangement = useArrangement(reduced)
+  const box = useRef<React.ComponentRef<typeof View>>(null)
+  const width = useRef<number | undefined>(undefined)
+  // What the last commit drew.
+  const last = useRef(children)
+  const [drawn, setDrawn] = useState<Carried>({
+    id,
+    arrangement,
+    view: 0,
+    appear: false
+  })
+  const { old } = drawn
+  const covered = old?.fades === false
+  if (drawn.id !== id || drawn.arrangement !== arrangement) {
+    const next = { ...drawn, id, arrangement }
+    // Words that change again under the old ones have nothing to fade from.
+    if (drawn.id !== id && covered) next.view++
+    else if (drawn.id !== id && rearranged(drawn.arrangement, arrangement)) {
+      next.view++
+      next.appear = false
+      next.old = {
+        view: drawn.view,
+        id: drawn.id,
+        node: last.current,
+        width: width.current,
+        fades: false
+      }
+    }
+    setDrawn(next)
+  }
+  useLayoutEffect(() => {
+    last.current = children
+  })
+  const before = useRef('')
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  // Effects run from the inside out: a move of the card has not started yet.
+  useLayoutEffect(() => {
+    if (covered) before.current = moveOf(box.current)
+  }, [arrangement, covered])
+  // By now it has, if the change moved the card.
+  useEffect(() => {
+    if (!covered) return
+    if (moveOf(box.current) !== before.current) {
+      clearTimeout(timer.current)
+      timer.current = setTimeout(() => {
+        timer.current = undefined
+        setDrawn(now => ({ ...now, old: undefined }))
+      }, HIDDEN_MS)
+    } else if (timer.current == null)
+      setDrawn(now => ({
+        ...now,
+        view: now.view + 1,
+        appear: true,
+        old: now.old == null ? undefined : { ...now.old, fades: true }
+      }))
+  }, [arrangement, covered])
+  // Drawn once with its exit, the old view is taken away for it to play.
+  const fades = old?.fades === true
+  useEffect(() => {
+    if (fades) setDrawn(now => ({ ...now, old: undefined }))
+  }, [fades])
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current)
+    },
+    []
+  )
+  // One list, so the old words keep their view as others take their place.
+  const views = [
+    <Animated.View key={drawn.view} style={covered && UNSEEN}>
+      <InPlaceFade {...props} id={id} anchor={anchor} appear={drawn.appear}>
+        {children}
+      </InPlaceFade>
+    </Animated.View>
+  ]
+  if (old != null)
+    views.unshift(
+      <Animated.View
+        key={old.view}
+        exiting={old.fades ? FADE_OUT : undefined}
+        aria-hidden
+        pointerEvents="none"
+        style={anchor === 'end' ? [OVER_END, { width: old.width }] : OVER}
+      >
+        <InPlaceFade {...props} id={old.id} anchor={anchor}>
+          {old.node}
+        </InPlaceFade>
+      </Animated.View>
+    )
+  return (
+    <View
+      ref={box}
+      style={style}
+      onLayout={event => {
+        width.current = event.nativeEvent.layout.width
+      }}
+    >
+      {views}
+    </View>
+  )
+}
+
+const UNSEEN: ViewStyle = { opacity: 0 }
+const OVER: ViewStyle = { position: 'absolute', top: 0, left: 0, right: 0 }
+const OVER_END: ViewStyle = { position: 'absolute', top: 0, right: 0 }
+
+/** The items of a list that changed places in the render being drawn. */
+export function useShifted(keys: readonly string[]): ReadonlySet<string> {
+  const last = useRef(keys)
+  const now = new Set(keys)
+  const before = last.current.filter(key => now.has(key))
+  const known = new Set(before)
+  useLayoutEffect(() => {
+    last.current = keys
+  })
+  return new Set(
+    keys
+      .filter(key => known.has(key))
+      .filter((key, index) => key !== before[index])
+  )
+}

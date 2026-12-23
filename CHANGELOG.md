@@ -170,6 +170,8 @@
 - changed: A venue or field with no date windows is open all day, every day, and each date windows section says what an empty list means for it.
 - changed: A notice at the bottom of the screen rises into place and sinks away when it is done, or fades in and out with Reduce Motion on, rather than appearing all at once.
 - changed: On a phone, a tile held on a game's angle grid follows the finger and the tiles it passes slide aside, the tile let go settles into its place, and the angle sheet pulls, closes and returns without bouncing
+- changed: A date window or blackout date added or removed opens or closes in place, moving what is below it, and one whose dates change stays the same card and slides to its new place; with Reduce Motion on they only fade. The dialogs that choose the dates fade out as they close.
+- changed: The count beside a section's title fades to its new number in place.
 - changed: On Apple TV, a live game's scoreboard, line score and sponsors update as each play is scored, so a hit's exit velocity shows in full; statistics and highlights follow within ten seconds
 - changed: On an Android phone, a game's angle grid plays sooner after a scrub: each camera starts once it has 2 seconds of video instead of 5, and a camera whose connection ran dry while playing still loads about 5 seconds, timed by how fast it is loading, before the grid plays again
 - changed: Test infrastructure: on the Android app, the two-, three- and four-angle recorded rows and the two-angle live row film each grid scrub to date its start, judge the grid's freezes from when every camera played, and read where it landed and how it plays on from screenshots right after the film

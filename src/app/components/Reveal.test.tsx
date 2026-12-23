@@ -1154,6 +1154,10 @@ describe('Reveal, on the phones', () => {
     // Reanimated draws what it is given in its next frame.
     await wait(40)
     expect(heightOf()).equals('40px')
+    // At rest too it scrolls: React Native's layout would squeeze words that
+    // come to need another line into the height they had, and it would never
+    // hear that they are taller.
+    expect(outer()!.style.overflowY).equals('scroll')
     // Its children have room around them for their shadows, which it would
     // otherwise cut, where they stand.
     const inner = getComputedStyle(outer()!.firstElementChild!)
@@ -1162,6 +1166,7 @@ describe('Reveal, on the phones', () => {
     expect([box.marginLeft, box.marginBottom]).deep.equals(['-8px', '-8px'])
     heights.r = 100
     await render(view('Three lines'))
+    expect(outer()!.style.overflowY).equals('scroll')
     // Drawn at the height they had, it starts easing at once: a frame may
     // already have passed.
     const start = parseFloat(heightOf())
@@ -1299,6 +1304,43 @@ describe('Reveal, on the phones', () => {
     expect(solid[closing.findIndex(height => height < 450)]).greaterThan(0.25)
     expect(outer()).equals(null)
     expect(gone).equals(1)
+  })
+
+  it('at rest, takes each height something in it eases to as it is, beginning no ease of its own', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 40 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const view = (label: string): React.ReactElement => (
+      <Reveal testID="r" resizes eases>
+        <Text>{label}</Text>
+      </Reveal>
+    )
+    await render(view('One line'))
+    await wait(40)
+    // Then once more after it eased a change of its own, and stands again.
+    for (const [from, taken] of [
+      [40, [41, 47, 55, 60]],
+      [100, [97, 80, 62]]
+    ] as const) {
+      if (from !== 40) {
+        heights.r = from
+        await render(view('Three lines'))
+        expect(parseFloat(heightOf())).lessThan(from - 10)
+        await wait(400)
+      }
+      expect(heightOf()).equals(`${from}px`)
+      for (const next of taken) {
+        heights.r = next
+        await layOut(next)
+        await wait(40)
+        expect(heightOf()).equals(`${next}px`)
+      }
+    }
   })
 
   it('not asked to resize, stays as tall as its children through a render that changes them, as it grows and shrinks', async () => {
@@ -2178,6 +2220,83 @@ describe('Reveal, with Reduce Motion on', () => {
     }
     expect(ends(FadeIn.presetName)).equals('')
     expect(ends('another')).equals('another')
+  })
+
+  it('goes with what holds it as it stands, with no exit of its own', async () => {
+    await prefer(true)
+    await render(
+      <View testID="holder">
+        <Reveal testID="r">
+          <Text>One line</Text>
+        </Reveal>
+      </View>
+    )
+    const holder = outer('holder')!
+    const line = outer()!
+    await render(<Text>Another page</Text>)
+    expect(holder.isConnected).equals(false)
+    // An exit would empty the view into a copy that fades on its own.
+    expect(holder.contains(line)).equals(true)
+    expect(line.textContent).equals('One line')
+    expect(document.body.textContent).not.includes('One line')
+  })
+
+  it('leaves from where it stood in the window when the page, at its end, is scrolled back as it goes', async () => {
+    await prefer(true)
+    const restore = laidOutAsDrawn({ r: 40 })
+    const clone = Object.getOwnPropertyDescriptor(Node.prototype, 'cloneNode')!
+    // The page is scrolled 100 px while the view holds it up, 40 px without.
+    const collapsed = (): boolean => outer()?.style.height === '0px'
+    const drawn: string[][] = []
+    try {
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown}>
+          <Text>Field 1</Text>
+        </Reveal>
+      )
+      await render(view(true))
+      let gone = false
+      Object.defineProperty(host, 'scrollTop', {
+        configurable: true,
+        get: () => (gone || collapsed() ? 40 : 100)
+      })
+      HTMLElement.prototype.cloneNode = function (this: HTMLElement, deep) {
+        // Reanimated's copy, which fades out, is made of the view as drawn.
+        if (this === outer()) {
+          gone = true
+          const { position, top, height, overflow } = this.style
+          drawn.push([position, top, height, overflow])
+        }
+        return (clone.value as typeof this.cloneNode).call(this, deep)
+      }
+      await render(view(false))
+      expect(drawn).deep.equals([['absolute', '-60px', 'auto', 'visible']])
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'cloneNode')
+      restore()
+    }
+  })
+
+  it('eases a new height all the same for a view that asks to', async () => {
+    await prefer(true)
+    const heights: Record<string, number> = { r: 21 }
+    const restore = laidOutAsDrawn(heights)
+    try {
+      const view = (label: string): React.ReactElement => (
+        <Reveal testID="r" eases>
+          <Text>{label}</Text>
+        </Reveal>
+      )
+      await render(view('One line'))
+      expect(heightOf()).equals('auto')
+      heights.r = 42
+      await render(view('Two lines'))
+      expect(parseFloat(heightOf())).within(21, 36)
+      await wait(400)
+      expect(heightOf()).equals('auto')
+    } finally {
+      restore()
+    }
   })
 
   it('tells an item drawn first already gone that it has gone', async () => {
