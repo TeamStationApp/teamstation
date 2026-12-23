@@ -3830,6 +3830,57 @@ describe('useMultiCam on the game clock (M4)', function () {
     expect(mc().tiles.A?.parked ?? null).equals(null)
   })
 
+  it('looks at a late tile once a second while a grid another tile carries is paused, and starts it on its first picture', async function () {
+    fakeTime()
+    const { mc, tiles } = await grid({
+      client: clocked(
+        clockOf(
+          angle('A', [[T0, T0 + 600_000]]),
+          angle('B', [[T0 + 60_000, T0 + 660_000]])
+        )
+      ),
+      gameId: 'paused-late'
+    })
+    const both = [tiles.A, tiles.B]
+    await act(async () => {
+      mc().goTo(T0 + 30_000)
+    })
+    await advance(2000, both)
+    // A carries the game; B waits where it stands for its camera's start.
+    expect(tiles.A.paused).equals(false)
+    expect(mc().tiles.B?.parked).equals('beforeStart')
+    await act(async () => {
+      mc().toggle()
+    })
+    expect(tiles.A.paused).equals(true)
+    // Every look at the waiting tile reads where its picture is.
+    let reads = 0
+    let held = tiles.B.currentTime
+    Object.defineProperty(tiles.B, 'currentTime', {
+      configurable: true,
+      get: () => {
+        reads += 1
+        return held
+      },
+      set: (value: number) => {
+        held = value
+      }
+    })
+    await advance(30_000, both)
+    // Paused, the game stands still: 30 s at one look per `JOIN_POLL_MS`
+    // would be a thousand; once a second, with the watchdog's own looks, it
+    // is a few hundred at most.
+    expect(reads).below(400)
+    expect(tiles.B.paused).equals(true)
+    // Played again, B starts once the game reaches its first picture.
+    await act(async () => {
+      mc().toggle()
+    })
+    await advance(30_000, both)
+    expect(tiles.B.paused).equals(false)
+    expect(mc().tiles.B?.parked ?? null).equals(null)
+  })
+
   it('opens at the game’s first picture once a late clock answers, the view not moved', async function () {
     fakeTime()
     let answer: ((clock: GameClock) => void) | null = null

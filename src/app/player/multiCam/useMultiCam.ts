@@ -1412,8 +1412,15 @@ export function useMultiCam(
       // that carries it (`carryClock`).
       const now = gameNow(video.id) ?? cursor.current.at()
       const there = wallAt(video, element.currentTime)
+      // Nothing to wait against yet: fast while settling or playing; paused,
+      // the game stands still (its cursor stopped, no tile playing), so once
+      // a second until play looks again at once.
       if (there == null || now == null) {
-        again(JOIN_POLL_MS)
+        again(
+          Date.now() - begun < JOIN_NEAR_MS || playingRef.current
+            ? JOIN_POLL_MS
+            : JOIN_NEAR_MS
+        )
         return
       }
       // Given up when the place to wait at moves; not for where its
