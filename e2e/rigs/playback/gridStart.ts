@@ -35,9 +35,16 @@ export interface Redate {
  * slack after the other tiles' latest start, moves the start to the first
  * change after it, and the freeze goes. Not a freeze every tile stands
  * still in once all of them have started: that is the grid stopping them
- * together, a stall, where the app's UI moves over one tile at a time. The
- * grid's start is then the latest of the starts, and is judged against the
- * start budget as any start is. Every freeze, or the part of one, after the
+ * together, a stall. A UI change that dates every tile at once, as the
+ * controls fading out over all of them do, followed by every tile holding a
+ * landing frame until the grid plays, reads the same, and is judged a stall
+ * too: on film a grid that played for a fade's length and stopped (a stall
+ * 200 ms after the start was filmed) cannot be told from one that never
+ * played. It errs to a failure the film then shows, never to a missed
+ * stall. The filmed openings never held every tile: a tile still saying
+ * "Camera loading…" keeps changing as that fades. The grid's start is then
+ * the latest of the starts, and is judged against the start budget as any
+ * start is. Every freeze, or the part of one, after the
  * grid's start counts: a tile that stalls after the grid played still
  * fails.
  *

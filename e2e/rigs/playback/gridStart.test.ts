@@ -110,6 +110,29 @@ describe('playback probe: a filmed grid judged from its start', function () {
     assert.ok(judged.tiles.every(one => one.motion.freezes.length === 0))
   })
 
+  it('judges every tile dated by the controls and held until the grid played as a stall', function () {
+    // The controls fading out moved all three tiles at 33 ms, and each then
+    // held a landing frame until the grid played at 2.43 s. On film that is
+    // a grid that played 200 ms and stopped: judged a stall, never re-dated.
+    const judged = fromGridStart(
+      [
+        tile('1st', 33, [[233, 2433]]),
+        tile('Primary', 33, [[233, 2433]]),
+        tile('Home', 33, [[233, 2433]])
+      ],
+      RELEASE,
+      FREEZE_MS
+    )
+    assert.deepEqual(judged.redates, [])
+    assert.equal(judged.gridStartMs, 33)
+    for (const one of judged.tiles) {
+      assert.deepEqual(one.motion.freezes, [
+        { fromMs: RELEASE + 233, toMs: RELEASE + 2433 }
+      ])
+      assert.equal(one.motion.longestFreezeMs, 2200)
+    }
+  })
+
   it('counts a stall after the grid played', function () {
     // Two angles played together at 2 s; at 6 s the grid stopped both for
     // 1.5 s while one refilled.
