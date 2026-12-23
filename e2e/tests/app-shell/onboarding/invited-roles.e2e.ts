@@ -50,7 +50,7 @@ async function importedSignsIn(
   await page.press('Continue')
   await page.text('Add a photo from your photo album or use your initials.')
   expect(
-    await page.web.page.evaluate(
+    await page.web.web.evaluate(
       () => document.querySelector('[aria-label="Baseball"]') != null
     ),
     'a sports picture offered at onboarding'
@@ -157,7 +157,7 @@ async function rolesAtSignIn(ctx: HarnessContext): Promise<void> {
   try {
     await page.press(ids.teamAName)
     await until('the team page to finish loading', async () =>
-      (await page.web.page.evaluate(() =>
+      (await page.web.web.evaluate(() =>
         document.body.innerText.includes('Loading')
       ))
         ? undefined

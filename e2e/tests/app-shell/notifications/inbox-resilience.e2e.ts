@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
+import { NETWORK_LOG_GAP, pageFor } from '../../../core/masonGap'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   answer,
@@ -61,7 +62,7 @@ async function showInboxAgain(page: CreationPage): Promise<void> {
 async function listPosition(
   page: CreationPage
 ): Promise<{ top: number; end: boolean }> {
-  return await page.web.page.evaluate(() => {
+  return await page.web.web.evaluate(() => {
     const scroller = [...document.querySelectorAll<HTMLElement>('*')]
       .filter(node => {
         const { overflowY } = getComputedStyle(node)
@@ -98,7 +99,7 @@ async function rowsSeen(page: CreationPage, title: string): Promise<number> {
   const seen = new Set<string>()
   let still = 0
   for (let step = 0; step < 120 && still < 3; step++) {
-    const mounted = await page.web.page.evaluate(
+    const mounted = await page.web.web.evaluate(
       (wanted: string) =>
         [...document.querySelectorAll('[data-testid^="notification-row-"]')]
           .filter(row =>
@@ -123,7 +124,7 @@ async function rowsSeen(page: CreationPage, title: string): Promise<number> {
 async function bringIntoView(page: CreationPage, css: string): Promise<void> {
   await toTop(page)
   for (let step = 0; step < 120; step++) {
-    const shown = await page.web.page.evaluate((wanted: string) => {
+    const shown = await page.web.web.evaluate((wanted: string) => {
       const node = document.querySelector(wanted)
       if (node == null) return false
       const bounds = node.getBoundingClientRect()
@@ -181,7 +182,7 @@ async function secondPage(ctx: HarnessContext): Promise<void> {
   const titled = listed.items.filter(item => item.title === title)
   expect(titled.length).greaterThan(25)
   const owner = await openPage(ctx, 'standaloneAdmin', CLOCK)
-  const cdp = await owner.web.page.createCDPSession()
+  const cdp = await pageFor(owner.web, NETWORK_LOG_GAP).createCDPSession()
   try {
     const cursorReads: string[] = []
     await cdp.send('Network.enable')

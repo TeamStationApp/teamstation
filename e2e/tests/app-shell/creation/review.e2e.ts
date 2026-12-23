@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { pageFor, REQUEST_HOLD_GAP } from '../../../core/masonGap'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   answer,
@@ -125,7 +126,7 @@ async function manySeasonsExhibition(ctx: HarnessContext): Promise<void> {
     await league.go(`/teams/${ids.teamA}?tab=schedule`)
     await league.press('Add Game')
     await league.text('always creates a scrimmage/exhibition game')
-    const seasonChoice = await league.web.page.evaluate(() =>
+    const seasonChoice = await league.web.web.evaluate(() =>
       [...document.querySelectorAll('[role="button"]')].some(node => {
         const label = node.getAttribute('aria-label')
         return (
@@ -276,7 +277,7 @@ async function lateLeagueRead(ctx: HarnessContext): Promise<void> {
   )
   const navigation = await openPage(ctx, 'leagueAdmin', CLOCK)
   const leaguePath = `/api/v1/leagues/${navigationLeague.id}`
-  const cdp = await navigation.web.page.createCDPSession()
+  const cdp = await pageFor(navigation.web, REQUEST_HOLD_GAP).createCDPSession()
   try {
     await navigation.go(`/groups/league/${navigationLeague.id}`)
     await navigation.text(seasonName)
@@ -320,7 +321,7 @@ async function lateLeagueRead(ctx: HarnessContext): Promise<void> {
     )
     // A moment for the late read to take effect, if it would.
     await sleep(1000)
-    expect(new URL(navigation.url()).pathname).equals(
+    expect(new URL(await navigation.web.web.url()).pathname).equals(
       `/groups/season/${navigationSeason.id}`
     )
     await navigation.lacks('Create Season')
@@ -339,7 +340,7 @@ async function lateLeagueRead(ctx: HarnessContext): Promise<void> {
     const placeholder = await until(
       'the team form or its kind of team',
       async () =>
-        await navigation.web.page.evaluate(() =>
+        await navigation.web.web.evaluate(() =>
           document.querySelector('[aria-label="Placeholder team"]') != null
             ? 'choose'
             : window.location.pathname === '/create/team'
@@ -352,7 +353,7 @@ async function lateLeagueRead(ctx: HarnessContext): Promise<void> {
       path => path === '/create/team',
       'the Create Team form'
     )
-    const params = new URL(navigation.url()).searchParams
+    const params = new URL(await navigation.web.web.url()).searchParams
     expect(params.get('parentKind')).equals('season')
     expect(params.get('parentId')).equals(navigationSeason.id)
   } finally {
