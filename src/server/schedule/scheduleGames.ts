@@ -140,6 +140,8 @@ interface Context {
   rights: ScheduleRights
   actor: Actor
   previous?: GameIntent
+  /** The other division of `previous`, when it was a crossover. */
+  previousCross?: string | null
   withdrawn?: boolean
 }
 
@@ -272,12 +274,19 @@ export async function scheduleGames(
             .selectAll()
             .where('id', '=', applied.gameId)
             .executeTakeFirstOrThrow()
+          const revised = {
+            ...materialGame(game),
+            crossDivisionId: game.cross_division_id
+          }
           await requireImmediateGameConsent(
             trx,
             actor,
             fresh.previous == null
-              ? [materialGame(game)]
-              : [fresh.previous, materialGame(game)]
+              ? [revised]
+              : [
+                  { ...fresh.previous, crossDivisionId: fresh.previousCross },
+                  revised
+                ]
           )
           await recheckUmpireAssignments(trx, applied.gameId)
           await trx
@@ -383,7 +392,8 @@ async function applyRow(
         'games.outside_tournament',
         'games.cancellation_reason',
         'games.exhibition',
-        'games.timezone'
+        'games.timezone',
+        'games.cross_division_id'
       ])
       .where('external_ids.entity_type', '=', 'game')
       .where('external_ids.system', '=', externalId.system)
@@ -391,6 +401,7 @@ async function applyRow(
       .executeTakeFirst()
     if (held != null) {
       context.withdrawn = systemCancelled(held.cancellation_reason)
+      context.previousCross = held.cross_division_id
       context.previous = {
         homeTeamId: held.home_team_id,
         awayTeamId: held.away_team_id,
@@ -441,7 +452,7 @@ async function applyRow(
           // still writes identity data and cannot use pre-cutover authority.
           await requirePublicationReady(trx)
           await requireImmediateGameConsent(trx, context.actor, [
-            context.previous
+            { ...context.previous, crossDivisionId: context.previousCross }
           ])
           await takeId(trx, opponent, opponentKey, holder, context.actor)
         }
@@ -584,6 +595,7 @@ async function applyRow(
         .where('id', '=', twin.id)
         .executeTakeFirstOrThrow()
       context.previous = materialGame(original)
+      context.previousCross = original.cross_division_id
       context.withdrawn = systemCancelled(original.cancellation_reason)
       await recordExternalId(trx, 'game', twin.id, externalId)
       if (twin.status === 'inProgress' || twin.status === 'final') {

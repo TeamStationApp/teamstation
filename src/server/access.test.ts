@@ -1,11 +1,14 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { withQueryReplies } from '../test/queryReplies'
 import {
   type AdminScopes,
   canManageTeam,
   canSeeGame,
   canSeeTeam,
+  gameScope,
+  visibleGamesWhere,
   type VisibleScopes
 } from './access'
 
@@ -50,6 +53,40 @@ describe('access', function () {
     const friendly = { ...game, divisionId: null }
     expect(canSeeGame(scopes(['tem_other'], ['sea_spring']), friendly)).equals(
       false
+    )
+  })
+
+  it('shows a crossover to the away team’s division where it counts in both', async function () {
+    const row = {
+      home_team_id: 'tem_home',
+      away_team_id: 'tem_away',
+      division_id: 'sea_west',
+      cross_division_id: 'sea_east',
+      counts_in_both: true
+    }
+    const east = scopes([], ['sea_east'])
+    expect(canSeeGame(east, gameScope(row))).equals(true)
+    expect(canSeeGame(scopes([], ['sea_west']), gameScope(row))).equals(true)
+    expect(canSeeGame(scopes([], ['sea_fall']), gameScope(row))).equals(false)
+    const once = gameScope({ ...row, counts_in_both: false })
+    expect(canSeeGame(east, once)).equals(false)
+    expect(canSeeGame(scopes([], ['sea_west']), once)).equals(true)
+    // A list's condition says the same.
+    await withQueryReplies(
+      ({ sql, parameters }) => {
+        expect(sql).includes(
+          '("games"."division_id" in ($1) or ("games"."cross_division_id" in ($2) and "games"."counts_in_both" = $3))'
+        )
+        expect(parameters).deep.equals(['sea_east', 'sea_east', true])
+        return []
+      },
+      async db => {
+        await db
+          .selectFrom('games')
+          .select('games.id')
+          .where(visibleGamesWhere(east)!)
+          .execute()
+      }
     )
   })
 

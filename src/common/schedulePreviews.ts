@@ -310,6 +310,8 @@ const asWirePreviewDivision = asObject({
   id: asString,
   name: asString,
   timezone: asString,
+  /** Its league, in a preview of several; left out otherwise. */
+  leagueId: asOptional(asString),
   gameMinutes: asNumber,
   /**
    * The division's first day, `YYYY-MM-DD`. Optional, so an answer from a
@@ -348,7 +350,7 @@ function asPreviewDivision(
   }
 }
 
-export const asSchedulePreview = asObject({
+const asWireSchedulePreview = asObject({
   id: asString,
   leagueId: asString,
   mode: asLiteral('full', 'partial'),
@@ -386,6 +388,21 @@ export const asSchedulePreview = asObject({
     []
   ),
   teams: asArray(asObject({ id: asString, name: asString })),
+  /**
+   * The leagues it schedules together, the one it was built for first, and
+   * the divisions whose teams play each other. Left out of a preview with
+   * none, and by a server that does not send them yet.
+   */
+  leagues: asOptional(asArray(asObject({ id: asString, name: asString }))),
+  groups: asOptional(
+    asArray(
+      asObject({
+        id: asString,
+        name: asString,
+        divisionIds: asArray(asString)
+      })
+    )
+  ),
   divisions: asArray(asPreviewDivision),
   fields: asArray(
     asObject({
@@ -403,13 +420,25 @@ export const asSchedulePreview = asObject({
     })
   )
 })
-type WireSchedulePreview = ReturnType<typeof asSchedulePreview>
+type WireSchedulePreview = ReturnType<typeof asWireSchedulePreview>
 type WirePreviewDivision = WireSchedulePreview['divisions'][number]
-export type SchedulePreview = Omit<WireSchedulePreview, 'divisions'> & {
+export type SchedulePreview = Omit<
+  WireSchedulePreview,
+  'divisions' | 'leagues' | 'groups'
+> & {
+  leagues?: Array<{ id: string; name: string }>
+  groups?: Array<{ id: string; name: string; divisionIds: string[] }>
   divisions: Array<
-    Omit<WirePreviewDivision, 'fieldIds'> & { fieldIds?: string[] }
+    Omit<WirePreviewDivision, 'fieldIds' | 'leagueId'> & {
+      fieldIds?: string[]
+      leagueId?: string
+    }
   >
 }
+
+/** A preview as the server answers it, without the optional keys it left out. */
+export const asSchedulePreview = (raw: unknown): SchedulePreview =>
+  sent(asWireSchedulePreview(raw))
 
 /**
  * An option's games as they stand after its edits: its own games less the

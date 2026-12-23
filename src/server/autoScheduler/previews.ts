@@ -35,15 +35,18 @@ import { atomic } from '../db/atomic'
 import type { Database, SchedulePreviewsTable } from '../db/database'
 import type { Clock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
+import type { CrossoverFiling } from '../schedule/gameApprovals'
 import { chosenDivisionIds, divisionRows, settingsOf } from '../scheduler/setup'
 import { occupancy, teamEventHolds } from '../venues/occupancy'
 import { datesOf } from '../venues/venues'
 import { blackoutBookings } from './blackoutBookings'
-import type { Tallies } from './cancel'
+import { changedDivisions, type Tallies } from './cancel'
 import {
+  crossoversOf,
   holdingOf,
   refreshPlacementFields,
-  requireKeepsRules
+  requireKeepsRules,
+  runLeagueIds
 } from './placementChecks'
 import { proposePlanned, requireScheduleSendSupport } from './propose'
 import {
@@ -57,7 +60,9 @@ import {
   deviceInput,
   headCoachesOf,
   type RescheduleRef,
+  runDivisionOf,
   runGames,
+  runGroups,
   type Snapshot,
   snapshot,
   upcoming
@@ -69,12 +74,30 @@ export { holdingOf, requireKeepsRules }
 type Db = Kysely<Database>
 export type PreviewRow = Selectable<SchedulePreviewsTable>
 
-/** A preview's row, for an admin of its league. */
+/**
+ * A preview's row, for an admin of every league it schedules: to read it as
+ * to change it, since it holds the teams, fields and games of them all.
+ */
 export async function previewFor(
   db: Db,
   actor: Actor,
   previewId: string,
   options: { forUpdate?: boolean } = {}
+): Promise<PreviewRow> {
+  const row = await previewRow(db, previewId, options)
+  await requireLeaguesAdmin(
+    db,
+    actor,
+    runLeagueIds(snapshotOf(row), row.league_id)
+  )
+  return row
+}
+
+/** A preview's row, before any check of who asks. */
+async function previewRow(
+  db: Db,
+  previewId: string,
+  options: { forUpdate?: boolean }
 ): Promise<PreviewRow> {
   let query = db
     .selectFrom('schedule_previews')
@@ -84,14 +107,14 @@ export async function previewFor(
   if (options.forUpdate === true) query = query.forNoKeyUpdate()
   const row = await query.executeTakeFirst()
   if (row == null) throw notFound()
-  await requireGroupAdmin(db, actor, { kind: 'league', id: row.league_id })
   return row
 }
 
 /**
- * The league's most recent open or published preview, so an admin can go
- * back to a build made earlier; null when it has none. For an admin of the
- * league.
+ * The league's most recent open or published preview that the person can
+ * open, so an admin can go back to a build made earlier; null when there is
+ * none. For an admin of the league; one of several leagues is offered to an
+ * admin of them all.
  */
 export async function latestPreview(
   db: Db,
@@ -99,8 +122,9 @@ export async function latestPreview(
   leagueId: string
 ): Promise<LatestPreview | null> {
   await requireGroupAdmin(db, actor, { kind: 'league', id: leagueId })
+  const scopes = await adminScopes(db, actor.userId, actor.isAdmin)
   // Only the division ids of the snapshot, which can be megabytes.
-  const row = await db
+  let query = db
     .selectFrom('schedule_previews')
     .select([
       'id',
@@ -118,7 +142,11 @@ export async function latestPreview(
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')
     .limit(1)
-    .executeTakeFirst()
+  if (!scopes.isAdmin)
+    query = query.where(
+      sql<boolean>`coalesce(input->'engine'->'leagues', '[]'::jsonb) <@ ${JSON.stringify([...scopes.leagueIds])}::jsonb`
+    )
+  const row = await query.executeTakeFirst()
   if (row == null) return null
   return {
     id: row.id,
@@ -151,6 +179,30 @@ export async function requireRunAdmin(
   throw forbidden(`Only an administrator of ${league.name} can schedule it`)
 }
 
+/** Requires the person to administer the league, or every one of several. */
+async function requireLeaguesAdmin(
+  db: Db,
+  actor: Actor,
+  leagueIds: readonly string[]
+): Promise<void> {
+  if (leagueIds.length === 1)
+    await requireGroupAdmin(db, actor, { kind: 'league', id: leagueIds[0] })
+  else await requireRunAdmin(db, actor, leagueIds)
+}
+
+const NEEDS_SEASON = 'Every league in a schedule needs a season of its own'
+
+/** Refuses to schedule a league that has no season. */
+export async function requireSeason(db: Db, leagueId: string): Promise<void> {
+  const season = await db
+    .selectFrom('seasons')
+    .select('id')
+    .where('league_id', '=', leagueId)
+    .limit(1)
+    .executeTakeFirst()
+  if (season == null) throw badRequest(NEEDS_SEASON)
+}
+
 /**
  * A run as it can be built for `leagueId`: each league in a season of its
  * own, with the divisions asked for that are in it.
@@ -173,7 +225,7 @@ async function runOf(
     .execute()
   const leagueOf = new Map(seasons.map(row => [row.id, row.league_id]))
   if (run.leagues.some(each => leagueOf.get(each.seasonId) !== each.leagueId))
-    throw badRequest('Every league in a schedule needs a season of its own')
+    throw badRequest(NEEDS_SEASON)
   const asked = run.leagues.flatMap(league => league.divisionIds)
   const divisions =
     asked.length === 0
@@ -193,6 +245,38 @@ async function runOf(
       )
     }))
   }
+}
+
+/**
+ * Refuses a recalculation of another run than its preview's. What the
+ * preview left out of the run it was asked for, a division outside its
+ * league's season or a group that left too small, is left out here too.
+ */
+async function requireSameRun(
+  db: Db,
+  leagueId: string,
+  asked: PreviewRun,
+  stored: PreviewRun | undefined
+): Promise<void> {
+  if (stored != null) {
+    if (isDeepStrictEqual(asked, stored)) return
+    const run = await runOf(db, leagueId, asked)
+    const inOrder = (each: PreviewRun): PreviewRun => ({
+      ...each,
+      leagues: each.leagues.map(league => ({
+        ...league,
+        divisionIds: league.divisionIds.toSorted()
+      }))
+    })
+    if (
+      isDeepStrictEqual(
+        inOrder({ ...run, groups: runGroups(run) }),
+        inOrder(stored)
+      )
+    )
+      return
+  }
+  throw badRequest('A recalculation keeps the leagues of its preview')
 }
 
 /**
@@ -226,24 +310,34 @@ function requireFits({ run, engine }: Snapshot): void {
   )
 }
 
-/** Serialize calendar writes, then check the authority that still holds under the lock. */
-export async function lockScheduleForWrite(
+/**
+ * Serialize the calendar writes of every league a write reaches, in one
+ * order whichever it starts from, then check the authority that still holds
+ * under the lock.
+ */
+export async function lockLeaguesForWrite(
   trx: Transaction<Database>,
   actor: Actor,
-  leagueId: string
+  leagueIds: readonly string[]
 ): Promise<void> {
-  await lockKeys(trx, ['creation:parent-graph', `schedule-league:${leagueId}`])
-  await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
+  await lockKeys(trx, [
+    'creation:parent-graph',
+    ...leagueIds.map(id => `schedule-league:${id}`)
+  ])
+  await requireLeaguesAdmin(trx, actor, leagueIds)
 }
 
-/** Hold the calendar settings and each game's field and venue until the proposal is written. */
+/** Hold every run league's calendar settings and each game's field and venue until the proposal is written. */
 export async function lockGameClosures(
   trx: Transaction<Database>,
-  leagueId: string,
+  leagueIds: readonly string[],
   games: ReadonlyArray<{ fieldId: string }>
 ): Promise<void> {
   if (games.length === 0) return
-  await lockKeys(trx, [`schedule-setup:${leagueId}`])
+  await lockKeys(
+    trx,
+    leagueIds.map(id => `schedule-setup:${id}`)
+  )
   await trx
     .selectFrom('venue_fields')
     .innerJoin('venues', 'venues.id', 'venue_fields.venue_id')
@@ -283,6 +377,37 @@ export function editsOf(row: PreviewRow): PreviewEdits {
   return row.edits as PreviewEdits
 }
 
+/**
+ * The leagues a preview schedules together, by name, and its groups; both
+ * left out of a preview of one league's divisions with no group.
+ */
+async function runView(
+  db: Db,
+  { engine, run }: Snapshot
+): Promise<Pick<SchedulePreview, 'leagues' | 'groups'>> {
+  const groups = (run?.groups ?? []).map(({ id, name, divisionIds }) => ({
+    id,
+    name,
+    divisionIds
+  }))
+  const leagueIds = engine.leagues ?? []
+  const names =
+    leagueIds.length === 0
+      ? []
+      : await db
+          .selectFrom('leagues')
+          .select(['id', 'name'])
+          .where('id', 'in', leagueIds)
+          .execute()
+  const nameOf = new Map(names.map(row => [row.id, row.name]))
+  return {
+    ...(leagueIds.length > 0 && {
+      leagues: leagueIds.map(id => ({ id, name: nameOf.get(id) ?? 'League' }))
+    }),
+    ...(groups.length > 0 && { groups })
+  }
+}
+
 /** A preview as the API returns it. */
 export async function previewView(
   db: Db,
@@ -291,6 +416,7 @@ export async function previewView(
 ): Promise<SchedulePreview> {
   const snap = snapshotOf(row)
   const edits = editsOf(row)
+  const run = await runView(db, snap)
   return {
     id: row.id,
     leagueId: row.league_id,
@@ -314,9 +440,13 @@ export async function previewView(
         ? await publishedStates(db, row.id, clock)
         : [],
     teams: snap.teams,
+    ...run,
     divisions: snap.engine.divisions.map(division => ({
       id: division.id,
       name: division.name,
+      ...(snap.engine.leagues != null && {
+        leagueId: snap.engine.leagues[division.league ?? 0]
+      }),
       // The division's stored zone, which no time here is read in.
       timezone:
         snap.divisions.find(each => each.id === division.id)?.timezone ?? 'UTC',
@@ -387,6 +517,7 @@ export async function preparePreview(
     let teamIds = request.teamIds ?? null
     let keep: PlannedGame[] | undefined
     let required: NonNullable<EngineInput['required']> | undefined
+    let crossings: Snapshot['crossings']
     let avoid: EngineBooking[] = []
     let earlier: PreviewRow | undefined
     if (request.fromPreviewId != null) {
@@ -400,14 +531,8 @@ export async function preparePreview(
       const earlierSnap = snapshotOf(earlier)
       // It places its games again in the run it was built for.
       run = earlierSnap.run
-      if (request.run != null && !isDeepStrictEqual(request.run, run))
-        throw badRequest('A recalculation keeps the leagues of its preview')
-      if (run != null && run.leagues.length > 1)
-        await requireRunAdmin(
-          trx,
-          actor,
-          run.leagues.map(league => league.leagueId)
-        )
+      if (request.run != null)
+        await requireSameRun(trx, leagueId, request.run, run)
       existing = earlierSnap.existing
       teamIds = earlierSnap.teamIds
       const edits = editsOf(earlier)
@@ -442,6 +567,29 @@ export async function preparePreview(
         awayTeamId: game.awayTeamId,
         exhibition: game.exhibition
       }))
+      const crossoverOf = crossoversOf(earlierSnap)
+      crossings = {
+        ...Object.fromEntries(
+          [...rejected, ...unselected].flatMap(
+            (game): Array<[string, CrossoverFiling]> => {
+              const crossover = crossoverOf(game)
+              return crossover == null
+                ? []
+                : [
+                    [
+                      game.key,
+                      {
+                        crossDivisionId: crossover.divisionId,
+                        countsInBoth: run?.countInBoth === true
+                      }
+                    ]
+                  ]
+            }
+          )
+        ),
+        // The kept games' too: they are proposed with the ones placed again.
+        ...earlierSnap.crossings
+      }
       avoid = rejected.map(game => ({
         key: `rejected:${game.key}`,
         fieldId: game.fieldId,
@@ -451,6 +599,8 @@ export async function preparePreview(
         end: Date.parse(game.endAt)
       }))
     }
+    // `runOf` has checked every league of a run.
+    if (run == null) await requireSeason(trx, leagueId)
     if (request.mode === 'partial' && existing == null) existing = 'replace'
     if (existing == null) {
       const now = clock.now()
@@ -466,7 +616,13 @@ export async function preparePreview(
         })
       existing = 'workAround'
     }
-    const listed = (await gamesToReschedule(trx, leagueId, clock)).filter(
+    const listed = (
+      await gamesToReschedule(
+        trx,
+        run?.leagues.map(league => league.leagueId) ?? [leagueId],
+        clock
+      )
+    ).filter(
       game =>
         teamIds == null ||
         (teamIds.includes(game.homeTeamId) && teamIds.includes(game.awayTeamId))
@@ -484,6 +640,11 @@ export async function preparePreview(
     // Recalculating just some teams places each listed game again, away
     // from where it was, with the games it replaces.
     if (request.fromPreviewId == null && teamIds != null) {
+      crossings = Object.fromEntries(
+        listed.flatMap((game): Array<[string, CrossoverFiling]> =>
+          game.crossover == null ? [] : [[rescheduleKey(game), game.crossover]]
+        )
+      )
       required = listed.map(game => ({
         key: rescheduleKey(game),
         divisionId: game.divisionId,
@@ -519,6 +680,7 @@ export async function preparePreview(
         keep,
         reschedules,
         required,
+        crossings,
         avoid,
         requireReplaced: request.fromPreviewId == null && teamIds != null
       },
@@ -576,7 +738,8 @@ export async function preparePreview(
 /**
  * Discards a preview still waiting for its device's result, as when the
  * admin cancels the build, so nothing of it is left behind. One already
- * built is kept.
+ * built is kept. The person who prepared it can always discard it, also when
+ * they have since stopped administering a league of its run.
  */
 export async function discardPreparation(
   db: Db,
@@ -584,7 +747,13 @@ export async function discardPreparation(
   previewId: string
 ): Promise<void> {
   await atomic(db, async trx => {
-    const row = await previewFor(trx, actor, previewId, { forUpdate: true })
+    const row = await previewRow(trx, previewId, { forUpdate: true })
+    if (row.created_by !== actor.userId)
+      await requireLeaguesAdmin(
+        trx,
+        actor,
+        runLeagueIds(snapshotOf(row), row.league_id)
+      )
     if (row.status !== 'building')
       throw conflict('This schedule was already built')
     await trx.deleteFrom('schedule_previews').where('id', '=', row.id).execute()
@@ -754,12 +923,20 @@ export function rescheduleKey(game: {
   return `listed:${game.previewId}:${game.gameKey}`
 }
 
-/** An added game as an option holds it. */
-function planned(game: AddedGame, key: string): PlannedGame {
-  return { key, ...game }
+/** An added game as an option holds it, in its group when it is a crossover. */
+function planned(snap: Snapshot, game: AddedGame, key: string): PlannedGame {
+  const crossover = crossoversOf(snap)(game)
+  return {
+    key,
+    ...game,
+    ...(crossover != null && { groupId: crossover.group.id })
+  }
 }
 
-/** What holds the run's fields and teams now, from the database. */
+/**
+ * What holds the fields and teams of every league of the run now, read from
+ * the database once for them all.
+ */
 export async function currentHoldings(
   db: Db,
   leagueId: string,
@@ -786,8 +963,14 @@ export async function currentHoldings(
       snap.engine.divisions.map(division => division.id)
     )
     .execute()
+  const settingsNow = new Map(settings.map(row => [row.division_id, row]))
+  const leagueIds = runLeagueIds(snap, leagueId)
+  const users = new Map<string, Set<string>>()
   for (const division of snap.engine.divisions) {
-    const current = settings.find(row => row.division_id === division.id)
+    const league = leagueIds[division.league ?? 0]
+    for (const fieldId of division.settings.fieldIds ?? [])
+      users.set(fieldId, (users.get(fieldId) ?? new Set()).add(league))
+    const current = settingsNow.get(division.id)
     division.settings = {
       ...division.settings,
       blackouts: datesOf(current?.blackouts),
@@ -799,7 +982,10 @@ export async function currentHoldings(
   // Who owns each field now: a claim decided since the build counts here.
   const role: RunRole = {
     leagueId,
-    owners: await refreshPlacementFields(db, leagueId, snap, clock)
+    owners: await refreshPlacementFields(db, leagueIds, snap, clock),
+    ...(leagueIds.length > 1 && {
+      users: new Map([...users].map(([fieldId, ids]) => [fieldId, [...ids]]))
+    })
   }
   snap.engine.bookings = [
     ...snap.engine.bookings.filter(
@@ -831,15 +1017,18 @@ export async function currentHoldings(
     keepScheduledFor: Object.keys(headCoaches),
     from: new Date(clock.now().getTime() - 8 * 86400000)
   }
+  const left = new Set(leaveOut)
+  const inRun = new Set(snap.engine.divisions.map(division => division.id))
   const holdings: Holding[] = (await occupancy(db, query, clock))
-    .filter(booking => !leaveOut.includes(booking.key))
+    .filter(booking => !left.has(booking.key))
     .map(booking => ({
       managerOnly: booking.managerOnly,
       key: booking.key,
       fieldId: booking.fieldId,
       size: booking.size,
       teamIds: [booking.homeTeamId, booking.awayTeamId],
-      divisionId: booking.divisionId,
+      // A game with a division outside the run is one of the run's own.
+      divisionId: runDivisionOf(inRun, booking),
       leagueId: booking.leagueId ?? null,
       start: booking.start,
       end: booking.end
@@ -877,6 +1066,7 @@ export async function editPreview(
   return await atomic(db, async trx => {
     const row = await previewFor(trx, actor, previewId, { forUpdate: true })
     const snap = snapshotOf(row)
+    const leagueIds = runLeagueIds(snap, row.league_id)
     const options = optionsOf(row)
     if (row.status === 'building')
       throw conflict('The device has not finished this schedule')
@@ -917,7 +1107,7 @@ export async function editPreview(
               snap.replaceGameIds
             )
       for (const game of body.addedGames) {
-        const next = planned(game, `added:${makeId('game')}`)
+        const next = planned(snap, game, `added:${makeId('game')}`)
         const optionHoldings = kept().map(holdingOf)
         const candidate = holdingOf(next)
         // A manager's calendar can change across leagues while a preview is open.
@@ -983,9 +1173,9 @@ export async function editPreview(
     } else {
       if (body.addedGames.length > 0 || body.rejectedGameKeys.length > 0)
         requireScheduleSendSupport(supportsScheduleSend)
-      // Proposing at once, it waits for the league's other publications.
-      await lockScheduleForWrite(trx, actor, row.league_id)
-      await lockGameClosures(trx, row.league_id, body.addedGames)
+      // Proposing at once, it waits for its leagues' other publications.
+      await lockLeaguesForWrite(trx, actor, leagueIds)
+      await lockGameClosures(trx, leagueIds, body.addedGames)
       await rejectPublished(trx, actor, row, body.rejectedGameKeys, clock)
       const games: PlannedGame[] = []
       const live =
@@ -993,7 +1183,7 @@ export async function editPreview(
           ? { holdings: [], headCoaches: {}, role: undefined }
           : await currentHoldings(trx, row.league_id, snap, clock, [])
       for (const game of body.addedGames) {
-        const next = planned(game, `added:${makeId('game')}`)
+        const next = planned(snap, game, `added:${makeId('game')}`)
         requireKeepsRules(
           snap,
           next,
@@ -1009,7 +1199,10 @@ export async function editPreview(
       await proposePlanned(trx, actor, row.id, snap, games, clock, tallies)
       await markSchedulesChanged(
         trx,
-        games.map(game => game.divisionId),
+        new Set([
+          ...games.map(game => game.divisionId),
+          ...changedDivisions(tallies)
+        ]),
         clock.now()
       )
       // The published option lists them with its own games, where they can

@@ -105,7 +105,11 @@ import { NeedsSeason } from './NeedsSeason'
 import { waitForPracticeSettings } from './practiceSettingsWrites'
 import { ScheduleClearSheet } from './ScheduleClearSheet'
 import { gameTimeLabel } from './SchedulePreviewScreen'
-import { ScheduleSendSheet } from './ScheduleSendSheet'
+import {
+  changesNotSent,
+  ScheduleSendSheet,
+  type SendDivision
+} from './ScheduleSendSheet'
 import { divisionCount } from './SeasonPickScreen'
 
 const BUILT_AT = new Intl.DateTimeFormat('en-US', {
@@ -245,6 +249,38 @@ function scheduledDivisions(
   return setup.divisions.filter(
     ({ id }) => grouped.has(id) || setup.divisionIds.includes(id)
   )
+}
+
+/**
+ * The divisions the Send sheet lists: every one of a league scheduled alone,
+ * those it chose ticked. Of a run, what each league schedules in it, and any
+ * other whose schedule changed since it was sent, all ticked.
+ */
+function divisionsToSend(
+  rows: readonly RunRow[],
+  groups: RunState['groups']
+): SendDivision[] {
+  const together = rows.length > 1
+  return rows.flatMap(({ name, setup }) => {
+    if (setup == null) return []
+    const scheduled = new Set(
+      scheduledDivisions(setup, groups).map(({ id }) => id)
+    )
+    return setup.divisions.flatMap((division): SendDivision[] => {
+      const changed = changesNotSent(division)
+      const checked = scheduled.has(division.id) || (together && changed)
+      return together && !checked
+        ? []
+        : [
+            {
+              id: division.id,
+              name: together ? `${division.name} · ${name}` : division.name,
+              changed,
+              checked
+            }
+          ]
+    })
+  })
 }
 
 /** The fields the run's divisions chose, one that two leagues use once. */
@@ -1430,7 +1466,14 @@ export function AutoSchedulerScreen({
           <Button
             label="Send notifications…"
             kind="secondary"
-            disabled={busy || building || stale || setup.divisions.length === 0}
+            // A league still to be read has divisions the sheet would miss.
+            disabled={
+              busy ||
+              building ||
+              stale ||
+              partial ||
+              rows.every(row => row.setup?.divisions.length === 0)
+            }
             onPress={() => {
               setSentForLeague(undefined)
               setSending(true)
@@ -1517,7 +1560,8 @@ export function AutoSchedulerScreen({
           key={leagueId}
           client={client}
           leagueId={leagueId}
-          setup={setup}
+          runLeagueIds={run.leagues.map(league => league.leagueId)}
+          divisions={divisionsToSend(rows, groups)}
           onClose={() => {
             setSending(false)
           }}

@@ -18,8 +18,10 @@ import {
 import { asUserId } from '../../common/userId'
 import {
   canManageRoster,
+  canSeeGame,
   canSeePerson,
   canSeePlayedFor,
+  crossDivisionScope,
   guardsPerson,
   heldByOpenAdd,
   mayEditName,
@@ -400,6 +402,7 @@ export function playerRoutes(
           'games.home_team_id as homeTeamId',
           'games.away_team_id as awayTeamId',
           'games.division_id as divisionId',
+          crossDivisionScope.as('crossDivisionId'),
           'games.ingest_status as ingestStatus'
         ])
         // One array parameter: a person's plays can outnumber a statement's 65535.
@@ -423,6 +426,7 @@ export function playerRoutes(
             team
           }))
         )
+        const creditTeam = sql.ref('credit.team_id')
         // Worked out once, as one set over every credited play, not for
         // each play of each batch the page reads.
         const counting = await sql<{ id: string }>`
@@ -436,8 +440,10 @@ export function playerRoutes(
             await elsewhereDivisions(db, { divisionId }),
             'credit_member'
           )}
-            on ${statDivisionOn('credit_member', sql.ref('credit.team_id'))}
-          where ${countedDivision('credit_member')} = ${divisionId}`.execute(db)
+            on ${statDivisionOn('credit_member', creditTeam)}
+          where ${countedDivision('credit_member', creditTeam)} = ${divisionId}`.execute(
+          db
+        )
         const counts = sql<boolean>`events.id = any(${counting.rows.map(row => row.id)}::text[])`
         plays = plays.where(
           teamId == null
@@ -491,11 +497,7 @@ export function playerRoutes(
           .execute()
 
       const sees = (row: PlayRow): boolean =>
-        scopes.isAdmin ||
-        ownPlays ||
-        scopes.teamIds.has(row.homeTeamId) ||
-        scopes.teamIds.has(row.awayTeamId) ||
-        (row.divisionId != null && scopes.divisionIds.has(row.divisionId))
+        ownPlays || canSeeGame(scopes, row)
 
       const settings = await highlightSettings(db)
       const standings = await teamStandings(db)

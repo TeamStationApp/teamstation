@@ -152,7 +152,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center' as const,
     gap: theme.rem(0.75),
     minHeight: theme.rem(3),
-    paddingHorizontal: theme.rem(1)
+    paddingHorizontal: theme.rem(1),
+    // Clear of the row's edges once its words wrap; one line leaves it at its
+    // least height.
+    paddingVertical: theme.rem(0.25)
   },
   box: {
     width: theme.rem(1.375),

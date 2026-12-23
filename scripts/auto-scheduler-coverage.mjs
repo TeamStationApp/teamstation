@@ -201,6 +201,7 @@ const tsSuites = [
   'src/server/groups/recipients.unit.test.ts',
   'src/server/autoScheduler/publishRolesRead.unit.test.ts',
   'src/server/schedule/proposeGames.unit.test.ts',
+  'src/server/schedule/scheduleGames.unit.test.ts',
   // The umpire recheck for many published games from one read.
   'src/server/umpires/assignments.unit.test.ts',
   'src/server/umpires/revalidation.integration.test.ts',
@@ -244,7 +245,20 @@ const tsSuites = [
   'src/server/search/gather.test.ts',
   'src/server/search/engine.unit.test.ts',
   'src/server/search/readerCache.test.ts',
-  'src/server/stats/divisionTeams.unit.test.ts'
+  'src/server/stats/divisionTeams.unit.test.ts',
+  // Games between two divisions of a run: published, counted, sent and
+  // cleared across its leagues.
+  'src/server/groups/publicSummary.unit.test.ts',
+  'src/migrate/migrations/163crossDivisionGames.integration.test.ts',
+  'src/server/autoScheduler/send.integration.test.ts',
+  'src/server/autoScheduler/placementChecks.unit.test.ts',
+  'src/server/seasons/crossDivision.unit.test.ts',
+  'src/server/seasons/teamDivision.unit.test.ts',
+  'src/server/stats/records.unit.test.ts',
+  'src/server/stats/rows.unit.test.ts',
+  'src/server/routes/stats.unit.test.ts',
+  'src/server/routes/routeArgs.unit.test.ts',
+  'src/server/socket/gameFigures.unit.test.ts'
 ]
 
 if (unitOnly) {
@@ -329,6 +343,7 @@ const appSuites = [
   'src/app/components/Button.test.tsx',
   'src/app/components/AddEventCard.test.tsx',
   'src/app/screens/ScheduleClearSheet.test.tsx',
+  'src/app/screens/ScheduleSendSheet.test.tsx',
   'src/app/screens/GroupSettingsScreen.test.tsx',
   'src/app/App.teamRoutes.test.tsx',
   'src/app/screens/groupCreation.test.tsx',
@@ -365,7 +380,9 @@ const appSuites = [
   'src/app/components/GroupSearchCard.test.tsx',
   // The division groups of a run, and their table.
   'src/app/screens/GroupDivisionsScreen.test.tsx',
-  'src/app/screens/GroupScheduleTable.test.tsx'
+  'src/app/screens/GroupScheduleTable.test.tsx',
+  // The division page's standings and statistics, with and without exhibitions.
+  'src/app/screens/DivisionPresentation.test.tsx'
 ]
 
 if (process.env.TS_MANAGER_COACH_COVERAGE === '1') {

@@ -417,6 +417,13 @@ export interface GamesTable {
   field_size: Generated<string | null>
   /** The Auto-Scheduler preview the game was published from. */
   schedule_preview_id: Generated<string | null>
+  /**
+   * The away team's division, on a game the Auto-Scheduler placed between
+   * two divisions; its own is its home team's. Null on every other game.
+   */
+  cross_division_id: Generated<string | null>
+  /** Whether such a game counts in both divisions, or only in its own. */
+  counts_in_both: Generated<boolean>
 }
 
 /**
