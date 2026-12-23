@@ -461,6 +461,10 @@ describe('Reveal, on the phones', () => {
     // Reanimated draws what it is given in its next frame.
     await wait(40)
     expect(heightOf()).equals('40px')
+    // At rest too it scrolls: React Native's layout would squeeze words that
+    // come to need another line into the height they had, and it would never
+    // hear that they are taller.
+    expect(outer()!.style.overflowY).equals('scroll')
     // Its children have room around them for their shadows, which it would
     // otherwise cut, where they stand.
     const inner = getComputedStyle(outer()!.firstElementChild!)
@@ -469,6 +473,7 @@ describe('Reveal, on the phones', () => {
     expect([box.marginLeft, box.marginBottom]).deep.equals(['-8px', '-8px'])
     heights.r = 100
     await render(view('Three lines'))
+    expect(outer()!.style.overflowY).equals('scroll')
     // Drawn at the height they had, it starts easing at once: a frame may
     // already have passed.
     const start = parseFloat(heightOf())
@@ -739,7 +744,7 @@ describe('Reveal, on the phones', () => {
     await render(view('One line'))
     await wait(40)
     expect(heightOf()).equals('40px')
-    expect(outer()!.style.overflowY).equals('hidden')
+    expect(outer()!.style.overflowY).equals('scroll')
     reduced = true
     await act(async () => {
       for (const hear of heard) hear(true)

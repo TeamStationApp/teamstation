@@ -384,11 +384,13 @@ export function Reveal({
   // web the style is on only while moving, so it never only fades there.
   const fades = useSharedValue(Platform.OS !== 'web' && !moving)
   const fading = useRef(!moving)
-  // On the phones a box of a set height squeezes its children into it, so that
-  // a card that grows would be as tall as it is itself so far, and never grow
-  // evenly. Only one that `scroll`s lets them be as tall as they are; a plain
-  // view cuts them just as `hidden` does, and scrolls nothing.
-  const clip = Platform.OS === 'web' || resizes ? 'hidden' : 'scroll'
+  // On the phones a box of a set height squeezes its children into it: a card
+  // that grows would be as tall as it is itself so far, and never grow evenly,
+  // and words that come to need another line (`resizes`) would be measured at
+  // the lines they had, and stay cut. Only one that `scroll`s lets them be as
+  // tall as they are; a plain view cuts them just as `hidden` does, and
+  // scrolls nothing.
+  const clip = Platform.OS === 'web' ? 'hidden' : 'scroll'
   const animated = useAnimatedStyle(() =>
     fades.value
       ? { height: 'auto', overflow: 'visible' }
