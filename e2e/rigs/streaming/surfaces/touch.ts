@@ -1,6 +1,11 @@
 import type { MaestroDevice } from '../../../core/maestro'
 import { tapPoint } from '../../tapPoint'
-import { readClock, type TileClock } from '../clockReader'
+import {
+  type ClockReading,
+  MIN_CONFIDENCE,
+  readClock,
+  type TileClock
+} from '../clockReader'
 import {
   centre,
   findBounds,
@@ -9,8 +14,13 @@ import {
   readScreen,
   type ScreenRead
 } from './hierarchy'
-import type { Rect } from './regions'
-import { decodePng, regionAdvancing, toPixels } from './regions'
+import {
+  decodePng,
+  type Image,
+  type Rect,
+  regionAdvancing,
+  toPixels
+} from './regions'
 import {
   DEFAULT_SKIPS,
   LABELS,
@@ -42,6 +52,43 @@ export interface TouchOptions {
   frameGapMs?: number
   /** The longest press the device's driver can hold in one request. */
   maxHoldMs?: number
+}
+
+/** The clock a tile of a screenshot shows, or null. */
+function tileClock(
+  picture: Image,
+  bounds: Rect,
+  scale: number
+): ClockReading | null {
+  const box = toPixels(bounds, scale, 0)
+  return readClock(picture, {
+    x: box.x,
+    y: box.y,
+    w: box.width,
+    h: box.height
+  })
+}
+
+/**
+ * Whether a tile moved between two screenshots. Two sure readings of its
+ * clock decide: between shots a whole number of seconds apart little but one
+ * digit changes, which is under the noise a tile's pixels allow. The pixels
+ * decide where a clock cannot be read.
+ */
+function tileAdvancing(
+  a: Image,
+  b: Image,
+  bounds: Rect,
+  scale: number
+): boolean | null {
+  const before = tileClock(a, bounds, scale)
+  const after = tileClock(b, bounds, scale)
+  return before != null &&
+    after != null &&
+    before.confidence >= MIN_CONFIDENCE &&
+    after.confidence >= MIN_CONFIDENCE
+    ? before.msOfDay !== after.msOfDay
+    : regionAdvancing(a, b, bounds, scale)
 }
 
 export abstract class TouchSurface implements SoakSurfaceDriver {
@@ -288,18 +335,10 @@ export abstract class TouchSurface implements SoakSurfaceDriver {
     if (read.screen == null) return []
     const picture = decodePng(shot)
     const scale = picture.width / (read.screen.x + read.screen.width)
-    return read.tiles.map(tile => {
-      const box = toPixels(tile.bounds, scale, 0)
-      return {
-        angle: tile.angle,
-        reading: readClock(picture, {
-          x: box.x,
-          y: box.y,
-          w: box.width,
-          h: box.height
-        })
-      }
-    })
+    return read.tiles.map(tile => ({
+      angle: tile.angle,
+      reading: tileClock(picture, tile.bounds, scale)
+    }))
   }
 
   async probe(): Promise<SurfaceProbe> {
@@ -345,7 +384,7 @@ export abstract class TouchSurface implements SoakSurfaceDriver {
     return {
       tiles: read.tiles.map(tile => ({
         angle: tile.angle,
-        advancing: regionAdvancing(a, b, tile.bounds, scale),
+        advancing: tileAdvancing(a, b, tile.bounds, scale),
         notice: tile.notice
       })),
       bar: read.bar?.fraction ?? null,
