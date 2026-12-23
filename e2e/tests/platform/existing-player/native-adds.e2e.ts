@@ -8,11 +8,9 @@ import { navTab } from '../../../rigs/app/navTab'
 import {
   apiAs,
   APP_CARET,
-  bottomOf,
   caretSeen,
   home,
   keyboardAwayForChoice,
-  keyboardShown,
   labels,
   onScreen,
   openFalcons,
@@ -182,15 +180,29 @@ export default defineHarness({
         expect: [{ text: 'Add to Roster' }, { text: 'Add as Pool Player' }],
         golden: await golden(m, world)
       })
-      // The sheet opens with the field focused and, on Android, often no
-      // keyboard up: there hideKeyboard sends Back, which the sheet's Modal
-      // takes and closes on, so the keyboard is put away only when shown.
-      const restBottom = await bottomOf(m, 'Jersey Number')
       await tap(m, 'Jersey Number')
       await m.inputText({ text: '50' })
-      if (ctx.surface === 'ios-app' || (await keyboardShown(m, restBottom)))
-        await m.hideKeyboard()
-      await tap(m, 'Add to Roster')
+      // Android's hideKeyboard sends Back, which the sheet's Modal takes and
+      // closes on whenever no keyboard is up to take it first (a keyboard
+      // read from the tree can be gone by the time Back lands). Enter is the
+      // jersey field's Done there: it blurs the field, which puts away any
+      // keyboard, and does nothing to the sheet when none is up.
+      if (ctx.surface === 'ios-app') await m.hideKeyboard()
+      else {
+        await m.pressKey({ key: 'Enter' })
+        await settle(m)
+      }
+      // "Add to Roster" is the sheet's title too; on Android the button is
+      // the one below the Jersey Number field, so the title is never tapped.
+      if (ctx.surface === 'ios-app') await tap(m, 'Add to Roster')
+      else {
+        await m.tapOn({
+          text: 'Add to Roster',
+          below: { text: 'Jersey Number' },
+          retryTapIfNoChange: false
+        })
+        await settle(m)
+      }
       await m.assertVisible({
         text: '.*Their guardians were notified.*',
         timeout: 15000
