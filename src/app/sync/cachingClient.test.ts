@@ -1968,6 +1968,8 @@ describe('document keys', function () {
       '/videos/v1/playback',
       '/videos/v1/wall-timeline?from=1',
       '/games/g/scoreboard-timeline',
+      '/games/g/game-clock',
+      '/games/g/game-clock?after=v1:4000',
       '/games/g/live-streams',
       '/games/g/stream-access',
       '/chat/devices',
