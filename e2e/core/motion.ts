@@ -597,7 +597,9 @@ export const SAMPLER = `(() => {
     }
     if (unmatched.length) {
       // The last frame's tracks that are not on the page now, by label and
-      // text: a new node takes the nearest such track (a leaving copy, a re-render).
+      // text: a new node takes the nearest such track (a leaving copy, a
+      // re-render), the nearest pairs first, so a copy left where a text
+      // stood keeps its track from the same words drawn elsewhere.
       const leaving = new Map()
       for (const k in prev) {
         if (seen.has(k)) continue
@@ -606,16 +608,24 @@ export const SAMPLER = `(() => {
         if (list) list.push(k)
         else leaving.set(key, [k])
       }
-      for (const [el, named, box, was] of unmatched) {
-        const list = leaving.get(keyOf(named[0], named[2])) || []
-        let id, best = Infinity, at = -1
-        for (let i = 0; i < list.length; i++) {
-          const p = prev[list[i]]
-          const d = Math.abs(p[0] - box[0]) + Math.abs(p[1] - box[1])
-          if (d < best) { best = d; at = i }
+      const pairs = []
+      unmatched.forEach(([, named, box], i) => {
+        for (const k of leaving.get(keyOf(named[0], named[2])) || []) {
+          const p = prev[k]
+          // At one place, the one drawn as strongly: the copy, not what fades in over it.
+          pairs.push([Math.abs(p[0] - box[0]) + Math.abs(p[1] - box[1]) + Math.abs(p[4] - box[4]), i, k])
         }
-        if (at >= 0) { id = list[at]; list[at] = list[list.length - 1]; list.pop() }
-        else {
+      })
+      pairs.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+      const took = new Map(), taken = new Set()
+      for (const [, i, k] of pairs) {
+        if (took.has(i) || taken.has(k)) continue
+        took.set(i, k)
+        taken.add(k)
+      }
+      unmatched.forEach(([el, named, box, was], i) => {
+        let id = took.get(i)
+        if (id === undefined) {
           id = String(next++)
           tracks[id] = { label: named[0], text: named[1] }
           if (named[2]) tracks[id].content = named[2]
@@ -624,7 +634,7 @@ export const SAMPLER = `(() => {
         ids.set(el, id)
         seen.add(id)
         boxes[id] = box
-      }
+      })
     }
     // Only what changed since the last frame.
     const changed = {}, gone = []
@@ -645,8 +655,22 @@ export const SAMPLER = `(() => {
     // The viewport is read last so a resize during the frame still counts.
     window.__motion.viewport = { width: vw, height: vh }
   }
-  const loop = () => { if (!running) return; sample(); requestAnimationFrame(loop) }
-  const halt = () => { running = false; observer.disconnect() }
+  // What the frame draws is read once all its callbacks have run: a view
+  // Reanimated brings in is given its animation in one, before the first
+  // paint, and read before that it would stand whole in a frame nobody saw.
+  // Resizes are told between the callbacks and the paint, so a probe outside
+  // the body, resized on each frame, says when.
+  const probe = document.createElement('i')
+  probe.style.cssText = 'position:fixed;left:0;top:0;height:0;visibility:hidden;pointer-events:none'
+  let wide = 1
+  const drawn = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (running) sample() }) : undefined
+  const loop = () => {
+    if (!running) return
+    if (drawn) { wide = 3 - wide; probe.style.width = wide + 'px' } else sample()
+    requestAnimationFrame(loop)
+  }
+  const halt = () => { running = false; observer.disconnect(); if (drawn) drawn.disconnect(); probe.remove() }
+  if (drawn) { probe.style.width = '1px'; document.documentElement.appendChild(probe); drawn.observe(probe) }
   window.__motion = {
     tracks, viewport: { width: innerWidth, height: innerHeight },
     sample,

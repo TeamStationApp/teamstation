@@ -11,6 +11,7 @@ import {
   sql
 } from '../../../rigs/eventWeb'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { selectorLoaded, takesTap } from '../../../rigs/schedule/gameScene'
 import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
@@ -465,6 +466,10 @@ export default defineHarness({
       expect(await exists(`Choose ${names.teamAName}`)).to.equal(false)
       // E8: a placeholder is staged, not created.
       const placeholder = `Riverside Owls ${names.tag}`
+      // The suggestions push the row down as they arrive, and until they
+      // stand it takes no tap.
+      await selectorLoaded(s.web.session)
+      await takesTap(s.web.session, '[data-testid="team-create-placeholder"]')
       await tap('Create Placeholder Team')
       await see(`Kept by ${names.teamAName}`)
       await fill('Team name', placeholder)
@@ -488,6 +493,10 @@ export default defineHarness({
       // E10: Save creates one placeholder, with no location, then the game.
       await s.open(s.createRoute, 'Create Game')
       await tap('Choose Away Team')
+      // The suggestions push the row down as they arrive, and until they
+      // stand it takes no tap.
+      await selectorLoaded(s.web.session)
+      await takesTap(s.web.session, '[data-testid="team-create-placeholder"]')
       await tap('Create Placeholder Team')
       await fill('Team name', placeholder)
       await tap('Continue')

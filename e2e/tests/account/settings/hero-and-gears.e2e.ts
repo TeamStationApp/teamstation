@@ -6,6 +6,7 @@ import { expect } from 'chai'
 import { teamTint } from '../../../../src/app/components/teamTile'
 import { isWaitTimeout } from '../../../core/masonPage'
 import { defineHarness } from '../../../core/spec'
+import { takesTap } from '../../../rigs/schedule/gameScene'
 import {
   contains,
   evaluate,
@@ -492,6 +493,7 @@ export default defineHarness({
       await ctx.checkpoint('team-picker-create', {
         expect: [{ text: '.*Create Placeholder Team.*' }]
       })
+      await takesTap(web, `[aria-label=${JSON.stringify(`Choose ${away}`)}]`)
       // Choosing the team returns to the new game's draft at once.
       await tap(web, `Choose ${away}`)
       await waitForCss(web, `[aria-label="${away}, Away"]`)

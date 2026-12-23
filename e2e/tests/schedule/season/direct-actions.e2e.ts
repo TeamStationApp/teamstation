@@ -9,6 +9,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { gone, takesTap } from '../../../rigs/schedule/gameScene'
 import {
   apiAs,
   contains,
@@ -216,11 +217,19 @@ async function newGame(
   search = false
 ): Promise<void> {
   await go(run, `${run.source}/create-game`, 'Create Game')
+  // A team's row takes no tap until the answer that brought it has settled.
+  const choose = async (name: string): Promise<void> => {
+    await takesTap(run.web, `[aria-label=${JSON.stringify(`Choose ${name}`)}]`)
+    await act(run, `Choose ${name}`)
+  }
   await act(run, 'Choose Home Team, Home')
-  await act(run, `Choose ${run.names.Eagles}`)
+  await choose(run.names.Eagles)
   await act(run, 'Choose Away Team, Away')
-  if (search) await fill(run.web, 'Search all teams', away)
-  await act(run, `Choose ${away}`)
+  if (search) {
+    await fill(run.web, 'Search all teams', away)
+    await gone(run.web, '[data-testid="team-suggested"]')
+  }
+  await choose(away)
 }
 
 export default defineHarness({

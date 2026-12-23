@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { selectorLoaded, takesTap } from '../../../rigs/schedule/gameScene'
 import {
   api,
   contains,
@@ -262,6 +263,10 @@ export default defineHarness({
         css: '[aria-label^="Choose Away Team,"]',
         timeout: 15000
       })
+      // The suggestions push the row down as they arrive, and until they
+      // stand it takes no tap.
+      await selectorLoaded(web)
+      await takesTap(web, '[data-testid="team-create-placeholder"]')
       // The row's label carries its subtitle (ListRow: `title, subtitle`),
       // which says why when it is disabled; by its label's start.
       await web.m.tapOn({

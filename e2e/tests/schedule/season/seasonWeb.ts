@@ -7,6 +7,7 @@ import type { FixtureAccount, FixtureManifest } from '../../../core/fixtures'
 import { isPageWaitTimeout } from '../../../core/result'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import { api, type Reply, sql } from '../../../rigs/eventWeb'
+import { zoneReady } from '../../../rigs/schedule/gameScene'
 
 /**
  * The `season-refinements` world on the web, for the `schedule/season/*`
@@ -537,6 +538,7 @@ export async function chooseTimezone(
   })
   await web.m.waitForAnimationToEnd()
   await fill(web, 'Find time zone', zone)
+  await zoneReady(web, zone)
   await web.m.tapOn({
     text: `Use time zone ${zone}`,
     role: 'button',

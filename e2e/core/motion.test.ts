@@ -951,6 +951,58 @@ function samplerDom(body: string): {
 }
 
 describe('SAMPLER', () => {
+  it('reads a frame once its callbacks have run: a view whose enter starts in one was never drawn whole', () => {
+    const { window, frames, install } = samplerDom('<div id="a"></div>')
+    const told: Array<() => void> = []
+    let watching = true
+    Object.assign(window, {
+      ResizeObserver: class {
+        constructor(tell: () => void) {
+          told.push(tell)
+        }
+
+        observe(): void {}
+        disconnect(): void {
+          watching = false
+        }
+      }
+    })
+    const motion = install()
+    // One frame: its callbacks, then the resizes, then the paint.
+    const frame = (): void => {
+      for (const callback of frames.splice(0)) callback()
+      for (const tell of told) tell()
+    }
+    frame()
+    const box = window.document.getElementById('a')!
+    box.innerHTML = '<span data-rect="100,100,200,20">Choose date</span>'
+    const text = box.firstElementChild!
+    // As Reanimated gives a view its enter: in a callback of the next frame.
+    frames.push(() => {
+      text.setAttribute('data-rect', '200,110,0,0')
+    })
+    frame()
+    for (const rect of [
+      '175,107.5,50,5',
+      '125,102.5,150,15',
+      '100,100,200,20'
+    ]) {
+      frames.push(() => {
+        text.setAttribute('data-rect', rect)
+      })
+      frame()
+    }
+    const s = motion.stop()
+    expect(watching).to.equal(false)
+    expect(window.document.documentElement.children).to.have.length(2)
+    expect(
+      seriesOf(s)
+        .get('0')!
+        .map(b => b?.[2])
+        .filter(w => w !== undefined)
+    ).to.deep.equal([50, 150, 200, 200])
+  })
+
   it('flags text that changes in one frame, and text that appears where there was none', () => {
     const { window, install } = samplerDom(
       '<div><span id="msg" data-rect="10,100,100,20">Saved</span><span id="err" data-rect="10,200,100,20"></span></div>'
@@ -1031,6 +1083,24 @@ describe('SAMPLER', () => {
         .get('1')!
         .map(b => b?.[1])
     ).to.deep.equal([120, 115, 115])
+    expect(analyzeMotion(s)).to.deep.equal([])
+  })
+
+  it('leaves a track with the copy that stands where its text did, not with the same words drawn elsewhere before it', () => {
+    const { window, install } = samplerDom(
+      '<div id="list"><span data-rect="10,100,100,20">Home</span></div>'
+    )
+    const motion = install()
+    motion.sample()
+    window.document.getElementById('list')!.innerHTML =
+      '<span style="opacity: 0" data-rect="10,174,100,20">Home</span><span style="opacity: 0" data-rect="10,100,100,20">Home</span><span data-rect="10,100,100,20">Home</span>'
+    motion.sample()
+    const s = motion.stop()
+    expect(
+      seriesOf(s)
+        .get('0')!
+        .map(b => b?.[1])
+    ).to.deep.equal([100, 100, 100])
     expect(analyzeMotion(s)).to.deep.equal([])
   })
 
