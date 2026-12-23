@@ -2,20 +2,32 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import { BlockedError } from '../../../core/result'
 import type { HarnessContext } from '../../../core/spec'
 import { defineHarness } from '../../../core/spec'
 import {
   contactSheet,
-  frames,
+  decodeFirstFrame,
+  eachGrayFrame,
+  frameTimes,
   recordScreen,
   videoSize
 } from '../../../core/video'
-import { fieldTopPerFrame, restRow } from '../../../rigs/app/keyboardMotion'
+import {
+  type Band,
+  lineLevels,
+  restRow,
+  rowMove,
+  rowPicture,
+  rowShows,
+  rowTopPerFrame
+} from '../../../rigs/app/keyboardMotion'
 import {
   type Bounds,
   flatten,
   type HierarchyNode,
-  label
+  label,
+  navTop
 } from '../../../rigs/people/pinnedHeadLogic'
 import { pause } from '../../../rigs/people/pinnedHeadPhone'
 import { apiAs } from '../divisions/divisionWeb'
@@ -33,9 +45,11 @@ import { apiAs } from '../divisions/divisionWeb'
  * `season-row-joins`: on Spring 2027, Add Division, Add existing division,
  * Majors under "In Riverside LL": back on the season, Majors grows in below
  * 12U and the Auto-Scheduler row moves down with it. The phone's screen is
- * recorded around the tap, and the row's top edge, followed back from where
- * it rests, passes through at least three places between where it stood
- * and where it rests: never one jump.
+ * recorded around the tap, and the row, known in every frame by how it
+ * looked before, passes through at least three places between where it stood
+ * and where it rests, none farther from the next than the app's ease goes in
+ * the time between them: never one jump. A recording that cannot tell blocks
+ * the scenario.
  *
  * `copy-picks-season`: on a season with no divisions, Add Division, Copy
  * divisions from a previous season: the season picker comes up as the sheet
@@ -164,29 +178,31 @@ function boxStarting(
 }
 
 /**
- * The places an edge passed through strictly between `from` and `to` (rows
- * of the picture, `from` above `to`), read back from the last frame, where
- * it rests at `to`, until it reaches `from`: the row's own move down, so
- * read back each place is no lower than the one after it. An edge that
- * never reaches `from`, or that goes back down on the way (the page sliding
- * in, or another edge the follower caught), is not that move: none.
- * `tolerance` absorbs the picture's own shimmer.
+ * Scrolls the page up where the row whose label starts with `start` is under
+ * the tab bar, or would be once another row as tall as `above`'s joins above
+ * it: as far as that, or as the page goes.
  */
-function placesBetween(
-  positions: number[],
-  from: number,
-  to: number,
-  tolerance = 2
-): number[] {
-  const places = new Set<number>()
-  let below = to + tolerance
-  for (const y of [...positions].reverse()) {
-    if (y <= from + tolerance) return [...places]
-    if (y > below + tolerance) return []
-    below = Math.min(below, y)
-    if (y < to - tolerance) places.add(y)
-  }
-  return []
+async function clearOfTabBar(
+  phone: Phone,
+  start: string,
+  above?: string
+): Promise<void> {
+  const nodes = await nodesOf(phone)
+  const row = boxStarting(nodes, start)
+  const joining = above == null ? undefined : boxStarting(nodes, above)
+  if (row == null) return
+  const screen = screenHeight(nodes)
+  const over =
+    row.y + row.height + (joining?.height ?? 0) - navTop(nodes, screen)
+  if (over <= 0) return
+  const x = Math.round(row.x + row.width / 2)
+  const from = Math.round(screen * 0.6)
+  await phone.m.swipe({
+    start: `${x},${from}`,
+    end: `${x},${Math.round(from - Math.min(over + screen * 0.02, screen * 0.4))}`,
+    duration: 600
+  })
+  await pause(1500)
 }
 
 export default defineHarness({
@@ -446,7 +462,18 @@ export default defineHarness({
           await seen(phone, holding('Auto-Scheduler')),
           'Spring 2027 shows its Auto-Scheduler row'
         )
-        const twelve = boxStarting(await nodesOf(phone), `Open ${n('12U')}`)
+        await clearOfTabBar(phone, 'Auto-Scheduler', `Open ${n('12U')}`)
+        const before = await nodesOf(phone)
+        const twelve = boxStarting(before, `Open ${n('12U')}`)
+        const standing = boxStarting(before, 'Auto-Scheduler')
+        check(
+          phone,
+          twelve != null && standing != null,
+          'the 12U and Auto-Scheduler rows are on screen'
+        )
+        // How the row looks with nothing over it, to know it by afterwards.
+        const still = ctx.artifact(`row-stands-${platform}.png`)
+        await m.takeScreenshot(still)
         await m.tapOn({ text: exactly('Add Division') })
         check(
           phone,
@@ -461,7 +488,10 @@ export default defineHarness({
           'the search lists Majors under In Riverside LL'
         )
         await pause(1000)
+        // Under the tab bar, a tap on the row would open a tab.
+        await clearOfTabBar(phone, `Add ${n('Majors')}`)
         let file: string
+        let message: Bounds | undefined
         try {
           file = (
             await recordScreen(
@@ -475,6 +505,9 @@ export default defineHarness({
                   await seen(phone, holding(`Open ${n('Majors')}`), 30000),
                   'back on Spring 2027, Majors joins its list'
                 )
+                message = (await nodesOf(phone)).find(
+                  node => node.id === 'notice-toast'
+                )?.bounds
                 // The row's whole move, and its rest after.
                 await pause(2500)
               }
@@ -483,10 +516,9 @@ export default defineHarness({
         } catch (error) {
           if (!/CAPTURE_UNAVAILABLE|capture unavailable/i.test(String(error)))
             throw error
-          ctx.degrade(
-            'maestro-d cannot record this phone’s screen: the move not measured'
+          throw new BlockedError(
+            'maestro-d cannot record this phone’s screen: the move is not proven'
           )
-          return
         }
         const nodes = await nodesOf(phone)
         const auto = boxStarting(nodes, 'Auto-Scheduler')
@@ -504,30 +536,54 @@ export default defineHarness({
           ctx.artifact(`season-row-joins-${platform}-strip.png`)
         )
         const screen = screenHeight(nodes)
+        const lines = (points: number): number =>
+          Math.round((points * size.height) / screen)
         const rest = restRow(auto!.y, screen, size.height)
-        // Where it stood: one row higher, the height Majors' row takes.
-        const stood = restRow(
-          auto!.y -
-            (majors!.height > 0 ? majors!.height : (twelve?.height ?? 0)),
-          screen,
-          size.height
+        const stood = restRow(standing!.y, screen, size.height)
+        const data = await decodeFirstFrame(still, { pixFmt: 'gray', ...size })
+        if (data == null) throw new Error(`no picture in ${still}`)
+        const picture = rowPicture(
+          lineLevels({ ...size, data }),
+          stood,
+          lines(standing!.height),
+          // The page's gap over the row, short of the list above it.
+          lines((standing!.y - twelve!.y - twelve!.height) * 0.7)
         )
-        // A row's height crosses in a fifth of a second: a few dozen rows of
-        // the picture a frame at most, so the edge is followed that close.
-        const positions = fieldTopPerFrame(
-          [...(await frames(file, { ...size, x: 0, y: 0 }))].reverse(),
-          rest,
-          Math.max(12, Math.round(size.height / 40))
-        ).reverse()
-        const between = placesBetween(positions, stood, rest)
+        // What floats over the page, with its shadow: the message that
+        // Majors was added, and the tab bar.
+        const hidden: Band[] = [{ top: navTop(nodes, screen), bottom: screen }]
+        if (message != null)
+          hidden.push({
+            top: message.y,
+            bottom: message.y + message.height
+          })
+        const bands = hidden.map(band => ({
+          top: lines(band.top) - 4,
+          bottom: lines(band.bottom) + 4
+        }))
+        const levels: Float64Array[] = []
+        await eachGrayFrame(file, size, frame => {
+          levels.push(lineLevels(frame))
+        })
+        const times = frameTimes(file)
+        const tops = rowTopPerFrame(levels, picture, stood, rest, bands)
+        const move = rowMove(tops, times, stood, rest, {
+          restHidden: !rowShows(picture, rest, bands)
+        })
         phone.lines.push(
-          `Auto-Scheduler top per frame: ${positions.join(' ')}`,
-          `stood ${stood}, rests ${rest}: ${between.length} places between`
+          `Auto-Scheduler top per frame, at ms: ${tops
+            .map((y, i) => `${y ?? '-'}@${Math.round(times[i] * 1000)}`)
+            .join(' ')}`,
+          `stood ${stood}, rests ${rest}, hidden ${bands
+            .map(band => `${band.top}-${band.bottom}`)
+            .join(' ')}: ${move.verdict}, ${move.why}`
         )
+        if (move.verdict === 'unproven')
+          throw new BlockedError(`the row’s move is not proven: ${move.why}`)
         check(
           phone,
-          between.length >= 3,
-          'the Auto-Scheduler row moves down over frames, never in one'
+          move.verdict === 'moved',
+          `the Auto-Scheduler row moves down over frames, never in one: ${move.why}`
         )
       } finally {
         writeFileSync(

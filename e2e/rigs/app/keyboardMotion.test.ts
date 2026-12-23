@@ -2,11 +2,18 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  easeReach,
   fieldTopPerFrame,
   type Frame,
+  lineLevels,
   motionFile,
   motionOf,
-  restRow
+  restRow,
+  type RowMove,
+  rowMove,
+  rowPicture,
+  rowShows,
+  rowTopPerFrame
 } from './keyboardMotion'
 
 /** A frame dark above `edge` and light from it down, with a little noise. */
@@ -17,6 +24,51 @@ function frame(edge: number, noise = 0, width = 20, height = 200): Frame {
       data[y * width + x] =
         (y < edge ? 40 : 220) + (noise === 0 ? 0 : (x * 7 + y * 13) % noise)
   return { width, height, data }
+}
+
+/** A row's height in `page`, and the lines from its top to its title. */
+const ROW = 60
+const TITLE = 24
+/** The page's gap over the row that is part of its picture. */
+const GAP = 12
+/** A tab bar over the page's foot, where `page` draws one. */
+const BAR = { top: 280, bottom: 340 }
+
+/**
+ * A page of cards with one row on it at `top`, its foot shaded to `below`: a
+ * faint line along its top, and a title far stronger than that line. Slid
+ * sideways by `slide` columns, the page's own edge shows at its left. With
+ * `bar`, a tab bar stands over the page, its own words as strong.
+ */
+function page(top: number | null, slide = 0, bar = false): Float64Array {
+  const width = 200
+  const height = 400
+  const data = new Uint8Array(width * height).fill(236)
+  const paint = (
+    y: number,
+    lines: number,
+    from: number,
+    to: number,
+    level: number
+  ): void => {
+    for (let row = y; row < y + lines; row++)
+      for (let x = from + slide; x < Math.min(width, to + slide); x++)
+        data[row * width + x] = level
+  }
+  // Another card above, whose own title is as strong.
+  paint(20, ROW, 0, width, 255)
+  paint(20 + 30, 12, 60, 150, 40)
+  if (top != null) {
+    paint(top, ROW, 0, width, 255)
+    paint(top, 2, 0, width, 214)
+    paint(top + TITLE, 10, 20, 170, 20)
+    paint(top + TITLE + 18, 6, 20, 90, 140)
+  }
+  if (bar) {
+    paint(BAR.top, BAR.bottom - BAR.top, 0, width, 250)
+    paint(BAR.top + 20, 10, 20, 170, 20)
+  }
+  return lineLevels({ width, height, data })
 }
 
 describe('keyboard motion in a recording of the screen', function () {
@@ -70,6 +122,147 @@ describe('keyboard motion in a recording of the screen', function () {
     const half = motionOf([150, 140, 125, 110, 90, 90, 150])
     expect([half.up.animated, half.down.animated]).deep.equals([true, false])
     expect(() => motionOf([])).throws('no frames')
+  })
+
+  it('reads each line’s brightness across the screen, but for its sides', function () {
+    const { data, ...size } = frame(1, 0, 100, 2)
+    // The sides' twentieths do not count.
+    data[0] = data[4] = data[99] = 255
+    expect([...lineLevels({ ...size, data })]).deep.equals([40, 220])
+  })
+
+  // The row stands at 200 and rests a row's height lower, as another joins
+  // above it.
+  const STOOD = 200
+  const REST = 260
+  const picture = rowPicture(page(STOOD), STOOD, ROW, GAP)
+  const read = (
+    tops: Array<Float64Array | number>
+  ): Array<number | undefined> =>
+    rowTopPerFrame(
+      tops.map(top => (typeof top === 'number' ? page(top) : top)),
+      picture,
+      STOOD,
+      REST
+    )
+  /** The move the frames show, `ms` from each to the next. */
+  const move = (tops: Array<Float64Array | number>, ms: number): RowMove =>
+    rowMove(
+      read(tops),
+      tops.map((_, i) => (i * ms) / 1000),
+      STOOD,
+      REST
+    )
+
+  it('finds a row in every frame by its whole picture, not its strongest edge', function () {
+    // Its top line is faint and its title strong, a few lines below.
+    const tops = [200, 200, 203, 215, 231, 246, 255, 259, 260, 260]
+    expect(read(tops)).deep.equals(tops)
+    // The page still sliding in as the row starts.
+    expect(read([page(200, 8), page(210, 4), 260])).deep.equals([200, 210, 260])
+  })
+
+  it('says where the row is nowhere to be seen', function () {
+    expect(read([page(null), 200, 260])).deep.equals([undefined, 200, 260])
+    expect(() => rowPicture(page(200), 360, ROW, GAP)).throws(
+      'not wholly in the picture'
+    )
+    expect(() => rowPicture(page(null), 200, ROW, GAP)).throws(
+      'nothing to follow'
+    )
+    // A place whose row would run past the picture's foot is not looked at.
+    const low = rowTopPerFrame([page(330)], picture, 320, 350)
+    expect(low).deep.equals([330])
+  })
+
+  it('never takes what floats over the page for the row', function () {
+    const over = [200, 215, 231, 260].map(top => page(top, 0, true))
+    // At rest only the gap and the row's first lines stand clear of the bar.
+    const tops = rowTopPerFrame(over, picture, STOOD, REST, [BAR])
+    expect(tops).deep.equals([200, 215, 231, 260])
+    const wide = [{ top: 255, bottom: 340 }]
+    expect(rowShows(picture, STOOD, wide)).equals(true)
+    expect(rowShows(picture, REST, wide)).equals(false)
+    // A strip of it, shaded by what floats beside it, is too little.
+    const strip = [{ top: 268, bottom: 400 }]
+    expect(rowShows(picture, STOOD, strip)).equals(true)
+    expect(rowShows(picture, REST, strip)).equals(false)
+    expect(rowTopPerFrame(over, picture, STOOD, REST, wide)).deep.equals([
+      200,
+      215,
+      231,
+      undefined
+    ])
+  })
+
+  it('lets an ease go as far as its time allows, and no farther', function () {
+    // 220 ms of half a sine wave: at 60 frames a second a quarter of the way.
+    expect(Math.round(easeReach(216, 1 / 60))).equals(53)
+    expect(Math.round(easeReach(216, 0.067))).equals(124)
+    // As long as the whole ease: the whole way.
+    expect(easeReach(216, 0.22)).equals(218)
+    expect(easeReach(216, 5)).equals(218)
+  })
+
+  it('calls a row that eases down moved, at either phone’s frame rate', function () {
+    const quick = move([200, 200, 203, 215, 226, 238, 249, 255, 260, 260], 17)
+    expect(quick.verdict).equals('moved')
+    expect(quick.between).deep.equals([255, 249, 238, 226, 215, 203])
+    expect(move([200, 206, 226, 248, 260], 67).verdict).equals('moved')
+    // Set off while the page that leaves still covers it.
+    expect(move([page(null), 206, 220, 234, 248, 260], 17).verdict).equals(
+      'moved'
+    )
+  })
+
+  it('calls a row that jumps so, whole or in part', function () {
+    for (const ms of [17, 67, 100]) {
+      const whole = move([200, 200, 260, 260], ms)
+      expect(whole.verdict, `${ms} ms`).equals('jumped')
+      expect(whole.between).deep.equals([])
+    }
+    expect(move([200, 260], 67).why).equals('from 200 to 260 in 67 ms')
+    // Half the way in one frame, then eased.
+    expect(move([200, 203, 233, 240, 248, 254, 258, 260], 17).verdict).equals(
+      'jumped'
+    )
+    expect(move([200, 246, 252, 256, 260], 67).verdict).equals('jumped')
+    // At its new place from the first frame that shows it.
+    expect(move([page(null), 260, 260], 17).verdict).equals('jumped')
+    // Down, up, and down again.
+    expect(move([200, 215, 231, 220, 231, 246, 260], 67).verdict).equals(
+      'jumped'
+    )
+  })
+
+  it('proves nothing from frames too few, or that lose the row', function () {
+    // The whole ease fits between the two.
+    expect(move([200, 260], 250).verdict).equals('unproven')
+    const few = move([200, 230, 260], 100)
+    expect(few.verdict).equals('unproven')
+    expect(few.between).deep.equals([230])
+    // The recording starts late.
+    expect(move([215, 231, 246, 260], 67).verdict).equals('unproven')
+    expect(move([page(200), page(null), 240, 250, 260], 17).verdict).equals(
+      'unproven'
+    )
+    expect(() => rowMove([200], [], STOOD, REST)).throws('1 frames read at 0')
+  })
+
+  it('takes the last frames as at rest where the row cannot be seen there', function () {
+    const times = [0, 0.067, 0.134, 0.2, 0.267]
+    const tops = [200, 210, 228, 246, undefined]
+    const hidden = { restHidden: true }
+    expect(rowMove(tops, times, STOOD, REST, hidden).verdict).equals('moved')
+    // Not known to be hidden there, it should have been seen.
+    expect(rowMove(tops, times, STOOD, REST).verdict).equals('unproven')
+    const snap = [200, 200, undefined, undefined, undefined]
+    expect(rowMove(snap, times, STOOD, REST, hidden).verdict).equals('jumped')
+    // Never seen at all.
+    const none = [undefined, undefined]
+    expect(rowMove(none, [0, 0.067], STOOD, REST, hidden).verdict).equals(
+      'unproven'
+    )
   })
 
   it('keeps a motion’s recording beside the run’s other evidence', function () {
