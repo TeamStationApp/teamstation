@@ -16,6 +16,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
+import { endFades } from './leavingCopy'
 import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -424,6 +425,8 @@ function MovingReveal({
     // from.
     const from = moving ? (now ?? natural.current) : undefined
     if (from == null) {
+      if (Platform.OS === 'web')
+        endFades(inner.current as unknown as HTMLElement | null)
       gone()
       return
     }
