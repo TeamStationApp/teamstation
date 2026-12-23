@@ -12,6 +12,7 @@ import {
   asAccountAffiliations,
   asChatBlock,
   asChatKind,
+  asDivisionGame,
   asDivisionSummary,
   asGameDetail,
   asGameSummary,
@@ -29,7 +30,6 @@ import {
   asSaveLineupsBody,
   asScheduleEntry,
   asScopeGrant,
-  asDivisionGame,
   asSession,
   asStandingsRow,
   planRefusal,
@@ -5246,6 +5246,7 @@ describe('writes a screen does not wait for (U37, U44)', function () {
     }
     await client.saveLineups('g1', save, background)
     await client.saveLineups('g1', save)
+    await client.saveLineups('g1', save, { unqueued: true })
     client.answer = { away: [], home: [] }
     await client.setRostered(
       'g1',
@@ -5281,6 +5282,7 @@ describe('writes a screen does not wait for (U37, U44)', function () {
     expect(client.calls.map(call => call.options)).deep.equals([
       { background: true },
       undefined,
+      { unqueued: true, deadline: true },
       { background: true },
       { background: true },
       { background: true },
