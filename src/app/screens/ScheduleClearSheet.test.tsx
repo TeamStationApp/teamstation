@@ -13,7 +13,20 @@ import type {
   ClearSelection
 } from '../../common/scheduleClearing'
 import { formatDateRange } from '../../common/seasonTimeFrames'
-import { find, mount, press, text, unmount } from '../../test/gameFormDom'
+import {
+  firstStanding,
+  leaves,
+  standing,
+  standingText
+} from '../../test/fadingCopy'
+import {
+  find,
+  mount,
+  press,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
 import { ScheduleClearSheet } from './ScheduleClearSheet'
 
 const SETTINGS: ScheduleSettings = {
@@ -52,13 +65,15 @@ const REVIEW: ClearReview = {
   games: { cleared: 3, kept: 2 },
   practices: { deleted: 7 },
   pendingRequests: 0,
+  interleagueLeft: { games: 0, leagueNames: [] },
   reviewToken: 'review'
 }
 
 const DATES = 'Clear date range'
-const row = (): HTMLElement => find(DATES)!
+const row = (): HTMLElement =>
+  firstStanding(`[aria-label="${DATES}"]`) ?? find(DATES)!
 const sheet = (): Element | null =>
-  document.querySelector('[data-testid="schedule-clear-sheet"]')
+  firstStanding('[data-testid="schedule-clear-sheet"]')
 const dialogs = (): number =>
   document.querySelectorAll('[aria-modal="true"]').length
 const dialog = (): Element | null =>
@@ -166,5 +181,62 @@ describe('the sheet that clears games and practices', function () {
     expect(row().getAttribute('aria-disabled')).not.equals('true')
     await press(DATES)
     expect(find('Use this range')).not.equals(undefined)
+  })
+
+  it('cross-fades the selection, the review and the calendar, with Cancel and the error below them', async function () {
+    let fail = true
+    await open(async () => {
+      if (fail) throw new Error('Review unavailable')
+      return REVIEW
+    })
+    const cancels = (): number =>
+      standing('[role="button"]').filter(node => node.textContent === 'Cancel')
+        .length
+    const choose = sheet()!
+    await press('Review clearing')
+    const line = firstStanding('[role="alert"]')!
+    expect(line.textContent).equals('Review unavailable')
+    // Neither is in the page that fades.
+    expect(choose.contains(line)).equals(false)
+    expect(cancels()).equals(1)
+
+    // The calendar has its own Cancel; the sheet's goes, and its error.
+    await press(DATES)
+    expect(leaves(choose)).equals(true)
+    await settle(400)
+    expect(choose.isConnected).equals(false)
+    expect(text()).not.includes('Review unavailable')
+    expect(cancels()).equals(1)
+    await press('Cancel')
+    await settle(400)
+    expect(cancels()).equals(1)
+
+    fail = false
+    const again = sheet()!
+    await press('Review clearing')
+    expect(leaves(again)).equals(true)
+    const review = firstStanding('[data-testid="schedule-clear-review"]')!
+    expect(sheet()).equals(null)
+    await settle(400)
+    expect(text()).not.includes('Review unavailable')
+    await press('Edit selection')
+    expect(leaves(review)).equals(true)
+    expect(sheet()).not.equals(null)
+  })
+
+  it('says how many interleague games it leaves, and with whose league', async function () {
+    await open(async () => ({
+      ...REVIEW,
+      interleagueLeft: { games: 4, leagueNames: ['Westside', 'Northside'] }
+    }))
+    await press('Review clearing')
+    expect(standingText())
+      .includes('Interleague games left')
+      .and.includes('You are not an admin of Westside')
+      .and.includes('Northside')
+    await unmount()
+    await open()
+    await press('Review clearing')
+    expect(text()).not.includes('Interleague games left')
   })
 })

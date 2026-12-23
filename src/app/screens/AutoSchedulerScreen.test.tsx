@@ -30,6 +30,7 @@ import type { SeasonSummary } from '../../common/seasons'
 import { TEAM_TINTS } from '../../common/teamTints'
 import type { VenueSummary } from '../../common/venues'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { firstStanding } from '../../test/fadingCopy'
 import { propsOf } from '../../test/fiberProps'
 import {
   fill,
@@ -394,9 +395,12 @@ async function showCoverable(client: TeamStationClient): Promise<void> {
   await settle(50)
 }
 
+/** Presses a key in the field being typed in, not one still fading out. */
 async function key(name: string): Promise<void> {
   await act(async () => {
-    document.querySelector('input')!.dispatchEvent(
+    const focused = document.activeElement
+    const field = focused?.tagName === 'INPUT' ? focused : null
+    ;(field ?? document.querySelector('input')!).dispatchEvent(
       new window.KeyboardEvent('keydown', {
         key: name,
         bubbles: true,
@@ -606,6 +610,7 @@ describe('the Auto-Scheduler setup', () => {
       games: { cleared: 3, kept: 2 },
       practices: { deleted: 7 },
       pendingRequests: 2,
+      interleagueLeft: { games: 0, leagueNames: [] },
       reviewToken: 'review'
     }
     let refreshes = 0
@@ -668,6 +673,7 @@ describe('the Auto-Scheduler setup', () => {
         games: { cleared: 2, kept: 0 },
         practices: { deleted: 0 },
         pendingRequests: 0,
+        interleagueLeft: { games: 0, leagueNames: [] },
         reviewToken: 'review'
       }
     }
@@ -690,11 +696,12 @@ describe('the Auto-Scheduler setup', () => {
     expect(text()).includes('Review unavailable')
     await tapText('Review clearing')
     expect(text()).not.includes('Practices to delete')
+    await settle(200)
     await tapLabel('Confirm clearing')
     expect(text()).includes('Review the clearing again.')
-    expect(hasLabel('Confirm clearing')).equals(false)
+    expect(firstStanding('[aria-label="Confirm clearing"]')).equals(null)
     await tapText('Review clearing')
-    expect(hasLabel('Confirm clearing')).equals(true)
+    expect(firstStanding('[aria-label="Confirm clearing"]')).not.equals(null)
     await tapText('Cancel')
     expect(attempts).equals(4)
     expect(hasLabel('Confirm clearing')).equals(false)
@@ -1293,6 +1300,52 @@ describe('the Auto-Scheduler setup', () => {
       await tapLabel('Auto-schedule East Regular')
       await settle(20)
       expect(text()).includes('Choose divisions of this league')
+    })
+
+    it('sends the notifications of every league its run scheduled, or changed since', async () => {
+      const { fake } = run(undefined, [majors()])
+      // Changed since it was sent, though the run leaves it out now.
+      const east = fake.client.scheduleSetup.bind(fake.client)
+      fake.client.scheduleSetup = async (...args) => {
+        const setup = await east(...args)
+        return {
+          ...setup,
+          divisions: setup.divisions.map(division =>
+            division.id === 'sea_f'
+              ? { ...division, changedAt: '2027-02-01T12:00:00.000Z' }
+              : division
+          )
+        }
+      }
+      const sent: unknown[] = []
+      fake.client.sendSchedules = async (...args) => {
+        sent.push(args)
+        return { teams: 2, released: 0 }
+      }
+      await open(fake.client, 'szn_now')
+      await tapText('Send notifications…')
+      const rows = [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="schedule-send-sheet"] [role="checkbox"]'
+        )
+      ]
+      expect(rows[2].textContent).includes('Changes not sent')
+      expect(rows[1].textContent).not.includes('Changes not sent')
+      expect(
+        rows.map(row => [
+          row.getAttribute('aria-label'),
+          row.getAttribute('aria-checked')
+        ])
+      ).deep.equals([
+        ['Demo Regular · Demo League A', 'true'],
+        ['East Regular · Eastside', 'true'],
+        ['East Fall · Eastside', 'true']
+      ])
+      await tapLabel('Send divisional notifications')
+      await settle(20)
+      expect(sent).deep.equals([
+        ['lea_a', ['sea_a', 'sea_e', 'sea_f'], { runLeagueIds: [EAST] }]
+      ])
     })
 
     it('writes what a group plays at into each of its divisions, and the rest into the run', async () => {

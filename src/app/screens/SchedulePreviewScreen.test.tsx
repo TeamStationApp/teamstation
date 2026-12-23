@@ -17,6 +17,7 @@ import type {
 } from '../../common/schedulePreviews'
 import { EngineFailureError } from '../../common/scheduler/wire'
 import { MAIN_FIELD } from '../../common/venues'
+import { leaves, standing, standingText } from '../../test/fadingCopy'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
 import {
   chooseCalendarDate,
@@ -513,8 +514,7 @@ describe('a schedule preview', () => {
         ]
       }).client
     )
-    const boxes = (): number =>
-      document.querySelectorAll('[data-testid="preview-game"]').length
+    const boxes = (): number => standing('[data-testid="preview-game"]').length
     const tabs = (row: string): string[] =>
       [
         ...document.querySelectorAll<HTMLElement>(
@@ -679,7 +679,7 @@ describe('a schedule preview', () => {
     expect(text()).not.includes('No games match')
     // The first division shows first, then another's pill shows only its rows.
     const rows = (): string[] =>
-      [...document.querySelectorAll<HTMLElement>('[aria-label*=": "]')]
+      standing('[aria-label*=": "]')
         .map(row => row.getAttribute('aria-label')!)
         .filter(row => !row.startsWith('Reject '))
     expect(rows()).deep.equals([
@@ -742,9 +742,7 @@ describe('a schedule preview', () => {
     expect(text()).includes(
       '1 game rejected. Recalculate to place them again; everything else stays.'
     )
-    expect(document.querySelectorAll('[aria-label^="Reject "]').length).equals(
-      1
-    )
+    expect(standing('[aria-label^="Reject "]').length).equals(1)
     expect(recalculateDisabled()).equals(false)
     // Another option has no edit of its own.
     await tapText('Option 2')
@@ -1047,5 +1045,215 @@ describe('a schedule preview', () => {
     expect(text()).includes(
       'Why: Not proven optimal: stopped at the time limit.'
     )
+  })
+
+  describe('of several divisions or leagues', () => {
+    const crossover = game('g3', {
+      homeTeamId: 'tem_hawks',
+      awayTeamId: 'tem_rays',
+      groupId: 'grp_majors',
+      startAt: '2027-04-18T16:00:00.000Z',
+      endAt: '2027-04-18T17:30:00.000Z'
+    })
+    const EAST = 'lea_e'
+
+    /**
+     * Demo Regular of one league and Majors of `leagues`' other, grouped, a
+     * crossover between them.
+     */
+    function together(
+      leagues: SchedulePreview['leagues'] = [
+        { id: 'lea_a', name: 'Westside' },
+        { id: EAST, name: 'Eastside' }
+      ]
+    ): SchedulePreview {
+      const base = previewOf()
+      const other = leagues.length > 1 ? EAST : 'lea_a'
+      return previewOf({
+        leagues,
+        groups: [
+          {
+            id: 'grp_majors',
+            name: 'Majors',
+            divisionIds: ['sea_a', 'sea_e']
+          }
+        ],
+        options: [
+          option({
+            games: [...base.options[0].games, crossover],
+            fairness: [
+              fairness('tem_hawks', {
+                interleague: 3,
+                crossHome: 2,
+                crossAway: 1
+              }),
+              fairness('tem_rays', { divisionId: 'sea_e' })
+            ],
+            unmet: [
+              {
+                divisionId: 'sea_a',
+                groupId: 'grp_majors',
+                message: 'Majors: Demo Hawks got 2 of 3 interleague games',
+                cause: 'not enough field time'
+              }
+            ]
+          }),
+          option({
+            reasons: ['Demo Hawks plays 4 of its 5 games on Saturdays']
+          })
+        ],
+        teams: [...base.teams, { id: 'tem_rays', name: 'Rays' }],
+        // As they are stored: not by league.
+        divisions: [
+          {
+            ...base.divisions[0],
+            id: 'sea_e',
+            name: 'Majors',
+            leagueId: other,
+            participants: ['tem_rays']
+          },
+          { ...base.divisions[0], leagueId: 'lea_a' }
+        ]
+      })
+    }
+    const pills = (): string[] =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[aria-label="Divisions"] [role="tab"]'
+        )
+      ].map(tab => tab.textContent!)
+    const boxes = (): string[] =>
+      standing('[data-testid="preview-game"]').map(box => box.textContent!)
+
+    it('names each division’s league, the league it was built for first, in one strip', async () => {
+      await show(fakeClient(together()).client)
+      expect(pills()).deep.equals([
+        'All divisions',
+        'Demo Regular · Westside',
+        'Majors · Eastside'
+      ])
+      expect(
+        document.querySelectorAll(
+          '[aria-label="Divisions"] [aria-selected="true"]'
+        ).length
+      ).equals(1)
+      expect(
+        boxes().every(box => box.includes('Demo Regular · Westside'))
+      ).equals(true)
+      expect(text()).includes('Interleague · vs Rays (Eastside)')
+      // Its line names the group, not the division again.
+      expect(text()).includes(
+        'Majors: Demo Hawks got 2 of 3 interleague games.'
+      )
+      expect(text()).not.includes('Westside: Majors: Demo Hawks')
+      // Filed in its home team's division, it is a game of both.
+      await tapText('Majors · Eastside')
+      expect(boxes().length).equals(1)
+      expect(boxes()[0]).includes('Rays @')
+      await tapText('Fairness')
+      await tapText('Demo Regular · Westside')
+      expect(standingText()).includes(' · 3 interleague · 2 home / 1 away')
+    })
+
+    it('keeps one league’s names, and calls a game of two of its divisions interdivision', async () => {
+      await show(
+        fakeClient(together([{ id: 'lea_a', name: 'Westside' }])).client
+      )
+      expect(pills()).deep.equals(['All divisions', 'Majors', 'Demo Regular'])
+      expect(text()).includes('Interdivision · vs Rays (Majors)')
+      expect(text()).not.includes('Westside')
+    })
+
+    it('cross-fades to another option’s sections and games, which take presses meanwhile', async () => {
+      await show(fakeClient(together()).client)
+      const unmet = document.querySelector('[data-testid="preview-unmet"]')!
+      const week = document.querySelector('[data-testid="preview-week"]')!
+      expect(document.querySelector('[data-testid="preview-reasons"]')).equals(
+        null
+      )
+      await tapText('Option 2')
+      expect(leaves(week)).equals(true)
+      const reject = standing('[aria-label^="Reject "]')[0]
+      await tapLabel(reject.getAttribute('aria-label')!)
+      expect(text()).includes('Reject this game?')
+      await tapText('Cancel')
+      await settle(500)
+      expect(week.isConnected).equals(false)
+      expect(unmet.isConnected).equals(false)
+      expect(
+        document.querySelector('[data-testid="preview-reasons"]')!.textContent
+      ).includes('Demo Hawks plays 4 of its 5 games on Saturdays')
+      await tapText('Option 1 · Recommended')
+      await settle(500)
+      expect(document.querySelector('[data-testid="preview-reasons"]')).equals(
+        null
+      )
+    })
+
+    it('cross-fades the games for a pill, a reject and an add, and for none that match', async () => {
+      const fake = fakeClient(together())
+      await show(fake.client)
+      const shown = (): HTMLElement =>
+        standing('[data-testid="preview-week"]')[0]
+      let before = shown()
+      await tapText('Demo Hawks')
+      expect(leaves(before)).equals(true)
+      await tapText('All teams')
+      await settle(400)
+
+      before = shown()
+      const target = standing('[aria-label^="Reject "]').find(node =>
+        node.getAttribute('aria-label')!.includes('Rays')
+      )!
+      await tapLabel(target.getAttribute('aria-label')!)
+      await tapText('Reject')
+      await settle(20)
+      expect(shown()).not.equals(before)
+      await settle(400)
+      // Its last game rejected, Rays has none.
+      await tapText('Rays')
+      expect(standingText()).includes('No games match these filters.')
+      expect(shown()).equals(undefined)
+      await settle(400)
+      const none = [...document.querySelectorAll<HTMLElement>('div')].findLast(
+        node => node.textContent === 'No games match these filters.'
+      )!
+      await tapText('All teams')
+      expect(leaves(none)).equals(true)
+      expect(shown()).not.equals(undefined)
+    })
+
+    it('adds a game against a team of a grouped division', async () => {
+      const fake = fakeClient(together())
+      await show(fake.client)
+      await tapText('Add game')
+      expect(hasLabel('Division: Demo Regular · Westside')).equals(true)
+      await tapLabel('Home: Choose')
+      // The home team is the division's own.
+      expect(hasLabel('Rays, Majors · Eastside')).equals(false)
+      await press('Demo Hawks')
+      await tapLabel('Away: Choose')
+      await press('Rays')
+      await tapLabel('Field: Choose')
+      await press('Example Park/Field 1')
+      await tapLabel('Size: Choose')
+      await press('50/70')
+      await tapLabel('Date: Choose')
+      await chooseCalendarDate('2027-05-01')
+      await tapLabel('Start: Choose')
+      await tapLabel('Hour 10')
+      await tapLabel('Minute 00')
+      await tapLabel('Period AM')
+      await tapText('Use time')
+      const before = standing('[data-testid="preview-week"]')[0]
+      await tapText('Add this game')
+      await settle(20)
+      expect(fake.edits[0].addedGames?.[0]).includes({
+        divisionId: 'sea_a',
+        homeTeamId: 'tem_hawks',
+        awayTeamId: 'tem_rays'
+      })
+      expect(leaves(before)).equals(true)
+    })
   })
 })
