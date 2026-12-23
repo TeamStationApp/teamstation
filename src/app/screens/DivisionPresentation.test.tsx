@@ -5,8 +5,10 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Text } from 'react-native'
 
 import {
+  asBattingRow,
   asDivisionGame,
   asDivisionSummary,
+  asStandingsRow,
   type GamesPageQuery,
   type TeamStationClient
 } from '../../common/api'
@@ -22,6 +24,7 @@ import {
   pressChatAge,
   TestChatAge
 } from '../../test/chatAgeTesting'
+import { leaves, standing, standingText } from '../../test/fadingCopy'
 import { expectSpacedRows } from '../../test/listGaps'
 import { pageOfGames } from '../../test/pageOf'
 import { SceneShownProvider } from '../components/sceneShown'
@@ -758,5 +761,187 @@ describe("a division's Orgs tab", function () {
     await open({ ...orgsSummary, season: null }, reads('refused'), 'orgs')
     expect(document.body.textContent).not.includes('PARENT LEAGUE')
     expect(document.body.textContent).includes('No organizations you can see')
+  })
+})
+
+describe('a division’s standings and statistics', function () {
+  const BATTER = {
+    userId: null,
+    pa: 1,
+    ab: 1,
+    h: 1,
+    singles: 1,
+    doubles: 0,
+    triples: 0,
+    hr: 0,
+    bb: 0,
+    k: 0,
+    hbp: 0,
+    rbi: 0,
+    rates: { avg: 1, obp: 1, slg: 1, ops: 2 }
+  }
+  const team = { id: 'tem_hawks', name: 'Hawks' }
+  const table = (w: number): Array<ReturnType<typeof asStandingsRow>> => [
+    asStandingsRow({
+      teamId: team.id,
+      teamName: team.name,
+      w,
+      l: 0,
+      t: 0,
+      runsFor: 0,
+      runsAgainst: 0,
+      played: w,
+      winningPct: 1,
+      runDifferential: 0
+    })
+  ]
+  const batters = (
+    names: string[]
+  ): {
+    batting: Array<ReturnType<typeof asBattingRow>>
+    pitching: never[]
+  } => ({
+    batting: names.map(shortName =>
+      asBattingRow({ ...BATTER, shortName, teamId: team.id })
+    ),
+    pitching: []
+  })
+  interface Read {
+    kind: 'standings' | 'stats'
+    includeExhibitions: unknown
+    answer: (rows: unknown) => Promise<void>
+    fail: () => Promise<void>
+  }
+
+  /** The page on `initialTab`, each of its two reads answered by the case. */
+  async function open(
+    initialTab: 'standings' | 'stats'
+  ): Promise<{ reads: Read[]; opened: string[] }> {
+    const reads: Read[] = []
+    const opened: string[] = []
+    const read =
+      (kind: Read['kind']) =>
+      async (_id: string, query: { includeExhibitions?: boolean }) =>
+        await new Promise((resolve, reject) => {
+          const land = (settled: () => void) => async () => {
+            await act(async () => {
+              settled()
+              await delay(0)
+            })
+          }
+          reads.push({
+            kind,
+            includeExhibitions: query.includeExhibitions,
+            answer: async rows => {
+              await land(() => {
+                resolve(rows)
+              })()
+            },
+            fail: land(() => {
+              reject(new Error('Cannot be read now'))
+            })
+          })
+        })
+    const own: Record<string, unknown> = {
+      standings: read('standings'),
+      divisionStats: read('stats'),
+      divisionTeams: async () => [{ ...team, kind: 'full' }],
+      group: async () => {
+        throw new Error('offline')
+      }
+    }
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <DivisionPresentation
+            client={
+              new Proxy(own, {
+                get: (target, name) => target[String(name)] ?? (async () => [])
+              }) as unknown as TeamStationClient
+            }
+            division={division}
+            initialTab={initialTab}
+            onOpenGame={() => undefined}
+            onOpenTeam={({ id }) => {
+              opened.push(id)
+            }}
+          />
+        </ThemeProvider>
+      )
+      await delay(20)
+    })
+    return { reads, opened }
+  }
+  const choose = async (label: string): Promise<void> => {
+    await act(async () => {
+      document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!.click()
+      await delay(0)
+    })
+  }
+  const of = (reads: Read[], kind: Read['kind']): Read[] =>
+    reads.filter(read => read.kind === kind)
+
+  it('keeps the standings on show, and live, until the other pill’s are read', async function () {
+    const { reads, opened } = await open('standings')
+    expect(standingText()).includes('Loading standings…')
+    await of(reads, 'standings')[0].answer(table(3))
+    await act(async () => {
+      await delay(400)
+    })
+    expect(of(reads, 'standings')[0].includeExhibitions).equals(false)
+    const row = (): HTMLElement =>
+      standing('[role="button"]').find(node =>
+        (node.getAttribute('aria-label') ?? node.textContent)!.includes('Hawks')
+      )!
+    const before = row()
+    await choose('Include Exhibitions')
+    const asked = of(reads, 'standings')
+    expect(asked.map(read => read.includeExhibitions)).deep.equals([
+      false,
+      true
+    ])
+    // Its own row still, and not on its way out.
+    expect(row()).equals(before)
+    expect(standingText()).not.includes('Loading standings…')
+    await act(async () => {
+      before.click()
+    })
+    expect(opened).deep.equals([team.id])
+    await asked[1].answer(table(4))
+    expect(leaves(before)).equals(true)
+    expect(row()).not.equals(before)
+    await act(async () => {
+      await delay(400)
+    })
+    expect(before.isConnected).equals(false)
+  })
+
+  it('counts the statistics by the same pill, and keeps them when a re-read fails', async function () {
+    const { reads } = await open('stats')
+    expect(standingText()).includes('Loading statistics…')
+    await of(reads, 'stats')[0].answer(batters(['Ada B.']))
+    expect(standingText()).includes('Ada B.')
+    await choose('Include Exhibitions')
+    expect(of(reads, 'stats').map(read => read.includeExhibitions)).deep.equals(
+      [false, true]
+    )
+    expect(standingText()).includes('Ada B.')
+    await of(reads, 'stats')[1].fail()
+    expect(standingText()).includes('Cannot be read now').and.includes('Ada B.')
+    await act(async () => {
+      document.querySelector<HTMLElement>('[aria-label="Retry stats"]')!.click()
+      await delay(0)
+    })
+    await of(reads, 'stats')[2].answer(batters(['Ada B.', 'Cy D.']))
+    expect(standingText()).includes('Cy D.').and.includes('2 players')
+    await act(async () => {
+      await delay(400)
+    })
+    expect(standingText()).not.includes('Cannot be read now')
+    // The standings were read with the same choice.
+    expect(of(reads, 'standings').at(-1)!.includeExhibitions).equals(true)
   })
 })

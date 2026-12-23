@@ -48,10 +48,10 @@ import {
 } from '../scheduling/buildLog'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
+import { CardSwap } from './CardSwap'
 import { CrossFade } from './CrossFade'
 import { Modal } from './Modal'
 import { Reveal } from './Reveal'
-import { useMotionPreference } from './useMotionPreference'
 
 /** Where a build stands, as the modal shows it. */
 export type ScheduleBuildState =
@@ -104,14 +104,9 @@ const FOOT_TRIES = 5
  */
 export function ScheduleBuildModal(props: BuildCardProps): React.ReactElement {
   const styles = getStyles(useTheme())
-  const reduced = useMotionPreference(true)
   const { state, onCancel, onClose } = props
-  // With Reduce Motion on, each change of what the card holds besides its log
-  // draws a new one. With motion on it stays the one card, whose parts move.
+  // What the card holds besides its log.
   const holds = [titleOf(state), messageOf(state)].join('\n')
-  const card = useRef({ holds, swaps: 0 })
-  if (card.current.holds !== holds)
-    card.current = { holds, swaps: card.current.swaps + (reduced ? 1 : 0) }
   return (
     <Modal
       transparent
@@ -120,11 +115,11 @@ export function ScheduleBuildModal(props: BuildCardProps): React.ReactElement {
       onRequestClose={endedIn(state) ? onClose : onCancel}
     >
       <View style={styles.scrim}>
-        <CrossFade id={String(card.current.swaps)} fill style={styles.cards}>
+        <CardSwap holds={holds} fill style={styles.cards}>
           <View style={styles.middle}>
             <BuildCard {...props} />
           </View>
-        </CrossFade>
+        </CardSwap>
       </View>
     </Modal>
   )

@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { PlannedGame } from '../../common/autoScheduler/types'
+import { HttpError } from '../../common/errors'
 import { eventLocalFields } from '../../common/eventTime'
 import { makeId } from '../../common/ids'
 import {
@@ -18,7 +19,11 @@ import {
   forceDivisionZone,
   seedHarborField
 } from '../../test/autoSchedulerFixture'
+import { actor } from '../../test/groupFixtures'
 import { type SchedulerWorld, schedulerWorld } from '../../test/schedulerWorld'
+import { preparePracticePreview } from '../autoScheduler/practices'
+
+const NEEDS_SEASON = 'Every league in a schedule needs a season of its own'
 
 describe('schedule preview routes', function () {
   this.timeout(240000)
@@ -192,6 +197,31 @@ describe('schedule preview routes', function () {
           .execute()
       ).deep.equals([{ response: 'yes' }])
     }
+  })
+
+  it('builds nothing for a league with no season, games or practices', async () => {
+    const { f } = w.fx
+    await f.h.db
+      .deleteFrom('seasons')
+      .where('league_id', '=', f.leagueA)
+      .execute()
+    // Its division, in no season, is chosen still.
+    const refused = await build({ mode: 'full', existing: 'workAround' })
+    expect(refused.status).equals(400)
+    expect(JSON.stringify(refused.body)).includes(NEEDS_SEASON)
+    let practices: unknown
+    try {
+      await preparePracticePreview(f.h.db, actor(101), f.leagueA, [f.divisionA])
+    } catch (error) {
+      practices = error
+    }
+    expect(practices).instanceOf(HttpError).includes({ status: 400 })
+    expect(String(practices)).includes(NEEDS_SEASON)
+    const made = await f.h.db
+      .selectFrom('schedule_previews')
+      .select('id')
+      .execute()
+    expect(made).deep.equals([])
   })
 
   it('is for the league’s admins only, and checks what it is sent', async () => {

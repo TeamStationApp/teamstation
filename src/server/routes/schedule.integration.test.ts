@@ -2639,6 +2639,42 @@ describe('scheduling a team’s games over HTTP', function () {
       return audited
     }
 
+    it('answers where a crossover counts for each team, and refuses to move it', async function () {
+      for (const countsInBoth of [true, false]) {
+        const gameId = await newGame()
+        const crossover = {
+          division_id: s2,
+          cross_division_id: s1,
+          counts_in_both: countsInBoth
+        }
+        await db!
+          .updateTable('games')
+          .set(crossover)
+          .where('id', '=', gameId)
+          .execute()
+        const answer = await client('leagueAdmin').gameDivision(gameId)
+        expect(answer.canMove).equals(false)
+        expect(answer.options).deep.equals([
+          options.s2ForB(false),
+          countsInBoth
+            ? options.s1ForA(false)
+            : { ...options.s2ForB(false), teamId: teamA }
+        ])
+        const refused = await move('leagueAdmin', gameId, { divisionId: s1 })
+        expect(refused.status).equals(409)
+        expect(JSON.stringify(refused.body)).includes(
+          'This game was scheduled across divisions by the Auto-Scheduler. Clear it there to change where it counts.'
+        )
+        expect(
+          await db!
+            .selectFrom('games')
+            .select(['division_id', 'cross_division_id', 'counts_in_both'])
+            .where('id', '=', gameId)
+            .executeTakeFirstOrThrow()
+        ).deep.equals(crossover)
+      }
+    })
+
     it('answers where a game counts, where it could, and who may move it', async function () {
       const gameId = await newGame()
       expect(await client('leagueAdmin').gameDivision(gameId)).deep.equals({

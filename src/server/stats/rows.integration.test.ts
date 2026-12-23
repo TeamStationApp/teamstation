@@ -4,6 +4,7 @@ import { before, describe, it } from 'mocha'
 import { shortNames } from '../../common/names'
 import { userIdOfGumbo } from '../../common/userId'
 import {
+  addCrossover,
   type CrossDivisionWorld,
   crossDivisionWorld
 } from '../../test/crossDivisionWorld'
@@ -298,6 +299,75 @@ describe('stat rows', function () {
       expect(
         (await lines({ divisionId: world.b })).map(([, user]) => user)
       ).not.include(cPlayer.userId)
+    })
+
+    it('counts a crossover’s lines in each team’s own division, or all where it is filed, and leaves out exhibitions when asked', async function () {
+      const { db } = fixture
+      const { teams } = world
+      for (const [countsInBoth, exhibition] of [
+        [true, false],
+        [false, false],
+        [true, true]
+      ] as const) {
+        const game = await addCrossover(db, world, {
+          home: 'd1',
+          away: 'c1',
+          countsInBoth,
+          exhibition
+        })
+        const awayDivision = countsInBoth ? world.c : world.d
+        await db
+          .insertInto('game_player_stats')
+          .values(
+            [
+              { team: teams.c1, user: cPlayer.userId },
+              { team: teams.d1, user: xPlayer.userId }
+            ].map(({ team, user }) => ({
+              id: `gps_${game}_${user}`,
+              game_id: game,
+              team_id: team,
+              gumbo_id: user,
+              pa: 3,
+              ab: 3,
+              h: 1
+            }))
+          )
+          .execute()
+        const read = async (
+          filter: Parameters<typeof statRows>[1]
+        ): Promise<Array<[number, string | null, string | null]>> =>
+          (await statRows(db, filter))
+            .filter(row => row.gameId === game)
+            .map(row => [row.gumboId, row.divisionId, row.divisionName])
+        const named = (id: string): string =>
+          id === world.c ? 'Division C' : 'Division D'
+        const away = [cPlayer.userId, awayDivision, named(awayDivision)]
+        const home = [xPlayer.userId, world.d, 'Division D']
+        try {
+          expect(await read({ gameId: game })).to.have.deep.members([
+            away,
+            home
+          ])
+          expect(await read({ divisionId: world.d })).to.have.deep.members(
+            countsInBoth ? [home] : [home, away]
+          )
+          expect(await read({ divisionId: world.c })).deep.equals(
+            countsInBoth ? [away] : []
+          )
+          expect(
+            await read({ divisionId: world.d, includeExhibitions: false })
+          ).length(exhibition ? 0 : countsInBoth ? 1 : 2)
+          expect(
+            await read({ gameId: game, includeExhibitions: false })
+          ).length(exhibition ? 0 : 2)
+        } finally {
+          await db
+            .deleteFrom('game_player_stats')
+            .where('game_id', '=', game)
+            .execute()
+          await db.deleteFrom('games').where('id', '=', game).execute()
+        }
+      }
     })
   })
 })
