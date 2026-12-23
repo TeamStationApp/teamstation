@@ -124,6 +124,7 @@
 - added: Tests: an iPhone test opens every page that has a tab strip and checks from a screenshot, before any tap, that the pill is behind the tab the page opens on
 - added: Scoring: Double Play in Swing in Play and Bunt in Play lists 1-2-3 with the bases loaded, and 5-4 with runners on first and second: the third baseman tags third, throws to second, and the batter is safe at first
 - added: Dictation: "5-4 double play" and "1-2-3 double play" score the plays the Double Play menu does, a 5-4 with the batter safe at first
+- changed: Place a Runner (Tiebreaker) works at the start of the bottom of an inning as well as the top.
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: A league's Divisions tab lists its seasons and the divisions with none together, the latest start first, and holds the Auto-Scheduler
 - changed: A league's Teams tab lists the most recent teams first, by their newest division's start date, or the day a team was made when no division of it has dates; it shows five, and More adds ten at a time; a team's divisions read newest first, with their dates when two have the same name
@@ -161,6 +162,9 @@
 - added: Division and league admins can forfeit a game for either team, or both, and a team's schedule admin can forfeit its own team from a game with no division (`POST` and `DELETE /games/:gameId/forfeit`). A forfeit counts in the standings and team records at the rules' forfeit score, and a double forfeit as a loss for both teams or for neither, as the rules say; the game page, its box score and the team's results show it, and the game's plays are kept.
 - added: Under rules that let a team pitch to itself, the scorer can put the team at P: runs against it are charged to the team, and nobody's pitching line is built for it.
 - added: Ending a tied game under rules that allow no ties asks the scorekeeper to confirm: "This league plays until there's a winner. End it tied anyway?"
+- added: Under a run-ahead rule, scoring asks whether to end the game when a lead reaches the rule's margin: End Game ends it, and Play On keeps scoring.
+- added: Ending a game says whether it is a regulation game yet, under rules that set how many innings one takes.
+- added: Under rules with an extra-innings runner, each extra half inning starts with one on second: the batter before the one due up. Where the rules say so, his run is charged to the team and not to a pitcher. A notice names the runner until Done is tapped.
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
 - changed: Builds: a commit no longer runs lint, typecheck and the tests on the computer making it; the pre-commit hook accepts a commit whose tree the commit gate has passed on a test machine, and otherwise refuses it and names the gate to run; a contributor without the gate commits with `TS_NO_COMMIT_GATE=1` and CI checks the pull request
 - changed: Event maps: while Google Places is down, an event's Info tab shows its address with no map and no error, and the venue and address fields offer no suggestions; OpenStreetMap answers only a server with no Google Places key

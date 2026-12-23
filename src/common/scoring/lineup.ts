@@ -3,6 +3,7 @@ import type { GameRules } from '../gameRules/types'
 import type { PlayerNamePrivacy } from '../playerNamePrivacy'
 import { foldsLikeBaseball } from '../servedGameRules'
 import { asGumboId } from '../userId'
+import { extraInningRunnerOf } from './gameLength'
 import {
   BASEBALL_GAME_RULES,
   type GameRulesForGame,
@@ -1552,6 +1553,8 @@ export function freshGame(
   }
   resetCount(state)
   state.awaitingBatter = startAppearance(state)
+  if (extraInningRunnerOf(state) != null)
+    state.automaticRunner = { runner: null }
   return state
 }
 

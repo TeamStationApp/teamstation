@@ -23,6 +23,7 @@ import {
   isPosition,
   type Position
 } from '../../common/scoring/state'
+import { lstrings } from '../locales/strings'
 import type { HistoryEntry } from './scoringTypes'
 
 /**
@@ -519,7 +520,9 @@ export function describePlay(
                 : 'Game corrected'
               : flow.kind === 'placeRunner'
                 ? `${flow.runner == null ? 'Runner' : words.name(flow.runner)} placed${flow.base == null ? '' : ` on ${flow.base}`}`
-                : 'Play closed'
+                : flow.kind === 'dismissRunAhead'
+                  ? lstrings.remote_log_dismiss_run_ahead
+                  : 'Play closed'
     } else if (error?.type === 'fieldingPlay' && error.error != null)
       primary = `Error charged to ${words.fielder(error.error)}`
     else {
