@@ -17,7 +17,7 @@ import {
 } from '../schedule/gameApprovals'
 import { divisionRows } from '../scheduler/setup'
 import { type Notice, recordNotices } from '../venues/venueNotices'
-import { lockScheduleForWrite } from './previews'
+import { lockLeaguesForWrite } from './previews'
 
 type Db = Kysely<Database>
 interface TeamDivisionSummary {
@@ -34,7 +34,11 @@ interface TeamDivisionSummary {
   shared_with: string[] | null
 }
 
-/** Each participant's current numbers, including the zeroes of an emptied division. */
+/**
+ * Each participant's current numbers, including the zeroes of an emptied
+ * division. A crossover's away team counts it in its own division, whichever
+ * league filed it.
+ */
 async function summaries(
   db: Db,
   ids: string[],
@@ -44,39 +48,47 @@ async function summaries(
     with pending as (
       select distinct on (logical_id)
         coalesce(r.game_id, r.terms->>'gameId', r.terms->>'proposedGameId', r.id) as logical_id,
-        s.id as division_id, r.terms->'game' as game, s.timezone
+        s.id as division_id, r.terms->>'crossDivisionId' as cross_division_id,
+        r.terms->'game' as game, s.timezone
       from group_requests r
       join divisions s on s.id = r.terms->'game'->>'divisionId'
-      where s.id = any(${ids}::text[]) and r.kind = 'game' and r.status = 'pending'
+      where (s.id = any(${ids}::text[]) or r.terms->>'crossDivisionId' = any(${ids}::text[]))
+        and r.kind = 'game' and r.status = 'pending'
         and r.expires_at > ${now}
       order by logical_id, r.sent_at desc, r.id desc
     ), calendar as (
-      select g.division_id, side.team_id,
+      select side.division_id, side.team_id,
         (g.start_at at time zone coalesce(g.timezone, s.timezone, 'UTC'))::date as day,
         'game' as kind
       from games g
       join divisions s on s.id = g.division_id
-      cross join lateral (values (g.home_team_id), (g.away_team_id)) side(team_id)
-      where g.division_id = any(${ids}::text[]) and g.status <> 'cancelled'
+      cross join lateral (values (g.home_team_id, g.division_id),
+        (g.away_team_id, coalesce(g.cross_division_id, g.division_id))
+      ) side(team_id, division_id)
+      where (g.division_id = any(${ids}::text[]) or g.cross_division_id = any(${ids}::text[]))
+        and side.division_id = any(${ids}::text[]) and g.status <> 'cancelled'
         and not exists (select 1 from pending p where p.logical_id = g.id and p.game->>'status' <> 'cancelled')
 
       union all
-      select p.division_id, side.team_id,
+      select side.division_id, side.team_id,
         ((p.game->>'startAt')::timestamptz at time zone
           coalesce(p.game->>'timezone', p.timezone, 'UTC'))::date,
         'awaiting'
       from pending p
       cross join lateral (values
-        (p.game->>'homeTeamId'), (p.game->>'awayTeamId')
-      ) side(team_id)
-      where p.game->>'status' <> 'cancelled'
+        (p.game->>'homeTeamId', p.division_id),
+        (p.game->>'awayTeamId', coalesce(p.cross_division_id, p.division_id))
+      ) side(team_id, division_id)
+      where p.game->>'status' <> 'cancelled' and side.division_id = any(${ids}::text[])
 
       union all
-      select g.division_id, side.team_id, null::date, 'cancellation'
+      select side.division_id, side.team_id, null::date, 'cancellation'
       from pending p
       join games g on g.id = p.logical_id and g.status <> 'cancelled' and g.division_id = p.division_id
-      cross join lateral (values (g.home_team_id), (g.away_team_id)) side(team_id)
-      where p.game->>'status' = 'cancelled'
+      cross join lateral (values (g.home_team_id, g.division_id),
+        (g.away_team_id, coalesce(g.cross_division_id, g.division_id))
+      ) side(team_id, division_id)
+      where p.game->>'status' = 'cancelled' and side.division_id = any(${ids}::text[])
 
       union all
       select e.division_id, e.team_id, (e.start_at at time zone e.timezone)::date, 'practice'
@@ -227,23 +239,42 @@ async function noticeTeams(
   })
 }
 
+/**
+ * Sends the divisions' summaries and releases their waiting approvals: a
+ * league's own, or with `runLeagueIds` also those of the leagues scheduled
+ * with it. The person administers every league whose divisions are sent.
+ */
 export async function sendSchedules(
   db: Db,
   actor: Actor,
   leagueId: string,
   divisionIds: string[],
-  clock: Clock = realClock
+  clock: Clock = realClock,
+  runLeagueIds: readonly string[] = []
 ): Promise<{ teams: number; released: number }> {
   return await atomic(db, async trx => {
-    await lockScheduleForWrite(trx, actor, leagueId)
     const ids = [...new Set(divisionIds)].sort()
+    // Which of the run's leagues to lock, read before the lock; the
+    // divisions are read again under it.
+    const named = new Set(
+      runLeagueIds.length === 0
+        ? []
+        : (await divisionRows(trx, ids)).map(division => division.league_id)
+    )
+    const leagueIds = [leagueId, ...runLeagueIds.filter(id => named.has(id))]
+    await lockLeaguesForWrite(trx, actor, leagueIds)
     const divisions = await divisionRows(trx, ids)
+    const sending = new Set<string | null>(leagueIds)
     if (
       ids.length === 0 ||
       divisions.length !== ids.length ||
-      divisions.some(s => s.league_id !== leagueId)
+      divisions.some(division => !sending.has(division.league_id))
     )
-      throw badRequest('Choose divisions of this league')
+      throw badRequest(
+        runLeagueIds.length === 0
+          ? 'Choose divisions of this league'
+          : 'Choose divisions of this run.'
+      )
     const now = clock.now()
     const released = await release(trx, ids, now)
     const teams = await noticeTeams(trx, actor, ids, now)

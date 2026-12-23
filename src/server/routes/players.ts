@@ -423,6 +423,7 @@ export function playerRoutes(
             team
           }))
         )
+        const creditTeam = sql.ref('credit.team_id')
         // Worked out once, as one set over every credited play, not for
         // each play of each batch the page reads.
         const counting = await sql<{ id: string }>`
@@ -436,8 +437,10 @@ export function playerRoutes(
             await elsewhereDivisions(db, { divisionId }),
             'credit_member'
           )}
-            on ${statDivisionOn('credit_member', sql.ref('credit.team_id'))}
-          where ${countedDivision('credit_member')} = ${divisionId}`.execute(db)
+            on ${statDivisionOn('credit_member', creditTeam)}
+          where ${countedDivision('credit_member', creditTeam)} = ${divisionId}`.execute(
+          db
+        )
         const counts = sql<boolean>`events.id = any(${counting.rows.map(row => row.id)}::text[])`
         plays = plays.where(
           teamId == null

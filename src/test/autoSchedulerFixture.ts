@@ -97,6 +97,18 @@ async function seedTeamsAndGames(
     })
     .where('id', '=', f.divisionA)
     .execute()
+  // The Auto-Scheduler schedules only a league with a season.
+  await f.h.db
+    .insertInto('seasons')
+    .values({
+      id: 'szn_autoScheduler',
+      league_id: f.leagueA,
+      name: 'Spring',
+      starts_on: DIVISION_STARTS_ON,
+      ends_on: DIVISION_ENDS_ON,
+      timezone: DIVISION_TIMEZONE
+    })
+    .execute()
   // The account harness's own team is also called Demo Hawks; rename it so
   // the fixture's lists hold one Hawks.
   await f.h.db
