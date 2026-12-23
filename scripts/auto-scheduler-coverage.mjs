@@ -278,6 +278,7 @@ const appSuites = [
   // The setting rows those screens hold, and the umpire screen's beside them.
   'src/app/components/settings/settingRows.test.tsx',
   'src/app/umpires/notificationsScreen.test.tsx',
+  'src/app/umpires/management.test.tsx',
   // Their buttons, eased as a write holds them.
   'src/app/components/EasedHolds.test.tsx',
   // The confirmation those screens ask.
@@ -364,6 +365,7 @@ const appSuites = [
   'src/app/components/ChoiceSheet.test.tsx',
   'src/app/components/Reveal.test.tsx',
   'src/app/components/Moved.test.tsx',
+  'src/app/components/presenceMotion.test.tsx',
   'src/app/components/modalPresence.test.tsx',
   'src/app/components/SuccessToast.test.tsx',
   // The table typed in place, and the preferred practice times on it.
@@ -499,7 +501,7 @@ function run(command, args, extraEnv = {}) {
   if (result.status !== 0) failedSuites.push(`${command} ${args.join(' ')}`)
 }
 function git(args) {
-  const result = spawnSync('git', args, { encoding: 'utf8' })
+  const result = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 1e9 })
   if (result.status !== 0) throw new Error(result.stderr)
   return result.stdout
 }
