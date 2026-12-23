@@ -119,7 +119,7 @@ async function stored(
   }
 }
 
-async function shown(run: Roster, label: string): Promise<void> {
+export async function shown(run: Roster, label: string): Promise<void> {
   // A player's settings can take a while to open on a cold phone.
   await run.s.shown(
     literal(label),
@@ -137,7 +137,7 @@ async function screenNodes(run: Roster): Promise<Node[]> {
  * rather than a heading that reads the same, a roster row by its
  * edit-settings entry, else the last button or field of that name.
  */
-async function press(run: Roster, label: string): Promise<void> {
+export async function press(run: Roster, label: string): Promise<void> {
   const { s } = run
   await s.m.waitForAnimationToEnd({ timeout: 3000 })
   const matches = (await s.nodes()).filter(node => {
@@ -175,7 +175,7 @@ async function press(run: Roster, label: string): Promise<void> {
  * scoring screen the score link opened, to Your Home (sweep 11, names, after
  * Jose Altuve's Save). In the app, Back is the header's alone.
  */
-async function pageBack(s: Scorer): Promise<void> {
+export async function pageBack(s: Scorer): Promise<void> {
   if (s.native) {
     await s.tap('Back')
     return
@@ -353,7 +353,7 @@ async function reach(run: Roster, label: string): Promise<void> {
 }
 
 /** A player's row on the roster, once the roster has loaded and he is clear. */
-async function tapPlayer(run: Roster, label: string): Promise<void> {
+export async function tapPlayer(run: Roster, label: string): Promise<void> {
   const loading = async (): Promise<boolean> =>
     (await run.s.nodes()).some(
       node =>
@@ -485,7 +485,7 @@ async function keyboardAway(run: Roster): Promise<void> {
 }
 
 /** The open game's scoring screen and its Set Team Rosters. */
-async function openRosters(run: Roster): Promise<void> {
+export async function openRosters(run: Roster): Promise<void> {
   const { s } = run
   await s.open(`games/${run.game}/score`)
   try {
@@ -503,7 +503,7 @@ async function openRosters(run: Roster): Promise<void> {
   await pause(1500)
 }
 
-async function menuRosters(run: Roster): Promise<void> {
+export async function menuRosters(run: Roster): Promise<void> {
   const { s } = run
   for (let attempt = 0; attempt < 6; attempt++) {
     if ((await s.find('Set Team Rosters')) != null) break
@@ -1410,6 +1410,8 @@ export default defineHarness({
     "A scorekeeper edits the roster and players' settings from the scoring screen without losing the book",
   kind: 'e2e',
   covers: [
+    'src/app/navigation/scoringPlayerReturn.ts',
+    'src/app/navigation/useAddressBar.ts',
     'src/app/scoring/ScoringScreen.tsx',
     'src/app/scoring/scoringRosterEdit.ts',
     'src/app/scoring/PlayerEntrySheet.tsx',

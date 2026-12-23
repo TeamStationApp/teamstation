@@ -3,6 +3,11 @@ import { useEffect } from 'react'
 import { type ClearedFrame, frameMatchesPath, suffixDropCount } from './history'
 import { noteHistoryMove } from './historyMotion'
 import { parseRoute, type Route, routePath, withoutTab } from './routes'
+import {
+  originIn,
+  sameScoringPlayer,
+  stepsToScoring
+} from './scoringPlayerReturn'
 
 let guard:
   | {
@@ -82,6 +87,40 @@ export function seedRoute(_url: string | null | undefined): void {
   // The address bar is the state.
 }
 
+/** What an entry this app writes keeps in `history.state`. */
+function entryState(
+  index: number,
+  scoringOrigin?: number
+): { tsRouteIndex: number; tsScoringOrigin?: number } {
+  return scoringOrigin == null
+    ? { tsRouteIndex: index }
+    : { tsRouteIndex: index, tsScoringOrigin: scoringOrigin }
+}
+
+/**
+ * The scoring screen `route` was opened from, by its index, when the address
+ * bar shows that player and the entry kept it.
+ */
+export function savedScoringOrigin(route: Route): number | undefined {
+  if (typeof window === 'undefined') return undefined
+  const shown = parseRoute(window.location.pathname, window.location.search)
+  return sameScoringPlayer(shown, route)
+    ? originIn(window.history.state)
+    : undefined
+}
+
+/**
+ * Writes `route` over the current entry. A player's other tab or filter keeps
+ * the entry's way back to scoring; any other page drops it.
+ */
+function replaceEntry(
+  route: Route,
+  path: string,
+  scoringOrigin = savedScoringOrigin(route)
+): void {
+  window.history.replaceState(entryState(position, scoringOrigin), '', path)
+}
+
 /** Where the address bar currently points. */
 export function currentRoute(): Route {
   if (typeof window === 'undefined') return { name: 'home' }
@@ -108,8 +147,16 @@ export function currentRoute(): Route {
  * `replace` is for a route that corrects the one already there — landing on
  * `/` and resolving it to the home screen — so it does not leave a step in
  * the history that Back would walk into.
+ *
+ * `scoringOrigin` is the index of the scoring screen a player's page was
+ * opened from. The entry keeps it, so Back still finds that screen after a
+ * reload.
  */
-export function showRoute(route: Route, replace = false): void {
+export function showRoute(
+  route: Route,
+  replace = false,
+  scoringOrigin?: number
+): void {
   if (typeof window === 'undefined') return
   initializeHistory()
   const path = routePath(route)
@@ -128,10 +175,10 @@ export function showRoute(route: Route, replace = false): void {
     return
   }
   if (replace) {
-    window.history.replaceState({ tsRouteIndex: position }, '', path)
+    replaceEntry(route, path, scoringOrigin)
     noteTrail(path)
   } else {
-    window.history.pushState({ tsRouteIndex: ++position }, '', path)
+    window.history.pushState(entryState(++position, scoringOrigin), '', path)
     noteTrail(path)
     trail.length = position + 1
   }
@@ -264,10 +311,40 @@ export function scoringOriginHistory(): number {
   initializeHistory()
   return position
 }
+
+/** A step back to scoring has not landed yet. */
+let returning = false
+
+/**
+ * How long a step may take to land. A busy phone lands one well inside a
+ * second, so two still hold off a quick second press; a step the browser
+ * drops leaves Back dead no longer than that.
+ */
+const LANDING_MS = 2000
+
+/**
+ * Back to the scoring screen a player's page was opened from. The step lands
+ * later, and another press meanwhile would add a step of its own and go past
+ * that screen, so it does nothing. A page Safari restores from its cache may
+ * have no `popstate` left to come: its `pageshow` ends the wait, which the one
+ * after an ordinary load does not. With neither, the wait ends by itself.
+ */
 export function backFromScoringPlayer(origin?: number): boolean {
-  const steps =
-    origin == null ? 1 : Math.max(1, (indexOfHistory() ?? position) - origin)
-  window.history.go(-steps)
+  if (returning) return false
+  returning = true
+  const landed = (): void => {
+    returning = false
+    window.clearTimeout(timer)
+    window.removeEventListener('popstate', landed)
+    window.removeEventListener('pageshow', restored)
+  }
+  const restored = (event: PageTransitionEvent): void => {
+    if (event.persisted) landed()
+  }
+  const timer = window.setTimeout(landed, LANDING_MS)
+  window.addEventListener('popstate', landed)
+  window.addEventListener('pageshow', restored)
+  window.history.go(-stepsToScoring(indexOfHistory() ?? position, origin))
   return false
 }
 
@@ -297,7 +374,7 @@ export function useBrowserBack(
         const path = routePath(route)
         noteTrail(path)
         trail.length = position + 1
-        window.history.replaceState({ tsRouteIndex: position }, '', path)
+        replaceEntry(route, path)
         return
       }
       if (restoring != null) {

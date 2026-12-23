@@ -8,7 +8,11 @@ import { TeamStationClient } from '../common/api'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { App } from './App'
-import { currentRoute, showRoute } from './navigation/useAddressBar'
+import {
+  currentRoute,
+  scoringOriginHistory,
+  showRoute
+} from './navigation/useAddressBar'
 import { ServerScoringSource } from './scoring/scoringSource'
 
 const settle = async (): Promise<void> => {
@@ -81,9 +85,17 @@ const waitFor = async (check: () => boolean): Promise<void> => {
   while (!check() && Date.now() < deadline) await settle()
   expect(check()).equals(true)
 }
+/**
+ * The app on a game's scoring screen, with the game's page beneath it in the
+ * history. `reload` stands in for the browser's Reload: the app is mounted
+ * again on the same history entry, with none of its React state. Unlike a real
+ * Reload it keeps what the modules hold, such as the address bar's `trail` and
+ * `position`, so a Back that came to depend on those would still pass here.
+ */
 const withScoringApp = async (
   check: (
-    fixture: Awaited<ReturnType<typeof rosterEditFixture>>
+    fixture: Awaited<ReturnType<typeof rosterEditFixture>>,
+    reload: () => Promise<void>
   ) => Promise<void>,
   prepare?: (
     fixture: Awaited<ReturnType<typeof rosterEditFixture>>
@@ -94,16 +106,26 @@ const withScoringApp = async (
   showRoute({ name: 'scoreGame', gameId: fixture.gameId })
   const host = document.createElement('div')
   document.body.append(host)
-  const root = createRoot(host)
-  try {
-    await prepare?.(fixture)
+  let root = createRoot(host)
+  const start = async (): Promise<void> => {
     await act(async () => {
       root.render(<App apiBaseUrl={fixture.url + '/api/v1'} />)
     })
+  }
+  const reload = async (): Promise<void> => {
+    await act(async () => {
+      root.unmount()
+    })
+    root = createRoot(host)
+    await start()
+  }
+  try {
+    await prepare?.(fixture)
+    await start()
     await waitFor(
       () => document.querySelector('[aria-label="Open scoring menu"]') != null
     )
-    await check(fixture)
+    await check(fixture, reload)
   } finally {
     fixture.pauseSettings(false)
     fixture.pauseSettingsResponses(false)
@@ -125,6 +147,42 @@ const openEditor = async (): Promise<void> => {
       document.querySelector('[aria-label="Loading team roster"]') == null &&
       document.querySelector('[aria-label^="Mookie Betts,"]') != null
   )
+}
+
+/**
+ * Waits for the open editor's roster after Back. The sheet reads the roles
+ * again behind the rows it shows, and until that lands a row ignores a press.
+ */
+const rosterReady = async (): Promise<void> => {
+  await waitFor(
+    () =>
+      document.body.textContent?.includes('Tap player to edit.') === true &&
+      [...document.querySelectorAll('[role="button"][aria-label]')].some(
+        node =>
+          node.getAttribute('aria-label')?.startsWith('Mookie Betts,') ===
+            true && node.getAttribute('aria-disabled') !== 'true'
+      )
+  )
+}
+
+/** The history entry on show, by the index the app gave it. */
+const historyIndex = (): unknown => window.history.state?.tsRouteIndex
+const settingsShown = async (): Promise<void> => {
+  await waitFor(
+    () => document.body.textContent?.includes('JERSEY NUMBER') === true
+  )
+}
+/** Runs `step`, then waits for the address to move. */
+const moved = async (step: () => Promise<void>): Promise<void> => {
+  const left = window.location.href
+  await step()
+  await waitFor(() => window.location.href !== left)
+  await settle()
+}
+const browserBack = async (): Promise<void> => {
+  await act(async () => {
+    window.history.back()
+  })
 }
 
 describe('actual App scoring player Settings return', function () {
@@ -488,6 +546,122 @@ describe('actual App scoring player Settings return', function () {
         onTeam: 'away',
         tab: 'stats'
       })
+    })
+  })
+  it('returns to the scoring screen from player Settings that were reloaded', async function () {
+    await withScoringApp(async (fixture, reload) => {
+      await openEditor()
+      const scoring = historyIndex()
+      await press('Mookie Betts,')
+      await settingsShown()
+      await reload()
+      await settingsShown()
+      await moved(async () => {
+        await press('Back')
+      })
+      expect(currentRoute()).deep.equals({
+        name: 'scoreGame',
+        gameId: fixture.gameId
+      })
+      expect(historyIndex()).equals(scoring)
+      await waitFor(
+        () => document.querySelector('[aria-label="Open scoring menu"]') != null
+      )
+      // The editor went with the page that was reloaded.
+      expect(document.body.textContent).not.includes('Tap player to edit.')
+    })
+  })
+  for (const [whose, back] of [
+    [
+      "the page's",
+      async () => {
+        await press('Back')
+      }
+    ],
+    ["the browser's", browserBack]
+  ] as const)
+    it(`returns to the scoring screen by ${whose} Back after a reload and a change of tab`, async function () {
+      await withScoringApp(async (fixture, reload) => {
+        await openEditor()
+        const scoring = historyIndex()
+        await press('Mookie Betts,')
+        await settingsShown()
+        await reload()
+        await settingsShown()
+        const player = historyIndex()
+        await press('Stats')
+        const stats = historyIndex()
+        await moved(back)
+        expect(currentRoute()).deep.equals({
+          name: 'scoreGame',
+          gameId: fixture.gameId
+        })
+        expect(historyIndex()).equals(scoring)
+        expect(stats, 'the tab adds no entry').equals(player)
+        await waitFor(
+          () =>
+            document.querySelector('[aria-label="Open scoring menu"]') != null
+        )
+      })
+    })
+  it('adds an entry for a tab, and goes Back to Home, from a player opened by a link', async function () {
+    await withScoringApp(async (_fixture, reload) => {
+      showRoute({
+        name: 'player',
+        userId: userIdOfGumbo(100),
+        onTeam: 'away',
+        tab: 'settings'
+      })
+      const linked = scoringOriginHistory()
+      await reload()
+      await settingsShown()
+      await press('Stats')
+      expect(historyIndex()).equals(linked + 1)
+      await moved(async () => {
+        await press('Back')
+      })
+      expect(currentRoute()).deep.equals({ name: 'home' })
+    })
+  })
+  it('returns to the roster from each of two visits', async function () {
+    await withScoringApp(async () => {
+      await openEditor()
+      const scoring = historyIndex()
+      for (let visit = 0; visit < 2; visit++) {
+        await press('Mookie Betts,')
+        await settingsShown()
+        await moved(async () => {
+          await press('Back')
+        })
+        expect(historyIndex()).equals(scoring)
+        await rosterReady()
+      }
+    })
+  })
+  it('returns to the roster when Back is pressed again while the first is landing', async function () {
+    await withScoringApp(async fixture => {
+      await openEditor()
+      const scoring = historyIndex()
+      await press('Mookie Betts,')
+      await settingsShown()
+      const back = document.querySelector<HTMLElement>('[aria-label="Back"]')!
+      expect(back).not.equals(null)
+      await moved(async () => {
+        await act(async () => {
+          back.click()
+          // A turn later the first step has its target but has not moved yet.
+          window.setTimeout(() => {
+            back.click()
+          }, 0)
+        })
+      })
+      await settle()
+      expect(currentRoute()).deep.equals({
+        name: 'scoreGame',
+        gameId: fixture.gameId
+      })
+      expect(historyIndex()).equals(scoring)
+      expect(document.body.textContent).includes('Tap player to edit.')
     })
   })
   it('restores a scrolled web roster after visiting player Settings', async function () {
