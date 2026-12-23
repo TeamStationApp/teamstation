@@ -4,7 +4,7 @@ import {
   presignGetUrl,
   type ReadOnlySpaceSource
 } from './presign'
-import { videoKey, type VideoPath, videoPrefix } from './videoPrefix'
+import { videoKey, type VideoPath } from './videoPrefix'
 
 /**
  * Serving a video that lives in the Space.
@@ -194,12 +194,20 @@ export function mediaVariant(
 
 const SIGNING_WINDOW_MS = 15 * 60_000
 
+/** How long after its last good read an open master may stand in for a failed one. */
+const MASTER_KEPT_MS = 60 * 60_000
+
+/** How long a read may take before an open master already held is served. */
+const MASTER_WAIT_MS = 1000
+
 /**
  * Shared by the viewers on one API worker, including their in-flight reads.
  *
  * An open `index.m3u8` comes from Valkey when the worker follows live
  * playlists there (`LivePlaylists`), each line rewritten once; otherwise, or
- * while Valkey cannot give it, from the Space, at most once a second.
+ * while Valkey cannot give it, from the Space, at most once a second. An open
+ * `master.m3u8` always comes from the Space, at most once a second; while the
+ * Space cannot answer, or is slow to, the last one read is served.
  */
 export class SpacePlayback {
   readonly playlists: PlaylistCache
@@ -207,6 +215,9 @@ export class SpacePlayback {
   readonly following?: LivePlaylists
   private window = -1
   private readonly signed = new Map<string, string>()
+  /** Open videos' masters as last read, by object key, for a failing Space. */
+  private readonly masters = new Map<string, { at: number; body: string }>()
+  /** Reads of open videos' playlists, by object key. */
   private readonly open = new Map<
     string,
     { at: number; body: Promise<string | undefined> }
@@ -292,23 +303,57 @@ export class SpacePlayback {
     file: string,
     verified: boolean
   ): Promise<string | undefined> {
-    if (file !== 'index.m3u8' || verified)
+    // An open video's playlists change: its media playlist as it grows, its
+    // master when a part with new needs is published. Neither is kept.
+    if (verified || (file !== 'index.m3u8' && file !== 'master.m3u8'))
       return await this.playlists.get(video, file)
     const at = this.now()
-    const prefix = videoPrefix(video)
-    const held = this.open.get(prefix)
+    const key = spaceKey(video, file)
+    const held = this.open.get(key)
     if (held != null && at - held.at < 1000) return await held.body
     // An unresolved request stays shared even if the store takes over a second.
-    const pending = { at: Infinity, body: this.readOpen(video) }
-    this.open.set(prefix, pending)
-    try {
-      return await pending.body
-    } finally {
+    const read = this.readOpen(key, file).finally(() => {
       pending.at = this.now()
       // Bound retention of idle live entries without an additional timer.
-      for (const [id, entry] of this.open) {
-        if (this.now() - entry.at > 60_000) this.open.delete(id)
+      for (const [heldKey, entry] of this.open) {
+        if (this.now() - entry.at > 60_000) this.open.delete(heldKey)
       }
+      for (const heldKey of this.masters.keys()) this.keptMaster(heldKey)
+    })
+    const pending = { at: Infinity, body: this.orKeptMaster(key, read) }
+    this.open.set(key, pending)
+    return await pending.body
+  }
+
+  /** The open master last read, dropping one too old to stand in. */
+  private keptMaster(key: string): string | undefined {
+    const master = this.masters.get(key)
+    if (master == null) return undefined
+    if (this.now() - master.at <= MASTER_KEPT_MS) return master.body
+    this.masters.delete(key)
+    return undefined
+  }
+
+  /**
+   * What a read finds, or the master already held once the read is slow. The
+   * read goes on, still shared, and what it finds is held for the next one.
+   */
+  private async orKeptMaster(
+    key: string,
+    read: Promise<string | undefined>
+  ): Promise<string | undefined> {
+    const kept = this.keptMaster(key)
+    if (kept == null) return await read
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const slow = new Promise<string>(resolve => {
+      timer = setTimeout(() => {
+        resolve(kept)
+      }, MASTER_WAIT_MS)
+    })
+    try {
+      return await Promise.race([read, slow])
+    } finally {
+      clearTimeout(timer)
     }
   }
 
@@ -323,19 +368,31 @@ export class SpacePlayback {
     return result
   }
 
-  private async readOpen(video: VideoPath): Promise<string | undefined> {
-    const response = await spaceRead(
-      this.source,
-      presignGetUrl({
-        ...this.source.space,
-        key: spaceKey(video, 'index.m3u8'),
-        expiresSec: this.source.expiresSec
-      })
-    )
-    if (!response.ok) {
+  private async readOpen(
+    key: string,
+    file: string
+  ): Promise<string | undefined> {
+    try {
+      const response = await spaceRead(
+        this.source,
+        presignGetUrl({
+          ...this.source.space,
+          key,
+          expiresSec: this.source.expiresSec
+        })
+      )
+      if (response.ok) {
+        const body = await response.text()
+        if (file === 'master.m3u8')
+          this.masters.set(key, { at: this.now(), body })
+        return body
+      }
       await response.body?.cancel()
-      return undefined
+      // Gone is an answer; anything else is a Space that could not give one.
+      if (response.status === 404) this.masters.delete(key)
+    } catch (error) {
+      if (this.keptMaster(key) == null) throw error
     }
-    return await response.text()
+    return this.keptMaster(key)
   }
 }

@@ -201,6 +201,29 @@ describe('where a live playlist’s newest footage ends (U26)', function () {
       globalThis.fetch = real
     }
   })
+
+  it('reads it at the bare index.m3u8 a live video is answered with, and finds none in the master in front of it (U8)', async function () {
+    const hls = 'https://app.example.test/api/v1/videos/vid_demo0001/hls'
+    const served: Record<string, string> = {
+      [`${hls}/index.m3u8?t=abc`]:
+        '#EXTM3U\n#EXTINF:4.0,\na.m4s\n#EXTINF:2.5,\nb.m4s\n',
+      [`${hls}/master.m3u8?t=abc`]:
+        '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,CODECS="hvc1.1.6.L120.90,mp4a.40.2"\nindex.m3u8?t=abc\n'
+    }
+    const real = globalThis.fetch
+    const asked: string[] = []
+    globalThis.fetch = (async (url: string) => {
+      asked.push(url)
+      return new Response(served[url])
+    }) as typeof fetch
+    try {
+      expect(await readRealEndSec(`${hls}/index.m3u8?t=abc`)).equals(6.5)
+      expect(await readRealEndSec(`${hls}/master.m3u8?t=abc`)).equals(undefined)
+      expect(asked).deep.equals(Object.keys(served))
+    } finally {
+      globalThis.fetch = real
+    }
+  })
 })
 
 describe('presigned live origin timing', function () {

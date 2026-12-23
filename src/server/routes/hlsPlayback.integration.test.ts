@@ -166,6 +166,70 @@ describe('playback through an API node without media files', function () {
     expect(reads).length(0)
   })
 
+  it('serves an open video’s master fresh with max-age=1, and its final one with max-age=3600 once verified', async () => {
+    const id = 'vid_open'
+    await f.h.db
+      .insertInto('videos')
+      .values({
+        id,
+        title: 'Demo camera',
+        game_id: 'gam_origin',
+        kind: 'live',
+        status: 'live',
+        storage: 'spaces'
+      })
+      .execute()
+    const sized = (resolution: string): string =>
+      master.replace('BANDWIDTH=100000', `$&,RESOLUTION=${resolution}`)
+    const expectMaster = async (
+      resolution: string,
+      cacheControl: string
+    ): Promise<void> => {
+      const response = await hls(id, 'master.m3u8')
+      expect(response.status).equals(200)
+      expect(response.headers.get('cache-control')).equals(cacheControl)
+      const body = await response.text()
+      expect(body).contains(`RESOLUTION=${resolution}\n`)
+      expect(body).contains(`/api/v1/videos/${id}/hls/index.m3u8?t=`)
+    }
+    const expectPlayback = async (): Promise<void> => {
+      const response = await f.h.request(
+        'GET',
+        `/videos/${id}/playback`,
+        undefined,
+        105
+      )
+      expect(response.status).equals(200)
+      expect((await response.json()).url).contains('/hls/index.m3u8?t=')
+    }
+    await put(id, 'index.m3u8', index)
+    await put(id, 'master.m3u8', sized('640x360'))
+    await expectPlayback()
+    await expectMaster('640x360', 'private, max-age=1')
+
+    await put(id, 'master.m3u8', sized('1280x720'))
+    await new Promise(resolve => setTimeout(resolve, 1050))
+    reads.length = 0
+    await Promise.all(
+      Array.from({ length: 8 }, async () => {
+        await expectMaster('1280x720', 'private, max-age=1')
+      })
+    )
+    expect(reads.filter(path => path.endsWith('/master.m3u8'))).length(1)
+
+    await put(id, 'master.m3u8', sized('1920x1080'))
+    await f.h.db
+      .updateTable('videos')
+      .set({ spaces_verified_at: new Date() })
+      .where('id', '=', id)
+      .execute()
+    await expectMaster('1920x1080', 'private, max-age=3600')
+    await expectPlayback()
+    reads.length = 0
+    await expectMaster('1920x1080', 'private, max-age=3600')
+    expect(reads).length(0)
+  })
+
   it('checks tokens and current visibility before returning cached playlists', async () => {
     expect((await hls('vid_live', 'index.m3u8', 'invalid')).status).equals(403)
     expect((await hls('vid_live', 'anything.m3u8')).status).equals(404)

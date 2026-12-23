@@ -7,6 +7,7 @@ import { observeLiveStalls } from './liveStallDiagnostics'
 import { recoverLiveStalls } from './liveStallRecovery'
 import { joinLiveOnFirstPlay, LIVE_DELAY_SEC } from './liveStart'
 import { AHEAD_SEC, BEHIND_SEC } from './multiCam/buffering'
+import { masterPlaylistUrl } from './nativePlaylist'
 import { HEVC_TYPE } from './playable'
 import {
   markSeek,
@@ -981,7 +982,7 @@ export function attachNativeHls(
   const onWallMapping = intent?.onWallMapping
   const stopDates =
     onWallMapping == null ? undefined : reportStartDate(video, onWallMapping)
-  video.src = url
+  video.src = masterPlaylistUrl(url)
   playbackOf(video)?.sourceSet()
   held.landing =
     gridTile && intent != null
