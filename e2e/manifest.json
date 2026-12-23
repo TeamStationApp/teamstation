@@ -55642,6 +55642,147 @@
       "file": "e2e/tests/schedule/sponsors/rows.e2e.ts"
     },
     {
+      "id": "schedule/tbd-opponent/motion#cards",
+      "title": "The sheet before scoring a TBD game, the game form and its pickers, and the cards that show the game move from state to state",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/OpenSideGate.tsx",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/TeamSelectorScene.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/FieldPickerScene.tsx",
+        "src/app/screens/EventDetailsForm.tsx",
+        "src/app/screens/GroupGameSchedule.tsx",
+        "src/app/components/EventScheduleFields.tsx",
+        "src/app/components/FadingText.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/components/Sheet.tsx",
+        "src/server/dev/fixtures/tbdOpponent.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "tbd-opponent"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "sendsNoMail": true,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/tbd-opponent/motion",
+      "file": "e2e/tests/schedule/tbd-opponent/motion.e2e.ts"
+    },
+    {
+      "id": "schedule/tbd-opponent/motion#form",
+      "title": "The sheet before scoring a TBD game, the game form and its pickers, and the cards that show the game move from state to state",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/OpenSideGate.tsx",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/TeamSelectorScene.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/FieldPickerScene.tsx",
+        "src/app/screens/EventDetailsForm.tsx",
+        "src/app/screens/GroupGameSchedule.tsx",
+        "src/app/components/EventScheduleFields.tsx",
+        "src/app/components/FadingText.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/components/Sheet.tsx",
+        "src/server/dev/fixtures/tbdOpponent.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "tbd-opponent"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "sendsNoMail": true,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/tbd-opponent/motion",
+      "file": "e2e/tests/schedule/tbd-opponent/motion.e2e.ts"
+    },
+    {
+      "id": "schedule/tbd-opponent/motion#sheet",
+      "title": "The sheet before scoring a TBD game, the game form and its pickers, and the cards that show the game move from state to state",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/OpenSideGate.tsx",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/TeamSelectorScene.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/FieldPickerScene.tsx",
+        "src/app/screens/EventDetailsForm.tsx",
+        "src/app/screens/GroupGameSchedule.tsx",
+        "src/app/components/EventScheduleFields.tsx",
+        "src/app/components/FadingText.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/components/Sheet.tsx",
+        "src/server/dev/fixtures/tbdOpponent.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "tbd-opponent"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "sendsNoMail": true,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/tbd-opponent/motion",
+      "file": "e2e/tests/schedule/tbd-opponent/motion.e2e.ts"
+    },
+    {
       "id": "schedule/tbd-opponent/schedule-later#assign-later",
       "title": "Create Game can leave a team as TBD, and Game Settings names it later through the usual approval",
       "kind": "e2e",
@@ -55818,6 +55959,96 @@
       "file": "e2e/tests/schedule/tbd-opponent/schedule-later.e2e.ts"
     },
     {
+      "id": "schedule/tbd-opponent/score-later#both-tbd-score-button",
+      "title": "Scoring a game whose team is TBD first plays it against a placeholder named TBD, and a named game makes none",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/OpenSideGate.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/scoringSource.ts",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/server/games/openSides.ts",
+        "src/common/openSides.ts",
+        "src/server/dev/fixtures/tbdOpponent.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "tbd-opponent"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "sendsNoMail": true,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "blank-screen",
+        "hidden-element"
+      ],
+      "manual": false,
+      "spec": "schedule/tbd-opponent/score-later",
+      "file": "e2e/tests/schedule/tbd-opponent/score-later.e2e.ts"
+    },
+    {
+      "id": "schedule/tbd-opponent/score-later#coach-sets-lineup",
+      "title": "Scoring a game whose team is TBD first plays it against a placeholder named TBD, and a named game makes none",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/OpenSideGate.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/scoringSource.ts",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/server/games/openSides.ts",
+        "src/common/openSides.ts",
+        "src/server/dev/fixtures/tbdOpponent.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "tbd-opponent"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "sendsNoMail": true,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "blank-screen",
+        "hidden-element"
+      ],
+      "manual": false,
+      "spec": "schedule/tbd-opponent/score-later",
+      "file": "e2e/tests/schedule/tbd-opponent/score-later.e2e.ts"
+    },
+    {
       "id": "schedule/tbd-opponent/score-later#named-game",
       "title": "Scoring a game whose team is TBD first plays it against a placeholder named TBD, and a named game makes none",
       "kind": "e2e",
@@ -55825,6 +56056,8 @@
         "src/app/scoring/OpenSideGate.tsx",
         "src/app/scoring/ScoringScreen.tsx",
         "src/app/scoring/scoringSource.ts",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
         "src/server/games/openSides.ts",
         "src/common/openSides.ts",
         "src/server/dev/fixtures/tbdOpponent.ts"
@@ -55868,6 +56101,8 @@
         "src/app/scoring/OpenSideGate.tsx",
         "src/app/scoring/ScoringScreen.tsx",
         "src/app/scoring/scoringSource.ts",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
         "src/server/games/openSides.ts",
         "src/common/openSides.ts",
         "src/server/dev/fixtures/tbdOpponent.ts"
@@ -55911,6 +56146,8 @@
         "src/app/scoring/OpenSideGate.tsx",
         "src/app/scoring/ScoringScreen.tsx",
         "src/app/scoring/scoringSource.ts",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
         "src/server/games/openSides.ts",
         "src/common/openSides.ts",
         "src/server/dev/fixtures/tbdOpponent.ts"

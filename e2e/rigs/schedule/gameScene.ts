@@ -2,7 +2,7 @@ import { expect } from 'chai'
 
 import type { TeamStationClient } from '../../../src/common/api'
 import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
-import { eventually } from '../../core/readback'
+import type { MotionPage } from '../../core/motion'
 import { BlockedError } from '../../core/result'
 import type { E2eContext, WebSession } from '../../core/spec'
 import { clearSignInLimits, PHONE_WINDOW } from '../coach/coachApp'
@@ -163,16 +163,28 @@ export async function apiGet(api: StackApi, path: string): Promise<unknown> {
   return await response.json()
 }
 
-/** A game proposed through the API, answered at once. */
-export async function proposed(
+/** A person or a season's administrator proposing a game through the API. */
+interface Proposed {
+  id: string
+  status: string
+  gameId: string | null
+}
+
+/**
+ * Proposes a game through the API, `days` after the scenarios' own date, as
+ * Create Game sends it: accepted at once, or waiting for the other team.
+ */
+export async function propose(
   api: StackApi,
   world: FixtureManifest,
   sender: { kind: 'team' | 'season'; id: string },
   sides: { home: string | null; away: string | null },
-  key: string
-): Promise<string> {
+  key: string,
+  days = 0
+): Promise<Proposed> {
   const start = new Date(`${gameDate()}T18:30:00-07:00`)
-  const { status, answer } = await apiSend(api, 'POST', '/game-requests', {
+  start.setUTCDate(start.getUTCDate() + days)
+  return await api.client.proposeGame({
     sender,
     ...(sender.kind === 'team' ? { initiatingTeamId: sender.id } : {}),
     idempotencyKey: `${key}-${world.nonce}`,
@@ -188,10 +200,118 @@ export async function proposed(
       status: 'scheduled'
     }
   })
-  expect(status, JSON.stringify(answer)).equals(201)
-  const made = answer as { status: string; gameId: string }
+}
+
+/** A game proposed through the API, answered at once: its id. */
+export async function proposed(
+  ...args: Parameters<typeof propose>
+): Promise<string> {
+  const made = await propose(...args)
   expect(made.status, 'accepted at once').equals('accepted')
-  return made.gameId
+  return made.gameId!
+}
+
+/**
+ * Names an open side of a season's game through the API, as Game Settings
+ * sends the change for the season's administrator: accepted at once.
+ */
+export async function nameSide(
+  api: StackApi,
+  world: FixtureManifest,
+  gameId: string,
+  named: { homeTeamId?: string; awayTeamId?: string }
+): Promise<void> {
+  const loaded = await api.client.gameScheduling(gameId)
+  const made = await api.client.proposeGame({
+    sender: { kind: 'season', id: world.ids.season },
+    gameId,
+    expected: loaded.version,
+    idempotencyKey: `name-${Object.keys(named).join('-')}-${gameId}`,
+    game: { ...loaded.game, ...named }
+  })
+  expect(made.status, 'the side named at once').equals('accepted')
+}
+
+/** The field's positions, each made-up player's in batting order. */
+const POSITIONS = ['P', 'C', '1B', '2B', 'SS', '3B', 'LF', 'CF', 'RF'] as const
+
+/**
+ * Gives a side nine guests and a lineup of them through the API, as the
+ * scoring screen saves it, and answers the side's team.
+ */
+export async function lineUpGuests(
+  api: StackApi,
+  gameId: string,
+  side: 'home' | 'away',
+  name: string
+): Promise<string | null> {
+  const guests = []
+  for (const [i, position] of POSITIONS.entries())
+    guests.push(
+      await api.client.createGuestPlayer(gameId, side, {
+        firstName: name,
+        lastName: String(i + 1),
+        jersey: String(i + 1),
+        positions: [position],
+        bats: 'right',
+        throws: 'right'
+      })
+    )
+  const read = await api.client.gameLineups(gameId)
+  const saved = await api.client.saveLineups(gameId, {
+    side,
+    base: read.digest,
+    players: guests.map(guest => ({
+      gumboId: guest.gumboId,
+      fullName: guest.shortName,
+      jersey: guest.jersey ?? ''
+    })),
+    battingOrder: guests.map((_, i) => i),
+    defense: Object.fromEntries(POSITIONS.map((position, i) => [position, i]))
+  })
+  return saved[side].teamId
+}
+
+/**
+ * Scores the game's first plate appearance through the API, a walk, and the
+ * next batter's first pitch, which closes it, as the scoring screen saves
+ * them: in one save that carries their scoring record.
+ */
+export async function scoreWalk(api: StackApi, gameId: string): Promise<void> {
+  const { ScoringSession } = await import('../../../src/common/scoring/session')
+  const { startingSetup, teamsOf } =
+    await import('../../../src/common/scoring/startingSetup')
+  const { withNamedSides } = await import('../../../src/common/openSides')
+  const { client } = api
+  const game = withNamedSides(await client.game(gameId))
+  const [away, home] = await Promise.all([
+    client.roster(game.awayTeamId),
+    client.roster(game.homeTeamId)
+  ])
+  const session = await ScoringSession.open(
+    {
+      load: async id => await client.gameEvents(id),
+      save: async (id, change) => await client.saveGameEvents(id, change)
+    },
+    gameId,
+    {
+      gamePk: gameId,
+      teams: teamsOf(game),
+      setup: startingSetup(game, away, home),
+      fenceDistanceFt: game.fenceDistanceFt
+    },
+    { setTimer: () => null, clearTimer: () => undefined }
+  )
+  try {
+    for (let i = 0; i < 5; i++)
+      expect(session.apply({ type: 'pitch', call: 'B' }).problems).deep.equals(
+        []
+      )
+    await session.flush()
+    if (session.problem != null) throw new Error(session.problem)
+  } finally {
+    session.close()
+  }
 }
 
 /** A phone-width Chromium signed in as `role` through the password form. */
@@ -199,54 +319,89 @@ export async function signedIn(
   ctx: E2eContext,
   role: string
 ): Promise<WebSession> {
-  const web = await ctx.browser(PHONE_WINDOW)
-  await web.m.openLink({ link: ctx.stack.origin })
-  await ctx.signIn(role, web.m)
-  return web
+  const session = await ctx.browser(PHONE_WINDOW)
+  await session.m.openLink({ link: ctx.stack.origin })
+  await ctx.signIn(role, session.m)
+  return session
 }
 
-export async function bodyText(web: WebSession): Promise<string> {
-  return await web.page.evaluate(() => document.body.innerText)
+/** Waits for `predicate`, run in the page, to answer true; `what` names it when it never does. */
+export async function until<A extends unknown[]>(
+  session: WebSession,
+  what: string,
+  timeout: number,
+  predicate: (...args: A) => boolean | Promise<boolean>,
+  ...args: A
+): Promise<void> {
+  try {
+    await session.web.waitFor(predicate, { timeout }, ...args)
+  } catch (error) {
+    const said = error instanceof Error ? error.message : String(error)
+    throw new Error(`Never came: ${what}. ${said}`)
+  }
+}
+
+export async function bodyText(session: WebSession): Promise<string> {
+  return await session.web.evaluate(() => document.body.innerText)
 }
 
 export async function sees(
-  web: WebSession,
+  session: WebSession,
   text: string,
   timeout = 30_000
 ): Promise<void> {
-  await eventually(async () => {
-    expect(await bodyText(web), `"${text}" on the page`).includes(text)
-  }, timeout)
+  await until(
+    session,
+    `"${text}" on the page`,
+    timeout,
+    (wanted: string) => document.body.innerText.includes(wanted),
+    text
+  )
+}
+
+/** Waits for `text` to be nowhere on the page. */
+export async function lost(
+  session: WebSession,
+  text: string,
+  timeout = 20_000
+): Promise<void> {
+  await until(
+    session,
+    `"${text}" gone from the page`,
+    timeout,
+    (wanted: string) => !document.body.innerText.includes(wanted),
+    text
+  )
 }
 
 /**
  * Waits for the page to be drawn as it will stay: its fonts and images
  * loaded, no web animation running, and two frames painted since.
  */
-export async function painted(web: WebSession): Promise<void> {
-  await eventually(async () => {
-    const settled = await web.page.evaluate(
-      async () =>
-        await new Promise<boolean>(resolve => {
-          const still = (): boolean =>
-            document.fonts.status === 'loaded' &&
-            [...document.images].every(image => image.complete) &&
-            document
-              .getAnimations()
-              .every(animation => animation.playState !== 'running')
-          if (!still()) {
-            resolve(false)
-            return
-          }
+export async function painted(session: WebSession): Promise<void> {
+  await until(
+    session,
+    'the page drawn and still',
+    15_000,
+    async () =>
+      await new Promise<boolean>(resolve => {
+        const still = (): boolean =>
+          document.fonts.status === 'loaded' &&
+          [...document.images].every(image => image.complete) &&
+          document
+            .getAnimations()
+            .every(animation => animation.playState !== 'running')
+        if (!still()) {
+          resolve(false)
+          return
+        }
+        requestAnimationFrame(() => {
           requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-              resolve(still())
-            })
+            resolve(still())
           })
         })
-    )
-    expect(settled, 'the page drawn and still').equals(true)
-  }, 15_000)
+      })
+  )
 }
 
 /**
@@ -254,105 +409,164 @@ export async function painted(web: WebSession): Promise<void> {
  * spot across two painted frames, so a sheet or scene sliding in has stopped.
  */
 export async function inPlace(
-  web: WebSession,
+  session: WebSession,
   css: string,
   timeout = 20_000
 ): Promise<void> {
-  await eventually(async () => {
-    const still = await web.page.evaluate(
-      async (selector: string) =>
-        await new Promise<boolean>(resolve => {
-          const where = (): string => {
-            const node = document.querySelector(selector)
-            if (node == null) return ''
-            const rect = node.getBoundingClientRect()
-            return [rect.x, rect.y, rect.width, rect.height].join(',')
-          }
-          const before = where()
+  await until(
+    session,
+    `${css} on the page and in place`,
+    timeout,
+    async (selector: string) =>
+      await new Promise<boolean>(resolve => {
+        const where = (): string => {
+          const node = document.querySelector(selector)
+          if (node == null) return ''
+          const rect = node.getBoundingClientRect()
+          return [rect.x, rect.y, rect.width, rect.height].join(',')
+        }
+        const before = where()
+        requestAnimationFrame(() => {
           requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-              resolve(before !== '' && where() === before)
-            })
+            resolve(before !== '' && where() === before)
           })
-        }),
-      css
-    )
-    expect(still, `${css} on the page and in place`).equals(true)
-  }, timeout)
+        })
+      }),
+    css
+  )
+}
+
+/** Waits for something on the page to match `css`. */
+export async function present(
+  session: WebSession,
+  css: string,
+  timeout = 20_000
+): Promise<void> {
+  await until(
+    session,
+    `${css} on the page`,
+    timeout,
+    (selector: string) => document.querySelector(selector) != null,
+    css
+  )
 }
 
 /** Waits for nothing on the page to match `css`. */
 export async function gone(
-  web: WebSession,
+  session: WebSession,
   css: string,
   timeout = 20_000
 ): Promise<void> {
-  await eventually(async () => {
-    const present = await web.page.evaluate(
-      (selector: string) => document.querySelector(selector) != null,
-      css
-    )
-    expect(present, `${css} gone`).equals(false)
-  }, timeout)
+  await until(
+    session,
+    `${css} gone`,
+    timeout,
+    (selector: string) => document.querySelector(selector) == null,
+    css
+  )
 }
 
 /** Opens `path` on the stack and waits for `title` as a heading. */
 export async function open(
   ctx: E2eContext,
-  web: WebSession,
+  session: WebSession,
   path: string,
   title?: string
 ): Promise<void> {
-  await web.m.openLink({ link: `${ctx.stack.origin}${path}` })
+  await session.m.openLink({ link: `${ctx.stack.origin}${path}` })
   if (title == null) return
-  await eventually(async () => {
-    const found = await web.page.evaluate(
-      (wanted: string) =>
-        [...document.querySelectorAll('[role="heading"],[aria-level]')].some(
-          node => node.textContent === wanted
-        ),
-      title
-    )
-    expect(found, `the heading "${title}"`).equals(true)
-  }, 30_000)
+  await until(
+    session,
+    `the heading "${title}"`,
+    30_000,
+    (wanted: string) =>
+      [...document.querySelectorAll('[role="heading"],[aria-level]')].some(
+        node => node.textContent === wanted
+      ),
+    title
+  )
 }
 
-/** Taps the element at `css` once it is scrolled to the middle of the window. */
-export async function tapCss(web: WebSession, css: string): Promise<void> {
-  await eventually(async () => {
-    const present = await web.page.evaluate(
-      (selector: string) => document.querySelector(selector) != null,
-      css
-    )
-    expect(present, css).equals(true)
-  }, 20_000)
-  await web.m.evalBrowserScript({
+/** Taps the element at `css` where it stands, once it is in place. */
+export async function tapStill(
+  session: WebSession,
+  css: string,
+  timeout = 20_000
+): Promise<void> {
+  await inPlace(session, css, timeout)
+  await session.m.tapOn({ css, timeout: 15_000 })
+}
+
+/** Scrolls the element at `css` to the middle of the window, and waits there. */
+export async function centred(session: WebSession, css: string): Promise<void> {
+  await present(session, css)
+  await session.m.evalBrowserScript({
     script: `const target = document.querySelector(${scriptLiteral(css)})
       if (target != null) target.scrollIntoView({ block: 'center' })`
   })
-  await inPlace(web, css)
-  await web.m.tapOn({ css, timeout: 15_000 })
+  await inPlace(session, css)
+}
+
+/** Taps the element at `css` once it is scrolled to the middle of the window. */
+export async function tapCss(session: WebSession, css: string): Promise<void> {
+  await centred(session, css)
+  await session.m.tapOn({ css, timeout: 15_000 })
 }
 
 export const labelled = (label: string): string =>
   `[aria-label=${JSON.stringify(label)}]`
 
+/**
+ * A selector for the button reading `label` inside `within`, once it is
+ * there: the app's own button has no accessible name but its text, which a
+ * selector cannot ask for, so the element is marked. Of several, the last,
+ * which is drawn over the others.
+ */
+export async function button(
+  session: WebSession,
+  within: string,
+  label: string
+): Promise<string> {
+  await until(
+    session,
+    `the ${label} button in ${within}`,
+    30_000,
+    (scope: string, wanted: string) => {
+      const found = [
+        ...document.querySelectorAll(`${scope} [role="button"]`)
+      ].filter(node => node.textContent === wanted)
+      const last = found[found.length - 1]
+      if (last == null) return false
+      for (const node of document.querySelectorAll('[data-e2e-button]'))
+        node.removeAttribute('data-e2e-button')
+      last.setAttribute('data-e2e-button', wanted)
+      return true
+    },
+    within,
+    label
+  )
+  return `[data-e2e-button=${JSON.stringify(label)}]`
+}
+
 /** Taps the button reading `label`, once it is in the middle of the window. */
-export async function tapButton(web: WebSession, label: string): Promise<void> {
-  await web.m.evalBrowserScript({
+export async function tapButton(
+  session: WebSession,
+  label: string
+): Promise<void> {
+  await session.m.evalBrowserScript({
     script: `const target = [...document.querySelectorAll('[role="button"]')]
         .find(node => node.textContent === ${scriptLiteral(label)})
       if (target != null) target.scrollIntoView({ block: 'center' })`
   })
-  await web.m.tapOn({ text: label, role: 'button', timeout: 15_000 })
+  await session.m.tapOn({ text: label, role: 'button', timeout: 15_000 })
 }
 
 /** Whether the button reading `label` is disabled. */
 export async function disabled(
-  web: WebSession,
+  session: WebSession,
   label: string
 ): Promise<boolean> {
-  return await web.page.evaluate((wanted: string) => {
+  return await session.web.evaluate((wanted: string) => {
     const node = [...document.querySelectorAll('[role="button"]')].find(
       each => each.textContent === wanted
     )
@@ -363,135 +577,234 @@ export async function disabled(
 
 /** Types `text` into the field labelled `label`, replacing what it held. */
 export async function fill(
-  web: WebSession,
+  session: WebSession,
   label: string,
   text: string
 ): Promise<void> {
   const css = `input${labelled(label)}`
-  await tapCss(web, css)
-  await web.m.evalBrowserScript({
+  await tapCss(session, css)
+  await session.m.evalBrowserScript({
     script: `const input = document.querySelector(${scriptLiteral(css)}); input.focus(); input.select()`
   })
-  await web.m.eraseText()
-  await web.m.inputText({ text })
-  await eventually(async () => {
-    const value = await web.page.evaluate((selector: string) => {
-      const input = document.querySelector<HTMLInputElement>(selector)
-      return input == null ? '' : input.value
-    }, css)
-    expect(value).equals(text)
-  }, 10_000)
+  await session.m.eraseText()
+  await session.m.inputText({ text })
+  await until(
+    session,
+    `${label} reading "${text}"`,
+    10_000,
+    (selector: string, wanted: string) => {
+      const input = document.querySelector(selector)
+      return input instanceof HTMLInputElement && input.value === wanted
+    },
+    css,
+    text
+  )
 }
 
 /**
  * The scene scrolled to its top, so a picture frames its Home and Away rows
  * the same way on every run.
  */
-export async function toTop(web: WebSession): Promise<void> {
-  await web.m.evalBrowserScript({
+export async function toTop(session: WebSession): Promise<void> {
+  await session.m.evalBrowserScript({
     script: `window.scrollTo(0, 0); for (const node of document.querySelectorAll('div')) if (node.scrollTop > 0) node.scrollTop = 0`
   })
-  await eventually(async () => {
-    const scrolled = await web.page.evaluate(() =>
-      [...document.querySelectorAll('div')].some(node => node.scrollTop > 0)
-    )
-    expect(scrolled, 'scrolled to the top').equals(false)
-  }, 10_000)
-  await painted(web)
+  await until(session, 'the scene at its top', 10_000, () =>
+    [...document.querySelectorAll('div')].every(node => node.scrollTop <= 0)
+  )
+  await painted(session)
+}
+
+/** The sheet that asks before scoring, or a lineup, of a game with an open side. */
+export const GATE = '[data-testid="openSideGate"]'
+
+/** One of the sheet's own choices: its scrim is a Cancel button too. */
+export const gateChoice = (label: string): string =>
+  `${GATE} ${labelled(label)}`
+
+/** Waits for the sheet to stand where it stays, reading `title`. */
+export async function gateUp(
+  session: WebSession,
+  title: string,
+  timeout = 60_000
+): Promise<void> {
+  await until(
+    session,
+    `the sheet reading "${title}"`,
+    timeout,
+    (css: string, wanted: string) => {
+      const sheet = document.querySelector(css)
+      return sheet != null && String(sheet.textContent).includes(wanted)
+    },
+    GATE,
+    title
+  )
+  await inPlace(session, GATE)
+}
+
+const HERO = '[data-testid="game-hero-actions"]'
+
+/** Taps the hero's button `label` on the game's page. */
+export async function tapHero(
+  session: WebSession,
+  label: string
+): Promise<void> {
+  await tapStill(session, `${HERO} ${labelled(label)}`, 45_000)
+}
+
+/** Waits for the game's page to offer exactly `labels`, as its buttons read. */
+export async function heroOffers(
+  session: WebSession,
+  labels: string[]
+): Promise<void> {
+  await until(
+    session,
+    `the hero offering ${labels.join(', ')} alone`,
+    45_000,
+    (css: string, wanted: string) => {
+      const shown = [...document.querySelectorAll(`${css} [role="button"]`)]
+        .filter(node => getComputedStyle(node).visibility === 'visible')
+        .map(node => node.getAttribute('aria-label'))
+      return JSON.stringify(shown) === wanted
+    },
+    HERO,
+    JSON.stringify(labels)
+  )
+}
+
+/** From the game's page, Score and then Full game scoring, as a person scores. */
+export async function tapScoring(session: WebSession): Promise<void> {
+  await tapHero(session, 'Score')
+  await sees(session, 'Full game scoring')
+  await painted(session)
+  await tapButton(session, 'Full game scoring')
 }
 
 /**
- * Pictures the form's foot, the button labelled `label` scrolled into view,
- * with the floating tab bar hidden for the picture: at the foot of a
- * scrolled form it sits over that button. The bar is shown again after.
+ * The page as `checkMotion` samples it, over the browser's own scripts: a
+ * Mason browser has no puppeteer page, so no frame strip either.
  */
-export async function footShot(
-  web: WebSession,
-  label: string,
+export function motionPage(m: {
+  evalBrowserScript: (step: { script: string }) => Promise<unknown>
+}): MotionPage {
+  return {
+    evaluate: async script => {
+      const reply = (await m.evalBrowserScript({
+        script: `return JSON.stringify({ value: (${script}) })`
+      })) as { data?: unknown }
+      if (typeof reply.data !== 'string')
+        throw new Error(`the page answered ${JSON.stringify(reply.data)}`)
+      return (JSON.parse(reply.data) as { value?: unknown }).value
+    }
+  }
+}
+
+/**
+ * Turns Reduce Motion on for the app in a page that is loaded, and goes to
+ * `path` inside it: a page loaded anew would ask the browser again, which has
+ * no such setting on the mesh (mason#79). The page's own `matchMedia` answers
+ * yes to that one question from then on, and whoever listens is told. Styles
+ * that ask by a media query are not reached; the app has its motion from this
+ * answer alone (`useMotionPreference`).
+ */
+export async function reduceMotion(
+  session: WebSession,
   path: string
 ): Promise<void> {
-  const bar = (visibility: string): string =>
-    `for (const node of document.querySelectorAll('[data-testid="tab-bar-capsule"]')) node.style.visibility = '${visibility}'`
-  await web.m.evalBrowserScript({
-    script: `for (const node of document.querySelectorAll('[role="button"]')) if (node.textContent === ${scriptLiteral(label)}) { node.scrollIntoView({ block: 'end', behavior: 'instant' }); break }; ${bar('hidden')}`
-  })
-  await eventually(async () => {
-    const framed = await web.page.evaluate((wanted: string) => {
-      const node = [...document.querySelectorAll('[role="button"]')].find(
-        each => each.textContent === wanted
-      )
-      if (node == null) return false
-      const rect = node.getBoundingClientRect()
-      return (
-        rect.top >= 0 &&
-        rect.bottom <= window.innerHeight &&
-        [
-          ...document.querySelectorAll<HTMLElement>(
-            '[data-testid="tab-bar-capsule"]'
-          )
-        ].every(bar => getComputedStyle(bar).visibility === 'hidden')
-      )
-    }, label)
-    expect(framed, `${label} in view with the tab bar hidden`).equals(true)
-  }, 10_000)
-  await painted(web)
-  await web.m.takeScreenshot({ path })
-  await web.m.evalBrowserScript({ script: bar('') })
+  await session.web.evaluate((to: string) => {
+    const asks = (list: MediaQueryList): boolean =>
+      list.media.includes('prefers-reduced-motion')
+    const lists = MediaQueryList.prototype
+    const real = Object.getOwnPropertyDescriptor(lists, 'matches') as {
+      get: (this: MediaQueryList) => boolean
+    }
+    Object.defineProperty(lists, 'matches', {
+      configurable: true,
+      get(this: MediaQueryList) {
+        return asks(this) || real.get.call(this)
+      }
+    })
+    // Whoever starts or stops listening shows the list the app holds.
+    const on = document.documentElement
+    for (const name of ['addEventListener', 'removeEventListener'] as const) {
+      const own = Object.getOwnPropertyDescriptor(
+        EventTarget.prototype,
+        name
+      ) as { value: (this: MediaQueryList, ...args: any[]) => void }
+      lists[name] = function (this: MediaQueryList, ...args: any[]) {
+        own.value.apply(this, args)
+        if (!asks(this) || on.hasAttribute('data-e2e-reduced')) return
+        on.setAttribute('data-e2e-reduced', '')
+        this.dispatchEvent(
+          new MediaQueryListEvent('change', {
+            media: this.media,
+            matches: true
+          })
+        )
+      }
+    }
+    history.pushState({}, '', to)
+    window.dispatchEvent(new PopStateEvent('popstate', { state: {} }))
+  }, path)
+  await until(session, 'the app told of Reduce Motion', 20_000, () =>
+    document.documentElement.hasAttribute('data-e2e-reduced')
+  )
 }
 
 /** The date `value`, a day of next month, in the scene's date picker. */
-async function chooseDate(web: WebSession, value: string): Promise<void> {
-  await tapCss(web, '[data-testid="event-schedule-date"]')
-  await tapCss(web, labelled('Next month'))
-  await tapCss(web, labelled(`Choose ${value}`))
-  await tapButton(web, 'Use date')
+export async function chooseDate(
+  session: WebSession,
+  value: string
+): Promise<void> {
+  await tapCss(session, '[data-testid="event-schedule-date"]')
+  await tapCss(session, labelled('Next month'))
+  await tapCss(session, labelled(`Choose ${value}`))
+  await tapButton(session, 'Use date')
 }
 
 /** 6:30 PM, on the time picker's wheels. */
-async function chooseTime(web: WebSession): Promise<void> {
-  await tapCss(web, '[data-testid="event-schedule-time"]')
+async function chooseTime(session: WebSession): Promise<void> {
+  await tapCss(session, '[data-testid="event-schedule-time"]')
   for (const [column, option, index] of [
     ['hour', 6, 5],
     ['minute', 30, 6],
     ['period', 1, 1]
   ] as const) {
-    await web.m.evalBrowserScript({
+    await session.m.evalBrowserScript({
       script: `document.querySelector('[data-testid="event-time-${column}-wheel"]').scrollTo({top:${index * 44},behavior:'instant'})`
     })
-    await web.m.assertVisible({
+    await session.m.assertVisible({
       id: `event-time-${column}-${option}`,
       timeout: 5000
     })
-    await web.m.tapOn({ id: `event-time-${column}-${option}` })
+    await session.m.tapOn({ id: `event-time-${column}-${option}` })
   }
-  await tapButton(web, 'Use time')
+  await tapButton(session, 'Use time')
 }
 
 /** The world's one field, from the registry. */
-async function chooseField(
-  web: WebSession,
+export async function chooseField(
+  session: WebSession,
   world: FixtureManifest
 ): Promise<void> {
-  await tapCss(web, labelled('Field: none chosen'))
-  await fill(web, 'Search venues', world.ids.venueName)
+  await tapCss(session, labelled('Field: none chosen'))
+  await fill(session, 'Search venues', world.ids.venueName)
   await tapCss(
-    web,
+    session,
     `[aria-label^=${JSON.stringify(`${world.ids.venueName},`)}]`
   )
   // The venue has one field, so choosing the venue chooses it.
-  await eventually(async () => {
-    expect(await bodyText(web)).includes(`${world.ids.venueName}/Field 1`)
-  }, 15_000)
+  await sees(session, `${world.ids.venueName}/Field 1`, 15_000)
 }
 
 /** The date, time and field every scenario's game has. */
 export async function details(
-  web: WebSession,
+  session: WebSession,
   world: FixtureManifest
 ): Promise<void> {
-  await chooseDate(web, gameDate())
-  await chooseTime(web)
-  await chooseField(web, world)
+  await chooseDate(session, gameDate())
+  await chooseTime(session)
+  await chooseField(session, world)
 }
 
 /**
@@ -499,90 +812,83 @@ export async function details(
  * slid in and loaded its suggestions, so its rows stay where they are.
  */
 export async function openSide(
-  web: WebSession,
+  session: WebSession,
   rowLabel: string
 ): Promise<void> {
-  await tapCss(web, `[aria-label^=${JSON.stringify(rowLabel)}]`)
-  await eventually(async () => {
-    // The page has no helpers for `?.` or `??`.
-    const loading = await web.page.evaluate(() => {
-      const scene = document.querySelector('[data-testid="team-selector"]')
-      return (
-        scene == null || String(scene.textContent).includes('Loading teams')
-      )
-    })
-    expect(loading, 'the selector is open and loaded').equals(false)
-  }, 30_000)
-  await inPlace(web, '[data-testid="team-selector"]')
+  await tapCss(session, `[aria-label^=${JSON.stringify(rowLabel)}]`)
+  await selectorLoaded(session)
 }
 
-async function selectorClosed(web: WebSession): Promise<void> {
-  await eventually(async () => {
-    const closed = await web.page.evaluate(
-      () => document.querySelector('[data-testid="team-selector"]') == null
-    )
-    expect(closed, 'the selector closed').equals(true)
-  }, 15_000)
+/**
+ * Waits for the team selector to have slid in and loaded its suggestions: a
+ * row takes no tap while they push it.
+ */
+export async function selectorLoaded(session: WebSession): Promise<void> {
+  await until(session, 'the selector open and loaded', 30_000, () => {
+    const scene = document.querySelector('[data-testid="team-selector"]')
+    return scene != null && !String(scene.textContent).includes('Loading teams')
+  })
+  await inPlace(session, '[data-testid="team-selector"]')
+}
+
+export async function selectorClosed(session: WebSession): Promise<void> {
+  await gone(session, '[data-testid="team-selector"]', 15_000)
 }
 
 /** The selector's TBD row, which leaves the side open. */
-export async function chooseTbd(web: WebSession): Promise<void> {
-  await tapCss(web, '[data-testid="team-tbd"]')
-  await selectorClosed(web)
+export async function chooseTbd(session: WebSession): Promise<void> {
+  await tapCss(session, '[data-testid="team-tbd"]')
+  await selectorClosed(session)
 }
 
 /** A team found by name in the selector's search. */
 export async function chooseTeam(
-  web: WebSession,
+  session: WebSession,
   name: string,
   id: string
 ): Promise<void> {
-  await fill(web, 'Search all teams', name)
-  await tapCss(web, `[data-testid="team-result-${id}"]`)
-  await selectorClosed(web)
+  await fill(session, 'Search all teams', name)
+  // A team already suggested moves when the search is answered.
+  await gone(session, '[data-testid="team-suggested"]')
+  await tapCss(session, `[data-testid="team-result-${id}"]`)
+  await selectorClosed(session)
 }
 
 /** Saves the scene, and returns the game it landed on, from the page's address. */
 export async function saveToGame(
-  web: WebSession,
+  session: WebSession,
   notice: string
 ): Promise<string> {
-  await tapButton(web, 'Save')
-  await sees(web, notice)
-  let gameId = ''
-  await eventually(async () => {
-    const path = new URL(web.page.url()).pathname
-    const match = /^\/games\/([^/]+)$/.exec(path)
-    expect(match, `a game page, not ${path}`).not.equals(null)
-    gameId = decodeURIComponent(match![1])
-  }, 30_000)
-  return gameId
+  await tapButton(session, 'Save')
+  await sees(session, notice)
+  const path = await session.web.waitFor(() =>
+    /^\/games\/[^/]+$/.test(location.pathname) ? location.pathname : ''
+  )
+  return decodeURIComponent(path.slice('/games/'.length))
 }
 
 /** Create Game from the Ravens page with Away left as TBD, through to its game page. */
 export async function ravensGameWithAwayTbd(
   ctx: E2eContext,
-  web: WebSession,
+  session: WebSession,
   world: FixtureManifest,
   shot?: string
 ): Promise<string> {
   const { ravens, ravensName } = world.ids
   await open(
     ctx,
-    web,
+    session,
     `/groups/team/${encodeURIComponent(ravens)}/create-game`,
     'Create Game'
   )
-  await details(web, world)
-  await openSide(web, 'Choose Away Team')
-  await chooseTbd(web)
-  await sees(web, 'Away · Team to be decided')
-  expect(await disabled(web, 'Save'), 'Save with Away TBD').equals(false)
+  await details(session, world)
+  await openSide(session, 'Choose Away Team')
+  await chooseTbd(session)
+  await sees(session, 'Away · Team to be decided')
+  expect(await disabled(session, 'Save'), 'Save with Away TBD').equals(false)
   if (shot != null) {
-    // The Away row, then the form's foot with Save enabled.
-    await toTop(web)
-    await web.m.takeScreenshot({ path: ctx.artifact(`${shot}.png`) })
-    await footShot(web, 'Save', ctx.artifact(`${shot}-save.png`))
+    await toTop(session)
+    await session.m.takeScreenshot({ path: ctx.artifact(`${shot}.png`) })
   }
-  return await saveToGame(web, `Game scheduled: ${ravensName} vs ${TBD}`)
+  return await saveToGame(session, `Game scheduled: ${ravensName} vs ${TBD}`)
 }
