@@ -12,10 +12,12 @@ import { scriptLiteral } from '../pageScript'
 import {
   apiScript,
   at,
+  atRest,
   blockTimes,
   boxTexts,
   BUTTON_ROLES,
   byLabel,
+  calendarOpen,
   calendarTo,
   centerScript,
   chooseDate,
@@ -477,6 +479,17 @@ describe('scheduler steps: reading the page', function () {
       message = (error as Error).message
     })
     expect(message).equals('Never true: the y')
+  })
+
+  it('waits until a control stops moving, or says it never did', async function () {
+    const reader = page([null, 40, 80, 80])
+    await atRest(reader, 'p', 5000, 1)
+    expect(reader.seen).lengthOf(4)
+    let message = ''
+    await atRest(page([null]), 'p', 0, 1).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals('Never at rest: p')
   })
 
   it('reads texts, elements, buttons, boxes and labels from the page', async function () {
@@ -950,6 +963,22 @@ describe('scheduler steps: forms and pickers', function () {
     const open = device(['1'])
     await chooseRange(open.m, page([true, '2027-06-01', true]), '2027-06-01')
     expect(taps(open.calls)).deep.equals(['[aria-label="2027-06-01"]'])
+  })
+
+  it('waits for a closing calendar to go before it uses the new one', async function () {
+    const shows = domPage(
+      `<div id="closing" inert><button aria-label="Next month"></button></div>
+       <button aria-label="Next month"></button>`
+    )
+    let open = false
+    const opened = calendarOpen(shows).then(() => {
+      open = true
+    })
+    await new Promise(resolve => setTimeout(resolve, 300))
+    expect(open).equals(false)
+    await shows.evaluate(`document.getElementById('closing').remove()`)
+    await opened
+    expect(open).equals(true)
   })
 
   it('reads the first day a calendar shows, and finds a window’s Dates row', async function () {
