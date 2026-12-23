@@ -366,7 +366,7 @@ const SCREENS: Record<string, () => React.ReactElement> = {
 const query = new URLSearchParams(window.location.search)
 if (query.has('end')) document.documentElement.dataset.pageEnd = ''
 const name = query.get('screen') ?? ''
-const screen = SCREENS[name] ?? SCREENS.division
+const screen = Object.hasOwn(SCREENS, name) ? SCREENS[name] : SCREENS.division
 // Made once, so its client keeps what its saves answered.
 const element = screen()
 

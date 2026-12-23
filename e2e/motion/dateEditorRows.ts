@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -13,10 +13,14 @@ import type { JobPage, MotionJob, MotionStep } from '../core/motionCli'
  * date windows, blackout dates and timed blackouts coming, going and changing
  * on the five screens that edit them, with their dialogs and error lines.
  * It bundles those screens over a fake client (`dateEditorScreens.tsx`) as it
- * loads and opens them from the disk, so it needs no stack.
+ * loads and opens them from the disk, so it needs no stack, and removes the
+ * bundle as the process ends.
  * `DATE_EDITOR_SCREENS=venue,field` runs only those screens' steps.
  */
 const out = mkdtempSync(join(tmpdir(), 'date-editor-rows-'))
+process.once('exit', () => {
+  rmSync(out, { recursive: true, force: true })
+})
 const bundled = spawnSync(
   process.execPath,
   [
