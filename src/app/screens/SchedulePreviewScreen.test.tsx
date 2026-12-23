@@ -340,6 +340,33 @@ describe('a schedule preview', () => {
     )
   })
 
+  it('draws the calendar once its pane is measured, at that width from the first', async () => {
+    const own = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'offsetWidth'
+    )!
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+      configurable: true,
+      get: () => 1400
+    })
+    // Every width the calendar is drawn at, the first render's included.
+    const widths = new Set<string>()
+    const seen = new MutationObserver(() => {
+      const week = document.querySelector('[data-testid="preview-game"]')
+      for (let at = week?.parentElement; at != null; at = at.parentElement)
+        if (at.style.width.endsWith('px')) widths.add(at.style.width)
+    })
+    seen.observe(document.body, { childList: true, subtree: true })
+    try {
+      await show(fakeClient(previewOf()).client)
+      expect(standing('[data-testid="preview-game"]').length).greaterThan(0)
+      expect([...widths]).deep.equals(['1400px'])
+    } finally {
+      seen.disconnect()
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', own)
+    }
+  })
+
   it('reads a team’s fairness plainly', () => {
     expect(fairnessLine(fairness('tem_hawks'))).equals(
       '4 games · Mon 1, Sat 4 · 2 mornings, 2 afternoons, 1 evening · 3–14 days apart'
