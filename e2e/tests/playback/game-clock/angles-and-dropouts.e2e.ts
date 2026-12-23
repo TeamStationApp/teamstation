@@ -140,6 +140,10 @@ const PHONE_START_LEAD_SEC = 15
 
 /** The tolerance every label and clock check has. */
 const TOLERANCE_SEC = 1
+/** How long the board holds a pitch speed: the hub's default `scoreboard.speedHoldSec`. */
+const SPEED_HOLD_SEC = 5
+/** About how far a phone has played on by the time its opened link is read. */
+const PHONE_READ_LAG_SEC = 3
 
 // ---- the record --------------------------------------------------------
 
@@ -1400,7 +1404,7 @@ async function phoneChecks(
         checks.check(
           'V4',
           read.count === pitch.countAfter,
-          `${angle.name}, pitch ${pitch.n} + 1 s: count ${read.count}, expected ${pitch.countAfter}`
+          `${angle.name}, pitch ${pitch.n} + 1 s (${gameSec(rec, wall).toFixed(1)} s): count ${read.count} at ${read.label}, expected ${pitch.countAfter}`
         )
       }
     }
@@ -1473,16 +1477,29 @@ async function phoneChecks(
     for (const pitch of devicePitches(rec.plan.pitches)) {
       const reading = readingOf(rec, pitch)
       if (reading == null) continue
-      await phone.open(
-        path(
-          `video=${rec.a.videoId}&gt=${Math.ceil(gameSec(rec, reading + 1000))}`
-        )
-      )
-      const read = await phone.read()
+      // The board holds a speed for SPEED_HOLD_SEC after its reading, and a
+      // phone plays on for a few seconds while its link opens and its screen
+      // is read. So the link opens a little before the reading, and a read
+      // counts only when its label falls inside the hold; one that does not
+      // moves the link by the difference and reads again.
+      const readingSec = gameSec(rec, reading)
+      // A label is whole seconds, so up to one behind the picture.
+      const held = (read: ClockRead): boolean =>
+        read.seconds != null &&
+        read.seconds >= Math.ceil(readingSec) &&
+        read.seconds <= readingSec + SPEED_HOLD_SEC - TOLERANCE_SEC
+      let gt = Math.floor(readingSec) - PHONE_READ_LAG_SEC
+      let read: ClockRead | null = null
+      for (let tries = 0; tries < 3; tries++) {
+        await phone.open(path(`video=${rec.a.videoId}&gt=${gt}`))
+        read = await phone.read()
+        if (held(read) || read.seconds == null) break
+        gt += Math.round(readingSec + 2 - read.seconds)
+      }
       checks.check(
         'V8',
-        read.speed === pitch.speed,
-        `pitch ${pitch.n}: ${read.speed ?? 'no'} mph after its reading, expected ${pitch.speed}`
+        read != null && held(read) && read.speed === pitch.speed,
+        `pitch ${pitch.n} (reading at ${readingSec.toFixed(1)} s): ${read?.speed ?? 'no'} mph at ${read?.label ?? 'no label'}, expected ${pitch.speed}`
       )
     }
   })
