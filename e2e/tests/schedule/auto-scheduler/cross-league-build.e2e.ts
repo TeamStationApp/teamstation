@@ -25,29 +25,42 @@ import {
   tapText
 } from '../../../rigs/schedule/divisionStages'
 import {
+  built,
   divisionOf,
   GRID_CELLS,
   type LeagueKey,
   leagueOf,
   majorsGroup,
+  preview,
   saveRun,
   schedulerPath,
   scrolledTo,
   setupPath,
   visit,
+  waitForBuild,
   WORLD,
   type World
 } from '../../../rigs/schedule/runWorld'
-import { at, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
+import {
+  at,
+  chooseDate,
+  pickTime,
+  scrollTo,
+  tapLastLabel,
+  tapUncovered
+} from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * Builds of several leagues together, on the `run-leagues` world.
  *
  * - `two-leagues`: Westside and Eastside with their Majors grouped: every
  *   crossover on the home team's league's fields, no team or coach in two
- *   places, home and away even, and both leagues' own games placed.
+ *   places, home and away even, and both leagues' own games placed; what the
+ *   preview says of them, and the motion of its options and filters; and a
+ *   group whose games did not all fit.
  * - `reject-and-recalculate`: a rejected crossover is placed again in the same
- *   run, with both leagues' games and the group kept.
+ *   run, with both leagues' games and the group kept; and the motion of
+ *   rejecting one and of adding it back by hand.
  * - `three-and-same-league`: three leagues in one group; a group of two
  *   divisions of one league; the switches of step 9; and the motion of the
  *   steps and the early warnings as a league joins and a number changes.
@@ -71,34 +84,6 @@ async function open(
   await pageHolds(web, 'Step 9: Other constraints')
   return s
 }
-
-const waitForBuild = async (s: Session): Promise<void> => {
-  await s.web.page.waitForFunction(
-    () => {
-      const button = Array.from(
-        document.querySelectorAll('[role="button"]')
-      ).find(node => node.textContent === 'Build schedule')
-      return (
-        button !== undefined && button.getAttribute('aria-disabled') !== 'true'
-      )
-    },
-    { timeout: 30_000 }
-  )
-}
-
-/** Builds from the scheduler, and reads the preview it opens. */
-async function built(s: Session): Promise<SchedulePreview> {
-  await waitForBuild(s)
-  await tapText(s.web, 'Build schedule')
-  return await preview(s, await openedPreview(s.web, 240_000))
-}
-
-const preview = async (s: Session, id: string): Promise<SchedulePreview> =>
-  await api<SchedulePreview>(
-    s.web,
-    'GET',
-    `/schedule-previews/${encodeURIComponent(id)}`
-  )
 
 const ms = (instant: string): number => Date.parse(instant)
 
@@ -187,6 +172,84 @@ async function headCoaches(ctx: HarnessContext): Promise<Map<string, string>> {
   )
 }
 
+/** Opens a preview again, as the page draws it. */
+async function openPreview(s: Session, id: string): Promise<void> {
+  await visit(
+    s,
+    `/groups/league/${encodeURIComponent((await preview(s, id)).leagueId)}/scheduler/previews/${encodeURIComponent(id)}`
+  )
+  await pageHolds(s.web, 'Publish this option')
+}
+
+/** The words of a row of filter pills, in order. */
+const pillsOf = async (s: Session, row: string): Promise<string[]> =>
+  await s.web.page.evaluate(
+    (css: string) =>
+      Array.from(document.querySelectorAll(css)).map(node =>
+        String(node.textContent)
+      ),
+    `${labelCss(row)} [role="tab"]`
+  )
+
+const NO_MATCH = 'No games match these filters.'
+
+/** Whether the calendar gave way to `NO_MATCH`, the leaving copy aside. */
+async function noMatch(s: Session, there: boolean): Promise<void> {
+  await s.web.page.waitForFunction(
+    (words: string, wanted: boolean) =>
+      Array.from(document.querySelectorAll('div')).some(
+        node =>
+          node.childElementCount === 0 &&
+          node.textContent === words &&
+          node.closest('[aria-hidden="true"]') === null
+      ) === wanted,
+    { timeout: 10_000 },
+    NO_MATCH,
+    there
+  )
+}
+
+/**
+ * Its options in turn, a division, then a team and a field that share no
+ * game: each other set of games fades in as the page eases to its height.
+ */
+async function switchedOptions(
+  s: Session,
+  world: World,
+  id: string
+): Promise<void> {
+  const { web } = s
+  await openPreview(s, id)
+  await web.m.waitForAnimationToEnd()
+  await motion(s, 'option 2', async () => {
+    await tapText(web, 'Option 2')
+    // As it is drawn: a section's title is in capitals.
+    await pageHolds(web, 'WHY NOT OPTION 1')
+  })
+  await motion(s, 'back to option 1', async () => {
+    await tapText(web, 'Option 1 · Recommended')
+  })
+  await motion(s, 'one division', async () => {
+    await tapText(web, `Majors · Eastside ${world.nonce}`)
+  })
+  await motion(s, 'every division', async () => {
+    await tapText(web, 'All divisions')
+  })
+  // Westside's Minors play in no group, so never on Eastside's fields.
+  await tapText(web, 'Westside Rockets')
+  await web.m.waitForAnimationToEnd()
+  const field = (await pillsOf(s, 'Fields')).find(name => name.startsWith('E'))
+  if (field === undefined) throw new Error('Eastside has no field pill')
+  await motion(s, 'nothing matches', async () => {
+    await tapText(web, field)
+    await noMatch(s, true)
+  })
+  await motion(s, 'the field cleared', async () => {
+    await tapText(web, 'All fields')
+    await noMatch(s, false)
+  })
+}
+
 async function twoLeagues(ctx: HarnessContext): Promise<void> {
   const world: World = await ctx.fixture(WORLD)
   const s = await open(
@@ -237,6 +300,29 @@ async function twoLeagues(ctx: HarnessContext): Promise<void> {
     }
   })
   await s.web.m.takeScreenshot(ctx.artifact('cross-league-preview.png'))
+  await s.web.m.takeScreenshot(ctx.artifact('schedule-preview-after.png'))
+  // Each division under its own league's name, the run's own league first.
+  expect(await pillsOf(s, 'Divisions')).deep.equals([
+    'All divisions',
+    ...['Westside', 'Eastside'].flatMap(league =>
+      ['Majors', 'Minors'].map(name => `${name} · ${league} ${world.nonce}`)
+    )
+  ])
+  expect(await bodyText(s.web)).includes('Interleague · vs ')
+  // A grouped team's fairness says how many it plays in the group, and where.
+  await tapText(s.web, 'Fairness')
+  for (const key of ['westside', 'eastside'] as const) {
+    const league = key === 'westside' ? 'Westside' : 'Eastside'
+    await tapText(s.web, `Majors · ${league} ${world.nonce}`)
+    const hawks = found.options[0].fairness.find(
+      row => row.teamId === world.ids[`${key}TeamHawks`]
+    )!
+    await s.web.page.waitForSelector(
+      `[aria-label^="${league} Hawks: "][aria-label$=" · 3 interleague · ${hawks.crossHome} home / ${hawks.crossAway} away"]`,
+      { timeout: 10_000 }
+    )
+  }
+  await optionsMotion(ctx, world, found.id)
   // Eastside's own administrator list keeps a stranger out of the same run.
   const refused = await s.web.page.evaluate(
     async (path: string, body: string) =>
@@ -265,6 +351,157 @@ async function twoLeagues(ctx: HarnessContext): Promise<void> {
     })
   )
   expect(refused).equals(403)
+  await shortGroup(ctx, world, s)
+}
+
+/** The options' film and their checks, with motion on and with it reduced. */
+async function optionsMotion(
+  ctx: HarnessContext,
+  world: World,
+  id: string
+): Promise<void> {
+  for (const reduced of [false, true]) {
+    const s = await session(ctx, 'admin', SIZE, reduced)
+    if (!reduced)
+      await filmed(s, 'preview-options.mp4', async () => {
+        await switchedOptions(s, world, id)
+      })
+    await switchedOptions(s, world, id)
+    motionClean(s)
+  }
+}
+
+/**
+ * One game a weekend, eight weekends and eight games of its own leave no
+ * room for the group's: what is short names the group, under the team's
+ * division.
+ */
+async function shortGroup(
+  ctx: HarnessContext,
+  world: World,
+  s: Session
+): Promise<void> {
+  const majors = (['westside', 'eastside'] as const).map(key =>
+    divisionOf(world, key, 'Majors')
+  )
+  await sqlRows(
+    ctx,
+    'update division_schedule_settings set max_games_on_weekend = 1 where division_id = any($1::text[])',
+    [majors]
+  )
+  await visit(s, schedulerPath(world))
+  const [{ unmet }] = (await built(s)).options
+  const short = unmet.filter(line => line.groupId !== undefined)
+  expect(short.length, JSON.stringify(unmet)).greaterThan(0)
+  for (const line of short) {
+    expect(majors).includes(line.divisionId)
+    await pageHolds(s.web, `${line.message}.`)
+    expect(line.message).includes('Majors')
+  }
+}
+
+/**
+ * A crossover, with its home team's few games on its field: the whole
+ * calendar of those fits the window, with what is under it.
+ */
+function crossoversInView(
+  games: PlannedGame[]
+): Array<{ game: PlannedGame; beside: number }> {
+  return games
+    .filter(game => game.groupId !== undefined)
+    .map(game => ({
+      game,
+      beside: games.filter(
+        other =>
+          other.fieldId === game.fieldId &&
+          [other.homeTeamId, other.awayTeamId].includes(game.homeTeamId)
+      ).length
+    }))
+    .filter(({ beside }) => beside > 1)
+    .sort((a, b) => a.beside - b.beside)
+}
+
+/** Rejects a crossover of the preview, then adds it back by hand. */
+async function rejectedAndAdded(
+  s: Session,
+  world: World,
+  shown: SchedulePreview,
+  game: PlannedGame
+): Promise<void> {
+  const { web } = s
+  const nameOf = (id: string): string =>
+    shown.teams.find(team => team.id === id)!.name
+  const field = shown.fields.find(each => each.id === game.fieldId)!
+  const league =
+    game.divisionId === divisionOf(world, 'westside', 'Majors')
+      ? 'Westside'
+      : 'Eastside'
+  const matchup = `Reject ${nameOf(game.awayTeamId)} at ${nameOf(game.homeTeamId)}, `
+  await openPreview(s, shown.id)
+  await tapText(web, nameOf(game.homeTeamId))
+  const pill = (await pillsOf(s, 'Fields')).find(
+    name => name.startsWith(league[0]) && name.endsWith(field.name)
+  )
+  if (pill === undefined) throw new Error(`No pill of ${field.name}`)
+  await tapText(web, pill)
+  await web.m.waitForAnimationToEnd()
+  await scrollTo(web.m, { text: 'Add game' })
+  await tapUncovered(web.m, `[role="button"][aria-label^="${matchup}"]`)
+  await pageHolds(web, 'Reject this game?')
+  await web.m.waitForAnimationToEnd()
+  await motion(
+    s,
+    'a crossover rejected',
+    async () => {
+      await tapText(web, 'Reject')
+      await pageHolds(web, ' rejected. Recalculate to place')
+    },
+    // The app's button draws its spinner in its word's place while busy.
+    ['Reject']
+  )
+  await tapText(web, 'Add game')
+  if (league === 'Eastside') {
+    await tapUncovered(web.m, '[aria-label^="Division: "]')
+    await tapLastLabel(web.m, `Majors · Eastside ${world.nonce}`)
+  }
+  for (const [side, id] of [
+    ['Home', game.homeTeamId],
+    ['Away', game.awayTeamId]
+  ]) {
+    await tapUncovered(web.m, labelCss(`${side}: Choose`))
+    await tapLastLabel(web.m, nameOf(id))
+    await labelled(web, `${side}: ${nameOf(id)}`)
+  }
+  await tapUncovered(web.m, labelCss('Field: Choose'))
+  await tapLastLabel(web.m, `${league} Park ${world.nonce}/${field.name}`)
+  await tapUncovered(web.m, labelCss('Size: Choose'))
+  await tapLastLabel(web.m, game.size)
+  // The date and start are the field's own, whatever zone the page is in.
+  const local = new Date(game.startAt).toLocaleString('sv-SE', {
+    timeZone: 'America/Los_Angeles'
+  })
+  await tapUncovered(web.m, labelCss('Date: Choose'))
+  await chooseDate(web.m, web.page, local.slice(0, 10))
+  await tapUncovered(web.m, labelCss('Start: Choose'))
+  await pickTime(web.m, local.slice(11, 16))
+  await web.m.waitForAnimationToEnd()
+  await motion(s, 'a crossover added by hand', async () => {
+    await tapText(web, 'Add this game')
+    await pageHolds(web, 'Game added.')
+  })
+  const { edits } = await preview(s, shown.id)
+  const added = edits.addedGames.at(-1)!
+  expect([
+    added.divisionId,
+    added.homeTeamId,
+    added.awayTeamId,
+    Date.parse(added.startAt)
+  ]).deep.equals([
+    game.divisionId,
+    game.homeTeamId,
+    game.awayTeamId,
+    ms(game.startAt)
+  ])
 }
 
 async function rejectAndRecalculate(ctx: HarnessContext): Promise<void> {
@@ -316,6 +553,18 @@ async function rejectAndRecalculate(ctx: HarnessContext): Promise<void> {
       expect((await preview(s, first.id)).status).equals('discarded')
     }
   })
+  // Another crossover for the film, and for each of the two checks.
+  const picked = crossoversInView(again.games).map(({ game }) => game)
+  expect(picked.length).greaterThan(2)
+  for (const reduced of [false, true]) {
+    const each = await session(ctx, 'admin', SIZE, reduced)
+    if (!reduced)
+      await filmed(each, 'preview-edits.mp4', async () => {
+        await rejectedAndAdded(each, world, second, picked[2])
+      })
+    await rejectedAndAdded(each, world, second, picked[reduced ? 1 : 0])
+    motionClean(each)
+  }
 }
 
 /** The page's warnings, as the early-warnings card lists them. */
@@ -529,6 +778,8 @@ export default defineHarness({
   covers: [
     'src/app/scheduling/schedulerRun.ts',
     'src/app/screens/AutoSchedulerScreen.tsx',
+    'src/app/screens/SchedulePreviewScreen.tsx',
+    'src/app/screens/schedulePreviewCalendar.ts',
     'src/app/components/WarningLines.tsx',
     'src/common/autoScheduler/groups.ts',
     'src/common/schedulePreviews.ts',
@@ -546,7 +797,7 @@ export default defineHarness({
   apps: [],
   secrets: [],
   costUsd: 0,
-  minutes: 12,
+  minutes: 18,
   guards: [],
   faults: [],
   manual: false,

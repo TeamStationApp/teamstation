@@ -326,7 +326,13 @@ function PillSlot({
       accessibilityElementsHidden={!shown}
       aria-hidden={!shown}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
-      style={[mode !== 'settled' && style, sized && { overflow: 'hidden' }]}
+      style={[
+        // Leaving, its first frame, which Reanimated is yet to size, is drawn
+        // at the size it had: its pill, out of flow, gives it none.
+        sized && mode === 'leaving' && size.current,
+        mode !== 'settled' && style,
+        sized && { overflow: 'hidden' }
+      ]}
     >
       <View
         onLayout={onLayout}

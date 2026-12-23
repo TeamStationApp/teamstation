@@ -468,6 +468,9 @@ describe('PillTabs motion', function () {
     await redraw(strip3([A, C], 'a', choose))
     expect(labels()).deep.equals(['Games', 'People', 'Orgs'])
     const leaving = slotOf('People')
+    // Never a frame at no size: its pill is out of flow.
+    expect(parseFloat(leaving.style.width)).greaterThan(40)
+    expect(leaving.style.height).equals('48px')
     expect(getComputedStyle(leaving).pointerEvents).equals('none')
     // Read as nothing now: no longer one of the strip's tabs.
     expect(leaving.querySelector('[role="tab"]')).equals(null)

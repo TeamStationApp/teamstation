@@ -10,13 +10,14 @@ import type { Database } from '../db/database'
 import { withRolesRead } from '../db/readOnce'
 import { runsOf } from '../db/runs'
 import type { Clock } from '../groups/requests'
-import { cancelAsRescheduled, type Tallies } from './cancel'
+import { cancelAsRescheduled, changedDivisions, type Tallies } from './cancel'
+import { runLeagueIds } from './placementChecks'
 import {
   currentHoldings,
   editsOf,
   holdingOf,
   lockGameClosures,
-  lockScheduleForWrite,
+  lockLeaguesForWrite,
   optionsOf,
   previewFor,
   type PreviewRow,
@@ -62,8 +63,10 @@ async function recheck(
   const stale: Stale[] = []
   const now = clock.now()
   const divisionIds = snap.divisions.map(division => division.id)
+  const inRun = new Set(divisionIds)
+  const known = new Set(snap.knownGameIds)
   const fresh = (await runGames(trx, divisionIds)).filter(
-    game => upcoming(game, now) && !snap.knownGameIds.includes(game.id)
+    game => upcoming(game, now) && !known.has(game.id)
   )
   for (const game of fresh)
     stale.push({
@@ -73,7 +76,7 @@ async function recheck(
     })
   const proposals = await pendingSchedulerProposals(trx, divisionIds, clock)
   for (const proposal of proposals)
-    if (!snap.knownGameIds.includes(proposal.key))
+    if (!known.has(proposal.key))
       stale.push({
         gameKey: proposal.key,
         problem:
@@ -82,18 +85,22 @@ async function recheck(
   // The games it replaces must still be there to replace, and still count in
   // these divisions: Counts in may have moved one to the other team's.
   if (snap.replaceGameIds.length > 0) {
-    const standing = await trx
-      .selectFrom('games')
-      .select(['id', 'status', 'start_at', 'division_id'])
-      .where('id', 'in', snap.replaceGameIds)
-      .execute()
+    const replaced = new Map(
+      (
+        await trx
+          .selectFrom('games')
+          .select(['id', 'status', 'start_at', 'division_id'])
+          .where('id', 'in', snap.replaceGameIds)
+          .execute()
+      ).map(game => [game.id, game])
+    )
     for (const id of snap.replaceGameIds) {
-      const game = standing.find(each => each.id === id)
+      const game = replaced.get(id)
       if (
         game?.status !== 'scheduled' ||
         game.start_at.getTime() <= now.getTime() ||
         game.division_id == null ||
-        !divisionIds.includes(game.division_id)
+        !inRun.has(game.division_id)
       )
         stale.push({
           gameKey: id,
@@ -282,9 +289,13 @@ export async function publishPreview(
 ): Promise<Publication> {
   return await atomic(db, async trx => {
     await lockKeys(trx, [`schedule-preview:${previewId}`])
-    const row = await previewFor(trx, actor, previewId, { forUpdate: true })
-    // One publication of the league at a time, so each sees the last.
-    await lockScheduleForWrite(trx, actor, row.league_id)
+    const row = await previewFor(trx, actor, previewId, {
+      forUpdate: true,
+      everyLeague: true
+    })
+    const leagueIds = runLeagueIds(snapshotOf(row), row.league_id)
+    // One publication of each of its leagues at a time, so each sees the last.
+    await lockLeaguesForWrite(trx, actor, leagueIds)
     const counts = async (): Promise<Publication> => {
       const current = await trx
         .selectFrom('schedule_previews')
@@ -309,7 +320,7 @@ export async function publishPreview(
     const option = optionsOf(row)[optionIndex]
     if (option == null) throw badRequest('Choose one of the preview’s options')
     const games = editedGames(option, editsOf(row), optionIndex)
-    await lockGameClosures(trx, row.league_id, games)
+    await lockGameClosures(trx, leagueIds, games)
     const stale = await recheck(trx, row, games, clock)
     if (stale.length > 0)
       throw conflict(
@@ -345,6 +356,7 @@ export async function publishPreview(
       // resolves the listed games it places again: one listed game for each
       // game of the same two teams, whether the engine placed it or an admin
       // added it by hand.
+      const inRun = new Set(snap.divisions.map(division => division.id))
       const builtWith = new Set(
         snap.reschedules.map(ref => `${ref.previewId}\u0000${ref.gameKey}`)
       )
@@ -352,9 +364,8 @@ export async function publishPreview(
         row.mode === 'full'
           ? (await gamesToReschedule(trx, row.league_id, clock)).filter(
               game =>
-                snap.divisions.some(
-                  division => division.id === game.divisionId
-                ) && builtWith.has(`${game.previewId}\u0000${game.gameKey}`)
+                inRun.has(game.divisionId) &&
+                builtWith.has(`${game.previewId}\u0000${game.gameKey}`)
             )
           : await placedAgain(trx, snap.reschedules, games)
       await resolveListed(trx, resolve, clock)
@@ -368,11 +379,7 @@ export async function publishPreview(
         })
         .where('id', '=', row.id)
         .execute()
-      await markSchedulesChanged(
-        trx,
-        [...tallies.values()].flatMap(tally => [...tally.divisionIds]),
-        clock.now()
-      )
+      await markSchedulesChanged(trx, changedDivisions(tallies), clock.now())
     })
     return await counts()
   })
