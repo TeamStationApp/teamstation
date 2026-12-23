@@ -27,7 +27,8 @@ describe('a cross-fade', function () {
       hold = false,
       anchor,
       appear,
-      fill
+      fill,
+      glass
     }: Partial<React.ComponentProps<typeof InPlaceFade>> = {}
   ): Promise<void> {
     if (root == null) {
@@ -43,6 +44,7 @@ describe('a cross-fade', function () {
           anchor={anchor}
           appear={appear}
           fill={fill}
+          glass={glass}
         >
           <Text>{words}</Text>
         </InPlaceFade>
@@ -573,4 +575,27 @@ describe('a cross-fade', function () {
     expect(view.style.left).equals('50%')
     expect(view.style.marginLeft).equals('-20px')
   })
+
+  for (const phone of ['ios', 'android', 'web'] as const) {
+    const stands = phone === 'ios'
+    it(`on ${phone}, ${stands ? 'stands a copy with glass in it at once' : 'fades in a copy with glass in it'}, under the old one fading out`, async function () {
+      const os = Platform.OS
+      Platform.OS = phone
+      try {
+        await render('schedule', 'All teams', { glass: true })
+        await render('fairness', 'Majors', { glass: true })
+        const old = copyOf(node('All teams')!)
+        expect(old.leaving).equals(true)
+        const opacity = copyOf(node('Majors')!).opacity
+        if (stands) expect(opacity).equals(1)
+        else expect(opacity).lessThan(0.5)
+        // The old one goes as any other.
+        await wait(300)
+        expect(node('All teams')).equals(undefined)
+        expect(copyOf(node('Majors')!).opacity).equals(1)
+      } finally {
+        Platform.OS = os
+      }
+    })
+  }
 })

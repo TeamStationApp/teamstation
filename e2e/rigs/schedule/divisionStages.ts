@@ -265,6 +265,23 @@ export async function pageText(web: WebSession): Promise<string> {
   return await web.page.evaluate(() => String(document.body.innerText))
 }
 
+/** The text outside a hidden scene: nothing of the pages behind this one. */
+export async function topText(web: WebSession): Promise<string> {
+  return await web.page.evaluate(() => {
+    const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    const read: string[] = []
+    while (texts.nextNode() !== null) {
+      const { parentElement, textContent } = texts.currentNode
+      if (
+        parentElement !== null &&
+        parentElement.closest('[aria-hidden="true"], script, style') === null
+      )
+        read.push(String(textContent))
+    }
+    return read.join('\n')
+  })
+}
+
 /** Waits until the page's text holds `text`. */
 export async function pageHolds(
   web: WebSession,

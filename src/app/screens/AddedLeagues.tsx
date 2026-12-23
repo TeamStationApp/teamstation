@@ -8,9 +8,9 @@ import { GroupRelationshipRow } from './GroupRelationshipRow'
 /**
  * The leagues added to a run, one card of rows: a tap on one opens it, and
  * Remove takes it out. The card goes with its last league, and is not there
- * without one.
+ * without one. Memoized: a letter typed over it draws no row.
  */
-export function AddedLeagues({
+export const AddedLeagues = React.memo(function AddedLeagues({
   leagues,
   gap,
   onOpen,
@@ -55,4 +55,4 @@ export function AddedLeagues({
       />
     </Reveal>
   )
-}
+})

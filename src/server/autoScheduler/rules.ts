@@ -1,10 +1,11 @@
 import { divisionZones } from '../../common/autoScheduler/divisionZones'
 import type { Doubleheaders } from '../../common/divisionScheduling'
 import type { Availability } from '../../common/fieldAvailability'
-import { coversGame } from '../../common/fieldAvailability'
+import { coversGame, periodOn } from '../../common/fieldAvailability'
 import { gameCalendarDay } from '../../common/gameTime'
 import { gameWeekPart, weekPartMaximum } from '../../common/gameWeekPart'
 import { type FieldSize, fieldSizeLabel, placeWhere } from '../../common/venues'
+import type { WindowPeriod } from '../../common/windowPeriods'
 import { bookingHold } from '../venues/ownership'
 
 /** A game to check, or something already holding a field or teams. */
@@ -45,12 +46,30 @@ export interface RuleContext {
       byVenue: boolean
       sizes: readonly string[]
       availability: Availability
+      /**
+       * Each run league's times on the field, null for one that does not use
+       * it; absent in a run of one league, which has `availability` alone.
+       */
+      availabilityByLeague?: ReadonlyArray<Availability | null>
       switchMs: number
     }
   >
   divisions: Map<
     string,
     {
+      name?: string
+      /** Its dates: it plays on no day before or after them. */
+      startsOn?: string
+      endsOn?: string
+      /**
+       * Its date windows: it plays on no day outside them all, and so on none
+       * with no windows. Absent, its first and last dates alone say.
+       */
+      windows?: WindowPeriod[]
+      /** Its league, in a run of several: `leagueId` in a run of one. */
+      leagueId?: string
+      /** Its league's place in the run, where its fields' times are kept. */
+      league?: number
       fieldIds?: string[]
       blackouts?: ReadonlySet<string>
       bufferMinutes: number
@@ -61,10 +80,100 @@ export interface RuleContext {
       fallback?: { size: string; zone: string }
     }
   >
+  /**
+   * Each team's limits, the strictest of the run's divisions it plays in. A
+   * team left out takes its game's division's.
+   */
+  limits?: ReadonlyMap<string, TeamLimits>
   /** Everything else holding the run's fields and teams. */
   others: Holding[]
   /** Live division games for weekly caps while other rules use preview holdings. */
   weeklyOthers?: Holding[]
+  /** Counts the holdings the checks look at, for tests. */
+  looked?: { holdings: number }
+}
+
+/** How many games a team may play, by its own division's settings. */
+export interface TeamLimits {
+  /** The division whose settings they are, the first of them for a team in several. */
+  divisionId: string
+  oneADay: boolean
+  weekdays: number
+  weekend: number
+}
+
+/** A division's limits on each of its teams, as the engine reads them. */
+export function limitsOf(
+  divisionId: string,
+  settings: {
+    doubleheaders?: Doubleheaders
+    maxGamesOnWeekdays?: number
+    maxGamesOnWeekend?: number
+  }
+): TeamLimits {
+  return {
+    divisionId,
+    oneADay: settings.doubleheaders === 'never',
+    weekdays: weekPartMaximum(settings, 'weekdays'),
+    weekend: weekPartMaximum(settings, 'weekend')
+  }
+}
+
+/** Where a list of holdings has each field's, team's and head coach's. */
+interface HoldingIndex {
+  managers: Record<string, string> | undefined
+  size: number
+  byField: Map<string, number[]>
+  byTeam: Map<string, number[]>
+  byManager: Map<string, number[]>
+}
+
+// A context's holdings are looked up for every game it checks, and a game
+// touches few of them: each list is indexed once.
+const indexes = new WeakMap<Holding[], HoldingIndex>()
+
+function indexOf(
+  holdings: Holding[],
+  managers: Record<string, string> | undefined
+): HoldingIndex {
+  const known = indexes.get(holdings)
+  if (
+    known != null &&
+    known.managers === managers &&
+    known.size === holdings.length
+  )
+    return known
+  const index: HoldingIndex = {
+    managers,
+    size: holdings.length,
+    byField: new Map(),
+    byTeam: new Map(),
+    byManager: new Map()
+  }
+  const add = (map: Map<string, number[]>, key: string, at: number): void => {
+    const list = map.get(key)
+    if (list == null) map.set(key, [at])
+    else if (list[list.length - 1] !== at) list.push(at)
+  }
+  for (const [at, { fieldId, teamIds }] of holdings.entries()) {
+    if (fieldId != null) add(index.byField, fieldId, at)
+    for (const team of teamIds) {
+      add(index.byTeam, team, at)
+      const manager = managers?.[team]
+      if (manager != null) add(index.byManager, manager, at)
+    }
+  }
+  indexes.set(holdings, index)
+  return index
+}
+
+/** The holdings found under any of these keys, each once, in the list's order. */
+function found(
+  holdings: Holding[],
+  lists: Array<number[] | undefined>
+): Holding[] {
+  const places = new Set(lists.flatMap(list => list ?? []))
+  return [...places].sort((a, b) => a - b).map(at => holdings[at])
 }
 
 // A holding's local day by zone and start: checking many games reads the same holdings again.
@@ -95,17 +204,28 @@ export function managerConflict(
   )
 }
 
+/** A game to hold to the hard rules, in the division it is filed in. */
+export type CheckedGame = Holding & {
+  fieldId: string
+  size: FieldSize
+  divisionId: string
+  /** A crossover's visitors' division, which plays on its own days too. */
+  crossDivisionId?: string
+}
+
 /**
  * Why a game breaks one of the scheduler's hard rules, or null when it keeps
  * them all: its field is chosen and takes its size and is open for all of
- * it; nothing else holding the field against the run is closer than the
+ * it; its division, and for a crossover the visitors' own, plays on that
+ * day; nothing else holding the field against the run is closer than the
  * later game's division's time between games, plus the size switch time when
  * the sizes differ;
- * neither team is busy then; and in a division with no doubleheaders, neither
- * team already plays that day.
+ * neither team is busy then; and neither plays more games in a day, or in a
+ * week's weekdays or weekend, than its own division lets it, over every
+ * division of the run.
  */
 export function ruleProblem(
-  game: Holding & { fieldId: string; size: FieldSize; divisionId: string },
+  game: CheckedGame,
   context: RuleContext
 ): string | null {
   const field = context.fields.get(game.fieldId)
@@ -113,15 +233,21 @@ export function ruleProblem(
   const where = placeWhere(field)
   if (!field.sizes.includes(game.size))
     return `${where} can’t be set up as ${fieldSizeLabel(game.size)}.`
+  const division = context.divisions.get(game.divisionId)
+  // Each league of a run schedules on a field at its own times.
+  const times =
+    field.availabilityByLeague == null
+      ? field.availability
+      : field.availabilityByLeague[division?.league ?? 0]
+  if (times == null) return 'Choose one of this division’s selected fields.'
   if (
     !coversGame(
-      field.availability,
+      times,
       new Date(game.start).toISOString(),
       new Date(game.end).toISOString()
     )
   )
     return `${where} is not open for all of this game.`
-  const division = context.divisions.get(game.divisionId)
   if (!(division?.fieldIds ?? []).includes(game.fieldId))
     return 'Choose one of this division’s selected fields.'
   const bufferMs = (division?.bufferMinutes ?? 0) * 60 * 1000
@@ -155,25 +281,64 @@ export function ruleProblem(
   }
   const partOf = (holding: Holding): ReturnType<typeof gameWeekPart> =>
     gameWeekPart(Math.round(Date.parse(`${day(holding)}T00:00:00Z`) / 86400000))
-  if (division?.blackouts?.has(day(game)) === true)
-    return 'The division is closed on this date.'
+  const date = day(game)
+  const closed = (its: typeof division): boolean =>
+    its != null &&
+    (date < (its.startsOn ?? date) ||
+      date > (its.endsOn ?? date) ||
+      (its.windows != null && periodOn(its.windows, date) == null) ||
+      its.blackouts?.has(date) === true)
+  if (closed(division))
+    return `${division?.name ?? 'The division'} is closed on this date.`
+  // The engine keeps a visitor to its own division's days as well.
+  const visiting = context.divisions.get(game.crossDivisionId ?? '')
+  if (closed(visiting))
+    return `${visiting?.name ?? 'A division'}, the visiting team’s division, is closed on this date.`
   const portion = partOf(game)
-  const counts = new Map<string, number>()
-  for (const other of context.others) {
+  const limitsFor = (team: string): TeamLimits =>
+    context.limits?.get(team) ?? limitsOf(game.divisionId, division ?? {})
+  /** A game of the run, which its teams' limits count whichever division has it. */
+  const inRun = (other: Holding): boolean =>
+    other.divisionId != null && context.divisions.has(other.divisionId)
+  const looked = new Set<Holding>()
+  const byKeys = (holdings: Holding[], teamsOnly: boolean): Holding[] => {
+    const index = indexOf(holdings, context.headCoaches)
+    const holding = found(holdings, [
+      ...game.teamIds.map(team => index.byTeam.get(team)),
+      ...(teamsOnly
+        ? []
+        : [
+            index.byField.get(game.fieldId),
+            ...game.teamIds.map(team =>
+              index.byManager.get(context.headCoaches?.[team] ?? '')
+            )
+          ])
+    ])
+    if (context.looked != null)
+      for (const each of holding)
+        if (!looked.has(each)) {
+          looked.add(each)
+          context.looked.holdings++
+        }
+    return holding
+  }
+  for (const other of byKeys(context.others, false)) {
     if (other.key === game.key) continue
     if (managerConflict(game, other, context.headCoaches))
       return 'A Manager/Head Coach already has a game at this time.'
     if (other.managerOnly === true) continue
     // An owner passes over the bookings of leagues that do not own the
     // venue, and any other league may book over another league's, which
-    // the game then carries as a warning; their teams still hold them.
+    // the game then carries as a warning; their teams still hold them. The
+    // run's own games hold it for each other, whichever league's they are.
     if (
       other.fieldId === game.fieldId &&
-      bookingHold(
-        context.owners?.get(game.fieldId) ?? [],
-        context.leagueId,
-        other.leagueId
-      ) === 'hard'
+      (inRun(other) ||
+        bookingHold(
+          context.owners?.get(game.fieldId) ?? [],
+          division?.leagueId ?? context.leagueId,
+          other.leagueId
+        ) === 'hard')
     ) {
       const switching =
         other.size != null && other.size !== game.size ? field.switchMs : 0
@@ -200,26 +365,30 @@ export function ruleProblem(
       other.start < game.end
     )
       return 'A team already plays at this time.'
-    if (
-      division?.doubleheaders === 'never' &&
-      other.divisionId === game.divisionId &&
-      day(other) === day(game)
-    )
-      return 'This division has no doubleheaders, and a team already plays that day.'
+    if (!inRun(other)) continue
+    const single = shared.map(limitsFor).find(limits => limits.oneADay)
+    if (single != null && day(other) === day(game))
+      return single.divisionId === game.divisionId
+        ? 'This division has no doubleheaders, and a team already plays that day.'
+        : 'A team’s own division has no doubleheaders, and it already plays that day.'
   }
-  for (const other of context.weeklyOthers ?? context.others) {
+  const counts = new Map<string, number>()
+  for (const other of byKeys(context.weeklyOthers ?? context.others, true)) {
     if (
       other.key === game.key ||
       other.managerOnly === true ||
-      other.divisionId !== game.divisionId ||
+      !inRun(other) ||
       partOf(other).key !== portion.key
     )
       continue
     for (const team of other.teamIds.filter(id => game.teamIds.includes(id)))
       counts.set(team, (counts.get(team) ?? 0) + 1)
   }
-  const limit = weekPartMaximum(division ?? {}, portion.part)
-  if (game.teamIds.some(team => (counts.get(team) ?? 0) >= limit))
-    return `A team has reached this division’s maximum of ${limit} games on ${portion.part} in this week.`
+  for (const team of game.teamIds) {
+    const limits = limitsFor(team)
+    const limit = limits[portion.part]
+    if ((counts.get(team) ?? 0) >= limit)
+      return `A team has reached ${limits.divisionId === game.divisionId ? 'this' : 'its'} division’s maximum of ${limit} games on ${portion.part} in this week.`
+  }
   return null
 }

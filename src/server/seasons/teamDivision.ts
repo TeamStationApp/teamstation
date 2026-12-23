@@ -1,6 +1,7 @@
 import type { Kysely } from 'kysely'
 
 import type { Database } from '../db/database'
+import { crossFor, type CrossoverRow } from './crossDivision'
 
 /**
  * The division a team plays a game for. A team is active in at most one
@@ -8,14 +9,22 @@ import type { Database } from '../db/database'
  * season it is the team's active division in that season, whichever of the
  * season's divisions the game was scheduled in. When it has none, it is the
  * game's division itself if the team is active in it. Otherwise, a game with
- * no division included, null.
+ * no division included, null. Given its row, a crossover answers for itself
+ * (`crossFor`): its away team's division where it counts in both, and
+ * otherwise the one it is filed in.
  */
 export async function teamDivisionForGame(
   db: Kysely<Database>,
   gameDivisionId: string | null,
-  teamId: string
+  teamId: string,
+  game?: Omit<CrossoverRow, 'division_id'>
 ): Promise<string | null> {
   if (gameDivisionId == null) return null
+  if (game?.cross_division_id != null)
+    return (
+      crossFor({ ...game, division_id: gameDivisionId }, teamId) ??
+      gameDivisionId
+    )
   const division = await db
     .selectFrom('divisions')
     .select('season_id')

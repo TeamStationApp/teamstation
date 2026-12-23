@@ -165,6 +165,25 @@ describe('tab pages', function () {
       expect(translationOf(frame('stats')!).x).equals(0)
     })
 
+    it('cuts a sticky page without scrolling it, and not at all under reduced motion', async function () {
+      const sticky = (
+        <TabPages page="schedule" index={0} sticky>
+          <Page name="schedule" />
+        </TabPages>
+      )
+      const cut = (): string =>
+        getComputedStyle(frame('schedule')!.parentElement!).overflowY
+      await render(sticky)
+      expect(cut()).equals('clip')
+      await act(async () => {
+        root!.unmount()
+      })
+      root = undefined
+      host.remove()
+      await render(sticky, true)
+      expect(cut()).equals('visible')
+    })
+
     it('keeps the pages’ nodes in place when a pill is reversed mid-slide', async function () {
       await render(pages('videos', 0))
       await render(pages('team', 2))

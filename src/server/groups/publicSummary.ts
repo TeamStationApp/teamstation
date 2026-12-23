@@ -439,7 +439,16 @@ export async function publicGamesPage(
     // `paged` always has one.
     ...pageOfHeld(listed, window.order, limit!, cursor),
     anchorId: null,
-    counts: cursor == null ? listCounts(games, 'asc', now.getTime()) : null
+    counts:
+      cursor == null
+        ? await listCounts(
+            db,
+            group.kind === 'team' ? group.id : undefined,
+            games,
+            'asc',
+            now.getTime()
+          )
+        : null
   }
 }
 

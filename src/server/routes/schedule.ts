@@ -14,7 +14,13 @@ import { asFenceDistanceBody } from '../../common/fenceDistance'
 import { systemCancelled } from '../../common/gameApprovals'
 import { asScheduleGamesBody } from '../../common/scheduleGames'
 import { WITHDRAWN_GAME } from '../../common/scoring/playsLost'
-import { canSeeGame, canSeeTeam, visibleScopes } from '../access'
+import {
+  canSeeGame,
+  canSeeTeam,
+  GAME_SCOPE_COLUMNS,
+  gameScope,
+  visibleScopes
+} from '../access'
 import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
@@ -134,12 +140,7 @@ export function scheduleRoutes(
 
       const game = await db
         .selectFrom('games')
-        .select([
-          'home_team_id',
-          'away_team_id',
-          'division_id',
-          'fence_distance_ft'
-        ])
+        .select([...GAME_SCOPE_COLUMNS, 'fence_distance_ft'])
         .where('id', '=', gameId)
         .executeTakeFirst()
       if (game == null) throw notFound()
@@ -150,11 +151,7 @@ export function scheduleRoutes(
         !mayScheduleIn(rights, game.away_team_id, game.division_id)
       ) {
         const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
-        const seen = canSeeGame(scopes, {
-          homeTeamId: game.home_team_id,
-          awayTeamId: game.away_team_id,
-          divisionId: game.division_id
-        })
+        const seen = canSeeGame(scopes, gameScope(game))
         if (!seen) throw notFound()
         throw forbidden(
           'Only an admin of its teams, its division or its league may set a game’s field'
@@ -261,6 +258,7 @@ export function scheduleRoutes(
       const rights = await scheduleRights(db, actor.userId, actor.isAdmin)
       if (!schedulesTeamOf(rights, game)) throw forbidden(MOVE_FORBIDDEN)
       const { divisionId } = cleanBody(asMoveDivisionBody, req.body)
+      mustNotBeCrossover(game, divisionId)
       const target = await targetDivision(db, actor, game, divisionId)
       if (
         !(await canScheduleFor(db, actor, { kind: 'division', id: divisionId }))
@@ -314,6 +312,7 @@ export function scheduleRoutes(
           throw forbidden(
             'Administrator authority changed. Reload before moving this game.'
           )
+        mustNotBeCrossover(locked, divisionId)
         await mustMayLeaveHost(trx, live, locked)
         if (systemCancelled(locked.cancellation_reason))
           throw conflict(WITHDRAWN_GAME)
@@ -375,6 +374,15 @@ export function scheduleRoutes(
 const MOVE_FORBIDDEN =
   'Only an admin of its teams, its division or its league may move a game to another division'
 
+const CROSSOVER_MOVE_REFUSED =
+  'This game was scheduled across divisions by the Auto-Scheduler. Clear it there to change where it counts.'
+
+/** 409 for a crossover, which counts where its schedule's switch says. */
+function mustNotBeCrossover(game: DivisionGame, divisionId: string): void {
+  if (game.cross_division_id != null && divisionId !== game.division_id)
+    throw conflict(CROSSOVER_MOVE_REFUSED)
+}
+
 /** What a game's division answer and its move read of it. */
 const DIVISION_GAME_COLUMNS = [
   'id',
@@ -383,7 +391,9 @@ const DIVISION_GAME_COLUMNS = [
   'division_id',
   'status',
   'currentPlay',
-  'cancellation_reason'
+  'cancellation_reason',
+  'cross_division_id',
+  'counts_in_both'
 ] as const
 
 interface DivisionGame {
@@ -394,6 +404,8 @@ interface DivisionGame {
   status: string
   currentPlay: unknown
   cancellation_reason: string | null
+  cross_division_id: string | null
+  counts_in_both: boolean
 }
 
 /** A division a game may count in: its home or its away team's for it. */
@@ -429,11 +441,7 @@ async function seenGame(
     .executeTakeFirst()
   if (game == null) throw notFound()
   const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
-  const seen = canSeeGame(scopes, {
-    homeTeamId: game.home_team_id,
-    awayTeamId: game.away_team_id,
-    divisionId: game.division_id
-  })
+  const seen = canSeeGame(scopes, gameScope(game))
   if (!seen) throw notFound()
   return game
 }
@@ -453,7 +461,12 @@ async function divisionOptions(
 ): Promise<DivisionOption[]> {
   const options: DivisionOption[] = []
   for (const teamId of [game.home_team_id, game.away_team_id]) {
-    const divisionId = await teamDivisionForGame(db, game.division_id, teamId)
+    const divisionId = await teamDivisionForGame(
+      db,
+      game.division_id,
+      teamId,
+      game
+    )
     if (divisionId == null) continue
     const { name } = await db
       .selectFrom('divisions')
@@ -567,6 +580,7 @@ async function divisionAnswer(
 }> {
   const options = await divisionOptions(db, game)
   const mayMove =
+    game.cross_division_id == null &&
     options.some(option => option.divisionId !== game.division_id) &&
     schedulesTeamOf(
       await scheduleRights(db, actor.userId, actor.isAdmin),

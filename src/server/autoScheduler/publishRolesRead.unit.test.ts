@@ -59,7 +59,7 @@ describe('a publication’s rights', () => {
 
   it('reuses authorization during publishing, marks the division changed and defers notices until send', async () => {
     mock.method(previews, 'previewFor', async () => row)
-    mock.method(previews, 'lockScheduleForWrite', async () => undefined)
+    mock.method(previews, 'lockLeaguesForWrite', async () => undefined)
     mock.method(previews, 'currentHoldings', async () => ({
       holdings: [],
       headCoaches: {}
@@ -226,7 +226,7 @@ describe('a publication’s rights', () => {
       }
     }
     mock.method(previews, 'previewFor', async () => built)
-    mock.method(previews, 'lockScheduleForWrite', async () => undefined)
+    mock.method(previews, 'lockLeaguesForWrite', async () => undefined)
     mock.method(previews, 'currentHoldings', async () => ({
       holdings: [],
       headCoaches: {}
@@ -261,6 +261,67 @@ describe('a publication’s rights', () => {
       ['p1', 'k1', 'k2'],
       ['p2', 'k3']
     ])
+  })
+
+  it('refuses a build whose games to replace were played, started, moved to another division or gone', async () => {
+    const replaceGameIds = ['still', 'played', 'begun', 'moved', 'gone']
+    const built: PreviewRow = {
+      ...row,
+      input: {
+        ...(row.input as object),
+        divisions: ['west', 'east'].map(id => ({
+          id,
+          name: `Demo ${id}`,
+          timezone: 'UTC'
+        })),
+        replaceGameIds
+      }
+    }
+    mock.method(previews, 'previewFor', async () => built)
+    mock.method(previews, 'lockLeaguesForWrite', async () => undefined)
+    mock.method(previews, 'currentHoldings', async () => ({
+      holdings: [],
+      headCoaches: {}
+    }))
+    mock.method(snapshot, 'runGames', async () => [])
+    mock.method(snapshot, 'pendingSchedulerProposals', async () => [])
+    mock.method(reschedule, 'gamesToReschedule', async () => [])
+    const later = new Date('2027-04-01')
+    const standing = {
+      id: 'still',
+      status: 'scheduled',
+      start_at: later,
+      // Either division of the run: its games count in both.
+      division_id: 'east'
+    }
+    await withQueryReplies(
+      query => {
+        if (query.sql.includes('from "schedule_previews"')) return [built]
+        if (!query.sql.includes('from "games"')) return []
+        expect(query.sql).includes(
+          'select "id", "status", "start_at", "division_id" from "games"'
+        )
+        expect(query.parameters).deep.equals(replaceGameIds)
+        return [
+          standing,
+          { ...standing, id: 'played', status: 'final' },
+          { ...standing, id: 'begun', start_at: new Date('2026-12-31') },
+          { ...standing, id: 'moved', division_id: 'north' }
+        ]
+      },
+      async db => {
+        const refused = await publishPreview(db, actor, row.id, 0, clock).then(
+          () => undefined,
+          (error: unknown) => error
+        )
+        const text = JSON.stringify([(refused as Error).message, refused])
+        for (const id of replaceGameIds)
+          expect(text.includes(`"${id}"`), id).equals(id !== 'still')
+        expect(text).includes(
+          'A game this preview replaces was played, canceled or moved since it was built.'
+        )
+      }
+    )
   })
 
   it('reads each fact once per key inside withRolesRead, and every time outside it', async () => {

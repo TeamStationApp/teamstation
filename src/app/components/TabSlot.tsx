@@ -2,6 +2,7 @@ import React from 'react'
 import type { LayoutChangeEvent } from 'react-native'
 import { StyleSheet, View } from 'react-native'
 import Animated, {
+  type BaseAnimationBuilder,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
@@ -9,7 +10,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
-import { EASE_OUT } from './presenceMotion'
+import { EASE_OUT, fromFirstFrame } from './presenceMotion'
 
 /** A tab joining a strip grows to its width over this long. */
 export const TAB_JOIN_MS = 220
@@ -43,7 +44,10 @@ export const TAB_LEAVE = timing(TAB_LEAVE_MS)
  * read and pressed by nobody, while its width eases back to 0 as it fades,
  * then is gone (`onGone`). Under Reduce Motion each fades where it stands.
  * While its width eases, the tab in it is laid out at its own and clipped. A
- * tab of the strip's first draw that stays has no motion of its own.
+ * tab of the strip's first draw that stays has no motion of its own, but
+ * under Reduce Motion cross-fades to its new place (`moved`). It eases from
+ * the frame that first draws it: the rest of a page that changes in the same
+ * render may take as long to draw as the whole of it.
  */
 export function TabSlot(props: {
   /** Still one of the strip's tabs; off while it leaves. */
@@ -51,6 +55,8 @@ export function TabSlot(props: {
   /** Joined after the strip was first drawn. */
   fresh: boolean
   reduced: boolean
+  /** Its move under Reduce Motion, in the render another came or went in. */
+  moved?: BaseAnimationBuilder
   onGone: () => void
   children: React.ReactNode
 }): React.ReactElement {
@@ -70,8 +76,8 @@ export function TabSlot(props: {
   if (shown && phase === 'leaving') setPhase('joining')
   // Once it has moved it keeps its animated style, so what that last wrote
   // on the view is written over rather than left behind.
-  const [moved, setMoved] = React.useState(joins)
-  if (!moved && phase !== 'rest') setMoved(true)
+  const [eased, setEased] = React.useState(joins)
+  if (!eased && phase !== 'rest') setEased(true)
   const width = useSharedValue<number | 'auto'>(joins && !reduced ? 0 : 'auto')
   const opacity = useSharedValue(joins ? 0 : 1)
 
@@ -92,9 +98,8 @@ export function TabSlot(props: {
     if (reduced) width.value = 'auto'
     else if (natural != null) {
       if (width.value === 'auto') width.value = natural
-      width.value = withTiming(
-        joining ? natural : 0,
-        joining ? TAB_JOIN : TAB_LEAVE
+      width.value = fromFirstFrame(
+        withTiming(joining ? natural : 0, joining ? TAB_JOIN : TAB_LEAVE)
       )
     } else if (joining) {
       // Growing needs the tab's width first: its layout starts it.
@@ -107,9 +112,11 @@ export function TabSlot(props: {
       : reduced
         ? timing(FADE_OUT_MS)
         : TAB_LEAVE
-    opacity.value = withTiming(joining ? 1 : 0, over, finished => {
-      if (finished === true) scheduleOnRN(joining ? settle : leave)
-    })
+    opacity.value = fromFirstFrame(
+      withTiming(joining ? 1 : 0, over, finished => {
+        if (finished === true) scheduleOnRN(joining ? settle : leave)
+      })
+    )
   }, [phase, natural, reduced, width, opacity, settle, leave])
 
   const animated = useAnimatedStyle(() => ({
@@ -120,11 +127,12 @@ export function TabSlot(props: {
   return (
     <Animated.View
       testID="pill-slot"
+      layout={phase === 'rest' ? props.moved : undefined}
       pointerEvents={shown ? 'auto' : 'none'}
       accessibilityElementsHidden={!shown}
       aria-hidden={shown ? undefined : true}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
-      style={[sized && styles.clipped, moved && animated]}
+      style={[sized && styles.clipped, eased && animated]}
     >
       <View
         onLayout={(event: LayoutChangeEvent) => {

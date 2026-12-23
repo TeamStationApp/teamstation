@@ -6,7 +6,13 @@ import { badRequest, notFound, unauthorized } from '../../common/errors'
 import { compareNames } from '../../common/nameOrder'
 import { inningsPitched } from '../../common/statExtras'
 import { asUserId } from '../../common/userId'
-import { guardsPerson, openablePeople, visibleScopes } from '../access'
+import {
+  crossDivisionScope,
+  guardsPerson,
+  openablePeople,
+  type VisibleScopes,
+  visibleScopes
+} from '../access'
 import { onePerson } from '../admin/people'
 import type { Database } from '../db/database'
 import {
@@ -34,8 +40,16 @@ import {
 } from '../stats'
 import { divisionParticipants, divisionResults } from '../stats/divisionTeams'
 import { playerSplits } from '../stats/playerSplits'
-import { playerFilterOf, statRows } from '../stats/rows'
+import { playerFilterOf, statRows, type StatRowWithGame } from '../stats/rows'
 import { readerOf } from '../users/readerNames'
+
+/** Whether figures count exhibition games, as every route here asks it. */
+function exhibitionsAsked(query: Record<string, unknown>): boolean {
+  const asked = query.includeExhibitions
+  if (asked !== undefined && asked !== 'true' && asked !== 'false')
+    throw badRequest('includeExhibitions must be true or false')
+  return asked !== 'false'
+}
 
 /**
  * A player's stats by division and for their career, a division's standings, and
@@ -74,6 +88,7 @@ export function statsRoutes(
       const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
 
       const { divisionId, teamId, year } = playerFilterOf(req.query)
+      const includeExhibitions = exhibitionsAsked(req.query)
 
       // Every row that is this person, not every row under this id: one child
       // on five teams is five ids, and four of them are closed into the fifth.
@@ -85,29 +100,24 @@ export function statsRoutes(
       // The rows come back under whichever id was current when each game was
       // written, and a total grouped by that id would be one line per team
       // again. They are one person here, so they carry one id.
-      const all = (await statRows(db, { userIds: person.userIds })).map(
-        row => ({
-          ...row,
-          userId: person.userId
-        })
-      )
+      const all = (
+        await statRows(db, { userIds: person.userIds, includeExhibitions })
+      ).map(row => ({
+        ...row,
+        userId: person.userId
+      }))
 
       // A player's own figures are always theirs to see, and their
       // guardian's, from every team they have played for; anyone else's are
-      // visible only for the teams the reader can already see, or the
-      // division the game is filed in.
+      // visible only for the teams the reader can already see, or a division
+      // the game counts in.
       const ownFigures =
         person.userIds.includes(actor.userId) ||
         (await guardsPerson(db, scopes, actor.userId, person))
       const visible =
         ownFigures || scopes.isAdmin
           ? all
-          : all.filter(
-              row =>
-                (row.teamId != null && scopes.teamIds.has(row.teamId)) ||
-                (row.gameDivisionId != null &&
-                  scopes.divisionIds.has(row.gameDivisionId))
-            )
+          : all.filter(row => canSeeLine(scopes, row))
       if (visible.length === 0 && all.length > 0 && !ownFigures) {
         throw notFound()
       }
@@ -230,21 +240,19 @@ export function statsRoutes(
       )
         throw notFound()
 
-      const asked = req.query.includeExhibitions
-      if (asked !== undefined && asked !== 'true' && asked !== 'false')
-        throw badRequest('includeExhibitions must be true or false')
+      const includeExhibitions = exhibitionsAsked(req.query)
       const { teams: participants } = await divisionParticipants(db, divisionId)
       res.json(
         divisionStandings(
           participants.filter(
             team =>
-              asked !== 'false' ||
+              includeExhibitions ||
               team.activeMember ||
               team.parentMember ||
               team.playsInDivision
           ),
           await divisionResults(db, divisionId),
-          asked !== 'false'
+          includeExhibitions
         ).map(({ logoPath, ...row }) => ({
           ...row,
           logoUrl: media == null ? null : imageUrl(media.space, logoPath)
@@ -269,7 +277,11 @@ export function statsRoutes(
         .where('id', '=', divisionId)
         .executeTakeFirst()
       if (division == null) throw notFound()
-      const rows = await statRows(db, { divisionId, visibleGames: scopes })
+      const rows = await statRows(db, {
+        divisionId,
+        visibleGames: scopes,
+        includeExhibitions: exhibitionsAsked(req.query)
+      })
       const opens = await openablePeople(
         db,
         scopes,
@@ -329,7 +341,8 @@ export function statsRoutes(
       // Games their part in was withdrawn from are not on their record.
       const withdrawn = await withdrawnGames(db, person.userIds)
 
-      const playDivision = countedDivision('play_member')
+      const playTeam = sql.ref('event_players.team_id')
+      const playDivision = countedDivision('play_member', playTeam)
       const asked = req.query.divisionId
       // Their plays meet only the teams the plays name.
       const elsewhere = await elsewhereDivisions(db, {
@@ -347,9 +360,7 @@ export function statsRoutes(
         // The division the play counts in, as its team's line does, worked
         // out once for the read.
         .leftJoin(statDivisionJoin(elsewhere, 'play_member'), join =>
-          join.on(
-            statDivisionOn('play_member', sql.ref('event_players.team_id'))
-          )
+          join.on(statDivisionOn('play_member', playTeam))
         )
         .select([
           'events.id as eventId',
@@ -360,10 +371,11 @@ export function statsRoutes(
           'events.eventType as eventType',
           'events.rbi as rbi',
           'events.startTime as startTime',
-          // The division the play counts in, and the one its game is filed
-          // in, which decides who may see it.
+          // The division the play counts in, and those its game counts in,
+          // which decide who may see it.
           playDivision.as('divisionId'),
           'games.division_id as gameDivisionId',
+          crossDivisionScope.as('crossDivisionId'),
           'games.start_at as gameStartAt',
           'event_players.team_id as teamId',
           'event_players.role as role'
@@ -404,12 +416,7 @@ export function statsRoutes(
       // The same rule as everywhere else, applied row by row: a play is
       // visible if its game is.
       const visible = rows.filter(
-        row =>
-          scopes.isAdmin ||
-          ownPlays ||
-          (row.teamId != null && scopes.teamIds.has(row.teamId)) ||
-          (row.gameDivisionId != null &&
-            scopes.divisionIds.has(row.gameDivisionId))
+        row => scopes.isAdmin || ownPlays || canSeeLine(scopes, row)
       )
 
       res.json(
@@ -431,6 +438,24 @@ export function statsRoutes(
   )
 
   return router
+}
+
+/**
+ * Whether a reader sees somebody else's line or play: through its team, or
+ * through a division its game counts in.
+ */
+function canSeeLine(
+  scopes: VisibleScopes,
+  row: Pick<StatRowWithGame, 'gameDivisionId' | 'crossDivisionId'> & {
+    teamId: string | null
+  }
+): boolean {
+  return (
+    (row.teamId != null && scopes.teamIds.has(row.teamId)) ||
+    [row.gameDivisionId, row.crossDivisionId].some(
+      id => id != null && scopes.divisionIds.has(id)
+    )
+  )
 }
 
 /** The calendar year a game was played in, for the year filter. */

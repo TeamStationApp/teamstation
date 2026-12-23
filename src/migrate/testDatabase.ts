@@ -17,6 +17,8 @@ import { migration159SeasonDraftsAssessments } from './migrations/159seasonDraft
 import { migration160PracticeWindows } from './migrations/160practiceWindows'
 import { migration161FieldRanks } from './migrations/161fieldRanks'
 import { migration162CrossSchedule } from './migrations/162crossSchedule'
+import { migration163CrossDivisionGames } from './migrations/163crossDivisionGames'
+import { migration164ScheduleIndexes } from './migrations/164scheduleIndexes'
 import type { Migration } from './runner'
 import { migrateUp } from './runner'
 
@@ -40,10 +42,10 @@ export async function addPlayerNamePrivacy(pool: Pool): Promise<void> {
 }
 
 /**
- * Runs `fn` with 160 to 162, 157's thin seasons and 156's renames undone, for
+ * Runs `fn` with 160 to 164, 157's thin seasons and 156's renames undone, for
  * a test that replays an older migration's own SQL on the full schema: that
  * SQL meets the season tables it was written for, and every row goes back
- * through 156 to 162 afterwards, each division in no season. 162 and 161 go
+ * through 156 to 164 afterwards, each division in no season. 164 to 161 go
  * first, so a table that SQL makes anew gets its columns back, then 160,
  * since 156's `down` renames what it dropped. 157 goes before 156, whose
  * `down` names its divisions `seasons`, and 159 and 158 before 157, whose
@@ -54,6 +56,8 @@ export async function withSeasonNames<T>(
   run: (text: string) => Promise<unknown>,
   fn: () => Promise<T>
 ): Promise<T> {
+  await run(migration164ScheduleIndexes.down)
+  await run(migration163CrossDivisionGames.down)
   await run(migration162CrossSchedule.down)
   await run(migration161FieldRanks.down)
   await run(migration160PracticeWindows.down)
@@ -71,6 +75,8 @@ export async function withSeasonNames<T>(
     await run(migration160PracticeWindows.up)
     await run(migration161FieldRanks.up)
     await run(migration162CrossSchedule.up)
+    await run(migration163CrossDivisionGames.up)
+    await run(migration164ScheduleIndexes.up)
   }
 }
 

@@ -25,7 +25,10 @@ export interface TeamRecordFilter {
   teamIds?: string[]
   /** Omitted keeps the historical inclusion of exhibitions. */
   includeExhibitions?: boolean
-  /** One division, or `null` for games with no division. Absent is every division. */
+  /**
+   * One division, or `null` for games with no division. Absent is every
+   * division. A crossover that counts in both is each side's own division's.
+   */
   divisionId?: string | null
 }
 
@@ -39,12 +42,18 @@ export async function teamRecords(
     filter.includeExhibitions === false ? sql`and exhibition = false` : sql``
   if (teamIds?.length === 0) return []
 
-  const divisionClause =
+  // The away side of a counting crossover is its own division's, each arm
+  // looked up by an index.
+  const clause = (away: boolean): ReturnType<typeof sql> =>
     divisionId === undefined
       ? sql``
       : divisionId === null
         ? sql`and division_id is null`
-        : sql`and division_id = ${divisionId}`
+        : away
+          ? sql`and ((division_id = ${divisionId}
+                and (cross_division_id is null or not counts_in_both))
+              or (cross_division_id = ${divisionId} and counts_in_both))`
+          : sql`and division_id = ${divisionId}`
 
   // Each finished game seen from both sides, so a team's runs for and against
   // are its own score and the other's, whichever side it was on.
@@ -53,13 +62,15 @@ export async function teamRecords(
            home_score as runs_for, away_score as runs_against
     from games
     where status = 'final' and home_score is not null and away_score is not null
-      ${divisionClause} ${exhibitionClause}
+      ${clause(false)} ${exhibitionClause}
     union all
-    select away_team_id as team_id, division_id,
+    select away_team_id as team_id,
+           case when counts_in_both then coalesce(cross_division_id, division_id)
+                else division_id end as division_id,
            away_score as runs_for, home_score as runs_against
     from games
     where status = 'final' and home_score is not null and away_score is not null
-      ${divisionClause} ${exhibitionClause}
+      ${clause(true)} ${exhibitionClause}
   `
   const teamClause =
     teamIds == null ? sql`` : sql`where team_id in (${sql.join(teamIds)})`

@@ -5,6 +5,8 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
 import { withQueryReplies } from '../../test/queryReplies'
+import * as access from '../access'
+import * as locks from '../db/advisoryLocks'
 import * as rights from '../groups/rights'
 import * as information from '../notifications/requestInformation'
 import * as approvals from '../schedule/gameApprovals'
@@ -53,7 +55,7 @@ describe('sending schedule changes', () => {
     )
   })
   it('releases each held request once, with a fresh expiry, and repeats the current team summaries on every send', async () => {
-    mock.method(previews, 'lockScheduleForWrite', async () => undefined)
+    mock.method(previews, 'lockLeaguesForWrite', async () => undefined)
     mock.method(setup, 'divisionRows', async () => [
       { id: 'regular', league_id: 'league' },
       { id: 'playoffs', league_id: 'league' }
@@ -123,6 +125,8 @@ describe('sending schedule changes', () => {
           expect(q.sql).includes("status <> 'cancelled'")
           expect(q.sql).includes("e.event_type = 'practice'")
           expect(q.sql).includes('from group_requests')
+          // Another division's held proposals are not told of yet.
+          expect(q.sql).includes("r.status = 'pending' and not r.held")
           // Shared practice slots come from the same query: the division's
           // practices joined to each other on field and start.
           expect(q.sql).includes('shared as')
@@ -237,7 +241,7 @@ describe('sending schedule changes', () => {
     })
   })
   it('checks that every division belongs to the administered league before releasing anything', async () => {
-    mock.method(previews, 'lockScheduleForWrite', async () => undefined)
+    mock.method(previews, 'lockLeaguesForWrite', async () => undefined)
     mock.method(setup, 'divisionRows', async () => [
       { id: 'wrong', league_id: 'neighbour' }
     ])
@@ -245,8 +249,145 @@ describe('sending schedule changes', () => {
       for (const divisions of [[], ['wrong'], ['missing', 'wrong']])
         await assert.rejects(
           sendSchedules(db, actor, 'league', divisions, clock),
-          { code: 'badRequest' }
+          { code: 'badRequest', message: 'Choose divisions of this league' }
         )
+    })
+  })
+
+  describe('of a run of several leagues', () => {
+    /** Westside, Eastside and Northside, each with one division. */
+    const LEAGUES: Record<string, string> = {
+      'west majors': 'west',
+      'east majors': 'east',
+      'north majors': 'north'
+    }
+    /** What the person administers, and the locks and reads a send takes. */
+    const setUp = (
+      administered: string[]
+    ): { locked: () => unknown[]; reads: () => number } => {
+      const lock = mock.method(locks, 'lockKeys', async () => undefined)
+      const read = mock.method(access, 'adminScopes', async () => ({
+        isAdmin: false,
+        leagueIds: new Set(administered),
+        divisionIds: new Set<string>(),
+        teamIds: new Set<string>()
+      }))
+      mock.method(setup, 'divisionRows', async (_db: unknown, ids: string[]) =>
+        ids.map(id => ({ id, league_id: LEAGUES[id] ?? 'south' }))
+      )
+      return {
+        locked: () => lock.mock.calls.map(call => call.arguments[1]),
+        reads: () => read.mock.callCount()
+      }
+    }
+    /** The divisions stamped as sent; every other statement answers nothing. */
+    const stamps =
+      (stamped: unknown[][]) =>
+      (q: { sql: string; parameters: readonly unknown[] }): unknown[] => {
+        if (q.sql.startsWith('insert into "division_schedule_sends"'))
+          stamped.push(q.parameters.filter(value => typeof value === 'string'))
+        if (q.sql.includes('from "leagues"')) return [{ name: 'Eastside' }]
+        return []
+      }
+
+    it('sends every league’s divisions under one read of the person’s leagues and one set of locks', async () => {
+      const { locked, reads } = setUp(['west', 'east', 'north'])
+      const stamped: unknown[][] = []
+      await withQueryReplies(stamps(stamped), async db => {
+        await sendSchedules(
+          db,
+          actor,
+          'west',
+          ['west majors', 'east majors'],
+          clock,
+          ['east', 'north']
+        )
+      })
+      // Northside is in the run, but none of its divisions are sent.
+      expect(locked()).deep.equals([
+        [
+          'creation:parent-graph',
+          'schedule-league:west',
+          'schedule-league:east'
+        ]
+      ])
+      expect(reads()).equals(1)
+      expect(stamped).deep.equals([['east majors', 'west majors']])
+    })
+
+    it('has the visitors’ division sent again once a crossover held until now is let go, unless it is sent too', async () => {
+      setUp(['west', 'east'])
+      // Asked for Westside alone, when its division is the only one sent.
+      mock.method(rights, 'requireGroupAdmin', async () => undefined)
+      mock.method(sync, 'noteScopeChange', () => undefined)
+      mock.method(approvals, 'senderName', async () => 'Westside')
+      mock.method(information, 'frozenNamesOf', async () => ({}))
+      const held = (id: string, crossDivisionId?: string): object => ({
+        id,
+        sender_id: 'original',
+        sender_scope_type: 'division',
+        sender_scope_id: 'west majors',
+        terms: {
+          game: {
+            divisionId: 'west majors',
+            homeTeamId: 'hawks',
+            awayTeamId: id
+          },
+          crossDivisionId
+        }
+      })
+      const send = async (ids: string[]): Promise<unknown[]> => {
+        const changed: unknown[] = []
+        await withQueryReplies(
+          q => {
+            if (q.sql.startsWith('update "group_requests"'))
+              return [
+                held('one', 'east majors'),
+                held('two', 'east majors'),
+                held('own')
+              ]
+            if (q.sql.includes('do update set "changed_at"'))
+              changed.push(...q.parameters)
+            return []
+          },
+          async db => {
+            await sendSchedules(db, actor, 'west', ids, clock, ['east'])
+          }
+        )
+        return changed
+      }
+      expect(await send(['west majors'])).deep.equals(['east majors', now, now])
+      expect(await send(['west majors', 'east majors'])).deep.equals([])
+    })
+
+    it('refuses a division of a league outside the run, and a league the person does not administer', async () => {
+      setUp(['west', 'east'])
+      // Westside alone, once no other league's division is sent.
+      mock.method(rights, 'requireGroupAdmin', async () => undefined)
+      const stamped: unknown[][] = []
+      await withQueryReplies(stamps(stamped), async db => {
+        for (const outside of ['north majors', 'south majors'])
+          await assert.rejects(
+            sendSchedules(db, actor, 'west', ['west majors', outside], clock, [
+              'east'
+            ]),
+            { code: 'badRequest', message: 'Choose divisions of this run.' }
+          )
+        mock.restoreAll()
+        setUp(['west'])
+        await assert.rejects(
+          sendSchedules(
+            db,
+            actor,
+            'west',
+            ['west majors', 'east majors'],
+            clock,
+            ['east']
+          ),
+          { status: 403 }
+        )
+      })
+      expect(stamped).deep.equals([])
     })
   })
 })

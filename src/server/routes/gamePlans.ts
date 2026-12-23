@@ -12,6 +12,8 @@ import { asGamePlan, MAX_PLAN_INNINGS } from '../../common/gamePlan'
 import {
   canScore,
   canSeeGame,
+  GAME_SCOPE_COLUMNS,
+  gameScope,
   planTeams,
   roleScopes,
   visibleScopes
@@ -59,26 +61,12 @@ export function gamePlanRoutes(db: Kysely<Database>): Router {
   ): Promise<PlannedGame> => {
     const game = await db
       .selectFrom('games')
-      .select([
-        'id',
-        'home_team_id',
-        'away_team_id',
-        'division_id',
-        'start_at',
-        'timezone'
-      ])
+      .select(['id', ...GAME_SCOPE_COLUMNS, 'start_at', 'timezone'])
       .where('id', '=', gameId)
       .executeTakeFirst()
     if (game == null) throw notFound()
     const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
-    if (
-      !canSeeGame(scopes, {
-        homeTeamId: game.home_team_id,
-        awayTeamId: game.away_team_id,
-        divisionId: game.division_id
-      })
-    )
-      throw notFound()
+    if (!canSeeGame(scopes, gameScope(game))) throw notFound()
     return game
   }
 

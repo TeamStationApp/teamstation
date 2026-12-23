@@ -8,7 +8,12 @@ import {
   unauthorized,
   unavailable
 } from '../../common/errors'
-import { adminScopes, canSeeGame, visibleScopes } from '../access'
+import {
+  adminScopes,
+  canSeeGame,
+  crossDivisionScope,
+  visibleScopes
+} from '../access'
 import type { Database } from '../db/database'
 import { deleteVideo } from '../media/deleteVideo'
 import {
@@ -91,7 +96,8 @@ async function watchableVideo(
       'videos.spaces_verified_at as spacesVerifiedAt',
       'games.home_team_id as homeTeamId',
       'games.away_team_id as awayTeamId',
-      'games.division_id as divisionId'
+      'games.division_id as divisionId',
+      crossDivisionScope.as('crossDivisionId')
     ])
     .where('videos.id', '=', pathParam(req.params.videoId))
     .executeTakeFirst()
@@ -286,7 +292,8 @@ export function mediaRoutes(
           'videos.hidden as hidden',
           'games.home_team_id as homeTeamId',
           'games.away_team_id as awayTeamId',
-          'games.division_id as divisionId'
+          'games.division_id as divisionId',
+          crossDivisionScope.as('crossDivisionId')
         ])
         .where('videos.id', '=', videoId)
         .executeTakeFirst()
@@ -317,7 +324,8 @@ export function mediaRoutes(
           'videos.space_secret as spaceSecret',
           'games.home_team_id as homeTeamId',
           'games.away_team_id as awayTeamId',
-          'games.division_id as divisionId'
+          'games.division_id as divisionId',
+          crossDivisionScope.as('crossDivisionId')
         ])
         .where('videos.id', '=', videoId)
         .executeTakeFirst()

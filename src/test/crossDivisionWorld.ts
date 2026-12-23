@@ -227,3 +227,49 @@ export async function crossDivisionWorld(
     .execute()
   return world
 }
+
+/**
+ * Adds a game the Auto-Scheduler placed between two of the world's teams,
+ * filed in the home team's division, and answers its id. It starts after
+ * every game of the world's.
+ */
+export async function addCrossover(
+  db: Kysely<Database>,
+  world: CrossDivisionWorld,
+  {
+    home,
+    away,
+    countsInBoth,
+    exhibition = false,
+    score
+  }: {
+    home: 'c1' | 'c2' | 'b1' | 'b2' | 'd1'
+    away: 'c1' | 'c2' | 'b1' | 'b2' | 'd1'
+    countsInBoth: boolean
+    exhibition?: boolean
+    /** Its final score, home's first; it is still ahead without one. */
+    score?: [number, number]
+  }
+): Promise<string> {
+  const divisionOf = (team: string): string => world[team[0] as 'c' | 'b' | 'd']
+  const id = `${world.games.cbInB}_${home}${away}${countsInBoth ? 'both' : 'one'}${exhibition ? 'exh' : ''}`
+  await db
+    .insertInto('games')
+    .values({
+      id,
+      home_team_id: world.teams[home],
+      away_team_id: world.teams[away],
+      division_id: divisionOf(home),
+      cross_division_id: divisionOf(away),
+      counts_in_both: countsInBoth,
+      exhibition,
+      start_at: new Date('2027-12-04T17:00:00Z'),
+      ...(score != null && {
+        status: 'final' as const,
+        home_score: score[0],
+        away_score: score[1]
+      })
+    })
+    .execute()
+  return id
+}

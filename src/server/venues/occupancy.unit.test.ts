@@ -117,6 +117,59 @@ describe('whose booking each booking is', () => {
     )
   })
 
+  it('has both divisions of a game between two, of one proposed, and of one a change is asked for', async () => {
+    const between = (terms: object, divisionId = 'division'): object => {
+      const row = proposalRow('proposed', { division: 'lea_a' })
+      const { game, ...rest } = row.terms as { game: object }
+      return {
+        ...row,
+        terms: { ...rest, ...terms, game: { ...game, divisionId } }
+      }
+    }
+    const held = async (
+      proposals: object[]
+    ): Promise<Array<[string, string | null, string | undefined]>> => {
+      let found: Array<[string, string | null, string | undefined]> = []
+      await withQueryReplies(
+        query =>
+          query.sql.includes('from "games"')
+            ? [
+                {
+                  ...gameRow('game', { division: 'lea_a' }),
+                  cross_division_id: 'other'
+                },
+                gameRow('plain', { division: 'lea_a' })
+              ]
+            : proposals,
+        async db => {
+          found = (
+            await occupancy(
+              db,
+              { fieldIds: ['field'], includePendingMoves: true },
+              clock
+            )
+          )
+            .filter(({ key }) => key !== 'plain')
+            .map(each => [each.key, each.divisionId, each.crossDivisionId])
+        }
+      )
+      return found
+    }
+    expect(await held([])).deep.equals([['game', 'division', 'other']])
+    expect(await held([between({ crossDivisionId: 'other' })])).deep.equals([
+      ['game', 'division', 'other'],
+      ['proposed', 'division', 'other']
+    ])
+    // A new time, and the two teams changing sides.
+    for (const [divisionId, other] of [
+      ['division', 'other'],
+      ['other', 'division']
+    ])
+      expect(
+        await held([between({ gameId: 'game' }, divisionId)])
+      ).deep.include(['game', divisionId, other])
+  })
+
   it('reads a practice’s field hold league from its division, else from its team, else none', async () => {
     const practice = {
       team_id: 'team',

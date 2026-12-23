@@ -1,4 +1,4 @@
-import type { Kysely, Selectable, Transaction } from 'kysely'
+import { type Kysely, type Selectable, sql, type Transaction } from 'kysely'
 
 import { badRequest, conflict, notFound } from '../../common/errors'
 import { gameCalendarDay } from '../../common/gameTime'
@@ -22,20 +22,39 @@ import { type FieldsChanged, settle } from './venues'
 
 type Db = Kysely<Database>
 
-/** One league's overrides, indexed by field. A field absent here retains its shared hours. */
+/**
+ * One league's overrides, indexed by field, or several leagues' from one
+ * read, under `rowKey`. A field absent here retains its shared hours.
+ */
 export async function leagueFieldWindowsOf(
   db: Db,
-  leagueId: string,
+  leagues: string | readonly string[],
   fieldIds: string[]
 ): Promise<Map<string, LeagueFieldWindows>> {
   if (fieldIds.length === 0) return new Map()
+  const one = typeof leagues === 'string'
   const rows = await db
     .selectFrom('league_field_windows')
-    .select(['field_id', 'windows', 'blackouts', 'timed_blackouts'])
-    .where('league_id', '=', leagueId)
+    .select([
+      'league_id',
+      'field_id',
+      'windows',
+      'blackouts',
+      'timed_blackouts'
+    ])
+    .where(eb =>
+      one
+        ? eb('league_id', '=', leagues)
+        : sql<boolean>`league_id = any(${[...leagues]}::text[])`
+    )
     .where('field_id', 'in', fieldIds)
     .execute()
-  return new Map(rows.map(row => [row.field_id, overrideOf(row)]))
+  return new Map(
+    rows.map(row => [
+      one ? row.field_id : rowKey(row.league_id, row.field_id),
+      overrideOf(row)
+    ])
+  )
 }
 
 type OverrideRow = Pick<

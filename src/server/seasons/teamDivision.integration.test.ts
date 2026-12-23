@@ -146,4 +146,40 @@ describe('a team’s division for a game', function () {
     ).equals(null)
     expect(await teamDivisionForGame(the(), null, 'tem_td_hawks')).equals(null)
   })
+
+  it('answers a crossover from its row: its away team’s division where it counts in both, else where it is filed', async function () {
+    const between = (
+      countsInBoth: boolean
+    ): Parameters<typeof teamDivisionForGame>[3] => ({
+      away_team_id: 'tem_td_jays',
+      cross_division_id: 'sea_td_fall',
+      counts_in_both: countsInBoth
+    })
+    const of = async (
+      teamId: string,
+      countsInBoth: boolean
+    ): Promise<string | null> =>
+      await teamDivisionForGame(
+        the(),
+        'sea_td_majors',
+        teamId,
+        between(countsInBoth)
+      )
+    expect(await of('tem_td_hawks', true)).equals('sea_td_majors')
+    expect(await of('tem_td_jays', true)).equals('sea_td_fall')
+    expect(await of('tem_td_hawks', false)).equals('sea_td_majors')
+    expect(await of('tem_td_jays', false)).equals('sea_td_majors')
+    // Without its row, as an import asks, the season's rule holds.
+    expect(
+      await teamDivisionForGame(the(), 'sea_td_majors', 'tem_td_jays')
+    ).equals(null)
+    // Another game's row changes nothing.
+    expect(
+      await teamDivisionForGame(the(), 'sea_td_majors', 'tem_td_owls', {
+        away_team_id: 'tem_td_owls',
+        cross_division_id: null,
+        counts_in_both: false
+      })
+    ).equals('sea_td_minors')
+  })
 })

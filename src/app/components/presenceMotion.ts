@@ -360,12 +360,14 @@ export function useEasedOpacity(
  * Motion on, it fades out where it was and in where it goes. On the web that
  * transition draws a view whose own size changed squashed, so there it is
  * given only in the render in which `arrangement`, which names what is above
- * it, changed.
+ * it, changed. `webFade` is that fade there: `MOVE_FADE` on a page whose other
+ * cards take it, so that all of them go at one pace.
  */
 export function useMovedTransition(
-  arrangement: string
+  arrangement: string,
+  webFade: BaseAnimationBuilder = CROSS_FADE
 ): BaseAnimationBuilder | undefined {
-  return useMovedTransitions({ only: arrangement }).only
+  return useMovedTransitions({ only: arrangement }, webFade).only
 }
 
 /**
@@ -375,7 +377,8 @@ export function useMovedTransition(
  * more on top of it, so it is given one only when its own list changed.
  */
 export function useMovedTransitions<K extends string>(
-  arrangements: Record<K, string>
+  arrangements: Record<K, string>,
+  webFade: BaseAnimationBuilder = CROSS_FADE
 ): Record<K, BaseAnimationBuilder | undefined> {
   const reduced = useMotionPreference(true)
   const last = useRef(arrangements)
@@ -385,10 +388,13 @@ export function useMovedTransitions<K extends string>(
   })
   const moves: Partial<Record<K, BaseAnimationBuilder>> = {}
   for (const key of Object.keys(arrangements) as K[])
-    moves[key] =
-      reduced && (Platform.OS !== 'web' || was[key] !== arrangements[key])
+    moves[key] = !reduced
+      ? undefined
+      : Platform.OS !== 'web'
         ? CROSS_FADE
-        : undefined
+        : was[key] !== arrangements[key]
+          ? webFade
+          : undefined
   return moves as Record<K, BaseAnimationBuilder | undefined>
 }
 
