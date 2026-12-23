@@ -173,7 +173,7 @@ const DRAWS_NOTHING =
  * their new size and place at once: what is in them fades out and in.
  */
 const TAKES_ITS_SIZE_AT_ONCE =
-  /^(event-hero|pill-band(-\w+)?|eventTabContent|plays-stream|plays-halves)$/
+  /^(event-hero|game-hero-replay-row|pill-band(-\w+)?|eventTabContent|plays-stream|plays-halves)$/
 
 /** What each hero says once it has followed, by viewer. */
 type Says = Record<string, HeroSays>
@@ -901,12 +901,15 @@ async function followsImported(
       // A tall table closes fast enough that its edge passes over a whole
       // line in one frame. With Reduce Motion on, none closes.
       // The plays have faded out where they stood when the page comes back to
-      // its start: none of them moves with it.
+      // its start: none of them moves with it. The hero above does, by itself
+      // when it takes its new height in the same frame.
       accepts: (name, flag, all) =>
         name === 'all'
           ? !game.reducedMotion && tableLineLeft(flag, all)
           : flag.kind === 'snap' &&
-            flag.elements.includes('plays-stream') &&
+            flag.elements.some(label =>
+              /^(plays-stream|event-hero)$/.test(label)
+            ) &&
             !flag.elements.some(label =>
               /^plays-(half|line|summary)-/.test(label)
             ),
