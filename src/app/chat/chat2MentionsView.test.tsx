@@ -461,7 +461,8 @@ describe('current-member mention picker', function () {
           {
             bytes: new Uint8Array([1]),
             fileName: 'notes.pdf',
-            contentType: 'application/pdf'
+            contentType: 'application/pdf',
+            stagedId: 'staged'
           }
         ]
       }
@@ -1089,7 +1090,8 @@ describe('mention send/edit and draft compatibility', function () {
                 {
                   bytes: new Uint8Array([1]),
                   fileName: 'notes.pdf',
-                  contentType: 'application/pdf'
+                  contentType: 'application/pdf',
+                  stagedId: 'staged'
                 }
               ]
             })

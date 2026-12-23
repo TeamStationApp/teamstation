@@ -300,6 +300,14 @@ export function replyPage(ctx: HarnessContext, chat: WebChat) {
     await device.tapOn({ css: '[aria-label="Send"]', timeout: 10000 })
     return await sent(device, id, before)
   }
+  /**
+   * The draft, read once what should have gone has: a chip that leaves is
+   * drawn a moment longer, so up to a second is given to `leaving`, a
+   * condition on the `state` read.
+   */
+  function composerOnce(leaving: string): string {
+    return `const read=()=>({text:document.querySelector('[data-testid="chat-composer"]').value,file:!!document.querySelector('[aria-label="Remove reply-draft.txt"]'),reply:!!document.querySelector('[aria-label="Cancel reply"]')});let state=read();for(const until=Date.now()+1000;(${leaving})&&Date.now()<until;state=read())await new Promise(r=>setTimeout(r,50));return JSON.stringify(state);`
+  }
   async function reply(device: Device, id: string): Promise<void> {
     await device.tapOn({ css: row(id) })
     await device.tapOn({
@@ -383,10 +391,7 @@ export function replyPage(ctx: HarnessContext, chat: WebChat) {
       text: string
       file: boolean
       reply: boolean
-    }>(
-      device,
-      `return JSON.stringify({text:document.querySelector('[data-testid="chat-composer"]').value,file:!!document.querySelector('[aria-label="Remove reply-draft.txt"]'),reply:!!document.querySelector('[aria-label="Cancel reply"]')});`
-    )
+    }>(device, composerOnce('state.reply'))
     assert.equal(retained.text, 'A retained draft')
     assert.equal(retained.file, true)
     assert.equal(retained.reply, false)
@@ -427,10 +432,7 @@ export function replyPage(ctx: HarnessContext, chat: WebChat) {
       text: string
       file: boolean
       reply: boolean
-    }>(
-      device,
-      `return JSON.stringify({text:document.querySelector('[data-testid="chat-composer"]').value,file:!!document.querySelector('[aria-label="Remove reply-draft.txt"]'),reply:!!document.querySelector('[aria-label="Cancel reply"]')});`
-    )
+    }>(device, composerOnce('state.file||state.reply'))
     assert.equal(clean.text, '')
     assert.equal(clean.file, false)
     assert.equal(clean.reply, false)

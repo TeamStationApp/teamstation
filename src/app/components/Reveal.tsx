@@ -31,6 +31,7 @@ import { clippingOn, leastHeightOn } from './Expanding'
 import { useLeavingCopy } from './leavingCopy'
 import { ONE_FRAME, paced, standStill } from './pacedMotion'
 import {
+  EASE_OUT,
   FADE_EASE,
   FADE_IN,
   FADE_OUT,
@@ -82,6 +83,11 @@ const HIDE = {
   easing: FADE_EASE,
   reduceMotion: ReduceMotion.Never
 }
+
+/** `brisk`'s own, the times and the curve of what a chat moves beside it. */
+const BRISK_SIZE = { ...SIZE, easing: EASE_OUT }
+const BRISK_SHOW = { ...BRISK_SIZE, duration: 160 }
+const BRISK_HIDE = { ...BRISK_SIZE, duration: 120 }
 
 /**
  * The height a view has just been laid out at, read in the commit that drew
@@ -234,6 +240,16 @@ function pin(
   if (opacity != null) box.style.opacity = String(opacity)
 }
 
+/** On the web, takes back what drew the box around a view (`pin`). */
+function release(view: React.ComponentRef<typeof View> | null): void {
+  if (Platform.OS !== 'web') return
+  const box = (view as unknown as HTMLElement | null)?.parentElement
+  if (box == null) return
+  box.style.height = ''
+  box.style.overflow = ''
+  box.style.opacity = ''
+}
+
 /** What hears each view's height, as the browser lays it out. */
 const watched = new Map<Element, (height: number) => void>()
 let watcher: ResizeObserver | undefined
@@ -313,7 +329,8 @@ export interface RevealProps {
   /**
    * Its own move: when what is above it comes or goes while it only fades
    * (`useMovedTransition`), or as its list is put back in order
-   * (`useReorderedRows`), which slides it while it moves.
+   * (`useReorderedRows`), which slides it while it moves. A `brisk` one takes
+   * it only while it fades.
    */
   layout?: BaseAnimationBuilder
   /**
@@ -342,6 +359,12 @@ export interface RevealProps {
    * otherwise be most of the way when first seen. Its going starts at once.
    */
   waits?: boolean
+  /**
+   * For a chat's history and composer, where the scroll offset, the bubbles
+   * and the band move by timings of their own beside it (`chatMotion.ts`): it
+   * keeps their curve and their clock, so that they go as one.
+   */
+  brisk?: boolean
   /**
    * Turned off or removed, it goes in that same render, with no fade: for
    * children the viewer may no longer be shown. It comes as it otherwise
@@ -413,6 +436,7 @@ function MovingReveal({
   resizes = false,
   gentle = false,
   waits = false,
+  brisk = false,
   leavesAtOnce = false,
   swaps = false,
   gapBefore = 0,
@@ -568,6 +592,16 @@ function MovingReveal({
     },
     [height, tell]
   )
+  // A `brisk` one's ease.
+  const easeBriskly = useCallback(
+    (to: number, shows: boolean) => {
+      height.value = withTiming(to, BRISK_SIZE, done => {
+        if (done === true && autoAtRest) height.value = AUTO
+      })
+      if (shows) opacity.value = withTiming(1, BRISK_SHOW)
+    },
+    [height, opacity, autoAtRest]
+  )
   // Eases to a height: from `from` as a change of its own starts, or else from
   // where it is, to one its children took. Coming, or back again, it fades in
   // with it (`shows`). `following` its children, perhaps on every frame, it
@@ -579,6 +613,12 @@ function MovingReveal({
     (to: number, from?: number, shows = false, following = false) => {
       target.current = to
       standing.current = false
+      if (brisk) {
+        if (from != null || Date.now() >= followsUntil.current)
+          tell?.(to - (from ?? height.value), SIZE.duration)
+        easeBriskly(to, shows)
+        return
+      }
       // A move that still waits goes to the last height asked for.
       if (from == null && waiting.current) return
       const begin = (): void => {
@@ -614,7 +654,7 @@ function MovingReveal({
       if (from == null) begin()
       else move(begin)
     },
-    [height, opacity, autoAtRest, held, move, steady, tell]
+    [height, opacity, autoAtRest, brisk, easeBriskly, held, move, steady, tell]
   )
   // A height its children take between renders (one growing inside it, say).
   // Standing as tall as they are (on the web), it follows them as it is.
@@ -622,7 +662,9 @@ function MovingReveal({
   // easing only what was left of its own; otherwise it eases to their new
   // height. On the phones a box that stands at their height in pixels takes
   // the new one as it is: something in it is easing to it already, and an
-  // ease begun again at each frame of that one would hardly move.
+  // ease begun again at each frame of that one would hardly move. A `brisk`
+  // one eases to it all the same: a bubble's words can take a new height in
+  // one step, as its lane comes to its lasting width.
   const follow = useCallback(
     (next: number) => {
       const was = natural.current
@@ -639,6 +681,7 @@ function MovingReveal({
       // Reading the height waits for the thread that draws, so once is enough.
       if (
         !autoAtRest &&
+        !brisk &&
         (standing.current || height.value === target.current)
       ) {
         standing.current = true
@@ -657,7 +700,7 @@ function MovingReveal({
       if (Math.abs((target.current ?? next) - next) >= 1)
         ease(next, undefined, false, true)
     },
-    [ease, height, autoAtRest]
+    [ease, height, autoAtRest, brisk]
   )
   const grow = useCallback(
     (to: number) => {
@@ -762,9 +805,12 @@ function MovingReveal({
       if (!moving) {
         if (now != null) natural.current = now
         // As tall as its children while it only fades, should it move again.
+        // The web drops its style in this render, which leaves the box as it
+        // was last drawn, perhaps part way.
         if (target.current != null) {
           target.current = undefined
           height.value = AUTO
+          release(inner.current)
         }
         return
       }
@@ -786,7 +832,9 @@ function MovingReveal({
       if (now == null) return
       const before = natural.current
       natural.current = now
-      if (height.value !== AUTO) {
+      // On the phones what the shared value was just given is not read back
+      // yet: there the height it was sent to says that it stands or eases.
+      if (autoAtRest ? height.value !== AUTO : target.current != null) {
         // Its children changed size while it eased, or, on the phones, while
         // it stood at their height: it eases to their new one.
         if (Math.abs((target.current ?? now) - now) >= 1) {
@@ -827,7 +875,9 @@ function MovingReveal({
       return
     }
     // Still easing, it goes from the height it is drawn at, not its whole one.
-    const at = height.value
+    // (A phone does not read back at once whether it is: a `brisk` one, which
+    // is often sent on in the frame it was given a height, asks only the web.)
+    const at = brisk && Platform.OS !== 'web' ? AUTO : height.value
     const from = at === AUTO ? full : at
     growing.current = false
     sizing.current = false
@@ -841,6 +891,11 @@ function MovingReveal({
     const done = (finished?: boolean): void => {
       'worklet'
       if (finished === true) scheduleOnRN(gone)
+    }
+    if (brisk) {
+      height.value = withTiming(least, BRISK_SIZE, done)
+      opacity.value = withTiming(0, BRISK_HIDE)
+      return
     }
     const sized = steady
       ? steadyTiming(least, GENTLE, done)
@@ -903,7 +958,7 @@ function MovingReveal({
       // stands).
       entering={!moving && coming ? FADE_IN : undefined}
       exiting={fadesOut ? FADE_OUT : undefined}
-      layout={layout}
+      layout={brisk && moving ? undefined : layout}
       aria-hidden={!shown}
       style={[
         boxStyle,
