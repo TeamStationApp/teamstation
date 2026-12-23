@@ -124,12 +124,31 @@ export async function shrinksAway(
   expect(view, testID).not.equals(null)
   const words = view!.textContent
   await layOutAll()
+  // It stands at its height: one still growing goes from the little it has.
+  await settle(300)
   await change()
   expect(view!.isConnected, `${testID} is still drawn`).equals(true)
   expect(view!.getAttribute('aria-hidden'), testID).equals('true')
   expect(view!.textContent, testID).equals(words)
   await settle(500)
   expect(byId(testID), `${testID} has gone`).equals(null)
+}
+
+/**
+ * Taps where `node` is drawn, as a finger or a mouse does: a view that takes
+ * no pointer, or stands in one that takes none, is not pressed. Returns
+ * whether it was. jsdom's own `click` asks nothing of the kind, as a keyboard
+ * or a screen reader does not.
+ */
+export async function tap(node: Element | null | undefined): Promise<boolean> {
+  expect(node, 'what is tapped').not.equals(null).and.not.equals(undefined)
+  for (let at: Element | null = node!; at != null; at = at.parentElement)
+    if (getComputedStyle(at).pointerEvents === 'none') return false
+  await act(async () => {
+    ;(node as HTMLElement).click()
+  })
+  await settle(0)
+  return true
 }
 
 /** jsdom runs no CSS animation: tells every modal that its own has ended. */

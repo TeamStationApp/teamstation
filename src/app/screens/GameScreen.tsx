@@ -64,6 +64,7 @@ import {
   useContentInset
 } from '../components/contentInset'
 import { EventTagText } from '../components/EventTagText'
+import { FadingReveal } from '../components/FadingText'
 import { GivesWay } from '../components/GivesWay'
 import type { HeroReplayButtonProps } from '../components/HeroReplayButton'
 import { PagedList } from '../components/PagedList'
@@ -2274,10 +2275,15 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * The hero's actions: a group centred like the Live / Replay button under
    * them, each line of it too: a button grows to its share and no further.
    * Until the row is measured that share is unknown, so the row waits unseen
-   * rather than draw a button of another size first.
+   * rather than draw a button of another size first. The row comes and goes
+   * with what the person may do, and the page below moves with it.
    */
-  const actionButtons =
-    heroActions.length === 0 ? undefined : (
+  const actionButtons = (
+    <FadingReveal
+      testID="game-hero-actions-place"
+      id={heroActions.map(action => action.id).join(' ')}
+      shown={heroActions.length > 0}
+    >
       <View
         testID="game-hero-actions"
         style={[
@@ -2368,7 +2374,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           </Pressable>
         ))}
       </View>
-    )
+    </FadingReveal>
+  )
 
   // Live / Replay, for every viewer once something TeamStation scored is
   // stored. A member's tap opens it; anybody else's opens the membership
@@ -2470,6 +2477,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         onOpenHomeTeam={openSide(game.homeTeamId)}
         actions={actionButtons}
         replay={replayButton ?? undefined}
+        fadesSides
       />
     )
   // A held game says so above its hero, as the Score and Coach screens do.

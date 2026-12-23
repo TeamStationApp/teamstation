@@ -4,10 +4,19 @@ import { Pressable, Text, View } from 'react-native'
 import { elevationFor } from '../theme/elevation'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import {
+  Faded,
+  Fading,
+  FadingReveal,
+  FadingText,
+  type FadingTextProps,
+  useFading
+} from './FadingText'
+import {
   HeroReplayButton,
   type HeroReplayButtonProps
 } from './HeroReplayButton'
 import { LivePill } from './LivePill'
+import { Reveal } from './Reveal'
 import { SettingsGear } from './SettingsGear'
 import { TeamEmblem } from './TeamEmblem'
 import { useBreakpoint } from './useBreakpoint'
@@ -113,6 +122,13 @@ export interface GameHeroCardProps {
    * `actions`, as the card's last row. The home screen leaves this out.
    */
   replay?: HeroReplayButtonProps
+  /**
+   * Every part that comes, goes or changes on a card already showing fades
+   * and grows from what it was: for the game's own page, whose card stands
+   * for one game as it is named, scored and ended. Left out where the card
+   * turns to another game, which is drawn at once.
+   */
+  fadesSides?: boolean
 }
 
 /**
@@ -167,14 +183,16 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
     onOpenAwayTeam,
     onOpenHomeTeam,
     actions,
-    replay
+    replay,
+    fadesSides = false
   } = props
   const awayScore = pendingApproval ? null : providedAwayScore
   const homeScore = pendingApproval ? null : providedHomeScore
   const status = pendingApproval ? 'Pending approval' : providedStatus
   const live = !pendingApproval && providedLive
   const winner = pendingApproval ? undefined : providedWinner
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const narrow = useBreakpoint() === 'phone'
   const hasMeta =
     props.onSettings != null ||
@@ -186,10 +204,13 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
     teamStats == null ||
     (teamStats.away == null && teamStats.home == null) ? null : (
       <View style={styles.line}>
-        <StatLines name={awayName} stats={teamStats.away} />
-        <StatLines name={homeName} stats={teamStats.home} />
+        <StatLines name={awayName} stats={teamStats.away} fades={fadesSides} />
+        <StatLines name={homeName} stats={teamStats.home} fades={fadesSides} />
       </View>
     )
+  // Which sides have a line: one that comes above the other's would push it
+  // down within the block, so the block gives way as a whole.
+  const lineSides = `${teamStats?.away != null} ${teamStats?.home != null}`
 
   const plain = compact || posterUrl == null || posterUrl === ''
   // The score rows, the stats line and the actions row each end in the card's
@@ -203,7 +224,13 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
           !plain && line == null && actions == null && styles.replayRowAlone
         ]}
       >
-        <HeroReplayButton {...replay} />
+        {fadesSides ? (
+          <Fading id={replay.label}>
+            <HeroReplayButton {...replay} />
+          </Fading>
+        ) : (
+          <HeroReplayButton {...replay} />
+        )}
       </View>
     )
 
@@ -212,61 +239,21 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
     // nothing else on it, and against a pale background it reads as a hole.
     return (
       <View testID={props.testID} style={styles.card}>
-        {hasMeta && (
-          <View style={styles.meta}>
-            {/*
-              The date on its own line above the ground, rather than the two
-              run together with a dot between them: a long field name on a
-              phone truncated the date off the end of the line, which is the
-              half somebody is actually looking for.
-            */}
-            <View style={styles.metaLines}>
-              {dateLines != null
-                ? dateLines.map((line, index) => (
-                    <Text
-                      key={index}
-                      testID={
-                        index === 0 ? 'event-hero-date' : 'event-hero-time'
-                      }
-                      style={styles.eventDate}
-                    >
-                      {line}
-                    </Text>
-                  ))
-                : date != null &&
-                  date !== '' && (
-                    <Text
-                      style={styles.metaText}
-                      numberOfLines={dateNumberOfLines}
-                    >
-                      {date.toUpperCase()}
-                    </Text>
-                  )}
-              {venue != null && venue !== '' && (
-                <Text style={styles.metaVenue} numberOfLines={1}>
-                  {venue.toUpperCase()}
-                </Text>
-              )}
-            </View>
-            <View style={styles.actions}>
-              {live ? (
-                liveLabel ? (
-                  <LivePill inline />
-                ) : null
-              ) : status !== '' ? (
-                <View style={styles.statusChip}>
-                  <Text style={styles.statusChipText}>{status}</Text>
-                </View>
-              ) : null}
-              {props.onSettings != null && (
-                <SettingsGear
-                  label="Event settings"
-                  onPress={props.onSettings}
-                />
-              )}
-            </View>
-          </View>
-        )}
+        <HeroMeta
+          fades={fadesSides}
+          shown={hasMeta}
+          lines={
+            dateLines ??
+            (date != null && date !== '' ? [date.toUpperCase()] : [])
+          }
+          timed={dateLines != null}
+          dateNumberOfLines={dateNumberOfLines}
+          venue={venue}
+          live={live}
+          liveLabel={liveLabel}
+          status={status}
+          onSettings={props.onSettings}
+        />
         <View style={[styles.plain, narrow && styles.plainStacked]}>
           <ScoreLine
             teamId={props.awayTeamId}
@@ -277,9 +264,26 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
             note="Away"
             won={winner === 'away'}
             stacked={narrow}
+            fades={fadesSides}
             onPress={props.awayTeamId == null ? undefined : onOpenAwayTeam}
           />
-          {!hasMeta && <Text style={styles.plainStatus}>{status}</Text>}
+          {!fadesSides ? (
+            !hasMeta && <Text style={styles.plainStatus}>{status}</Text>
+          ) : narrow ? (
+            <FadingReveal
+              testID="game-hero-side-status"
+              id={status}
+              shown={!hasMeta}
+              gapBefore={theme.rem(theme.spaceSmRem)}
+            >
+              <Text style={styles.plainStatus}>{status}</Text>
+            </FadingReveal>
+          ) : (
+            // The sides stay at the card's edges whether or not it is there.
+            <Reveal still testID="game-hero-side-status" shown={!hasMeta}>
+              <FadingText style={styles.plainStatus}>{status}</FadingText>
+            </Reveal>
+          )}
           <ScoreLine
             teamId={props.homeTeamId}
             name={homeName}
@@ -290,12 +294,29 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
             won={winner === 'home'}
             alignEnd={!narrow}
             stacked={narrow}
+            fades={fadesSides}
             onPress={props.homeTeamId == null ? undefined : onOpenHomeTeam}
           />
         </View>
-        {line}
+        {fadesSides ? (
+          <FadingReveal
+            testID="game-hero-stats"
+            id={lineSides}
+            shown={line != null}
+          >
+            {line}
+          </FadingReveal>
+        ) : (
+          line
+        )}
         {actions}
-        {replayRow}
+        {fadesSides ? (
+          <Reveal testID="game-hero-replay-place" shown={replayRow != null}>
+            {replayRow}
+          </Reveal>
+        ) : (
+          replayRow
+        )}
       </View>
     )
   }
@@ -331,6 +352,115 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
   )
 }
 
+/** One of the card's texts: cross-fading as it changes, or plain. */
+function HeroText({
+  fades,
+  id,
+  ...text
+}: { fades: boolean } & FadingTextProps): React.ReactElement {
+  return fades ? <FadingText id={id} {...text} /> : <Text {...text} />
+}
+
+/**
+ * The card's top row: the date on its own lines above the ground, then the
+ * status and the Event settings gear at the right.
+ *
+ * The date and the ground are not run together with a dot between them: a
+ * long field name on a phone truncated the date off the end of the line,
+ * which is the half somebody is actually looking for.
+ */
+function HeroMeta(props: {
+  fades: boolean
+  shown: boolean
+  /** The date's lines, two of them when `timed`: the day and the time. */
+  lines: readonly string[]
+  timed: boolean
+  dateNumberOfLines: number
+  venue?: string
+  live: boolean
+  liveLabel: boolean
+  status: string
+  onSettings?: () => void
+}): React.ReactElement | null {
+  const { fades, shown, lines, timed, venue, live, status, onSettings } = props
+  const says = live ? (props.liveLabel ? 'live' : '') : status
+  const styles = getStyles(useTheme())
+  const pill =
+    says === '' ? null : live ? (
+      <LivePill inline />
+    ) : (
+      <View style={styles.statusChip}>
+        <Text style={styles.statusChipText}>{status}</Text>
+      </View>
+    )
+  const gear =
+    onSettings == null ? null : (
+      <SettingsGear label="Event settings" onPress={onSettings} />
+    )
+  const dates = (
+    <>
+      {lines.map((line, index) => (
+        <HeroText
+          key={index}
+          fades={fades}
+          testID={
+            !timed
+              ? undefined
+              : index === 0
+                ? 'event-hero-date'
+                : 'event-hero-time'
+          }
+          style={timed ? styles.eventDate : styles.metaText}
+          numberOfLines={timed ? undefined : props.dateNumberOfLines}
+        >
+          {line}
+        </HeroText>
+      ))}
+      {venue != null && venue !== '' && (
+        <Text style={styles.metaVenue} numberOfLines={1}>
+          {venue.toUpperCase()}
+        </Text>
+      )}
+    </>
+  )
+  // What comes and goes changes the row's height, so it is decided here,
+  // above the `Reveal` that eases it. The status is keyed by the gear beside
+  // it too: it fades to its place there rather than jumping to it.
+  const on = fades && shown
+  const datesFade = useFading(lines.length === 0 ? null : 'dates', dates, on)
+  const pillFade = useFading(
+    pill == null
+      ? null
+      : `${live ? 'live' : `is ${says}`}${gear == null ? '' : ' beside the gear'}`,
+    pill,
+    on
+  )
+  const gearFade = useFading(gear == null ? null : 'gear', gear, on)
+  if (!fades)
+    return shown ? (
+      <View style={styles.meta}>
+        <View style={styles.metaLines}>{dates}</View>
+        <View style={styles.actions}>
+          {pill}
+          {gear}
+        </View>
+      </View>
+    ) : null
+  return (
+    <Reveal testID="game-hero-meta" shown={shown} resizes>
+      <View style={styles.meta}>
+        <View style={styles.metaLines}>
+          <Faded fade={datesFade} />
+        </View>
+        <View style={styles.actions}>
+          <Faded testID="game-hero-status" fade={pillFade} />
+          <Faded fade={gearFade} />
+        </View>
+      </View>
+    </Reveal>
+  )
+}
+
 /**
  * `Hawks  4R · 7H · 1E`, leaving out what the plays cannot say.
  *
@@ -349,8 +479,9 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
 function StatLines(props: {
   name: string
   stats: TeamStatLine | null
+  fades: boolean
 }): React.ReactElement | null {
-  const { name, stats } = props
+  const { name, stats, fades } = props
   const styles = getStyles(useTheme())
   if (stats == null) return null
   // One line, not two: batting, then what the same side did in the field. A
@@ -363,15 +494,20 @@ function StatLines(props: {
   ].join(' · ')
   return (
     <View style={styles.statLine}>
-      <Text style={styles.statName} numberOfLines={1}>
+      <HeroText fades={fades} style={styles.statName} numberOfLines={1}>
         {name}
-      </Text>
-      <Text style={styles.statValues} numberOfLines={1}>
+      </HeroText>
+      <HeroText
+        fades={fades}
+        id={`${batting} ${stats.e} ${stats.kDef}`}
+        style={styles.statValues}
+        numberOfLines={1}
+      >
         {batting}
         {' · '}
         <Text style={styles.statLabel}>Def:</Text>
         {` ${stats.e} E · ${stats.kDef} K`}
-      </Text>
+      </HeroText>
     </View>
   )
 }
@@ -388,6 +524,8 @@ function ScoreLine(props: {
   alignEnd?: boolean
   /** One side per line rather than two across, on a phone. */
   stacked?: boolean
+  /** Its tile, name, score and note cross-fade in place as they change. */
+  fades: boolean
   /** Opens this side's team. Absent where there is no page to open. */
   onPress?: () => void
 }): React.ReactElement {
@@ -400,6 +538,7 @@ function ScoreLine(props: {
     won,
     alignEnd = false,
     stacked = false,
+    fades,
     onPress
   } = props
   const styles = getStyles(useTheme())
@@ -416,19 +555,30 @@ function ScoreLine(props: {
   const emblem = (
     <TeamEmblem teamId={props.teamId} uri={logoUrl} name={name} size={2} />
   )
-  const mark =
-    onPress == null ? (
-      emblem
-    ) : (
-      <Pressable
-        accessibilityRole="link"
-        accessibilityLabel={name}
-        onPress={onPress}
-        style={styles.markPress}
-      >
-        {emblem}
-      </Pressable>
-    )
+  const mark = fades ? (
+    // One element whether or not the side has a page, so a link that comes
+    // later mounts nothing again.
+    <Pressable
+      accessibilityRole={onPress == null ? undefined : 'link'}
+      accessibilityLabel={onPress == null ? undefined : name}
+      disabled={onPress == null}
+      onPress={onPress}
+      style={styles.markPress}
+    >
+      <Fading id={props.teamId ?? 'tbd'}>{emblem}</Fading>
+    </Pressable>
+  ) : onPress == null ? (
+    emblem
+  ) : (
+    <Pressable
+      accessibilityRole="link"
+      accessibilityLabel={name}
+      onPress={onPress}
+      style={styles.markPress}
+    >
+      {emblem}
+    </Pressable>
+  )
   /**
    * `Text`'s own `onPress`, not a `Pressable` around it.
    *
@@ -438,7 +588,8 @@ function ScoreLine(props: {
    * all, which on a card this tight is the whole point.
    */
   const nameText = (
-    <Text
+    <HeroText
+      fades={fades}
       style={styles.sideName}
       numberOfLines={1}
       onPress={onPress}
@@ -446,7 +597,25 @@ function ScoreLine(props: {
     >
       {name}
       {won ? ' ★' : ''}
-    </Text>
+    </HeroText>
+  )
+  const noteText = (
+    <HeroText fades={fades} style={styles.sideNote} numberOfLines={1}>
+      {record == null || record === '' ? note : `${note} · ${record}`}
+    </HeroText>
+  )
+  const scoreText = (
+    <HeroText
+      fades={fades}
+      id={`${score ?? '–'}${won ? ' won' : ''}`}
+      style={[
+        styles.sideScore,
+        stacked && styles.sideScoreStacked,
+        won && styles.sideScoreWon
+      ]}
+    >
+      {score ?? '–'}
+    </HeroText>
   )
 
   // Stacked — a phone — each side is one line: the name at the left margin and
@@ -457,19 +626,9 @@ function ScoreLine(props: {
         {mark}
         <View style={styles.sideRowText}>
           {nameText}
-          <Text style={styles.sideNote} numberOfLines={1}>
-            {record == null || record === '' ? note : `${note} · ${record}`}
-          </Text>
+          {noteText}
         </View>
-        <Text
-          style={[
-            styles.sideScore,
-            styles.sideScoreStacked,
-            won && styles.sideScoreWon
-          ]}
-        >
-          {score ?? '–'}
-        </Text>
+        {scoreText}
       </View>
     )
   }
@@ -482,12 +641,8 @@ function ScoreLine(props: {
         {mark}
         {nameText}
       </View>
-      <Text style={[styles.sideScore, won && styles.sideScoreWon]}>
-        {score ?? '–'}
-      </Text>
-      <Text style={styles.sideNote} numberOfLines={1}>
-        {record == null || record === '' ? note : `${note} · ${record}`}
-      </Text>
+      {scoreText}
+      {noteText}
     </View>
   )
 }

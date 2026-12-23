@@ -6,6 +6,8 @@ import { Linking } from 'react-native'
 
 import { TeamStationClient } from '../../common/api'
 import type { EventPlace } from '../../common/eventPlaces'
+import * as dom from '../../test/gameFormDom'
+import { byId, cameIn, fadesOut, shrinksAway, tap } from '../../test/motionDom'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { type EventVenueDraft, EventVenueFields } from './EventVenueFields'
 
@@ -277,5 +279,79 @@ describe('shared optional venue autocomplete and notes fields', () => {
       .and.not.includes('Powered by Google')
     await input('Venue name (optional)', 'Another')
     expect(document.body.textContent).not.includes('OpenStreetMap')
+  })
+})
+
+describe('the venue fields as they change', () => {
+  let still: (() => void) | undefined
+  afterEach(async () => {
+    await dom.unmount()
+    still?.()
+    still = undefined
+  })
+  let lock!: (locked: boolean) => void
+  function Fields(props: { client: TeamStationClient }): React.ReactElement {
+    const [value, setValue] = useState({ venue: '', address: '', notes: '' })
+    const [locked, setLocked] = useState(false)
+    lock = setLocked
+    return (
+      <EventVenueFields
+        client={props.client}
+        value={value}
+        placeLocked={locked}
+        onChange={setValue}
+      />
+    )
+  }
+
+  it('fades one answer into the next in one place, and shrinks it away', async () => {
+    still = dom.preferMotion(false)
+    const client = new TeamStationClient({ baseUrl: '/api/v1' })
+    let answer!: (places: EventPlace[]) => void
+    client.eventPlaceSuggestions = async () => ({
+      places: await new Promise<EventPlace[]>(resolve => {
+        answer = resolve
+      }),
+      provider: 'google',
+      attribution: 'Powered by Google'
+    })
+    await dom.mount(<Fields client={client} />)
+    expect(byId('place-suggestions-venue')).equals(null)
+    await dom.fill('Venue name (optional)', 'Demo')
+    await dom.settle(600)
+    const block = byId('place-suggestions-venue')!
+    expect(block.textContent).equals('Finding places…')
+    expect(byId('place-suggestions-address')).equals(null)
+    const content = (): Element => block.firstElementChild!.children[0]
+    await fadesOut(content(), async () => {
+      await act(async () => {
+        answer([place])
+      })
+    })
+    expect(byId('place-suggestions-venue')).equals(block)
+    expect(block.textContent).includes('Demo Park')
+    expect(cameIn(content())).equals(true)
+    // A place takes no tap until it stands.
+    expect(await tap(dom.find('Choose Demo Park'))).equals(false)
+    await dom.settle(300)
+    await shrinksAway('place-suggestions-venue', async () => {
+      expect(await tap(dom.find('Choose Demo Park'))).equals(true)
+    })
+  })
+
+  it('shrinks the locked note away', async () => {
+    still = dom.preferMotion(false)
+    await dom.mount(
+      <Fields client={new TeamStationClient({ baseUrl: '/api/v1' })} />
+    )
+    await act(async () => {
+      lock(true)
+    })
+    await dom.settle(300)
+    await shrinksAway('place-locked-note', async () => {
+      await act(async () => {
+        lock(false)
+      })
+    })
   })
 })

@@ -1,4 +1,11 @@
-import React, { createContext, useContext, useEffect, useRef } from 'react'
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState
+} from 'react'
 import { Modal as NativeModal, type ModalProps, Platform } from 'react-native'
 
 import {
@@ -20,7 +27,7 @@ export interface AppModalProps extends ModalProps {
  * (`onDismiss`): iOS, once UIKit has finished dismissing it, and the
  * browser, once its animation out has ended. Android's is unmounted at once.
  */
-const REPORTS_DISMISS = Platform.OS !== 'android'
+const reportsDismiss = (): boolean => Platform.OS !== 'android'
 
 /** What holds a modal mounted until it has gone, from outside its owner. */
 export interface ModalHold {
@@ -120,7 +127,7 @@ function useHeldUntilDismissed(
     return () => {
       // Still drawn where `onDismiss` comes: it says when. Otherwise, or
       // should it never come, the dismissal is given its time.
-      const reported = REPORTS_DISMISS && !unmounted.current
+      const reported = reportsDismiss() && !unmounted.current
       const finish = (): void => {
         clearTimeout(timer)
         if (dismissing.current === finish) dismissing.current = undefined
@@ -134,4 +141,33 @@ function useHeldUntilDismissed(
     }
   }, [shown, claims, presence])
   return dismissing
+}
+
+/** What a modal draws while it is up and until it has gone (`useKeptModal`). */
+export interface KeptModal<T> {
+  /** What it was opened for; undefined once it has gone. */
+  kept: T | undefined
+  /** Whether it is up; off, it leaves the way it came. */
+  visible: boolean
+  onDismiss: () => void
+}
+
+/**
+ * Keeps what a modal was opened for (`asked`, undefined to close it) until it
+ * has gone, so that it is still drawn, hidden, while it leaves. It lets go on
+ * the modal's `onDismiss`; on Android, which reports none, as soon as it is
+ * hidden, the native dialog playing its own way out. Should `onDismiss` never
+ * come, the hidden modal stays drawn until the next opening replaces it.
+ */
+export function useKeptModal<T>(asked: T | undefined): KeptModal<T> {
+  const [kept, setKept] = useState(asked)
+  const visible = asked !== undefined
+  const next = visible || !reportsDismiss() ? asked : kept
+  if (next !== kept) setKept(next)
+  const up = useRef(visible)
+  up.current = visible
+  const onDismiss = useCallback(() => {
+    if (!up.current) setKept(undefined)
+  }, [])
+  return { kept: next, visible, onDismiss }
 }
