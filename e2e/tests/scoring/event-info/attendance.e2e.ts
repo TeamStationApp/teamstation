@@ -27,6 +27,7 @@ import {
   waitInMapFrame
 } from '../../../rigs/eventWeb'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { zoneReady } from '../../../rigs/schedule/gameScene'
 import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
@@ -279,6 +280,7 @@ async function info(
     await tap({ id: 'event-schedule-timezone' })
     await settleTimezoneScene()
     await fill('Find time zone', zone.replace(/_/g, ' '))
+    await zoneReady(web.session, zone)
     await tap({
       css: `[aria-label=${JSON.stringify(`Use time zone ${zone}`)}]`
     })

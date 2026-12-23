@@ -23,6 +23,7 @@ import {
   openLines,
   requestsNow
 } from '../../../rigs/requestWatch'
+import { takesTap } from '../../../rigs/schedule/gameScene'
 
 /** A phone-sized browser window. */
 const WINDOW: HeroWindow = {
@@ -325,6 +326,7 @@ export default defineHarness({
         await ctx.checkpoint('timezone-city', {
           expect: [{ text: 'Use city Springfield, Illinois, United States' }]
         })
+        await takesTap(session, '[aria-label^="Use city Springfield, "]')
         await session.m.tapOn({
           text: 'Use city Springfield, Illinois, United States',
           role: 'button'
