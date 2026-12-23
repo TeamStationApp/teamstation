@@ -920,16 +920,18 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       ) : null}
       {/* Over the picture and the logo, under the reel, the board and the
           scrub line, which stay usable above it: as a grid tile's. */}
-      {parked != null ? (
-        <ParkedNotice
-          text={tileNotice({
-            unavailable: false,
-            unplaceable: false,
-            parked: parked.reason,
-            waiting: false
-          })}
-        />
-      ) : null}
+      <ParkedNotice
+        text={
+          parked != null
+            ? tileNotice({
+                unavailable: false,
+                unplaceable: false,
+                parked: parked.reason,
+                waiting: false
+              })
+            : null
+        }
+      />
       {active ? (
         <SponsorReel
           reels={reels ?? []}

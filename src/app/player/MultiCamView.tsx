@@ -924,22 +924,24 @@ function Tile(props: {
       {props.armed ? (
         <View style={styles.tileArmed} pointerEvents="none" />
       ) : null}
-      {parked != null ||
-      unsupported ||
-      unavailable ||
-      unplaceable ||
-      waiting ||
-      !hasPicture ? (
-        <ParkedNotice
-          text={tileNotice({
-            unsupported,
-            unavailable,
-            unplaceable,
-            parked,
-            waiting
-          })}
-        />
-      ) : null}
+      <ParkedNotice
+        text={
+          parked != null ||
+          unsupported ||
+          unavailable ||
+          unplaceable ||
+          waiting ||
+          !hasPicture
+            ? tileNotice({
+                unsupported,
+                unavailable,
+                unplaceable,
+                parked,
+                waiting
+              })
+            : null
+        }
+      />
     </View>
   )
 }

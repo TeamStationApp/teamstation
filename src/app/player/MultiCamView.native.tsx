@@ -749,15 +749,13 @@ function Tile(props: {
         />
       ) : null}
       {armed ? <View style={styles.tileArmed} /> : null}
-      {parked != null ||
-      unavailable ||
-      unplaceable ||
-      waiting ||
-      !hasPicture ? (
-        <ParkedNotice
-          text={tileNotice({ unavailable, unplaceable, parked, waiting })}
-        />
-      ) : null}
+      <ParkedNotice
+        text={
+          parked != null || unavailable || unplaceable || waiting || !hasPicture
+            ? tileNotice({ unavailable, unplaceable, parked, waiting })
+            : null
+        }
+      />
     </View>
   )
 }
