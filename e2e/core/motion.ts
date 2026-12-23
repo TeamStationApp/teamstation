@@ -594,7 +594,9 @@ export const SAMPLER = `(() => {
     }
     if (unmatched.length) {
       // The last frame's tracks that are not on the page now, by label and
-      // text: a new node takes the nearest such track (a leaving copy, a re-render).
+      // text: a new node takes the nearest such track (a leaving copy, a
+      // re-render), the nearest pairs first, so a copy left where a text
+      // stood keeps its track from the same words drawn elsewhere.
       const leaving = new Map()
       for (const k in prev) {
         if (seen.has(k)) continue
@@ -603,16 +605,23 @@ export const SAMPLER = `(() => {
         if (list) list.push(k)
         else leaving.set(key, [k])
       }
-      for (const [el, named, box, was] of unmatched) {
-        const list = leaving.get(keyOf(named[0], named[2])) || []
-        let id, best = Infinity, at = -1
-        for (let i = 0; i < list.length; i++) {
-          const p = prev[list[i]]
-          const d = Math.abs(p[0] - box[0]) + Math.abs(p[1] - box[1])
-          if (d < best) { best = d; at = i }
+      const pairs = []
+      unmatched.forEach(([, named, box], i) => {
+        for (const k of leaving.get(keyOf(named[0], named[2])) || []) {
+          const p = prev[k]
+          pairs.push([Math.abs(p[0] - box[0]) + Math.abs(p[1] - box[1]), i, k])
         }
-        if (at >= 0) { id = list[at]; list[at] = list[list.length - 1]; list.pop() }
-        else {
+      })
+      pairs.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+      const took = new Map(), taken = new Set()
+      for (const [, i, k] of pairs) {
+        if (took.has(i) || taken.has(k)) continue
+        took.set(i, k)
+        taken.add(k)
+      }
+      unmatched.forEach(([el, named, box, was], i) => {
+        let id = took.get(i)
+        if (id === undefined) {
           id = String(next++)
           tracks[id] = { label: named[0], text: named[1] }
           if (named[2]) tracks[id].content = named[2]
@@ -621,7 +630,7 @@ export const SAMPLER = `(() => {
         ids.set(el, id)
         seen.add(id)
         boxes[id] = box
-      }
+      })
     }
     // Only what changed since the last frame.
     const changed = {}, gone = []
