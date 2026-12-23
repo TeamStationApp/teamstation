@@ -974,20 +974,17 @@ export function lumaDiffs(
 }
 
 /**
- * The text inside `box` of a PNG, read with tesseract on one line: `digits`
- * turns the box dark on light and reads only digits (a burned-in counter),
- * `white` keeps only the brightest pixels, black on white (a burned-in
- * name). The box is cut out, scaled up and given a white margin first, as
- * tesseract drops a character that touches the edge; that picture is kept at
- * `scratch`.
+ * Cuts `box` out of a PNG to `scratch`, scaled to 160 px high, dark on light
+ * and with a white margin: `digits` inverts it (a burned-in counter), `white`
+ * keeps only the brightest pixels, black on white (a burned-in name).
  */
-export function ocrBox(
+export function cutBox(
   png: string,
   box: PixelRect,
   scratch: string,
   mode: 'digits' | 'white',
   run: RunTool = runTool
-): string {
+): void {
   const crop = `crop=${Math.round(box.w)}:${Math.round(box.h)}:${Math.round(box.x)}:${Math.round(box.y)},scale=-2:160,format=gray,`
   const ink = mode === 'digits' ? 'negate' : "lut=c0='if(gt(val,235),0,255)'"
   const cut = run(toolPath('ffmpeg'), [
@@ -998,13 +995,21 @@ export function ocrBox(
   if (cut.status !== 0) {
     throw new Error(`ffmpeg could not cut the box: ${cut.stderr}`)
   }
-  const read = run(toolPath('tesseract'), [
-    scratch,
-    'stdout',
-    '--psm',
-    '7',
-    ...(mode === 'digits' ? ['-c', 'tessedit_char_whitelist=0123456789'] : [])
-  ])
+}
+
+/**
+ * The white text inside `box` of a PNG (a burned-in name), read with
+ * tesseract on one line from the `white` cut `cutBox` leaves at `scratch`.
+ * The cut's margin matters: tesseract drops a character that touches the edge.
+ */
+export function ocrBox(
+  png: string,
+  box: PixelRect,
+  scratch: string,
+  run: RunTool = runTool
+): string {
+  cutBox(png, box, scratch, 'white', run)
+  const read = run(toolPath('tesseract'), [scratch, 'stdout', '--psm', '7'])
   if (read.status !== 0) {
     throw new Error(`tesseract could not read the box: ${read.stderr}`)
   }

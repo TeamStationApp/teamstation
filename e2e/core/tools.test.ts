@@ -42,7 +42,7 @@ describe('the tools the runner hands over', function () {
         ran.push(file)
         return { status: 0, stdout: '0.1\n', stderr: '' }
       })
-      ocrBox('/x.png', { x: 0, y: 0, w: 1, h: 1 }, '/s.png', 'digits', file => {
+      ocrBox('/x.png', { x: 0, y: 0, w: 1, h: 1 }, '/s.png', file => {
         ran.push(file)
         return { status: 0, stdout: '42', stderr: '' }
       })
