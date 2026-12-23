@@ -4531,29 +4531,62 @@ describe('useMultiCam refilling an Android tile that ran dry', function () {
     )
   })
 
-  it('takes a pause out of the load it measures a held tile’s refill by', async function () {
-    this.timeout(15000)
+  it('waits the full stretched refill when the ready comes after a short pause', async function () {
+    this.timeout(25000)
     const { mc, tiles } = await refillGrid()
     await runDry(mc, tiles)
+    const dryAt = Date.now()
+    await wait(500)
     await act(async () => {
       mc().toggle()
     })
-    // Loaded during the pause, as an Android player does.
-    await wait(1000)
+    // Loading through the pause, as an Android player does, and still short
+    // when the viewer plays again.
+    await wait(3000)
+    await act(async () => {
+      mc().toggle()
+    })
+    await wait(500)
     tiles.A.readyState = 4
-    await wait(4000)
-    await act(async () => {
-      mc().toggle()
-    })
-    const resumedAt = Date.now()
+    const readyAt = Date.now()
     await until(
       () => !tiles.A.paused && !tiles.B.paused,
       3000 * REFILL_STRETCH_MAX + 2 * WATCHDOG_MS
     )
     expect(tiles.A.paused).equals(false)
     expect(tiles.B.paused).equals(false)
-    // Not the pause read as loading, the longest refill: 9 s.
-    expect(tiles.A.playedAt! - resumedAt).lessThan(3000 + WATCHDOG_MS)
+    // The whole load, pause and all: about twice real time, so about 6 s,
+    // not the pause taken out of it.
+    const stretch = Math.min(
+      REFILL_STRETCH_MAX,
+      (readyAt - dryAt) / (TILE_BUFFER.startSec * 1000)
+    )
+    expect(tiles.A.playedAt! - readyAt).greaterThanOrEqual(
+      3000 * stretch - REFILL_SLACK_MS
+    )
+  })
+
+  it('plays on the first look after a long pause it refilled during', async function () {
+    this.timeout(20000)
+    const { mc, tiles } = await refillGrid()
+    await runDry(mc, tiles)
+    await act(async () => {
+      mc().toggle()
+    })
+    // Ready early in the pause, and refilled well before it ends: under
+    // real time, its 3 s refill is done in about 2 s.
+    await wait(500)
+    tiles.A.readyState = 4
+    await wait(6000)
+    expect(tiles.A.paused).equals(true)
+    await act(async () => {
+      mc().toggle()
+    })
+    const resumedAt = Date.now()
+    await until(() => !tiles.A.paused && !tiles.B.paused, 2 * WATCHDOG_MS + 500)
+    expect(tiles.A.paused).equals(false)
+    expect(tiles.B.paused).equals(false)
+    expect(tiles.A.playedAt! - resumedAt).lessThan(WATCHDOG_MS + 500)
   })
 
   it('stretches the refill by how slowly the tile loaded its start buffer', async function () {

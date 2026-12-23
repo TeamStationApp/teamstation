@@ -768,8 +768,6 @@ export function useMultiCam(
     )
     return refilled(refill.readyAt, now + slackMs, waitSec)
   }
-  /** When the viewer last paused the grid; null while it plays. */
-  const pausedAt = useRef<number | null>(null)
   /** Where each held tile was last moved to by the gate (`placeHeld`). */
   const heldPlace = useRef(new Map<string, number>())
   /**
@@ -2414,6 +2412,22 @@ export function useMultiCam(
         if (debug) showReadout(instant, AHEAD_SEC)
         return
       }
+    } else if (instant != null) {
+      // A refilling tile's ready is timed while the viewer has paused the
+      // grid too, when the gate does not look: its player loads through a
+      // pause as through a hold. A ready said during the pause counts the
+      // rest of it toward its wait, and the load its refill is stretched by
+      // is the real one (`refillWaitSec`). A joining tile's own look times
+      // it (`joinAhead`).
+      for (const id of refilling.current.keys()) {
+        if (joining.current.has(id)) continue
+        const video = chosen.find(one => one.id === id)
+        const element = elements.current.get(id)
+        if (video == null || element == null) continue
+        const ready =
+          element.seeking !== true && isReady(bufferAt(video, element, instant))
+        refillDone(id, ready, now)
+      }
     }
     setWaiting(false)
 
@@ -2599,20 +2613,6 @@ export function useMultiCam(
         atWallRef.current = there
         setAtWallMs(there)
       }
-      pausedAt.current = Date.now()
-    } else if (pausedAt.current != null) {
-      // The pause taken out of the load a refilling tile's rate is measured
-      // on (`refillWaitSec`). The gate looks only while the grid plays, so a
-      // ready said during the pause is stamped at the first look after it,
-      // and the pause read as seconds of loading held a full tile for the
-      // longest refill. Its player loads through a pause as through a hold,
-      // so a ready stamped before the pause stays, and the pause counts
-      // toward its wait.
-      const spanMs = Date.now() - pausedAt.current
-      for (const refill of refilling.current.values()) {
-        if (refill.readyAt == null) refill.emptyAt += spanMs
-      }
-      pausedAt.current = null
     }
     setPlaying(current => {
       const next = !current
