@@ -1,10 +1,13 @@
 /* eslint-disable @typescript-eslint/prefer-nullish-coalescing -- Page functions are serialized without compiler helpers. */
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import { MEDIA_FEATURES_GAP, pageFor } from '../../core/masonGap'
+import { isWaitTimeout } from '../../core/masonPage'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, WebSession } from '../../core/spec'
+import { exists, waitForCss, type Web } from '../../core/webReads'
 import { heldCheckFailed, type Sample } from './stackMotionLogic'
 
 /**
@@ -12,13 +15,18 @@ import { heldCheckFailed, type Sample } from './stackMotionLogic'
  * `web-chromium`): a phone-sized touch window signed in as the
  * `stack-transitions` world's reader, the page's own clock held half way
  * through a move, and what the page shows read back. Every tap is
- * maestro-d's; the page is only read, and the clock gate only watches.
+ * Mason's; the page is only read, through the session's `web`, and the clock
+ * gate only watches.
  */
-
-export type Page = WebSession['page']
 
 /** The legacy window: an iPhone's 402 by 874 points, with touch. */
 export const PHONE = { width: 402, height: 874 }
+
+/**
+ * How long a settled page is left alone, in ms, before its scenes are read:
+ * the app's own requests are not seen here, only given a moment to start.
+ */
+const QUIET_MS = 150
 
 /** The stack's web origin, without a trailing slash. */
 export const originOf = (ctx: HarnessContext): string =>
@@ -138,7 +146,7 @@ export async function navigationWindow(
   })
   try {
     if (options.gate === true)
-      await session.page.emulateMediaFeatures([
+      await pageFor(session, MEDIA_FEATURES_GAP).emulateMediaFeatures([
         { name: 'prefers-reduced-motion', value: 'no-preference' }
       ])
     await session.m.openLink({ link: `${originOf(ctx)}/` })
@@ -161,52 +169,69 @@ export function note(ctx: HarnessContext, file: string, line: string): void {
  * a scene behind the top one does not count. Polled on an interval: the
  * gate may hold animation frames.
  */
-export async function contains(page: Page, text: string): Promise<void> {
-  await page.waitForFunction(
+export async function contains(web: Web, text: string): Promise<void> {
+  await web.web.waitFor(
     (wanted: string) => document.body.innerText.includes(wanted),
-    { polling: 50, timeout: 30000 },
+    { pollMs: 50, timeout: 30000 },
     text
   )
 }
 
 /**
- * `text` on the page, the network quiet, and no scene or page still sliding
+ * Whether `wait` came true: false once it runs out on a page that answers.
+ * One whose last read threw is the test breaking, and is thrown.
+ */
+async function cameTrue(wait: Promise<unknown>): Promise<boolean> {
+  try {
+    await wait
+    return true
+  } catch (error) {
+    if (isWaitTimeout(error) && error.lastError === undefined) return false
+    throw error
+  }
+}
+
+/** Gives the page `QUIET_MS` to start what the last step set off. */
+export async function quiet(): Promise<void> {
+  await new Promise(resolve => setTimeout(resolve, QUIET_MS))
+}
+
+/**
+ * `text` on the page, a moment's quiet, and no scene or page still sliding
  * in or out: a selector can find a leaving copy of a row just before it
  * goes, and a measurement started mid-move would hold that move instead.
  */
-export async function settle(page: Page, text: string): Promise<void> {
-  await contains(page, text)
-  await page
-    .waitForNetworkIdle({ idleTime: 150, timeout: 10000 })
-    .catch(() => undefined)
-  await page.waitForFunction(
+export async function settle(web: Web, text: string): Promise<void> {
+  await contains(web, text)
+  await quiet()
+  await web.web.waitFor(
     () =>
       document.querySelector(
         '[data-scene-role="incoming"], [data-scene-role="outgoing"], [data-page-role="outgoing"]'
       ) === null,
-    { polling: 50, timeout: 10000 }
+    { pollMs: 50, timeout: 10000 }
   )
 }
 
 /** The page's path and query. */
-export async function pathOf(page: Page): Promise<string> {
-  return await page.evaluate(() => location.pathname + location.search)
+export async function pathOf(web: Web): Promise<string> {
+  return await web.web.evaluate(() => location.pathname + location.search)
 }
 
 /** The page's whole text, hidden copies included. */
-export async function bodyText(page: Page): Promise<string> {
-  return (await page.evaluate(() => document.body.textContent)) ?? ''
+export async function bodyText(web: Web): Promise<string> {
+  return (await web.web.evaluate(() => document.body.textContent)) ?? ''
 }
 
 /** Whether an element labelled `label` is in the page. */
-export async function labeled(page: Page, label: string): Promise<boolean> {
-  return (await page.$(`[aria-label="${label}"]`)) != null
+export async function labeled(web: Web, label: string): Promise<boolean> {
+  return await exists(web, `[aria-label="${label}"]`)
 }
 
 /** Taps the element `css` names, once it is in the page. */
-export async function tapCss(session: WebSession, css: string): Promise<void> {
-  await session.page.waitForSelector(css, { timeout: 15000 })
-  await session.m.tapOn({ css, timeout: 15000 })
+export async function tapCss(web: Web, css: string): Promise<void> {
+  await waitForCss(web, css, { timeout: 15000 })
+  await web.m.tapOn({ css, timeout: 15000 })
 }
 
 /**
@@ -214,13 +239,9 @@ export async function tapCss(session: WebSession, css: string): Promise<void> {
  * where no tap reaches them: the top screen's match a tap at its centre
  * lands on is marked, and that is tapped.
  */
-export async function tapTopCss(
-  session: WebSession,
-  css: string
-): Promise<void> {
-  const { page, m } = session
-  await page.waitForSelector(css, { timeout: 15000 })
-  const marked = await page.evaluate((selector: string) => {
+export async function tapTopCss(web: Web, css: string): Promise<void> {
+  await waitForCss(web, css, { timeout: 15000 })
+  const marked = await web.web.evaluate((selector: string) => {
     const top = document.querySelector('[data-scene-role="top"]')
     for (const node of (top === null ? document : top).querySelectorAll(
       selector
@@ -238,9 +259,12 @@ export async function tapTopCss(
     }
     return false
   }, css)
-  await m.tapOn({ css: marked ? '[data-e2e-tap="here"]' : css, timeout: 15000 })
+  await web.m.tapOn({
+    css: marked ? '[data-e2e-tap="here"]' : css,
+    timeout: 15000
+  })
   if (marked)
-    await page.evaluate(() => {
+    await web.web.evaluate(() => {
       for (const node of document.querySelectorAll('[data-e2e-tap]'))
         node.removeAttribute('data-e2e-tap')
     })
@@ -248,41 +272,37 @@ export async function tapTopCss(
 
 /** Taps the control whose accessible name is `text`. */
 export async function tapText(
-  session: WebSession,
+  web: Web,
   text: string,
   role = 'button'
 ): Promise<void> {
-  await session.m.tapOn({ text, role, timeout: 15000 })
+  await web.m.tapOn({ text, role, timeout: 15000 })
 }
 
 /** Types `value` into the field labelled `label`, on the top screen where it is there. */
 export async function fill(
-  session: WebSession,
+  web: Web,
   label: string,
   value: string
 ): Promise<void> {
-  const { page, m } = session
   const bare = `[aria-label="${label}"]:is(input, textarea)`
   const top = `[data-scene-role="top"] ${bare}`
-  const onTop = await page
-    .waitForSelector(top, { timeout: 10000 })
-    .then(() => true)
-    .catch(() => false)
+  const onTop = await cameTrue(waitForCss(web, top, { timeout: 10000 }))
   const css = onTop ? top : bare
-  await m.tapOn({ css, timeout: 10000 })
-  await m.inputText({ text: value, css })
-  await page.waitForFunction(
+  await web.m.tapOn({ css, timeout: 10000 })
+  await web.m.inputText({ text: value, css })
+  await web.web.waitFor(
     (selector: string, wanted: string) => {
       const input = document.querySelector<HTMLInputElement>(selector)
       return input !== null && input.value === wanted
     },
-    { polling: 50, timeout: 10000 },
+    { pollMs: 50, timeout: 10000 },
     css,
     value
   )
 }
 
-/** Browser Back and Forward, as maestro-d's script in the page. */
+/** Browser Back and Forward, as Mason's script in the page. */
 // Deferred, so the script answers before the history move: a move that
 // leaves the document would otherwise close the page the script runs in.
 export const BACK = {
@@ -297,7 +317,7 @@ export interface MeasureOptions {
   /** Where the held frame is saved, in the run directory. */
   screenshot?: string
   /** A check run while the frame is held, answering what it saw in words. */
-  check?: (page: Page) => Promise<string>
+  check?: (web: Web) => Promise<string>
   /** The log the samples go to, in the run directory. */
   log: string
 }
@@ -311,13 +331,13 @@ export interface MeasureOptions {
  */
 export async function measure(
   ctx: HarnessContext,
-  page: Page,
+  web: Web,
   label: string,
   selector: string,
   action: () => Promise<void>,
   options: MeasureOptions
 ): Promise<Sample[]> {
-  await page.evaluate((sampled: string) => {
+  await web.web.evaluate((sampled: string) => {
     const w = window as unknown as {
       __held: boolean
       __sample: string | null
@@ -328,26 +348,21 @@ export async function measure(
     w.__sample = sampled
   }, selector)
   await action()
-  const held = await page
-    .waitForFunction(
-      () => (window as unknown as { __hold: boolean }).__hold,
-      // Not on animation frames: the gate is holding those.
-      { timeout: 5000, polling: 25 }
-    )
-    .then(() => true)
-    .catch(() => false)
+  const held = await cameTrue(
+    web.web.waitFor(() => (window as unknown as { __hold: boolean }).__hold, {
+      timeout: 5000,
+      pollMs: 25
+    })
+  )
   if (held && options.screenshot != null)
-    writeFileSync(
-      ctx.artifact(options.screenshot),
-      await page.screenshot({ type: 'png' })
-    )
+    await web.m.takeScreenshot({ path: ctx.artifact(options.screenshot) })
   const extra =
-    held && options.check != null ? await options.check(page) : undefined
-  await page.evaluate(() => {
+    held && options.check != null ? await options.check(web) : undefined
+  await web.web.evaluate(() => {
     ;(window as unknown as { __release: () => void }).__release()
   })
   await new Promise(resolve => setTimeout(resolve, 700))
-  const samples = await page.evaluate(() => {
+  const samples = await web.web.evaluate(() => {
     const w = window as unknown as {
       __sample: string | null
       __samples: Sample[]

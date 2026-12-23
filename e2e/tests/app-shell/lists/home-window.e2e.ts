@@ -1,6 +1,9 @@
+import { AssertionError } from 'node:assert'
+
 import { expect } from 'chai'
 
 import { userIdOfGumbo } from '../../../../src/common/userId'
+import { isWaitTimeout } from '../../../core/masonPage'
 import {
   defineHarness,
   type HarnessContext,
@@ -146,13 +149,13 @@ async function openHome(
 }
 
 async function textOf(session: WebSession): Promise<string> {
-  const text = await session.page.evaluate(() => document.body.textContent)
+  const text = await session.web.evaluate(() => document.body.textContent)
   return text ?? ''
 }
 
 async function waitForText(session: WebSession, needle: string): Promise<void> {
   try {
-    await session.page.waitForFunction(
+    await session.web.waitFor(
       (text: string) => {
         const body = document.body.textContent
         // eslint-disable-next-line @typescript-eslint/prefer-optional-chain -- Sucrase would compile `?.` to a helper the browser does not have.
@@ -162,10 +165,14 @@ async function waitForText(session: WebSession, needle: string): Promise<void> {
       needle
     )
   } catch (error) {
-    const body = await session.page.evaluate(() =>
+    // Only the wait running out on a page that answers is a check that failed.
+    if (!isWaitTimeout(error) || error.lastError !== undefined) throw error
+    const body = await session.web.evaluate(() =>
       document.body.innerText.slice(0, 1500)
     )
-    throw new Error(`${needle} did not appear\n${body}`, { cause: error })
+    throw new AssertionError({
+      message: `${needle} did not appear\n${body}`
+    })
   }
 }
 
@@ -173,7 +180,7 @@ async function waitForNoText(
   session: WebSession,
   needle: string
 ): Promise<void> {
-  await session.page.waitForFunction(
+  await session.web.waitFor(
     (text: string) => {
       const body = document.body.textContent
       // eslint-disable-next-line @typescript-eslint/prefer-optional-chain -- Sucrase would compile `?.` to a helper the browser does not have.
@@ -186,7 +193,7 @@ async function waitForNoText(
 
 /** Whether an element with this accessible name is on the page. */
 async function hasLabel(session: WebSession, label: string): Promise<boolean> {
-  return await session.page.evaluate(
+  return await session.web.evaluate(
     (name: string) => document.querySelector(`[aria-label="${name}"]`) != null,
     label
   )
@@ -249,7 +256,7 @@ export default defineHarness({
       expect(text).not.includes('Valley')
 
       await press(session, 'More teams')
-      await session.page.waitForFunction(
+      await session.web.waitFor(
         () => {
           const raw = window.localStorage.getItem('home.listExpanded')
           return raw != null && JSON.parse(raw).teams === true

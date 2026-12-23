@@ -9,11 +9,11 @@ import {
   capsuleLabels,
   highlightWidth
 } from '../../../src/app/components/tabBarModel'
-import { type BrowserPage, resizeViewport } from '../../core/browserCdp'
 import {
   defineHarness,
   type HarnessContext,
-  type HarnessSpec
+  type HarnessSpec,
+  type WebSession
 } from '../../core/spec'
 import { apiClient } from '../search/searchRig'
 import { type Box, boxOf, flatten } from './keyboardDock'
@@ -108,21 +108,22 @@ export async function controlBox(handset: any, id: string): Promise<Box> {
   return box
 }
 
-/** Measure the actual glyphs, including the curved filled surfaces at their height. */
-export async function verifyWebTabLabels(page: BrowserPage): Promise<void> {
-  const viewport = page.viewport()
-  assert(viewport != null)
-  // Device metrics only: the caller's touch emulation, and the pointer it
-  // implies, stay as they are (see resizeViewport).
-  const metrics = {
-    height: viewport.height,
-    deviceScaleFactor: viewport.deviceScaleFactor ?? 1,
-    mobile: viewport.isMobile ?? false
-  }
+/**
+ * Measure the actual glyphs, including the curved filled surfaces at their
+ * height, at three widths, then restore the window it found. The session's
+ * own `resize` keeps the caller's touch emulation, and the pointer it implies.
+ */
+export async function verifyWebTabLabels(
+  session: Pick<WebSession, 'web' | 'resize'>
+): Promise<void> {
+  const size = await session.web.evaluate(() => ({
+    width: innerWidth,
+    height: innerHeight
+  }))
   try {
     for (const width of [393, 320, 280]) {
-      await resizeViewport(page, { ...metrics, width })
-      await page.evaluate(async () => {
+      await session.resize({ width, height: size.height })
+      await session.web.evaluate(async () => {
         await document.fonts.ready
       })
       // UIKit's highlight width, or the equal slot once labels take a row.
@@ -131,8 +132,8 @@ export async function verifyWebTabLabels(page: BrowserPage): Promise<void> {
         .separate
         ? shell / 5 - 2 * NAV_PILL_PAD
         : highlightWidth(shell, 5, NAV_PILL_PAD)
-      await page.waitForFunction(
-        (platterWidth, highlight) => {
+      await session.web.waitFor(
+        (platterWidth: number, highlight: number) => {
           const surface = (id: string): DOMRect =>
             document
               .querySelector('[data-testid="' + id + '"]')!
@@ -178,6 +179,6 @@ export async function verifyWebTabLabels(page: BrowserPage): Promise<void> {
       )
     }
   } finally {
-    await resizeViewport(page, { ...metrics, width: viewport.width })
+    await session.resize(size)
   }
 }

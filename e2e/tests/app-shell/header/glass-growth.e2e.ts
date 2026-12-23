@@ -6,6 +6,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import type { Web } from '../../../core/webReads'
 import {
   carriedIn,
   expectFrame,
@@ -35,13 +36,11 @@ import { PLAYER_NAME, TEAM_NAME } from '../../../rigs/people/pinnedHeadLogic'
  * over its whole sticky stack.
  *
  * Each scenario seeds its world and signs its person in through the password
- * form. maestro-d sets the page's scroll, and `page` only reads where things
- * are. The phones' scenarios are `app-shell/header/glass-growth-phone` (the
+ * form. Mason sets the page's scroll, and `web` only reads where things are.
+ * The phones' scenarios are `app-shell/header/glass-growth-phone` (the
  * sticky sections) and `app-shell/header/glass-growth-ios` (the pinned band,
  * recorded).
  */
-
-type Page = WebSession['page']
 
 const PHONE = { width: 393, height: 852 }
 const DESKTOP = { width: 1440, height: 900 }
@@ -69,8 +68,7 @@ async function openWeb(
   await m.openLink({ link: `${ctx.stack.origin}${path}` })
   await until(
     kind === 'sticky' ? 'the sticky section' : 'the team’s pills',
-    async () =>
-      (await webFrame(session.page, kind)) == null ? undefined : true
+    async () => ((await webFrame(session, kind)) == null ? undefined : true)
   )
   return session
 }
@@ -127,11 +125,11 @@ interface WebFrame extends GlassFrame {
  * would turn `??` and `?.` into helpers the page does not have.
  */
 async function webFrame(
-  page: Page,
+  web: Web,
   kind: GlassKind = 'band'
 ): Promise<WebFrame | undefined> {
   const ids = GLASS_IDS[kind]
-  const read = await page.evaluate(function (ids: {
+  const read = await web.web.evaluate(function (ids: {
     bands: string[]
     pane: string
   }) {
@@ -256,7 +254,7 @@ async function scrollTo(
       if (node) node.scrollTop = ${y}
     })()`
   })
-  await session.page.evaluate(async () => {
+  await session.web.evaluate(async () => {
     await new Promise<void>(resolve => {
       setTimeout(() => {
         requestAnimationFrame(() => {
@@ -274,8 +272,8 @@ async function scrollTo(
  * band's pane that holds glass, and the header's line's opacity: a handback
  * started meanwhile is seen fading, or swapping in one frame.
  */
-async function sampleHandback(page: Page): Promise<void> {
-  await page.evaluate(function () {
+async function sampleHandback(web: Web): Promise<void> {
+  await web.web.evaluate(function () {
     const samples: { pane: number[]; line: number[] } = { pane: [], line: [] }
     ;(window as unknown as { handback: typeof samples }).handback = samples
     const end = performance.now() + 2000
@@ -302,10 +300,10 @@ async function sampleHandback(page: Page): Promise<void> {
 
 /** What `sampleHandback` saw, once its two seconds are up. */
 async function handbackSamples(
-  page: Page
+  web: Web
 ): Promise<{ pane: number[]; line: number[] }> {
   await new Promise(resolve => setTimeout(resolve, 2100))
-  return await page.evaluate(function () {
+  return await web.web.evaluate(function () {
     return (
       window as unknown as { handback: { pane: number[]; line: number[] } }
     ).handback
@@ -370,7 +368,7 @@ async function stepThrough(
   kind: GlassKind = 'band'
 ): Promise<{ pinAt: number; frames: number; top: WebFrame }> {
   await scrollTo(session, 0, kind)
-  const rest = (await webFrame(session.page, kind))!
+  const rest = (await webFrame(session, kind))!
   const pinAt = pinAtOf(rest)
   expect(pinAt, 'the band starts below the header').greaterThan(0)
   const band = rest.bandBottom - rest.bandTop
@@ -378,7 +376,7 @@ async function stepThrough(
   let half = false
   const check = async (y: number): Promise<WebFrame> => {
     await scrollTo(session, y, kind)
-    const frame = (await webFrame(session.page, kind))!
+    const frame = (await webFrame(session, kind))!
     expectFrame(frame, pinAt, `scroll ${y}`)
     expectHandover(frame, `scroll ${y}`, pinAt)
     frames++
@@ -395,7 +393,7 @@ async function stepThrough(
       half = true
     }
   }
-  const top = (await webFrame(session.page, kind))!
+  const top = (await webFrame(session, kind))!
   expect(pinned(top), 'pinned at the end of the steps').equals(true)
   expect(grownOf(top), 'grown to the band’s lower edge').closeTo(1, 0.02)
   if (shots) await prove(ctx, session.m, 'web-team-glass-grow-100.png')
@@ -495,23 +493,24 @@ export default defineHarness({
         'member',
         teamPath(world, '?tab=team')
       )
-      const { m, page } = session
+      const { m } = session
       await scrollTo(session, 0)
-      const pinAt = pinAtOf((await webFrame(page))!)
+      const pinAt = pinAtOf((await webFrame(session))!)
       await scrollTo(session, pinAt + 40)
-      const pinnedFrame = (await webFrame(page))!
+      const pinnedFrame = (await webFrame(session))!
       expect(pinned(pinnedFrame), 'the team’s pills pinned').equals(true)
       expectHandover(pinnedFrame, 'pinned on the team', pinAt)
       expect(pinnedFrame.paneGlass).equals(true)
       // A player pushed over the pinned band: the header is the normal one.
       await m.tapOn({ text: `${PLAYER_NAME}.*` })
       await until('the player’s page', async () =>
-        new URL(page.url()).pathname === `/players/${world.ids.player}`
+        new URL(await session.web.url()).pathname ===
+        `/players/${world.ids.player}`
           ? true
           : undefined
       )
       const player = await until('the player’s band', async () => {
-        const frame = await webFrame(page)
+        const frame = await webFrame(session)
         // Once the handback's fade has settled.
         return frame != null &&
           frame.bandTop > frame.headerBottom + 8 &&
@@ -529,13 +528,13 @@ export default defineHarness({
       await ctx.checkpoint('player-header', { expect: [{ text: 'Back' }] })
       // Back to the team, still pinned: the band carries the glass again,
       // fading in as the header's line fades out, never in one frame.
-      await sampleHandback(page)
+      await sampleHandback(session)
       await m.tapOn({ text: 'Back' })
       // The header's filter eases to `none` over the handback (HANDBACK_MS),
       // after the pane already holds the glass: read the frame once it has.
       const back = await until('the team again, bare header', async () => {
-        const frame = await webFrame(page)
-        return new URL(page.url()).pathname === teamPath(world) &&
+        const frame = await webFrame(session)
+        return new URL(await session.web.url()).pathname === teamPath(world) &&
           frame != null &&
           pinned(frame) &&
           frame.paneGlass &&
@@ -545,7 +544,7 @@ export default defineHarness({
       })
       expectHandover(back, 'back on the pinned team', pinAt)
       expect(back.headerFilter).equals('none')
-      const faded = await handbackSamples(page)
+      const faded = await handbackSamples(session)
       expect(
         faded.pane.some(value => value > 0.05 && value < 0.95),
         `the pane’s glass fades in: ${faded.pane.join(' ')}`
@@ -560,9 +559,8 @@ export default defineHarness({
     'pinned-band-desktop': async ctx => {
       const world = await ctx.fixture('team-schedule')
       const session = await openWeb(ctx, DESKTOP, 'member', teamPath(world))
-      const { page } = session
       await scrollTo(session, 0)
-      const rest = (await webFrame(page))!
+      const rest = (await webFrame(session))!
       const pinAt = pinAtOf(rest)
       expect(rest.sidebar, 'the header’s own glass at rest').equals(null)
       // The scene starts right of the sidebar: so does the pane.
@@ -571,7 +569,7 @@ export default defineHarness({
       let handover: WebFrame | undefined
       for (let y = 0; y <= pinAt + 3 * STEP; y += STEP) {
         await scrollTo(session, y)
-        const frame = (await webFrame(page))!
+        const frame = (await webFrame(session))!
         expectFrame(frame, pinAt, `desktop scroll ${y}`)
         // The strip shows while the band carries the glass, which starts
         // a band-height before the pane grows.
@@ -607,7 +605,7 @@ export default defineHarness({
         Math.abs((handover!.lineBottom ?? -1) - handover!.sidebar!.lineBottom),
         'one line across the window as the pane takes it'
       ).lte(STEP + 0.5)
-      const top = (await webFrame(page))!
+      const top = (await webFrame(session))!
       expect(pinned(top)).equals(true)
       await prove(ctx, session.m, 'web-team-pinned-desktop.png')
       await ctx.checkpoint('desktop-pinned', {
