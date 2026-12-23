@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { signedOutUnlessAs } from '../../../core/accountSession'
 import type { FixtureManifest } from '../../../core/fixtures'
+import { keyboardShowing } from '../../../core/keyboard'
 import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import { EMAIL_FIELD } from '../../../core/signIn'
@@ -68,10 +69,27 @@ async function tapIfShown(m: any, text: string, timeout = 3000): Promise<void> {
  * `next`, is already up (a phone's Return can send it). The tap names the
  * label as plain text: a browser then looks among its buttons first, where
  * the regex `^Sign in$` would find the page header's own "Sign in" title
- * and tap that instead (`e2e/core/signIn.ts` does the same).
+ * and tap that instead (`e2e/core/signIn.ts` does the same). On Android the
+ * keyboard the field raised stays over the button, whose node the tree
+ * still lists, so the tap lands on the keyboard and sends nothing: a
+ * keyboard that is up is hidden first (only one that is up: with none,
+ * Android's hide is Back, which leaves the screen), as `signIn.ts` does.
  */
-async function send(m: any, label: string, next: string): Promise<void> {
+async function send(
+  m: any,
+  label: string,
+  next: string,
+  android: boolean
+): Promise<void> {
   if (await shows(m, next, 2000)) return
+  if (
+    android &&
+    typeof m.hideKeyboard === 'function' &&
+    (await keyboardShowing(m)) === true
+  ) {
+    await m.hideKeyboard()
+    if (await shows(m, next, 2000)) return
+  }
   if (!(await shows(m, `^${label}$`, 3000))) return
   await m.tapOn({ text: label })
 }
@@ -107,19 +125,20 @@ async function signUp(
   // An address of this world's alone: one an earlier run signed up on the
   // same stack would sign in to that account, with no onboarding.
   const email = ctx.address(`signup-${nonce}`)
+  const android = ctx.surface === 'android-app'
   await m.assertVisible({ text: 'E-mail address', timeout: 30_000 })
   await typeIntoField(m, EMAIL_FIELD, email)
   const asked = Date.now()
-  await send(m, 'Send me a sign-in code', '^Sign-in code$')
+  await send(m, 'Send me a sign-in code', '^Sign-in code$', android)
   await m.assertVisible({ text: '^Sign-in code$', timeout: 15_000 })
   const mail = await ctx.mail(email, 'TeamStation', { since: asked - 5000 })
   const code = /\b(\d{6})\b/.exec(mail.subject)?.[1] ?? ''
   expect(code, 'the e-mailed sign-in code').matches(/^\d{6}$/)
   await typeInto(m, 'Sign-in code', code)
-  await send(m, 'Sign in', 'What is your name?')
+  await send(m, 'Sign in', 'What is your name?', android)
   await m.assertVisible({ text: 'What is your name?', timeout: 15_000 })
   await typeInto(m, 'Name', SIGNUP_NAME)
-  await send(m, 'Continue', 'Choose your photo')
+  await send(m, 'Continue', 'Choose your photo', android)
   await m.assertVisible({ text: 'Choose your photo', timeout: 15_000 })
   await m.tapOn({ text: 'Use my initials' })
   await ctx.checkpoint('signed-up', {
