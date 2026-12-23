@@ -241,7 +241,7 @@ export default defineHarness({
         `/players/${world.ids.hitter}?tab=stats`,
         `.*${NAMES.hitter}.*`
       )
-      for (let i = 0; i < 8 && (await phone.find('Filter')) == null; i++)
+      for (let i = 0; i < 8 && (await phone.find('Filter stats')) == null; i++)
         await phone.m.swipe({
           startX: width - 20,
           startY: 250,
@@ -249,7 +249,7 @@ export default defineHarness({
           endY: height - 250,
           duration: 450
         })
-      await tapText(phone, 'Filter')
+      await tapText(phone, 'Filter stats')
       await phone.m.assertVisible({ text: '2025', timeout: 10000 })
       await tapText(phone, '2025')
       await tapText(phone, 'Show these')
