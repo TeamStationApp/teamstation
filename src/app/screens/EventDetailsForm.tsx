@@ -22,6 +22,8 @@ import {
   type EventVenueDraft,
   EventVenueFields
 } from '../components/EventVenueFields'
+import { Fading, FadingReveal } from '../components/FadingText'
+import { Reveal } from '../components/Reveal'
 import { offlineCreateFailure } from '../sync/useOffline'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -66,7 +68,9 @@ export function EventDetailsForm({
   /** For a scene that names itself above the form. */
   hideTitle?: boolean
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(1)
   const [localDraft, setLocalDraft] = useState<EventFormDraft>(() => ({
     title: info?.title ?? '',
     schedule: newEventSchedule(
@@ -192,7 +196,11 @@ export function EventDetailsForm({
       )}
       <>
         {/* A practice is called Practice; any other event names itself. */}
-        {eventType !== 'practice' && (
+        <Reveal
+          testID="event-title"
+          shown={eventType !== 'practice'}
+          gapAfter={gap}
+        >
           <TextField
             label="Title"
             value={title}
@@ -202,7 +210,7 @@ export function EventDetailsForm({
             }}
             placeholder="Team dinner, fundraiser…"
           />
-        )}
+        </Reveal>
         <EventScheduleFields
           client={client}
           value={schedule}
@@ -228,20 +236,27 @@ export function EventDetailsForm({
         disabled={busy}
       />
       {info != null && (
-        <Button
-          label={cancelled ? 'Canceled' : 'Cancel event'}
-          kind="secondary"
-          disabled={busy}
-          onPress={() => {
-            setCancelled(value => !value)
-          }}
-        />
+        <Fading id={cancelled ? 'Canceled' : 'Cancel event'}>
+          <Button
+            label={cancelled ? 'Canceled' : 'Cancel event'}
+            kind="secondary"
+            disabled={busy}
+            onPress={() => {
+              setCancelled(value => !value)
+            }}
+          />
+        </Fading>
       )}
-      {error !== '' && (
+      <FadingReveal
+        testID="event-error"
+        id={error}
+        shown={error !== ''}
+        gapBefore={gap}
+      >
         <Text accessibilityRole="alert" style={styles.error}>
           {error}
         </Text>
-      )}
+      </FadingReveal>
       <Button
         label={info == null ? 'Create event' : 'Save event details'}
         busy={busy}

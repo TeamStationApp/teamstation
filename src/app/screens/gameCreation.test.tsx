@@ -11,6 +11,16 @@ import {
 } from '../../common/gameApprovals'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import * as dom from '../../test/gameFormDom'
+import {
+  byId,
+  cameIn,
+  endModalMotion,
+  fadesOut,
+  modalUp,
+  onPlatform,
+  shrinksAway
+} from '../../test/motionDom'
+import { venueDetail, venueField } from '../../test/venueDom'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GameFormScreen, type GameSettingsResult } from './GameFormScreen'
 import { GameSchedulingControls, GroupGameSchedule } from './GroupGameSchedule'
@@ -463,5 +473,184 @@ describe('a game whose team is TBD, created and changed', () => {
       awayTeamId: null
     })
     expect(f.saved[0].notice).equals('Game changes saved: Demo Hawks vs TBD')
+  })
+
+  describe('as it changes', () => {
+    let still: (() => void) | undefined
+    let web: (() => void) | undefined
+    afterEach(() => {
+      still?.()
+      web?.()
+      still = undefined
+      web = undefined
+    })
+    const searched = (): HTMLInputElement =>
+      document.querySelector<HTMLInputElement>(
+        '[aria-label="Search all teams"]'
+      )!
+
+    it('shows a choice at once, and draws the selector until it has gone', async () => {
+      const f = tbdApi()
+      await create(f, { kind: 'season', id: season.id })
+      await dom.press('Choose Home Team')
+      await dom.settle()
+      await dom.fill('Search all teams', 'Haw')
+      await dom.press('TBD, Choose the team later')
+      expect(dom.find('TBD, Home · Team to be decided')).not.equals(undefined)
+      expect(modalUp(byId('team-selector'))).equals(false)
+      // The other side's, opened as this one leaves, starts empty.
+      await dom.press('Choose Away Team')
+      expect(modalUp(byId('team-selector'))).equals(true)
+      expect(searched().value).equals('')
+      expect(dom.text()).includes('Choose Away Team')
+      await dom.press('Cancel team selector')
+      await endModalMotion()
+      expect(byId('team-selector')).equals(null)
+    })
+
+    it('lets the selector go at once on Android, which reports no end', async () => {
+      const f = tbdApi()
+      await create(f, { kind: 'season', id: season.id })
+      web = onPlatform('android')
+      await dom.press('Choose Home Team')
+      await dom.settle()
+      await dom.press('TBD, Choose the team later')
+      expect(byId('team-selector')).equals(null)
+    })
+
+    it('moves a team and an unchosen side on a swap, and neither of two unchosen', async () => {
+      still = dom.preferMotion(false)
+      const f = tbdApi()
+      await create(f, { kind: 'team', id: team.id })
+      const [home, open] = [byId('game-side-home'), byId('game-side-away')]
+      const title = [...open!.querySelectorAll('[dir]')].find(
+        node => node.textContent === 'Choose Away Team'
+      )!
+      await fadesOut(title, async () => {
+        await dom.press('Swap home and away')
+      })
+      expect(byId('game-side-away')).equals(home)
+      expect(byId('game-side-home')).equals(open)
+      expect(dom.find('Choose Home Team')).not.equals(undefined)
+      await dom.unmount()
+
+      await create(tbdApi(), { kind: 'season', id: season.id })
+      const first = byId('game-side-home')
+      await dom.press('Swap home and away')
+      expect(byId('game-side-home')).equals(first)
+    })
+
+    it('grows and shrinks the date warning, its season line kept', async () => {
+      still = dom.preferMotion(false)
+      await create(tbdApi(), { kind: 'season', id: season.id })
+      expect(byId('game-season-line')!.textContent).includes('In Demo Spring.')
+      await dom.fill('Date', '2031-01-05')
+      expect(byId('game-date-warning')).not.equals(null)
+      await dom.settle(300)
+      await shrinksAway('game-date-warning', async () => {
+        await dom.press('Dismiss date warning')
+      })
+    })
+
+    it('says who may create a game here on a line of its own', async () => {
+      const f = tbdApi()
+      const group = f.client.group.bind(f.client)
+      f.client.group = async ref => ({
+        ...(await group(ref)),
+        canManage: false
+      })
+      await create(f, { kind: 'season', id: season.id })
+      expect(byId('game-create-refused')!.textContent).equals(
+        'You need administrator access to create a game here.'
+      )
+    })
+
+    it('picks and clears a field, the picker drawn until it has gone', async () => {
+      still = dom.preferMotion(false)
+      const f = tbdApi()
+      const summary = {
+        id: 'ven_harbor',
+        placeId: 'harbor-field',
+        name: 'Harbor Field',
+        address: '1 Demo Way, Demo City',
+        owners: [],
+        pendingClaim: false,
+        claimed: false,
+        group: 'unclaimed' as const,
+        distanceKm: null
+      }
+      f.client.venues = async () => [summary]
+      f.client.venue = async () =>
+        venueDetail({
+          ...summary,
+          fields: [
+            venueField({
+              id: 'fld_a',
+              name: 'Harbor Diamond',
+              sizes: ['60/90']
+            })
+          ]
+        })
+      await create(f, { kind: 'season', id: season.id })
+      const row = byId('game-field')!
+      await dom.press('Field: none chosen')
+      await dom.press('Cancel field picker')
+      expect(modalUp(byId('field-picker'))).equals(false)
+      await endModalMotion()
+      expect(byId('field-picker')).equals(null)
+      const none = [...row.querySelectorAll('[dir]')].find(
+        node => node.textContent === 'Choose a field from the registry'
+      )!
+      await dom.press('Field: none chosen')
+      await dom.settle(50)
+      await fadesOut(none, async () => {
+        await dom.press('Harbor Field, 1 Demo Way, Demo City')
+        await dom.settle(20)
+      })
+      expect(modalUp(byId('field-picker'))).equals(false)
+      await endModalMotion()
+      expect(byId('game-field')).equals(row)
+      expect(row.textContent).includes('Harbor Diamond')
+      expect(byId('place-locked-note')).not.equals(null)
+      await dom.settle(300)
+      await shrinksAway('game-clear-field', async () => {
+        await dom.press('Clear field')
+      })
+      expect(byId('place-locked-note')).equals(null)
+      expect(dom.text()).includes('Choose a field from the registry')
+    })
+
+    it('gives the game form up to a practice’s and back, the draft and the Title field with it', async () => {
+      const f = tbdApi()
+      await create(f, { kind: 'team', id: team.id })
+      const title = document.querySelector('[role="heading"]')
+      expect(title!.textContent).equals('Create Game')
+      const types = byId('game-form-types')
+      await fadesOut(byId('game-form-game'), async () => {
+        await dom.press('Practice')
+      })
+      expect(title!.isConnected).equals(false)
+      expect(byId('game-form-types')).equals(types)
+      expect(byId('game-form-event')!.style.animationName).equals('FadeIn')
+      expect(byId('event-title')).equals(null)
+      await dom.fill('Notes (optional)', 'Bring water')
+      await dom.press('Other')
+      await dom.settle(40)
+      expect(byId('event-title')!.style.animationName).equals('FadeIn')
+      await fadesOut(byId('event-title'), async () => {
+        await dom.press('Practice')
+      })
+      await fadesOut(byId('game-form-event'), async () => {
+        await dom.press('Game')
+      })
+      await dom.press('Practice')
+      expect(
+        document.querySelector<HTMLTextAreaElement>(
+          '[aria-label="Notes (optional)"]'
+        )!.value
+      ).equals('Bring water')
+      await dom.settle(40)
+      expect(cameIn(document.querySelector('[role="heading"]'))).equals(true)
+    })
   })
 })
