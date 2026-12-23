@@ -1,3 +1,5 @@
+import { MODULES } from '../core/modules'
+
 /**
  * Every fault the suite proves it can catch. Each is applied from outside the app, so
  * production code gains no hooks.
@@ -74,11 +76,16 @@ export const EXCUSED: Record<string, Record<string, string>> = {
   }
 }
 
-/** The problems with a converted category's faults, for `validate`. */
+/**
+ * The problems with a converted category's faults, for `validate`. A
+ * category that is not a module is held to no faults here: `excuseProblems`
+ * reports it once, so a typo in a spec id is one line, not one per fault.
+ */
 export function faultProblems(
   named: Record<string, string[]>,
   pending: string[],
-  excused: Record<string, Record<string, string>> = EXCUSED
+  excused: Record<string, Record<string, string>> = EXCUSED,
+  categories: readonly string[] = MODULES
 ): string[] {
   const problems: string[] = []
   for (const [category, faults] of Object.entries(named)) {
@@ -87,7 +94,7 @@ export function faultProblems(
         problems.push(`${category}: unknown fault "${fault}"`)
       }
     }
-    if (pending.includes(category)) continue
+    if (pending.includes(category) || !categories.includes(category)) continue
     for (const fault of Object.keys(FAULTS)) {
       if (!faults.includes(fault) && excused[category]?.[fault] == null) {
         problems.push(

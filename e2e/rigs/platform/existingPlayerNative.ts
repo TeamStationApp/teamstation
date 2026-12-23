@@ -7,6 +7,7 @@ import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
 import { readJson } from '../../core/readback'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
+import { navTab } from '../app/navTab'
 
 /**
  * The existing-player specs' navigation on the TeamStation app, as
@@ -298,29 +299,6 @@ export async function keyboardAwayForChoice(
   if (ctx.surface === 'ios-app') await m.hideKeyboard()
 }
 
-/** What each tab's root page shows, for a surface that cannot read selection. */
-const TAB_ROOT = { home: 'Your Home', schedule: 'Upcoming' } as const
-
-/**
- * Opens one of the bottom tabs and waits until it is open. On Android that
- * is the tab reported selected. The iPhone in the cloud is driven through
- * Appium, whose page source carries no `selected` state: the Home tab, open
- * and drawn selected, matched no `{ id: 'tab-home', selected: true }`
- * (run 2026-12-03 03:35). On iOS the tab is open when its root page shows:
- * `Your Home` in Home's header, the Schedule's `Upcoming` pill.
- */
-export async function navTab(
-  ctx: HarnessContext,
-  m: any,
-  id: keyof typeof TAB_ROOT
-): Promise<void> {
-  await m.tapOn({ id: `tab-${id}` })
-  if (ctx.surface === 'ios-app')
-    await m.assertVisible({ text: `^${TAB_ROOT[id]}$`, timeout: 15000 })
-  else
-    await m.assertVisible({ id: `tab-${id}`, selected: true, timeout: 15000 })
-}
-
 /** Out of scoring, or anywhere else, to the app's tabs. */
 export async function home(m: any, appId: string): Promise<void> {
   await m.launchApp({ appId, stopApp: true })
@@ -333,7 +311,7 @@ export async function openRosters(
   m: any,
   world: FixtureManifest
 ): Promise<void> {
-  await navTab(ctx, m, 'schedule')
+  await navTab(m, 'schedule', ctx.surface)
   await tap(m, gameRow(world))
   await tap(m, 'Score')
   await tap(m, 'Full game scoring')
@@ -351,7 +329,7 @@ export async function openFalcons(
   page: 'Manage' | 'Team'
 ): Promise<void> {
   await home(m, appId)
-  await navTab(ctx, m, 'home')
+  await navTab(m, 'home', ctx.surface)
   const falcons = teamName(world, 'falcons')
   if (!(await onScreen(m, new RegExp(falcons)))) await tap(m, 'More teams')
   await tap(m, falcons)

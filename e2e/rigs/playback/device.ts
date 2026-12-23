@@ -283,17 +283,31 @@ export function pngWidth(png: Uint8Array): number {
 }
 
 export interface Shot {
+  /** The best guess at when the glass was read. */
   atMs: number
   file: string
+  /** When the screenshot was asked for and came back: the glass was read in between. */
+  askedMs?: number
+  returnedMs?: number
+  /** When the driver says the picture was captured, if it says. */
+  capturedMs?: number
+}
+
+/** A screenshot a driver returns with its own capture time. */
+export interface TimedScreenshot {
+  png: Uint8Array
+  capturedAtMs: number
 }
 
 /**
- * Screenshots into `dir` as a numbered sequence, each stamped with when it
- * came back, until `untilMs` on this machine's clock. Spaced at least
- * `everyMs` apart; a phone that is slower to answer simply gives fewer.
+ * Screenshots into `dir` as a numbered sequence, each stamped with its
+ * capture window (asked for, came back) and its middle, until `untilMs` on
+ * this machine's clock; a driver that reports when it captured the picture
+ * (`TimedScreenshot`) is taken at its word. Spaced at least `everyMs` apart;
+ * a phone that is slower to answer simply gives fewer.
  */
 export async function sampleScreens(
-  device: Pick<DeviceDriver, 'screenshot'>,
+  device: { screenshot: () => Promise<Uint8Array | TimedScreenshot> },
   dir: string,
   untilMs: number,
   everyMs: number,
@@ -308,15 +322,31 @@ export async function sampleScreens(
   const shots: Shot[] = []
   while (now() < untilMs) {
     const asked = now()
-    const png = await device.screenshot()
-    // Halfway through the call is the best guess at when the glass was read.
-    const atMs = Math.round((asked + now()) / 2)
+    const answer = await device.screenshot()
+    const returned = now()
+    const timed = answer instanceof Uint8Array ? null : answer
     const file = join(
       dir,
       `${String(first + shots.length).padStart(6, '0')}.png`
     )
-    writeFileSync(file, png)
-    shots.push({ atMs, file })
+    writeFileSync(file, timed?.png ?? (answer as Uint8Array))
+    shots.push(
+      timed == null
+        ? {
+            // Halfway through the call is the best guess at when the glass was read.
+            atMs: Math.round((asked + returned) / 2),
+            file,
+            askedMs: asked,
+            returnedMs: returned
+          }
+        : {
+            atMs: timed.capturedAtMs,
+            file,
+            askedMs: asked,
+            returnedMs: returned,
+            capturedMs: timed.capturedAtMs
+          }
+    )
     const wait = everyMs - (now() - asked)
     if (wait > 0) await sleep(wait)
   }

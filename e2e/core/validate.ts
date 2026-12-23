@@ -192,6 +192,20 @@ function namedFaults(root: string): Record<string, string[]> {
 }
 
 /**
+ * The fault catalogue's problems: `faultProblems` and `excuseProblems` over
+ * the faults each category's specs name, read once, with one
+ * `pendingCategories` (`[]` when `legacy.json` has none).
+ */
+export function catalogueProblems(
+  named: () => Record<string, string[]>,
+  legacy: { pendingCategories?: string[] }
+): string[] {
+  const faults = named()
+  const pending = legacy.pendingCategories ?? []
+  return [...faultProblems(faults, pending), ...excuseProblems(faults, pending)]
+}
+
+/**
  * A spec's needs outside `specProblems`: its capabilities, its scenarios'
  * added features and its services. A call without `scenarioNeeds` checks
  * none. `stack-builds` needs `exclusive`: what a scenario serves, every page
@@ -292,10 +306,7 @@ export function validate(
     problems.push(...infraProblems(root, tracked, waiting))
     problems.push(...shapingProblems(root, testFiles(root)))
   }
-  problems.push(
-    ...faultProblems(namedFaults(root), legacyList.pendingCategories ?? []),
-    ...excuseProblems(namedFaults(root), legacyList.pendingCategories)
-  )
+  problems.push(...catalogueProblems(() => namedFaults(root), legacyList))
   const report = legacyReport(legacyList, tracked)
   problems.push(...moduleProblems(legacyList, root))
   if (legacyList.modules != null) {

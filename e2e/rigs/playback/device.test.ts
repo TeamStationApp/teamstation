@@ -500,8 +500,49 @@ describe('playback probe: device', function () {
         shots.map(shot => shot.atMs),
         [1100, 1600]
       )
+      assert.deepEqual(
+        shots.map(shot => [shot.askedMs, shot.returnedMs, shot.capturedMs]),
+        [
+          [1000, 1200, undefined],
+          [1500, 1700, undefined]
+        ]
+      )
       assert.deepEqual(slept, [300, 300])
       assert.ok(existsSync(join(dir, 'shots', '000008.png')))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("takes a driver's own capture time for a screenshot that reports one", async function () {
+    const dir = mkdtempSync(join(tmpdir(), 'pbr-device-'))
+    try {
+      let clock = 1000
+      const shots = await sampleScreens(
+        {
+          screenshot: async () => {
+            const capturedAtMs = clock + 50
+            clock += 3000
+            return { png: png(1179), capturedAtMs }
+          }
+        },
+        join(dir, 'shots'),
+        1001,
+        500,
+        1,
+        () => clock,
+        async () => {}
+      )
+      assert.deepEqual(shots, [
+        {
+          atMs: 1050,
+          file: join(dir, 'shots', '000001.png'),
+          askedMs: 1000,
+          returnedMs: 4000,
+          capturedMs: 1050
+        }
+      ])
+      assert.equal(pngWidth(readFileSync(shots[0].file)), 1179)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

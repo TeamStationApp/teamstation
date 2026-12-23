@@ -3,6 +3,7 @@ import { mkdtempSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { performance } from 'node:perf_hooks'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { expect } from 'chai'
@@ -43,7 +44,11 @@ import { silentValkey, untilAsked } from '../../test/silentValkey'
 import { mergeTeams } from '../admin/mergeTeams'
 import { closeInto } from '../admin/people'
 import { createSession } from '../auth/sessions'
-import { makeValkeyCache, type ValkeyCache } from '../cache/valkeyCache'
+import {
+  COMMAND_TIMEOUT_MS,
+  makeValkeyCache,
+  type ValkeyCache
+} from '../cache/valkeyCache'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { jsonBody } from '../jsonBody'
@@ -76,11 +81,22 @@ const SPACE: SpaceSettings = {
 
 type Viewer = { userId: string; isAdmin: boolean } | undefined
 
+/**
+ * One call the cache was asked, in order, timed here. A `get` that answered
+ * null after `COMMAND_TIMEOUT_MS` or more is a `timeout`: the cache gave up on
+ * Valkey, so a held entry reads as a miss. A `set` that took that long was
+ * `abandoned`: the cache cut it short, and the entry may not be stored.
+ */
+type CacheCall =
+  | { op: 'get'; key: string; outcome: 'hit' | 'miss' | 'timeout'; ms: number }
+  | { op: 'set'; key: string; ms: number; abandoned: boolean; stack: string }
+
 /** A cache that counts what it is asked and what it answers. */
 interface Counted extends ValkeyCache {
   gets: number
   hits: number
   sets: number
+  calls: CacheCall[]
 }
 
 function counted(cache: ValkeyCache): Counted {
@@ -88,21 +104,137 @@ function counted(cache: ValkeyCache): Counted {
     gets: 0,
     hits: 0,
     sets: 0,
+    calls: [],
     get: async key => {
       counts.gets += 1
+      const start = performance.now()
       const held = await cache.get(key)
+      const ms = performance.now() - start
       if (held != null) counts.hits += 1
+      counts.calls.push({
+        op: 'get',
+        key,
+        outcome:
+          held != null ? 'hit' : ms >= COMMAND_TIMEOUT_MS ? 'timeout' : 'miss',
+        ms
+      })
       return held
     },
     set: async (key, value, ttlMs) => {
       counts.sets += 1
+      const stack = new Error('stored').stack ?? ''
+      const start = performance.now()
       await cache.set(key, value, ttlMs)
+      const ms = performance.now() - start
+      counts.calls.push({
+        op: 'set',
+        key,
+        ms,
+        abandoned: ms >= COMMAND_TIMEOUT_MS,
+        stack
+      })
     },
     close: async () => {
       await cache.close()
     }
   }
   return counts
+}
+
+/**
+ * One team's stores and hits, over answered reads only. Per key, the first
+ * store is the one a cold read makes. A later store is load when the get
+ * before it timed out, or when it answered a miss while the key's last store
+ * was abandoned; each of those gets is also a hit lost to load. Any other
+ * later store followed an answered miss with nothing abandoned before it:
+ * that is the cache storing twice, and it is counted.
+ */
+interface TeamCalls {
+  stores: number
+  hits: number
+  /** Hits lost to load: timed-out gets, and misses after an abandoned store. */
+  lostHits: number
+  /** Stores made only because of load, listed but not counted. */
+  loadStores: number
+  /** The timeouts and abandoned stores seen, however they were counted. */
+  loadEvents: number
+  calls: CacheCall[]
+}
+
+function teamCalls(calls: CacheCall[]): TeamCalls {
+  const team: TeamCalls = {
+    stores: 0,
+    hits: 0,
+    lostHits: 0,
+    loadStores: 0,
+    loadEvents: 0,
+    calls
+  }
+  const keys = new Map<
+    string,
+    { stored: boolean; lastAbandoned: boolean; lastGetLoad: boolean }
+  >()
+  for (const call of calls) {
+    const key = keys.get(call.key) ?? {
+      stored: false,
+      lastAbandoned: false,
+      lastGetLoad: false
+    }
+    keys.set(call.key, key)
+    if (call.op === 'get') {
+      if (call.outcome === 'hit') team.hits += 1
+      if (call.outcome === 'timeout') team.loadEvents += 1
+      key.lastGetLoad =
+        key.stored &&
+        (call.outcome === 'timeout' ||
+          (call.outcome === 'miss' && key.lastAbandoned))
+      if (key.lastGetLoad) team.lostHits += 1
+      continue
+    }
+    if (call.abandoned) team.loadEvents += 1
+    if (key.stored && key.lastGetLoad) team.loadStores += 1
+    else team.stores += 1
+    key.stored = true
+    key.lastAbandoned = call.abandoned
+    key.lastGetLoad = false
+  }
+  return team
+}
+
+/** Each call, with its outcome, duration and, for a store, where it came from. */
+function callsText(calls: CacheCall[]): string {
+  return calls
+    .map((call, index) => {
+      const ms = `${call.ms.toFixed(1)} ms`
+      if (call.op === 'get')
+        return `  ${index} get ${call.outcome} ${ms} ${call.key}`
+      const frames = call.stack
+        .split('\n')
+        .slice(1)
+        .filter(line => !line.includes('node_modules'))
+        .slice(0, 6)
+        .map(line => `      ${line.trim()}`)
+        .join('\n')
+      return `  ${index} set ${call.abandoned ? 'abandoned' : 'stored'} ${ms} ${call.key}\n${frames}`
+    })
+    .join('\n')
+}
+
+/**
+ * Waits until `cache` answers a command on its own client, so every command
+ * sent through it before (an abandoned store among them) has run.
+ */
+async function answered(
+  cache: ValkeyCache,
+  failure = 'The roster cache stopped answering'
+): Promise<void> {
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline) {
+    await cache.set('ready', '1', 60_000)
+    if ((await cache.get('ready')) === '1') return
+    await sleep(20)
+  }
+  throw new Error(failure)
 }
 
 /** A cache on the test Valkey, once its client answers. */
@@ -118,13 +250,8 @@ async function readyCache(
     log,
     now
   })
-  const deadline = Date.now() + 5000
-  while (Date.now() < deadline) {
-    await cache.set('ready', '1', 60_000)
-    if ((await cache.get('ready')) === '1') return cache
-    await sleep(20)
-  }
-  throw new Error('The roster cache did not connect')
+  await answered(cache, 'The roster cache did not connect')
+  return cache
 }
 
 /** A presigned URL without its signature, which carries the time. */
@@ -327,13 +454,12 @@ describe('team rosters through the Valkey cache', function () {
         let heldShown = false
         let compared = 0
         let withVersions = 0
-        for (const [label, teamId] of [...labels.teams].sort(([a], [b]) =>
-          a.localeCompare(b)
-        )) {
-          await dropPrefix(prefix)
-          const viewers = await viewersOf(db, teamId)
-          const hitsBefore = cache.hits
-          const setsBefore = cache.sets
+        /** Every read of one team by every reader, cold then warm. */
+        const readTeam = async (
+          label: string,
+          teamId: string,
+          viewers: Array<[string, Viewer]>
+        ): Promise<void> => {
           for (const [kind, viewer] of viewers) {
             seen.add(kind)
             for (const includeFullNames of [false, true])
@@ -369,15 +495,40 @@ describe('team rosters through the Valkey cache', function () {
                   compared += 1
                 }
           }
+        }
+        for (const [label, teamId] of [...labels.teams].sort(([a], [b]) =>
+          a.localeCompare(b)
+        )) {
+          const viewers = await viewersOf(db, teamId)
           // One entry per team with a version, stored once and read by
           // everybody after; a team with none (no membership yet) is read
           // directly.
           const versioned = (await versionOf(db, teamId)) != null
           if (versioned) withVersions += 1
-          expect(cache.sets - setsBefore, label).equals(versioned ? 1 : 0)
-          expect(cache.hits - hitsBefore, label).equals(
-            versioned ? viewers.length * 16 - 1 : 0
-          )
+          const reads = viewers.length * 16
+          // A team whose first round met load (a timed-out get, an abandoned
+          // store) is read once more from cold, before anything is judged;
+          // the second round is judged whatever it meets, over answered
+          // reads, and its load is reported.
+          for (let round = 1; ; round += 1) {
+            // Commands on the cache's own client run in order, so once one
+            // is answered every store an earlier round abandoned has landed,
+            // and dropping the prefix after it leaves the next round cold.
+            await answered(cache)
+            await dropPrefix(prefix)
+            const from = cache.calls.length
+            await readTeam(label, teamId, viewers)
+            const team = teamCalls(cache.calls.slice(from))
+            const said = `${label} round ${round}: ${team.stores} stores counted, ${team.loadStores} from load; ${team.hits} hits of ${reads} reads, ${team.lostHits} lost to load\n${callsText(team.calls)}`
+            if (team.loadEvents > 0 && round === 1) continue
+            expect(team.stores, said).equals(versioned ? 1 : 0)
+            expect(team.hits, said).equals(
+              versioned ? reads - 1 - team.lostHits : 0
+            )
+            if (team.loadEvents > 0)
+              console.log(`load, not a cache fault: ${said}`)
+            break
+          }
         }
         expect([...seen].sort()).deep.equals(
           [
