@@ -36,6 +36,7 @@ import type {
   ToolResultBlock,
   ToolUseBlock
 } from './messagesApi'
+import { FILLS_OPEN_SIDE, openSidesFilled } from './openSideChanges'
 import { registrationConfirmation } from './registrationConfirmation'
 import { mappedBirthDate, registrationPage } from './registrationTable'
 import { bodyOf, hideFields, Secrets, secretsOf } from './secrets'
@@ -405,8 +406,14 @@ export async function runTool(
       return fail('That body holds a character TeamStation cannot store')
     }
     context.proposals.count += 1
+    const [openSides] =
+      change.kind === 'chat' ? [0] : await openSidesFilled(context.db, [change])
     return {
-      result: { type: 'tool_result', tool_use_id: call.id, content: PROPOSED },
+      result: {
+        type: 'tool_result',
+        tool_use_id: call.id,
+        content: openSides > 0 ? `${PROPOSED} ${FILLS_OPEN_SIDE}` : PROPOSED
+      },
       changeId
     }
   }

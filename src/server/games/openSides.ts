@@ -12,6 +12,7 @@ import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { requireVisibleGame } from '../events/requireVisibleGame'
 import { type Clock, realClock } from '../groups/requests'
+import { supersedeGameRequests } from '../schedule/supersedeGameRequests'
 import { notifyGameChange } from '../socket/gameChanges'
 import { noteGameFigures } from '../socket/syncRevision'
 import type { GameSideIds } from './namedSides'
@@ -43,6 +44,14 @@ export function mayScoreOpenSide(
   return (
     game.season_id != null && roles.scorekeeper.seasonIds.has(game.season_id)
   )
+}
+
+/** Whether an app that names these scoring features handles an open side. */
+export function scoresOpenSides(features: string | undefined): boolean {
+  return (features ?? '')
+    .split(',')
+    .map(feature => feature.trim())
+    .includes(OPEN_SIDES_FEATURE)
 }
 
 /** Who else a scoring write lets fill a game, beyond `mayScoreOpenSide`. */
@@ -88,7 +97,8 @@ export interface FilledSides {
  * season (`season_team_parents`) so the season's scorekeepers score it, but
  * is no participant of it (no `season_teams` row): it is in no standings and
  * asks no consent. The game's teams' lists and screens are told, as for any
- * change of a side.
+ * change of a side, and the changes of the game that still waited for approval
+ * are closed, as an accepted change closes them (`supersedeGameRequests`).
  *
  * Given a transaction, it fills in it, so the write that follows commits or
  * rolls back with the fill (`withOpenSidesFilled`); given the database, in
@@ -151,13 +161,7 @@ export async function fillSeenOpenSides(
       (game.home_team_id != null && game.away_team_id != null)
     )
       return undefined
-    if (
-      isHumanSession(actor) &&
-      !(features ?? '')
-        .split(',')
-        .map(feature => feature.trim())
-        .includes(OPEN_SIDES_FEATURE)
-    )
+    if (isHumanSession(actor) && !scoresOpenSides(features))
       throw updateRequired(OPEN_SIDES_UPDATE)
     const roles = await roleScopes(trx, actor.userId, actor.isAdmin)
     if (!mayScoreOpenSide(roles, game) && mayAlsoFill?.(roles, game) !== true)
@@ -205,6 +209,9 @@ export async function fillSeenOpenSides(
       })
       .where('id', '=', gameId)
       .execute()
+    // A change of the game still waiting for approval, another team asked to
+    // take the side just filled among them, can no longer be accepted.
+    await supersedeGameRequests(trx, gameId, clock)
     // The named team's lists and the new teams' show the game, and every
     // screen holding it reads its sides again.
     await notifyGameChange(trx, { game: gameId, kind: 'game' })
