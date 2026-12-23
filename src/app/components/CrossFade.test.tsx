@@ -3,8 +3,10 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useLayoutEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Text } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { copyOf } from '../../test/fadingCopy'
+import { propsOf } from '../../test/fiberProps'
 import { CrossFade } from './CrossFade'
 
 describe('a cross-fade', function () {
@@ -87,6 +89,32 @@ describe('a cross-fade', function () {
     expect(next.opacity).lessThan(0.5)
     await wait(300)
     expect(node('Alpha')).equals(undefined)
+    expect(copyOf(node('Beta')!).opacity).equals(1)
+  })
+
+  it('gives a copy a style of Reanimated’s only once it fades, and keeps it on', async function () {
+    // Which of the copies drawn, in page order, have one.
+    const animated = (): boolean[] =>
+      propsOf<{ style: unknown[] }>(Animated.View).map(({ style }) =>
+        style.some(
+          part =>
+            typeof part === 'object' &&
+            part != null &&
+            'viewDescriptors' in part
+        )
+      )
+    await render('a', 'Alpha')
+    expect(animated()).deep.equals([false])
+    await render('a', 'Alpha again')
+    expect(animated()).deep.equals([false])
+    await render('b', 'Beta')
+    expect(animated()).deep.equals([true, true])
+    // The one that stood leaves from wholly seen.
+    expect(copyOf(node('Alpha again')!).opacity).greaterThan(0.5)
+    await wait(60)
+    expect(copyOf(node('Alpha again')!).opacity).lessThan(1)
+    await wait(300)
+    expect(animated()).deep.equals([true])
     expect(copyOf(node('Beta')!).opacity).equals(1)
   })
 
