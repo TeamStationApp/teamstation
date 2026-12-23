@@ -233,23 +233,27 @@ export function readingEpochMs(
  */
 export function findPicture(picture: Picture, minInk = 3): Box | null {
   const rows = new Array<number>(picture.height).fill(0)
-  const columns = new Array<number>(picture.width).fill(0)
+  const inked = (x: number, y: number): boolean => {
+    const at = (y * picture.width + x) * 4
+    return isInk(picture.data[at], picture.data[at + 1], picture.data[at + 2])
+  }
   for (let y = 0; y < picture.height; y++) {
-    for (let x = 0; x < picture.width; x++) {
-      const at = (y * picture.width + x) * 4
-      if (isInk(picture.data[at], picture.data[at + 1], picture.data[at + 2])) {
-        rows[y]++
-        columns[x]++
-      }
-    }
+    for (let x = 0; x < picture.width; x++) if (inked(x, y)) rows[y]++
   }
   // A row of the clock or the counter is a run of digits: a badge's or an
   // icon's few edge pixels that happen to blend to the ink's colour are not.
   const rowInk = Math.max(minInk, Math.round(picture.width * 0.02))
   const top = rows.findIndex(n => n >= rowInk)
   const bottom = rows.findLastIndex(n => n >= rowInk)
+  if (top < 0 || bottom <= top) return null
+  // Only the frame's own rows: a team's badge above it can hold the ink's
+  // colour further left, and a frame placed by it reads no clock.
+  const columns = new Array<number>(picture.width).fill(0)
+  for (let y = top; y <= bottom; y++) {
+    for (let x = 0; x < picture.width; x++) if (inked(x, y)) columns[x]++
+  }
   const left = columns.findIndex(n => n >= minInk)
-  if (top < 0 || bottom <= top || left < 0) return null
+  if (left < 0) return null
   const scale =
     (bottom + 1 - top) / (COUNTER_ORIGIN.y + COUNTER_ORIGIN.h - CLOCK_ORIGIN.y)
   // Smaller than a thumbnail is not a picture anyone is watching.

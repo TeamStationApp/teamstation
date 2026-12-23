@@ -182,6 +182,33 @@ function appSurface(answers: Record<string, unknown> = {}): {
   return { surface, calls, shots }
 }
 
+/** A 640 × 360 point screen whose one tile fills it. */
+const clockScreen: HierarchyNode = {
+  bounds: { x: 0, y: 0, width: 640, height: 360 },
+  children: [
+    {
+      text: 'SynthA angle',
+      bounds: { x: 0, y: 0, width: 640, height: 360 }
+    }
+  ]
+}
+
+/** A 2× screenshot of it: a synthetic frame drawn at half size, doubled. */
+function clockShot(epochMs?: number): Buffer {
+  const frame = drawnPicture('SYNTHA', 2, epochMs)
+  const shot = new PNG({ width: 1280, height: 720 })
+  for (let y = 0; y < shot.height; y++) {
+    for (let x = 0; x < shot.width; x++) {
+      const from = ((y >> 1) * frame.width + (x >> 1)) * 4
+      shot.data.set(
+        frame.data.subarray(from, from + 4),
+        (y * shot.width + x) * 4
+      )
+    }
+  }
+  return PNG.sync.write(shot)
+}
+
 describe('the native app surface', function () {
   it('joins by the game link, then opens every angle', async function () {
     const { surface, calls } = appSurface()
@@ -499,42 +526,9 @@ describe('the native app surface', function () {
   })
 
   it("reads each tile's burned-in clock from one screenshot, by its bounds in points", async function () {
-    // A 2× screenshot of a 640 × 360 point screen whose one tile is a
-    // synthetic frame drawn at half size, from (0, 0).
-    const frame = drawnPicture('SYNTHA', 2)
-    const shot = new PNG({ width: 1280, height: 720 })
-    shot.data.fill(24)
-    for (let y = 0; y < frame.height; y++) {
-      for (let x = 0; x < frame.width; x++) {
-        for (const [dx, dy] of [
-          [0, 0],
-          [1, 0],
-          [0, 1],
-          [1, 1]
-        ]) {
-          const to = ((y * 2 + dy) * 1280 + x * 2 + dx) * 4
-          shot.data.set(
-            frame.data.subarray(
-              (y * frame.width + x) * 4,
-              (y * frame.width + x) * 4 + 4
-            ),
-            to
-          )
-        }
-      }
-    }
-    const screen: HierarchyNode = {
-      bounds: { x: 0, y: 0, width: 640, height: 360 },
-      children: [
-        {
-          text: 'SynthA angle',
-          bounds: { x: 0, y: 0, width: 640, height: 360 }
-        }
-      ]
-    }
     const { surface } = appSurface({
-      hierarchy: screen,
-      screenshot: PNG.sync.write(shot)
+      hierarchy: clockScreen,
+      screenshot: clockShot()
     })
     const clocks = await surface.readClocks()
     expect(clocks).length(1)
@@ -574,6 +568,24 @@ describe('the native app surface', function () {
       'shots/ipad-1-b.png'
     ])
     expect(saved).length(2)
+  })
+
+  it("a tile's clock, where both shots show one, says whether it moved", async function () {
+    // Exactly 3 s apart, little but one digit of the picture changes.
+    const start = Date.UTC(2026, 11, 22, 8, 56, 56, 867)
+    const advancing = async (later: number): Promise<boolean | null> => {
+      const shots = [clockShot(start), clockShot(later)]
+      let shot = 0
+      const { surface } = appSurface({
+        hierarchy: clockScreen,
+        screenshot: () => shots[shot++ % 2]
+      })
+      const { tiles } = await surface.probe()
+      expect(tiles).length(1)
+      return tiles![0].advancing
+    }
+    expect(await advancing(start + 3000)).equals(true)
+    expect(await advancing(start)).equals(false)
   })
 
   it('answers nothing it cannot see', async function () {

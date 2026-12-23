@@ -224,6 +224,11 @@ describe('the clock reader', function () {
       for (let x = 500; x < 504; x++)
         page.data.set([255, 200, 0, 255], (y * page.width + x) * 4)
     }
+    // A team's badge above it, further left than the frame's own ink.
+    for (let y = 20; y < 40; y++) {
+      for (let x = 105; x < 110; x++)
+        page.data.set([255, 200, 0, 255], (y * page.width + x) * 4)
+    }
     const found = findPicture(page)!
     expect(found.x).closeTo(100, 3)
     expect(found.y).closeTo(50, 3)
