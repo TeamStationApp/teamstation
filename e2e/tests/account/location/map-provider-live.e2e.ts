@@ -129,7 +129,7 @@ async function noMap(ctx: HarnessContext, mode: MapMode): Promise<void> {
   await directions(web)
   await web.m.clearNetworkMocks()
   await openMap(web, origin, event)
-  await mapProvider(web.page, 'google')
+  await mapProvider(web, 'google')
 }
 
 export default defineHarness({
@@ -164,7 +164,7 @@ export default defineHarness({
     'google-map-pans': async ctx => {
       const { web, origin, event } = await eventPage(ctx)
       await openMap(web, origin, event)
-      await mapProvider(web.page, 'google')
+      await mapProvider(web, 'google')
       await pan(web)
       await directions(web)
     },
@@ -227,7 +227,7 @@ export default defineHarness({
         fixture.address
       )
       // Both calls go through the product server, which owns the Places key.
-      const results = await web.page.evaluate(
+      const results = await web.web.evaluate(
         async ({ id, query }: { id: string; query: string }) => {
           const venues = await fetch(
             '/api/v1/locations?kind=venue&query=' + encodeURIComponent(query)

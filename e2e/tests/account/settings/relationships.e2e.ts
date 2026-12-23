@@ -7,6 +7,7 @@ import {
   api,
   CANCEL_BLUE,
   contains,
+  evaluate,
   go,
   labelled,
   literal,
@@ -16,7 +17,8 @@ import {
   openSettings,
   PHONE,
   sql,
-  tap
+  tap,
+  waitForCss
 } from './settingsScreens'
 
 /**
@@ -142,16 +144,14 @@ export default defineHarness({
       await tap(web, end)
       // Escape closes the sheet on show: pressed before it has opened, it
       // reaches no sheet, and the sheet then opens and stays.
-      await web.page.waitForSelector(
-        '[aria-label="Confirm end participation"]',
-        { visible: true }
-      )
+      await waitForCss(web, '[aria-label="Confirm end participation"]', {
+        visible: true
+      })
       await web.m.waitForAnimationToEnd().catch(() => undefined)
       await web.m.pressKey({ key: 'Escape' })
-      await web.page.waitForSelector(
-        '[aria-label="Confirm end participation"]',
-        { hidden: true }
-      )
+      await waitForCss(web, '[aria-label="Confirm end participation"]', {
+        hidden: true
+      })
       expect(await active(ctx, ids.seasonA, ids.teamA)).equals(true)
       await tap(web, end)
       await tap(web, 'Confirm end participation')
@@ -228,7 +228,7 @@ export default defineHarness({
         css: '[data-testid="confirm-season-departure"]',
         timeout: 15000
       })
-      await web.page.waitForFunction(
+      await web.web.waitFor(
         (label: string) =>
           document.querySelector(`[aria-label="${label}"]`) == null,
         { timeout: 15000 },
@@ -281,12 +281,9 @@ export default defineHarness({
       expect(await parents(opened, ids.teamA)).lengthOf(2)
       await tap(web, `Open ${opened.team}`)
       await contains(web, opened.team)
-      await web.page.waitForFunction(
-        () => location.pathname.includes('/team'),
-        {
-          timeout: 15000
-        }
-      )
+      await web.web.waitFor(() => location.pathname.includes('/team'), {
+        timeout: 15000
+      })
     },
     'season-row-break': async ctx => {
       const opened = await rows(ctx)
@@ -361,10 +358,10 @@ export default defineHarness({
       await ctx.checkpoint('narrow-participants', {
         expect: [{ text: literal(`End participation for ${opened.long}`) }]
       })
-      const found = await web.page.$$eval(
-        '[data-testid="relationship-action-row"]',
-        nodes =>
-          nodes.map(node => {
+      const found = await evaluate(
+        web,
+        (css: string) =>
+          [...document.querySelectorAll(css)].map(node => {
             const action = node.querySelector<HTMLElement>(
               '[role="button"]:last-child'
             )
@@ -376,7 +373,8 @@ export default defineHarness({
               right: bounds == null ? 0 : bounds.right,
               screen: innerWidth
             }
-          })
+          }),
+        '[data-testid="relationship-action-row"]'
       )
       expect(found.length).at.least(3)
       for (const row of found) {
@@ -413,15 +411,20 @@ export default defineHarness({
         expect: [{ text: `.*${literal(`will no longer manage ${team}`)}.*` }]
       })
       // The review's Cancel, centred on the phone's width and in the secondary blue.
-      const cancel = await web.page.$eval('[aria-label="Cancel"]', node => {
-        const r = node.getBoundingClientRect()
-        const text =
-          node.firstElementChild == null ? node : node.firstElementChild
-        return {
-          center: r.x + r.width / 2,
-          color: getComputedStyle(text).color
-        }
-      })
+      const cancel = await evaluate(
+        web,
+        (css: string) => {
+          const node = document.querySelector(css)!
+          const r = node.getBoundingClientRect()
+          const text =
+            node.firstElementChild == null ? node : node.firstElementChild
+          return {
+            center: r.x + r.width / 2,
+            color: getComputedStyle(text).color
+          }
+        },
+        '[aria-label="Cancel"]'
+      )
       expect(Math.abs(cancel.center - PHONE.width / 2)).lessThan(2)
       expect(cancel.color).equals(CANCEL_BLUE)
       await tap(web, 'Cancel')

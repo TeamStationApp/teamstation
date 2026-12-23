@@ -5,6 +5,7 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   api,
   contains,
+  evaluate,
   fill,
   go,
   gone,
@@ -140,7 +141,7 @@ export default defineHarness({
       await tap(web, 'Save name')
       await contains(web, 'Name saved')
       // The name saves on its own: the page stays on settings.
-      expect(web.page.url()).includes('/settings')
+      expect(await web.web.url()).includes('/settings')
       await fill(web, 'Name', opened.team)
       await tap(web, 'Save name')
       await near(web, 'Add Person to Team')
@@ -150,7 +151,7 @@ export default defineHarness({
       await tap(web, 'Add Person to Team')
       await contains(web, 'Add People')
       // Add People is a route of its own: a reload stays there.
-      await web.m.openLink({ link: web.page.url() })
+      await web.m.openLink({ link: await web.web.url() })
       await contains(web, 'Add People')
       await fill(
         web,
@@ -265,7 +266,7 @@ export default defineHarness({
       const { web, ids } = opened
       await go(opened, web, settingsPath(opened), 'TEAM DETAILS')
       expect(
-        await web.page.evaluate(() => {
+        await evaluate(web, () => {
           const copy = document.body.textContent
           return copy === null
             ? false
@@ -290,7 +291,7 @@ export default defineHarness({
         css: '[aria-label="Review relationship changes"] [data-testid="settings-pill-button"]',
         timeout: 10000
       })
-      await web.page.waitForFunction(
+      await web.web.waitFor(
         (label: string) =>
           document.querySelector(`[aria-label="${label}"]`) == null,
         { timeout: 15000 },

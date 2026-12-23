@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
-import { defineHarness, type WebSession } from '../../../core/spec'
+import { defineHarness } from '../../../core/spec'
 import {
   MEDIA_COUNTERS_SCRIPT,
   type MediaCounters,
@@ -12,11 +12,14 @@ import { stackMedia } from '../../../rigs/media/stackSpace'
 import {
   control,
   DESKTOP,
+  evaluate,
   EVENING_CLOCK,
+  expression,
   go,
   openSettings,
   PHONE,
-  tap
+  tap,
+  type Web
 } from './settingsScreens'
 
 /**
@@ -42,10 +45,11 @@ const PLAYING_FOR = 3
 const TARGET_MS = 6000
 
 /** The page's video's counters, as `MEDIA_COUNTERS_SCRIPT` reads them. */
-async function counters(web: WebSession): Promise<MediaCounters> {
-  const read = (await web.page.evaluate(
+async function counters(web: Web): Promise<MediaCounters> {
+  const read = await expression<MediaCounters | null>(
+    web,
     MEDIA_COUNTERS_SCRIPT
-  )) as MediaCounters | null
+  )
   if (read == null) throw new Error('No video')
   return read
 }
@@ -55,8 +59,8 @@ async function counters(web: WebSession): Promise<MediaCounters> {
  * maps and segments a rewritten playlist sent to `/__e2e/stream/`, none
  * without a stream fault.
  */
-async function streamPieces(web: WebSession): Promise<string[]> {
-  return await web.page.evaluate(() =>
+async function streamPieces(web: Web): Promise<string[]> {
+  return await evaluate(web, () =>
     performance
       .getEntriesByType('resource')
       .map(entry => entry.name)
@@ -64,13 +68,13 @@ async function streamPieces(web: WebSession): Promise<string[]> {
   )
 }
 
-async function videoState(web: WebSession): Promise<{
+async function videoState(web: Web): Promise<{
   ready: number
   time: number
   paused: boolean
 }> {
-  return await web.page.$eval('video', node => {
-    const video = node
+  return await evaluate(web, () => {
+    const video = document.querySelector('video')!
     return {
       ready: video.readyState,
       time: video.currentTime,
@@ -80,7 +84,7 @@ async function videoState(web: WebSession): Promise<{
 }
 
 async function waitFor(
-  web: WebSession,
+  web: Web,
   check: (state: { ready: number; time: number; paused: boolean }) => boolean,
   what: string,
   timeoutMs = 30000
@@ -95,12 +99,12 @@ async function waitFor(
   }
 }
 
-async function tapVideo(web: WebSession, width: number): Promise<void> {
+async function tapVideo(web: Web, width: number): Promise<void> {
   // After a resize the page lays out again for the new width: the video's
   // centre is read once it has and stands still for two frames. The tap
   // goes to the window's own pixels, and the page is not scrolled, which
   // the pinned-pills check after the tap starts from.
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: number) => {
       const video = document.querySelector('video')
       return (
@@ -112,7 +116,8 @@ async function tapVideo(web: WebSession, width: number): Promise<void> {
     {},
     width
   )
-  const centre = await web.page.$eval('video', async node => {
+  const centre = await evaluate(web, async () => {
+    const node = document.querySelector('video')!
     let last = ''
     for (let i = 0; i < 60; i++) {
       await new Promise(resolve => requestAnimationFrame(resolve))
@@ -145,7 +150,7 @@ async function tapVideo(web: WebSession, width: number): Promise<void> {
  * own scroll container (the video's nearest scrolling ancestor, else the
  * document) is scrolled from inside it.
  */
-async function scrollPageDown(web: WebSession): Promise<void> {
+async function scrollPageDown(web: Web): Promise<void> {
   await web.m.evalBrowserScript({
     script: [
       "let box = document.querySelector('video')",
@@ -246,7 +251,7 @@ export default defineHarness({
             ms: 5 * TARGET_MS
           }
         )
-        const positions = await web.page.evaluate(() => {
+        const positions = await evaluate(web, () => {
           const tabs = document.querySelector('[aria-label="Game sections"]')
           const video = document.querySelector('video')
           if (tabs == null || video == null)
@@ -269,18 +274,19 @@ export default defineHarness({
             'A video is playing below a row of section pills (Info, Videos, Box score) pinned under the header.'
         })
         // The same element plays on through a turn of the phone.
-        await web.page.evaluate(() => {
+        await evaluate(web, () => {
           ;(window as unknown as { __e2eVideo: unknown }).__e2eVideo =
             document.querySelector('video')
+          return true
         })
         await web.resize({ width: PHONE.height, height: PHONE.width })
-        await web.page.waitForFunction(
+        await web.web.waitFor(
           (width: number) => innerWidth === width,
           {},
           PHONE.height
         )
         expect(
-          await web.page.evaluate(() => {
+          await evaluate(web, () => {
             const kept = (window as unknown as { __e2eVideo: Element | null })
               .__e2eVideo
             // No `?.` in the page: the test transform's helper is not there.

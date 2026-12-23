@@ -1,18 +1,20 @@
 import { expect } from 'chai'
 
 import { retryWhileBusy } from '../../../core/busyRetry'
+import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import type { E2eContext, StackControl, WebSession } from '../../../core/spec'
-import type { Page } from '../../../core/web'
 import { nodePasswordKdf } from '../../../rigs/passwordKdfStub'
 
 /**
  * What the map-provider specs share: a team's event at Harbor Field, the
  * event page's map read from inside its frame, a pan of it, and its
  * directions link. The old `src/app/googleProviderConsistency.e2e.ts` read
- * the frame through `src/test/mapFrameProbe.ts`; this reads it the same way,
- * through the session's page, which is only read. Every tap and drag is
- * maestro-d's.
+ * the frame through `src/test/mapFrameProbe.ts`; this reads it the same way.
+ * The page itself is read through the session's `web` (Mason's
+ * `evalBrowserScript`); the map's frame is read through its puppeteer page,
+ * which a mesh browser has none of (`FRAME_GAP`). Every tap and drag is
+ * Mason's.
  */
 
 export const PHONE = { width: 402, height: 874 }
@@ -38,6 +40,16 @@ export const WATCH_DIRECTIONS = `
   window.__directions = ''
   window.open = url => { window.__directions = String(url); return null }
 `
+
+/**
+ * The Blocked reason for a read inside the map's frame on a browser with no
+ * puppeteer page: its sandbox gives it an opaque origin, which Mason's
+ * `evalBrowserScript`, run in the top frame, cannot enter.
+ */
+export const FRAME_GAP = masonGap(
+  'browser-frame-script',
+  "mason#118: no Mason step runs a script inside a cross-origin frame (the map's sandboxed mapFrame.html)"
+)
 
 /** The map's longitude, from inside its frame, on Google's map or Leaflet's. */
 export const MAP_LONGITUDE = `(()=>{const center=window.eventMap.getCenter();return typeof center.lng==='function'?center.lng():center.lng})()`
@@ -195,11 +207,40 @@ export async function fill(
   await waitForValue(m, css, label, value)
 }
 
+/** A script expression's value in the page, by way of JSON: null for undefined. */
+export async function expression<T>(
+  web: Pick<WebSession, 'm'>,
+  source: string
+): Promise<T> {
+  let result: { data?: unknown }
+  try {
+    result = (await web.m.evalBrowserScript({
+      script: `return JSON.stringify((${source}) ?? null)`
+    })) as { data?: unknown }
+  } catch (error) {
+    // A read that breaks is the test breaking: Mason's COMMAND_FAILED would count as a failed check.
+    throw new Error(
+      `expression: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+  return JSON.parse(String(result.data)) as T
+}
+
+/** The page's frames; a browser with no puppeteer page is Blocked on `FRAME_GAP`. */
+function framesOf(web: WebSession): ReturnType<WebSession['page']['frames']> {
+  try {
+    return web.page.frames()
+  } catch (error) {
+    if (error instanceof BlockedError) throw new BlockedError(FRAME_GAP)
+    throw error
+  }
+}
+
 /** The map frame on show: a covered screen keeps its frame, hidden. */
-async function mapFrame(page: Page, timeout: number): Promise<any> {
+async function mapFrame(web: WebSession, timeout: number): Promise<any> {
   const until = Date.now() + timeout
   for (;;) {
-    for (const frame of page.frames()) {
+    for (const frame of framesOf(web)) {
       if (!frame.url().endsWith('/mapFrame.html')) continue
       const element = await frame.frameElement().catch(() => null)
       const shown =
@@ -216,17 +257,17 @@ async function mapFrame(page: Page, timeout: number): Promise<any> {
 
 /** An expression's value inside the map frame, by way of JSON. */
 export async function inMapFrame<T>(
-  page: Page,
+  web: WebSession,
   expression: string
 ): Promise<T> {
-  const frame = await mapFrame(page, 25000)
+  const frame = await mapFrame(web, 25000)
   const json = await frame.evaluate(`JSON.stringify((${expression})??null)`)
   return JSON.parse(json as string) as T
 }
 
 /** Waits up to `timeout` for `expression` to hold inside the map frame. */
 export async function waitInMapFrame(
-  page: Page,
+  web: WebSession,
   expression: string,
   timeout = 30000
 ): Promise<void> {
@@ -234,9 +275,11 @@ export async function waitInMapFrame(
   let last: Error | undefined
   for (;;) {
     try {
-      if (await inMapFrame<boolean>(page, expression)) return
+      if (await inMapFrame<boolean>(web, expression)) return
       last = undefined
     } catch (error) {
+      // No later poll can read a frame the browser cannot enter.
+      if (error instanceof BlockedError) throw error
       last = error as Error
     }
     if (Date.now() > until)
@@ -249,12 +292,12 @@ export async function waitInMapFrame(
 
 /** Which map the frame draws: Google's (`.gm-style` or the test SDK's mark) or Leaflet's. */
 export async function mapProvider(
-  page: Page,
+  web: WebSession,
   expected: 'google' | 'openstreetmap',
   timeout = 25000
 ): Promise<void> {
   await waitInMapFrame(
-    page,
+    web,
     expected === 'google'
       ? `document.querySelector('[data-google-provider], .gm-style')!=null`
       : `document.querySelector('.leaflet-container')!=null`,
@@ -277,16 +320,14 @@ export async function openMap(
   })
 }
 
-/** Drags the map sideways with maestro-d, and sees its centre move. */
+/** Drags the map sideways with Mason, and sees its centre move. */
 export async function pan(web: WebSession): Promise<void> {
-  const before = await inMapFrame<number>(web.page, MAP_LONGITUDE)
-  const rect = await web.page.$eval(
-    '[data-testid="event-location-map"]',
-    node => {
-      const r = node.getBoundingClientRect()
-      return { x: r.x, y: r.y, width: r.width, height: r.height }
-    }
-  )
+  const before = await inMapFrame<number>(web, MAP_LONGITUDE)
+  const rect = await web.web.evaluate(() => {
+    const node = document.querySelector('[data-testid="event-location-map"]')!
+    const r = node.getBoundingClientRect()
+    return { x: r.x, y: r.y, width: r.width, height: r.height }
+  })
   const y = Math.round(rect.y + rect.height / 2 + 30)
   await web.m.dragAndDrop({
     from: { point: `${Math.round(rect.x + rect.width * 0.35)},${y}` },
@@ -294,7 +335,7 @@ export async function pan(web: WebSession): Promise<void> {
     holdDuration: 100,
     duration: 500
   })
-  await waitInMapFrame(web.page, `${MAP_LONGITUDE}!==${before}`, 5000)
+  await waitInMapFrame(web, `${MAP_LONGITUDE}!==${before}`, 5000)
 }
 
 /** Taps Directions and sees it open Google's directions. */
@@ -305,7 +346,7 @@ export async function directions(web: WebSession): Promise<void> {
     centerElement: true
   })
   await web.m.tapOn({ id: 'event-directions' })
-  const opened = await web.page.evaluate(
+  const opened = await web.web.evaluate(
     () => (window as unknown as { __directions: string }).__directions
   )
   expect(String(opened).startsWith(DIRECTIONS)).equals(true)

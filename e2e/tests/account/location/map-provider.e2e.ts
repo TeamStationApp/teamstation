@@ -9,6 +9,7 @@ import {
   coachToken,
   controlOf,
   directions,
+  expression,
   fill,
   HARBOR,
   mapProvider,
@@ -229,7 +230,7 @@ export default defineHarness({
         await scriptPlace(control, query, HARBOR)
       await scriptPlace(control, 'No match', null)
       const { web, origin, team } = await opened(ctx)
-      const { m, page } = web
+      const { m } = web
       await m.openLink({
         link: `${origin}/groups/team/${encodeURIComponent(team)}/create-game`
       })
@@ -249,25 +250,27 @@ export default defineHarness({
       // tap's focus did not hold and every key went to the page (`fill` says
       // why, and now fails when the focus is elsewhere). Should suggestions
       // still not come, what the page did from here says where things went.
-      await page.evaluate(WATCH_VENUE_FORM)
+      await m.evalBrowserScript({ script: WATCH_VENUE_FORM })
       await fill(m, 'Venue address (optional)', 'Demo Way')
-      const typed = await page.evaluate(VENUE_FORM_STATE)
+      const typed = await expression<object>(web, VENUE_FORM_STATE)
       try {
         await m.assertVisible({ text: 'Powered by Google', timeout: 20000 })
         await m.assertVisible({ text: 'Choose Harbor Field', timeout: 20000 })
       } catch (error) {
         throw new Error(
-          `${String(error)}\nafter typing: ${JSON.stringify(typed)}\nnow: ${JSON.stringify({ ...((await page.evaluate(VENUE_FORM_STATE)) as object), events: undefined })}`
+          `${String(error)}\nafter typing: ${JSON.stringify(typed)}\nnow: ${JSON.stringify({ ...(await expression<object>(web, VENUE_FORM_STATE)), events: undefined })}`
         )
       }
-      expect(await page.evaluate(() => document.body.innerText)).not.includes(
-        'OpenStreetMap'
-      )
+      expect(
+        await web.web.evaluate(() => document.body.innerText)
+      ).not.includes('OpenStreetMap')
       await m.tapOn({ text: 'Choose Harbor Field' })
       expect(
-        await page.$eval(
-          'input[aria-label="Venue name (optional)"]',
-          node => node.value
+        await web.web.evaluate(
+          () =>
+            document.querySelector<HTMLInputElement>(
+              'input[aria-label="Venue name (optional)"]'
+            )!.value
         )
       ).equals('Custom venue')
       await m.scrollUntilVisible({
@@ -284,7 +287,7 @@ export default defineHarness({
             [team]
           )
           expect(rows).lengthOf(1)
-          const info = await page.evaluate(async (id: string) => {
+          const info = await web.web.evaluate(async (id: string) => {
             const response = await fetch(`/api/v1/events/${id}/info`, {
               credentials: 'include'
             })
@@ -300,10 +303,10 @@ export default defineHarness({
         centerElement: true
       })
       // No Maps key on this stack: the map is OpenStreetMap's.
-      await mapProvider(page, 'openstreetmap')
+      await mapProvider(web, 'openstreetmap')
       await pan(web)
       await directions(web)
-      const empty = await page.evaluate(async () => {
+      const empty = await web.web.evaluate(async () => {
         const response = await fetch(
           '/api/v1/locations?kind=venue&query=No%20match',
           { credentials: 'include' }
@@ -325,7 +328,7 @@ export default defineHarness({
         '2037-04-10T18:00:00.000Z'
       )
       await openMap(web, origin, event)
-      await mapProvider(web.page, 'openstreetmap')
+      await mapProvider(web, 'openstreetmap')
       await pan(web)
       await directions(web)
       // The settings page's venue search answers from Google too.
@@ -351,7 +354,7 @@ export default defineHarness({
       expect(point.latitude).equals(35)
       expect(point).not.to.have.property('googleMapsApiKey')
       await openMap(web, origin, event)
-      await mapProvider(web.page, 'openstreetmap')
+      await mapProvider(web, 'openstreetmap')
       await pan(web)
       await directions(web)
       expect(await upstreamCounts(control)).deep.equals({
@@ -438,7 +441,7 @@ export default defineHarness({
         link: origin + '/games/' + encodeURIComponent(event)
       })
       await web.m.assertVisible({ id: 'event-location-map', timeout: 20000 })
-      await mapProvider(web.page, 'google')
+      await mapProvider(web, 'google')
       await ctx.checkpoint('event-with-map', {
         expect: [
           { id: 'event-address', timeout: 20000 },

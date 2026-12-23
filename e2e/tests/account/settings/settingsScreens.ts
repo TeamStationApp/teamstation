@@ -5,7 +5,8 @@ import { expect } from 'chai'
 
 import type { Emulation } from '../../../core/browserCdp'
 import type { FixtureManifest } from '../../../core/fixtures'
-import { BlockedError, isPageWaitTimeout } from '../../../core/result'
+import { isWaitTimeout } from '../../../core/masonPage'
+import { BlockedError } from '../../../core/result'
 import type {
   HarnessContext,
   StackControl,
@@ -16,9 +17,21 @@ import type {
  * The settings screens of the `settings-league` world, opened in a browser
  * on the stack and signed in as one of its people: what the `account/settings/*`
  * and `schedule/league/teams-card` specs share. Everything that acts goes
- * through maestro-d; the page is only read (its text, its geometry and its
- * computed styles, which no selector reaches).
+ * through Mason's steps; the page is only read (its text, its geometry and
+ * its computed styles, which no selector reaches), through the session's
+ * `web`, which runs each read as one `evalBrowserScript`, so the helpers work
+ * on any Mason browser, a mesh browser with no puppeteer page included. A
+ * function sent to the page closes over nothing and uses no `?.` or `??`:
+ * sucrase would call a helper the page lacks.
  */
+
+export type Web = Pick<WebSession, 'm' | 'web'>
+
+/**
+ * How often a wait reads the page, in ms: a wait costs at most
+ * 1 + timeout / 250 Mason calls, and one when its condition already holds.
+ */
+const POLL_MS = 250
 
 /** The phone-sized window the legacy settings runs used. */
 export const PHONE = { width: 402, height: 874 }
@@ -70,10 +83,7 @@ export async function openSettings(
 ): Promise<Opened> {
   const world = options.world ?? (await ctx.fixture('settings-league'))
   const size = options.size ?? PHONE
-  const web = await ctx.browser(size, {
-    touch: size.width < 600 ? size : undefined,
-    ...options.emulation
-  })
+  const web = await ctx.browser(size, { ...options.emulation })
   const origin = ctx.stack.origin.replace(/\/+$/, '')
   await web.m.openLink({ link: `${origin}/sign-in` })
   await ctx.signIn(options.role ?? 'admin', web.m)
@@ -87,12 +97,116 @@ export async function openAs(
   role: string,
   size = PHONE
 ): Promise<WebSession> {
-  const web = await ctx.browser(size, {
-    touch: size.width < 600 ? size : undefined
-  })
+  const web = await ctx.browser(size)
   await web.m.openLink({ link: `${opened.origin}/sign-in` })
   await ctx.signIn(role, web.m)
   return web
+}
+
+/**
+ * Runs `fn` in the page with `args` and answers its value: the one way a
+ * spec reads the page beyond the helpers below. `fn` closes over nothing and
+ * takes and answers JSON values.
+ */
+export async function evaluate<A extends unknown[], R>(
+  web: Web,
+  fn: (...args: A) => R,
+  ...args: A
+): Promise<Awaited<R>> {
+  return await web.web.evaluate(fn, ...args)
+}
+
+/**
+ * Evaluates `source`, a script expression given as a string, in the page and
+ * answers its value, null when it has none.
+ */
+export async function expression<T>(web: Web, source: string): Promise<T> {
+  let reply: { data: string }
+  try {
+    reply = await web.m.evalBrowserScript({
+      script: `return JSON.stringify((${source}) ?? null)`
+    })
+  } catch (error) {
+    throw brokenRead('expression', error)
+  }
+  return JSON.parse(reply.data) as T
+}
+
+/**
+ * A read of the page that failed, as a plain `Error` naming the helper and
+ * the cause: Mason fails a step whose script throws with `COMMAND_FAILED`,
+ * which `isAssertion` would count as a failed check, but a read that breaks
+ * is the test breaking, as `web.evaluate` reports it.
+ */
+function brokenRead(helper: string, error: unknown): Error {
+  return new Error(
+    `${helper}: ${error instanceof Error ? error.message : String(error)}`
+  )
+}
+
+/** Whether an element matches `css` now, drawn or not. */
+export async function exists(web: Web, css: string): Promise<boolean> {
+  return await web.web.evaluate(
+    (selector: string) => document.querySelector(selector) !== null,
+    css
+  )
+}
+
+/**
+ * Waits for the first element matching `css`: to be in the page; with
+ * `visible`, to be drawn as well (a box with an area, and a `visibility`
+ * that shows it); with `hidden`, to be missing or not drawn.
+ */
+export async function waitForCss(
+  web: Web,
+  css: string,
+  options: { visible?: boolean; hidden?: boolean; timeout?: number } = {}
+): Promise<void> {
+  const state =
+    options.hidden === true
+      ? 'hidden'
+      : options.visible === true
+        ? 'visible'
+        : 'present'
+  await web.web.waitFor(
+    (selector: string, wanted: string) => {
+      const node = document.querySelector(selector)
+      if (wanted === 'present') return node !== null
+      let drawn = false
+      if (node !== null) {
+        const box = node.getBoundingClientRect()
+        const { visibility } = getComputedStyle(node)
+        drawn =
+          box.width > 0 &&
+          box.height > 0 &&
+          visibility !== 'hidden' &&
+          visibility !== 'collapse'
+      }
+      return drawn === (wanted === 'visible')
+    },
+    { pollMs: POLL_MS, timeout: options.timeout ?? 30000 },
+    css,
+    state
+  )
+}
+
+/** A cookie the browser holds, as CDP's `Network.getCookies` lists it. */
+export interface BrowserCookie {
+  name: string
+  value: string
+  domain: string
+  path: string
+}
+
+/** The page's cookies, HttpOnly ones included, which no script reads. */
+export async function cookies(web: Web): Promise<BrowserCookie[]> {
+  let reply: { data: string }
+  try {
+    reply = await web.m.getCookies({})
+  } catch (error) {
+    throw brokenRead('cookies', error)
+  }
+  return JSON.parse(reply.data) as BrowserCookie[]
 }
 
 /**
@@ -101,21 +215,21 @@ export async function openAs(
  * Account's emails are `EMAIL ADDRESSES`.
  */
 export async function contains(
-  web: WebSession,
+  web: Web,
   text: string,
   timeout = 20000
 ): Promise<void> {
   try {
-    await web.page.waitForFunction(
+    await web.web.waitFor(
       (wanted: string) => document.body.innerText.includes(wanted),
-      { timeout },
+      { pollMs: POLL_MS, timeout },
       text
     )
   } catch (error) {
-    // Only the wait running out is a check that failed: a closed page, a
-    // protocol error or a broken predicate is the test breaking, as it came.
-    if (!isPageWaitTimeout(error)) throw error
-    const shown = await web.page
+    // Only the wait running out on a page that answers is a check that failed:
+    // a closed page or a broken predicate is the test breaking, as it came.
+    if (!isWaitTimeout(error) || error.lastError !== undefined) throw error
+    const shown = await web.web
       .evaluate(() => document.body.innerText)
       .catch(() => '')
     // Text that never showed is a check that failed, not the test breaking.
@@ -127,23 +241,20 @@ export async function contains(
 
 /** Waits until the page's visible text no longer holds `text`. */
 export async function gone(
-  web: WebSession,
+  web: Web,
   text: string,
   timeout = 15000
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string) => !document.body.innerText.includes(wanted),
-    { timeout },
+    { pollMs: POLL_MS, timeout },
     text
   )
 }
 
 /** Whether an element with this accessible label is in the page. */
-export async function labelled(
-  web: WebSession,
-  label: string
-): Promise<boolean> {
-  return await web.page.evaluate(
+export async function labelled(web: Web, label: string): Promise<boolean> {
+  return await web.web.evaluate(
     (wanted: string) =>
       [...document.querySelectorAll('[aria-label]')].some(
         node => node.getAttribute('aria-label') === wanted
@@ -158,12 +269,12 @@ export async function labelled(
  * given one), the way the legacy module's `press` found buttons.
  */
 export async function hasButton(
-  web: WebSession,
+  web: Web,
   label: string,
   timeout = 10000
 ): Promise<boolean> {
-  return await web.page
-    .waitForFunction(
+  return await web.web
+    .waitFor(
       (wanted: string) =>
         [
           ...document.querySelectorAll<HTMLElement>(
@@ -175,7 +286,7 @@ export async function hasButton(
               ? node.getAttribute('aria-label')
               : node.textContent) === wanted
         ),
-      { timeout },
+      { pollMs: POLL_MS, timeout },
       label
     )
     .then(
@@ -187,7 +298,7 @@ export async function hasButton(
 /** Opens a path of the app and waits for its text. */
 export async function go(
   opened: Pick<Opened, 'origin'>,
-  web: WebSession,
+  web: Web,
   path: string,
   text: string
 ): Promise<void> {
@@ -197,8 +308,8 @@ export async function go(
 
 /**
  * Brings the first drawn match of a label (or a leaf's own text) to the
- * middle of its scroller, as a person scrolls to it: a script maestro-d runs
- * in the page.
+ * middle of its scroller, as a person scrolls to it: a script Mason runs in
+ * the page.
  */
 export function bringToMiddle(label: string): string {
   return `const wanted = ${JSON.stringify(label)};
@@ -220,12 +331,12 @@ export function bringToMiddle(label: string): string {
  * again, as a person would.
  */
 export async function tap(
-  web: WebSession,
+  web: Web,
   label: string,
   role = 'button',
   timeout = 15000
 ): Promise<void> {
-  // With a role, maestro-d matches the whole accessible name exactly (an
+  // With a role, Mason matches the whole accessible name exactly (an
   // accessibility-tree query), never as a pattern: the label goes as it is.
   const selector = { text: label, role, timeout }
   try {
@@ -240,7 +351,7 @@ export async function tap(
 }
 
 /** Scrolls until `label` is on screen. */
-export async function near(web: WebSession, label: string): Promise<void> {
+export async function near(web: Web, label: string): Promise<void> {
   await web.m.evalBrowserScript({ script: bringToMiddle(label) })
   await web.m.waitForAnimationToEnd().catch(() => undefined)
 }
@@ -250,21 +361,22 @@ export async function near(web: WebSession, label: string): Promise<void> {
  * what it held with the field's own Clear button first.
  */
 export async function fill(
-  web: WebSession,
+  web: Web,
   label: string,
   value: string
 ): Promise<void> {
   const bare = `[aria-label="${label}"]:is(input, textarea)`
   const top = `[data-scene-role="top"] ${bare}`
-  const onTop = await web.page
-    .waitForSelector(top, { timeout: 10000 })
-    .then(() => true)
-    .catch(() => false)
+  const onTop = await waitForCss(web, top, { timeout: 10000 }).then(
+    () => true,
+    () => false
+  )
   const css = onTop ? top : bare
   await web.m.tapOn({ css, timeout: 10000 })
-  const current = await web.page.$eval(
-    css,
-    node => (node as HTMLInputElement).value
+  const current = await web.web.evaluate(
+    (selector: string) =>
+      document.querySelector<HTMLInputElement>(selector)!.value,
+    css
   )
   if (current !== '') {
     await web.m.tapOn({
@@ -272,23 +384,23 @@ export async function fill(
       role: 'button',
       timeout: 10000
     })
-    await web.page.waitForFunction(
+    await web.web.waitFor(
       (selector: string) => {
         const input = document.querySelector<HTMLInputElement>(selector)
         return input !== null && input.value === ''
       },
-      { timeout: 10000 },
+      { pollMs: POLL_MS, timeout: 10000 },
       css
     )
     await web.m.tapOn({ css, timeout: 10000 })
   }
   await web.m.inputText({ text: value, css })
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (selector: string, wanted: string) => {
       const input = document.querySelector<HTMLInputElement>(selector)
       return input !== null && input.value === wanted
     },
-    { timeout: 10000 },
+    { pollMs: POLL_MS, timeout: 10000 },
     css,
     value
   )
@@ -316,12 +428,12 @@ export function contrast(foreground: string, background: string): number {
 }
 
 /** The last drawn Cancel's place in its row, its text colour and its height. */
-export async function cancelGeometry(web: WebSession): Promise<{
+export async function cancelGeometry(web: Web): Promise<{
   delta: number
   color: string
   height: number
 }> {
-  return await web.page.evaluate(() => {
+  return await web.web.evaluate(() => {
     const candidates = [
       ...document.querySelectorAll<HTMLElement>('[role="button"]')
     ].filter(
@@ -356,7 +468,7 @@ export const CANCEL_RED = 'rgb(186, 26, 26)'
  * (`settingsCleanup3`'s `cancelCheck`).
  */
 export async function expectCancel(
-  web: WebSession,
+  web: Web,
   destructive: boolean
 ): Promise<void> {
   const result = await cancelGeometry(web)
@@ -376,12 +488,12 @@ export async function sql(
 
 /** Calls the API as the signed-in page: its status and its JSON. */
 export async function api(
-  web: WebSession,
+  web: Web,
   method: string,
   path: string,
   body?: unknown
 ): Promise<{ status: number; body: any }> {
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     async (verb: string, route: string, sent: string | null) => {
       const response = await fetch(`/api/v1${route}`, {
         method: verb,
