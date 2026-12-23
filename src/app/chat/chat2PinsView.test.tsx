@@ -9,7 +9,7 @@ import { fakeWindowSize } from '../../test/windowSize'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { NAV_HEIGHT } from '../components/navGeometry'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { message, view } from './chatViews.test.helpers'
+import { message, untilGone, view } from './chatViews.test.helpers'
 import { ConversationScreen } from './ConversationScreen'
 import type { ConversationView } from './engine/engine'
 import type { ChatEngineListener } from './engine/store'
@@ -255,7 +255,10 @@ describe('floating personal pin summary', function () {
     expect(getComputedStyle(band).position).equals('absolute')
     expect(band.style.top).equals('48px')
     expect(history.contains(band)).equals(false)
-    await layout(band, 64)
+    await layout(
+      band.querySelector<HTMLElement>('[data-testid="chat-pinned-content"]')!,
+      56
+    )
     expect((history.firstElementChild as HTMLElement).style.paddingTop).equals(
       '128px'
     )
@@ -270,7 +273,10 @@ describe('floating personal pin summary', function () {
       state.update({ ...state.shown, pins: [] })
       await wait()
     })
-    expect(node.querySelector('[data-testid="chat-pinned-band"]')).equals(null)
+    await untilGone(
+      () => node.querySelector('[data-testid="chat-pinned-band"]'),
+      'The pinned band'
+    )
     expect((history.firstElementChild as HTMLElement).style.paddingTop).equals(
       '64px'
     )
@@ -339,7 +345,10 @@ describe('floating personal pin summary', function () {
     expect(content.style.paddingTop).equals('64px')
     expect(history.scrollTop).equals(2156)
     // The band's padding is a padding-only change: no onContentSizeChange follows.
-    await layout(band, 58)
+    await layout(
+      band.querySelector<HTMLElement>('[data-testid="chat-pinned-content"]')!,
+      50
+    )
     expect(content.style.paddingTop).equals('122px')
     expect(
       history.scrollTop,
@@ -422,7 +431,11 @@ describe('floating personal pin summary', function () {
         )!.style.bottom
       )
     const below = controls()
-    await layout(notice!, 40)
+    const glass = node.querySelector<HTMLElement>(
+      '[data-testid="chat-history-notice-glass"]'
+    )!
+    expect(glass.contains(notice)).equals(true)
+    await layout(glass, 40)
     expect(controls()).equals(below + 40)
     expect(notice!.textContent).contains('unavailable')
     expect(band.contains(retry), 'Not in the composer band').equals(false)
@@ -448,10 +461,10 @@ describe('floating personal pin summary', function () {
       complete?.({ ...state.shown, hasEarlier: false })
       await wait()
     })
-    expect(
-      node.querySelector('[data-testid="chat-history-notice"]'),
-      'Nothing left to say'
-    ).equals(null)
+    await untilGone(
+      () => node.querySelector('[data-testid="chat-history-notice"]'),
+      'The notice, with nothing left to say,'
+    )
     expect(history.scrollTop).equals(137)
   })
 
