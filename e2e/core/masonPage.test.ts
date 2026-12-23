@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { masonPage, type ScriptDevice } from './masonPage'
+import { isWaitTimeout, masonPage, type ScriptDevice } from './masonPage'
 
 /** The constructor of async functions: a script body runs as Mason runs it, with await. */
 const AsyncFunction = Object.getPrototypeOf(async () => undefined)
@@ -316,6 +316,87 @@ describe('masonPage', function () {
       expect(String(timedOut)).equals(
         'Error: web.waitFor: () => false was not true within 250 ms'
       )
+    })
+  })
+
+  describe('waitFor running out', function () {
+    /** What a wait of 500 ms, polling every 250, throws when its polls get `answers`. */
+    async function ranOut(answers: unknown[]): Promise<unknown> {
+      return await masonPage(scriptedDevice(answers).m, clock())
+        .waitFor(() => false, { timeout: 500 })
+        .catch((caught: unknown) => caught)
+    }
+
+    it('is a WaitTimeout with no lastError when its last poll answered', async function () {
+      const error: any = await ranOut([value(false), value(false), value(0)])
+      expect(isWaitTimeout(error)).equals(true)
+      expect(error).instanceOf(Error)
+      expect(error.lastError).equals(undefined)
+      expect(String(error)).equals(
+        'Error: web.waitFor: () => false was not true within 500 ms'
+      )
+    })
+
+    it("carries its last poll's error, in the message too", async function () {
+      const error: any = await ranOut([
+        value(false),
+        value(false),
+        new Error('Cannot find context')
+      ])
+      expect(isWaitTimeout(error)).equals(true)
+      expect(String(error.lastError)).equals(
+        'Error: web.evaluate: Cannot find context'
+      )
+      expect(String(error)).equals(
+        'Error: web.waitFor: () => false was not true within 500 ms (last error: web.evaluate: Cannot find context)'
+      )
+    })
+
+    it('forgets the error of an early poll once a later one answers, but still names it', async function () {
+      const error: any = await ranOut([
+        new Error('Execution context was destroyed'),
+        value(false),
+        value(false)
+      ])
+      expect(isWaitTimeout(error)).equals(true)
+      expect(error.lastError).equals(undefined)
+      expect(String(error)).equals(
+        'Error: web.waitFor: () => false was not true within 500 ms (last error: web.evaluate: Execution context was destroyed)'
+      )
+    })
+
+    it('keeps the earlier error when the last poll goes unanswered', async function () {
+      let asked = 0
+      const m = {
+        evalBrowserScript: async () => {
+          asked++
+          if (asked === 1) throw new Error('Cannot find context')
+          return await new Promise<never>(() => undefined)
+        }
+      }
+      const error: any = await masonPage(m, { ...clock(), pollFloorMs: 20 })
+        .waitFor(() => false, { timeout: 10, pollMs: 5 })
+        .catch((caught: unknown) => caught)
+      expect(isWaitTimeout(error)).equals(true)
+      expect(String(error.lastError)).equals(
+        'Error: web.evaluate: Cannot find context'
+      )
+    })
+
+    it('is told apart from any other error', async function () {
+      const silent = {
+        evalBrowserScript: async () => await new Promise<never>(() => undefined)
+      }
+      const unanswered = await masonPage(silent, { evaluateTimeoutMs: 10 })
+        .evaluate(() => 1)
+        .catch((caught: unknown) => caught)
+      expect(String(unanswered)).contains('did not answer within 10 ms')
+      for (const other of [
+        unanswered,
+        new Error('web.waitFor: () => false was not true within 500 ms'),
+        undefined
+      ])
+        expect(isWaitTimeout(other)).equals(false)
     })
   })
 

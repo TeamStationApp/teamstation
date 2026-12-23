@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { DetectRow } from './ledger'
+import { isWaitTimeout } from './masonPage'
 import type { Shortfall } from './shortfalls'
 
 /** A scenario's outcome. Inconclusive is never read as a pass. */
@@ -102,8 +103,9 @@ export function isPageWaitTimeout(error: unknown): boolean {
 /**
  * A check that failed, as opposed to the test itself breaking: an
  * assertion, maestro-d's or Mason's refusal of a step, a checkpoint, or a
- * page condition the test waited for that never came, which is as much an
- * observation as an assertVisible that fails. A crash under a fault goes red
+ * page condition the test waited for that never came (puppeteer's wait, or
+ * `web.waitFor` whose last poll answered), which is as much an observation
+ * as an assertVisible that fails. A crash under a fault goes red
  * without proving any layer saw it.
  */
 export function isAssertion(error: Error): boolean {
@@ -115,6 +117,7 @@ export function isAssertion(error: Error): boolean {
     (error.name === 'MasonError' &&
       (error as Error & { code?: unknown }).code === 'COMMAND_FAILED') ||
     error.message.startsWith('Checkpoint "') ||
-    isPageWaitTimeout(error)
+    isPageWaitTimeout(error) ||
+    (isWaitTimeout(error) && error.lastError === undefined)
   )
 }

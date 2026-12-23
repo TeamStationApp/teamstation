@@ -21,7 +21,7 @@ export interface MasonPage {
   /**
    * Evaluates `predicate` with `args` until it answers a truthy value, and
    * answers that value. An evaluation that throws, as one may while the page
-   * navigates, counts as not yet.
+   * navigates, counts as not yet. Running out throws a `WaitTimeout`.
    */
   waitFor: <A extends unknown[], R>(
     predicate: (...args: A) => R,
@@ -59,6 +59,25 @@ const POLL_FLOOR_MS = 5000
 
 /** An evaluation the page did not answer within its bound. */
 class Unanswered extends Error {}
+
+/**
+ * A `waitFor` that ran out. With no `lastError` its last poll answered: the
+ * page worked and the condition stayed false, which is a check that failed.
+ * With one, that poll threw, or the page never answered it: the test breaking.
+ */
+export class WaitTimeout extends Error {
+  readonly lastError: unknown
+
+  constructor(message: string, lastError?: unknown) {
+    super(message)
+    this.lastError = lastError
+  }
+}
+
+/** Whether `error` is a `waitFor` that ran out. */
+export function isWaitTimeout(error: unknown): error is WaitTimeout {
+  return error instanceof WaitTimeout
+}
 
 /** What JavaScript's `if` takes for true, of a JSON value. */
 function truthy(value: unknown): boolean {
@@ -164,7 +183,9 @@ export function masonPage(
     const timeout = options?.timeout ?? WAIT_TIMEOUT_MS
     const pollMs = options?.pollMs ?? WAIT_POLL_MS
     const deadline = now() + timeout
+    // The latest error any poll gave, for the message, and the error the wait ended on: the last poll's own, or, when the last poll went unanswered, the earlier one.
     let lastError: unknown
+    let pollError: unknown
     for (;;) {
       // Each evaluation gets the time left, but at least POLL_FLOOR_MS: a predicate the page never answers (a stalled fetch) ends near the deadline.
       try {
@@ -174,10 +195,12 @@ export function masonPage(
           Math.max(pollFloorMs, deadline - now())
         )
         if (truthy(value)) return value
+        pollError = undefined
       } catch (error) {
         // An unanswered last poll keeps the error an earlier poll gave, which says more.
         if (!(error instanceof Unanswered && lastError != null))
           lastError = error
+        pollError = lastError
         if (error instanceof Unanswered) break
       }
       const left = deadline - now()
@@ -186,8 +209,9 @@ export function masonPage(
     }
     const last =
       lastError == null ? '' : ` (last error: ${messageOf(lastError)})`
-    throw new Error(
-      `web.waitFor: ${predicate.toString()} was not true within ${timeout} ms${last}`
+    throw new WaitTimeout(
+      `web.waitFor: ${predicate.toString()} was not true within ${timeout} ms${last}`,
+      pollError
     )
   }
 
