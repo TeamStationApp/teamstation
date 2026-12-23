@@ -11,7 +11,8 @@ import {
   chooseTeam,
   details,
   disabled,
-  footShot,
+  divisionTeams,
+  inPlace,
   labelled,
   onWeb,
   open,
@@ -19,15 +20,14 @@ import {
   painted,
   ravensGameWithAwayTbd,
   saveToGame,
-  divisionTeams,
   seeded,
   sees,
+  selectorClosed,
   sides,
   signedIn,
   tapButton,
   tapCss,
-  TBD,
-  toTop
+  TBD
 } from '../../../rigs/schedule/gameScene'
 
 /**
@@ -50,32 +50,44 @@ import {
 async function beforeCreate(ctx: HarnessContext): Promise<void> {
   onWeb(ctx)
   const world = await seeded(ctx)
-  const web = await signedIn(ctx, 'ravensCoach')
+  const session = await signedIn(ctx, 'ravensCoach')
   await open(
     ctx,
-    web,
+    session,
     `/groups/team/${encodeURIComponent(world.ids.ravens)}/create-game`,
     'Create Game'
   )
-  await details(web, world)
-  await sees(web, 'Choose Away Team')
-  expect(await disabled(web, 'Save'), 'Save with Away unchosen').equals(true)
+  await details(session, world)
+  await sees(session, 'Choose Away Team')
+  expect(await disabled(session, 'Save'), 'Save with Away unchosen').equals(
+    true
+  )
   await ctx.checkpoint('away-unchosen', {
     expect: [{ text: 'Choose Away Team' }, { text: world.ids.ravensName }]
   })
-  // The Away row unchosen, then the form's foot with Save disabled.
-  await toTop(web)
-  await web.m.takeScreenshot({ path: ctx.artifact('create-game-before.png') })
-  await footShot(web, 'Save', ctx.artifact('create-game-before-save.png'))
 
-  await openSide(web, 'Choose Away Team')
-  await sees(web, 'Create Placeholder Team')
-  const tbdRow = await web.page.evaluate(
+  await openSide(session, 'Choose Away Team')
+  await sees(session, 'Create Placeholder Team')
+  const tbdRow = await session.web.evaluate(
     () => document.querySelector('[data-testid="team-tbd"]') != null
   )
   expect(tbdRow, 'the selector’s TBD row').equals(true)
-  await web.m.takeScreenshot({ path: ctx.artifact('team-selector-tbd.png') })
-  await tapCss(web, labelled('Cancel team selector'))
+  await session.m.takeScreenshot({
+    path: ctx.artifact('team-selector-tbd.png')
+  })
+  await tapCss(session, labelled('Cancel team selector'))
+  await selectorClosed(session)
+
+  // The row opens it from the keyboard too, as a button does.
+  for (const key of ['Enter', 'Space']) {
+    await session.m.evalBrowserScript({
+      script: `document.querySelector('[aria-label^="Choose Away Team"]').focus()`
+    })
+    await session.m.pressKey({ key })
+    await inPlace(session, '[data-testid="team-tbd"]')
+    await tapCss(session, labelled('Cancel team selector'))
+    await selectorClosed(session)
+  }
 
   const api = await apiAs(ctx, world.accounts.ravensCoach)
   expect(
@@ -93,16 +105,16 @@ async function teamPage(ctx: HarnessContext): Promise<void> {
   onWeb(ctx)
   const world = await seeded(ctx)
   const { ravens, ravensName } = world.ids
-  const web = await signedIn(ctx, 'ravensCoach')
+  const session = await signedIn(ctx, 'ravensCoach')
   // Ravens holds Home on a team page: that row opens no selector.
   await open(
     ctx,
-    web,
+    session,
     `/groups/team/${encodeURIComponent(ravens)}/create-game`,
     'Create Game'
   )
-  await sees(web, ravensName)
-  const homeOpens = await web.page.evaluate(
+  await sees(session, ravensName)
+  const homeOpens = await session.web.evaluate(
     (name: string) =>
       [...document.querySelectorAll('[role="button"]')].some(node =>
         String(node.getAttribute('aria-label')).startsWith(`${name}, Home`)
@@ -113,17 +125,17 @@ async function teamPage(ctx: HarnessContext): Promise<void> {
 
   const gameId = await ravensGameWithAwayTbd(
     ctx,
-    web,
+    session,
     world,
     'create-game-after'
   )
   const api = await apiAs(ctx, world.accounts.ravensCoach)
   expect(await sides(api, gameId)).deep.equals({ home: ravens, away: null })
 
-  await open(ctx, web, `/teams/${encodeURIComponent(ravens)}?tab=schedule`)
-  await sees(web, TBD, 45_000)
+  await open(ctx, session, `/teams/${encodeURIComponent(ravens)}?tab=schedule`)
+  await sees(session, TBD, 45_000)
   // No link names TBD, or leads to a team with no id.
-  const tbdLinks = await web.page.evaluate(
+  const tbdLinks = await session.web.evaluate(
     () =>
       [...document.querySelectorAll('a')].filter(
         node =>
@@ -132,9 +144,11 @@ async function teamPage(ctx: HarnessContext): Promise<void> {
       ).length
   )
   expect(tbdLinks, 'links to the open side').equals(0)
-  await painted(web)
+  await painted(session)
   await ctx.checkpoint('team-schedule-tbd', { expect: [{ text: TBD }] })
-  await web.m.takeScreenshot({ path: ctx.artifact('team-schedule-tbd.png') })
+  await session.m.takeScreenshot({
+    path: ctx.artifact('team-schedule-tbd.png')
+  })
 
   // The game as the server answers it: Away is `''`, an open side, not a
   // team. The same proposal the scene sent, a day later, through the API:
@@ -278,58 +292,60 @@ async function divisionBothOpen(ctx: HarnessContext): Promise<void> {
   const { division, ravens, ravensName, divisionName } = world.ids
   const api = await apiAs(ctx, world.accounts.divisionAdmin)
   const teamsBefore = await divisionTeams(api, division)
-  const web = await signedIn(ctx, 'divisionAdmin')
+  const session = await signedIn(ctx, 'divisionAdmin')
   await open(
     ctx,
-    web,
+    session,
     `/groups/division/${encodeURIComponent(division)}/create-game`,
     'Create Game'
   )
-  await details(web, world)
-  await openSide(web, 'Choose Home Team')
-  await chooseTbd(web)
-  await openSide(web, 'Choose Away Team')
-  await chooseTbd(web)
-  await sees(web, 'Home · Team to be decided')
-  await sees(web, 'Away · Team to be decided')
+  await details(session, world)
+  await openSide(session, 'Choose Home Team')
+  await chooseTbd(session)
+  await openSide(session, 'Choose Away Team')
+  await chooseTbd(session)
+  await sees(session, 'Home · Team to be decided')
+  await sees(session, 'Away · Team to be decided')
   const gameId = await saveToGame(
-    web,
+    session,
     `Game scheduled: ${TBD} vs ${TBD} in ${divisionName}`
   )
   expect(await sides(api, gameId)).deep.equals({ home: null, away: null })
 
   await open(
     ctx,
-    web,
+    session,
     `/divisions/${encodeURIComponent(division)}?tab=schedule&when=upcoming`
   )
   await eventually(async () => {
-    const text = await bodyText(web)
+    const text = await bodyText(session)
     expect(text.split(TBD).length - 1, 'TBD on the division schedule').gte(2)
   }, 45_000)
-  await painted(web)
+  await painted(session)
   await ctx.checkpoint('division-both-tbd', { expect: [{ text: TBD }] })
-  await web.m.takeScreenshot({ path: ctx.artifact('division-both-tbd.png') })
+  await session.m.takeScreenshot({
+    path: ctx.artifact('division-both-tbd.png')
+  })
 
   await open(
     ctx,
-    web,
+    session,
     `/games/${encodeURIComponent(gameId)}/settings`,
     'Game Settings'
   )
-  await openSide(web, `${TBD}, Home · Team to be decided`)
-  await chooseTeam(web, ravensName, ravens)
-  await tapButton(web, 'Save')
-  await sees(web, `Game changes saved: ${ravensName} vs ${TBD}`)
+  await openSide(session, `${TBD}, Home · Team to be decided`)
+  await chooseTeam(session, ravensName, ravens)
+  await tapButton(session, 'Save')
+  await sees(session, `Game changes saved: ${ravensName} vs ${TBD}`)
   expect(await sides(api, gameId)).deep.equals({ home: ravens, away: null })
 
   await open(
     ctx,
-    web,
+    session,
     `/divisions/${encodeURIComponent(division)}?tab=schedule&when=upcoming`
   )
-  await sees(web, ravensName, 45_000)
-  await sees(web, TBD)
+  await sees(session, ravensName, 45_000)
+  await sees(session, TBD)
   await ctx.checkpoint('division-home-named', {
     expect: [{ text: ravensName }, { text: TBD }],
     readBack: async () => {

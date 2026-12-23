@@ -11,6 +11,11 @@ import type { HTTPRequest, HTTPResponse } from '../../../core/web'
 import { navTabCss } from '../../../rigs/app/navTab'
 import { stackControl, stackMedia } from '../../../rigs/media/stackSpace'
 import {
+  gone,
+  selectorLoaded,
+  takesTap
+} from '../../../rigs/schedule/gameScene'
+import {
   absent,
   apiAs,
   chooseDate,
@@ -113,6 +118,9 @@ async function choose(
 ): Promise<void> {
   await tap(web, `${old}, Away`)
   await fill(web, 'Search all teams', name)
+  // A team already suggested moves when the search is answered.
+  await gone(web, '[data-testid="team-suggested"]')
+  await takesTap(web, `[aria-label=${JSON.stringify(`Choose ${name}`)}]`)
   await tap(web, `Choose ${name}`)
   await contains(web, name)
 }
@@ -130,6 +138,7 @@ async function chooseListed(web: WebSession, name: string): Promise<void> {
   )
   const label = await labelWhere(web, { startsWith: `Choose ${name}` })
   if (label == null) throw new Error(`No choice of ${name}`)
+  await takesTap(web, `[aria-label=${JSON.stringify(label)}]`)
   await tap(web, label)
 }
 
@@ -152,6 +161,9 @@ async function placeholderFromPicker(
   web: WebSession,
   name: string
 ): Promise<void> {
+  // The suggestions push the row down as they arrive.
+  await selectorLoaded(web)
+  await takesTap(web, '[data-testid="team-create-placeholder"]')
   await tap(
     web,
     'Create Placeholder Team, A team that is not on TeamStation yet'
