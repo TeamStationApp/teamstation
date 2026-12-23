@@ -3,6 +3,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo } from 'react-native'
 
+import { EXIT_MS } from '../app/components/stateMotion'
 import { ThemeProvider } from '../app/theme/ThemeContext'
 import { chooseSchedule } from './eventScheduleDom'
 
@@ -40,6 +41,38 @@ export async function settle(milliseconds = 280): Promise<void> {
   await act(async () => {
     await new Promise(resolve => setTimeout(resolve, milliseconds))
   })
+}
+
+/**
+ * jsdom plays no animation, so none ends: a dialog that is closing (it takes
+ * no presses while it fades or slides out), and Reanimated's copy of a view
+ * that fades out, are told theirs has, and go. A picker's dialog, whose body
+ * went at the tap, has its exit's time.
+ */
+export async function endLeavingDialogs(): Promise<void> {
+  await act(async () => {
+    // Each dialog is drawn in a place of its own at the end of the body.
+    for (const node of document.querySelectorAll('body > div > div')) {
+      const style = getComputedStyle(node)
+      if (style.animationDuration === '250ms' && style.pointerEvents === 'none')
+        // React listens by the prefixed name where, as in jsdom, the window
+        // has no `AnimationEvent`.
+        for (const name of ['animationend', 'webkitAnimationEnd'])
+          node.dispatchEvent(new window.Event(name, { bubbles: true }))
+    }
+    for (const node of document.querySelectorAll<
+      HTMLElement & { isDummy?: boolean }
+    >('div'))
+      // jsdom has no such handler of its own to call.
+      if (node.isDummy === true)
+        node.onanimationend?.(
+          new window.Event('animationend') as AnimationEvent
+        )
+  })
+  const emptied = [
+    ...document.querySelectorAll('[aria-modal="true"]')
+  ].some(node => node.textContent === '')
+  if (emptied) await settle(EXIT_MS + 30)
 }
 
 /** jsdom lays nothing out: tells every view that asks that it is `height` tall and `width` wide. */

@@ -17,6 +17,7 @@ import {
 } from 'react-native'
 import Animated, {
   type BaseAnimationBuilder,
+  Easing,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
@@ -29,7 +30,7 @@ import { ContentEase } from './contentEase'
 import { START_FRAMES, useDrawnStart } from './drawnStart'
 import { clippingOn, leastHeightOn } from './Expanding'
 import { useLeavingCopy } from './leavingCopy'
-import { ONE_FRAME, paced, standStill } from './pacedMotion'
+import { ONE_FRAME, paced as byFrames, standStill } from './pacedMotion'
 import { FADE_EASE, FADE_IN, FADE_OUT, SIZE_EASE } from './presenceMotion'
 import { easeInOutCubic, steadyTiming } from './stateMotion'
 import { useMotionPreference } from './useMotionPreference'
@@ -76,6 +77,35 @@ const HIDE = {
   reduceMotion: ReduceMotion.Never
 }
 
+// On the phones a tall card moves what is below it by most of the screen, and
+// `EASE_OUT` is steepest at its start: its first frame would show most of the
+// way. So there the height starts slowly, coming as well as going, for one
+// that takes another's place to grow just as the other shrinks, and it fades
+// evenly.
+const PHONE_SIZE = {
+  duration: 220,
+  easing: Easing.inOut(Easing.sin),
+  reduceMotion: ReduceMotion.Never
+}
+const PHONE_FADE = {
+  duration: 160,
+  easing: Easing.linear,
+  reduceMotion: ReduceMotion.Never
+}
+
+/**
+ * On the phones, eases the height of a card that comes or goes. Drawing a tall
+ * card, and closing the sheet it was made in, can hold the thread that draws
+ * for up to 200 ms; an ease timed by the clock is over by then, and is seen as
+ * a jump. This one plays no more than a frame's time in each frame drawn, so
+ * it takes longer instead.
+ */
+const phoneSize = (to: number, done: (finished?: boolean) => void): number =>
+  byFrames(withTiming(to, PHONE_SIZE, done), ONE_FRAME)
+/** Its opacity, in the same way. */
+const phoneFade = (to: number): number =>
+  byFrames(withTiming(to, PHONE_FADE), ONE_FRAME)
+
 /**
  * The height a view has just been laid out at, read in the commit that drew
  * it, before the frame is painted: the browser lays a page out in that commit,
@@ -99,18 +129,65 @@ function heightNow(
  */
 function placeNow(
   view: React.ComponentRef<typeof View> | null
-): ViewStyle | undefined {
+): Place | undefined {
   if (Platform.OS !== 'web') return undefined
   const box = (view as unknown as HTMLElement | null)?.parentElement
   if (box?.offsetParent == null) return undefined
   return {
-    position: 'absolute',
     top: box.offsetTop,
-    left: box.offsetLeft,
-    width: box.offsetWidth,
-    marginTop: 0,
-    marginBottom: 0
+    scrolled: scrolledBy(box),
+    style: {
+      position: 'absolute',
+      top: box.offsetTop,
+      left: box.offsetLeft,
+      width: box.offsetWidth,
+      marginTop: 0,
+      marginBottom: 0,
+      height: 0,
+      overflow: 'hidden'
+    }
   }
+}
+
+/** Where a box stood as it left, and how it is drawn out of the flow. */
+interface Place {
+  top: number
+  /** How far what it is in was scrolled. */
+  scrolled: number
+  /** No height of its own, so it does not hold up the end of the page. */
+  style: ViewStyle
+}
+
+/** How far everything a node is in is scrolled down. */
+function scrolledBy(node: HTMLElement): number {
+  let sum = 0
+  for (let at = node.parentElement; at != null; at = at.parentElement)
+    sum += at.scrollTop
+  return sum
+}
+
+/**
+ * Puts the box around `view`, just taken out of the flow, where it stood in
+ * the window. A page scrolled to its end is scrolled back as it gets shorter,
+ * and would carry the box along. Drawn inside that box, so that it has its
+ * place before Reanimated reads it, in the same commit.
+ */
+function Placed({
+  view,
+  place
+}: {
+  view: React.RefObject<React.ComponentRef<typeof View> | null>
+  place: Place
+}): null {
+  useLayoutEffect(() => {
+    const box = (view.current as unknown as HTMLElement).parentElement!
+    // Reading it lays the page out at its new height, without this box.
+    const top = place.top + scrolledBy(box) - place.scrolled
+    box.style.top = `${top}px`
+    box.style.height = 'auto'
+    box.style.overflow = 'visible'
+  }, [view, place])
+  return null
 }
 
 /**
@@ -181,6 +258,11 @@ export interface RevealProps {
    */
   still?: boolean
   /**
+   * With Reduce Motion on too, eases a change of its children's height, by a
+   * line or so: for one that is always on show.
+   */
+  eases?: boolean
+  /**
    * The gap its parent leaves before it (the parent's `gap`), which comes
    * and goes with it. Not for its parent's first child.
    */
@@ -196,10 +278,10 @@ export interface RevealProps {
   /**
    * On the phones too, eases a change of its children's height made in a
    * render (the web always does), standing at their height in pixels so that
-   * the render is drawn at the old one: for children a render resizes, never
-   * for one that holds `Reveal`s that grow, which it would follow a frame
-   * late. A `style` with padding of its own takes the place of the room it
-   * leaves around them there.
+   * the render is drawn at the old one: for children a render resizes. A
+   * `Reveal` in it that eases its own height it follows a frame late. A
+   * `style` with padding of its own takes the place of the room it leaves
+   * around them there.
    */
   resizes?: boolean
   /**
@@ -286,6 +368,7 @@ function MovingReveal({
   shown = true,
   appear = false,
   still = false,
+  eases = false,
   resizes = false,
   gentle = false,
   waits = false,
@@ -303,7 +386,8 @@ function MovingReveal({
   children
 }: RevealProps): React.ReactElement | null {
   const reduced = useMotionPreference(true)
-  const moving = !reduced && !still
+  const moving = (!reduced || eases) && !still
+  const web = Platform.OS === 'web'
   const movingNow = useRef(moving)
   movingNow.current = moving
   // Standing, on the web it is as tall as its children, which an observer
@@ -312,8 +396,8 @@ function MovingReveal({
   // drawn first at the old one, for it to ease from: Reanimated's height
   // holds through the render, and what it is given in the render's commit
   // comes only after.
-  const autoAtRest = Platform.OS === 'web' || !resizes
-  const steady = gentle && Platform.OS !== 'web'
+  const autoAtRest = web || !resizes
+  const steady = gentle && !web
   const room = autoAtRest ? 0 : ROOM
   // As short as it gets: its margins take its room off the page, above and
   // below, so at this height it adds nothing, and at none it would pull what
@@ -327,7 +411,7 @@ function MovingReveal({
   // so that Reanimated's copy of it fades from where it stands (Reanimated
   // reads where a view is only as it is drawn); elsewhere it goes at once.
   // With `leavesAtOnce` it goes at once everywhere, drawn no more.
-  const atOnce = leavesAtOnce || (!moving && Platform.OS !== 'web')
+  const atOnce = leavesAtOnce || (!moving && !web)
   const drawn = shown || (!out && !atOnce)
   // What it draws while it goes: its children as they last were on show.
   const kept = useRef(children)
@@ -344,6 +428,8 @@ function MovingReveal({
     drawn && last.current?.drawn !== true && (last.current != null || appear)
   const inner = useRef<React.ComponentRef<typeof View>>(null)
   const outOfReach = useLeavingCopy(!shown)
+  // Where it stood as it left, while it only fades.
+  const left = useRef<Place | undefined>(undefined)
   // Its children's height as last laid out; none before they have been.
   const natural = useRef<number | undefined>(undefined)
   // The height it eases to.
@@ -353,6 +439,9 @@ function MovingReveal({
   // Whether it eases a change of its children's height made in a render,
   // rather than growing from nothing, or shrinking.
   const sizing = useRef(false)
+  // On the phones, whether a box of a height in pixels (`resizes`) is known to
+  // stand at its children's, no ease of its own under way.
+  const standing = useRef(false)
   const height = useSharedValue(appear && moving ? least : AUTO)
   useImperativeHandle(
     toLose,
@@ -369,7 +458,7 @@ function MovingReveal({
   // styles. Its height and opacity are put back first, and a frame later the
   // style leaves the opacity to Reanimated's own fades (`FADE_IN`). On the
   // web the style is on only while moving, so it never only fades there.
-  const fades = useSharedValue(Platform.OS !== 'web' && !moving)
+  const fades = useSharedValue(!web && !moving)
   const fading = useRef(!moving)
   // Whether the first style it ever had here names an opacity.
   const [firstMoved] = useState(moving)
@@ -394,7 +483,7 @@ function MovingReveal({
     ended.current?.()
   }, [])
   const tell = useContext(ContentEase)
-  const held = waits && Platform.OS !== 'web'
+  const held = waits && !web
   const start = useDrawnStart()
   // Whether a move of its own still waits to start.
   const waiting = useRef(false)
@@ -416,10 +505,18 @@ function MovingReveal({
   )
   // Until when it follows a `Reveal` inside it, which the head was told of.
   const followsUntil = useRef(0)
-  // What a `Reveal` inside it tells. Standing as tall as its children, it
-  // changes by as much, in the same time. Easing itself, it eases on to each
-  // height they take, and so ends later than they do. Going, it changes by
-  // its own height alone, already told.
+  // Reading the height waits for the thread that draws, so once is enough.
+  const stands = useCallback((): boolean => {
+    standing.current ||=
+      !autoAtRest &&
+      target.current != null &&
+      height.value === target.current
+    return standing.current
+  }, [autoAtRest, height])
+  // What a `Reveal` inside it tells. Standing as tall as its children, or at
+  // their height, it changes by as much, in the same time. Easing itself, it
+  // eases on to each height they take, and so ends later than they do. Going,
+  // it changes by its own height alone, already told.
   const tellInside = useCallback(
     (change: number, ms: number) => {
       if (height.value === AUTO) {
@@ -427,10 +524,14 @@ function MovingReveal({
         return
       }
       if (!showing.current) return
+      if (stands()) {
+        tell?.(change, ms)
+        return
+      }
       followsUntil.current = Date.now() + ms + SIZE.duration
       tell?.(change, ms + SIZE.duration)
     },
-    [height, tell]
+    [height, stands, tell]
   )
   // Eases to a height: from `from` as a change of its own starts, or else from
   // where it is, to one its children took. Coming, or back again, it fades in
@@ -440,6 +541,7 @@ function MovingReveal({
   const ease = useCallback(
     (to: number, from?: number, shows = false) => {
       target.current = to
+      standing.current = false
       // A move that still waits goes to the last height asked for.
       if (from == null && waiting.current) return
       const begin = (): void => {
@@ -457,27 +559,36 @@ function MovingReveal({
           'worklet'
           if (finished === true && autoAtRest) height.value = AUTO
         }
-        const sized = gently
+        const easing = gently
           ? steadyTiming(end, GENTLE, done)
-          : withTiming(end, SIZE, done)
-        const easing = held ? paced(sized, ONE_FRAME) : sized
+          : held
+            ? byFrames(withTiming(end, SIZE, done), ONE_FRAME)
+            : web || sizing.current
+              ? withTiming(end, SIZE, done)
+              : phoneSize(end, done)
         height.value =
           wait > 0 ? withDelay(wait, easing, ReduceMotion.Never) : easing
         if (!shows) return
-        if (held) opacity.value = paced(withTiming(1, SIZE), ONE_FRAME)
-        else
-          opacity.value = steady ? steadyTiming(1, SHOW) : withTiming(1, SHOW)
+        opacity.value = held
+          ? byFrames(withTiming(1, SIZE), ONE_FRAME)
+          : steady
+            ? steadyTiming(1, SHOW)
+            : web
+              ? withTiming(1, SHOW)
+              : phoneFade(1)
       }
       if (from == null) begin()
       else move(begin)
     },
-    [height, opacity, autoAtRest, held, move, steady, tell]
+    [height, opacity, autoAtRest, held, move, steady, tell, web]
   )
   // A height its children take between renders (one growing inside it, say).
   // Standing as tall as they are (on the web), it follows them as it is.
   // Since it eased a render's change, it moves with them in the same frame,
   // easing only what was left of its own; otherwise it eases to their new
-  // height.
+  // height. On the phones a box that stands at their height in pixels takes
+  // the new one as it is: something in it is easing to it already, and an
+  // ease begun again at each frame of that one would hardly move.
   const follow = useCallback(
     (next: number) => {
       const was = natural.current
@@ -491,6 +602,11 @@ function MovingReveal({
         (autoAtRest ? height.value === AUTO : target.current == null)
       )
         return
+      if (stands()) {
+        target.current = next
+        height.value = next
+        return
+      }
       if (sizing.current && was != null) {
         if (Math.abs(next - was) < 0.5) return
         const at = height.value + next - was
@@ -501,7 +617,7 @@ function MovingReveal({
       }
       if (Math.abs((target.current ?? next) - next) >= 1) ease(next)
     },
-    [ease, height, autoAtRest]
+    [ease, height, autoAtRest, stands]
   )
   const grow = useCallback(
     (to: number) => {
@@ -519,7 +635,7 @@ function MovingReveal({
   const heldBox = useRef<HTMLElement | null>(null)
   useInsertionEffect(() => {
     if (
-      Platform.OS !== 'web' ||
+      !web ||
       !swaps ||
       !shown ||
       !moving ||
@@ -538,7 +654,7 @@ function MovingReveal({
   useLayoutEffect(() => {
     const was = last.current
     last.current = { drawn, shown }
-    if (Platform.OS !== 'web' && fading.current !== !moving) {
+    if (!web && fading.current !== !moving) {
       fading.current = !moving
       start.drop()
       waiting.current = false
@@ -556,7 +672,7 @@ function MovingReveal({
     if (!drawn) {
       // On the phones the render that brings it is drawn as these stand by
       // then: from nothing, rather than whole for a frame.
-      if (moving && Platform.OS !== 'web') {
+      if (moving && !web) {
         start.drop()
         waiting.current = false
         height.value = least
@@ -601,7 +717,7 @@ function MovingReveal({
         const back = now ?? natural.current
         if (back == null) {
           height.value = AUTO
-          opacity.value = withTiming(1, SHOW)
+          opacity.value = web ? withTiming(1, SHOW) : phoneFade(1)
         } else ease(back, height.value, true)
         return
       }
@@ -627,7 +743,7 @@ function MovingReveal({
       // had, it eases to their new one, moving what is below it. On the
       // phones, as tall as they are, it has drawn their new one already.
       if (before == null || Math.abs(now - before) < 1) return
-      if (Platform.OS !== 'web') return
+      if (!web) return
       sizing.current = true
       pin(inner.current, before)
       height.value = before
@@ -650,6 +766,7 @@ function MovingReveal({
     const from = at === AUTO ? full : at
     growing.current = false
     sizing.current = false
+    standing.current = false
     natural.current = full
     height.value = from
     // A coming that still waits gives way to it.
@@ -661,14 +778,22 @@ function MovingReveal({
       'worklet'
       if (finished === true) scheduleOnRN(gone)
     }
-    const sized = steady
+    height.value = steady
       ? steadyTiming(least, GENTLE, done)
-      : withTiming(least, SIZE, done)
-    height.value = held ? paced(sized, ONE_FRAME) : sized
+      : held
+        ? byFrames(withTiming(least, SIZE, done), ONE_FRAME)
+        : web
+          ? withTiming(least, SIZE, done)
+          : phoneSize(least, done)
     // Gently, it fades for as long as it shrinks: gone sooner, it would leave
     // its place empty until what is below came up.
-    if (held) opacity.value = paced(withTiming(0, SIZE), ONE_FRAME)
-    else opacity.value = steady ? steadyTiming(0, GENTLE) : withTiming(0, HIDE)
+    opacity.value = held
+      ? byFrames(withTiming(0, SIZE), ONE_FRAME)
+      : steady
+        ? steadyTiming(0, GENTLE)
+        : web
+          ? withTiming(0, HIDE)
+          : phoneFade(0)
   })
 
   // Its children's height as they are laid out: on the web as each frame lays
@@ -681,7 +806,7 @@ function MovingReveal({
     },
     [follow, grow]
   )
-  const watches = Platform.OS === 'web' && typeof ResizeObserver !== 'undefined'
+  const watches = web && typeof ResizeObserver !== 'undefined'
   useLayoutEffect(() => {
     const node = inner.current as unknown as HTMLElement | null
     if (still || !watches || node == null) return
@@ -699,13 +824,15 @@ function MovingReveal({
   if (!drawn) return null
   // Going while it only fades: out of the page's flow where it stands, so what
   // was below takes its place in this render, through its own `layout`.
-  const leaving = !shown && !moving ? placeNow(inner.current) : undefined
+  if (shown || moving) left.current = undefined
+  else left.current ??= placeNow(inner.current)
+  const leaving = left.current
   // On the web it is drawn once more as it goes, and only then has a fade:
   // Reanimated would play it for one that goes with what holds it, too, in a
   // copy over the page once that has shrunk away.
   // One that leaves at once has none anywhere: the fade would keep what it
   // drew on the screen after it was removed.
-  const fadesOut = !moving && !leavesAtOnce && (Platform.OS !== 'web' || !shown)
+  const fadesOut = !moving && !leavesAtOnce && (!web || !shown)
   return (
     <Animated.View
       {...outOfReach}
@@ -727,15 +854,15 @@ function MovingReveal({
         },
         room > 0 && through,
         !shown && { pointerEvents: 'none' },
-        leaving,
+        leaving?.style,
         leaving != null && under && { zIndex: -1 },
-        (moving || Platform.OS !== 'web') && animated,
+        (moving || !web) && animated,
         // Reanimated draws a new view from the first style it ever had here:
         // for one that first came growing, unseen. Where it only fades, its
         // style names no opacity to take that one's place, and once its fade
         // was over the next commit would hide it. Only then: a debug build
         // warns of an opacity beside `FADE_OUT`.
-        firstMoved && !moving && Platform.OS !== 'web' && wholly
+        firstMoved && !moving && !web && wholly
       ]}
     >
       <View
@@ -755,6 +882,7 @@ function MovingReveal({
           {shown ? children : kept.current}
         </ContentEase.Provider>
       </View>
+      {leaving != null && <Placed view={inner} place={leaving} />}
     </Animated.View>
   )
 }
