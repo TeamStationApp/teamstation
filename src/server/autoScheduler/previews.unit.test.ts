@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import {
   division,
   field,
-  input
+  input,
+  twoLeagues
 } from '../../common/autoScheduler/fixtures.test'
 import type { CrossGroup } from '../../common/divisionScheduling'
 import type { PreviewRun } from '../../common/schedulePreviews'
@@ -17,7 +18,14 @@ import { withQueryReplies } from '../../test/queryReplies'
 import * as access from '../access'
 import * as locks from '../db/advisoryLocks'
 import * as rights from '../groups/rights'
-import { preparePreview, requireRunAdmin } from './previews'
+import {
+  lockGameClosures,
+  lockLeaguesForWrite,
+  preparePreview,
+  previewFor,
+  previewView,
+  requireRunAdmin
+} from './previews'
 import * as reschedules from './reschedule'
 import type { Snapshot } from './snapshot'
 import * as snapshots from './snapshot'
@@ -140,6 +148,154 @@ describe('who may build a run', function () {
         status: 404
       })
     })
+  })
+})
+
+describe('writing to every league of a run', function () {
+  afterEach(function () {
+    mock.restoreAll()
+  })
+  const spv = {
+    id: 'spv_1',
+    league_id: 'lea_west',
+    status: 'open',
+    mode: 'full',
+    existing: 'workAround',
+    created_at: new Date('2027-01-01'),
+    input: { ...snapshotFor(RUN), engine: twoLeagues() },
+    options: [],
+    edits: { option: 0, rejectedGameKeys: [], addedGames: [] },
+    blocking: null,
+    published_option: null,
+    published_at: null
+  }
+
+  it('takes every league’s lock at once, then reads the person’s leagues once under it', async function () {
+    const lock = mock.method(locks, 'lockKeys', async () => undefined)
+    const { calls } = administers('lea_west')
+    await withQueryReplies(tables(), async db => {
+      await db.transaction().execute(async trx => {
+        await assert.rejects(
+          lockLeaguesForWrite(trx, actor, ['lea_west', 'lea_east']),
+          { status: 403 }
+        )
+      })
+    })
+    expect(lock.mock.calls.map(call => call.arguments[1])).deep.equals([
+      [
+        'creation:parent-graph',
+        'schedule-league:lea_west',
+        'schedule-league:lea_east'
+      ]
+    ])
+    expect(calls()).equals(1)
+  })
+
+  it('checks one league as before', async function () {
+    mock.method(locks, 'lockKeys', async () => undefined)
+    const { calls } = administers()
+    const one = mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    await withQueryReplies(tables(), async db => {
+      await db.transaction().execute(async trx => {
+        await lockLeaguesForWrite(trx, actor, ['lea_west'])
+      })
+    })
+    expect(one.mock.calls[0].arguments[2]).deep.equals({
+      kind: 'league',
+      id: 'lea_west'
+    })
+    expect(calls()).equals(0)
+  })
+
+  it('locks every league’s settings with the fields its games are on, and nothing for no game', async function () {
+    const lock = mock.method(locks, 'lockKeys', async () => undefined)
+    const sqls: string[] = []
+    await withQueryReplies(
+      ({ sql }) => {
+        sqls.push(sql)
+        return []
+      },
+      async db => {
+        await db.transaction().execute(async trx => {
+          await lockGameClosures(trx, ['lea_west', 'lea_east'], [])
+          expect(sqls).deep.equals([])
+          await lockGameClosures(
+            trx,
+            ['lea_west', 'lea_east'],
+            [{ fieldId: 'fld_a' }]
+          )
+        })
+      }
+    )
+    expect(lock.mock.calls.map(call => call.arguments[1])).deep.equals([
+      ['schedule-setup:lea_west', 'schedule-setup:lea_east']
+    ])
+    expect(sqls).length(1)
+  })
+
+  it('opens a run’s preview to an admin of its league, and writes it only for an admin of them all', async function () {
+    administers('lea_west')
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    await withQueryReplies(tables([spv]), async db => {
+      expect(await previewFor(db, actor, 'spv_1')).includes({ id: 'spv_1' })
+      await assert.rejects(
+        previewFor(db, actor, 'spv_1', { everyLeague: true }),
+        {
+          status: 403,
+          message: 'Only an administrator of Eastside can schedule it'
+        }
+      )
+    })
+  })
+
+  it('names a run’s leagues and groups, and each division’s league', async function () {
+    const named = (sql: string): unknown[] =>
+      sql.includes('from "leagues"')
+        ? [
+            { id: 'lea_east', name: 'Eastside' },
+            { id: 'lea_west', name: 'Westside' }
+          ]
+        : []
+    await withQueryReplies(
+      ({ sql }) => named(sql),
+      async db => {
+        const view = await previewView(
+          db,
+          spv as unknown as Parameters<typeof previewView>[1],
+          clock
+        )
+        expect(view.leagues).deep.equals([
+          { id: 'lea_west', name: 'Westside' },
+          { id: 'lea_east', name: 'Eastside' }
+        ])
+        expect(view.groups).deep.equals([
+          {
+            id: group.id,
+            name: group.name,
+            divisionIds: group.divisionIds
+          }
+        ])
+        expect(
+          view.divisions.map(({ name, leagueId }) => [name, leagueId])
+        ).deep.equals([
+          ['Westside_Majors', 'lea_west'],
+          ['Westside_Minors', 'lea_west'],
+          ['Eastside_Majors', 'lea_east'],
+          ['Eastside_Minors', 'lea_east']
+        ])
+        // A preview of one league's divisions says nothing of either.
+        const alone = await previewView(
+          db,
+          {
+            ...spv,
+            input: snapshotFor()
+          } as unknown as Parameters<typeof previewView>[1],
+          clock
+        )
+        expect(alone).not.any.keys('leagues', 'groups')
+        expect(alone.divisions[0]).not.property('leagueId')
+      }
+    )
   })
 })
 

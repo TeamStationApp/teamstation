@@ -9,6 +9,7 @@ import {
   type ViewStyle
 } from 'react-native'
 import Animated, {
+  type BaseAnimationBuilder,
   interpolateColor,
   ReduceMotion,
   type SharedValue,
@@ -21,7 +22,7 @@ import { scheduleOnRN } from 'react-native-worklets'
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { useContentInset } from './contentInset'
-import { EASE_OUT } from './presenceMotion'
+import { EASE_OUT, fromFirstFrame, useMovedTransition } from './presenceMotion'
 import { useLeaving } from './Reveal'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -135,6 +136,9 @@ export function PillTabs<Id extends string = string>(
   // while it leaves. Callers build `tabs` afresh each render, so the list is
   // kept while its pills read the same.
   const { entries, gone } = useLeaving(useSameTabs(tabs), tabKey)
+  // With Reduce Motion on, a pill that comes or goes takes its room at once:
+  // those after it cross-fade to their new places.
+  const moved = useMovedTransition(entries.map(({ key }) => key).join('\n'))
 
   const row = (
     <View
@@ -150,6 +154,7 @@ export function PillTabs<Id extends string = string>(
           shown={shown}
           fresh={fresh}
           reduced={reduced}
+          moved={moved}
           onGone={() => {
             gone(key)
           }}
@@ -228,6 +233,7 @@ function PillSlot({
   shown,
   fresh,
   reduced,
+  moved,
   selected,
   onGone,
   render
@@ -235,6 +241,8 @@ function PillSlot({
   shown: boolean
   fresh: boolean
   reduced: boolean
+  /** Its move, in the render another pill came or went in. */
+  moved: BaseAnimationBuilder | undefined
   selected: boolean
   onGone: () => void
   render: (selectedProgress: SharedValue<number>) => React.ReactElement
@@ -277,23 +285,27 @@ function PillSlot({
       height.value = known.height
     }
     const joining = mode === 'joining'
-    progress.value = withTiming(
-      joining ? 1 : 0,
-      {
-        duration: joining
-          ? reduced
-            ? PILL_FILL_MS
-            : PILL_JOIN_MS
-          : reduced
-            ? PILL_FADE_OUT_MS
-            : PILL_LEAVE_MS,
-        easing: EASE_OUT,
-        reduceMotion: ReduceMotion.Never
-      },
-      finished => {
-        if (finished !== true) return
-        scheduleOnRN(joining ? settle : leave)
-      }
+    // From the frame that first draws it, as the `Reveal`s of a page that
+    // changes in this render: a heavy one would take its whole ease.
+    progress.value = fromFirstFrame(
+      withTiming(
+        joining ? 1 : 0,
+        {
+          duration: joining
+            ? reduced
+              ? PILL_FILL_MS
+              : PILL_JOIN_MS
+            : reduced
+              ? PILL_FADE_OUT_MS
+              : PILL_LEAVE_MS,
+          easing: EASE_OUT,
+          reduceMotion: ReduceMotion.Never
+        },
+        finished => {
+          if (finished !== true) return
+          scheduleOnRN(joining ? settle : leave)
+        }
+      )
     )
     // `settle` and `leave` read only state setters and refs.
   }, [mode, reduced, measured, progress, width, height])
@@ -322,11 +334,18 @@ function PillSlot({
     <Animated.View
       key={mode}
       testID="pill-slot"
+      layout={mode === 'settled' ? moved : undefined}
       pointerEvents={shown ? 'auto' : 'none'}
       accessibilityElementsHidden={!shown}
       aria-hidden={!shown}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
-      style={[mode !== 'settled' && style, sized && { overflow: 'hidden' }]}
+      style={[
+        // Leaving, its first frame, which Reanimated is yet to size, is drawn
+        // at the size it had: its pill, out of flow, gives it none.
+        sized && mode === 'leaving' && size.current,
+        mode !== 'settled' && style,
+        sized && { overflow: 'hidden' }
+      ]}
     >
       <View
         onLayout={onLayout}

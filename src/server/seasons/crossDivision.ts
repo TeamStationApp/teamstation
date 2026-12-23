@@ -17,7 +17,38 @@ import type { Database } from '../db/database'
  * season counts in each team's own division: it is on both divisions'
  * schedules, and each team's lines count in its own division's figures.
  * Every SQL fragment that reads a division's season for that lives here.
+ *
+ * A game the Auto-Scheduler placed between two divisions, a crossover, is
+ * filed in its home team's and names its away team's in `cross_division_id`:
+ * with `counts_in_both` it counts in each team's of the two, whatever their
+ * seasons and leagues, and without it in the one it is filed in, for both.
  */
+
+/** The game columns that say where a crossover counts. */
+export interface CrossoverRow {
+  away_team_id: string
+  division_id: string | null
+  cross_division_id: string | null
+  counts_in_both: boolean
+}
+
+/**
+ * The division a crossover's row says `teamId` counts it in, or null when
+ * the row says nothing: any other game, and a counting crossover's home
+ * team, whose division it is filed in.
+ */
+export function crossFor(game: CrossoverRow, teamId: string): string | null {
+  if (game.cross_division_id == null) return null
+  if (!game.counts_in_both) return game.division_id
+  return teamId === game.away_team_id ? game.cross_division_id : null
+}
+
+/** `crossFor` in SQL, from the columns of the statement's `games` row. */
+function crossSql(team: Expression<unknown>): RawBuilder<string | null> {
+  return sql<string | null>`case when games.cross_division_id is null then null
+    when not games.counts_in_both then games.division_id
+    when ${team} = games.away_team_id then games.cross_division_id end`
+}
 
 /**
  * The division a line for `team` counts in, for a game filed in
@@ -25,7 +56,9 @@ import type { Database } from '../db/database'
  * division, or the game's division itself when that division has no season
  * (no league), when the team has no division in that season (an external or
  * unplaced team), or when there is no team (a credit naming none). A game
- * with no division counts in none.
+ * with no division counts in none. A crossover's own answer (`cross`) comes
+ * first: by default the `games` row's of the statement this is put in, and
+ * `crossFor`'s for one that reads no such row.
  *
  * The SQL form of `teamDivisionForGame` (`teamDivision.ts`), with the game's
  * division in place of its null: wherever that answers a division, this
@@ -36,11 +69,14 @@ import type { Database } from '../db/database'
  */
 export function statDivision(
   team: Expression<unknown>,
-  gameDivision: Expression<unknown> = sql.ref('games.division_id')
+  gameDivision: Expression<unknown> = sql.ref('games.division_id'),
+  cross: Expression<string | null> = crossSql(team)
 ): RawBuilder<string | null> {
   // The aliases are this fragment's own, so no query it is put in shadows
   // them, or they it.
-  return sql<string | null>`coalesce((select counted_member.division_id
+  return sql<
+    string | null
+  >`coalesce(${cross}, (select counted_member.division_id
     from division_teams counted_member
     join divisions counted_division on counted_division.id = counted_member.division_id
     join divisions counted_game on counted_game.id = ${gameDivision}
@@ -257,27 +293,52 @@ export function statDivisionOn(
 }
 
 /**
- * The division a line counts in, read from `statDivisionJoin` under `alias`:
- * its team's, else the game's (`statDivision`). Pass the same `gameDivision`
- * as to `statDivisionOn`.
+ * What a line of `team` reads of the division it counts in, from the columns
+ * of its `games` row: of the division the game is filed in, of a counting
+ * crossover's other division, or, for every other game, what `own` reads of
+ * its team's.
+ */
+export function ofCounted<T>(
+  team: Expression<unknown>,
+  from: {
+    filed: Expression<unknown>
+    cross: Expression<unknown>
+    own: Expression<unknown>
+  }
+): RawBuilder<T> {
+  return sql<T>`case when games.cross_division_id is null then ${from.own}
+    when not games.counts_in_both then ${from.filed}
+    when ${team} = games.away_team_id then ${from.cross}
+    else ${from.own} end`
+}
+
+/**
+ * The division a line of `team` counts in, read from `statDivisionJoin`
+ * under `alias`: its team's, else the game's (`statDivision`). The statement
+ * reads its game as `games`. Pass the same `team` as to `statDivisionOn`.
  */
 export function countedDivision(
   alias: string,
-  gameDivision: Expression<unknown> = sql.ref('games.division_id')
+  team: Expression<unknown>
 ): RawBuilder<string | null> {
-  return sql<
-    string | null
-  >`coalesce(${sql.ref(`${alias}.id`)}, ${gameDivision})`
+  const filed = sql.ref('games.division_id')
+  return ofCounted(team, {
+    filed,
+    cross: sql.ref('games.cross_division_id'),
+    own: sql`coalesce(${sql.ref(`${alias}.id`)}, ${filed})`
+  })
 }
 
 /**
  * Whether a `games` row is listed in one of `divisionIds`: filed in one of
- * them, or a game of one of their active teams filed in another division of
- * the same season. A division with no season lists only its own games, and
- * an empty list lists none.
+ * them, a crossover that counts in one, or a game of one of their active
+ * teams filed in another division of the same season. A crossover that does
+ * not count in both is listed only where it is filed. A division with no
+ * season lists only its own games and the crossovers counting in it, and an
+ * empty list lists none.
  *
  * Each arm compares an indexed column of `games` with a fixed list: the
- * second only games filed in the divisions' seasons, of their own teams, so
+ * last only games filed in the divisions' seasons, of their own teams, so
  * only those are checked for their season.
  */
 export function listedIn(divisionIds: readonly string[]): RawBuilder<SqlBool> {
@@ -289,7 +350,9 @@ export function listedIn(divisionIds: readonly string[]): RawBuilder<SqlBool> {
       join divisions listed_sibling on listed_sibling.season_id = listed_own.season_id
      where listed_own.id = any(${ids}::text[]))`
   return sql<SqlBool>`(games.division_id = any(${ids}::text[])
+    or (games.cross_division_id = any(${ids}::text[]) and games.counts_in_both)
     or (games.division_id = any(${seasonDivisions})
+      and (games.cross_division_id is null or games.counts_in_both)
       and (games.home_team_id = any(${teams}) or games.away_team_id = any(${teams}))
       and exists (select 1 from division_teams listed_member
         join divisions listed_division on listed_division.id = listed_member.division_id
@@ -321,16 +384,16 @@ export async function listedInDivision(
   const seasonDivisions = found.rows[0]?.seasonDivisions ?? []
   const teams = found.rows[0]?.teams ?? []
   return sql<SqlBool>`(games.division_id = ${divisionId}
+    or (games.cross_division_id = ${divisionId} and games.counts_in_both)
     or (games.division_id = any(${seasonDivisions}::text[])
+      and (games.cross_division_id is null or games.counts_in_both)
       and (games.home_team_id = any(${teams}::text[])
         or games.away_team_id = any(${teams}::text[]))))`
 }
 
-/** A game's teams and the division it is filed in, as its row names them. */
-export interface GameTeamsRow {
+/** A game's teams and the divisions it is filed in, as its row names them. */
+export interface GameTeamsRow extends CrossoverRow {
   home_team_id: string
-  away_team_id: string
-  division_id: string | null
 }
 
 /** The division each team of a game counts it in (`statDivision`). */
@@ -339,10 +402,16 @@ export async function gameTeamDivisions(
   game: GameTeamsRow
 ): Promise<{ home: string | null; away: string | null }> {
   const division = sql.val<string | null>(game.division_id)
+  const of = (teamId: string): RawBuilder<string | null> =>
+    statDivision(
+      sql.val(teamId),
+      division,
+      sql<string | null>`${crossFor(game, teamId)}::text`
+    )
   return await db
     .selectNoFrom([
-      statDivision(sql.val(game.home_team_id), division).as('home'),
-      statDivision(sql.val(game.away_team_id), division).as('away')
+      of(game.home_team_id).as('home'),
+      of(game.away_team_id).as('away')
     ])
     .executeTakeFirstOrThrow()
 }

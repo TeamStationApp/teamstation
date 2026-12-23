@@ -4,7 +4,14 @@ import React, { act } from 'react'
 
 import { TeamStationClient } from '../../common/api'
 import { asPublicGroup } from '../../common/publicGroups'
-import { find, mount, press, text, unmount } from '../../test/gameFormDom'
+import {
+  endLeavingDialogs,
+  find,
+  mount,
+  press,
+  text,
+  unmount
+} from '../../test/gameFormDom'
 import {
   DivisionParticipations,
   participationExplanation
@@ -75,6 +82,7 @@ describe('confirmed division participation departure', () => {
     await press('Leave division Winter Weekends')
     expect(text()).includes('Leave Winter Weekends?')
     await press('Cancel')
+    await endLeavingDialogs()
     expect(document.querySelector('[aria-label="Leave division"]')).equals(null)
     await press('Leave division Spring Playoffs')
     await press('Cancel division departure')
@@ -104,6 +112,7 @@ describe('confirmed division participation departure', () => {
     expect(refreshed).equals(0)
     await press('Leave Spring Playoffs')
     expect(refreshed).equals(1)
+    await endLeavingDialogs()
     expect(document.querySelector('[aria-label="Leave division"]')).equals(null)
   })
   it('guards duplicate taps, busy dismissal and a completion after unmount', async () => {

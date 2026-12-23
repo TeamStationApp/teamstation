@@ -15,6 +15,7 @@ import {
   DEFAULT_PLAYING_TIME_RULES,
   type PlayingTimeRules
 } from '../../../common/playingTimeRules'
+import { endLeavingDialogs } from '../../../test/gameFormDom'
 import { ThemeProvider } from '../../theme/ThemeContext'
 import { PLAN_REFUSAL_MS } from './PlanCell'
 import {
@@ -1286,6 +1287,7 @@ describe('the game plan tab', function () {
         node => node.textContent === 'Cancel'
       )!
     )
+    await endLeavingDialogs()
     expect(
       document.querySelector('[aria-label="Clear the whole plan?"]')
     ).equals(null)
@@ -1390,6 +1392,7 @@ describe('the game plan tab', function () {
       'Cancel'
     ])
     await press(actions().find(node => node.textContent === 'Cancel')!)
+    await endLeavingDialogs()
     expect(document.querySelector('[aria-label="Delete inning 7?"]')).equals(
       null
     )
