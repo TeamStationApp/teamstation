@@ -91,79 +91,203 @@ export function lineLevels(frame: Frame): Float64Array {
   return levels
 }
 
-/** How far a match may differ from the row, as a share of the row's contrast. */
-const MATCH = 0.25
+/** Lines of the screen that something floating over the page hides. */
+export interface Band {
+  top: number
+  bottom: number
+}
+
+/** A row as it looks at rest: its lines, and `lead` lines of page over it. */
+export interface RowPicture {
+  lines: Float64Array
+  lead: number
+}
 
 /**
- * A row's top in each frame, from the frames' `lineLevels`: where the
- * `height` lines that match the row's own best lie, the row's picture being
- * the last frame's at `rest`. Every frame is searched afresh from just above
- * `from` to just below `rest`, so no other edge of the row, nor of the page,
- * can be taken for its top. Undefined where nothing there looks like the row.
+ * A row's picture from the `lineLevels` of a screen it stands clear on, with
+ * the page's gap over it: the gap moves with the row, and its end is the
+ * row's top.
+ */
+export function rowPicture(
+  levels: Float64Array,
+  top: number,
+  height: number,
+  lead: number
+): RowPicture {
+  if (!(height > 0) || top < lead || top + height > levels.length)
+    throw new Error('the row is not wholly in the picture')
+  const picture = { lines: levels.slice(top - lead, top + height), lead }
+  if (part(picture, top, []) == null)
+    throw new Error('the row has nothing to follow')
+  return picture
+}
+
+/** The least contrast, in levels, that tells one place from another. */
+const CONTRAST = 2
+/** How far a match may differ from the row, as a share of its contrast. */
+const MATCH = 0.25
+
+/** What shows of a row with its top at `top`: its lines there, and contrast. */
+function part(
+  { lines, lead }: RowPicture,
+  top: number,
+  hidden: Band[]
+): { at: number[]; level: number; contrast: number } | undefined {
+  const at: number[] = []
+  let sum = 0
+  for (let k = 0; k < lines.length; k++) {
+    const y = top - lead + k
+    if (hidden.some(band => y >= band.top && y < band.bottom)) continue
+    at.push(k)
+    sum += lines[k]
+  }
+  const level = sum / at.length
+  let contrast = 0
+  for (const k of at) contrast += Math.abs(lines[k] - level) / at.length
+  return contrast >= CONTRAST ? { at, level, contrast } : undefined
+}
+
+/** Whether enough shows of a row with its top at `top` to know it there. */
+export function rowShows(
+  picture: RowPicture,
+  top: number,
+  hidden: Band[] = []
+): boolean {
+  return part(picture, top, hidden) != null
+}
+
+/**
+ * A row's top in each frame, from the frames' `lineLevels`: where the lines
+ * match its picture best, of those the `hidden` bands leave to see, so that
+ * nothing floating over the page is taken for the row. Every frame is
+ * searched afresh from just above `from` to just below `to`. Undefined where
+ * nothing that shows looks like the row.
  */
 export function rowTopPerFrame(
   levels: Float64Array[],
-  height: number,
+  picture: RowPicture,
   from: number,
-  rest: number
+  to: number,
+  hidden: Band[] = []
 ): Array<number | undefined> {
-  const last = levels.at(-1)
-  if (last == null) throw new Error('no frames to read')
-  if (!(height > 0) || rest + height > last.length)
-    throw new Error('the row is not wholly in the picture')
-  const mean = (lines: Float64Array, top: number): number => {
-    let sum = 0
-    for (let y = top; y < top + height; y++) sum += lines[y]
-    return sum / height
+  const { lines, lead } = picture
+  const places: Array<{ top: number } & NonNullable<ReturnType<typeof part>>> =
+    []
+  for (let top = Math.max(lead, from - 12); top <= to + 12; top++) {
+    const shows = part(picture, top, hidden)
+    if (shows != null) places.push({ top, ...shows })
   }
-  const level = mean(last, rest)
-  const row = last.slice(rest, rest + height).map(value => value - level)
-  const contrast = row.reduce((sum, value) => sum + Math.abs(value), 0) / height
-  if (contrast < 1) throw new Error('the row has nothing to follow')
-  return levels.map(lines => {
-    let best = Infinity
-    let top: number | undefined
-    const end = Math.min(rest + 12, lines.length - height)
-    for (let y = Math.max(0, from - 12); y <= end; y++) {
-      const around = mean(lines, y)
+  return levels.map(frame => {
+    let best = MATCH
+    let found: number | undefined
+    for (const { top, at, level, contrast } of places) {
+      const first = top - lead
+      if (first + lines.length > frame.length) break
+      let around = 0
+      for (const k of at) around += frame[first + k] / at.length
       let off = 0
-      for (let k = 0; k < height; k++)
-        off += Math.abs(lines[y + k] - around - row[k])
-      if (off < best) {
-        best = off
-        top = y
+      for (const k of at)
+        off += Math.abs(frame[first + k] - around - (lines[k] - level))
+      const mismatch = off / at.length / contrast
+      if (mismatch < best) {
+        best = mismatch
+        found = top
       }
     }
-    return best / height <= contrast * MATCH ? top : undefined
+    return found
   })
 }
 
 /**
- * The places a row passed through strictly between `from` and `to` (lines
- * of the picture, `from` above `to`), read back from the last frame, where
- * it rests at `to`, until it reaches `from`: the row's own move down, so
- * read back each place is no lower than the one after it. A row that never
- * reaches `from`, that is lost or goes back down on the way (the page
- * sliding in), or that crosses more than `stride` lines from one frame to
- * the next has not made that move: none. `tolerance` absorbs the picture's
- * own shimmer.
+ * How long a phone's row takes to its new place, in ms: `PHONE_SIZE` in the
+ * app's `Reveal.tsx`, which eases by half a sine wave and plays no faster
+ * than the clock.
  */
-export function placesBetween(
+const EASE_MS = 220
+/** How much older than its time a recorded picture can be: a frame at 60 Hz. */
+const FRAME_MS = 17
+/** The picture's own shimmer, in lines. */
+const SHIMMER = 2
+
+/**
+ * The farthest the app's ease can take a row in `seconds` on a way of
+ * `distance` lines, in the ease's middle, where it is fastest; with a
+ * frame's time and the picture's shimmer allowed for.
+ */
+export function easeReach(distance: number, seconds: number): number {
+  const share = Math.min(1, (seconds * 1000 + FRAME_MS) / EASE_MS)
+  return distance * Math.sin((share * Math.PI) / 2) + SHIMMER
+}
+
+/** What a recording shows of a row's move. */
+export interface RowMove {
+  /**
+   * `moved`: through places between. `jumped`: farther between two frames
+   * than its ease goes, or never on its way at all. `unproven`: the frames
+   * are too few, or show too little of the row, to tell.
+   */
+  verdict: 'moved' | 'jumped' | 'unproven'
+  why: string
+  /** The places read strictly between, from the last back. */
+  between: number[]
+}
+
+/**
+ * How a row went down from `from` to `to` (lines of the picture), from its
+ * top in each frame (`rowTopPerFrame`) and the frames' `times` in seconds,
+ * read back from the last frame, where it rests. It `moved` through at least
+ * `minimum` places between, none farther from the next than its ease can go
+ * in the time between their frames, back to where it stood, or to the first
+ * frame that shows it, still within one such step of there: a page sliding
+ * away can cover the row as it sets off. `restHidden` says that too little
+ * of the row shows at `to` for the frames to have it there.
+ */
+export function rowMove(
   positions: Array<number | undefined>,
+  times: number[],
   from: number,
   to: number,
-  stride: number,
-  tolerance = 2
-): number[] {
+  { restHidden = false, minimum = 3 } = {}
+): RowMove {
   const places = new Set<number>()
+  const answer = (verdict: RowMove['verdict'], why: string): RowMove => ({
+    verdict,
+    why,
+    between: [...places]
+  })
+  if (positions.length === 0 || positions.length !== times.length)
+    throw new Error(`${positions.length} frames read at ${times.length} times`)
+  let last = positions.length - 1
+  if (restHidden) while (last >= 0 && positions[last] == null) last--
+  if (last < 0 || positions[last] == null)
+    return answer('unproven', 'the last frame does not show the row')
   let below = to
-  for (const y of [...positions].reverse()) {
-    if (y == null || y > below + tolerance || below - y > stride) return []
-    if (y <= from + tolerance) return [...places]
+  for (let i = last; i >= 0; i--) {
+    const y = positions[i]
+    const gap = i + 1 < times.length ? times[i + 1] - times[i] : 0
+    const reach = easeReach(to - from, gap)
+    const started = (): RowMove =>
+      places.size >= minimum
+        ? answer('moved', `${places.size} places between`)
+        : answer('unproven', `too few frames: ${places.size} places between`)
+    if (y == null) {
+      if (below - from <= reach) return started()
+      return places.size === 0
+        ? answer('jumped', 'at rest in the first frame that shows it')
+        : answer('unproven', `not seen on its way before ${below}`)
+    }
+    if (y > below + SHIMMER)
+      return answer('jumped', `went back down, from ${y} to ${below}`)
+    if (below - y > reach)
+      return answer(
+        'jumped',
+        `from ${y} to ${below} in ${Math.round(gap * 1000)} ms`
+      )
+    if (y <= from + SHIMMER) return started()
     below = Math.min(below, y)
-    if (y < to - tolerance) places.add(y)
+    if (y < to - SHIMMER) places.add(y)
   }
-  return []
+  return answer('unproven', 'the recording has no frame of where it stood')
 }
 
 /** What one run of positions did between its two places. */
