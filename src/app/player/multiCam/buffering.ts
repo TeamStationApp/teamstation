@@ -47,9 +47,10 @@ export const START_AHEAD_SEC = 5
  * on. The card's single player runs on those defaults and starts a scrub in
  * 2–3.3 s on a Pixel, so four tiles holding 2 s each start within the 4 s a
  * scrub is allowed, where holding `START_AHEAD_SEC` took them 4–6 s. A tile
- * that runs dry while playing is the one the connection is failing, and it
- * still holds `START_AHEAD_SEC` before the grid plays again
- * (`TILE_BUFFER.rebufferSec`, `refilled`).
+ * that runs dry while playing is the one the connection is failing. Its
+ * player says ready again on this, and the grid then waits `refillSec` more,
+ * stretched by how slowly the tile loaded this much (`refillWaitSec`), so it
+ * holds about `START_AHEAD_SEC` of video before the grid plays again.
  */
 export const PHONE_START_SEC = 2
 
