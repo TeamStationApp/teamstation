@@ -15,9 +15,11 @@ import {
 import { onBothSides, reconcileRoster } from './rosterAvailability'
 import {
   copyState,
+  EMPTY_SPOT,
   type GameSetup,
   type GameState,
   type GameTeam,
+  isEmptySpot,
   lineupsOf,
   type Position,
   positionsFor,
@@ -87,7 +89,8 @@ export function startingSetup(
   home: RosterEntry[],
   defaults: DefaultLineups = {},
   fillRoster = true,
-  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
+  rules: Pick<GameRules, 'fielders'> &
+    Partial<Pick<GameRules, 'shortLineup'>> = BASEBALL_GAME_RULES.rules
 ): GameSetup {
   const guests = game.guestPlayers ?? { away: [], home: [] }
   const unrostered = game.unrostered ?? { away: [], home: [] }
@@ -134,7 +137,7 @@ function arrangeFromDefault(
   teams: Record<Side, GameTeam>,
   side: Side,
   lineup: Lineup,
-  rules: Pick<GameRules, 'fielders'>
+  rules: Pick<GameRules, 'fielders'> & Partial<Pick<GameRules, 'shortLineup'>>
 ): void {
   const team = setup.sides[side]
   const available = new Set(team.players)
@@ -144,6 +147,10 @@ function arrangeFromDefault(
       : null
   const order: number[] = []
   for (const person of lineup.batters) {
+    if (person.empty === true) {
+      if (rules.shortLineup === 'automaticOut') order.push(EMPTY_SPOT)
+      continue
+    }
     const id = idOf(person)
     if (id != null && !order.includes(id)) order.push(id)
   }
@@ -159,7 +166,7 @@ function arrangeFromDefault(
       fielding.add(id)
     }
   }
-  team.battingOrder = order
+  team.battingOrder = order.every(isEmptySpot) ? [] : order
   team.battingIndex = 0
   team.defense = defense
 }

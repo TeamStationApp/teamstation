@@ -36,7 +36,7 @@ import {
   runDecision,
   scoredOnError
 } from './earnedRuns'
-import { extraInningRunnerOf, halfUnbegun } from './gameLength'
+import { extraInningRunnerOf, halfUnbegun, wonByLastPlay } from './gameLength'
 import { rulesOf } from './gameRules'
 import {
   addPlayer,
@@ -50,6 +50,8 @@ import {
   fieldingSide,
   isDefensiveLineupEvent,
   lineupChanges,
+  NOBODY,
+  openEmptySpot,
   ordinal,
   playerRef,
   recordsOverrideReplacement,
@@ -97,9 +99,12 @@ import {
   copyGameState,
   copyState,
   defensesWithin,
+  EMPTY_SPOT,
   type FielderRef,
   type GamePlay,
+  type GameSetup,
   type GameState,
+  isEmptySpot,
   isPosition,
   lineupSideKey,
   lineupsOf,
@@ -149,6 +154,12 @@ export interface Applied {
   transitions: Transition[]
   /** The play the action touched: the current one, or the one it completed. */
   play: GamePlay | null
+  /**
+   * With an empty spot in either order: the plays the action filed before it
+   * took effect, a play already decided and the automatic outs that came up,
+   * and the setup it then found. Those plays are not of its making.
+   */
+  filedFirst?: { plays: number; setup: GameSetup }
   /** Anything the action asserted that the game forbids. */
   problems: Problem[]
 }
@@ -168,6 +179,7 @@ interface Ctx {
   state: GameState
   out: Transition[]
   replay: boolean
+  filedFirst?: Applied['filedFirst']
   /** What each runner is charged with, while the action lands. */
   charges: ChargeBook
   /**
@@ -180,6 +192,9 @@ interface Ctx {
 
 /** The reason of a runner put on base to start a half. */
 const PLACED = 'Place a Runner (Tiebreaker)'
+
+/** What the play of an empty spot in the order is called. */
+const AUTOMATIC_OUT = 'Automatic Out'
 
 const line = (ctx: Ctx): GameState['liveData']['linescore'] =>
   ctx.state.liveData.linescore
@@ -722,7 +737,8 @@ export function untouchedAutomaticRunner(state: GameState): number | null {
 /**
  * Takes the automatic runner off second, with his row and his event, and those
  * of the courtesy runners who led from him to `runner`: they ran for a man who
- * is no longer there.
+ * is no longer there. A half whose first spot was empty placed him in that
+ * spot's play, which is filed and keeps his.
  */
 function takeBackAutomaticRunner(ctx: Ctx, runner: number): void {
   const play = current(ctx)
@@ -737,10 +753,12 @@ function takeBackAutomaticRunner(ctx: Ctx, runner: number): void {
   const at = play.runners.findIndex(
     row => row.details.movementReason === PLACED && row.movement.end === 2
   )
-  const event = play.runners[at]?.details.playIndex
-  play.runners.splice(at, 1)
-  play.source.teamstation.runnerActions?.splice(at, 1)
-  if (event != null) dropped.add(event)
+  if (at >= 0) {
+    const event = play.runners[at].details.playIndex
+    play.runners.splice(at, 1)
+    play.source.teamstation.runnerActions?.splice(at, 1)
+    if (event != null) dropped.add(event)
+  }
   dropEvents(ctx, dropped)
   setBase(ctx, runner, 0)
   ctx.charges.delete(runner)
@@ -1141,18 +1159,12 @@ function fileThirdOutChoiceBatter(ctx: Ctx): void {
   })
 }
 
-/** Ends the decided play, moves the order on, and brings up the next batter. */
-function closePlay(ctx: Ctx): void {
+/** Moves the order on past a finished turn: the next batter, or the next half. */
+function nextInOrder(ctx: Ctx): void {
   const state = ctx.state
-  if (state.pending?.answeredChoice != null) fileChoiceMovements(ctx)
-  fileThirdOutChoiceBatter(ctx)
-  refineEventType(current(ctx), state.pending)
-  filePlay(ctx)
   const battingLineup = state.liveData.boxscore.teams[battingSide(state)]
   battingLineup.battingIndex =
     (battingLineup.battingIndex + 1) % battingLineup.battingOrder.length
-  state.pending = null
-  state.homeQueue = []
   if (line(ctx).outs >= 3) nextHalf(ctx)
   else {
     resetCount(state)
@@ -1162,6 +1174,105 @@ function closePlay(ctx: Ctx): void {
       batter: line(ctx).offense.batter?.id ?? null
     })
   }
+}
+
+/**
+ * Takes the automatic out of each empty spot now due: a play of its own with
+ * nobody at bat, no plate appearance and no putout, which moves the order on
+ * and may end the half. It waits for a pitcher, and for the at-bat of a
+ * batter who has left his spot empty.
+ */
+function takeAutomaticOuts(ctx: Ctx): void {
+  while (ctx.state.pending == null && !ctx.state.final) {
+    const state = ctx.state
+    const { battingOrder, battingIndex } =
+      state.liveData.boxscore.teams[battingSide(state)]
+    if (!isEmptySpot(battingOrder[battingIndex])) return
+    const { plays } = state.liveData
+    if (plays.currentPlay == null) openEmptySpot(state)
+    if (plays.currentPlay?.matchup.batter.id !== NOBODY.id) return
+    // A half that opens on an empty spot has its runner first.
+    placeAutomaticRunner(ctx)
+    const play = current(ctx)
+    line(ctx).outs++
+    addErrorlessOut(state)
+    play.result.event = AUTOMATIC_OUT
+    play.result.eventType = 'ts_automatic_out'
+    play.result.description = AUTOMATIC_OUT
+    play.count.outs = line(ctx).outs
+    state.recentPitch = null
+    filePlay(ctx)
+    nextInOrder(ctx)
+  }
+}
+
+/**
+ * The game as its next batter finds it: an empty spot that leads off is out
+ * before the first pitch. For a reader of the batter a pitch is about, before
+ * the pitch is applied; the game itself takes the out with the pitch.
+ */
+export function withAutomaticOutsTaken(state: GameState): GameState {
+  const { battingOrder, battingIndex } =
+    state.liveData.boxscore.teams[battingSide(state)]
+  if (
+    state.liveData.plays.currentPlay != null ||
+    !isEmptySpot(battingOrder[battingIndex])
+  )
+    return state
+  const copy = copyGame(state)
+  const ctx: Ctx = {
+    state: copy,
+    out: [],
+    charges: chargeBook(copy),
+    replay: false
+  }
+  takeAutomaticOuts(ctx)
+  return ctx.state
+}
+
+/**
+ * Takes back the automatic outs that came up after the last thing played, for
+ * a game that ends there: the spots never batted. Only the half now up is
+ * read, so an out that ended a half stands.
+ */
+function takeBackAutomaticOuts(ctx: Ctx): void {
+  const { state } = ctx
+  const { allPlays } = state.liveData.plays
+  const l = line(ctx)
+  const team = state.liveData.boxscore.teams[battingSide(state)]
+  const count = team.battingOrder.length
+  for (;;) {
+    const last = allPlays.at(-1)
+    if (
+      last?.result.eventType !== 'ts_automatic_out' ||
+      // A play read from its document is not this game's to take back.
+      last.lineups == null ||
+      last.about.inning !== l.currentInning ||
+      last.about.halfInning !== (l.isTopInning ? 'top' : 'bottom')
+    )
+      return
+    allPlays.pop()
+    l.outs = Math.max(0, l.outs - 1)
+    const before = (team.battingIndex - 1 + count) % Math.max(1, count)
+    if (isEmptySpot(team.battingOrder[before])) team.battingIndex = before
+    for (const row of last.runners) {
+      setBase(ctx, row.details.runner.id, 0)
+      ctx.charges.delete(row.details.runner.id)
+      delete state.automaticRunner
+    }
+  }
+}
+
+/** Ends the decided play, moves the order on, and brings up the next batter. */
+function closePlay(ctx: Ctx): void {
+  const state = ctx.state
+  if (state.pending?.answeredChoice != null) fileChoiceMovements(ctx)
+  fileThirdOutChoiceBatter(ctx)
+  refineEventType(current(ctx), state.pending)
+  filePlay(ctx)
+  state.pending = null
+  state.homeQueue = []
+  nextInOrder(ctx)
   const deferred = ctx.state.deferredLineups ?? []
   delete ctx.state.deferredLineups
   for (const action of deferred) {
@@ -3578,6 +3689,14 @@ function lineup(ctx: Ctx, action: LineupAction): void {
     if (action.kind === 'battingOrder') {
       if (action.order == null) refuse('malformed', 'Give the whole order')
       team.battingOrder = [...action.order]
+    } else if (action.kind === 'vacate') {
+      const slot =
+        action.player == null ? -1 : team.battingOrder.indexOf(action.player)
+      if (slot < 0) refuse('illegal', 'Say which batter leaves the order')
+      team.battingOrder[slot] = EMPTY_SPOT
+      for (const [position, id] of Object.entries(team.defense))
+        if (id === action.player)
+          team.defense[position as keyof typeof team.defense] = null
     } else if (action.kind === 'addPlayer') {
       if (action.player == null)
         refuse('malformed', 'Create the player before adding him to the game')
@@ -3602,6 +3721,10 @@ function lineup(ctx: Ctx, action: LineupAction): void {
         if (!team.players.includes(action.player))
           team.players.push(action.player)
       }
+      // A late arrival takes the first spot left empty.
+      const empty = team.battingOrder.findIndex(isEmptySpot)
+      if (empty >= 0 && !team.battingOrder.includes(action.player))
+        team.battingOrder[empty] = action.player
     } else if (action.kind === 'position') {
       if (action.position == null || action.player == null)
         refuse('malformed', 'Give a position and a player')
@@ -3744,6 +3867,7 @@ function gameFlow(ctx: Ctx, action: GameFlowAction): void {
     if (filing.kind === 'partial') filePartialResult(ctx)
     else if (filing.kind === 'begun') closeInterruptedAtBat(ctx)
     else if (filing.kind === 'batted') omitBattedBall(ctx)
+    else takeBackAutomaticOuts(ctx)
     state.liveData.plays.currentPlay = null
     state.pending = null
     state.homeQueue = []
@@ -3999,6 +4123,17 @@ export function applyAction(
   try {
     if (closesFirst(action) && nextDecision(ctx.state) === 'close')
       closePlay(ctx)
+    // The batter an action is about is the one after any empty spots.
+    if (action.type !== 'lineup' && action.type !== 'gameFlow')
+      takeAutomaticOuts(ctx)
+    const filedFirst = ctx.state.liveData.plays.allPlays.length - played
+    if (
+      filedFirst > 0 &&
+      (['away', 'home'] as const).some(side =>
+        ctx.state.liveData.boxscore.teams[side].battingOrder.some(isEmptySpot)
+      )
+    )
+      ctx.filedFirst = { plays: filedFirst, setup: setupOf(ctx.state) }
     if (
       ctx.state.awaitingBatter != null &&
       action.type !== 'lineup' &&
@@ -4067,13 +4202,16 @@ export function applyAction(
         'runLimit'
     )
       endHalfAtRunLimit(ctx)
+    // A lineup saved before the game starts nothing.
+    const { currentInning, isTopInning } = line(ctx)
+    const started = begun(ctx.state) || currentInning > 1 || !isTopInning
     if (action.type === 'lineup') {
-      // A lineup saved before the game starts nothing.
-      const { currentInning, isTopInning } = line(ctx)
-      if (begun(ctx.state) || currentInning > 1 || !isTopInning)
-        placeAutomaticRunner(ctx)
+      if (started) placeAutomaticRunner(ctx)
       rechargePlacedRunners(ctx)
     }
+    // A spot due after the hit that won the game waits for the scorer to play
+    // on: its out could end the half the game was won in.
+    if (started && !wonByLastPlay(ctx.state)) takeAutomaticOuts(ctx)
     keepCharges(ctx.state, ctx.charges, mound)
     // `keepCharges` puts the batter's charge back on his entries: one against
     // the self-pitch stand-in is the team's.
@@ -4129,6 +4267,7 @@ export function applyAction(
     ...(ctx.filedEventIndexes == null
       ? {}
       : { filedEventIndexes: ctx.filedEventIndexes }),
+    ...(ctx.filedFirst == null ? {} : { filedFirst: ctx.filedFirst }),
     transitions: ctx.out,
     play:
       plays.length > played

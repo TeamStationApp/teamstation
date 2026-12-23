@@ -15,6 +15,7 @@ import {
   battingSide,
   begun,
   canSwitchBatter,
+  emptySpotWaits,
   fieldingSide,
   freshGame,
   newSetup,
@@ -53,6 +54,7 @@ export {
   battersOf,
   battingSide,
   canSwitchBatter,
+  emptySpotWaits,
   fieldingSide,
   freshGame,
   homeRunKind,
@@ -120,7 +122,7 @@ export function currentSetupError(
     state.liveData.boxscore.teams[battingSide(state)].battingOrder.length
   if (count === 0) return 'No players in lineup'
   if (
-    count < 9 &&
+    count < rulesOf(state).rules.fullLineup &&
     acceptedLineup !== undefined &&
     acceptedLineup !== battingLineupKey(state)
   )
@@ -601,6 +603,7 @@ export function tiebreakerSetupError(state: GameState): string | undefined {
     line.strikes !== startStrikes ||
     allPlays.some(
       play =>
+        play.result.eventType !== 'ts_automatic_out' &&
         play.about.inning === line.currentInning &&
         play.about.halfInning === (line.isTopInning ? 'top' : 'bottom')
     ) ||

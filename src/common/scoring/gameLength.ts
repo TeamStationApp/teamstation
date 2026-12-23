@@ -1,6 +1,6 @@
 import type { RunAheadStep } from '../gameRules/types'
 import { rulesOf } from './gameRules'
-import type { GameState, Side } from './state'
+import { type GameState, isEmptySpot, lastPlayed, type Side } from './state'
 
 /**
  * How long a game lasts under its rules: when a lead ends it, when it is a
@@ -18,11 +18,14 @@ export const SETUP_CODES: ReadonlySet<string> = new Set([
   'ts_courtesy_runner'
 ])
 
-/** Nothing has been played in the half now up: no play, no pitch, no runner's move. */
+/**
+ * Nothing has been played in the half now up: no play, no pitch, no runner's
+ * move. The automatic outs of empty spots due first are nobody's play.
+ */
 export function halfUnbegun(state: GameState): boolean {
   const { currentInning, isTopInning } = state.liveData.linescore
   const { allPlays, currentPlay } = state.liveData.plays
-  const last = allPlays.at(-1)
+  const last = lastPlayed(allPlays)
   if (
     last?.about.inning === currentInning &&
     last.about.halfInning === (isTopInning ? 'top' : 'bottom')
@@ -89,6 +92,35 @@ export function runAheadReached(state: GameState): RunAheadStep | null {
 }
 
 /**
+ * The last play finished won the game for the home side as it batted: it took
+ * the lead in the last scheduled inning or later, or a lead the run-ahead rule
+ * ends the game at. Nothing is played after it unless the scorer plays on.
+ */
+export function wonByLastPlay(state: GameState): boolean {
+  const { currentInning, isTopInning } = state.liveData.linescore
+  const last = state.liveData.plays.allPlays.at(-1)
+  const ahead = leader(state)
+  if (
+    isTopInning ||
+    ahead?.side !== 'home' ||
+    last?.about.inning !== currentInning ||
+    last.about.halfInning !== 'bottom'
+  )
+    return false
+  const scored = last.runners.filter(
+    row => row.movement.runScored === true
+  ).length
+  const { scheduledInnings } = rulesOf(state).rules
+  const step = runAheadReached(state)
+  return (
+    (scheduledInnings != null &&
+      currentInning >= scheduledInnings &&
+      ahead.lead <= scored) ||
+    (step != null && ahead.lead - scored < step.lead)
+  )
+}
+
+/**
  * Whether a game ended now is a regulation game, or null when its rules set
  * no such length. The home side's lead counts once the visitors have batted.
  */
@@ -108,9 +140,9 @@ export function asksAboutTie(state: GameState): boolean {
 
 /**
  * The player the rules put on second to start the half now up, or null: the
- * one before the leadoff batter in the order. A game with a winner after its
- * scheduled innings is over, so the visitors get no runner to start another
- * inning.
+ * one before the leadoff batter in the order, past any empty spots. A game
+ * with a winner after its scheduled innings is over, so the visitors get no
+ * runner to start another inning.
  */
 export function extraInningRunnerOf(state: GameState): number | null {
   const { extraInningRunner: rule, scheduledInnings } = rulesOf(state).rules
@@ -131,7 +163,7 @@ export function extraInningRunnerOf(state: GameState): number | null {
       battingOrder[
         (battingIndex - back + battingOrder.length) % battingOrder.length
       ]
-    if (id !== due) return id
+    if (id !== due && !isEmptySpot(id)) return id
   }
   return null
 }

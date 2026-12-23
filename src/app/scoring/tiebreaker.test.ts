@@ -7,7 +7,7 @@ import {
   tiebreakerSetupError
 } from '../../common/scoring/rules'
 import { applyAction } from '../../common/scoring/session'
-import { copyState } from '../../common/scoring/state'
+import { copyState, EMPTY_SPOT } from '../../common/scoring/state'
 import { scoringSession } from '../../test/scoringSession'
 import { gameFixture } from './isUnscoredGame.test'
 import { overrideHalf } from './overrideModel'
@@ -49,6 +49,38 @@ describe('tiebreaker setup', () => {
     const missing = copyState(state)
     missing.liveData.plays.currentPlay = null
     expect(tiebreakerSetupError(missing)).includes('next batter')
+  })
+
+  it('pitches and hits when the leadoff spot is empty, with the picture on', () => {
+    const session = copyState(initial().session)
+    session.gameData.rules = {
+      ...session.gameData.rules,
+      rules: { ...session.gameData.rules.rules, shortLineup: 'automaticOut' }
+    }
+    const { battingOrder } = session.liveData.boxscore.teams.away
+    const [first, second] = battingOrder
+    battingOrder[0] = EMPTY_SPOT
+    session.liveData.linescore.offense.batter = null
+    session.liveData.plays.currentPlay = null
+    const start = { ...initialScoringState(session), presentationEnabled: true }
+    const pitched = scoringReducer(start, { type: 'PITCH', kind: 'ball' })
+    expect(pitched.presentation).deep.include({ kind: 'pitch', batter: second })
+    expect(pitched.session.liveData.linescore.outs).equals(1)
+    const hit = scoringReducer(start, {
+      type: 'OUTCOME',
+      outcome: 'Home Run'
+    })
+    expect(hit.phase).equals('locateLanding')
+    expect(first).not.equals(second)
+  })
+
+  it('offers no empty spot as a runner', () => {
+    const state = copyState(initial().session)
+    const order = state.liveData.boxscore.teams.away.battingOrder
+    order[8] = EMPTY_SPOT
+    const ids = recentRunnerIds(state)
+    expect(ids).not.includes(EMPTY_SPOT)
+    expect(ids[0]).equals(order[7])
   })
 
   it('offers the automatic runner and his base until something is played', () => {

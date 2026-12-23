@@ -1899,6 +1899,17 @@ describe('the phone outbox', function () {
     expect(
       (lineups.away as { current: { batters: unknown[] } }).current.batters
     ).deep.equals([{ gumboId: null, name: '', jersey: '' }, null])
+    const short = appliedLineups(
+      null,
+      { side: 'away', players: [{}], battingOrder: [-1, 0], defense: {} },
+      'local-d'
+    )
+    expect(
+      (short.away as { current: { batters: unknown[] } }).current.batters
+    ).deep.equals([
+      { gumboId: null, name: '', jersey: '', empty: true },
+      { gumboId: null, name: '', jersey: '' }
+    ])
   })
 
   it('does not send a later post of a game while an earlier one waits, and sends another game’s (Chain order)', async function () {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { rulesOf } from '../../common/scoring/gameRules'
-import type { GameState } from '../../common/scoring/state'
+import { type GameState, lastPlayed } from '../../common/scoring/state'
 import { lstrings, sprintf } from '../locales/strings'
 import { OFFLINE_BANNER } from '../sync/useOffline'
 
@@ -66,18 +66,24 @@ export interface RuleNotice {
  * What a game's rules did last, oldest first, as the notice strip says it: a half the
  * run limit or an inning-ending home run over the limit ended, a home run over
  * the limit that put the batter out, or the runner the rules put on second to
- * start the half. What a play did is said of the last filed play; the runner,
- * for the rest of his half. Keyed by the play or the half, so an Undo that
+ * start the half, or the out an empty spot took. What a play did is said of
+ * the last filed play; the runner, for the rest of his half; the automatic
+ * out, whatever is played after it. Keyed by the play or the half, so an Undo that
  * takes it back takes the notice with it.
  */
 export function ruleNoticesOf(state: GameState): RuleNotice[] {
-  return [playNoticeOf(state), runnerNoticeOf(state)]
+  return [
+    playNoticeOf(state),
+    automaticOutNoticeOf(state),
+    runnerNoticeOf(state)
+  ]
     .filter(notice => notice != null)
     .sort((a, b) => a.at - b.at)
 }
 
 function playNoticeOf(state: GameState): RuleNotice | undefined {
-  const play = state.liveData.plays.allPlays.at(-1)
+  // An empty spot's out filed with the play has a notice of its own.
+  const play = lastPlayed(state.liveData.plays.allPlays)
   if (play == null) return undefined
   const { atBatIndex } = play.about
   // A play ends after the runner its half started with was placed.
@@ -100,6 +106,24 @@ function playNoticeOf(state: GameState): RuleNotice | undefined {
   if (play.result.eventType === 'ts_hr_over_limit')
     return said(lstrings.scoring_rule_notice_hr_out)
   return undefined
+}
+
+/** The last out an empty spot took. */
+function automaticOutNoticeOf(state: GameState): RuleNotice | undefined {
+  const play = state.liveData.plays.allPlays.findLast(
+    each => each.result.eventType === 'ts_automatic_out'
+  )
+  if (play == null) return undefined
+  const { atBatIndex } = play.about
+  const { outs } = play.count
+  return {
+    id: String(atBatIndex),
+    at: 2 * atBatIndex + 1,
+    text:
+      outs === 1
+        ? lstrings.scoring_rule_notice_automatic_out_one
+        : sprintf(lstrings.scoring_rule_notice_automatic_out, outs)
+  }
 }
 
 /** The mark of what the half now up started with, before its first play's. */

@@ -3,7 +3,7 @@ import type { GameRules } from '../gameRules/types'
 import type { PlayerNamePrivacy } from '../playerNamePrivacy'
 import { foldsLikeBaseball } from '../servedGameRules'
 import { asGumboId } from '../userId'
-import { extraInningRunnerOf } from './gameLength'
+import { extraInningRunnerOf, SETUP_CODES } from './gameLength'
 import {
   BASEBALL_GAME_RULES,
   type GameRulesForGame,
@@ -16,6 +16,7 @@ import {
   copyGameState,
   copyState,
   defensesWithin,
+  EMPTY_SPOT,
   fieldInfoOf,
   type GamePlay,
   type GamePlayer,
@@ -23,6 +24,7 @@ import {
   type GameSide,
   type GameState,
   type GameTeam,
+  isEmptySpot,
   lineupsOf,
   type PlayerRef,
   type PlayEvent,
@@ -118,13 +120,31 @@ function prunePendingLineupEvents(state: GameState): void {
  * on base the lineup has to change first, and that is what is returned.
  */
 export function startAppearance(state: GameState): GameState['awaitingBatter'] {
+  return openAppearance(state)
+}
+
+/** Nobody at bat: the automatic out of an empty spot. */
+export const NOBODY: PlayerRef = { id: 0, fullName: '' }
+
+/**
+ * Opens the play of an empty spot that is due, with nobody at bat. The turn
+ * needs a pitcher, as any batter's does.
+ */
+export function openEmptySpot(state: GameState): void {
+  openAppearance(state, true)
+}
+
+function openAppearance(
+  state: GameState,
+  emptySpot = false
+): GameState['awaitingBatter'] {
   delete state.beforeRunning
   prunePendingLineupEvents(state)
   const side = battingSide(state)
   const lineup = state.liveData.boxscore.teams[side]
   const id = lineup.battingOrder[lineup.battingIndex]
   updateDefense(state)
-  if (id == null) {
+  if (id == null || (isEmptySpot(id) && !emptySpot)) {
     state.liveData.linescore.offense.batter = null
     state.liveData.plays.currentPlay = null
     return null
@@ -138,9 +158,9 @@ export function startAppearance(state: GameState): GameState['awaitingBatter'] {
       duePlayerId: id
     }
   }
-  const batter = playerRef(state, id)
+  const batter = emptySpot ? { ...NOBODY } : playerRef(state, id)
   const pitcher = state.liveData.linescore.defense.P
-  state.liveData.linescore.offense.batter = batter
+  state.liveData.linescore.offense.batter = emptySpot ? null : batter
   if (pitcher == null) {
     state.liveData.plays.currentPlay = null
     return null
@@ -182,7 +202,9 @@ export function startAppearance(state: GameState): GameState['awaitingBatter'] {
     matchup: {
       batter,
       pitcher,
-      batSide: { code: state.gameData.players[id].bats === 'left' ? 'L' : 'R' }
+      batSide: {
+        code: state.gameData.players[id]?.bats === 'left' ? 'L' : 'R'
+      }
     },
     runners: [],
     playEvents: events,
@@ -218,6 +240,87 @@ function noNewDuplicates(ids: number[], previous: number[] = []): boolean {
   return true
 }
 
+/**
+ * `order` with an empty spot at its end for each player it is short of a full
+ * lineup, where the rules take an automatic out for one; elsewhere, as it is.
+ */
+export function withEmptySpots(
+  order: readonly number[],
+  rules: Pick<GameRules, 'fullLineup' | 'shortLineup'>
+): number[] {
+  const short =
+    rules.shortLineup === 'automaticOut' && order.length > 0
+      ? Math.max(0, rules.fullLineup - order.length)
+      : 0
+  return [...order, ...Array<number>(short).fill(EMPTY_SPOT)]
+}
+
+/** Why `sides` cannot hold their empty spots under `rules`, or undefined. */
+export function emptySpotRefusal(
+  sides: GameSetup['sides'],
+  teams: Record<Side, Pick<GameTeam, 'name'>>,
+  rules: GameRulesForGame
+): string | undefined {
+  if (rules.rules.shortLineup === 'automaticOut') return
+  for (const side of ['away', 'home'] as const)
+    if (sides[side].battingOrder.some(isEmptySpot))
+      return `${teams[side].name} cannot leave a spot empty under this game's rules.`
+}
+
+/**
+ * The most empty spots an order may hold, well past any real one: each is a
+ * play every time it comes up.
+ */
+const MAX_EMPTY_SPOTS = 25
+
+/**
+ * `sides` without the empty spots the game cannot take as outs: those of a
+ * lineup saved under rules that are no longer the game's, and those of an
+ * order with no batter or too many of them, which a replay would never play
+ * through (`validateRoster` refuses it). Whoever was due stays due.
+ */
+export function withAllowedSpots(
+  sides: GameSetup['sides'],
+  rules: GameRulesForGame
+): GameSetup['sides'] {
+  const allowed = (side: GameSetup['sides'][Side]): typeof side => {
+    const { battingOrder, battingIndex } = side
+    const order = battingOrder.filter(id => !isEmptySpot(id))
+    const empty = battingOrder.length - order.length
+    const played =
+      rules.rules.shortLineup === 'automaticOut' &&
+      order.length > 0 &&
+      empty <= MAX_EMPTY_SPOTS
+    if (empty === 0 || played) return side
+    const ahead = battingOrder.slice(0, battingIndex).filter(isEmptySpot).length
+    return {
+      ...side,
+      battingOrder: order,
+      battingIndex: (battingIndex - ahead) % Math.max(1, order.length)
+    }
+  }
+  return { away: allowed(sides.away), home: allowed(sides.home) }
+}
+
+/**
+ * `order` with a newcomer put in at `index`, between the batters there: he
+ * takes up one empty spot, the next after him or else the last before, so the
+ * order keeps its number of places. `closed` is where that spot was.
+ */
+export function withNewcomer(
+  order: readonly number[],
+  player: number,
+  index: number
+): { order: number[]; closed: number | null } {
+  const next = [...order]
+  next.splice(index, 0, player)
+  const after = next.findIndex((id, at) => at > index && isEmptySpot(id))
+  const spot = after >= 0 ? after : next.findLastIndex(isEmptySpot)
+  if (spot < 0) return { order: next, closed: null }
+  next.splice(spot, 1)
+  return { order: next, closed: spot }
+}
+
 /** Why a setup cannot be played, or undefined when it can. */
 export function validateRoster(
   state: {
@@ -234,12 +337,18 @@ export function validateRoster(
     const member = (id: number): boolean =>
       team.players.includes(id) &&
       state.gameData.players[id]?.teamId === state.gameData.teams[side].id
-    if (!allowIncomplete && team.battingOrder.length === 0)
+    const batters = team.battingOrder.filter(id => !isEmptySpot(id))
+    if (
+      batters.length === 0 &&
+      (!allowIncomplete || team.battingOrder.length > 0)
+    )
       return `${name} needs a lineup.`
+    if (team.battingOrder.length - batters.length > MAX_EMPTY_SPOTS)
+      return `${name} has too many empty spots in the lineup.`
     if (
       !unique(team.players) ||
-      !noNewDuplicates(team.battingOrder, previous?.[side].battingOrder) ||
-      !team.battingOrder.every(member)
+      !noNewDuplicates(batters, previous?.[side].battingOrder) ||
+      !batters.every(member)
     )
       return `${name} has an invalid or duplicate lineup player.`
     // The self-pitch stand-in at P is no member; the position action
@@ -318,6 +427,9 @@ export function applyRoster(
       takers: Record<Side, ReadonlyMap<number, number>>
     }
   | { state?: undefined; error: string; takers?: undefined } {
+  // The rules may have changed since a stored lineup was saved.
+  if (replay)
+    setup = { ...setup, sides: withAllowedSpots(setup.sides, rulesOf(state)) }
   const draft = {
     gameData: { teams: state.gameData.teams, players: setup.players },
     liveData: { boxscore: { teams: setup.sides } }
@@ -334,6 +446,12 @@ export function applyRoster(
     rulesOf(state)
   )
   if (selfPitch != null) return { error: selfPitch }
+  const empty = emptySpotRefusal(
+    setup.sides,
+    state.gameData.teams,
+    rulesOf(state)
+  )
+  if (empty != null) return { error: empty }
   const next = copyGameState(state)
   next.gameData.players = copyState(setup.players)
   prunePendingLineupEvents(next)
@@ -438,6 +556,19 @@ export function applyRoster(
       continue
     }
     const due = before.battingOrder[before.battingIndex]
+    // The due spot emptied, or filled again, where it stands stays due.
+    const now = after.battingOrder[before.battingIndex]
+    if (
+      nextBatter == null &&
+      after.battingOrder.length === before.battingOrder.length &&
+      (isEmptySpot(due) ||
+        (isEmptySpot(now) && !after.battingOrder.includes(due))) &&
+      !(side === activeSide && occupied.includes(now))
+    ) {
+      after.battingIndex = before.battingIndex
+      next.liveData.boxscore.teams[side] = after
+      continue
+    }
     const oldId =
       recordReplacement && side === activeSide
         ? (takers[side].get(due) ?? due)
@@ -487,6 +618,10 @@ export function applyRoster(
     next.awaitingBatter = null
     return { state: next, takers }
   }
+  if (isEmptySpot(team.battingOrder[team.battingIndex])) {
+    emptySpotUp(next, opening)
+    return { state: next, takers }
+  }
   const batter = playerRef(next, team.battingOrder[team.battingIndex])
   if (allowAwaitingBatter && occupied.includes(batter.id)) {
     next.awaitingBatter = startAppearance(next)
@@ -512,6 +647,31 @@ export function applyRoster(
   }
   next.awaitingBatter = null
   return { state: next, takers }
+}
+
+/**
+ * The due spot is empty. A batter who left it with his at-bat under way
+ * finishes it. Otherwise nobody is at bat, and the play that was opened for
+ * him, with what it already holds, becomes the spot's automatic out; before
+ * the game there is no play to keep.
+ */
+function emptySpotUp(state: GameState, opening: boolean): void {
+  const { offense, defense } = state.liveData.linescore
+  const play = state.liveData.plays.currentPlay
+  state.awaitingBatter = null
+  if (opening || play == null) {
+    offense.batter = null
+    state.liveData.plays.currentPlay = null
+    return
+  }
+  if (defense.P != null) play.matchup.pitcher = defense.P
+  const begun = play.playEvents.some(
+    event =>
+      event.isSubstitution !== true && !SETUP_CODES.has(event.details.code)
+  )
+  if (begun) return
+  offense.batter = null
+  play.matchup.batter = { ...NOBODY }
 }
 
 /** Follow the same historical turn when earlier slots move or disappear. */
@@ -562,6 +722,40 @@ export interface Places {
  * saved.
  */
 export function placesTaken(
+  before: readonly number[],
+  after: readonly number[],
+  options: Parameters<typeof placesOf>[2] = {}
+): Places | { error: string } {
+  if (![...before, ...after].some(isEmptySpot))
+    return placesOf(before, after, options)
+  // Each empty spot is a place of its own: the one that kept its number, or
+  // else the next one left, is the same spot, and any other is new.
+  const own = before.map((id, index) => (isEmptySpot(id) ? -1 - index : id))
+  const left = own.filter((id, index) => id < 0 && !isEmptySpot(after[index]))
+  const marked = after.map((id, index) =>
+    !isEmptySpot(id)
+      ? id
+      : isEmptySpot(before[index])
+        ? own[index]
+        : (left.shift() ?? -1 - before.length - index)
+  )
+  const places = placesOf(own, marked, {
+    ...options,
+    due: isEmptySpot(options.due) ? undefined : options.due
+  })
+  if ('error' in places) return places
+  return {
+    // Nobody replaces a man who left his spot empty, nor is anybody replaced
+    // by the man who fills one.
+    takers: new Map(
+      [...places.takers].filter(([gone, came]) => gone >= 0 && came >= 0)
+    ),
+    order: places.order.map(id => (id < 0 ? EMPTY_SPOT : id))
+  }
+}
+
+/** `placesTaken`, with every empty spot under a negative id of its own. */
+function placesOf(
   before: readonly number[],
   after: readonly number[],
   {
@@ -632,6 +826,12 @@ export function placesTaken(
     for (const { left, came } of gaps.values()) {
       if (came.length === 0 || left.length === 0) continue
       if (pass > 0 && came.length !== left.length) continue
+      // More came in than left: a new empty spot takes nobody's place.
+      while (came.length > left.length) {
+        const empty = came.findLastIndex(id => id < 0)
+        if (empty < 0) break
+        came.splice(empty, 1)
+      }
       if (came.length > left.length) {
         const runner = onBase.find(id => id != null && left.includes(id))
         if (runner != null) return unrun(runner)
@@ -645,7 +845,8 @@ export function placesTaken(
           ? left
           : [
               ...left.filter(id => id === due && !running(id)),
-              ...left.filter(id => id !== due && !running(id)),
+              ...left.filter(id => id >= 0 && id !== due && !running(id)),
+              ...left.filter(id => id < 0),
               ...left.filter(running)
             ]
       came.forEach((id, index) => {
@@ -659,7 +860,7 @@ export function placesTaken(
     (id): id is number => id != null && removed.includes(id) && !takers.has(id)
   )
   if (runners.length > 0) {
-    const free = newcomers.filter(id => !taken(id))
+    const free = newcomers.filter(id => id >= 0 && !taken(id))
     if (runners.length > 1 || free.length !== 1) return unrun(runners[0])
     const [runner] = runners
     const [man] = free
@@ -676,8 +877,8 @@ export function placesTaken(
       man
     )
   }
-  const added = newcomers.filter(id => !taken(id))
-  const dropped = removed.filter(id => !takers.has(id))
+  const added = newcomers.filter(id => id >= 0 && !taken(id))
+  const dropped = removed.filter(id => id >= 0 && !takers.has(id))
   if (added.length > 0 && dropped.length > 0 && added.length !== dropped.length)
     return {
       error: `Put ${name(added[0])} in the place of the man he replaces.`
@@ -1111,7 +1312,10 @@ function sideChanges(
     ...now.battingOrder
   ].filter(
     (id, i, all): id is number =>
-      id != null && id !== SELF_PITCH_ID && all.indexOf(id) === i
+      id != null &&
+      id !== SELF_PITCH_ID &&
+      !isEmptySpot(id) &&
+      all.indexOf(id) === i
   )
   for (const id of ids) {
     const position = positionOf(now, id)
@@ -1190,7 +1394,7 @@ function sideChanges(
 
   // The order changed other than by who came in and who left.
   const stayed = (order: number[], other: number[]): number[] =>
-    order.filter(id => other.includes(id))
+    order.filter(id => !isEmptySpot(id) && other.includes(id))
   const kept = stayed(was.battingOrder, now.battingOrder)
   const moved = stayed(now.battingOrder, was.battingOrder).filter(
     (id, index) => kept[index] !== id
@@ -1334,9 +1538,20 @@ export function overrideOf(state: GameState): Override {
   }
 }
 
+/** Nobody is up: the spot due is empty, and its out waits for the next play. */
+export function emptySpotWaits(state: GameState): boolean {
+  const { battingOrder, battingIndex } =
+    state.liveData.boxscore.teams[battingSide(state)]
+  return (
+    state.liveData.plays.currentPlay == null &&
+    isEmptySpot(battingOrder[battingIndex])
+  )
+}
+
 /**
  * Sets the inning, the score, the count, the batter, the pitcher and the
- * bases. The count stays short of the game's walk and strikeout.
+ * bases. The count stays short of the game's walk and strikeout. With no
+ * batter named while an empty spot waits, that spot stays due.
  */
 export function applyOverride(
   state: GameState,
@@ -1364,20 +1579,42 @@ export function applyOverride(
   const opponent: Side = draft.top ? 'home' : 'away'
   const team = next.liveData.boxscore.teams[side]
   const defense = next.liveData.boxscore.teams[opponent]
-  if (draft.batter == null || !team.battingOrder.includes(draft.batter))
+  // A batter who left his spot empty finishes his at-bat from it.
+  const leaving =
+    draft.batter != null &&
+    !team.battingOrder.includes(draft.batter) &&
+    isEmptySpot(team.battingOrder[team.battingIndex]) &&
+    draft.top === state.liveData.linescore.isTopInning &&
+    draft.inning === state.liveData.linescore.currentInning &&
+    state.liveData.plays.currentPlay?.matchup.batter.id === draft.batter
+  const waiting =
+    draft.batter == null &&
+    draft.top === state.liveData.linescore.isTopInning &&
+    draft.inning === state.liveData.linescore.currentInning &&
+    emptySpotWaits(state)
+  if (
+    !waiting &&
+    (draft.batter == null ||
+      (!leaving && !team.battingOrder.includes(draft.batter)))
+  )
     return { error: 'Choose a batter from the batting team lineup.' }
   const batterIndex =
-    draft.batterIndex ?? team.battingOrder.indexOf(draft.batter)
+    draft.batterIndex ??
+    (leaving || draft.batter == null
+      ? team.battingIndex
+      : team.battingOrder.indexOf(draft.batter))
   if (
     !bounded(batterIndex, 0, team.battingOrder.length - 1) ||
-    team.battingOrder[batterIndex] !== draft.batter
+    (leaving || waiting
+      ? batterIndex !== team.battingIndex
+      : team.battingOrder[batterIndex] !== draft.batter)
   )
     return { error: 'Choose a matching batting-order slot.' }
   const runners = draft.bases.filter((id): id is number => id != null)
   if (
     draft.bases.length !== 3 ||
     !unique(runners) ||
-    runners.includes(draft.batter) ||
+    (draft.batter != null && runners.includes(draft.batter)) ||
     !runners.every(id => team.players.includes(id))
   )
     return {
@@ -1420,7 +1657,7 @@ export function applyOverride(
   }
   updateDefense(next)
   const play = next.liveData.plays.currentPlay
-  if (play == null || changedHalf) {
+  if (play == null || changedHalf || draft.batter == null) {
     // A new appearance: the count is the override's, with no courtesy foul used.
     resetCourtesyFouls(next)
     startAppearance(next)
@@ -1540,7 +1777,12 @@ export function freshGame(
       },
       boxscore: {
         // A setup fields only the game's positions.
-        teams: copyState(defensesWithin(setup.sides, positionsFor(rules.rules)))
+        teams: copyState(
+          defensesWithin(
+            withAllowedSpots(setup.sides, rules),
+            positionsFor(rules.rules)
+          )
+        )
       },
       plays: { allPlays: [], currentPlay: null }
     },

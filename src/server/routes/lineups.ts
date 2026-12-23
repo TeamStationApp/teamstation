@@ -37,6 +37,7 @@ import type { Problem, ScoringAction } from '../../common/scoring/actions'
 import { rulesOf } from '../../common/scoring/gameRules'
 import { addPlayer, pitchThrown } from '../../common/scoring/lineup'
 import {
+  firstBatterOf,
   type Lineup,
   NO_DEFAULT_LINEUP,
   placeholderSidesOf
@@ -59,8 +60,10 @@ import {
 import { startingSetup, teamsOf } from '../../common/scoring/startingSetup'
 import {
   ALL_POSITIONS,
+  EMPTY_SPOT,
   type GameSetup,
   type GameState,
+  isEmptySpot,
   positionsFor,
   setupOf,
   type Side
@@ -611,7 +614,7 @@ export function lineupRoutes(
         (pregameOnly
           ? {
               side: 'away' as const,
-              gumboId: lineups.away.current?.batters[0]?.gumboId ?? null
+              gumboId: firstBatterOf(lineups.away.current)?.gumboId ?? null
             }
           : null)
       const atBatUser =
@@ -1112,7 +1115,9 @@ function sideActions(
     ids.push(id)
   }
   team.players = ids
-  team.battingOrder = body.battingOrder.map(index => ids[index])
+  team.battingOrder = body.battingOrder.map(index =>
+    isEmptySpot(index) ? EMPTY_SPOT : ids[index]
+  )
   team.defense = Object.fromEntries(
     positionsFor(rulesOf(state).rules).map(position => {
       const index = body.defense[position]
@@ -1183,7 +1188,8 @@ async function djBatters(
         person.gumboId == null ? [] : [person.gumboId]
       )
     )
-    return lineup.batters.map(person => {
+    const batters = lineup.batters.filter(person => person.empty !== true)
+    return batters.map(person => {
       const userId =
         person.gumboId == null ? null : accounts.get(person.gumboId)!
       return {

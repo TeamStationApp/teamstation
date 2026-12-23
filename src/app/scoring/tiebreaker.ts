@@ -1,6 +1,6 @@
 import { baseIds, battingSide } from '../../common/scoring/rules'
 import { untouchedAutomaticRunner } from '../../common/scoring/session'
-import type { GameState } from '../../common/scoring/state'
+import { type GameState, isEmptySpot } from '../../common/scoring/state'
 
 /**
  * Who stands on each base as a runner is placed by hand: the automatic runner
@@ -40,5 +40,5 @@ export function recentRunnerIds(state: GameState): number[] {
   return Array.from(
     { length: order.length },
     (_, offset) => order[(start - offset + order.length) % order.length]
-  ).filter(id => id !== batter && !occupied.includes(id))
+  ).filter(id => id !== batter && !isEmptySpot(id) && !occupied.includes(id))
 }

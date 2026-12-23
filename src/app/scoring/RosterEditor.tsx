@@ -51,12 +51,13 @@ import {
   type StagedRunner
 } from '../../common/scoring/rosterCommands'
 import { rosterError } from '../../common/scoring/rules'
+import { withNewcomer } from '../../common/scoring/session'
 import {
   appearedIn,
   reconcileRoster,
   type ScoringRosterEntry
 } from '../../common/scoring/startingSetup'
-import { setupOf } from '../../common/scoring/state'
+import { EMPTY_SPOT, isEmptySpot, setupOf } from '../../common/scoring/state'
 import type { Unrostered } from '../../common/unroster'
 import { userIdOfGumbo } from '../../common/userId'
 import { ButtonIcon } from '../components/ButtonIcon'
@@ -933,6 +934,18 @@ export function RosterEditor({
     { boundary = false, dropped: isDrop } = {}
   ) => {
     if (!team.players.includes(id)) return
+    if (!team.battingOrder.includes(id)) {
+      // He takes up an empty spot, if there is one.
+      const { order } = withNewcomer(
+        team.battingOrder,
+        id,
+        Math.max(0, Math.min(index, team.battingOrder.length))
+      )
+      edit(next => {
+        next.liveData.boxscore.teams[side].battingOrder = order
+      }, isDrop)
+      return
+    }
     edit(next => {
       const order = next.liveData.boxscore.teams[side].battingOrder
       const old = order.indexOf(id)
@@ -956,6 +969,25 @@ export function RosterEditor({
       list.battingOrder = list.battingOrder.filter(player => player !== id)
     }, isDrop)
   }
+  /**
+   * A batter leaves the game with no substitute: his slot is an out each time
+   * it comes up, and his position is empty, for the field to ask for.
+   */
+  const leaveGame: RosterMoves['leaveGame'] = index => {
+    edit(next => {
+      const list = next.liveData.boxscore.teams[side]
+      const id = list.battingOrder[index]
+      list.battingOrder[index] = EMPTY_SPOT
+      for (const position of ALL_POSITIONS)
+        if (list.defense[position] === id) list.defense[position] = null
+    })
+  }
+  const removeSpot: RosterMoves['removeSpot'] = index => {
+    edit(next => {
+      next.liveData.boxscore.teams[side].battingOrder.splice(index, 1)
+    })
+  }
+  const emptySpots = rulesOf(draft).rules.shortLineup === 'automaticOut'
   // From the first pitch the lineup can't be reordered by insertion or have
   // players removed (no Clear and no X): a player dropped on a row replaces
   // the batter in that slot, and a late arrival can still be added at the end.
@@ -964,7 +996,7 @@ export function RosterEditor({
    * Puts `id` in slot `index`: a bench player replaces the man there, who
    * goes back to the roster; a man already in the order swaps slots with him.
    */
-  const replace = (id: number, index: number): void => {
+  const replace: RosterMoves['replace'] = (id, index, isDrop = true) => {
     if (!team.players.includes(id)) return
     edit(next => {
       const order = next.liveData.boxscore.teams[side].battingOrder
@@ -972,7 +1004,20 @@ export function RosterEditor({
       const old = order.indexOf(id)
       if (old >= 0) order[old] = order[index]
       order[index] = id
-    }, true)
+    }, isDrop)
+  }
+  /**
+   * The first empty spot takes a player who is added, coming in as it goes;
+   * else he goes at the order's end.
+   */
+  const add: RosterMoves['add'] = (id, isDrop) => {
+    const empty = team.battingOrder.findIndex(isEmptySpot)
+    if (empty >= 0) replace(id, empty, false)
+    else
+      place(id, team.battingOrder.length, {
+        boundary: isDrop,
+        dropped: isDrop
+      })
   }
   /** Clear: the side bats nobody; every player stays on the roster. */
   const clearLineup = (): void => {
@@ -995,7 +1040,10 @@ export function RosterEditor({
   const moves: RosterMoves = {
     place,
     replace,
+    add,
     remove,
+    leaveGame,
+    removeSpot,
     clearLineup,
     field: (player, position) => {
       if (!team.players.includes(player)) return
@@ -1505,15 +1553,26 @@ export function RosterEditor({
                   onPlanChange?.(next)
                 }}
                 onDrop={(player, index, edge) => {
-                  if (locked) replace(player, index)
+                  // The plan has no row for an empty spot.
+                  const slot = team.battingOrder.indexOf(planBatters[index]?.id)
+                  const at = slot < 0 ? index : slot
+                  if (locked) replace(player, at)
                   else
-                    place(player, index + (edge === 'after' ? 1 : 0), {
+                    place(player, at + (edge === 'after' ? 1 : 0), {
                       boundary: true,
                       dropped: true
                     })
                 }}
                 onReorder={(id, delta) => {
-                  place(id, team.battingOrder.indexOf(id) + delta)
+                  // Past any empty spots, which the plan does not show.
+                  const batters = planBatters.map(batter => batter.id)
+                  const to = batters.at(
+                    Math.max(
+                      0,
+                      Math.min(batters.length - 1, batters.indexOf(id) + delta)
+                    )
+                  )
+                  if (to != null) place(id, team.battingOrder.indexOf(to))
                 }}
                 locked={locked}
                 redraws={redraws}
@@ -1534,6 +1593,8 @@ export function RosterEditor({
               roomToCome={roomToCome}
               atOnce={dropped.has(draft)}
               moves={moves}
+              emptySpots={emptySpots}
+              batting={side === battingSide(draft)}
               positions={fielding}
               onHelp={() => {
                 setHelping(true)
@@ -2098,7 +2159,11 @@ function NextBatter({
   return (
     <View style={{ gap: 6 }}>
       <Text style={text}>Choose Next Batter</Text>
-      <LeavingCards ids={order} atOnce={atOnce} gap={6}>
+      <LeavingCards
+        ids={order.filter(id => !isEmptySpot(id))}
+        atOnce={atOnce}
+        gap={6}
+      >
         {id => (
           <ScoringPlayerCard
             label={`Next batter ${names[id].fullName}`}
