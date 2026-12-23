@@ -2,7 +2,14 @@ import { expect } from 'chai'
 import { Platform } from 'react-native'
 
 import { propsOf } from './fiberProps'
-import { endLeavingDialogs, preferMotion, settle, unmount } from './gameFormDom'
+import {
+  endLeavingDialogs,
+  find,
+  preferMotion,
+  press,
+  settle,
+  unmount
+} from './gameFormDom'
 
 /** jsdom's own `offsetParent`, `offsetHeight` and `getBoundingClientRect`. */
 const proto = (): HTMLElement => window.HTMLElement.prototype
@@ -113,5 +120,33 @@ export async function errorComesAndGoes(
     expect(line.isConnected).equals(false)
   } finally {
     for (const one of undo.reverse()) one()
+  }
+}
+
+/**
+ * Checks, with Reduce Motion on, that why a page could not load is not said
+ * over the page that Retry then loads. `open` draws the page, whose first
+ * load fails.
+ */
+export async function loadErrorGoesWithRetry(
+  open: () => Promise<void>
+): Promise<void> {
+  const undo = preferMotion(true)
+  const said = (): string[] =>
+    [...document.querySelectorAll('[role="alert"]')]
+      .filter(node => node.closest('[aria-hidden="true"]') == null)
+      .map(node => node.textContent!)
+      .filter(words => words !== '')
+  try {
+    await open()
+    expect(said()).length(1)
+    await press('Retry')
+    await settle(20)
+    // Loaded, well within the time a line that goes would stay.
+    expect(find('Retry')).equals(undefined)
+    expect(document.querySelector('[role="progressbar"]')).equals(null)
+    expect(said()).deep.equals([])
+  } finally {
+    undo()
   }
 }

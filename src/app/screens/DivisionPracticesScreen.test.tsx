@@ -18,7 +18,12 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { errorComesAndGoes, onPhone, stackAround } from '../../test/revealDom'
+import {
+  errorComesAndGoes,
+  loadErrorGoesWithRetry,
+  onPhone,
+  stackAround
+} from '../../test/revealDom'
 import {
   dividedRows,
   lineColor,
@@ -752,6 +757,19 @@ describe('division practice settings', () => {
         await remove()
       }
     )
+  })
+
+  it('says no more why it could not load once Retry has loaded it', async () => {
+    const { client } = fixture()
+    const load = client.practiceSettings.bind(client)
+    let reads = 0
+    client.practiceSettings = async id => {
+      if (reads++ === 0) throw new Error('Connection lost')
+      return await load(id)
+    }
+    await loadErrorGoesWithRetry(async () => {
+      await show(client)
+    })
   })
 
   it('serializes rapid edits, recovers from a rejected write and retries loading', async () => {

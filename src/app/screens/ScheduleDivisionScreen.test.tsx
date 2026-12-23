@@ -24,6 +24,7 @@ import {
   boxIn,
   errorComesAndGoes,
   layOutEach,
+  loadErrorGoesWithRetry,
   onPhone,
   stackAround,
   visibleOf
@@ -527,6 +528,12 @@ describe('a division of the next schedule', () => {
     await unmount()
     await show(fakeClient(null).client)
     expect(text()).includes('no longer part of the league')
+  })
+
+  it('says no more why it could not load once Retry has loaded it', async () => {
+    await loadErrorGoesWithRetry(async () => {
+      await show(fakeClient(new Error('down')).client)
+    })
   })
 
   it('adds window periods with end dates, sets their hours, and removes one', async () => {

@@ -153,7 +153,6 @@ export function VenueScreen({
   const theme = useTheme()
   const styles = getStyles(theme)
   const [error, setError] = useState('')
-  const errorLine = useErrorLine(error)
   // Set by claims, claim decisions and field adds; the settings' saves are
   // ordered by their queue and lock nothing.
   const [busy, setBusy] = useState(false)
@@ -183,6 +182,7 @@ export function VenueScreen({
   })
   const { mark, outside, save, snapshot } = venue
   const detail = venue.latest
+  const errorLine = useErrorLine(error, detail != null)
   // A week's field low on the screen scrolls above a phone's keyboard.
   const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const scrollToKeyboard = useMemo(() => scrollPageToKeyboard(page), [])

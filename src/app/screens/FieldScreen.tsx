@@ -169,7 +169,6 @@ export function FieldScreen({
   const theme = useTheme()
   const styles = getStyles(theme)
   const [error, setError] = useState('')
-  const errorLine = useErrorLine(error)
   const [revision, setRevision] = useState(0)
   const [name, setName] = useState('')
   const [savingName, setSavingName] = useState(false)
@@ -233,6 +232,7 @@ export function FieldScreen({
   const field: VenueField | undefined = venue?.fields.find(
     item => item.id === fieldId
   )
+  const errorLine = useErrorLine(error, field != null)
   // The field's hours as windows, the same array while their parts are:
   // each week keeps its hours, and draws nothing, as the name is typed.
   const ownWindows = field?.windows

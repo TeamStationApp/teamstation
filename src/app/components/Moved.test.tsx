@@ -1,23 +1,25 @@
+/* eslint-disable @typescript-eslint/unbound-method -- Retain accessibility functions for restoration. */
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { AccessibilityInfo, Pressable, Text, View } from 'react-native'
 
 import { copyOf, type FadingCopyState } from '../../test/fadingCopy'
+import { propsOf } from '../../test/fiberProps'
 import { mount, preferMotion, settle, unmount } from '../../test/gameFormDom'
 import { onPhone } from '../../test/revealDom'
 import { ActionRow } from './ActionRow'
+import { CrossFade } from './CrossFade'
 import { DateRangePicker } from './DateRangePicker'
 import {
   CarriedFade,
-  GoesWhole,
   Moved,
   MoveScope,
   nextFrame,
-  useErrorLine
+  useErrorLine,
+  useMoved
 } from './Moved'
-import { MOVE_FADE_MS } from './presenceMotion'
-import { Reveal } from './Reveal'
+import { MOVE_FADE, MOVE_FADE_MS } from './presenceMotion'
 
 describe('what moves with a page', () => {
   let undo: Array<() => void> = []
@@ -45,49 +47,12 @@ describe('what moves with a page', () => {
     expect(find('fading').style.animationName).equals('FadeIn')
   })
 
-  it('takes what it holds away as it stands, playing no exit in it', async () => {
-    undo.push(preferMotion(true))
-    let show: (held: boolean) => void = () => undefined
-    function Page({ whole }: { whole: boolean }): React.ReactElement {
-      const [held, setHeld] = React.useState(true)
-      show = setHeld
-      const lines = (
-        <Reveal testID="line">
-          <Text>One line</Text>
-        </Reveal>
-      )
-      return (
-        <View testID="page">
-          {held && (
-            <View testID="holder">
-              {whole ? <GoesWhole>{lines}</GoesWhole> : lines}
-            </View>
-          )}
-        </View>
-      )
-    }
-    for (const whole of [false, true]) {
-      await mount(<Page whole={whole} />)
-      const holder = find('holder')
-      const line = find('line')
-      await act(async () => {
-        show(false)
-      })
-      expect(holder.isConnected).equals(false)
-      // Its own exit empties the line, for a copy that fades on its own.
-      expect(line.textContent === 'One line', `whole: ${whole}`).equals(false)
-      expect(holder.contains(line)).equals(!whole)
-      if (whole) expect(holder.textContent).equals('One line')
-      await unmount()
-    }
-  })
-
   it('keeps an error line while what went with it fades, only with Reduce Motion on', async () => {
     let say: (error: string) => void = () => undefined
     function Line(): React.ReactElement {
       const [error, setError] = React.useState('')
       say = setError
-      return <Text testID="line">{useErrorLine(error)}</Text>
+      return <Text testID="line">{useErrorLine(error, true)}</Text>
     }
     const told = async (error: string): Promise<string | null> => {
       await act(async () => {
@@ -111,17 +76,120 @@ describe('what moves with a page', () => {
     }
   })
 
-  it('leaves what it holds alone on the phones', async () => {
-    undo.push(onPhone())
-    await mount(
-      <GoesWhole>
-        <View testID="inside" />
-      </GoesWhole>
-    )
-    const inside = find('inside')
-    const box = inside.parentElement!
-    await unmount()
-    expect(box.firstElementChild).equals(inside)
+  it('never keeps why a load failed, over what the next load brings', async () => {
+    undo.push(preferMotion(true))
+    let say: (error: string, loaded: boolean) => void = () => undefined
+    function Line(): React.ReactElement {
+      const [[error, loaded], set] = React.useState(['', false])
+      say = (...next) => {
+        set(next)
+      }
+      return <Text testID="line">{useErrorLine(error, loaded)}</Text>
+    }
+    await mount(<Line />)
+    const told = async (error: string, loaded: boolean): Promise<string> => {
+      await act(async () => {
+        say(error, loaded)
+      })
+      return find('line').textContent!
+    }
+    expect(await told('Could not load', false)).equals('Could not load')
+    expect(await told('', false)).equals('')
+    expect(await told('', true)).equals('')
+    // One the page drew stays, but not through a load of the page anew.
+    expect(await told('Refused', true)).equals('Refused')
+    expect(await told('', true)).equals('Refused')
+    expect(await told('', false)).equals('')
+    expect(await told('', true)).equals('')
+  })
+
+  /** Draws what `inside` holds in a scope, whose arrangement `change` sets. */
+  async function openScope(
+    inside: React.ReactElement
+  ): Promise<(arrangement: string) => Promise<void>> {
+    let draw: (arrangement: string) => void = () => undefined
+    function Page(): React.ReactElement {
+      const [arrangement, set] = React.useState('')
+      draw = set
+      return <MoveScope arrangement={arrangement}>{inside}</MoveScope>
+    }
+    await mount(<Page />)
+    return async arrangement => {
+      await act(async () => {
+        draw(arrangement)
+      })
+    }
+  }
+
+  it('draws what may move for a change of the page only with Reduce Motion on, and only then looks for fades', async () => {
+    for (const reduced of [true, false]) {
+      undo.push(preferMotion(reduced))
+      let draws = 0
+      const Probe = (): React.ReactElement => {
+        draws++
+        return <View testID="probe" />
+      }
+      const Holder = (): React.ReactElement => {
+        useMoved()
+        return <Probe />
+      }
+      const change = await openScope(
+        <>
+          <Holder />
+          <CarriedFade id="words">
+            <Text>words</Text>
+          </CarriedFade>
+        </>
+      )
+      const page = find('probe').parentElement! as unknown as {
+        querySelectorAll: (selector: string) => unknown
+      }
+      let looks = 0
+      const look = page.querySelectorAll.bind(page)
+      page.querySelectorAll = (selector: string) => {
+        looks++
+        return look(selector)
+      }
+      const drawn = draws
+      const [words] = propsOf(CrossFade)
+      await change('a')
+      expect(draws > drawn, `reduced: ${reduced}`).equals(reduced)
+      expect(propsOf(CrossFade)[0] !== words).equals(reduced)
+      expect(looks).equals(reduced ? 1 : 0)
+      await unmount()
+    }
+  })
+
+  it('takes Reduce Motion turned on or off for no change of the page', async () => {
+    const { isReduceMotionEnabled, addEventListener } = AccessibilityInfo
+    let hear: (reduced: boolean) => void = () => undefined
+    AccessibilityInfo.isReduceMotionEnabled = async () => false
+    AccessibilityInfo.addEventListener = ((_: string, handler: typeof hear) => {
+      hear = handler
+      return { remove: () => undefined }
+    }) as typeof addEventListener
+    undo.push(() => {
+      AccessibilityInfo.isReduceMotionEnabled = isReduceMotionEnabled
+      AccessibilityInfo.addEventListener = addEventListener
+    })
+    const seen: unknown[] = []
+    function Probe(): null {
+      seen.push(useMoved())
+      return null
+    }
+    const change = await openScope(<Probe />)
+    await change('a')
+    for (const reduced of [true, false])
+      await act(async () => {
+        hear(reduced)
+      })
+    expect(seen.length).greaterThan(2)
+    expect(new Set(seen)).deep.equals(new Set([undefined]))
+    await act(async () => {
+      hear(true)
+    })
+    await change('b')
+    expect(seen.at(-1)).equals(MOVE_FADE)
   })
 
   it('waits for the next frame on the web, and not at all on the phones', async () => {
@@ -350,15 +418,9 @@ describe('what moves with a page', () => {
           return true
         })
         .map(node => node.textContent!)
-    const fadesAlone = (words: string): boolean => {
-      for (
-        let at: HTMLElement | null = find(words);
-        at != null;
-        at = at.parentElement
-      )
-        if (at.style.animationName === 'FadeIn') return true
-      return false
-    }
+    /** Whether the words just drawn are only starting to fade in. */
+    const fadesAlone = (words: string): boolean =>
+      copyOf(find(words)).opacity < 0.5
 
     it('stay the old ones until the card that moves can’t be seen, the new pressed at once', async () => {
       await open()
@@ -381,14 +443,15 @@ describe('what moves with a page', () => {
       for (const reduced of [true, false]) {
         await open(reduced)
         await change('two', 'a', reduced ? 0 : 100)
+        expect(fadesAlone('two')).equals(true)
         await settle(40)
         expect(seen()).includes('two')
-        expect(fadesAlone('two')).equals(true)
         // So do words that change with nothing else on the page.
         await settle(300)
+        expect(copyOf(find('two')).opacity).equals(1)
         await change('three', 'a')
-        await settle(40)
         expect(fadesAlone('three')).equals(true)
+        expect(copyOf(find('two')).leaving).equals(true)
         await unmount()
       }
     })
@@ -422,9 +485,9 @@ describe('what moves with a page', () => {
       await change('two', 'a', 100)
       await hide()
       await change('three', 'b')
+      expect(fadesAlone('three')).equals(true)
       await settle(40)
       expect(seen()).includes('three')
-      expect(fadesAlone('three')).equals(true)
     })
 
     it('leave with a page that goes as its card moves', async () => {
@@ -452,8 +515,11 @@ describe('what moves with a page', () => {
       undo.push(onPhone())
       await open()
       await change('two', 'a', 100)
-      expect(seen()).includes('two')
+      expect(fadesAlone('two')).equals(true)
+      expect(copyOf(find('one')).leaving).equals(true)
       expect(find('two').closest('[aria-hidden="true"]')).equals(null)
+      await settle(40)
+      expect(seen()).includes('two')
     })
   })
 })

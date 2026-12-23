@@ -21,7 +21,11 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { errorComesAndGoes, stackAround } from '../../test/revealDom'
+import {
+  errorComesAndGoes,
+  loadErrorGoesWithRetry,
+  stackAround
+} from '../../test/revealDom'
 import {
   before,
   lineOf,
@@ -394,6 +398,19 @@ describe('the venue screen', () => {
     await settle()
     expect(calls.venue).length(2)
     expect(text()).includes('Example Park')
+  })
+
+  it('says no more why it could not load once Retry has loaded it', async () => {
+    await loadErrorGoesWithRetry(async () => {
+      await mount(
+        <VenueScreen
+          client={fakeClient(new Error('Not found')).client}
+          venueId="ven_demo"
+          onOpenField={() => undefined}
+          onClaimed={() => undefined}
+        />
+      )
+    })
   })
 
   it('draws the venue on a read-only Google map, even for its owner', async () => {

@@ -154,7 +154,7 @@ export function DivisionPracticesScreen({
   const [fields, setFields] = useState<Field[]>([])
   const [division, setDivision] = useState<{ name: string; start: string }>()
   const [error, setError] = useState('')
-  const errorLine = useErrorLine(error)
+  const errorLine = useErrorLine(error, settings != null && division != null)
   const [retry, setRetry] = useState(0)
   const [picking, setPicking] = useState(false)
   const [length, setLength] = useState(false)

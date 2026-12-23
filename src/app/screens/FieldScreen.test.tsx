@@ -23,7 +23,12 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { errorComesAndGoes, stackAround, visibleOf } from '../../test/revealDom'
+import {
+  errorComesAndGoes,
+  loadErrorGoesWithRetry,
+  stackAround,
+  visibleOf
+} from '../../test/revealDom'
 import {
   before,
   dividedRows,
@@ -305,6 +310,21 @@ describe('the field screen', () => {
     expect(text()).includes('This field has been deleted')
     await press('Back to venue')
     expect(gone).equals(1)
+  })
+
+  it('says no more why it could not load once Retry has loaded it', async () => {
+    const { client } = heldClient(owned())
+    const load = client.venue.bind(client)
+    let reads = 0
+    client.venue = async id => {
+      if (reads++ === 0) throw new Error('down')
+      return await load(id)
+    }
+    await loadErrorGoesWithRetry(async () => {
+      await mount(
+        <FieldScreen client={client} venueId="ven_demo" fieldId="fld_one" />
+      )
+    })
   })
 
   it('reads only for someone who does not own the venue', async () => {

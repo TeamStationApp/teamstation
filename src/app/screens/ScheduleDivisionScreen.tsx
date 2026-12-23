@@ -176,7 +176,7 @@ export function ScheduleDivisionScreen({
   const styles = getStyles(theme)
   const [division, setDivision] = useState<SetupDivision | null>()
   const [error, setError] = useState('')
-  const errorLine = useErrorLine(error)
+  const errorLine = useErrorLine(error, division != null)
   const [busy, setBusy] = useState(false)
   const [setup, setSetup] = useState<ScheduleSetup>()
   const [picking, setPicking] = useState(false)

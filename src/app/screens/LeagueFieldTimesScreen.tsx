@@ -22,12 +22,7 @@ import { CardThemeScope } from '../components/ActionRow'
 import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
 import { DateWindowsEditor } from '../components/DateWindowsEditor'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
-import {
-  dateArrangement,
-  GoesWhole,
-  Moved,
-  MoveScope
-} from '../components/Moved'
+import { dateArrangement, Moved, MoveScope } from '../components/Moved'
 import {
   FADE_IN,
   FADE_OUT,
@@ -367,22 +362,20 @@ export function LeagueFieldTimesScreen({
         {/* The editor's own cards and pill move and ease their heights. */}
         <Reveal shown={record!.windows != null} gapBefore={gap}>
           {record!.windows != null && (
-            <GoesWhole>
-              <DateWindowsEditor
-                replaced={redrawn}
-                label="League hours"
-                value={record!.windows}
-                empty={NO_LEAGUE_WINDOWS}
-                saving={league.pending != null && 'windows' in league.pending}
-                scrollToKeyboard={scrollToKeyboard}
-                onChange={windows => {
-                  // Once Use league hours is off, a save its week asks is
-                  // dropped.
-                  if (league.snapshot()?.windows == null) return
-                  save({ windows })
-                }}
-              />
-            </GoesWhole>
+            <DateWindowsEditor
+              replaced={redrawn}
+              label="League hours"
+              value={record!.windows}
+              empty={NO_LEAGUE_WINDOWS}
+              saving={league.pending != null && 'windows' in league.pending}
+              scrollToKeyboard={scrollToKeyboard}
+              onChange={windows => {
+                // Once Use league hours is off, a save its week asks is
+                // dropped.
+                if (league.snapshot()?.windows == null) return
+                save({ windows })
+              }}
+            />
           )}
         </Reveal>
         <View style={styles.page}>
