@@ -86,6 +86,8 @@ export interface AnalyzeOptions {
 }
 
 const OPAQUE = 0.95
+/** A text still fading in reads from here on: another in its place is a swap. */
+const READS = 0.5
 /** Unchanged frames a slide may hold between two moves (one drawn at a quarter of the sampler's rate). */
 const HOLD = 3
 const GONE = 0.02
@@ -121,10 +123,14 @@ function inViewShare(b: Box, v: MotionSamples['viewport']): number {
   return (w * h) / (b[2] * b[3])
 }
 
-/** Drawn whole, at full strength, in the viewport. */
-function full(b: Box | undefined, v: MotionSamples['viewport']): b is Box {
+/** Drawn whole, at full strength (or `opacity` at least), in the viewport. */
+function full(
+  b: Box | undefined,
+  v: MotionSamples['viewport'],
+  opacity = OPAQUE
+): b is Box {
   return (
-    seen(b, v) && b[4] >= OPAQUE && Math.min(b[5], inViewShare(b, v)) >= 0.9
+    seen(b, v) && b[4] >= opacity && Math.min(b[5], inViewShare(b, v)) >= 0.9
   )
 }
 
@@ -157,6 +163,13 @@ const shown = (t: MotionTrack): string =>
 /** The words a text leaf draws. */
 const words = (t: MotionTrack): string | undefined =>
   t.content ?? (t.text ? t.label : undefined)
+
+/** Whether a track draws other words than the one it replaced. */
+function reworded(s: MotionSamples, track: MotionTrack): boolean {
+  const was = words(s.tracks[track.swapOf!])
+  const now = words(track)
+  return was !== undefined && now !== undefined && was !== now
+}
 
 /**
  * Each track's box in every frame (undefined where it is not on the page),
@@ -192,7 +205,8 @@ export function analyzeMotion(
   const ts = s.frames.map(f => Math.round(f.t))
   const all = seriesOf(s)
   // A track whose element changed its text or name at full strength in one
-  // frame, by the track it replaced: the frame it was replaced in.
+  // frame, by the track it replaced: the frame it was replaced in. A text may
+  // have been fading in still, as a clock's that ticks in a fade's last frame.
   const swaps = new Map<string, number>()
   for (const [id, track] of Object.entries(s.tracks)) {
     const was = track.swapOf === undefined ? undefined : all.get(track.swapOf)
@@ -201,7 +215,7 @@ export function analyzeMotion(
     if (
       was !== undefined &&
       i > 0 &&
-      full(was[i - 1], v) &&
+      full(was[i - 1], v, reworded(s, track) ? READS : OPAQUE) &&
       was[i] === undefined &&
       full(now[i], v)
     )
@@ -283,7 +297,30 @@ export function analyzeMotion(
           detail: `${name} appeared at full opacity in one frame`
         })
       } else if (!seen(a, v) && seen(b, v)) fadedIn = i
-      const goesOff = hidden(b, a)
+      // Whole, then wholly cut by what holds it in the next frame, far from
+      // where it stood and with no move before: put elsewhere, not slid off
+      // with what moves beside it (a tab's page, past the edge it stood at),
+      // nor covered as the edge of what holds it passes over it.
+      const cut =
+        full(a, v) &&
+        b?.[5] === 0 &&
+        inViewport(b, v) &&
+        Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1]) > 40 + a[3] &&
+        (series[i - 2] === undefined ||
+          Math.abs(a[0] - series[i - 2]![0]) +
+            Math.abs(a[1] - series[i - 2]![1]) <=
+            0.5) &&
+        ![...all.values()].some(other => {
+          const c = other[i - 1]
+          const d = other[i]
+          return (
+            seen(c, v) &&
+            seen(d, v) &&
+            Math.abs(d[0] - c[0] - (b[0] - a[0])) <= 1 &&
+            Math.abs(d[1] - c[1] - (b[1] - a[1])) <= 1
+          )
+        })
+      const goesOff = hidden(b, a) && !cut
       // Unmounted (or drawn at zero size) now: the mirror of `mounted`.
       const unmounted = absent(b)
       const leaving = unmounted && continues(i - 1, -1)
@@ -350,8 +387,6 @@ export function analyzeMotion(
         if (a[4] <= GONE || b[4] <= GONE) continue
         const d = edgeOf(b, edge) - edgeOf(a, edge)
         if (Math.abs(d) <= jump) continue
-        // Transparent on either side, nobody saw it at both places.
-        if (a[4] <= GONE || b[4] <= GONE) continue
         const step = (k: number): number | undefined => {
           const p = series[k - 1]
           const q = series[k]
