@@ -367,7 +367,17 @@ export function SchedulePreviewScreen({
   // The calendar's pane width. In a sideways scroller nothing caps a
   // column, so the calendar is given the pane's width, or the seven
   // narrowest columns' when that is wider, and its columns share it.
-  const [paneWidth, setPaneWidth] = useState(0)
+  // The calendar waits for it, read as the pane is first drawn and before
+  // that is painted: drawn narrower first, it would be thousands of pixels
+  // taller, and ease to its height with the buttons under it.
+  const [paneWidth, setPaneWidth] = useState<number>()
+  const measurePane = useCallback(
+    (pane: React.ComponentRef<typeof View> | null): void => {
+      const node = pane as unknown as HTMLElement | null
+      if (node != null) setPaneWidth(width => width ?? node.offsetWidth)
+    },
+    []
+  )
   // How tall the pinned tabs and filter rows are: each week's header sticks
   // just under them until the next week's header takes its place.
   const [pinnedHeight, setPinnedHeight] = useState(0)
@@ -649,7 +659,7 @@ export function SchedulePreviewScreen({
     )
   }
   const calendarWidth = Math.max(
-    paneWidth,
+    paneWidth ?? 0,
     theme.rem(7 * COLUMN_REM + 6 * COLUMN_GAP_REM)
   )
   // On the web a week's header is sticky under the pinned rows, within its
@@ -873,27 +883,30 @@ export function SchedulePreviewScreen({
                     </Reveal>
                     {tab === 'schedule' ? (
                       <View
+                        ref={measurePane}
                         onLayout={event => {
                           setPaneWidth(event.nativeEvent.layout.width)
                         }}
                       >
-                        <Reveal resizes swaps>
-                          <CrossFade id={drawn}>
-                            {weeks.length === 0 ? (
-                              <Text style={styles.meta}>
-                                No games match these filters.
-                              </Text>
-                            ) : (
-                              <PreviewCalendar
-                                weeks={weeks}
-                                width={calendarWidth}
-                                scrollX={scrollX}
-                                headPin={weekHeadPin}
-                                box={box}
-                              />
-                            )}
-                          </CrossFade>
-                        </Reveal>
+                        {paneWidth != null && (
+                          <Reveal resizes swaps>
+                            <CrossFade id={drawn}>
+                              {weeks.length === 0 ? (
+                                <Text style={styles.meta}>
+                                  No games match these filters.
+                                </Text>
+                              ) : (
+                                <PreviewCalendar
+                                  weeks={weeks}
+                                  width={calendarWidth}
+                                  scrollX={scrollX}
+                                  headPin={weekHeadPin}
+                                  box={box}
+                                />
+                              )}
+                            </CrossFade>
+                          </Reveal>
+                        )}
                       </View>
                     ) : (
                       shownOption != null && (
