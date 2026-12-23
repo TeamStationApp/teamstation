@@ -875,6 +875,84 @@ describe('import API v1', function () {
     ])
   })
 
+  it('appends after a play sent ending in its close and a half ended by hand', async function () {
+    const isFlow = (
+      action: Record<string, unknown> | undefined,
+      kind: string
+    ): boolean => action?.type === 'gameFlow' && action.kind === kind
+    // The top of the 1st ended by hand after its second play (a run-limit
+    // half), its third batter's at-bat kept: the bottom half follows.
+    expect(actions[6]).deep.equals({ type: 'gameFlow', kind: 'closePlay' })
+    expect(actions[19]).deep.equals({ type: 'pitch', call: 'C' })
+    const sent = bodyOf(
+      await scoredPlays([
+        ...actions.slice(0, 7),
+        { type: 'gameFlow', kind: 'endHalf', keepAtBat: true },
+        ...actions.slice(19)
+      ])
+    )
+    // A play's leading close, and the end of the half after it, moved to the
+    // end of the play before: GameChanger's converter writes a half its
+    // scorer ended before a ball in play had its result that way.
+    const leading = (
+      play: ImportBodyV1['plays'][number] | undefined
+    ): number =>
+      play == null || !isFlow(play.actions[0], 'closePlay')
+        ? 0
+        : isFlow(play.actions[1], 'endHalf')
+          ? 2
+          : 1
+    const ending: ImportBodyV1 = {
+      ...sent,
+      plays: sent.plays.map((play, k) => {
+        const own = k === 0 ? 0 : leading(play)
+        const next = sent.plays[k + 1]
+        const taken = leading(next)
+        return {
+          ...play,
+          actions: [
+            ...play.actions.slice(own),
+            ...(next?.actions.slice(0, taken) ?? [])
+          ],
+          actionTimes: [
+            ...play.actionTimes.slice(own),
+            ...(next?.actionTimes.slice(0, taken) ?? [])
+          ]
+        }
+      })
+    }
+    const split =
+      ending.plays.findIndex(play => isFlow(play.actions.at(-1), 'endHalf')) + 1
+    expect(split).equals(2)
+    expect(isFlow(ending.plays[split - 1].actions.at(-2), 'closePlay')).equals(
+      true
+    )
+    const whole = await imported(ending)
+    const gameId = await newGame()
+    const first = await plays(gameId, {
+      ...ending,
+      plays: ending.plays.slice(0, split)
+    })
+    expect(first.status, JSON.stringify(first.body)).equals(200)
+    // The at-bat in progress holds the close and the end of the half, which
+    // complete no play: the next play is the one after those sent.
+    expect((await rows(gameId)).length).equals(split)
+    const second = await plays(
+      gameId,
+      { ...ending, plays: ending.plays.slice(split) },
+      { method: 'POST' }
+    )
+    expect(second.status, JSON.stringify(second.body)).equals(200)
+    const indexes = async (id: string): Promise<number[]> =>
+      (await rows(id)).map(row => row.atBatIndex)
+    expect(await indexes(gameId)).deep.equals(await indexes(whole))
+    const [appended, once] = [await gameRow(gameId), await gameRow(whole)]
+    expect([appended.away_score, appended.home_score]).deep.equals([
+      once.away_score,
+      once.home_score
+    ])
+  })
+
   /** Record-less plays as the importer stored them, naming every player. */
   const legacyBody = (indexes: readonly number[]): Record<string, unknown> => ({
     mode: 'replace',

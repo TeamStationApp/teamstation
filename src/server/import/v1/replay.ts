@@ -421,15 +421,18 @@ export async function importPlays(
       // next one, so an at-bat in progress with a record of its own is a
       // play the game holds: the next follows it. A record that holds only
       // the close of the play before (a body that ends each play with its
-      // close) is not, and nor is none: the next is the at-bat's own.
+      // close) is not, and nor is none: the next is the at-bat's own. Nor
+      // is one that holds besides only a half ended by hand after that
+      // close (`endHalf`, as a scorer's end of a half recorded before the
+      // ball in play had its result is sent): it completes no play.
       const current = session.picture().current
       const actions = storedRecordOf(current)?.actions ?? []
       const own = actions.filter(
         (action, i) =>
           !(
-            i === 0 &&
             action.type === 'gameFlow' &&
-            action.kind === 'closePlay'
+            ((i === 0 && action.kind === 'closePlay') ||
+              action.kind === 'endHalf')
           )
       )
       const next =
