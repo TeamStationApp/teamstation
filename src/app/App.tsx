@@ -3511,6 +3511,18 @@ function Shell(props: AppProps): React.ReactElement {
           refreshRoles()
           refreshNotifications().catch(() => undefined)
         }}
+        onReopened={onTop(gameId => {
+          // The scorer rises over the settings and takes their place, in the
+          // address too, so Back from it is the game's page.
+          markInPlace(true)
+          intend('forward')
+          writeTop(current => ({
+            ...current,
+            [tab]: [...current[tab].slice(0, -1), { name: 'scoreGame', gameId }]
+          }))
+          refreshRoles()
+          refreshNotifications().catch(() => undefined)
+        })}
         onCancel={pop}
       />
     ) : top.name === 'createGame' ? (

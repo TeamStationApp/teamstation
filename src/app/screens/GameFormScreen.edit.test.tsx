@@ -2,22 +2,26 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 
-import { TeamStationClient } from '../../common/api'
+import { type ReopenConfirmed, TeamStationClient } from '../../common/api'
+import { HttpError } from '../../common/errors'
 import { asGameScheduling, type GameProposal } from '../../common/gameApprovals'
 import type { CreateGroup } from '../../common/groupCreation'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import type { SwapEffect } from '../../common/scoring/playsLost'
+import type { ReopenEffect } from '../../common/scoring/reopenEffect'
 import { pressSchedule, typeSchedule } from '../../test/eventScheduleDom'
 import {
   fill,
   find,
   mount as mountElement,
+  preferMotion,
   press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
-import { CachingClient } from '../sync/cachingClient'
+import { laidOut } from '../../test/laidOut'
+import { CachingClient, OFFLINE_CREATE_MESSAGE } from '../sync/cachingClient'
 import { GameFormScreen, type GameSettingsResult } from './GameFormScreen'
 
 const home = asPublicGroup({
@@ -961,5 +965,370 @@ describe('game settings in the shared game scene', () => {
     expect(f.withdrawn).deep.equals([home.id])
     expect(f.sent).length(0)
     expect(f.saved[0].status).equals('withdrawn')
+  })
+})
+
+describe('reopening from the game settings in the shared game scene', () => {
+  let restores: Array<() => void> = []
+  afterEach(async () => {
+    await unmount()
+    for (const restore of restores) restore()
+    restores = []
+  })
+
+  const QUESTION =
+    'Reopen this game? Its result leaves the standings until the game is ended again.'
+  /** A finished game's scheduling answer, for whoever may score it. */
+  const finished = (
+    effect: ReopenEffect | null,
+    who: { canPropose?: boolean; canSwap?: boolean } = {}
+  ): ReturnType<typeof asGameScheduling> =>
+    asGameScheduling({
+      game,
+      version: 'a'.repeat(64),
+      canPropose: who.canPropose ?? false,
+      withdrawTeamIds: who.canPropose === true ? [home.id, away.id] : [],
+      administeredTeamIds: who.canPropose === true ? [home.id] : [],
+      canSwap: who.canSwap ?? false,
+      plays: { atBats: 5, innings: 2, playsDigest: 'digest', generation: 3 },
+      ...(effect == null ? {} : { reopen: { effect, atBats: 5, innings: 2 } })
+    })
+  interface Asked {
+    gameId: string
+    confirmed: ReopenConfirmed
+    key: string | undefined
+  }
+  /** The settings of a finished game, and what they asked of the server. */
+  async function open(
+    scheduling: ReturnType<typeof asGameScheduling>,
+    answer: () => Promise<void> = async () => undefined
+  ): Promise<{
+    asked: Asked[]
+    reopened: string[]
+    client: TeamStationClient
+  }> {
+    const f = fixture([])
+    f.client.gameScheduling = async () => scheduling
+    const asked: Asked[] = []
+    const reopened: string[] = []
+    f.client.reopenGame = async (gameId, confirmed, key) => {
+      asked.push({ gameId, confirmed, key })
+      await answer()
+      return { status: 'inProgress', generation: 3, reopened: true }
+    }
+    await mountElement(
+      <GameFormScreen
+        client={f.client}
+        mode={{ kind: 'edit', gameId: 'game_demo' }}
+        onSaved={result => f.saved.push(result)}
+        onReopened={id => reopened.push(id)}
+        onCancel={() => undefined}
+      />
+    )
+    await settle()
+    return { asked, reopened, client: f.client }
+  }
+  /** The view that shows or hides the card with this button. */
+  const cardOf = (label: string): HTMLElement => {
+    let node = button(label)
+    while (node.parentElement != null && node.style.marginTop === '')
+      node = node.parentElement
+    return node
+  }
+  const going = (label: string): boolean =>
+    button(label).closest('[aria-hidden="true"]') != null
+
+  it('offers it to a scorer of a finished game, whether or not they schedule it, and to nobody else', async () => {
+    for (const canPropose of [false, true]) {
+      await open(finished('undo', { canPropose }))
+      expect(disabled('Reopen game'), String(canPropose)).equals(false)
+      const labels = [
+        ...document.querySelectorAll<HTMLElement>('[role="button"]')
+      ].map(node => node.getAttribute('aria-label') ?? node.textContent)
+      expect(labels.slice(labels.indexOf('Cancel'))).deep.equals([
+        'Cancel',
+        'Reopen game',
+        ...(canPropose ? ['Withdraw Demo Hawks', 'Withdraw Demo Eagles'] : [])
+      ])
+      await unmount()
+      await open(finished(null, { canPropose }))
+      expect(find('Reopen game'), String(canPropose)).equals(undefined)
+      await unmount()
+    }
+  })
+
+  it('tells a scorekeeper what they may do there: swap, reopen or both', async () => {
+    for (const [effect, canSwap, hint] of [
+      [
+        'undo',
+        true,
+        "As this game's scorekeeper you can swap home and away, or reopen it."
+      ],
+      ['undo', false, "As this game's scorekeeper you can reopen it."],
+      [null, true, "As this game's scorekeeper you can swap home and away."],
+      [null, false, 'You need administrator access to change this game.']
+    ] as const) {
+      await open(finished(effect, { canSwap }))
+      expect(text()).includes(hint)
+      await unmount()
+    }
+  })
+
+  for (const [effect, question] of [
+    ['undo', QUESTION],
+    ['scoreOnly', `${QUESTION} Hits, errors and other totals start again.`],
+    [
+      'deletePlays',
+      `${QUESTION} Hits, errors and other totals start again. The imported plays, 5 at-bats in 2 innings, will be deleted. The score is kept.`
+    ]
+  ] as const)
+    it(`asks first, saying all that ${effect} takes away, and sends what it showed`, async () => {
+      const { asked, reopened } = await open(finished(effect))
+      expect(text()).not.includes(QUESTION)
+      await press('Reopen game')
+      expect(text()).includes(`${question}Confirm reopen`)
+      await press('Keep final')
+      expect(find('Confirm reopen')).equals(undefined)
+      expect(asked).length(0)
+      await press('Reopen game')
+      await press('Confirm reopen')
+      expect(asked).length(1)
+      expect(asked[0]).deep.include({
+        gameId: 'game_demo',
+        confirmed: { effect, playsDigest: 'digest', generation: 3 }
+      })
+      expect(asked[0].key).match(/^game-/)
+      expect(reopened).deep.equals(['game_demo'])
+    })
+
+  it('sends one call for a double tap, and leaves a screen closed meanwhile alone', async () => {
+    let answer = (): void => undefined
+    const { asked, reopened } = await open(finished('undo'), async () => {
+      await new Promise<void>(resolve => {
+        answer = resolve
+      })
+    })
+    await press('Reopen game')
+    const confirm = button('Confirm reopen')
+    await act(async () => {
+      confirm.click()
+      confirm.click()
+    })
+    expect(asked).length(1)
+    expect(disabled('Keep final')).equals(true)
+    await unmount()
+    await act(async () => {
+      answer()
+    })
+    expect(reopened).deep.equals([])
+  })
+
+  it('shows each failure in the form with the card still open, and sends the same confirmation again under one key', async () => {
+    const failures = [
+      new HttpError('conflict', "This game's plays changed. Open it again."),
+      new Error('The server is busy.'),
+      'nothing to say'
+    ]
+    const { asked, reopened } = await open(finished('undo'), async () => {
+      const failure = failures.shift()
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- What is no Error has no words of its own to show.
+      if (failure != null) throw failure
+    })
+    await press('Reopen game')
+    for (const said of [
+      "This game's plays changed. Open it again.",
+      'The server is busy.',
+      'The game could not be reopened. Retry.'
+    ]) {
+      await press('Confirm reopen')
+      await settle(200)
+      const alerts = [...document.querySelectorAll('[role="alert"]')]
+      expect(alerts.map(node => node.textContent)).deep.equals([said])
+      expect(disabled('Reload game settings')).equals(false)
+      expect(disabled('Confirm reopen')).equals(false)
+    }
+    await press('Confirm reopen')
+    expect(document.querySelector('[role="alert"]')).equals(null)
+    expect(reopened).deep.equals(['game_demo'])
+    expect(asked).length(4)
+    expect(new Set(asked.map(({ key }) => key)).size).equals(1)
+    // Asked for anew, it is another confirmation.
+    await press('Keep final')
+    await press('Reopen game')
+    await press('Confirm reopen')
+    expect(asked[4].key).not.equals(asked[0].key)
+  })
+
+  it('offline, says so and sends nothing', async () => {
+    const f = fixture([])
+    let sent = 0
+    const phone = new CachingClient({
+      baseUrl: '/api/v1',
+      openCache: async () => {
+        throw new Error('No cache in this test')
+      },
+      outbox: { setTimer: () => 0, clearTimer: () => undefined },
+      fetch: async () => {
+        sent++
+        throw new TypeError('Network request failed')
+      }
+    })
+    phone.openFor('usr_settings')
+    f.client.gameScheduling = async () => finished('undo')
+    for (const [name, value] of Object.entries(f.client))
+      if (typeof value === 'function' && name in TeamStationClient.prototype)
+        (phone as unknown as Record<string, unknown>)[name] = value
+    await mount({ ...f, client: phone })
+    // The phone finds out that it is offline from a request that fails.
+    await phone.serverTime().catch(() => undefined)
+    expect(phone.offline).equals(true)
+    sent = 0
+    await press('Reopen game')
+    await press('Confirm reopen')
+    expect(text()).includes(OFFLINE_CREATE_MESSAGE)
+    expect(disabled('Confirm reopen')).equals(false)
+    expect(sent).equals(0)
+    expect((await phone.outboxSummary()).count).equals(0)
+  })
+
+  it('keeps one confirmation open, each growing in with its gap as the last shrinks away', async () => {
+    restores.push(laidOut(), preferMotion(false))
+    await open(finished('undo', { canPropose: true }))
+    const cards = [
+      ['Reopen game', 'Confirm reopen'],
+      ['Withdraw Demo Hawks', 'Demo Hawks'],
+      ['Withdraw Demo Eagles', 'Demo Eagles'],
+      ['Reopen game', 'Confirm reopen']
+    ] as const
+    // Nothing comes or goes as the form is first drawn.
+    expect(document.querySelector('[aria-hidden="true"]')).equals(null)
+    const openCards = (): string[] =>
+      [...document.querySelectorAll('[role="button"]')]
+        .filter(node => (node.textContent ?? '').startsWith('Confirm '))
+        .filter(node => node.closest('[aria-hidden="true"]') == null)
+        .map(node => node.parentElement!.textContent ?? '')
+    let last: string | undefined
+    for (const [label, said] of cards) {
+      await press(label)
+      expect(openCards()).length(1)
+      expect(openCards()[0]).includes(said)
+      const leaving = [
+        ...document.querySelectorAll<HTMLElement>('[aria-hidden="true"]')
+      ].filter(node => (node.textContent ?? '').includes('Confirm '))
+      expect(leaving).length(last == null ? 0 : 1)
+      if (last != null) expect(leaving[0].textContent).includes(last)
+      last = said
+      await settle(350)
+    }
+    // It pays back the column's gap, which comes and goes with it.
+    expect(cardOf('Confirm reopen').style.marginTop).equals('-20px')
+    await press('Keep final')
+    expect(going('Confirm reopen')).equals(true)
+    await settle(350)
+    expect(find('Confirm reopen')).equals(undefined)
+  })
+
+  it('grows the failure in above Save, changes its words in place and shrinks it away at the next attempt', async () => {
+    restores.push(laidOut(), preferMotion(false))
+    const answers: Array<() => void> = []
+    const { reopened } = await open(finished('undo'), async () => {
+      const failure = ['First refusal.', 'Second refusal.'][answers.length]
+      await new Promise<void>((resolve, reject) => {
+        answers.push(() => {
+          if (failure == null) resolve()
+          else reject(new Error(failure))
+        })
+      })
+    })
+    const answer = async (): Promise<void> => {
+      await act(async () => {
+        answers.at(-1)!()
+      })
+    }
+    const block = (): HTMLElement => cardOf('Reload game settings')
+    await press('Reopen game')
+    await settle(350)
+    await press('Confirm reopen')
+    await answer()
+    expect(block().style.marginTop).equals('-20px')
+    expect(going('Reload game settings')).equals(false)
+    expect(block().style.height).equals('0px')
+    await settle(350)
+    expect(block().style.height).equals('auto')
+    await press('Confirm reopen')
+    // Going, it still says what it said.
+    expect(going('Reload game settings')).equals(true)
+    expect(block().textContent).includes('First refusal.')
+    await answer()
+    expect(going('Reload game settings')).equals(false)
+    const words = (): string[] =>
+      [...block().querySelectorAll('[role="alert"]')].map(
+        node =>
+          `${node.closest('[aria-hidden="true"]') == null ? 'on' : 'going'} ${node.textContent}`
+      )
+    expect(words()).deep.equals(['going First refusal.', 'on Second refusal.'])
+    await settle(350)
+    expect(words()).deep.equals(['on Second refusal.'])
+    await press('Confirm reopen')
+    await answer()
+    await settle(350)
+    expect(find('Reload game settings')).equals(undefined)
+    expect(reopened).deep.equals(['game_demo'])
+  })
+
+  it('with Reduce Motion on fades them where they stand, and what follows from its old place to its new one', async () => {
+    restores.push(laidOut(), preferMotion(true))
+    // A page where the failure, while it holds its room, is 60 px tall.
+    const proto = window.HTMLElement.prototype
+    proto.getBoundingClientRect = function (this: HTMLElement) {
+      const failure = document.querySelector('[role="alert"]')
+      const above =
+        failure != null &&
+        failure.closest('[aria-hidden="true"]') == null &&
+        (failure.compareDocumentPosition(this) &
+          Node.DOCUMENT_POSITION_FOLLOWING) !==
+          0
+      const top = above ? 60 : 0
+      return {
+        x: 0,
+        y: top,
+        top,
+        left: 0,
+        width: 300,
+        height: 20,
+        right: 300,
+        bottom: top + 20,
+        toJSON: () => ({})
+      }
+    }
+    restores.push(() => {
+      Reflect.deleteProperty(proto, 'getBoundingClientRect')
+    })
+    await open(finished('undo'), async () => {
+      throw new Error('Refused.')
+    })
+    /** How far from its place the view that moves a button draws it. */
+    const drawnFrom = (label: string): string => {
+      for (
+        let node: HTMLElement | null = button(label);
+        node != null;
+        node = node.parentElement
+      ) {
+        const by = /translateY\((-?\d+)px\)/.exec(node.style.transform)
+        if (by != null) return by[1]
+      }
+      return 'its place'
+    }
+    await press('Reopen game')
+    for (const node of document.querySelectorAll<HTMLElement>('div'))
+      expect(node.style.height).not.equals('0px')
+    await settle(200)
+    expect(drawnFrom('Save')).equals('its place')
+    await press('Confirm reopen')
+    for (const label of ['Save', 'Cancel', 'Reopen game', 'Confirm reopen'])
+      expect(drawnFrom(label), label).equals('-60')
+    await settle(300)
+    for (const label of ['Save', 'Confirm reopen'])
+      expect(drawnFrom(label), label).equals('its place')
   })
 })
