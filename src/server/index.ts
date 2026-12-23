@@ -777,7 +777,7 @@ function runWorker(): void {
   app.disable('x-powered-by')
   app.use(requestLogs)
   // Throwaway: the grid's trace, for a test server's own log.
-  app.use('/e2e-trace', (req, res) => {
+  app.use('/api/v1/e2e-trace', (req, res) => {
     const sent = typeof req.query.m === 'string' ? req.query.m : ''
     for (const line of sent.split('|')) {
       console.log(`GRID ${line.slice(0, 600)}`)

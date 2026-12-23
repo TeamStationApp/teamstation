@@ -10,7 +10,7 @@ export function gridTrace(line: () => string): void {
     timer = null
     const text = lines.splice(0).join('|')
     fetch(
-      `${new URL(currentApiBaseUrl()).origin}/e2e-trace?m=${encodeURIComponent(text)}`
+      `${currentApiBaseUrl()}/e2e-trace?m=${encodeURIComponent(text)}`
     ).catch(() => {})
   }, 500)
 }
