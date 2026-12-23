@@ -16,6 +16,7 @@ import {
   RECORDED_START_GAP_SEC,
   REFILL_STRETCH_MAX,
   refilled,
+  refillStretch,
   refillWaitSec,
   START_AHEAD_SEC,
   START_GAP_SEC,
@@ -110,14 +111,25 @@ describe('a phone tile that ran dry refilling', function () {
   it('waits its refill at the rate it loaded its start buffer', function () {
     // 2 s loaded in 2 s: real time, the refill as it is.
     expect(refillWaitSec(3, 0, 2000, 2)).equals(3)
-    // Faster than real time, or a ready seen late: never shorter.
-    expect(refillWaitSec(3, 0, 500, 2)).equals(3)
+    // 2 s loaded in 0.67 s is 3×: a fast reload after a blip waits a third.
+    expect(refillWaitSec(3, 0, 667, 2)).closeTo(1, 0.01)
+    // No load to measure: the refill as it is.
+    expect(refillWaitSec(3, 1000, 1000, 2)).equals(3)
+    expect(refillWaitSec(3, 1000, 500, 2)).equals(3)
     // 2 s loaded in 3.33 s is 0.6×: 3 s of video takes 5 s.
     expect(refillWaitSec(3, 0, 3333, 2)).closeTo(5, 0.01)
     // A connection all but gone: no more than the ceiling.
     expect(refillWaitSec(3, 0, 60_000, 2)).equals(3 * REFILL_STRETCH_MAX)
     // Nothing to refill.
     expect(refillWaitSec(0, 0, 60_000, 2)).equals(0)
+  })
+
+  it('measures the load against real time, 1 when there is none', function () {
+    expect(refillStretch(0, 1000, 2)).equals(0.5)
+    expect(refillStretch(0, 6000, 2)).equals(3)
+    expect(refillStretch(0, 60_000, 2)).equals(REFILL_STRETCH_MAX)
+    expect(refillStretch(0, 0, 2)).equals(1)
+    expect(refillStretch(0, 1000, 0)).equals(1)
   })
 })
 

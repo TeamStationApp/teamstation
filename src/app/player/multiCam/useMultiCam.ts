@@ -74,6 +74,7 @@ import {
   loadsItself,
   readyWhereItStands,
   refilled,
+  refillStretch,
   refillWaitSec,
   START_GAP_SEC,
   strayed,
@@ -767,6 +768,8 @@ export function useMultiCam(
     )
     return refilled(refill.readyAt, now + slackMs, waitSec)
   }
+  /** When the viewer last paused the grid; null while it plays. */
+  const pausedAt = useRef<number | null>(null)
   /** Where each held tile was last moved to by the gate (`placeHeld`). */
   const heldPlace = useRef(new Map<string, number>())
   /**
@@ -1233,10 +1236,13 @@ export function useMultiCam(
    *
    * A tile still refilling (`refilling`) is started only once its player
    * has also said ready there for its refill (`refillDone`), timed from the
-   * seek, which empties it; and is never sent further ahead while it waits
-   * that out: a seek would start the refill again. One the game has passed
-   * by then is started where the game is, inside what it has loaded, not
-   * behind it.
+   * seek, which empties it; and is never sent further ahead while it is
+   * short: a seek would start the refill again. One the game has passed by
+   * then holds about its start buffer and its refill past the join place:
+   * started where the game is when that leaves it a start buffer
+   * (`refillSec` past the place), not behind it; sent ahead again when the
+   * game is further on, by what loading there takes at the rate it loaded
+   * here (`refillStretch`), rather than started on nothing.
    */
   const joinAhead = (
     video: VideoSummary,
@@ -1304,7 +1310,23 @@ export function useMultiCam(
           // Passed while it refilled: started where the game is, which it
           // holds, rather than behind it.
           const at = secondsAt(video, now)
-          if (now - there > NUDGE_MAX_SEC * 1000 && at != null) {
+          const passedSec = (now - there) / 1000
+          if (passedSec > NUDGE_MAX_SEC && at != null) {
+            const refill = refilling.current.get(video.id)
+            const refillSec = element.refillSec ?? 0
+            if (refill?.readyAt != null && passedSec > refillSec) {
+              const stretch = refillStretch(
+                refill.emptyAt,
+                refill.readyAt,
+                TILE_BUFFER.startSec
+              )
+              joinAhead(
+                video,
+                element,
+                JOIN_LEAD_SEC + (TILE_BUFFER.startSec + refillSec) * stretch
+              )
+              return
+            }
             element.currentTime = at
           }
           start()
@@ -2574,6 +2596,20 @@ export function useMultiCam(
         atWallRef.current = there
         setAtWallMs(there)
       }
+      pausedAt.current = Date.now()
+    } else if (pausedAt.current != null) {
+      // The pause taken out of the load a refilling tile's rate is measured
+      // on (`refillWaitSec`). The gate looks only while the grid plays, so a
+      // ready said during the pause is stamped at the first look after it,
+      // and the pause read as seconds of loading held a full tile for the
+      // longest refill. Its player loads through a pause as through a hold,
+      // so a ready stamped before the pause stays, and the pause counts
+      // toward its wait.
+      const spanMs = Date.now() - pausedAt.current
+      for (const refill of refilling.current.values()) {
+        if (refill.readyAt == null) refill.emptyAt += spanMs
+      }
+      pausedAt.current = null
     }
     setPlaying(current => {
       const next = !current

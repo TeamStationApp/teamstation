@@ -292,18 +292,37 @@ const END_SLACK_SEC = 0.25
 export const REFILL_STRETCH_MAX = 3
 
 /**
+ * How much slower than real time a phone tile loaded its start buffer: the
+ * time from when it was last empty — it ran dry, or was sent to join — to
+ * its player's ready, over the `startSec` its player holds then. Below 1 for
+ * a connection faster than real time. A ready is seen up to a look late,
+ * which only lengthens the load, so the rate errs slow, never fast. 1 when
+ * there is no load to measure; at most `REFILL_STRETCH_MAX`.
+ */
+export function refillStretch(
+  emptyAtMs: number,
+  readyAtMs: number,
+  /** What its player holds when it says ready (`TILE_BUFFER.startSec`). */
+  startSec: number
+): number {
+  const loadMs = readyAtMs - emptyAtMs
+  if (startSec <= 0 || loadMs <= 0) return 1
+  return Math.min(REFILL_STRETCH_MAX, loadMs / (startSec * 1000))
+}
+
+/**
  * How long the grid waits after a phone tile's player said ready again
- * before it counts the tile refilled: `refillSec` of video at the rate the
- * tile loaded its start buffer.
+ * before it counts the tile refilled: the time to load `refillSec` of video
+ * at the rate the tile loaded its start buffer (`refillStretch`).
  *
  * Its player cannot say how much it holds, only that it holds `startSec`
- * (`TILE_BUFFER.startSec`), and the time it took to load that from empty —
- * from when it ran dry, or was sent to join, to its ready — says how fast
- * its connection loads against real time. A tile loading at 0.6× waits
- * `refillSec / 0.6`, so it holds about `refillSec` more video, not 0.6 of
- * it. Never shorter than `refillSec`: the ready is seen up to a look late,
- * which makes a fast connection look slower, never faster. At most
- * `REFILL_STRETCH_MAX` times `refillSec`.
+ * (`TILE_BUFFER.startSec`). Android's react-native-video reports
+ * `playableDuration` as a whole percent of the recording, about a minute's
+ * step on a long one, so the time to load the start buffer is the only
+ * measure of its connection. A tile loading at 0.6× waits `refillSec / 0.6`,
+ * so it holds about `refillSec` more video, not 0.6 of it; one loading at
+ * 3× waits a third of it. A connection that slows after the ready leaves it
+ * short: it runs dry again and refills again.
  */
 export function refillWaitSec(
   refillSec: number,
@@ -312,9 +331,8 @@ export function refillWaitSec(
   /** What its player holds when it says ready (`TILE_BUFFER.startSec`). */
   startSec: number
 ): number {
-  if (refillSec <= 0 || startSec <= 0) return Math.max(0, refillSec)
-  const stretch = (readyAtMs - emptyAtMs) / (startSec * 1000)
-  return refillSec * Math.min(REFILL_STRETCH_MAX, Math.max(1, stretch))
+  if (refillSec <= 0) return Math.max(0, refillSec)
+  return refillSec * refillStretch(emptyAtMs, readyAtMs, startSec)
 }
 
 /**
