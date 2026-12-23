@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Text } from 'react-native'
+import { Text, View } from 'react-native'
 import Animated, {
   cancelAnimation,
   Easing,
@@ -48,11 +48,18 @@ export const PARKED_FADE = {
  * when `text` goes, drawing nothing once it is gone; nothing under it moves.
  * While it fades out it is no longer the notice (no `parkedNotice` test id)
  * and is hidden from assistive technology.
+ *
+ * `wordsEnd` is for a picture with a control in its middle (the card's play
+ * or pause): the words end that far down the picture, above the control, so
+ * the control never covers them. They stay there while the controls hide, so
+ * nothing moves when they come and go. Unset, the words sit in the middle,
+ * as on a grid tile, whose controls sit on the block of tiles.
  */
 export function ParkedNotice(props: {
   text: string | null
+  wordsEnd?: number | null
 }): React.ReactElement | null {
-  const { text } = props
+  const { text, wordsEnd } = props
   const styles = getStyles(useTheme())
   const shown = text != null
   const [kept, setKept] = useState(text)
@@ -85,7 +92,13 @@ export function ParkedNotice(props: {
       accessibilityElementsHidden={!shown}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
     >
-      <Text style={styles.parkedText}>{drawn}</Text>
+      {wordsEnd != null ? (
+        <View style={[styles.wordsAbove, { height: Math.max(0, wordsEnd) }]}>
+          <Text style={styles.parkedText}>{drawn}</Text>
+        </View>
+      ) : (
+        <Text style={styles.parkedText}>{drawn}</Text>
+      )}
     </Animated.View>
   )
 }
@@ -100,6 +113,16 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(0, 0, 0, 0.55)'
+  },
+  // The words' row, from the picture's top down to `wordsEnd`, the words at
+  // its foot.
+  wordsAbove: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'flex-end'
   },
   parkedText: {
     color: '#ffffff',

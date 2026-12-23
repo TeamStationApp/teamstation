@@ -1868,6 +1868,20 @@ describe('the card on the game clock (M4)', function () {
       '[data-testid="parkedNotice"]'
     )!
     expect(drawn.style.zIndex).equals('')
+    // Its words end above play or pause, a gap clear of it, so the controls
+    // that show after every press never cover them.
+    const toggle = document.querySelector<HTMLElement>(
+      '[data-testid="zoneIcon-play_arrow"], [data-testid="zoneIcon-pause"]'
+    )!
+    const words = [...drawn.querySelectorAll<HTMLElement>('div')].find(
+      node =>
+        node.style.height !== '' && node.textContent === lstrings.angles_hole
+    )!
+    expect(getComputedStyle(words).top).equals('0px')
+    expect(Number.parseFloat(words.style.height)).equals(
+      Number.parseFloat(toggle.style.top) - 4
+    )
+    expect(getComputedStyle(words).justifyContent).equals('flex-end')
   })
 
   it('fades the notice in from nothing as the card parks, and out before it goes at the hand-back', async function () {

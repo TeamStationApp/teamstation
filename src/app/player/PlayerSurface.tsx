@@ -607,6 +607,12 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     }
   )
 
+  // The hole notice's words end above play or pause, a gap clear of it,
+  // where the controls show over the middle of the picture.
+  const toggle = icons.find(icon => icon.zone === 'toggle')
+  const wordsEnd =
+    toggle == null ? null : toggle.y - toggle.r - theme.rem(theme.spaceXsRem)
+
   // The game's sponsor reels on the card: on the picture's wall clock, the
   // one playing takes the board's place (the single-camera placement), the
   // board making way for it, and the game's sound fades under it.
@@ -921,6 +927,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       {/* Over the picture and the logo, under the reel, the board and the
           scrub line, which stay usable above it: as a grid tile's. */}
       <ParkedNotice
+        wordsEnd={wordsEnd}
         text={
           parked != null
             ? tileNotice({

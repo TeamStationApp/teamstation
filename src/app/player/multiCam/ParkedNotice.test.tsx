@@ -35,11 +35,14 @@ describe('ParkedNotice', function () {
     clock = undefined
   })
 
-  const draw = async (text: string | null): Promise<void> => {
+  const draw = async (
+    text: string | null,
+    wordsEnd?: number
+  ): Promise<void> => {
     await act(async () => {
       root!.render(
         <ThemeProvider>
-          <ParkedNotice text={text} />
+          <ParkedNotice text={text} wordsEnd={wordsEnd} />
         </ThemeProvider>
       )
     })
@@ -130,5 +133,23 @@ describe('ParkedNotice', function () {
     expect(notice.isConnected).equals(true)
     expectFadeToward([low, ...back], low, 1, false)
     expect(back.at(-1)).equals(1)
+  })
+
+  it('ends its words at wordsEnd, above a control in the middle, the dim still over the whole picture', async function () {
+    await draw(lstrings.angles_hole, 142)
+    const notice = shown()!
+    expect(getComputedStyle(notice).top).equals('0px')
+    expect(getComputedStyle(notice).bottom).equals('0px')
+    const row = [...notice.querySelectorAll<HTMLElement>('div')].find(
+      node => node.style.height !== ''
+    )!
+    expect(row.textContent).equals(lstrings.angles_hole)
+    expect(getComputedStyle(row).top).equals('0px')
+    expect(row.style.height).equals('142px')
+    expect(getComputedStyle(row).justifyContent).equals('flex-end')
+    // Unset, the words sit in the middle of the picture, as on a grid tile.
+    await draw(lstrings.angles_hole)
+    expect(shown()!.querySelector('[style*="height: 142px"]')).equals(null)
+    expect(getComputedStyle(shown()!).justifyContent).equals('center')
   })
 })
