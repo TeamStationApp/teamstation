@@ -1,11 +1,28 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { act } from 'react'
 
 import { TeamStationClient } from '../../common/api'
 import { asGameScheduleProposal } from '../../common/gameApprovals'
 import { asGroupDetail } from '../../common/publicGroups'
-import { mount, settle, text, unmount } from '../../test/gameFormDom'
+import {
+  find,
+  mount,
+  preferMotion,
+  press,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
+import {
+  byId,
+  cameIn,
+  fadesOut,
+  fadingView,
+  shrinksAway,
+  tap
+} from '../../test/motionDom'
+import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { GroupGameSchedule } from './GroupGameSchedule'
 
 const proposal = (
@@ -95,5 +112,153 @@ describe('GroupGameSchedule with an open side', () => {
     await settle()
     expect(text()).includes('TBD at TBD')
     expect(f.read).deep.equals([])
+  })
+})
+
+describe('GroupGameSchedule as its proposals change', () => {
+  let still: (() => void) | undefined
+  afterEach(async () => {
+    await unmount()
+    still?.()
+    still = undefined
+  })
+  type Row = ReturnType<typeof asGameScheduleProposal>
+  const first = proposal('first', 'team-ravens', '')
+  const second = proposal('second', '', 'team-ravens')
+  const declined = (row: Row): Row => ({
+    ...row,
+    status: 'declined',
+    canDelete: true
+  })
+
+  /** Shows these proposals; `now` has the next read find others. */
+  async function shows(rows: Row[]): Promise<{
+    client: TeamStationClient
+    set: (next: Row[]) => void
+    now: (next: Row[]) => Promise<void>
+  }> {
+    const notices = new ScreenNotices()
+    const { client } = fixture(rows)
+    const set = (next: Row[]): void => {
+      client.gameProposals = async () => next
+    }
+    await mount(
+      <NoticesProvider notices={notices}>
+        <GroupGameSchedule
+          client={client}
+          groupRef={{ kind: 'team', id: 'team-ravens' }}
+          onRequest={() => undefined}
+        />
+      </NoticesProvider>
+    )
+    await settle(300)
+    return {
+      client,
+      set,
+      now: async next => {
+        set(next)
+        await notices.changed()
+        await settle(0)
+      }
+    }
+  }
+
+  it('grows a new card in and shrinks an answered one away, the heading with the last', async () => {
+    still = preferMotion(false)
+    const { now } = await shows([first])
+    expect(byId('game-proposals-heading')).not.equals(null)
+    const kept = byId('game-proposal-first')
+    await now([second, first])
+    expect(byId('game-proposal-second')).not.equals(null)
+    expect(byId('game-proposal-first')).equals(kept)
+    await settle(300)
+    await shrinksAway('game-proposal-second', async () => {
+      await now([first])
+    })
+    await shrinksAway('game-proposals-heading', async () => {
+      await now([])
+    })
+    expect(byId('game-proposal-first')).equals(null)
+  })
+
+  it('keeps a declined card and fades its status, its Delete button growing in', async () => {
+    const { now } = await shows([first, second])
+    const card = byId('game-proposal-first')
+    const status = byId('game-proposal-status-first')!
+    expect(cameIn(status)).equals(false)
+    // The status stands in a view that eases its height.
+    expect(fadingView(status.parentElement!)).not.equals(fadingView(status))
+    await fadesOut(status, async () => {
+      await now([declined(first), second])
+    })
+    expect(byId('game-proposal-first')).equals(card)
+    expect(byId('game-proposal-status-first')!.textContent).equals('Declined')
+    expect(cameIn(byId('game-proposal-status-first'))).equals(true)
+    expect(byId('game-proposal-delete-first')!.style.animationName).equals(
+      'FadeIn'
+    )
+    expect(byId('game-proposal-delete-second')).equals(null)
+  })
+
+  it('draws a deleted entry until it has gone, and brings in what else changed', async () => {
+    still = preferMotion(false)
+    const { client, set } = await shows([declined(first)])
+    const removed: string[] = []
+    client.deleteDeclinedGame = async id => {
+      removed.push(id)
+      set([second])
+    }
+    await shrinksAway('game-proposal-first', async () => {
+      await press('Delete declined entry')
+    })
+    expect(removed).deep.equals(['first'])
+    expect(byId('game-proposal-second')!.textContent).includes('Ravens at TBD')
+  })
+
+  it('takes no tap on a card’s buttons while another comes or goes', async () => {
+    still = preferMotion(false)
+    const { client, now, set } = await shows([declined(first)])
+    const removed: string[] = []
+    client.deleteDeclinedGame = async id => {
+      removed.push(id)
+      set([declined(second)])
+    }
+    const remove = 'Delete declined entry'
+    await settle(300)
+    // What a read finds unchanged moves nothing.
+    await now([declined(first)])
+    expect(await tap(find(remove))).equals(true)
+    // The next entry stands where the deleted one stood: a second tap there
+    // deletes nothing.
+    const next = byId('game-proposal-delete-second')!
+    expect(await tap(next.querySelector('[role="button"]'))).equals(false)
+    expect(removed).deep.equals(['first'])
+    await settle(400)
+    expect(await tap(find('Open game proposal'))).equals(true)
+  })
+
+  it('shows a failed read on a line that comes and goes', async () => {
+    still = preferMotion(false)
+    const { client, set } = await shows([first])
+    client.gameProposals = async () => {
+      throw new Error('Load offline')
+    }
+    client.deleteDeclinedGame = async () => undefined
+    await unmount()
+    await mount(
+      <GroupGameSchedule
+        client={client}
+        groupRef={{ kind: 'team', id: 'team-ravens' }}
+        onRequest={() => undefined}
+      />
+    )
+    await settle(300)
+    expect(byId('game-proposals-error')!.textContent).includes('Load offline')
+    set([first])
+    await shrinksAway('game-proposals-error', async () => {
+      await press('Retry game proposals')
+      await act(async () => undefined)
+    })
+    expect(text()).includes('TBD at Ravens')
   })
 })
