@@ -1190,10 +1190,20 @@ export function useMultiCam(
     if (cursorTimer.current != null || !cursor.current.running()) return
     cursorTimer.current = setTimeout(() => {
       cursorTimer.current = null
-      // A tile plays again: it carries the game, and the cursor stops.
+      // A tile plays again: it carries the game, and the cursor stops, the
+      // clock read from that tile's picture at once. Left where the cursor
+      // last ticked, the watchdog's next look measured the game from there,
+      // inside the hole the tile had just played out of, and parked it there
+      // again; Safari's player, landing a segment short of the hole's far
+      // side, was sent back to it every look and never got past it.
       // A crawl steps the clock itself, from where the cursor had got to.
-      if (gameNowRef.current('') != null || crawl.current != null) {
+      const carried = gameNowRef.current('')
+      if (carried != null || crawl.current != null) {
         stopCursor()
+        if (carried != null && crawl.current == null) {
+          atWallRef.current = carried
+          setAtWallMs(carried)
+        }
         return
       }
       const at = cursor.current.at()
