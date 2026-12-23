@@ -292,6 +292,22 @@ describe("Mason's test machines", () => {
       'sfo3'
     )
     assert.equal('region' in requestOf({ purpose: 'x', ttlMinutes: 5 }), false)
+    assert.deepEqual(
+      requestOf({ purpose: 'x', ttlMinutes: 5, size: '4x8', minDiskGb: 100 }),
+      {
+        platform: platformOf(),
+        minCores: 4,
+        minMemoryGb: 8,
+        minDiskGb: 100,
+        ttlMinutes: 5,
+        purpose: 'x',
+        labels: []
+      }
+    )
+    assert.equal(
+      'minDiskGb' in requestOf({ purpose: 'x', ttlMinutes: 5, size: '4x8' }),
+      false
+    )
     assert.throws(
       () =>
         requestOf({

@@ -114,15 +114,17 @@ export function platformOf(
 }
 
 /**
- * The body of a machine request. `size` gives the minimums; `fromSnapshot`
- * makes it on an image, whose platform it takes; otherwise `platform`
- * (images/stack.json's base by default).
+ * The body of a machine request. `size` gives the minimums, and `minDiskGb`
+ * a disk minimum beside them; `fromSnapshot` makes it on an image, whose
+ * platform it takes; otherwise `platform` (images/stack.json's base by
+ * default).
  */
 export function requestOf({
   purpose,
   labels = [],
   ttlMinutes,
   size,
+  minDiskGb,
   fromSnapshot,
   platform,
   addressPairName,
@@ -137,6 +139,7 @@ export function requestOf({
       ? { platform: platform ?? platformOf() }
       : { fromSnapshot }),
     ...(size == null ? {} : sizeOf(size)),
+    ...(minDiskGb == null ? {} : { minDiskGb }),
     ttlMinutes,
     purpose: String(purpose).slice(0, 200),
     labels: labels.map(validLabel),
