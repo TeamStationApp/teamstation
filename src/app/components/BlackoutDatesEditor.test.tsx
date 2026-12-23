@@ -741,6 +741,26 @@ describe('the blackout dates editor, as its blackouts come and go', () => {
     expect(move()).equals(CROSS_FADE)
   })
 
+  it('takes the slide back from cards that changed places once it is over, on the phones', async () => {
+    undo.push(preferMotion(false), onPhone())
+    await mount(<Page dates={['2027-04-07']} spans={[span]} />)
+    const slides = (): boolean[] =>
+      [
+        ...document.querySelectorAll('[data-testid="relationship-action-row"]')
+      ].map(
+        row =>
+          propsAbove<{ layout?: unknown }>(row, Reveal)[0].layout !== undefined
+      )
+    expect(slides()).deep.equals([false, false])
+    // The range now begins before the time, and sorts before it.
+    await act(async () => {
+      set(rangeDates('2027-04-04', '2027-04-07'))
+    })
+    expect(slides()).includes(true)
+    await settle(260)
+    expect(slides()).deep.equals([false, false])
+  })
+
   it('moves the parts of a card whose words change, not the card, with Reduce Motion on', async () => {
     undo.push(preferMotion(true), onPhone())
     const ask = globalThis.requestAnimationFrame

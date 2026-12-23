@@ -36,7 +36,14 @@ import { CrossFade } from './CrossFade'
 import { ControlsBusy, LIT, RemoveText } from './DangerText'
 import { DateRangePicker } from './DateRangePicker'
 import { Modal } from './Modal'
-import { Moved, nextFrame, useMovedAround, useNudge, useShifted } from './Moved'
+import {
+  Moved,
+  nextFrame,
+  useMovedAround,
+  useNudge,
+  useShifted,
+  useTakenBack
+} from './Moved'
 import { PickerDialog, useKeptDialog } from './PickerDialog'
 import { EASE_OUT, useReorderedTransition } from './presenceMotion'
 import { RadioMark } from './RadioMark'
@@ -291,6 +298,7 @@ const BlackoutCards = React.memo(function BlackoutCards({
   const dropped = useRef(false)
   const keys = items.map(itemKey)
   const reordered = useReorderedTransition(keys.join(' '), dropped)
+  useTakenBack(reordered != null)
   // A card whose own words change may change its height with them: its parts
   // move, not the card.
   const { moved, resized } = useMovedAround(

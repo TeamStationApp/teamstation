@@ -204,6 +204,28 @@ export function useErrorLine(error: string, loaded: boolean): string {
   return going ? next : error
 }
 
+/**
+ * On the phones, draws its host again once a move `given` in this render is
+ * over. A view there plays the `layout` it was last given at every later
+ * change of its place, so a host that nothing else draws again has to take it
+ * back: not before, as a move still to start would not be played.
+ */
+export function useTakenBack(given: boolean): void {
+  const [, drawAgain] = useReducer((count: number) => count + 1, 0)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useLayoutEffect(() => {
+    if (!given || Platform.OS === 'web') return
+    clearTimeout(timer.current)
+    timer.current = setTimeout(drawAgain, FADED_MS)
+  })
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current)
+    },
+    []
+  )
+}
+
 const NOTHING: ReadonlySet<string> = new Set()
 
 /**
@@ -230,8 +252,6 @@ export function useMovedAround(
   const last = useRef({ arrangement, sizes })
   // On the phones, what the last change gave, until the next frame.
   const held = useRef<ReadonlySet<string> | undefined>(undefined)
-  const [, drawAgain] = useReducer((count: number) => count + 1, 0)
-  const dropping = useRef<ReturnType<typeof setTimeout>>(undefined)
   const changed = rearranged(last.current.arrangement, arrangement)
   let resized = held.current
   if (changed) {
@@ -255,22 +275,8 @@ export function useMovedAround(
     requestAnimationFrame(() => {
       if (held.current === given) held.current = undefined
     })
-    if (!reduced) return
-    // A phone's view plays the move it was last given at every later change of
-    // its place, so a host that nothing else draws again has to take it back:
-    // once the fade is over, as one still to start would not be played.
-    clearTimeout(dropping.current)
-    dropping.current = setTimeout(() => {
-      held.current = undefined
-      drawAgain()
-    }, FADED_MS)
   })
-  useEffect(
-    () => () => {
-      clearTimeout(dropping.current)
-    },
-    []
-  )
+  useTakenBack(changed && reduced)
   return {
     moved: reduced && resized != null ? moveFade : undefined,
     resized: resized ?? NOTHING

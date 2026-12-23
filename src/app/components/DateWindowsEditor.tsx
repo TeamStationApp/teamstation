@@ -38,7 +38,8 @@ import {
   nextFrame,
   useMovedAround,
   useNudge,
-  useShifted
+  useShifted,
+  useTakenBack
 } from './Moved'
 import { useKeptDialog } from './PickerDialog'
 import { useReorderedTransition } from './presenceMotion'
@@ -742,6 +743,7 @@ export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
   // Nothing here is dragged.
   const dropped = useRef(false)
   const reordered = useReorderedTransition(keys.join(' '), dropped)
+  useTakenBack(reordered != null)
   const { moved, resized } = useMovedAround(
     // The error's own line is a card's like: new words may change its height.
     new Map([
