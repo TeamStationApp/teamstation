@@ -85,7 +85,7 @@ import { stackSql } from '../../../rigs/umpires/seed'
  * start (zero on the clock) is T0 + 60 s; angle B starts at T0 + 120 s; A is
  * cut for 20 s at T0 + 200 s; B drops out at T0 + 300 s (the phone's app
  * killed for 15 s and started again by hand; a synthetic B cut for 25 s)
- * and at T0 + 380 s (the phone's upload cut on the UDM conditioner for
+ * and at T0 + 380 s (the phone's upload cut on the test traffic shaper for
  * 20 s; a synthetic B cut for 20 s), and the phone's upload is held at
  * 1.5 Mbit/s from T0 + 430 s to 490 s; both stop at T0 + 540 s. From
  * T0 + 150 s to 520 s the app's own scoring session scores four
@@ -117,7 +117,7 @@ import { stackSql } from '../../../rigs/umpires/seed'
  *   plays compared, and Chrome checks V4 and V8 on game I.
  * web: synthetic A and the broadcasting phone as B; Chrome checks V1-V9.
  * ios-app, android-app: the same recording in the phone apps.
- * tvos: the same recording on the Bench TV.
+ * tvos: the same recording on a leased TV.
  */
 
 const ANGLE_A = 'Left field'
@@ -1884,12 +1884,12 @@ async function importParity(ctx: HarnessContext): Promise<void> {
 
 const PUBLISHER = {
   role: 'publisherB',
-  // Its upload is cut and slowed on the UDM conditioner.
+  // Its upload is cut and slowed on the test traffic shaper.
   needs: ['android-phone', 'network-shaping'],
   simulator: 'never' as const
 }
 /**
- * The Bench TV. Its checks read its hierarchy (`tv-current-time`,
+ * The TV. Its checks read its hierarchy (`tv-current-time`,
  * `tv-scoreboard`, the notice), not its picture, so it needs no
  * `tv-picture`, which no TV on the mesh lists; its screenshots are taken
  * where Mason gives one, and noted where it does not.

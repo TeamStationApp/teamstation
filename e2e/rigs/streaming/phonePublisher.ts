@@ -54,7 +54,7 @@ export interface PhoneShaping {
   clear: (m: ShapedPhone) => Promise<void>
 }
 
-/** The phone's upload cut on Bern's UDM conditioner: the app stays open. */
+/** The phone's upload cut on the test traffic shaper: the app stays open. */
 export const UPLOAD_CUT: UploadShape = { lossPct: 100, direction: 'upload' }
 
 /** The phone's upload held to a weak link: 1.5 Mbit/s, 150 ms, 30 ms jitter. */
@@ -96,7 +96,7 @@ export function flatten(node: HierarchyNode | undefined): HierarchyNode[] {
  * as a person would: the game's Record Video, the camera named for its angle,
  * the broadcast button, and Slide to Stop. Its dropouts are a real phone's:
  * the app killed and the stream started again by hand (`kill`), and its
- * upload cut or slowed on the UDM conditioner (`dropNetwork`, `slowLink`).
+ * upload cut or slowed on the test traffic shaper (`dropNetwork`, `slowLink`).
  */
 export class PhonePublisher implements SoakPublisher {
   private readonly sleep: Sleep
@@ -243,7 +243,7 @@ export class PhonePublisher implements SoakPublisher {
   }
 
   /**
-   * The phone's upload cut for `seconds` on Bern's UDM conditioner, the app
+   * The phone's upload cut for `seconds` on the test traffic shaper, the app
    * left open: its stream reconnects by itself when the link is back. A
    * phone Mason cannot shape blocks the run (`SHAPING_GAP`).
    */
