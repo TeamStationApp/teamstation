@@ -270,4 +270,21 @@ describe('the four seasons above the calendar', function () {
     expect(timeFrameYears(1910, 2026)[0]).equals(1900)
     expect(timeFrameYears(9990, 2026).at(-1)).equals(9999)
   })
+
+  it('takes a day at once by the switch, laid out for it only when its host says', async function () {
+    await open({ singleDay: true, singleDayLayout: false })
+    expect(text()).includes('Choose the first day')
+    expect(text()).includes('Both the first and last day are included.')
+    await press('2026-10-12')
+    expect(text()).includes('Choose the last day')
+    await press('Use this range')
+    expect(chosen).deep.equals([
+      { startsOn: '2026-10-12', endsOn: '2026-10-12' }
+    ])
+    await unmount()
+    // Left out, the layout goes by the switch.
+    await open({ singleDay: true })
+    expect(text()).includes('Choose the day')
+    expect(text()).not.includes('Both the first and last day are included.')
+  })
 })
