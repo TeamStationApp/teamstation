@@ -2,6 +2,7 @@ import type { LayoutChangeEvent } from 'react-native'
 import type { SharedValue } from 'react-native-reanimated'
 
 import type { ChatViewportState } from './ChatViewport'
+import type { ComposerRide } from './composerRide.native'
 
 /**
  * How near the end of the history a reader still counts as at its end, and
@@ -34,6 +35,8 @@ export interface LiftMotion {
   /** Points down. */
   y?: SharedValue<number>
   opacity?: SharedValue<number>
+  /** Places the view natively, where the app has the module. */
+  ride?: ComposerRide
 }
 
 export interface ComposerLift {

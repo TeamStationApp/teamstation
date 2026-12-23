@@ -10,6 +10,7 @@ import { useGenericKeyboardHandler } from 'react-native-keyboard-controller'
 import Animated, {
   ReduceMotion,
   type SharedValue,
+  useAnimatedReaction,
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
@@ -35,6 +36,12 @@ import {
   settledLift,
   strayed
 } from './composerLiftModel'
+import {
+  type ComposerRide,
+  NO_TAG,
+  tagOf,
+  useComposerRide
+} from './composerRide.native'
 
 const OPEN_MS = 200
 const CLOSE_MS = 150
@@ -157,6 +164,8 @@ export interface HistoryLift {
   peak: SharedValue<number>
   /** Counts what may open under a reader: a drawer or a keyboard. */
   opened: SharedValue<number>
+  /** Places the list natively, where the app has the module. */
+  ride: ComposerRide | undefined
 }
 
 /** The lift's own logic, all of it on the UI thread. */
@@ -643,18 +652,23 @@ function useAndroidLift(options: ComposerLiftOptions): ComposerLift {
     if (mending.value) top = Math.max(top, now.settled)
     return endOf(controls.value, gap, top)
   })
+  const ride = useComposerRide(() => {
+    'worklet'
+    return places.value.active || running.value
+  })
   const [history] = useState((): HistoryLift => ({
     end,
     running,
     peak,
-    opened
+    opened,
+    ride
   }))
 
   const y = useDerivedValue(() => -lift.value)
   const [motions] = useState(() => ({
-    raised: { y, opacity: fade },
-    panel: { y: slide },
-    fade: { opacity: fade }
+    raised: { y, opacity: fade, ride },
+    panel: { y: slide, ride },
+    fade: { opacity: fade, ride }
   }))
   const onBandLayout = useCallback(
     (event: LayoutChangeEvent, share: number) => {
@@ -692,16 +706,67 @@ type LiftedViewProps = React.ComponentProps<typeof View> & {
   lift?: LiftMotion
 }
 
-/** A view that stands where its lift says, on every frame. */
+/**
+ * A view that stands where its lift says, on every frame: placed natively as
+ * it moves, and by its style, which tells React where it stands when a touch
+ * is measured and is all there is without the native module.
+ */
 function RaisedView(props: LiftedViewProps): React.ReactElement {
-  const { lift, style, ...rest } = props
+  const { lift, ref, style, ...rest } = props
   const y = lift?.y
   const opacity = lift?.opacity
+  const move = lift?.ride?.move
+  const tag = useSharedValue(NO_TAG)
+  const setRef = useCallback(
+    (node: React.ComponentRef<typeof View> | null) => {
+      tag.value = tagOf(node)
+      if (typeof ref === 'function') ref(node)
+      else if (ref != null) ref.current = node
+    },
+    [ref, tag]
+  )
   const place = useAnimatedStyle(() => ({
     opacity: opacity == null ? 1 : opacity.value,
     transform: [{ translateY: y == null ? 0 : y.value }]
   }))
-  return <Animated.View {...rest} style={[style, place]} />
+  useAnimatedReaction(
+    () => ({
+      y: y == null ? 0 : y.value,
+      opacity: opacity == null ? 1 : opacity.value
+    }),
+    (now, before) => {
+      if (before != null) move?.(tag.value, now.y, now.opacity)
+    }
+  )
+  return <Animated.View {...rest} ref={setRef} style={[style, place]} />
+}
+
+/**
+ * Shows the ride's last stamp by its style alone. Once it does, everything
+ * Reanimated commits, the history's inset too, is on screen, and the native
+ * side lets go. The margin moves nothing: with a transform alone Reanimated
+ * would write the stamp straight to the view, ahead of its commit.
+ */
+function RideMark(props: { ride: ComposerRide }): React.ReactElement {
+  const { mark, stamp } = props.ride
+  const setRef = useCallback(
+    // Kept as the view goes, for the release that follows.
+    (node: React.ComponentRef<typeof View> | null) => {
+      if (node != null) mark.value = tagOf(node)
+    },
+    [mark]
+  )
+  const shown = useAnimatedStyle(() => ({
+    marginTop: 0,
+    transform: [{ translateY: stamp.value }]
+  }))
+  return (
+    <Animated.View
+      ref={setRef}
+      pointerEvents="none"
+      style={[{ position: 'absolute', width: 0, height: 0 }, shown]}
+    />
+  )
 }
 
 /** A view the lift raises: the composer band, its drawer, what stands above. */
@@ -715,9 +780,11 @@ export function FadedHistory(props: {
   children: React.ReactElement
 }): React.ReactElement {
   if (!android) return props.children
+  const ride = props.fade?.ride
   return (
     <LiftedView lift={props.fade} style={{ flex: 1, minHeight: 0 }}>
       {props.children}
+      {ride == null ? null : <RideMark ride={ride} />}
     </LiftedView>
   )
 }

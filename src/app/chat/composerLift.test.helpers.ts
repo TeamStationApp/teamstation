@@ -21,6 +21,12 @@ import type {
  * one frame of the UI thread. The scroll view is as late as a phone's: a new
  * inset is there for the next frame's scroll, and an offset is heard a frame
  * after it changed.
+ *
+ * Styles and the list's inset reach the screen as Reanimated's do: only a
+ * transform and an opacity while React has a commit in hand (`hold`), and that
+ * commit then mounts the ones it began with. A scroll and the app's own native module do not wait for it. The
+ * module holds what it was told until its marker shows the last stamp. A mount
+ * changes only what differs from the one before it, as React's does.
  */
 
 const GAP = 16
@@ -49,6 +55,9 @@ interface Place {
   y: number
   opacity: number
 }
+
+/** The list's native tag. */
+const LIST_TAG = 900
 
 /** The keyboard and drawer as React knows them, and the conversation's frame. */
 export interface PhoneState {
@@ -130,6 +139,10 @@ export interface Phone {
   lift: () => ComposerLift
   /** Commits a change of what React knows. */
   set: (change: Partial<PhoneState>) => Promise<void>
+  /** React takes a commit in hand, and mounts it. */
+  hold: () => void
+  /** The frame it mounts in. */
+  release: () => Step
   /** One 10 ms frame, or as many as `ms` holds; every step is returned. */
   run: (ms?: number) => Promise<Step[]>
   keyboard: (
@@ -157,6 +170,15 @@ export interface Phone {
   unmount: () => Promise<void>
   restore: () => void
   enabled: boolean[]
+  /** The module as the app sees it. */
+  native: {
+    /** The names it was looked up by. */
+    looked: string[]
+    /** Its calls, by method. */
+    calls: string[]
+    /** It holds a view, and listens to frames. */
+    holds: () => boolean
+  }
   modules: { ComposerLift: any; ChatHistoryList: any }
 }
 
@@ -165,6 +187,8 @@ export async function openPhone(
     os?: 'android' | 'ios'
     state?: Partial<PhoneState>
     reduced?: boolean
+    /** A binary without the app's native module, or one that places nothing. */
+    module?: 'missing' | 'refuses'
   } = {}
 ): Promise<Phone> {
   const os = options.os ?? 'android'
@@ -292,6 +316,7 @@ export async function openPhone(
   const writes: string[] = []
   const insets: number[] = []
   const scrollView = {
+    tag: LIST_TAG,
     scrollTo: ({ y }: { y: number }) => {
       native.offset = Math.min(Math.max(0, y), range())
     }
@@ -334,32 +359,147 @@ export async function openPhone(
   const plain = (props: any): React.ReactElement =>
     React.createElement('div', null, props.children)
 
-  // The lifted views on the screen: where each one's style puts it.
-  const views = new Map<string, () => Place>()
+  // The lifted views on the screen, by tag, and what the native module was
+  // told: it places that just before each frame draws, over anything else.
+  const views = new Map<
+    number,
+    { name: string; style: () => any; shown: Place; mounted: Place }
+  >()
+  const moved = new Map<number, Place>()
+  let scrolled: { inset: number; offset?: number } | undefined
+  let mountedInset = 0
+  let lastStamp = 0
+  const looked: string[] = []
+  const calls: string[] = []
+  const holds = (): boolean => moved.size > 0 || scrolled != null
+  const drop = (): void => {
+    moved.clear()
+    scrolled = undefined
+  }
+  let held: (() => void) | undefined
+  let tags = 0
   const placeOf = (style: any): Place => ({
     y: style?.transform?.[0].translateY ?? 0,
     opacity: style?.opacity ?? 1
   })
   const AnimatedView = (props: any): React.ReactElement => {
-    const latest = React.useRef<any[]>([])
-    latest.current = [props.style].flat(3)
-    const name: string = props.testID ?? 'history'
+    const [tag] = React.useState(() => (tags += 2))
+    const styles: any[] = [props.style].flat(3)
+    const latest = React.useRef(styles)
+    latest.current = styles
+    React.useImperativeHandle(props.ref, () => ({ tag }), [tag])
     React.useLayoutEffect(() => {
-      views.set(name, () =>
-        placeOf(
-          latest.current.find(one => one != null && 'value' in one)?.value
-        )
-      )
+      const style = (): any =>
+        latest.current.find(one => one != null && 'value' in one)?.value
+      const name =
+        props.testID ?? (props.pointerEvents === 'none' ? 'mark' : 'history')
+      const place = placeOf(style())
+      views.set(tag, { name, style, shown: place, mounted: place })
       return () => {
-        views.delete(name)
+        views.delete(tag)
+        moved.delete(tag)
       }
-    }, [name])
+    }, [tag, props.testID, props.pointerEvents])
     return plain(props)
+  }
+  const told = (mark: number, stamp: number, tag: number): boolean => {
+    if (options.module === 'refuses') return false
+    if (views.get(mark)?.name !== 'mark') return false
+    if (tag !== LIST_TAG && !views.has(tag)) return false
+    lastStamp = stamp
+    return true
+  }
+  const ride = {
+    move: (
+      mark: number,
+      stamp: number,
+      tag: number,
+      y: number,
+      opacity: number,
+      begin: boolean
+    ) => {
+      calls.push('move')
+      if (!told(mark, stamp, tag)) return false
+      if (begin || holds()) moved.set(tag, { y, opacity })
+      else views.get(tag)!.shown = { y, opacity }
+      return true
+    },
+    scroll: (
+      mark: number,
+      stamp: number,
+      tag: number,
+      inset: number,
+      offset: number,
+      begin: boolean
+    ) => {
+      calls.push('scroll')
+      if (!told(mark, stamp, tag)) return false
+      if (offset >= 0) writes.push(`end ${Math.round(offset * 100) / 100}`)
+      if (begin || holds())
+        scrolled = { inset, offset: offset >= 0 ? offset : scrolled?.offset }
+      else {
+        native.inset = inset
+        if (offset >= 0) scrollView.scrollTo({ y: offset })
+      }
+      return true
+    },
+    release: () => {
+      calls.push('release')
+      drop()
+      return true
+    }
+  }
+  /**
+   * Reanimated writes a style of these alone straight to its view, even while
+   * React holds a commit (`ANDROID_SYNCHRONOUSLY_UPDATE_UI_PROPS`).
+   */
+  const isDirect = (style: any): boolean =>
+    Object.keys(style ?? {}).every(
+      key => key === 'transform' || key === 'opacity'
+    )
+  /** What Reanimated's commit, or React's own, puts on the screen now. */
+  const commitOf = (): (() => void) => {
+    const places = [...views.values()].map(
+      view => [view, placeOf(view.style())] as const
+    )
+    const inset = insetNow()
+    return () => {
+      for (const [view, place] of places) {
+        const { y, opacity } = view.mounted
+        if (y !== place.y || opacity !== place.opacity) view.shown = place
+        view.mounted = place
+      }
+      if (inset !== mountedInset) native.inset = inset
+      mountedInset = inset
+    }
+  }
+  const draw = (): void => {
+    for (const view of views.values())
+      if (isDirect(view.style())) view.shown = placeOf(view.style())
+    if (held == null) commitOf()()
+    for (const [tag, place] of moved) {
+      const view = views.get(tag)
+      if (view != null) view.shown = place
+    }
+    if (scrolled != null) {
+      native.inset = scrolled.inset
+      if (scrolled.offset != null) scrollView.scrollTo({ y: scrolled.offset })
+      scrolled.offset = undefined
+    }
+    const mark = [...views.values()].find(view => view.name === 'mark')
+    if (mark?.shown.y === lastStamp) drop()
   }
 
   load('react-native', {
     Platform: { OS: os },
     View: plain,
+    findNodeHandle: (node: { tag?: number }) => node.tag ?? null,
+    TurboModuleRegistry: {
+      get: (name: string) => {
+        looked.push(name)
+        return options.module === 'missing' ? null : ride
+      }
+    },
     AccessibilityInfo: {
       isReduceMotionEnabled: async () => reduced,
       addEventListener: (_: string, listener: (value: boolean) => void) => {
@@ -458,6 +598,7 @@ export async function openPhone(
     '../components/keyboardControllerOwner.native',
     '../screens/SearchDock.native',
     './composerLiftModel',
+    './composerRide.native',
     './ComposerLift.native',
     './ChatHistoryList.native'
   ])
@@ -559,8 +700,10 @@ export async function openPhone(
   }
 
   const step = (): Step => {
+    draw()
     const shown = (name: string): Place =>
-      views.get(name)?.() ?? placeOf(undefined)
+      [...views.values()].find(view => view.name === name)?.shown ??
+      placeOf(undefined)
     const band = shown('band')
     const foot = lift.bandBottom + drawer - band.y
     return {
@@ -580,7 +723,7 @@ export async function openPhone(
     const inset = insetNow()
     if (insets.at(-1) !== inset) insets.push(inset)
     // The native view keeps its offset when its inset shrinks.
-    native.inset = inset
+    draw()
   }
   /** What the UI thread asked of React, and the commits it makes. */
   const settle = async (): Promise<void> => {
@@ -654,6 +797,16 @@ export async function openPhone(
         await layout()
       await settle()
     },
+    hold: () => {
+      held = commitOf()
+    },
+    release: () => {
+      // Reanimated's own commits go on with the frame after the mount.
+      held?.()
+      const mounted = step()
+      held = undefined
+      return mounted
+    },
     run: async (ms = 10) => {
       const steps: Step[] = []
       for (let at = 0; at < ms; at += 10) steps.push(await frame())
@@ -717,6 +870,11 @@ export async function openPhone(
       }
     },
     enabled,
+    native: {
+      looked,
+      calls,
+      holds
+    },
     modules
   }
   return phone
