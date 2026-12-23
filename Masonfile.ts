@@ -496,7 +496,15 @@ export function setup(m: Setup): void {
     branch: m.branch,
     seat: typeof m.params?.seat === 'string' ? m.params.seat : undefined
   })
-  m.buildNumber(app, { format: 'YYMMDDCC', timeZone: 'America/Los_Angeles' })
+  // Every branch but master builds the develop app, more than the 99 a day one
+  // count of CC allows, so each branch counts its own. Two branches can then
+  // publish the same number, which only TestFlight refuses, and the develop
+  // app never goes there. The stable app keeps one count.
+  m.buildNumber(app, {
+    format: 'YYMMDDCC',
+    timeZone: 'America/Los_Angeles',
+    ...(app === DEVELOP_APP ? { scope: 'branch' as const } : {})
+  })
   m.workflow(
     'build',
     {
