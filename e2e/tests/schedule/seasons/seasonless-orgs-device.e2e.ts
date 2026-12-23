@@ -6,11 +6,16 @@ import type { HarnessContext } from '../../../core/spec'
 import { defineHarness } from '../../../core/spec'
 import {
   contactSheet,
-  frames,
+  eachGrayFrame,
   recordScreen,
   videoSize
 } from '../../../core/video'
-import { fieldTopPerFrame, restRow } from '../../../rigs/app/keyboardMotion'
+import {
+  lineLevels,
+  placesBetween,
+  restRow,
+  rowTopPerFrame
+} from '../../../rigs/app/keyboardMotion'
 import {
   type Bounds,
   flatten,
@@ -33,8 +38,8 @@ import { apiAs } from '../divisions/divisionWeb'
  * `season-row-joins`: on Spring 2027, Add Division, Add existing division,
  * Majors under "In Riverside LL": back on the season, Majors grows in below
  * 12U and the Auto-Scheduler row moves down with it. The phone's screen is
- * recorded around the tap, and the row's top edge, followed back from where
- * it rests, passes through at least three places between where it stood
+ * recorded around the tap, and the row, known in every frame by its whole
+ * picture and read back from where it rests, passes through at least three places between where it stood
  * and where it rests: never one jump.
  *
  * `copy-picks-season`: on a season with no divisions, Add Division, Copy
@@ -161,32 +166,6 @@ function boxStarting(
   return nodes.find(
     node => label(node).startsWith(start) && node.bounds != null
   )?.bounds
-}
-
-/**
- * The places an edge passed through strictly between `from` and `to` (rows
- * of the picture, `from` above `to`), read back from the last frame, where
- * it rests at `to`, until it reaches `from`: the row's own move down, so
- * read back each place is no lower than the one after it. An edge that
- * never reaches `from`, or that goes back down on the way (the page sliding
- * in, or another edge the follower caught), is not that move: none.
- * `tolerance` absorbs the picture's own shimmer.
- */
-function placesBetween(
-  positions: number[],
-  from: number,
-  to: number,
-  tolerance = 2
-): number[] {
-  const places = new Set<number>()
-  let below = to + tolerance
-  for (const y of [...positions].reverse()) {
-    if (y <= from + tolerance) return [...places]
-    if (y > below + tolerance) return []
-    below = Math.min(below, y)
-    if (y < to - tolerance) places.add(y)
-  }
-  return []
 }
 
 export default defineHarness({
@@ -512,16 +491,22 @@ export default defineHarness({
           screen,
           size.height
         )
-        // A row's height crosses in a fifth of a second: a few dozen rows of
-        // the picture a frame at most, so the edge is followed that close.
-        const positions = fieldTopPerFrame(
-          [...(await frames(file, { ...size, x: 0, y: 0 }))].reverse(),
-          rest,
-          Math.max(12, Math.round(size.height / 40))
-        ).reverse()
-        const between = placesBetween(positions, stood, rest)
+        const levels: Float64Array[] = []
+        await eachGrayFrame(file, size, frame => {
+          levels.push(lineLevels(frame))
+        })
+        const positions = rowTopPerFrame(
+          levels,
+          Math.round((auto!.height * size.height) / screen),
+          stood,
+          rest
+        )
+        // A row's height crosses in a fifth of a second: a few dozen lines of
+        // the picture a frame at most, and more than that is a jump.
+        const stride = Math.max(12, Math.round(size.height / 40))
+        const between = placesBetween(positions, stood, rest, stride)
         phone.lines.push(
-          `Auto-Scheduler top per frame: ${positions.join(' ')}`,
+          `Auto-Scheduler top per frame: ${positions.map(y => y ?? '-').join(' ')}`,
           `stood ${stood}, rests ${rest}: ${between.length} places between`
         )
         check(
