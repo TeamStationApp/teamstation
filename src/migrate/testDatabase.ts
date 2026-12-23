@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto'
 import { hostname } from 'node:os'
 
-import { Pool } from 'pg'
+import { Client, Pool } from 'pg'
 
 import type { Migration } from './runner'
 import { migrateUp } from './runner'
@@ -41,7 +41,15 @@ export async function dropScratchDatabase(
   await admin.query(`drop database if exists "${name}"`)
 }
 
-async function waitForNoSessions(
+/**
+ * Waits until database `name` has no client session, and fails once
+ * `timeoutMs` (5 s) passes with one still open: a test that leaked a client
+ * fails in its own hook, not later in another test's. Only client backends
+ * count: DROP DATABASE and CREATE DATABASE … TEMPLATE end an autovacuum
+ * worker in the database themselves, and a freshly filled harness database
+ * is just the one autovacuum picks.
+ */
+export async function waitForNoSessions(
   admin: Pool,
   name: string,
   options: { timeoutMs?: number; onWait?: (sessions: number) => void } = {}
@@ -49,7 +57,8 @@ async function waitForNoSessions(
   const deadline = Date.now() + (options.timeoutMs ?? 5000)
   for (;;) {
     const result = await admin.query<{ sessions: number }>(
-      'select count(*)::int as sessions from pg_stat_activity where datname=$1',
+      `select count(*)::int as sessions from pg_stat_activity
+        where datname = $1 and backend_type = 'client backend'`,
       [name]
     )
     const sessions = result.rows[0].sessions
@@ -67,7 +76,11 @@ export function testDatabaseUrlOf(name: string): string {
 }
 
 const TEMPLATE_PREFIX = 'teamstation_template_'
-const host = createHash('sha256').update(hostname()).digest('hex').slice(0, 6)
+/** This host's mark in the names of the databases a test process owns. */
+export const host = createHash('sha256')
+  .update(hostname())
+  .digest('hex')
+  .slice(0, 6)
 const templates = new Map<string, Promise<string>>()
 /** Numbers this process's templates; never reused, even after a failure. */
 let templatesMade = 0
@@ -160,18 +173,27 @@ async function makeTemplate(
 }
 
 async function dropOrphanTemplates(admin: Pool): Promise<void> {
+  // Every test process that has exited leaves its templates here.
+  await dropDatabases(admin, await orphans(admin, TEMPLATE_PREFIX))
+}
+
+/**
+ * The databases starting with `prefix` that a process on this host made and
+ * that process has since exited: each name ends `_<host>_<pid>`. Only a name
+ * a test could have generated (`[a-z0-9_]`) is one: the drops put the name in
+ * their SQL as it is.
+ */
+export async function orphans(admin: Pool, prefix: string): Promise<string[]> {
   const { rows } = await admin.query<{ datname: string }>(
     'select datname from pg_database where starts_with(datname, $1)',
-    [TEMPLATE_PREFIX]
+    [prefix]
   )
-  const orphans = rows
+  return rows
     .map(row => row.datname)
     .filter(datname => {
-      const match = /_([0-9a-f]{6})_(\d+)$/.exec(datname)
+      const match = /^[a-z0-9_]+_([0-9a-f]{6})_(\d+)$/.exec(datname)
       return match?.[1] === host && !processIsAlive(Number(match[2]))
     })
-  // Every test process that has exited leaves its templates here.
-  await dropDatabases(admin, orphans)
 }
 
 /**
@@ -185,15 +207,159 @@ async function dropOrphanTemplates(admin: Pool): Promise<void> {
 export async function dropDatabases(
   admin: Pool,
   names: readonly string[],
-  atOnce = 8
+  atOnce = 8,
+  failed?: (name: string, error: unknown) => void
 ): Promise<void> {
   const queue = [...names]
   await Promise.all(
     Array.from({ length: Math.min(atOnce, queue.length) }, async () => {
-      for (let name = queue.shift(); name != null; name = queue.shift())
-        await admin.query(`drop database if exists ${name} with (force)`)
+      await dropEach(admin, queue, failed)
     })
   )
+}
+
+/**
+ * Drops the queue's names one after another until it is empty; `failed`, when
+ * given, takes a failed drop and the loop goes on.
+ */
+async function dropEach(
+  admin: Pool,
+  queue: string[],
+  failed?: (name: string, error: unknown) => void
+): Promise<void> {
+  for (let name = queue.shift(); name != null; name = queue.shift()) {
+    try {
+      await admin.query(`drop database if exists ${name} with (force)`)
+    } catch (error) {
+      if (failed == null) throw error
+      failed(name, error)
+    }
+  }
+}
+
+/** At most this many of the queue's drops run at once in one process. */
+const DROPS_AT_ONCE = 8
+const dropQueue: string[] = []
+/** The queue's admin pool and the drops running on it, while it is open. */
+let draining: { admin: Pool; running: number; ended: () => void } | undefined
+let drained: Promise<void> = Promise.resolve()
+
+/**
+ * Drops database `name` later, without anyone waiting for it: a DROP
+ * DATABASE waits for a checkpoint of its own, which on a busy cluster takes
+ * seconds, and a test's hook must not wait for that. The queue drops through
+ * `dropDatabases`' loop, at most `DROPS_AT_ONCE` at a time, on one admin pool
+ * it ends when it empties and opens again for the next name. A failed drop is
+ * logged with its name; the next process's orphan sweep finds the database
+ * again, as it finds one this process exited before dropping.
+ */
+export function dropLater(name: string): void {
+  dropQueue.push(name)
+  if (draining == null) {
+    let ended = (): void => {}
+    const done = new Promise<void>(resolve => {
+      ended = resolve
+    })
+    drained = Promise.all([drained, done]).then(() => {})
+    draining = {
+      admin: new Pool({
+        connectionString: testDatabaseUrl,
+        max: DROPS_AT_ONCE
+      }),
+      running: 0,
+      ended
+    }
+  }
+  if (draining.running === DROPS_AT_ONCE) return
+  draining.running++
+  // drainDrops logs its failures and never rejects.
+  drainDrops(draining).catch(() => {})
+}
+
+async function drainDrops(run: NonNullable<typeof draining>): Promise<void> {
+  do
+    await dropEach(run.admin, dropQueue, (name, error) => {
+      console.error(
+        `test database ${name} was not dropped: ${(error as Error).message}`
+      )
+    })
+  while (dropQueue.length > 0)
+  // Checked and counted in one turn: a name queued after this finds the
+  // drops still running, or none and a new pool.
+  if (--run.running > 0) return
+  if (draining === run) draining = undefined
+  try {
+    await run.admin.end()
+  } finally {
+    run.ended()
+  }
+}
+
+const HARNESS_PREFIX = 'account_test_'
+let harnessSweep: Promise<void> | undefined
+
+/**
+ * Drops every account harness database a process on this host left when it
+ * exited, once per process: the first call starts the sweep and every later
+ * one waits for that one.
+ */
+export async function sweepOrphanHarnesses(): Promise<void> {
+  harnessSweep ??= sweepOrphans(HARNESS_PREFIX)
+  await harnessSweep
+}
+
+/**
+ * Drops every orphan starting with `prefix`, `DROPS_AT_ONCE` at a time; never
+ * throws. The test processes that start together on a host would each find
+ * the same orphans and drop them at once, so one sweeps at a time: each holds
+ * an advisory lock on the cluster, named for the prefix and the host, from
+ * reading the orphans until its drops end, and the next reads only the
+ * orphans still left. A process that exits mid-sweep releases the lock with
+ * its session.
+ */
+export async function sweepOrphans(prefix: string): Promise<void> {
+  const lock = new Client({ connectionString: testDatabaseUrl })
+  const admin = new Pool({
+    connectionString: testDatabaseUrl,
+    max: DROPS_AT_ONCE
+  })
+  try {
+    await lock.connect()
+    await lock.query('select pg_advisory_lock(hashtext($1))', [prefix + host])
+    await dropDatabases(
+      admin,
+      await orphans(admin, prefix),
+      DROPS_AT_ONCE,
+      (name, error) => {
+        console.error(
+          `test database ${name} was not dropped: ${(error as Error).message}`
+        )
+      }
+    )
+  } catch (error) {
+    console.error(
+      `orphan ${prefix} databases were not swept: ${(error as Error).message}`
+    )
+  } finally {
+    await lock.end().catch(() => {})
+    await admin.end()
+  }
+}
+
+/**
+ * Resolves once every queued drop has run and the queue's pool is ended, and
+ * this process's harness sweep, if it started one, has ended.
+ */
+export async function dropsDone(): Promise<void> {
+  await Promise.all([drained, harnessSweep])
+}
+
+/**
+ * Resolves once every queued drop has run and the queue's pool is ended; a
+ * harness sweep still running is not waited for.
+ */
+export async function queueDrained(): Promise<void> {
+  await drained
 }
 
 function processIsAlive(pid: number): boolean {

@@ -87,6 +87,13 @@ describe('testTiers', function () {
     ])
   })
 
+  it('keeps the notification tab pages in the parallel groups', function () {
+    // Held to round trips and rows, not time, they need not run alone.
+    const inboxPages = 'src/server/notifications/inboxPages.integration.test.ts'
+    expect(SERIAL).not.includes(inboxPages)
+    expect(specFiles('integration')).includes(inboxPages)
+  })
+
   it('lists each tier’s app files for the bundles', function () {
     expect(appFiles('unit', glob)).deep.equals(['src/app/D.test.tsx'])
     expect(appFiles('integration', glob)).deep.equals([

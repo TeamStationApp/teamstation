@@ -136,8 +136,12 @@ each in a mocha process of its own, as many at once as there are cores but
 one (`TS_TEST_JOBS` sets how many; `TS_TEST_JOBS=1` runs one at a time), and
 prints each group's output as it ends. It takes about 17 minutes on a 4-core
 CI runner, and less on more cores. It needs Node 24,
-FFmpeg 9.0.1 (with libx264/libx265), Redis, and PostgreSQL 18 with permission
-to create disposable test databases. Set `ffmpegPath` in the gitignored
+FFmpeg 9.0.1 (with libx264/libx265), Redis, and PostgreSQL 18 with its
+contrib modules (`auto_explain`), reached as a superuser test role: the suite
+creates disposable test databases and roles, sets `session_replication_role`,
+and loads `auto_explain` to hold the notification tab pages to the rows their
+executed plans read; the notification tab page tests say so when the role
+may not load it. Set `ffmpegPath` in the gitignored
 `serverConfig.json` to that executable, set `TS_FFMPEG` to the same path
 for the standalone media fixtures, and put its directory on PATH. Tests
 use `TS_TEST_DATABASE_URL` or

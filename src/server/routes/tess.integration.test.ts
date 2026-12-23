@@ -24,6 +24,7 @@ import {
   TEST_SETTINGS,
   type TurnStreamEvent
 } from '../../test/tessFakes'
+import { eventually } from '../../test/testTime'
 import { hashToken, makeToken } from '../auth/tokens'
 import { jsonBody } from '../jsonBody'
 import { TESS_HEADER, withActor } from '../middleware/withAuth'
@@ -1291,18 +1292,19 @@ describe("Tess's routes", function () {
       'You now follow Demo Hawks.'
     ])
     // Written once the response has finished, which the stream's end may
-    // reach the reader before.
-    const audited = async (): Promise<unknown[]> =>
-      await w.h.db
-        .selectFrom('audit_log')
-        .select(['entity_type', 'entity_id'])
-        .where('entity_type', '=', 'tess_change')
-        .execute()
-    for (let tries = 0; (await audited()).length === 0 && tries < 100; tries++)
-      await new Promise(resolve => setTimeout(resolve, 20))
-    expect(await audited()).deep.includes({
-      entity_type: 'tess_change',
-      entity_id: id
-    })
+    // reach the reader before. Earlier tests' rows stay in audit_log, so the
+    // wait reads this change's row only.
+    const audited = await eventually(
+      'the confirm’s audit row',
+      async () =>
+        await w.h.db
+          .selectFrom('audit_log')
+          .select(['entity_type', 'entity_id'])
+          .where('entity_type', '=', 'tess_change')
+          .where('entity_id', '=', id)
+          .execute(),
+      rows => rows.length > 0
+    )
+    expect(audited).deep.equals([{ entity_type: 'tess_change', entity_id: id }])
   })
 })
