@@ -3,7 +3,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, Platform, Text } from 'react-native'
+import { AccessibilityInfo, Platform, Text, View } from 'react-native'
 import {
   type BaseAnimationBuilder,
   LinearTransition
@@ -501,6 +501,43 @@ describe('Reveal, on the phones', () => {
     expect(heightOf()).equals('160px')
   })
 
+  it('at rest, takes each height something in it eases to as it is, beginning no ease of its own', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 40 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const view = (label: string): React.ReactElement => (
+      <Reveal testID="r" resizes eases>
+        <Text>{label}</Text>
+      </Reveal>
+    )
+    await render(view('One line'))
+    await wait(40)
+    // Then once more after it eased a change of its own, and stands again.
+    for (const [from, taken] of [
+      [40, [41, 47, 55, 60]],
+      [100, [97, 80, 62]]
+    ] as const) {
+      if (from !== 40) {
+        heights.r = from
+        await render(view('Three lines'))
+        expect(parseFloat(heightOf())).lessThan(from - 10)
+        await wait(400)
+      }
+      expect(heightOf()).equals(`${from}px`)
+      for (const next of taken) {
+        heights.r = next
+        await layOut(next)
+        await wait(40)
+        expect(heightOf()).equals(`${next}px`)
+      }
+    }
+  })
+
   it('not asked to resize, stays as tall as its children through a render that changes them, as it grows and shrinks', async () => {
     await prefer(false)
     const heights: Record<string, number> = { r: 40 }
@@ -784,6 +821,25 @@ describe('Reveal, with Reduce Motion on', () => {
     await render(view(true))
     expect(host.textContent).equals('Field 1')
     expect(heightOf()).equals('')
+  })
+
+  it('goes with what holds it as it stands, with no exit of its own', async () => {
+    await prefer(true)
+    await render(
+      <View testID="holder">
+        <Reveal testID="r">
+          <Text>One line</Text>
+        </Reveal>
+      </View>
+    )
+    const holder = outer('holder')!
+    const line = outer()!
+    await render(<Text>Another page</Text>)
+    expect(holder.isConnected).equals(false)
+    // An exit would empty the view into a copy that fades on its own.
+    expect(holder.contains(line)).equals(true)
+    expect(line.textContent).equals('One line')
+    expect(document.body.textContent).not.includes('One line')
   })
 
   it('leaves from where it stood in the window when the page, at its end, is scrolled back as it goes', async () => {

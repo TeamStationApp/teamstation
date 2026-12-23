@@ -273,9 +273,9 @@ export interface RevealProps {
   /**
    * On the phones too, eases a change of its children's height made in a
    * render (the web always does), standing at their height in pixels so that
-   * the render is drawn at the old one: for children a render resizes, never
-   * for one that holds `Reveal`s of its own, which it would follow a frame
-   * late. A `style` with padding of its own takes the place of the room it
+   * the render is drawn at the old one: for children a render resizes. A
+   * `Reveal` in it that eases its own height it follows a frame late. A
+   * `style` with padding of its own takes the place of the room it
    * leaves around them there.
    */
   resizes?: boolean
@@ -370,6 +370,9 @@ export function Reveal({
   // Whether it eases a change of its children's height made in a render,
   // rather than growing from nothing, or shrinking.
   const sizing = useRef(false)
+  // On the phones, whether a box of a height in pixels (`resizes`) is known to
+  // stand at its children's, no ease of its own under way.
+  const standing = useRef(false)
   // Whether, on the web, an observer keeps `natural` frame by frame.
   const observing = useRef(false)
   const height = useSharedValue(appear && moving ? 0 : AUTO)
@@ -402,6 +405,7 @@ export function Reveal({
   const ease = useCallback(
     (to: number) => {
       target.current = to
+      standing.current = false
       const end = (done?: boolean): void => {
         'worklet'
         if (done === true && autoAtRest) height.value = AUTO
@@ -422,7 +426,9 @@ export function Reveal({
   // Standing as tall as they are (on the web), it follows them as it is.
   // Since it eased a render's change, it moves with them in the same frame,
   // easing only what was left of its own; otherwise it eases to their new
-  // height.
+  // height. On the phones a box that stands at their height in pixels takes
+  // the new one as it is: something in it is easing to it already, and an
+  // ease begun again at each frame of that one would hardly move.
   const follow = useCallback(
     (next: number) => {
       const was = natural.current
@@ -431,9 +437,21 @@ export function Reveal({
         !showing.current ||
         !movingNow.current ||
         growing.current ||
-        height.value === AUTO
+        // On the phones, not laid out in pixels yet.
+        (!autoAtRest && target.current == null)
       )
         return
+      // Reading the height waits for the thread that draws, so once is enough.
+      if (
+        !autoAtRest &&
+        (standing.current || height.value === target.current)
+      ) {
+        standing.current = true
+        target.current = next
+        height.value = next
+        return
+      }
+      if (height.value === AUTO) return
       if (sizing.current && was != null) {
         if (Math.abs(next - was) < 0.5) return
         const at = height.value + next - was
@@ -444,7 +462,7 @@ export function Reveal({
       }
       if (Math.abs((target.current ?? next) - next) >= 1) ease(next)
     },
-    [ease, height]
+    [ease, height, autoAtRest]
   )
   const grow = useCallback(
     (to: number) => {
