@@ -252,6 +252,13 @@ export function wallCursor(
  */
 export const GAME_CLOCK_KEEP_MS = 5 * 60_000
 
+/**
+ * The longest wait before a failed read is asked again. Consecutive failures
+ * double the wait from `WALL_POLL_MS` up to this (`retryDelayMs`), and a
+ * device with no signal waits this long unless it comes back sooner.
+ */
+export const GAME_CLOCK_RETRY_CAP_MS = 60_000
+
 /** One game's clock, shared by every subscriber on screen. */
 interface Entry {
   client: TeamStationClient
@@ -266,6 +273,19 @@ interface Entry {
   asking: boolean
   /** The route refused the viewer (a guest, a non-member) or the game. */
   refused: boolean
+  /** Reads failed in a row since the last answer. */
+  failures: number
+  /**
+   * The last listener has just left, in this task: a subscriber joining now
+   * is the other half of a hand-off (the card and the grid) and reads
+   * nothing.
+   */
+  handingOff: boolean
+  /**
+   * A listener came back to a kept clock after the hand-off: one read from
+   * the cursors is owed, which also lists an angle started since.
+   */
+  recheck: boolean
   /** The entry's end, while nobody listens. */
   expire: (() => void) | null
   /** Angles to read whole on the next poll (a live one that finished). */
@@ -334,18 +354,56 @@ export function joinClock(
 /**
  * Whether a failed request may answer if asked again: no answer at all (the
  * network, a deadline), the server's own failure, or a rate limit. A refusal
- * (a guest, a non-member, a game that is gone) answers the same next time.
+ * (a guest, a non-member, a game that is gone) answers the same next time,
+ * and so does an answer the client could not read (not an `HttpError`).
  */
 export function retryable(error: unknown): boolean {
-  if (!(error instanceof HttpError)) return true
+  if (!(error instanceof HttpError)) return false
   const status = errorStatus[error.code]
   return status === 0 || status === 429 || status >= 500
 }
 
-/** Whether the entry has more to ask: no answer yet, or a game still live. */
+/**
+ * The wait before a read that failed `failures` times in a row is asked
+ * again: `WALL_POLL_MS`, doubling with each failure up to
+ * `GAME_CLOCK_RETRY_CAP_MS`, spread ±25% so clients that failed together do
+ * not ask together. A rate limit's own wait (`retryAfterSec`) is the least.
+ */
+export function retryDelayMs(
+  failures: number,
+  error?: unknown,
+  random: () => number = Math.random
+): number {
+  const base = Math.min(
+    WALL_POLL_MS * 2 ** Math.max(0, failures - 1),
+    GAME_CLOCK_RETRY_CAP_MS
+  )
+  const spread = Math.round(base * (0.75 + 0.5 * random()))
+  const details: unknown = error instanceof HttpError ? error.details : null
+  const retryAfterSec =
+    error instanceof HttpError &&
+    error.code === 'rateLimited' &&
+    typeof details === 'object' &&
+    details != null &&
+    'retryAfterSec' in details &&
+    typeof details.retryAfterSec === 'number'
+      ? details.retryAfterSec
+      : 0
+  return Math.max(spread, retryAfterSec * 1000)
+}
+
+/**
+ * Whether the entry has more to ask: no answer yet, a game still live, an
+ * angle to read whole, or a listener back after a while.
+ */
 function owes(entry: Entry): boolean {
   if (entry.refused) return false
-  return entry.clock == null || entry.clock.live || entry.reread.size > 0
+  return (
+    entry.clock == null ||
+    entry.clock.live ||
+    entry.reread.size > 0 ||
+    entry.recheck
+  )
 }
 
 function ask(gameId: string, entry: Entry): void {
@@ -355,12 +413,15 @@ function ask(gameId: string, entry: Entry): void {
       if (!entry.reread.has(videoId)) sent.set(videoId, ms)
   const reread = new Set(entry.reread)
   entry.reread.clear()
+  const recheck = entry.recheck
+  entry.recheck = false
   entry.asking = true
   entry.client
     .gameClock(gameId, sent.size === 0 ? undefined : sent)
     .then(answer => {
       entry.asking = false
       if (entry.done) return
+      entry.failures = 0
       const before = entry.clock
       const clock = joinClock(before, answer, sent)
       entry.cursors = new Map(
@@ -380,26 +441,46 @@ function ask(gameId: string, entry: Entry): void {
     .catch((error: unknown) => {
       entry.asking = false
       if (entry.done) return
-      // The angles it was to read whole are still owed.
-      for (const videoId of reread) entry.reread.add(videoId)
-      // A live game's poll that failed is asked again from the same
-      // cursors, and so is a first read the network or the server failed.
-      // A refusal (a guest, a non-member) or a missing game places nothing.
-      if (entry.clock?.live === true || retryable(error)) {
-        later(gameId, entry)
+      // A refusal (a guest, a non-member, a missing game) or an answer the
+      // client cannot read answers the same next time: nothing more is
+      // asked, live or not, and a clock already held stays as it is.
+      if (!retryable(error)) {
+        entry.refused = true
         return
       }
-      if (entry.clock == null) entry.refused = true
+      // What it was to read is still owed, and asked again from the same
+      // cursors once the wait is out (`retryDelayMs`).
+      for (const videoId of reread) entry.reread.add(videoId)
+      if (recheck) entry.recheck = true
+      entry.failures += 1
+      later(gameId, entry, retryDelayMs(entry.failures, error))
     })
 }
 
-/** The next poll, `WALL_POLL_MS` on; due with nobody listening, it waits. */
-function later(gameId: string, entry: Entry): void {
+/**
+ * The next poll, `ms` on (`WALL_POLL_MS` by default); due with nobody
+ * listening, it waits. While the client has no signal it waits up to
+ * `GAME_CLOCK_RETRY_CAP_MS`, and asks as soon as the client is back.
+ */
+function later(gameId: string, entry: Entry, ms = WALL_POLL_MS): void {
   entry.cancel?.()
-  entry.cancel = entry.schedule(() => {
+  const due = (): void => {
+    entry.cancel?.()
     entry.cancel = null
     if (entry.listeners.size > 0) ask(gameId, entry)
-  }, WALL_POLL_MS)
+  }
+  if (entry.client.offline) {
+    const timer = entry.schedule(due, GAME_CLOCK_RETRY_CAP_MS)
+    const unlisten = entry.client.subscribeOffline(offline => {
+      if (!offline) due()
+    })
+    entry.cancel = () => {
+      timer()
+      unlisten()
+    }
+    return
+  }
+  entry.cancel = entry.schedule(due, ms)
 }
 
 /** Picks the poll up for a returning listener, if one is owed and none due. */
@@ -437,6 +518,9 @@ export function subscribeGameClock(
       cancel: null,
       asking: false,
       refused: false,
+      failures: 0,
+      handingOff: false,
+      recheck: false,
       expire: null,
       reread: new Set(),
       done: false
@@ -445,6 +529,15 @@ export function subscribeGameClock(
     entry.listeners.add(listener)
     ask(gameId, entry)
   } else {
+    // Back to a kept clock after the hand-off: the game's videos may have
+    // changed since (a camera started), so it is read once from its cursors.
+    if (
+      entry.listeners.size === 0 &&
+      !entry.handingOff &&
+      !entry.asking &&
+      entry.clock != null
+    )
+      entry.recheck = true
     entry.expire?.()
     entry.expire = null
     entry.listeners.add(listener)
@@ -454,6 +547,12 @@ export function subscribeGameClock(
   return () => {
     held.listeners.delete(listener)
     if (held.listeners.size > 0 || held.done) return
+    // The card and the grid hand the clock over in one commit, which runs
+    // to the end before any microtask.
+    held.handingOff = true
+    queueMicrotask(() => {
+      held.handingOff = false
+    })
     held.expire?.()
     held.expire = held.schedule(() => {
       drop(gameId, held)
@@ -505,11 +604,9 @@ export function useGameClock(
     // The store's, kept or shared; else the last this one had of the game.
     const kept = heldGameClock(gameId, client)
     setHeld(was =>
-      kept != null
-        ? { gameId, clock: kept }
-        : was.gameId === gameId
-          ? was
-          : { gameId, clock: null }
+      was.gameId === gameId && (kept == null || was.clock === kept)
+        ? was
+        : { gameId, clock: kept }
     )
     return subscribeGameClock(
       client,

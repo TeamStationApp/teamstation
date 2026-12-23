@@ -6,7 +6,12 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { TeamStationClient } from '../../common/api'
 import type { GameClock } from '../../common/wallTimeline'
 import type { Schedule } from '../scoreboard/scoreboardSocket'
-import { gameClockEntries, heldGameClock, useGameClock } from './gameClock'
+import {
+  forgetGameClocks,
+  gameClockEntries,
+  heldGameClock,
+  useGameClock
+} from './gameClock'
 import { WALL_POLL_MS } from './scoreboardOverlay/useWallTimeline'
 
 const ZERO = 1_791_800_000_000
@@ -129,6 +134,40 @@ describe('a covered screen’s game clock', function () {
     root = undefined
     await fire()
     expect(heldGameClock('g-cover')).equals(null)
+    expect(gameClockEntries()).equals(0)
+  })
+
+  it('renders the player that takes a kept clock over once, with no read', async function () {
+    let calls = 0
+    const recorded: GameClock = { ...live(4000), live: false }
+    recorded.angles = [{ ...recorded.angles[0], live: false }]
+    const client = {
+      gameClock: async () => {
+        calls += 1
+        return recorded
+      }
+    } as unknown as TeamStationClient
+    const schedule: Schedule = () => () => undefined
+    const renders = { card: 0, grid: 0 }
+    function Player(props: { name: 'card' | 'grid' }): null {
+      renders[props.name] += 1
+      useGameClock(client, 'g-hand', { schedule })
+      return null
+    }
+    await render(<Player key="card" name="card" />)
+    await act(async () => {
+      for (let i = 0; i < 5; i += 1) await Promise.resolve()
+    })
+    expect(calls).equals(1)
+    // One commit: the card leaves and the grid takes the clock it kept.
+    await render(<Player key="grid" name="grid" />)
+    expect(renders.grid).equals(1)
+    expect(calls).equals(1)
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    forgetGameClocks()
     expect(gameClockEntries()).equals(0)
   })
 })
