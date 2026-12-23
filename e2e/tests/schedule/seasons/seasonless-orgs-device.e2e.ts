@@ -172,17 +172,22 @@ function boxStarting(
 }
 
 /**
- * Scrolls the page up where the Auto-Scheduler row, once the division
- * joining above takes a row as tall as `beside`'s, would rest under the tab
- * bar: as far as that, or as the page goes.
+ * Scrolls the page up where the row whose label starts with `start` is under
+ * the tab bar, or would be once another row as tall as `above`'s joins above
+ * it: as far as that, or as the page goes.
  */
-async function clearOfTabBar(phone: Phone, beside: string): Promise<void> {
+async function clearOfTabBar(
+  phone: Phone,
+  start: string,
+  above?: string
+): Promise<void> {
   const nodes = await nodesOf(phone)
-  const row = boxStarting(nodes, 'Auto-Scheduler')
-  const taller = boxStarting(nodes, beside)?.height ?? 0
+  const row = boxStarting(nodes, start)
+  const joining = above == null ? undefined : boxStarting(nodes, above)
   if (row == null) return
   const screen = screenHeight(nodes)
-  const over = row.y + row.height + taller - navTop(nodes, screen)
+  const over =
+    row.y + row.height + (joining?.height ?? 0) - navTop(nodes, screen)
   if (over <= 0) return
   const x = Math.round(row.x + row.width / 2)
   const from = Math.round(screen * 0.6)
@@ -374,7 +379,7 @@ export default defineHarness({
           await seen(phone, holding('Auto-Scheduler')),
           'Spring 2027 shows its Auto-Scheduler row'
         )
-        await clearOfTabBar(phone, `Open ${n('12U')}`)
+        await clearOfTabBar(phone, 'Auto-Scheduler', `Open ${n('12U')}`)
         const before = await nodesOf(phone)
         const twelve = boxStarting(before, `Open ${n('12U')}`)
         const standing = boxStarting(before, 'Auto-Scheduler')
@@ -400,6 +405,8 @@ export default defineHarness({
           'the search lists Majors under In Riverside LL'
         )
         await pause(1000)
+        // Under the tab bar, a tap on the row would open a tab.
+        await clearOfTabBar(phone, `Add ${n('Majors')}`)
         let file: string
         let message: Bounds | undefined
         try {

@@ -147,13 +147,18 @@ function part(
   return contrast >= CONTRAST ? { at, level, contrast } : undefined
 }
 
-/** Whether enough shows of a row with its top at `top` to know it there. */
+/**
+ * Whether enough shows of a row with its top at `top` to know it there: a
+ * third of it at least, as what floats over a row also shades the strip it
+ * leaves.
+ */
 export function rowShows(
   picture: RowPicture,
   top: number,
   hidden: Band[] = []
 ): boolean {
-  return part(picture, top, hidden) != null
+  const shown = part(picture, top, hidden)
+  return shown != null && shown.at.length >= picture.lines.length / 3
 }
 
 /**
