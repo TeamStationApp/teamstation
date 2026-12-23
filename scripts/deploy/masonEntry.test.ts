@@ -1564,6 +1564,31 @@ describe('TeamStation pipeline Masonfile', () => {
     )
   })
 
+  it('numbers the develop app on each branch and every other app across branches', () => {
+    const scopesOf = (branch: string): Map<string, string | undefined> => {
+      const scopes = new Map<string, string | undefined>()
+      setup({
+        branch,
+        params: { seat: 'production' },
+        apiVersion() {},
+        buildNumber(key, options) {
+          scopes.set(key, options?.scope)
+        },
+        parallel() {},
+        workflow() {}
+      })
+      return scopes
+    }
+    const branch = scopesOf('paul/example')
+    assert.equal(branch.get(DEVELOP_APP), 'branch')
+    assert.equal(scopesOf('develop').get(DEVELOP_APP), 'branch')
+    const master = scopesOf('master')
+    assert.equal(master.has(DEVELOP_APP), false)
+    assert.equal(master.has(STABLE_APP), true)
+    for (const scopes of [branch, master])
+      for (const [app, scope] of scopes)
+        if (app !== DEVELOP_APP) assert.equal(scope, undefined, app)
+  })
   it('publishes the develop app for the develop branch and for a seat', () => {
     assert.equal(appIdOf({ branch: 'master', seat: 'production' }), STABLE_APP)
     assert.equal(appIdOf(), STABLE_APP)

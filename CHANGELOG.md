@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- changed: Builds: each branch counts its own develop app builds, so all branches together can make more than 99 a day
 - fixed: Tests: the phone playback scenarios read the test pattern's frame counter by matching its own digits, so a clear 8 is no longer read as a 3, and a blank or unclear digit leaves the counter unread
 - fixed: Tests: the screen notice tests wait for each expected frame, and for earlier writes' notices to be sent before they subscribe, instead of pausing a fixed 400 ms
 - fixed: Tests: the dictation route tests wait for the server to take each hold and release instead of pausing a fixed 30 ms, and fail with what arrived rather than hang
