@@ -41,6 +41,42 @@ export async function settleChatMessageActions(
   throw new Error(`Message actions did not finish their ${phase} transition`)
 }
 
+/**
+ * Waits for what an exit motion takes away to be gone from the page: a second
+ * at most, so one that stays still fails.
+ */
+export async function untilGone(
+  find: () => unknown,
+  what = 'it'
+): Promise<void> {
+  const deadline = Date.now() + 1000
+  for (;;) {
+    const found = find()
+    if (found == null || found === false) return
+    if (Date.now() > deadline) throw new Error(`${what} stayed`)
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+  }
+}
+
+/**
+ * Ends the slide of a `Modal` that has been hidden, as a browser does; jsdom
+ * plays no animation.
+ */
+export async function endModalSlide(): Promise<void> {
+  await act(async () => {
+    let node = document.querySelector<HTMLElement>('[aria-modal="true"]')
+    while (node != null && node !== document.body) {
+      const parent: HTMLElement | null = node.parentElement
+      for (const name of ['animationend', 'webkitAnimationEnd'])
+        node.dispatchEvent(new window.Event(name, { bubbles: true }))
+      node = parent
+    }
+    await new Promise(resolve => setTimeout(resolve, 20))
+  })
+}
+
 export function chat(
   over: Partial<ConversationListItem> = {}
 ): ConversationListItem {
