@@ -144,6 +144,42 @@ export function useGoneRow(drop: (key: string) => void): (key: string) => void {
   )
 }
 
+/** A fade under way: when it began, and the strength it began from. */
+export interface FadeBegun {
+  at: number
+  from: number
+}
+
+/** How strong a view fading in (`begun`; undefined for one that stood) is drawn now. */
+export const strengthComing = (
+  begun: FadeBegun | undefined,
+  now: number
+): number =>
+  begun == null ? 1 : Math.min(1, begun.from + (now - begun.at) / FADE_IN_MS)
+
+/** How strong a view fading out is drawn now. */
+export const strengthGoing = (begun: FadeBegun, now: number): number =>
+  Math.max(0, begun.from - (now - begun.at) / FADE_OUT_MS)
+
+/**
+ * The two fades taken up part-way, from the strength (0 to 1) a view is drawn
+ * at: what comes back while it was going, and what goes while it was coming.
+ * For the web alone, where an animation with a delay below zero starts as far
+ * in; a phone would play it from its start.
+ */
+export const fadeInFrom = (strength: number): typeof FADE_IN =>
+  strength <= 0
+    ? FADE_IN
+    : FadeIn.duration(FADE_IN_MS)
+        .delay(-strength * FADE_IN_MS)
+        .reduceMotion(ReduceMotion.Never)
+export const fadeOutFrom = (strength: number): typeof FADE_OUT =>
+  strength >= 1
+    ? FADE_OUT
+    : FadeOut.duration(FADE_OUT_MS)
+        .delay(-(1 - strength) * FADE_OUT_MS)
+        .reduceMotion(ReduceMotion.Never)
+
 const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
   ReduceMotion.Never
 )

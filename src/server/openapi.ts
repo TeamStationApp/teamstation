@@ -1280,7 +1280,7 @@ const scoringCompatibility =
   ' ' +
   keptBasesCompatibility +
   ' ' +
-  "A person's scoring write on a game with an open side, which gives that side its placeholder team, requires open-sides-v1. " +
+  "A person's scoring write on a game with an open side, which gives that side its placeholder team named TBD, requires open-sides-v1: the side's team cannot be chosen after that. " +
   'A client missing a required capability receives 409 with an update message. ' +
   'The record version describes its format. Versions 4 and 5 retain their by-team envelopes on the wire.'
 

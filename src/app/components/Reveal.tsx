@@ -28,7 +28,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 import { ContentEase } from './contentEase'
 import { START_FRAMES, useDrawnStart } from './drawnStart'
 import { clippingOn, leastHeightOn } from './Expanding'
-import { useLeavingCopy } from './leavingCopy'
+import { endFades, useLeavingCopy } from './leavingCopy'
 import { ONE_FRAME, paced, standStill } from './pacedMotion'
 import { FADE_EASE, FADE_IN, FADE_OUT, SIZE_EASE } from './presenceMotion'
 import { easeInOutCubic, steadyTiming } from './stateMotion'
@@ -173,20 +173,6 @@ function hideUntilFade(view: React.ComponentRef<typeof View> | null): void {
   requestAnimationFrame(() => {
     box.style.opacity = ''
   })
-}
-
-/**
- * On the web, puts an end to the fades and moves inside the box around a view:
- * Reanimated leaves each one's name on what it moved, and what it moves into
- * its copy of the box, as that goes, would start over.
- */
-function endInside(view: React.ComponentRef<typeof View> | null): void {
-  if (Platform.OS !== 'web') return
-  const box = (view as unknown as HTMLElement | null)?.parentElement
-  for (const node of box?.querySelectorAll<HTMLElement>(
-    '[style*="animation"]'
-  ) ?? [])
-    node.style.animationName = ''
 }
 
 /**
@@ -675,7 +661,8 @@ function MovingReveal({
     // from.
     const full = now ?? natural.current
     if (!moving || full == null) {
-      endInside(inner.current)
+      if (Platform.OS === 'web')
+        endFades(inner.current as unknown as HTMLElement | null)
       gone()
       return
     }
