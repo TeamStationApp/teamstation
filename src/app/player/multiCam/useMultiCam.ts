@@ -245,6 +245,14 @@ function secondsSince(now: number, since: number | undefined): number {
 const JOIN_POLL_MS = 30
 
 /**
+ * How far from its picture a tile waiting where it stands starts looking
+ * every `JOIN_POLL_MS`, and how long after it is set waiting: before that,
+ * and while the view is paused, it is looked at once a second, as the
+ * watchdog looks.
+ */
+const JOIN_NEAR_MS = 1000
+
+/**
  * How long before the game reaches a tile waiting where it stands that it is
  * started: about what a player takes from being told to play to moving.
  */
@@ -764,12 +772,17 @@ export function useMultiCam(
   const showLeftOut = (): void => {
     setOutIds(new Set(leftOut.current))
   }
-  /** Tiles held on a picture just ahead of the moment, until it arrives. */
-  const joining = useRef(new Map<string, ReturnType<typeof setInterval>>())
+  /**
+   * Tiles held on a picture just ahead of the moment, until it arrives: how
+   * to stop each one's wait, and to look again at once (a play).
+   */
+  const joining = useRef(
+    new Map<string, { stop: () => void; look?: () => void }>()
+  )
   const stopJoining = (id?: string): void => {
-    for (const [key, timer] of joining.current) {
+    for (const [key, join] of joining.current) {
       if (id != null && key !== id) continue
-      clearInterval(timer)
+      join.stop()
       joining.current.delete(key)
     }
   }
@@ -870,17 +883,24 @@ export function useMultiCam(
    * whichever angle has it, though that angle is not on the grid: every
    * tile then waits under its notice and the clock runs on to the first
    * that has a picture. Until the clock has answered, the chosen angles'
-   * own beginning.
+   * own beginning, put right once it answers (`openedEarly`).
    */
-  const openingMs = (clockWindow() ?? windowOf(chosen))?.fromMs ?? null
+  const clockOpeningMs = clockWindow()?.fromMs ?? null
+  const openingMs = clockOpeningMs ?? windowOf(chosen)?.fromMs ?? null
+  /**
+   * The opening made from the chosen angles before the clock answered, until
+   * the clock's first picture replaces it or the viewer moves the view.
+   */
+  const openedEarly = useRef<number | null>(null)
   useEffect(() => {
     if (atWallRef.current != null) return
     const anyLive = chosen.some(video => video.status === 'live')
     if (anyLive) return
     if (openingMs == null) return
     atWallRef.current = openingMs
+    openedEarly.current = clockOpeningMs == null ? openingMs : null
     setAtWallMs(openingMs)
-  }, [chosen, openingMs])
+  }, [chosen, openingMs, clockOpeningMs])
 
   /** Those waiting for an angle's wall timeline, by id. */
   const timelineWaiters = useRef(new Map<string, Set<() => void>>())
@@ -1176,7 +1196,9 @@ export function useMultiCam(
    * (`advanceSlowClock`), pauses with the view and at the window's end, and
    * stops the moment a tile plays again and carries the game.
    */
-  const cursor = useRef(wallCursor())
+  // Made once: an argument to `useRef` is built again on every render.
+  const [madeCursor] = useState(() => wallCursor())
+  const cursor = useRef(madeCursor)
   const cursorTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** The end the cursor was started to stop at: the window's, then. */
   const cursorUntil = useRef<number | null>(null)
@@ -1293,36 +1315,38 @@ export function useMultiCam(
       intents.current.set(video.id, go)
       if (go) playTile(element)
     }
-    joining.current.set(
-      video.id,
-      setInterval(() => {
-        if (elements.current.get(video.id) !== element) {
-          stopJoining(video.id)
-          return
-        }
-        // Held for the game, though its player started itself: an iPhone's
-        // does when its rate is put back to 1 while it is paused
-        // (react-native-video's `setRate` plays it to change the rate), and
-        // the handle takes that for a play. Left running, it moved on as
-        // fast as the game, never reached, and the watchdog leaves a joining
-        // tile to its join: it ran that far ahead for good.
-        if (!element.paused) element.pause()
-        const now = gameNow(video.id)
-        const there = wallAt(video, element.currentTime)
-        // Nothing to follow: as good a guess as any is the lead itself.
-        if (now == null || there == null) {
-          if (Date.now() - begun >= leadSec * 1000) start()
-          return
-        }
-        if (now < there) return
-        const ready = element.seeking !== true && element.readyState >= 3
-        if (ready) {
-          start()
-        } else if (now - there > 250) {
-          joinAhead(video, element, Math.min(leadSec * 2, JOIN_LEAD_SEC * 4))
-        }
-      }, JOIN_POLL_MS)
-    )
+    const timer = setInterval(() => {
+      if (elements.current.get(video.id) !== element) {
+        stopJoining(video.id)
+        return
+      }
+      // Held for the game, though its player started itself: an iPhone's
+      // does when its rate is put back to 1 while it is paused
+      // (react-native-video's `setRate` plays it to change the rate), and
+      // the handle takes that for a play. Left running, it moved on as
+      // fast as the game, never reached, and the watchdog leaves a joining
+      // tile to its join: it ran that far ahead for good.
+      if (!element.paused) element.pause()
+      const now = gameNow(video.id)
+      const there = wallAt(video, element.currentTime)
+      // Nothing to follow: as good a guess as any is the lead itself.
+      if (now == null || there == null) {
+        if (Date.now() - begun >= leadSec * 1000) start()
+        return
+      }
+      if (now < there) return
+      const ready = element.seeking !== true && element.readyState >= 3
+      if (ready) {
+        start()
+      } else if (now - there > 250) {
+        joinAhead(video, element, Math.min(leadSec * 2, JOIN_LEAD_SEC * 4))
+      }
+    }, JOIN_POLL_MS)
+    joining.current.set(video.id, {
+      stop: () => {
+        clearInterval(timer)
+      }
+    })
   }
   /** `joinAhead`, for the alignment, which is made once per render's angles. */
   const joinAheadRef = useRef(joinAhead)
@@ -1361,48 +1385,87 @@ export function useMultiCam(
     if (at != null && from != null && at > from) {
       seekedAt.current.set(video.id, Date.now() + (at - from))
     }
-    joining.current.set(
-      video.id,
-      setInterval(() => {
-        if (elements.current.get(video.id) !== element) {
-          stopJoining(video.id)
-          return
-        }
-        // Held for the game, though its player started itself (`joinAhead`).
-        if (!element.paused) element.pause()
-        // The game: another tile's picture, or with none playing the cursor
-        // that carries it (`carryClock`).
-        const now = gameNow(video.id) ?? cursor.current.at()
-        const there = wallAt(video, element.currentTime)
-        if (there == null || now == null) return
-        // Given up when the place to wait at moves; not for where its
-        // player landed, a little off it, which is where it waits.
-        const wanted = waitPlaceOf(video, now)
-        if (wanted != null && Math.abs(wanted - waitsAt) > 0.5) {
-          stopJoining(video.id)
-          return
-        }
-        if (now < there - START_LEAD_MS) return
+    // Looked at every `JOIN_POLL_MS` only in its first `JOIN_NEAR_MS`, while
+    // a player that starts itself as its rate is put back is held paused,
+    // and in the last `JOIN_NEAR_MS` before its picture; between, and while
+    // the view is paused, once a second, which still sees the place to wait
+    // at move as a live camera's footage arrives. An angle that starts an
+    // hour late is looked at 3,600 times, not 120,000.
+    const begun = Date.now()
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const again = (ms: number): void => {
+      timer = setTimeout(() => {
+        timer = null
+        look()
+      }, ms)
+    }
+    const look = (): void => {
+      if (timer != null) clearTimeout(timer)
+      timer = null
+      if (elements.current.get(video.id) !== element) {
         stopJoining(video.id)
-        seekedAt.current.set(video.id, Date.now())
-        const go =
-          playingRef.current &&
-          flowing.current &&
-          !leftOut.current.has(video.id)
-        intents.current.set(video.id, go)
-        if (!go) return
-        // The game has reached its picture: off the notice, and playing.
-        setTiles(current =>
-          current[video.id]?.parked == null
-            ? current
-            : { ...current, [video.id]: { ...current[video.id], parked: null } }
+        return
+      }
+      // Held for the game, though its player started itself (`joinAhead`).
+      if (!element.paused) element.pause()
+      // The game: another tile's picture, or with none playing the cursor
+      // that carries it (`carryClock`).
+      const now = gameNow(video.id) ?? cursor.current.at()
+      const there = wallAt(video, element.currentTime)
+      if (there == null || now == null) {
+        again(JOIN_POLL_MS)
+        return
+      }
+      // Given up when the place to wait at moves; not for where its
+      // player landed, a little off it, which is where it waits.
+      const wanted = waitPlaceOf(video, now)
+      if (wanted != null && Math.abs(wanted - waitsAt) > 0.5) {
+        stopJoining(video.id)
+        return
+      }
+      const left = there - START_LEAD_MS - now
+      if (left > 0) {
+        const settling = Date.now() - begun < JOIN_NEAR_MS
+        again(
+          settling || (playingRef.current && left <= JOIN_NEAR_MS)
+            ? JOIN_POLL_MS
+            : playingRef.current
+              ? Math.min(left - JOIN_NEAR_MS, JOIN_NEAR_MS)
+              : JOIN_NEAR_MS
         )
-        playTile(element)
-      }, JOIN_POLL_MS)
-    )
+        return
+      }
+      stopJoining(video.id)
+      seekedAt.current.set(video.id, Date.now())
+      const go =
+        playingRef.current && flowing.current && !leftOut.current.has(video.id)
+      intents.current.set(video.id, go)
+      if (!go) return
+      // The game has reached its picture: off the notice, and playing.
+      setTiles(current =>
+        current[video.id]?.parked == null
+          ? current
+          : { ...current, [video.id]: { ...current[video.id], parked: null } }
+      )
+      playTile(element)
+    }
+    joining.current.set(video.id, {
+      stop: () => {
+        if (timer != null) clearTimeout(timer)
+        timer = null
+      },
+      look
+    })
+    again(JOIN_POLL_MS)
   }
   const startWhereItStandsRef = useRef(startWhereItStands)
   startWhereItStandsRef.current = startWhereItStands
+  // A play looks again at once at every tile waiting where it stands: while
+  // the view was paused each was looked at only once a second.
+  useEffect(() => {
+    if (!playing) return
+    for (const join of [...joining.current.values()]) join.look?.()
+  }, [playing])
 
   /**
    * Whether any angle on the grid has a picture of `wallMs`, by its place on
@@ -2441,6 +2504,7 @@ export function useMultiCam(
    */
   const goTo = useCallback(
     (asked: number): void => {
+      openedEarly.current = null
       // A drag or a tap at the end of a live bar lands at the live point:
       // the newest pictures are still arriving, and asked for, every angle
       // would wait for them. Never behind where the grid already is, though:
@@ -2476,6 +2540,15 @@ export function useMultiCam(
   // A drag's seeks, coalesced; the newest `goTo` is the one they make.
   const goToRef = useRef(goTo)
   goToRef.current = goTo
+  // Opened on the chosen angles' beginning before the clock answered: once
+  // it does, at the game's first picture (on an angle off the grid, say), as
+  // the viewer's own seek, unless the viewer has moved the view since.
+  useEffect(() => {
+    const opened = openedEarly.current
+    if (opened == null || clockOpeningMs == null) return
+    openedEarly.current = null
+    if (clockOpeningMs !== opened) goToRef.current(clockOpeningMs)
+  }, [clockOpeningMs])
   const scrubber = useMemo(
     () =>
       scrubSeeks(wallMs => {
@@ -2502,6 +2575,7 @@ export function useMultiCam(
       // Each seek on the way is the viewer's scrub too.
       for (const element of elements.current.values())
         markSeek(element, 'scrub', false)
+      openedEarly.current = null
       atWallRef.current = wallMs
       setAtWallMs(wallMs)
       scrubber.move(wallMs)

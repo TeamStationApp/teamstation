@@ -3783,6 +3783,129 @@ describe('useMultiCam on the game clock (M4)', function () {
     expect(tile.currentTime).within(0.9, 1.3)
   })
 
+  it('waits out a late camera on one timer, not 33 looks a second, and still starts it on its first picture', async function () {
+    fakeTime()
+    // C, not on the grid, began a minute before A.
+    const { mc, tile } = await lone(
+      clockOf(
+        angle('A', [[T0, T0 + 600_000]]),
+        angle('C', [[T0 - 60_000, T0 + 600_000]])
+      ),
+      null
+    )
+    await act(async () => {
+      mc().scrub(T0 - 50_000)
+    })
+    expect(mc().tiles.A?.parked).equals('beforeStart')
+    // Every look at the waiting tile reads where its picture is.
+    let reads = 0
+    let held = tile.currentTime
+    Object.defineProperty(tile, 'currentTime', {
+      configurable: true,
+      get: () => {
+        reads += 1
+        return held
+      },
+      set: (value: number) => {
+        held = value
+      }
+    })
+    await advance(30_000, [])
+    // 30 s at one look per `JOIN_POLL_MS` would be a thousand; with the
+    // watchdog's and the cursor's own looks it is a few hundred at most.
+    expect(reads).below(400)
+    expect(tile.paused).equals(true)
+    // Paused near its picture, and played again: it starts on time.
+    await advance(18_500, [])
+    await act(async () => {
+      mc().toggle()
+    })
+    await advance(5000, [])
+    expect(tile.paused).equals(true)
+    await act(async () => {
+      mc().toggle()
+    })
+    await advance(2000, [])
+    expect(tile.paused).equals(false)
+    expect(mc().tiles.A?.parked ?? null).equals(null)
+  })
+
+  it('opens at the game’s first picture once a late clock answers, the view not moved', async function () {
+    fakeTime()
+    let answer: ((clock: GameClock) => void) | null = null
+    const client = clocked(clockOf(angle('A', [[T0, T0 + 600_000]])))
+    client.gameClock = async () =>
+      await new Promise<GameClock>(resolve => {
+        answer = resolve
+      })
+    const { mc } = await grid(
+      {
+        client,
+        gameId: 'late-clock',
+        videos: [video('A', 0)],
+        order: ['A'],
+        audioId: 'A',
+        atMs: undefined
+      },
+      {},
+      given => {
+        delete (given as Partial<Record<string, FakeTile>>).B
+      }
+    )
+    // Before the clock: the chosen angle's own beginning.
+    expect(mc().atWallMs).equals(T0)
+    // C, off the grid, began twenty seconds before A.
+    await act(async () => {
+      ;(answer as unknown as (clock: GameClock) => void)(
+        clockOf(
+          angle('A', [[T0, T0 + 600_000]]),
+          angle('C', [[T0 - 20_000, T0 + 600_000]])
+        )
+      )
+    })
+    await advance(100, [])
+    expect(mc().take?.fromMs).equals(T0 - 20_000)
+    expect(mc().atWallMs).equals(T0 - 20_000)
+    expect(mc().tiles.A?.parked).equals('beforeStart')
+  })
+
+  it('leaves the view where the viewer moved it when the clock answers late', async function () {
+    fakeTime()
+    let answer: ((clock: GameClock) => void) | null = null
+    const client = clocked(clockOf(angle('A', [[T0, T0 + 600_000]])))
+    client.gameClock = async () =>
+      await new Promise<GameClock>(resolve => {
+        answer = resolve
+      })
+    const { mc } = await grid(
+      {
+        client,
+        gameId: 'late-clock-moved',
+        videos: [video('A', 0)],
+        order: ['A'],
+        audioId: 'A',
+        atMs: undefined
+      },
+      {},
+      given => {
+        delete (given as Partial<Record<string, FakeTile>>).B
+      }
+    )
+    await act(async () => {
+      mc().scrub(T0 + 30_000)
+    })
+    await act(async () => {
+      ;(answer as unknown as (clock: GameClock) => void)(
+        clockOf(
+          angle('A', [[T0, T0 + 600_000]]),
+          angle('C', [[T0 - 20_000, T0 + 600_000]])
+        )
+      )
+    })
+    await advance(100, [])
+    expect(mc().atWallMs).within(T0 + 30_000, T0 + 31_000)
+  })
+
   it('gives the clock to a crawl begun while the cursor carries it, and back after', async function () {
     fakeTime()
     const { mc, tile } = await lone(clockOf(angle('A', holedSpans)))
