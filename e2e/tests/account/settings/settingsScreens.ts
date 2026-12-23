@@ -12,6 +12,10 @@ import type {
   StackControl,
   WebSession
 } from '../../../core/spec'
+import { brokenRead, waitForCss, type Web } from '../../../core/webReads'
+
+export { exists, expression, waitForCss } from '../../../core/webReads'
+export type { Web } from '../../../core/webReads'
 
 /**
  * The settings screens of the `settings-league` world, opened in a browser
@@ -24,8 +28,6 @@ import type {
  * function sent to the page closes over nothing and uses no `?.` or `??`:
  * sucrase would call a helper the page lacks.
  */
-
-export type Web = Pick<WebSession, 'm' | 'web'>
 
 /**
  * How often a wait reads the page, in ms: a wait costs at most
@@ -114,80 +116,6 @@ export async function evaluate<A extends unknown[], R>(
   ...args: A
 ): Promise<Awaited<R>> {
   return await web.web.evaluate(fn, ...args)
-}
-
-/**
- * Evaluates `source`, a script expression given as a string, in the page and
- * answers its value, null when it has none.
- */
-export async function expression<T>(web: Web, source: string): Promise<T> {
-  let reply: { data: string }
-  try {
-    reply = await web.m.evalBrowserScript({
-      script: `return JSON.stringify((${source}) ?? null)`
-    })
-  } catch (error) {
-    throw brokenRead('expression', error)
-  }
-  return JSON.parse(reply.data) as T
-}
-
-/**
- * A read of the page that failed, as a plain `Error` naming the helper and
- * the cause: Mason fails a step whose script throws with `COMMAND_FAILED`,
- * which `isAssertion` would count as a failed check, but a read that breaks
- * is the test breaking, as `web.evaluate` reports it.
- */
-function brokenRead(helper: string, error: unknown): Error {
-  return new Error(
-    `${helper}: ${error instanceof Error ? error.message : String(error)}`
-  )
-}
-
-/** Whether an element matches `css` now, drawn or not. */
-export async function exists(web: Web, css: string): Promise<boolean> {
-  return await web.web.evaluate(
-    (selector: string) => document.querySelector(selector) !== null,
-    css
-  )
-}
-
-/**
- * Waits for the first element matching `css`: to be in the page; with
- * `visible`, to be drawn as well (a box with an area, and a `visibility`
- * that shows it); with `hidden`, to be missing or not drawn.
- */
-export async function waitForCss(
-  web: Web,
-  css: string,
-  options: { visible?: boolean; hidden?: boolean; timeout?: number } = {}
-): Promise<void> {
-  const state =
-    options.hidden === true
-      ? 'hidden'
-      : options.visible === true
-        ? 'visible'
-        : 'present'
-  await web.web.waitFor(
-    (selector: string, wanted: string) => {
-      const node = document.querySelector(selector)
-      if (wanted === 'present') return node !== null
-      let drawn = false
-      if (node !== null) {
-        const box = node.getBoundingClientRect()
-        const { visibility } = getComputedStyle(node)
-        drawn =
-          box.width > 0 &&
-          box.height > 0 &&
-          visibility !== 'hidden' &&
-          visibility !== 'collapse'
-      }
-      return drawn === (wanted === 'visible')
-    },
-    { pollMs: POLL_MS, timeout: options.timeout ?? 30000 },
-    css,
-    state
-  )
 }
 
 /** A cookie the browser holds, as CDP's `Network.getCookies` lists it. */

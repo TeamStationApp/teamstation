@@ -1,8 +1,15 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { expect } from 'chai'
 import { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
 
 import { masonPage } from '../../core/masonPage'
+import { pageGap, RESIZE_GAP } from '../../core/meshSession'
+import { BlockedError } from '../../core/result'
+import type { WebSession } from '../../core/spec'
 import {
   address,
   allText,
@@ -82,6 +89,13 @@ export function fakeWeb(
     },
     openLink: record('openLink'),
     pressKey: record('pressKey'),
+    uploadFile: record('uploadFile'),
+    // Writes FAKE_PNG where it is told to, and answers it.
+    takeScreenshot: async (value: { path?: string } = {}) => {
+      calls.push(['takeScreenshot', value])
+      if (value.path != null) writeFileSync(value.path, FAKE_PNG)
+      return { data: FAKE_PNG.toString('base64') }
+    },
     evalBrowserScript: async (value: { script: string }) => {
       calls.push(['evalBrowserScript', value.script])
       return { data: await win.eval(`(async () => { ${value.script} })()`) }
@@ -95,6 +109,90 @@ export function fakeWeb(
     }
   })
   return { dom, calls, m, web, clock }
+}
+
+/** The PNG `fakeWeb`'s `takeScreenshot` answers: one transparent pixel. */
+export const FAKE_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64'
+)
+
+/**
+ * `web`, with each function sent to the page called here, in Node, on the
+ * same DOM instead of from its source: a mistake in one throws where it is
+ * written, and coverage counts its lines. While it runs, the page's globals
+ * (`window`, `innerWidth`, `innerHeight`, `location`, `getComputedStyle`,
+ * `document`) are the JSDOM window's. A wait takes one poll: it answers the
+ * first truthy value the function returns, as `masonPage`'s `waitFor` waits
+ * until it answers truthy, and throws `not yet` on a falsy one.
+ */
+export function here(web: FakeWeb): FakeWeb {
+  const run = async (
+    fn: (...args: any[]) => any,
+    args: unknown[]
+  ): Promise<any> => {
+    const win = web.dom.window
+    const page: Record<string, unknown> = {
+      window: win,
+      innerWidth: win.innerWidth,
+      innerHeight: win.innerHeight,
+      location: win.location,
+      getComputedStyle: win.getComputedStyle.bind(win),
+      document: win.document
+    }
+    const saved = Object.keys(page).map(
+      name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const
+    )
+    for (const [name, value] of Object.entries(page))
+      Object.defineProperty(globalThis, name, { value, configurable: true })
+    try {
+      return await fn(...args)
+    } finally {
+      for (const [name, before] of saved)
+        if (before === undefined) Reflect.deleteProperty(globalThis, name)
+        else Object.defineProperty(globalThis, name, before)
+    }
+  }
+  return {
+    ...web,
+    web: {
+      ...web.web,
+      evaluate: async (fn, ...args) => await run(fn, args),
+      waitFor: async (fn, _options, ...args) => {
+        const value = await run(fn, args)
+        const truthy = Boolean(value)
+        if (!truthy) throw new Error('not yet')
+        return value
+      }
+    }
+  }
+}
+
+/** A `fakeWeb` as a mesh browser's session. */
+export type MeshSession = FakeWeb & WebSession
+
+/**
+ * `web` as the session `harness.ts` builds for a mesh browser: its `page`
+ * getter throws `BlockedError(pageGap(…))`, and its `resize` is Blocked on
+ * `RESIZE_GAP`. `close` is recorded as a call.
+ */
+export function meshSession(
+  web: FakeWeb,
+  specId = 'app-shell/fake/spec'
+): MeshSession {
+  return {
+    ...web,
+    get page(): WebSession['page'] {
+      throw new BlockedError(pageGap(specId))
+    },
+    deviceClass: 'mesh-chromium',
+    resize: async () => {
+      throw new BlockedError(RESIZE_GAP)
+    },
+    close: async () => {
+      web.calls.push(['close', undefined])
+    }
+  }
 }
 
 /** How many `evalBrowserScript` calls `web` has recorded. */
@@ -374,5 +472,69 @@ describe('the umpire web rig', function () {
     const emblems = { css: '[data-testid="emblem"]', every: true }
     expect(umpireGolden()).deep.equals({ mask: [emblems] })
     expect(umpireGolden(ticker)).deep.equals({ mask: [ticker, emblems] })
+  })
+})
+
+describe('the shared web test helpers', function () {
+  it('records uploadFile and takeScreenshot, which writes and answers a fixed PNG', async function () {
+    const web = fakeWeb('')
+    await web.m.uploadFile({ css: 'input[type="file"]', path: '/x.webp' })
+    const path = join(mkdtempSync(join(tmpdir(), 'fake-web-')), 'held.png')
+    const shot = await web.m.takeScreenshot({ path })
+    expect(readFileSync(path).equals(FAKE_PNG)).equals(true)
+    expect(Buffer.from(shot.data, 'base64').equals(FAKE_PNG)).equals(true)
+    expect(web.calls).deep.equals([
+      ['uploadFile', { css: 'input[type="file"]', path: '/x.webp' }],
+      ['takeScreenshot', { path }]
+    ])
+  })
+
+  it("here runs a page function in Node over the page's globals, and waits answer the first truthy value", async function () {
+    const web = here(
+      fakeWeb('<b>Hi</b>', 'https://stack.example.test/teams/t_1')
+    )
+    expect(
+      await web.web.evaluate(() => ({
+        path: location.pathname,
+        same: window.document === document,
+        width: innerWidth > 0 && innerHeight > 0,
+        display: getComputedStyle(document.body).display
+      }))
+    ).deep.equals({
+      path: '/teams/t_1',
+      same: true,
+      width: true,
+      display: 'block'
+    })
+    expect(
+      await web.web.waitFor(
+        (css: string) => (document.querySelector(css) === null ? '' : 'label'),
+        { timeout: 1000 },
+        'b'
+      )
+    ).equals('label')
+    const error = await web.web
+      .waitFor(() => 0, { timeout: 1000 })
+      .catch((caught: unknown) => caught)
+    expect(String(error)).contains('not yet')
+    expect(Object.getOwnPropertyDescriptor(globalThis, 'location')).equals(
+      undefined
+    )
+  })
+
+  it('meshSession blocks its page and its resize, as a mesh browser does', async function () {
+    const session = meshSession(fakeWeb('<b>Hi</b>'), 'app-shell/x/y')
+    expect(() => session.page).to.throw(BlockedError, 'app-shell/x/y')
+    expect(() => session.page).to.throw(pageGap('app-shell/x/y'))
+    const resized = await session
+      .resize({ width: 1, height: 1 })
+      .catch((caught: unknown) => caught)
+    expect(resized).instanceOf(BlockedError)
+    expect((resized as Error).message).equals(RESIZE_GAP)
+    expect(await session.web.evaluate(() => document.body.textContent)).equals(
+      'Hi'
+    )
+    await session.close()
+    expect(session.calls.at(-1)).deep.equals(['close', undefined])
   })
 })

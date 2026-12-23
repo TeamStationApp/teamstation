@@ -1,5 +1,6 @@
 import { masonCannot } from './masonCannot'
 import { BlockedError } from './result'
+import type { WebSession } from './spec'
 
 /**
  * The reason a row is Blocked on a capability the driver (Mason) lacks:
@@ -27,6 +28,60 @@ export async function masonCommand<T>(
   } catch (error) {
     if (masonCannot(error, options))
       throw new BlockedError(masonGap(capability, String(error)))
+    throw error
+  }
+}
+
+/** mason#77: the page's requests, responses and WebSocket frames. */
+export const NETWORK_LOG_GAP = masonGap(
+  'browser-network-log',
+  "mason#77: no log of the page's requests, responses and WebSocket frames"
+)
+
+/** mason#77: a tab the page opens. */
+export const TAB_LOG_GAP = masonGap(
+  'browser-network-log',
+  'mason#77: no log of the tabs a page opens'
+)
+
+/** mason#78: holding a request and releasing it (CDP `Fetch`). */
+export const REQUEST_HOLD_GAP = masonGap(
+  'browser-request-hold',
+  'mason#78: no step holds a request and releases it'
+)
+
+/** mason#78: the accessibility tree (CDP `Accessibility.getFullAXTree`). */
+export const ACCESSIBILITY_GAP = masonGap(
+  'browser-accessibility',
+  'mason#78: no read of the accessibility tree'
+)
+
+/** mason#79: media features beyond `prefers-color-scheme`, such as reduced motion. */
+export const MEDIA_FEATURES_GAP = masonGap(
+  'browser-emulation',
+  'mason#79: no media feature emulation beyond the colour scheme'
+)
+
+/** mason#118: a script inside a cross-origin (sandboxed) frame. */
+export const FRAME_SCRIPT_GAP = masonGap(
+  'browser-frame-script',
+  'mason#118: no Mason step runs a script inside a cross-origin frame'
+)
+
+/**
+ * The session's puppeteer page, for a read Mason cannot serve yet. A mesh
+ * browser has none: its getter throws a `BlockedError`
+ * (`runner:needs-mason-browser`), and the row is Blocked on `gap`, the Mason
+ * gap the read waits on, instead. Any other error passes through untouched.
+ */
+export function pageFor(
+  session: Pick<WebSession, 'page'>,
+  gap: string
+): WebSession['page'] {
+  try {
+    return session.page
+  } catch (error) {
+    if (error instanceof BlockedError) throw new BlockedError(gap)
     throw error
   }
 }
