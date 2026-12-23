@@ -234,6 +234,22 @@ export const enUs = {
     'Its cells are removed for every player, and the innings after it move up. Nothing is saved until Save Rosters.',
   plan_delete: 'Delete',
   game_replay: 'Replay',
+  game_reopen: 'Reopen game',
+  game_reopen_question:
+    'Reopen this game? Its result leaves the standings until the game is ended again.',
+  game_reopen_totals: 'Hits, errors and other totals start again.',
+  game_reopen_deletes:
+    'The imported plays, %s, will be deleted. The score is kept.',
+  game_reopen_confirm: 'Confirm reopen',
+  game_reopen_keep: 'Keep final',
+  game_reopen_failed: 'The game could not be reopened. Retry.',
+  game_reopen_hint: "As this game's scorekeeper you can reopen it.",
+  game_reopen_swap_hint:
+    "As this game's scorekeeper you can swap home and away, or reopen it.",
+  game_withdraw_question:
+    'Withdraw %s? The game stays on the schedule as canceled due to withdrawal.',
+  game_withdraw_confirm: 'Confirm withdrawal',
+  game_withdraw_keep: 'Keep game',
   game_live: 'Live',
   /** A game's pill for its stream of plays, after Videos. */
   game_plays: 'Plays',

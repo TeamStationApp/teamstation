@@ -497,6 +497,11 @@ async function openScoring(page: Page): Promise<void> {
   await page.waitForFunction(() => location.pathname.endsWith('/score-game'))
   await click(page, 'Full game scoring')
   await page.waitForFunction(() => location.pathname.endsWith('/score'))
+  await scoringDrawn(page)
+}
+
+/** Waits for the scoring screen the page has opened, however it did. */
+async function scoringDrawn(page: Page): Promise<void> {
   await page.waitForSelector('canvas[data-field-ready="true"]', {
     timeout: 30000
   })
@@ -1048,9 +1053,10 @@ export default defineHarness({
         )
         await page.close()
 
-        // Taken up again: undo the end, open the single again, and correct it.
-        page = await openAs(run.scorer, `/games/${gameId}`)
-        await openScoring(page)
+        // Taken up again, from its address, as a finished game's page has no
+        // Score: undo the end, open the single again, and correct it.
+        page = await openAs(run.scorer, `/games/${gameId}/score`)
+        await scoringDrawn(page)
         await click(page, 'Undo Last play')
         await page.waitForSelector('[aria-label="Game over"]', { hidden: true })
         await waitSaved(page)
