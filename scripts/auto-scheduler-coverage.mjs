@@ -201,6 +201,7 @@ const tsSuites = [
   'src/server/groups/recipients.unit.test.ts',
   'src/server/autoScheduler/publishRolesRead.unit.test.ts',
   'src/server/schedule/proposeGames.unit.test.ts',
+  'src/server/schedule/scheduleGames.unit.test.ts',
   // The umpire recheck for many published games from one read.
   'src/server/umpires/assignments.unit.test.ts',
   'src/server/umpires/revalidation.integration.test.ts',
