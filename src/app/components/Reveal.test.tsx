@@ -930,6 +930,74 @@ describe('Reveal, holding one that is still', function () {
   })
 })
 
+describe('Reveal, brisk', () => {
+  it('is ahead of any other from its first frames, on the curve a chat moves by, and is there no later', async () => {
+    holdTime()
+    await prefer(false)
+    const putBack = laidOutAsDrawn({ r: 100, s: 100 })
+    try {
+      const view = (shown: boolean): React.ReactElement => (
+        <>
+          <Reveal testID="r" brisk shown={shown}>
+            <Text>Reply</Text>
+          </Reveal>
+          <Reveal testID="s" shown={shown}>
+            <Text>Field 1</Text>
+          </Reveal>
+        </>
+      )
+      await render(view(false))
+      await render(view(true))
+      await pass(32)
+      await pass(48)
+      expect(parseFloat(heightOf())).greaterThan(60)
+      expect(parseFloat(heightOf('s'))).below(parseFloat(heightOf()) - 15)
+      await pass(200)
+      await pass(200)
+      expect([heightOf(), opacityOf()]).deep.equals(['auto', 1])
+      await render(view(false))
+      await pass(32)
+      await pass(48)
+      expect(parseFloat(heightOf())).below(40)
+      await pass(200)
+      expect(outer()).equals(null)
+    } finally {
+      putBack()
+    }
+  })
+
+  it('part way as Reduce Motion is turned on, is left at no height of its own', async () => {
+    let hear: (reduced: boolean) => void = () => undefined
+    holdTime()
+    await prefer(false)
+    AccessibilityInfo.addEventListener = ((
+      _event: string,
+      listener: (reduced: boolean) => void
+    ) => {
+      hear = listener
+      return { remove: () => undefined }
+    }) as unknown as typeof AccessibilityInfo.addEventListener
+    const putBack = laidOutAsDrawn({ r: 100 })
+    try {
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" brisk shown={shown}>
+          <Text>Reply</Text>
+        </Reveal>
+      )
+      await render(view(false))
+      await render(view(true))
+      await pass(60)
+      await act(async () => {
+        hear(true)
+      })
+      expect(['', 'auto']).includes(heightOf())
+      expect(opacityOf()).equals(1)
+    } finally {
+      putBack()
+    }
+  })
+})
+
 describe('Reveal, on the phones', function () {
   onSteadyClock()
   let restore: () => void = () => undefined

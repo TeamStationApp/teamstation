@@ -16,12 +16,18 @@ export function MentionPicker(props: {
   error?: string
   onSelect: (userId: string) => void
   onClose: () => void
+  /**
+   * iPhone: it starts to leave, by a choice or Cancel, and the composer takes
+   * the focus now. The keyboard then stays where it is, and the history with
+   * it: one that goes and comes back as React commits would move the history
+   * at once, and not with it.
+   */
+  onLeaving?: () => void
 }): React.ReactElement {
   const theme = useTheme()
   const { onSelect, onClose } = props
   const [query, setQuery] = useState('')
   const [closing, setClosing] = useState(false)
-  const [searchHeight, setSearchHeight] = useState<number>()
   const [completion, setCompletion] = useState(0)
   const search = useRef<React.ComponentRef<typeof TextInput>>(null)
   const latest = useRef({ onSelect, onClose })
@@ -58,6 +64,7 @@ export function MentionPicker(props: {
     }
     pending.current = choice
     phase.current = 'closing'
+    if (Platform.OS === 'ios') props.onLeaving?.()
     setClosing(true)
   }
   const finish = (): void => {
@@ -65,7 +72,7 @@ export function MentionPicker(props: {
     if (!live.current || phase.current !== 'closing' || choice == null) return
     pending.current = undefined
     phase.current = 'settled'
-    // Search is already unmounted and the background host is released.
+    // The background host is released, and Search has given up the focus.
     invoke(choice)
     if (live.current) setCompletion(value => value + 1)
   }
@@ -102,26 +109,36 @@ export function MentionPicker(props: {
       }}
       keyboardRows='[data-testid^="chat-mention-member-"]'
     >
-      <View
-        onLayout={event => {
-          setSearchHeight(event.nativeEvent.layout.height)
-        }}
-        style={closing ? { height: searchHeight } : undefined}
-      >
-        {!closing && (
-          <TextField
-            label={lstrings.chat_mention_search}
-            value={query}
-            onChangeText={setQuery}
-            inputRef={search}
-            autoFocus={Platform.OS === 'web'}
-            onSubmitEditing={() => {
-              const first = candidates[0]
-              if (first != null) request({ userId: first.userId })
-            }}
-          />
-        )}
-      </View>
+      {closing && Platform.OS !== 'ios' ? (
+        // Another in its place, which takes no focus from the composer.
+        <TextField
+          key="left"
+          label={lstrings.chat_mention_search}
+          value={query}
+          onChangeText={setQuery}
+          disabled
+        />
+      ) : (
+        // In a browser the overlay gives it the focus, without scrolling to it.
+        // An iPhone's holds the keyboard until the composer has the focus.
+        <TextField
+          key="search"
+          label={lstrings.chat_mention_search}
+          value={query}
+          onChangeText={setQuery}
+          inputRef={search}
+          onSubmitEditing={() => {
+            const first = candidates[0]
+            if (first != null) request({ userId: first.userId })
+          }}
+          // The key would end the editing, and with it the keyboard's stay.
+          submitBehavior={
+            Platform.OS === 'ios' && candidates.length > 0
+              ? 'submit'
+              : undefined
+          }
+        />
+      )}
       {props.error != null && (
         <Text
           accessibilityLiveRegion="polite"
