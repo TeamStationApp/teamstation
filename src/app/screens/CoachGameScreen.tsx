@@ -6,6 +6,7 @@ import {
   Text,
   View
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type {
   BoxScore as BoxScoreData,
@@ -47,6 +48,9 @@ import {
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { Modal } from '../components/Modal'
+import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
+import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
 import { useHardwareBack } from '../hooks/useHardwareBack'
 import { edgeMarginRem } from '../layout/margins'
@@ -290,6 +294,18 @@ function presented(
   }
 }
 
+/** The side of the game a team plays on; none when it is not in it. */
+function sideOf(
+  game: Pick<GameDetail, 'homeTeamId' | 'awayTeamId'>,
+  teamId: string
+): Side | undefined {
+  return teamId === game.homeTeamId
+    ? 'home'
+    : teamId === game.awayTeamId
+      ? 'away'
+      : undefined
+}
+
 interface Opened {
   game: NamedGameDetail
   side: Side
@@ -374,8 +390,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     teamId: string
   }>()
   const [failed, setFailed] = useState<string>()
-  /** The game read, when one of its sides is open, with the coach's side. */
-  const [openSide, setOpenSide] = useState<{ game: GameDetail; side: Side }>()
+  /** The game read, when one of its sides is open: no lineup of it yet. */
+  const [openSide, setOpenSide] = useState<GameDetail>()
   const [state, setState] = useState<ScoringState>()
   // The editor is drawn again from the game when the game's lineups change
   // under a clean draft, after a save, and after Cancel takes another
@@ -661,6 +677,16 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   })
   const { start: startLive, stop: stopLive } = live
 
+  // Back from Game Settings, opened over a game whose team is TBD: the game
+  // is read again as it was first. A lineup that is open is left alone.
+  const reveals = useSceneReveals()
+  const revealsRead = useRef(reveals)
+  useEffect(() => {
+    if (revealsRead.current === reveals) return
+    revealsRead.current = reveals
+    if (openedNow.current == null) setReopened(value => value + 1)
+  }, [reveals])
+
   // The game, both rosters and the lineups, read once as the screen opens.
   useEffect(() => {
     let current = true
@@ -671,12 +697,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       // With no signal known, each read answers what the phone stored at
       // once, rather than after its deadline.
       const read = await client.game(gameId, OFFLINE_FIRST)
-      const of: Side | undefined =
-        teamId === read.homeTeamId
-          ? 'home'
-          : teamId === read.awayTeamId
-            ? 'away'
-            : undefined
+      const of = sideOf(read, teamId)
       if (of == null || !read.coachSides.includes(of)) {
         if (current) setFailed(lstrings.coach_not_coach)
         return
@@ -684,7 +705,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       // A game with an open side has no lineup to coach yet: the gate
       // shows, and no roster is read (an open side has none).
       if (!namedSides(read)) {
-        if (current) setOpenSide({ game: read, side: of })
+        if (current) setOpenSide(read)
         return
       }
       const game = read
@@ -885,12 +906,14 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     () => ({ name: 'game', gameId, tab: 'boxScore' }),
     [gameId]
   )
+  // Under Game Settings, the browser's Back is that screen's: it lands here.
+  const shown = useSceneShown()
   const exit = useScoringExit(
     gameId,
     unsaved,
     onExit,
     confirm,
-    true,
+    shown,
     undefined,
     undefined,
     returnTo
@@ -1132,6 +1155,9 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     color: theme.primaryTextColor,
     fontFamily: theme.regularTextFont
   }
+  const settled = failed != null || openSide != null
+  const editing = !settled && opened != null && state != null && side != null
+  const loading = !settled && !editing
   return (
     <View
       testID="Coach game"
@@ -1168,7 +1194,10 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
             color={theme.primaryTextColor}
           />
         </Pressable>
-        <Text
+        <Animated.Text
+          key={team}
+          entering={FADE_IN}
+          exiting={FADE_OUT}
           accessibilityRole="header"
           numberOfLines={1}
           style={{
@@ -1180,7 +1209,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           }}
         >
           {team}
-        </Text>
+        </Animated.Text>
       </View>
       {problem != null && <ScoringError message={problem} />}
       {replaced != null && (
@@ -1221,31 +1250,43 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           </Text>
         )
       )}
-      {failed != null ? (
+      <Reveal still shown={loading}>
+        <ActivityIndicator
+          accessibilityLabel="Loading game"
+          color={theme.primaryTextColor}
+        />
+      </Reveal>
+      <Reveal still shown={failed != null}>
         <Text accessibilityRole="alert" style={{ ...text, padding: 16 }}>
           {failed}
         </Text>
-      ) : openSide != null ? (
+      </Reveal>
+      {openSide != null && (
         <OpenSideGate
           client={client}
-          game={openSide.game}
+          game={openSide}
           purpose="lineup"
-          lineup={async base =>
-            await firstLineupBody(client, openSide.game, openSide.side, base)
-          }
+          socket={socket}
+          lineup={async (base, game) => {
+            // The side his team plays on now: it may have been swapped.
+            const of = sideOf(game, teamId)
+            return of == null
+              ? undefined
+              : await firstLineupBody(client, game, of, base)
+          }}
           onChooseTeam={props.onOpenGameSettings}
           onFilled={() => {
             setReopened(value => value + 1)
           }}
           onCancel={onExit}
         />
-      ) : opened == null || state == null || side == null ? (
-        <ActivityIndicator
-          accessibilityLabel="Loading game"
-          color={theme.primaryTextColor}
-        />
-      ) : (
-        <View
+      )}
+      {editing && (
+        <Animated.View
+          key="editor"
+          testID="Coach editor"
+          entering={FADE_IN}
+          exiting={FADE_OUT}
           style={{ flex: 1, minHeight: 0 }}
           onLayout={event => {
             setHeight(event.nativeEvent.layout.height)
@@ -1397,7 +1438,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
               onSave={save}
             />
           </ScoringSheetHeight.Provider>
-        </View>
+        </Animated.View>
       )}
       {editingPlayer != null && (
         <ScoringSheet
