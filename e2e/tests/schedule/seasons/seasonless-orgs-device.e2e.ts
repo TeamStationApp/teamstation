@@ -2,23 +2,39 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import { BlockedError } from '../../../core/result'
 import type { HarnessContext } from '../../../core/spec'
 import { defineHarness } from '../../../core/spec'
 import {
   contactSheet,
-  frames,
+  decodeFirstFrame,
+  eachGrayFrame,
+  frameTimes,
   type GrayFrame,
   recordScreen,
   STRIP,
   videoSize
 } from '../../../core/video'
+import {
+  type Band,
+  comesIn,
+  type Emblem,
+  emblemArrives,
+  lineLevels,
+  restRow,
+  rowMove,
+  rowPicture,
+  rowShows,
+  rowTopPerFrame
+} from '../../../rigs/app/keyboardMotion'
 import { pillBehind } from '../../../rigs/app/tabPillPhone'
 import { tapAt } from '../../../rigs/app-shell/longListsPhone'
 import {
   type Bounds,
   flatten,
   type HierarchyNode,
-  label
+  label,
+  navTop
 } from '../../../rigs/people/pinnedHeadLogic'
 import { pause } from '../../../rigs/people/pinnedHeadPhone'
 import { bringClear } from '../../../rigs/schedule/seasonsPhone'
@@ -40,9 +56,14 @@ import { apiAs } from '../divisions/divisionWeb'
  *
  * `season-row-joins`: on Spring 2027, Add Division, Add existing division,
  * Majors under "In Riverside LL": back on the season, Majors grows in below
- * 12U. The phone's screen is recorded around the tap, and Majors' emblem,
- * read back from where it rests, comes in over frames, from its top down:
- * never in one.
+ * 12U and the Auto-Scheduler row moves down with it. The phone's screen is
+ * recorded around the tap. Majors' emblem, read back from where it rests,
+ * comes in over frames, from its top down: never in one. And the
+ * Auto-Scheduler row, known in every frame by how it looked before, passes
+ * through places between where it stood and where it rests, as many as the
+ * film's frames must show, none farther from the next than the app's ease
+ * goes in the time between them: never one jump. A recording that cannot
+ * tell blocks the scenario.
  *
  * `copy-picks-season`: on a season with no divisions, Add Division, Copy
  * divisions from a previous season: the season picker comes up as the sheet
@@ -189,34 +210,52 @@ function boxStarting(
 }
 
 /**
- * How a row's emblem came into the picture, in the frames just before it
- * rests (the last ones): how dark a band near its top and one near its foot
- * are, of what each is at rest. Read back until neither is there, so the
- * page sliding in before is not counted.
+ * How dark a row's emblem is in a frame, in a band near its top and one near
+ * its foot, down the `STRIP` columns from `x`.
  */
-function emblemArrives(
-  film: GrayFrame[],
+function emblemIn(
+  frame: GrayFrame,
+  x: number,
   row: { y: number; height: number }
-): Array<{ top: number; foot: number }> {
-  const dark = (frame: GrayFrame, from: number): number => {
-    const start = Math.round(row.y + from * row.height) * frame.width
-    const end = Math.round(row.y + (from + 0.1) * row.height) * frame.width
+): Emblem {
+  const dark = (from: number): number => {
+    const start = Math.round(row.y + from * row.height)
+    const end = Math.round(row.y + (from + 0.1) * row.height)
     let sum = 0
-    for (let i = start; i < end; i++) sum += 255 - frame.data[i]
-    return sum / (end - start)
+    for (let y = start; y < end; y++)
+      for (let k = 0; k < STRIP; k++)
+        sum += 255 - frame.data[y * frame.width + x + k]
+    return sum / (end - start) / STRIP
   }
-  const rest = film.at(-1)!
-  const arriving: Array<{ top: number; foot: number }> = []
-  for (const frame of [...film].reverse()) {
-    const top = dark(frame, 0.3) / dark(rest, 0.3)
-    const foot = dark(frame, 0.6) / dark(rest, 0.6)
-    if (top < 0.2 && foot < 0.2) break
-    const last = arriving.at(-1)
-    if (top > 0.97 && foot > 0.97) continue
-    // A film sampled above the phone's own frames repeats each of them.
-    if (last?.top !== top || last.foot !== foot) arriving.push({ top, foot })
-  }
-  return arriving
+  return { top: dark(0.3), foot: dark(0.6) }
+}
+
+/**
+ * Scrolls the page up where the row whose label starts with `start` is under
+ * the tab bar, or would be once another row as tall as `above`'s joins above
+ * it: as far as that, or as the page goes.
+ */
+async function clearOfTabBar(
+  phone: Phone,
+  start: string,
+  above?: string
+): Promise<void> {
+  const nodes = await nodesOf(phone)
+  const row = boxStarting(nodes, start)
+  const joining = above == null ? undefined : boxStarting(nodes, above)
+  if (row == null) return
+  const screen = screenHeight(nodes)
+  const over =
+    row.y + row.height + (joining?.height ?? 0) - navTop(nodes, screen)
+  if (over <= 0) return
+  const x = Math.round(row.x + row.width / 2)
+  const from = Math.round(screen * 0.6)
+  await phone.m.swipe({
+    start: `${x},${from}`,
+    end: `${x},${Math.round(from - Math.min(over + screen * 0.02, screen * 0.4))}`,
+    duration: 600
+  })
+  await pause(1500)
 }
 
 export default defineHarness({
@@ -505,6 +544,21 @@ export default defineHarness({
           await seen(phone, holding('Auto-Scheduler')),
           'Spring 2027 shows its Auto-Scheduler row'
         )
+        await clearOfTabBar(phone, 'Auto-Scheduler', `Open ${n('12U')}`)
+        const before = await nodesOf(phone)
+        // The season's Players row stands between the list and this one.
+        const over =
+          boxStarting(before, 'Players') ??
+          boxStarting(before, `Open ${n('12U')}`)
+        const standing = boxStarting(before, 'Auto-Scheduler')
+        check(
+          phone,
+          over != null && standing != null,
+          'the Auto-Scheduler row and the one above it are on screen'
+        )
+        // How the row looks with nothing over it, to know it by afterwards.
+        const still = ctx.artifact(`row-stands-${platform}.png`)
+        await m.takeScreenshot(still)
         await m.tapOn({ text: exactly('Add Division') })
         check(
           phone,
@@ -519,7 +573,10 @@ export default defineHarness({
           'the search lists Majors under In Riverside LL'
         )
         await pause(1000)
+        // Under the tab bar, a tap on the row would open a tab.
+        await clearOfTabBar(phone, `Add ${n('Majors')}`)
         let file: string
+        let message: Bounds | undefined
         try {
           file = (
             await recordScreen(
@@ -533,6 +590,9 @@ export default defineHarness({
                   await seen(phone, holding(`Open ${n('Majors')}`), 30000),
                   'back on Spring 2027, Majors joins its list'
                 )
+                message = (await nodesOf(phone)).find(
+                  node => node.id === 'notice-toast'
+                )?.bounds
                 // The row's whole move, and its rest after.
                 await pause(2500)
               }
@@ -541,18 +601,18 @@ export default defineHarness({
         } catch (error) {
           if (!/CAPTURE_UNAVAILABLE|capture unavailable/i.test(String(error)))
             throw error
-          ctx.degrade(
-            'maestro-d cannot record this phone’s screen: the move not measured'
+          throw new BlockedError(
+            'maestro-d cannot record this phone’s screen: the move is not proven'
           )
-          return
         }
         const nodes = await nodesOf(phone)
+        const auto = boxStarting(nodes, 'Auto-Scheduler')
         const majors = boxStarting(nodes, `Open ${n('Majors')}`)
         const twelveNow = boxStarting(nodes, `Open ${n('12U')}`)
         check(
           phone,
-          majors != null && twelveNow != null,
-          'the Majors and 12U rows are on screen'
+          auto != null && majors != null && twelveNow != null,
+          'the Auto-Scheduler, Majors and 12U rows are on screen'
         )
         check(phone, majors!.y > twelveNow!.y, 'Majors is listed below 12U')
         const size = videoSize(file)
@@ -565,33 +625,84 @@ export default defineHarness({
         // was added floats over the row below), down the middle of it: it
         // stands as far in from the row's edge as from its top.
         const scale = size.height / screen
-        const film = await frames(file, {
-          x: Math.round((majors!.x + majors!.height / 2) * scale) - STRIP / 2,
-          y: 0,
-          width: STRIP,
-          height: size.height
-        })
-        const arriving = emblemArrives(film, {
+        const middle =
+          Math.round((majors!.x + majors!.height / 2) * scale) - STRIP / 2
+        const joined = {
           y: majors!.y * scale,
           height: majors!.height * scale
+        }
+        const lines = (points: number): number =>
+          Math.round((points * size.height) / screen)
+        const rest = restRow(auto!.y, screen, size.height)
+        const stood = restRow(standing!.y, screen, size.height)
+        const data = await decodeFirstFrame(still, { pixFmt: 'gray', ...size })
+        if (data == null) throw new Error(`no picture in ${still}`)
+        const picture = rowPicture(
+          lineLevels({ ...size, data }),
+          stood,
+          lines(standing!.height),
+          // The page's gap over the row, short of the card above it.
+          lines((standing!.y - over!.y - over!.height) * 0.7)
+        )
+        // What floats over the page, with its shadow: the message that
+        // Majors was added, and the tab bar.
+        const hidden: Band[] = [{ top: navTop(nodes, screen), bottom: screen }]
+        if (message != null)
+          hidden.push({
+            top: message.y,
+            bottom: message.y + message.height
+          })
+        const bands = hidden.map(band => ({
+          top: lines(band.top) - 4,
+          bottom: lines(band.bottom) + 4
+        }))
+        // Every frame the phone recorded, once each, whatever the time
+        // between them: both rows are read from the same ones.
+        const levels: Float64Array[] = []
+        const film: Emblem[] = []
+        await eachGrayFrame(file, size, frame => {
+          levels.push(lineLevels(frame))
+          film.push(emblemIn(frame, middle, joined))
         })
+        const times = frameTimes(file)
+        const tops = rowTopPerFrame(levels, picture, stood, rest, bands)
+        const move = rowMove(tops, times, stood, rest, {
+          restHidden: !rowShows(picture, rest, bands)
+        })
+        const arrival = emblemArrives(film)
         const percent = (part: number): number => Math.round(part * 100)
         phone.lines.push(
-          `Majors' emblem before it rests, last first (top/foot, % of its rest): ${arriving.map(({ top, foot }) => `${percent(top)}/${percent(foot)}`).join(' ')}`
+          `Majors' emblem before it rests, last first (top/foot, % of its rest): ${arrival.partWay.map(({ top, foot }) => `${percent(top)}/${percent(foot)}`).join(' ')}; none in frame ${arrival.before}`,
+          `Auto-Scheduler top per frame, at ms: ${tops
+            .map((y, i) => `${y ?? '-'}@${Math.round(times[i] * 1000)}`)
+            .join(' ')}`,
+          `stood ${stood}, rests ${rest}, hidden ${bands
+            .map(band => `${band.top}-${band.bottom}`)
+            .join(' ')}: ${move.verdict}, ${move.why}`
         )
-        // An Android phone's film of 10 to 20 frames a second has two or
-        // three of the fifth of a second this takes.
+        if (move.verdict === 'unproven')
+          throw new BlockedError(`the row’s move is not proven: ${move.why}`)
+        // An iPhone's film has a frame every 17 ms, an Android phone's one
+        // every 50 to 100.
         check(
           phone,
-          arriving.length >= (ios ? 3 : 2),
+          comesIn(arrival, tops, stood, rest, {
+            minimum: ios ? 2 : 1,
+            sparse: !ios
+          }),
           'Majors comes in over frames, never in one'
+        )
+        check(
+          phone,
+          move.verdict === 'moved',
+          `the Auto-Scheduler row moves down over frames, never in one: ${move.why}`
         )
         // Its height grows too, from its top down: a row whose height jumps
         // only fades, its emblem's top and foot alike.
         if (ios)
           check(
             phone,
-            arriving.some(({ top, foot }) => top - foot > 0.2),
+            arrival.partWay.some(({ top, foot }) => top - foot > 0.2),
             'Majors grows in from its top down'
           )
       } finally {
