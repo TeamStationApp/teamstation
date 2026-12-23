@@ -26,6 +26,8 @@ export interface Booking {
   homeTeamId: string
   awayTeamId: string
   divisionId: string | null
+  /** The other division of a game between two, whichever it is filed in. */
+  crossDivisionId?: string
   /**
    * The league whose booking it is: its division's league, or with none the
    * league both its teams belong to. Absent, it belongs to no league and
@@ -96,6 +98,7 @@ export async function occupancy(
       'games.home_team_id',
       'games.away_team_id',
       'games.division_id',
+      'games.cross_division_id',
       'games.start_at',
       'games.end_at',
       'divisions.league_id as division_league',
@@ -143,6 +146,9 @@ export async function occupancy(
       homeTeamId: row.home_team_id,
       awayTeamId: row.away_team_id,
       divisionId: row.division_id,
+      ...(row.cross_division_id != null && {
+        crossDivisionId: row.cross_division_id
+      }),
       ...bookingLeague(row.division_league, row.home_league, row.away_league),
       start: row.start_at.getTime(),
       end
@@ -233,6 +239,13 @@ export async function occupancy(
     const start = new Date(game.startAt)
     const end = endOf(start, game.endAt == null ? null : new Date(game.endAt))
     if (end < from) continue
+    // A change says its own division; the game it changes has the other.
+    const changed = bookings.get(key)
+    const crossDivisionId =
+      terms.crossDivisionId ??
+      (changed?.crossDivisionId === game.divisionId
+        ? changed?.divisionId
+        : changed?.crossDivisionId)
     const proposal: Booking = {
       key,
       pending: true,
@@ -241,6 +254,7 @@ export async function occupancy(
       homeTeamId: game.homeTeamId,
       awayTeamId: game.awayTeamId,
       divisionId: game.divisionId,
+      ...(crossDivisionId != null && { crossDivisionId }),
       ...bookingLeague(
         request.division_league,
         request.home_league,

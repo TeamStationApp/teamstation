@@ -28,6 +28,8 @@ import {
   canScore,
   canSeeGame,
   canSeeTeam,
+  crossDivisionScope,
+  gameScope,
   givenRolesOnTeams,
   guardedPlayers,
   nonMemberTeam,
@@ -90,7 +92,11 @@ import {
   playbackLine,
   statisticsQuery
 } from '../scoring/gameStatistics'
-import { gameTeamDivisions, type GameTeamsRow } from '../seasons/crossDivision'
+import {
+  crossFor,
+  gameTeamDivisions,
+  type GameTeamsRow
+} from '../seasons/crossDivision'
 import { highlightSettings } from '../settings'
 import {
   battingLines,
@@ -608,11 +614,7 @@ export function teamRoutes(
         .where('id', '=', gameId)
         .executeTakeFirst()
       if (game == null) throw notFound()
-      const scope = {
-        homeTeamId: game.home_team_id,
-        awayTeamId: game.away_team_id,
-        divisionId: game.division_id
-      }
+      const scope = gameScope(game)
       // Games are public: members of either side or its division get the
       // full detail, and everybody else gets the non-member view.
       const nonMemberView = scopes == null || !canSeeGame(scopes, scope)
@@ -672,10 +674,11 @@ export function teamRoutes(
       const roles =
         actor == null ? null : await roleScopes(db, actor.userId, actor.isAdmin)
 
-      // Each side's record in the division this game was played in.
+      // Each side's record in the division this game was played in, or for
+      // a crossover that counts in both, in its own of the two.
       const recordRows = await teamRecords(db, {
         teamIds: [game.home_team_id, game.away_team_id],
-        divisionId: game.division_id
+        ...(game.cross_division_id == null && { divisionId: game.division_id })
       })
       const logos = await db
         .selectFrom('teams')
@@ -689,7 +692,10 @@ export function teamRoutes(
         )
 
       const recordOf = (teamId: string): string | null => {
-        const row = recordRows.find(item => item.teamId === teamId)
+        const divisionId = crossFor(game, teamId) ?? game.division_id
+        const row = recordRows.find(
+          item => item.teamId === teamId && item.divisionId === divisionId
+        )
         if (row == null || row.w + row.l + row.t === 0) return null
         return row.t > 0 ? `${row.w}–${row.l}–${row.t}` : `${row.w}–${row.l}`
       }
@@ -883,7 +889,8 @@ export function teamRoutes(
           'games.ingest_status as ingestStatus',
           'games.home_team_id as homeTeamId',
           'games.away_team_id as awayTeamId',
-          'games.division_id as divisionId'
+          'games.division_id as divisionId',
+          crossDivisionScope.as('crossDivisionId')
         ])
         .where('videos.id', '=', videoId)
         .executeTakeFirst()
@@ -1162,15 +1169,17 @@ export function teamRoutes(
 
       const game = await db
         .selectFrom('games')
-        .select(['home_team_id', 'away_team_id', 'division_id'])
+        .select([
+          'home_team_id',
+          'away_team_id',
+          'division_id',
+          'cross_division_id',
+          'counts_in_both'
+        ])
         .where('id', '=', gameId)
         .executeTakeFirst()
       if (game == null) throw notFound()
-      const scope = {
-        homeTeamId: game.home_team_id,
-        awayTeamId: game.away_team_id,
-        divisionId: game.division_id
-      }
+      const scope = gameScope(game)
       // Anybody signed in reads the game, so it is no secret: the lines are
       // for members.
       if (!canSeeGame(scopes, scope)) throw membersOnly()

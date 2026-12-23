@@ -20,7 +20,7 @@ import {
 import { CrossFade } from '../components/CrossFade'
 import { GroupSearchCard } from '../components/GroupSearchCard'
 import { MoveScope } from '../components/Moved'
-import { useMovedTransition } from '../components/presenceMotion'
+import { MOVE_FADE, useMovedTransition } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useColumnSide } from '../components/Screen'
@@ -292,7 +292,7 @@ export function LeagueSearchScreen({
     results.map(idOf).join(' '),
     run.leagues.map(league => league.leagueId).join(' ')
   ].join('\n')
-  const moved = useMovedTransition(arrangement)
+  const moved = useMovedTransition(arrangement, MOVE_FADE)
   const said = useRef({ alert, error })
   if (alert !== '') said.current.alert = alert
   if (error !== '') said.current.error = error

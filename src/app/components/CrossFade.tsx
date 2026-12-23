@@ -53,7 +53,7 @@ function Contents(): React.ReactElement {
 }
 
 /** How long a copy takes to fade in, and the shorter way out. */
-const FADE_IN_MS = 160
+export const FADE_IN_MS = 160
 const FADE_OUT_MS = 120
 /** A few frames more, before a fade in starts. */
 const FRAMES_MS = 50

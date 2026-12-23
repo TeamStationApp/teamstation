@@ -13,14 +13,19 @@ import {
   withTiming
 } from 'react-native-reanimated'
 
+import { copyOf } from '../../test/fadingCopy'
 import {
+  FRAME_MS,
   type FrameClock,
   installFrameClock,
   runFrames
 } from '../../test/frameClock'
+import { CrossFade } from './CrossFade'
+import { FieldRowsCard } from './FieldRowsCard'
 import {
   EASE_OUT,
   fromFirstFrame,
+  MOVE_FADE,
   useMovedTransition,
   useReorderedTransition,
   withPacedTiming
@@ -413,6 +418,42 @@ describe('Reveal, on a page laid out as it is drawn', () => {
     expect(heightOf()).equals('auto')
   })
 
+  it('drawn again while one in it moves with what grows there, stands at that one’s height and holds nothing back', async () => {
+    await prefer(false)
+    const heights = { o: 100, m: 90, r: 40 }
+    const restore = laidOutAsDrawn(heights)
+    try {
+      const view = (words: string): React.ReactElement => (
+        <Reveal testID="o">
+          <Reveal testID="m">
+            <Reveal testID="r">
+              <Text>{words}</Text>
+            </Reveal>
+          </Reveal>
+        </Reveal>
+      )
+      await render(view('One line'))
+      heights.r = 60
+      await render(view('Two lines'))
+      expect(heightOf()).equals('40px')
+      // What is in the innermost grows by 30 px between renders. It moves with
+      // it at once; the browser has yet to tell the two around it.
+      heights.r = 90
+      heights.m = 120
+      heights.o = 130
+      await layOut(90)
+      expect(parseFloat(heightOf())).at.least(70)
+      await render(view('Two lines '))
+      expect([heightOf('m'), heightOf('o')]).deep.equals(['auto', 'auto'])
+      // A change a render makes itself is still eased from the height it had.
+      heights.o = 160
+      await render(view('Two lines'))
+      expect(heightOf('o')).equals('130px')
+    } finally {
+      restore()
+    }
+  })
+
   it('swapping cards, holds the page’s height while the shorter one is measured, and shrinks to it once the old one has faded', async () => {
     await prefer(false)
     const heights: Record<string, number> = { r: 400 }
@@ -439,9 +480,13 @@ describe('Reveal, on a page laid out as it is drawn', () => {
     heights.r = 100
     await render(view('Search'))
     expect(measured.at(-1)).equals('400px')
+    // Cut, without being what a sticky view in it sticks to.
+    expect(outer()?.style.overflow).equals('clip')
     await wait(50)
     expect(parseFloat(heightOf())).equals(400)
-    await wait(110)
+    expect(outer()?.style.overflow).equals('clip')
+    // Then from the first frame that draws it.
+    await wait(180)
     expect(parseFloat(heightOf())).lessThan(400)
     await wait(400)
     expect(heightOf()).equals('auto')
@@ -518,6 +563,90 @@ describe('Reveal, on a page laid out as it is drawn', () => {
     tall = 22
     await render(view('Game rejected.'))
     expect(top).equals(300)
+  })
+
+  for (const how of ['resizes', 'swaps'])
+    it(`${how} to a taller card by the time that has faded in`, async () => {
+      await prefer(false)
+      const heights: Record<string, number> = { r: 100 }
+      restore = laidOutAsDrawn(heights)
+      const view = (id: string): React.ReactElement => (
+        <Reveal testID="r" {...{ [how]: true }}>
+          <CrossFade id={id}>
+            <Text testID={id}>{id}</Text>
+          </CrossFade>
+        </Reveal>
+      )
+      await render(view('one'))
+      heights.r = 400
+      await render(view('two'))
+      const faint: number[] = []
+      for (let i = 0; i < 40; i++) {
+        await wait(10)
+        const { opacity } = copyOf(host.querySelector('[data-testid="two"]')!)
+        const height = heightOf() === 'auto' ? 400 : parseFloat(heightOf())
+        if (opacity >= 0.95) expect(height).greaterThan(390)
+        else faint.push(height)
+      }
+      // It was seen growing before that.
+      expect(faint.some(height => height > 100 && height < 390)).equals(true)
+      expect(heightOf()).equals('auto')
+    })
+
+  it('comes as evenly as another goes, asked to resize or not, so that what is under both stands', async () => {
+    await prefer(false)
+    const heights = { comes: 70, goes: 70 }
+    restore = laidOutAsDrawn(heights)
+    const view = (published: boolean): React.ReactElement => (
+      <>
+        <Reveal testID="comes" resizes shown={published}>
+          <Text>12 games scheduled.</Text>
+        </Reveal>
+        <Reveal testID="goes" shown={!published}>
+          <Text>Option 1</Text>
+        </Reveal>
+      </>
+    )
+    const clock = installFrameClock()
+    try {
+      await render(view(false))
+      await runFrames(clock, FRAME_MS)
+      await render(view(true))
+      const drawn = (testID: 'comes' | 'goes'): number => {
+        const height = outer(testID)?.style.height
+        return height === 'auto' ? heights[testID] : parseFloat(height ?? '0')
+      }
+      const midway: number[] = []
+      for (let frame = 0; frame < 20; frame++) {
+        expect(drawn('comes') + drawn('goes')).closeTo(70, 0.1)
+        if (drawn('goes') > 5 && drawn('goes') < 65) midway.push(drawn('goes'))
+        await runFrames(clock, FRAME_MS)
+      }
+      expect(midway.length).greaterThan(2)
+      expect([drawn('comes'), drawn('goes')]).deep.equals([70, 0])
+    } finally {
+      clock.restore()
+    }
+  })
+
+  it('asked to wait, grows once a card below it that swaps would have faded', async () => {
+    await prefer(false)
+    restore = laidOutAsDrawn({ r: 52 })
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" waits shown={shown}>
+        <Text>Game rejected.</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await render(view(true))
+    await wait(60)
+    expect(parseFloat(heightOf())).equals(0)
+    expect(Number(outer()?.style.opacity)).equals(0)
+    await wait(160)
+    expect(parseFloat(heightOf())).greaterThan(0)
+    await wait(400)
+    expect(heightOf()).equals('auto')
+    expect(Number(outer()?.style.opacity)).equals(1)
   })
 
   it('shrinks from the height its children were last laid out at, though no layout reached it', async () => {
@@ -1299,12 +1428,14 @@ describe('useLeaving', () => {
 describe('useMovedTransition', () => {
   function Moved({
     arrangement,
+    webFade,
     seen
   }: {
     arrangement: string
+    webFade?: BaseAnimationBuilder
     seen: (moved: BaseAnimationBuilder | undefined) => void
   }): React.ReactElement {
-    seen(useMovedTransition(arrangement))
+    seen(useMovedTransition(arrangement, webFade))
     return <Text>{arrangement}</Text>
   }
 
@@ -1327,6 +1458,9 @@ describe('useMovedTransition', () => {
     seen.length = 0
     await render(<Moved arrangement="b" seen={record} />)
     expect(seen.at(-1)).equals(undefined)
+    // The fade a page names, for one whose cards take another.
+    await render(<Moved arrangement="c" webFade={MOVE_FADE} seen={record} />)
+    expect(seen.at(-1)).equals(MOVE_FADE)
   })
 })
 
@@ -1401,6 +1535,50 @@ describe('useReorderedTransition', () => {
     const fade = await given('b a')
     expect(fade).not.equals(undefined)
     expect(fade).not.equals(slide)
+  })
+})
+
+describe('FieldRowsCard', () => {
+  it('brings a row in a short step a frame, though the page is held up midway', async () => {
+    await prefer(false)
+    const view = (ids: string[]): React.ReactElement => (
+      <FieldRowsCard
+        fields={ids.map(id => ({ id }))}
+        row={({ id }) => <Text>{id}</Text>}
+      />
+    )
+    await render(view(['Field 1']))
+    await render(view(['Field 1', 'Field 2']))
+    const words = Array.from(host.querySelectorAll<HTMLElement>('*')).find(
+      node => node.childElementCount === 0 && node.textContent === 'Field 2'
+    )!
+    const inner = words.parentElement as HTMLElement & {
+      __reactLayoutHandler: (event: unknown) => void
+    }
+    const row = inner.parentElement!
+    await act(async () => {
+      inner.__reactLayoutHandler({
+        nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 80 } }
+      })
+    })
+    const frames = async (count: number): Promise<void> => {
+      await act(async () => {
+        for (let i = 0; i < count; i++)
+          await new Promise(resolve => requestAnimationFrame(resolve))
+      })
+    }
+    // Past the first few steps, which every ease takes short.
+    await frames(5)
+    const before = parseFloat(row.style.height)
+    expect(before).within(1, 72)
+    const until = Date.now() + 200
+    while (Date.now() < until);
+    await frames(1)
+    expect(row.style.height).not.equals('auto')
+    expect(parseFloat(row.style.height)).within(before, before + 24)
+    expect(Number(row.style.opacity)).lessThan(0.95)
+    await wait(500)
+    expect(row.style.height).equals('auto')
   })
 })
 

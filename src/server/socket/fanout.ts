@@ -5,7 +5,7 @@ import type { GameChange, PlayEditsData } from '../../common/gameSocket'
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
 import { teamsOfRow } from '../../common/teamLists'
 import type { WalkUpSong } from '../../common/walkUpSong'
-import type { GameScope } from '../access'
+import { type GameScope, gameScope } from '../access'
 import type { ValkeyCache } from '../cache/valkeyCache'
 import type { ChangeFeed } from '../changeFeed/feed'
 import { atomic } from '../db/atomic'
@@ -329,11 +329,7 @@ export class GameFanout {
         .executeTakeFirst()
       const watched = this.watched.get(gameId)
       if (game == null || watched == null) return undefined
-      const scope: GameScope = {
-        homeTeamId: game.home_team_id,
-        awayTeamId: game.away_team_id,
-        divisionId: game.division_id
-      }
+      const scope = gameScope(game)
       watched.scope = scope
       if (
         'team' in change &&

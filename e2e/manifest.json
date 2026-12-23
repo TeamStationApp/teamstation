@@ -51032,6 +51032,8 @@
       "covers": [
         "src/app/scheduling/schedulerRun.ts",
         "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/schedulePreviewCalendar.ts",
         "src/app/components/WarningLines.tsx",
         "src/common/autoScheduler/groups.ts",
         "src/common/schedulePreviews.ts",
@@ -51057,7 +51059,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 18,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -51071,6 +51073,8 @@
       "covers": [
         "src/app/scheduling/schedulerRun.ts",
         "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/schedulePreviewCalendar.ts",
         "src/app/components/WarningLines.tsx",
         "src/common/autoScheduler/groups.ts",
         "src/common/schedulePreviews.ts",
@@ -51096,7 +51100,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 18,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -51110,6 +51114,8 @@
       "covers": [
         "src/app/scheduling/schedulerRun.ts",
         "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/schedulePreviewCalendar.ts",
         "src/app/components/WarningLines.tsx",
         "src/common/autoScheduler/groups.ts",
         "src/common/schedulePreviews.ts",
@@ -51135,12 +51141,92 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 18,
       "guards": [],
       "faults": [],
       "manual": false,
       "spec": "schedule/auto-scheduler/cross-league-build",
       "file": "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/cross-league-publish#clear-keeps-other-league",
+      "title": "A schedule of several leagues is published, counted, sent and cleared in each of them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/ScheduleClearSheet.tsx",
+        "src/app/screens/ScheduleSendSheet.tsx",
+        "src/server/autoScheduler/clear.ts",
+        "src/server/autoScheduler/publish.ts",
+        "src/server/autoScheduler/send.ts",
+        "src/server/seasons/crossDivision.ts",
+        "src/server/stats/divisionTeams.ts",
+        "src/server/stats/rows.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/cross-league-publish",
+      "file": "e2e/tests/schedule/auto-scheduler/cross-league-publish.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/cross-league-publish#publish-and-standings",
+      "title": "A schedule of several leagues is published, counted, sent and cleared in each of them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/ScheduleClearSheet.tsx",
+        "src/app/screens/ScheduleSendSheet.tsx",
+        "src/server/autoScheduler/clear.ts",
+        "src/server/autoScheduler/publish.ts",
+        "src/server/autoScheduler/send.ts",
+        "src/server/seasons/crossDivision.ts",
+        "src/server/stats/divisionTeams.ts",
+        "src/server/stats/rows.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/cross-league-publish",
+      "file": "e2e/tests/schedule/auto-scheduler/cross-league-publish.e2e.ts"
     },
     {
       "id": "schedule/auto-scheduler/date-windows#add-and-remove",
@@ -52776,6 +52862,336 @@
       "file": "e2e/tests/schedule/auto-scheduler/owner-field-setup.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/phone-sanity#auto-scheduler-steps",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#build-window",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#field-ranks",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#group-divisions",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#league-search",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#practice-steps",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/practice-only-field#add-without-size",
       "title": "A practice-only field can be saved without a size and stays out of game choices",
       "kind": "e2e",
@@ -54241,6 +54657,53 @@
       "title": "A game between teams of two divisions of one season is on both divisions' schedules and counts in each team's own division's stats, not its standings, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/screens/GameFormScreen.tsx",
+        "src/server/schedule/divisionGameConsent.ts",
+        "src/server/seasons/crossDivision.ts",
+        "src/server/stats/rows.ts",
+        "src/server/routes/stats.ts",
+        "src/server/routes/divisions.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/teams.ts",
+        "src/app/screens/BoxScore.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/divisions/cross-division",
+      "file": "e2e/tests/schedule/divisions/cross-division.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/cross-division#crossover-settings",
+      "title": "A game between teams of two divisions of one season is on both divisions' schedules and counts in each team's own division's stats, not its standings, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GameFormScreen.tsx",
+        "src/server/schedule/divisionGameConsent.ts",
         "src/server/seasons/crossDivision.ts",
         "src/server/stats/rows.ts",
         "src/server/routes/stats.ts",
@@ -54284,6 +54747,8 @@
       "title": "A game between teams of two divisions of one season is on both divisions' schedules and counts in each team's own division's stats, not its standings, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/screens/GameFormScreen.tsx",
+        "src/server/schedule/divisionGameConsent.ts",
         "src/server/seasons/crossDivision.ts",
         "src/server/stats/rows.ts",
         "src/server/routes/stats.ts",
