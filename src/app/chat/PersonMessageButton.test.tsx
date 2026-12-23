@@ -88,11 +88,6 @@ async function render(
     )
   })
 }
-afterEach(async function () {
-  await settle(() => root?.unmount())
-  root = undefined
-})
-
 /** Sizes the window, as the breakpoint reads it; returns the undo. */
 function windowWidth(width: number): () => void {
   const old = Object.getOwnPropertyDescriptor(
@@ -115,6 +110,13 @@ function windowWidth(width: number): () => void {
 }
 
 describe('the person Message hero action', function () {
+  // Inside the suite, so that a sheet unmounts before the shared hook empties
+  // the page from under it.
+  afterEach(async function () {
+    await settle(() => root?.unmount())
+    root = undefined
+  })
+
   it('waits for the reach and hides people the reader cannot message, or a failed lookup', async function () {
     const lookup = deferred<'direct' | 'proxies' | null>()
     const client = {

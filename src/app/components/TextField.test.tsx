@@ -224,6 +224,30 @@ describe('the text field while it is typed into', function () {
     ).equals(input())
   })
 
+  it('leaves the submit key to the platform, which ends the editing, unless told otherwise', async function () {
+    const field = (
+      submitBehavior?: 'submit' | 'blurAndSubmit'
+    ): React.ReactElement => (
+      <TextField
+        label="E-mail address"
+        value=""
+        onChangeText={() => {}}
+        onSubmitEditing={() => {}}
+        submitBehavior={submitBehavior}
+      />
+    )
+    await mount(<Typed />)
+    expect(inputProps().submitBehavior, 'a plain field').equals(undefined)
+    await unmount()
+    await mount(field())
+    expect(inputProps().submitBehavior, 'one that submits').equals(undefined)
+    for (const told of ['submit', 'blurAndSubmit'] as const) {
+      await unmount()
+      await mount(field(told))
+      expect(inputProps().submitBehavior).equals(told)
+    }
+  })
+
   it('has no Clear button at all when locked', async function () {
     await mount(
       <TextField
