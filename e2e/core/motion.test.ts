@@ -1034,6 +1034,24 @@ describe('SAMPLER', () => {
     expect(analyzeMotion(s)).to.deep.equal([])
   })
 
+  it('leaves a track with the copy that stands where its text did, not with the same words drawn elsewhere before it', () => {
+    const { window, install } = samplerDom(
+      '<div id="list"><span data-rect="10,100,100,20">Home</span></div>'
+    )
+    const motion = install()
+    motion.sample()
+    window.document.getElementById('list')!.innerHTML =
+      '<span style="opacity: 0" data-rect="10,174,100,20">Home</span><span style="opacity: 0" data-rect="10,100,100,20">Home</span><span data-rect="10,100,100,20">Home</span>'
+    motion.sample()
+    const s = motion.stop()
+    expect(
+      seriesOf(s)
+        .get('0')!
+        .map(b => b?.[1])
+    ).to.deep.equal([100, 100, 100])
+    expect(analyzeMotion(s)).to.deep.equal([])
+  })
+
   it('gives a hidden element a new track when it is drawn again', () => {
     const { window, install } = samplerDom(
       '<div id="a" data-testid="tab" data-rect="10,100,100,20"></div><div id="list"></div>'
