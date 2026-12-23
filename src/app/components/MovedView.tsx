@@ -79,11 +79,16 @@ interface Moved {
  *
  * `held` says that the page keeps it where it is, moving with what is above
  * (`PinnedHead.holds`), as the browser lays that out: it then makes no move.
+ *
+ * `whole` is for all that a page holds, which nothing above it moves: the
+ * browser does, scrolling a page that gets shorter under a reader at its end.
+ * The phones see no move of it.
  */
 export function useMoved(
   arrangement: string,
   carried = false,
-  held?: () => boolean
+  held?: () => boolean,
+  whole = false
 ): Moved {
   const web = Platform.OS === 'web'
   const transition = useMovedTransition(arrangement)
@@ -159,7 +164,7 @@ export function useMoved(
   return {
     node,
     place,
-    layout: web || carried ? undefined : transition,
+    layout: web || carried || whole ? undefined : transition,
     style: reduced && (web || carried) ? animated : undefined
   }
 }
@@ -169,6 +174,7 @@ export function MovedView({
   arrangement,
   carried,
   held,
+  whole,
   style,
   testID,
   children
@@ -176,11 +182,12 @@ export function MovedView({
   arrangement: string
   carried?: boolean
   held?: () => boolean
+  whole?: boolean
   style?: StyleProp<ViewStyle>
   testID?: string
   children?: React.ReactNode
 }): React.ReactElement {
-  const moved = useMoved(arrangement, carried, held)
+  const moved = useMoved(arrangement, carried, held, whole)
   return (
     <Around.Provider value={moved.place}>
       <Animated.View
