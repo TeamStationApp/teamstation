@@ -255,7 +255,8 @@ export const GAME_CLOCK_KEEP_MS = 5 * 60_000
 /**
  * The longest wait before a failed read is asked again. Consecutive failures
  * double the wait from `WALL_POLL_MS` up to this (`retryDelayMs`), and a
- * device with no signal waits this long unless it comes back sooner.
+ * device with no signal waits about this long (spread ±25%) unless it comes
+ * back sooner.
  */
 export const GAME_CLOCK_RETRY_CAP_MS = 60_000
 
@@ -363,6 +364,11 @@ export function retryable(error: unknown): boolean {
   return status === 0 || status === 429 || status >= 500
 }
 
+/** `ms` spread ±25%, so clients that waited together do not ask together. */
+function spreadMs(ms: number, random: () => number = Math.random): number {
+  return Math.round(ms * (0.75 + 0.5 * random()))
+}
+
 /**
  * The wait before a read that failed `failures` times in a row is asked
  * again: `WALL_POLL_MS`, doubling with each failure up to
@@ -374,11 +380,13 @@ export function retryDelayMs(
   error?: unknown,
   random: () => number = Math.random
 ): number {
-  const base = Math.min(
-    WALL_POLL_MS * 2 ** Math.max(0, failures - 1),
-    GAME_CLOCK_RETRY_CAP_MS
+  const spread = spreadMs(
+    Math.min(
+      WALL_POLL_MS * 2 ** Math.max(0, failures - 1),
+      GAME_CLOCK_RETRY_CAP_MS
+    ),
+    random
   )
-  const spread = Math.round(base * (0.75 + 0.5 * random()))
   const details: unknown = error instanceof HttpError ? error.details : null
   const retryAfterSec =
     error instanceof HttpError &&
@@ -458,9 +466,11 @@ function ask(gameId: string, entry: Entry): void {
 }
 
 /**
- * The next poll, `ms` on (`WALL_POLL_MS` by default); due with nobody
- * listening, it waits. While the client has no signal it waits up to
- * `GAME_CLOCK_RETRY_CAP_MS`, and asks as soon as the client is back.
+ * The next poll, `ms` on (`WALL_POLL_MS` by default, a failure's backoff
+ * after one); due with nobody listening, it waits. While the client has no
+ * signal (a deadline missed sets it too) the wait still runs: the poll is
+ * asked once it is out and the client is back, or with no signal at all
+ * after `GAME_CLOCK_RETRY_CAP_MS` spread ±25% (never sooner than `ms`).
  */
 function later(gameId: string, entry: Entry, ms = WALL_POLL_MS): void {
   entry.cancel?.()
@@ -469,18 +479,27 @@ function later(gameId: string, entry: Entry, ms = WALL_POLL_MS): void {
     entry.cancel = null
     if (entry.listeners.size > 0) ask(gameId, entry)
   }
-  if (entry.client.offline) {
-    const timer = entry.schedule(due, GAME_CLOCK_RETRY_CAP_MS)
-    const unlisten = entry.client.subscribeOffline(offline => {
-      if (!offline) due()
-    })
-    entry.cancel = () => {
-      timer()
-      unlisten()
-    }
+  if (!entry.client.offline) {
+    entry.cancel = entry.schedule(due, ms)
     return
   }
-  entry.cancel = entry.schedule(due, ms)
+  let waited = false
+  const wait = entry.schedule(() => {
+    waited = true
+    if (!entry.client.offline) due()
+  }, ms)
+  const cap = entry.schedule(
+    due,
+    Math.max(ms, spreadMs(GAME_CLOCK_RETRY_CAP_MS))
+  )
+  const unlisten = entry.client.subscribeOffline(offline => {
+    if (!offline && waited) due()
+  })
+  entry.cancel = () => {
+    wait()
+    cap()
+    unlisten()
+  }
 }
 
 /** Picks the poll up for a returning listener, if one is owed and none due. */

@@ -671,20 +671,26 @@ describe('the game clock (M4)', function () {
       }
     })
 
-    it('holds a failed read while the client has no signal, and asks as soon as it is back', async function () {
+    it('holds a failed read while the client has no signal, and asks once its backoff is out and the client is back', async function () {
       const recorded = clockOf([angle('cam', [[ZERO, ZERO + 4000]])])
       const listeners = new Set<(offline: boolean) => void>()
       let calls = 0
-      const client = {
-        offline: true,
-        subscribeOffline: (listener: (offline: boolean) => void) => {
+      const client: {
+        offline: boolean
+        subscribeOffline: (listener: (offline: boolean) => void) => () => void
+        gameClock: () => Promise<GameClock>
+      } = {
+        offline: false,
+        subscribeOffline: listener => {
           listeners.add(listener)
           return () => listeners.delete(listener)
         },
         gameClock: async () => {
           calls += 1
-          if (calls === 1) throw new HttpError('offline', 'No signal')
-          return recorded
+          if (calls > 2) return recorded
+          // A missed deadline fails as `offline` and sets the flag itself.
+          client.offline = true
+          throw new HttpError('offline', 'No signal')
         }
       }
       const heard: Array<GameClock | null> = []
@@ -696,17 +702,72 @@ describe('the game clock (M4)', function () {
         timers.schedule
       )
       await settle()
-      // No signal: nothing sooner than the longest wait, and a listener.
-      expect(timers.delays()).deep.equals([GAME_CLOCK_RETRY_CAP_MS])
+      // No signal: the backoff's wait, the longest wait spread ±25%, and a
+      // listener.
+      const [wait, cap] = timers.delays()
+      expect(wait).within(WALL_POLL_MS * 0.75, WALL_POLL_MS * 1.25)
+      expect(cap).within(
+        GAME_CLOCK_RETRY_CAP_MS * 0.75,
+        GAME_CLOCK_RETRY_CAP_MS * 1.25
+      )
       expect(listeners.size).equals(1)
+      // Another request answered before the backoff is out: nothing asked.
       client.offline = false
       for (const listener of [...listeners]) listener(false)
       await settle()
+      expect(calls).equals(1)
+      // The backoff out with the client back: asked.
+      timers.fire(wait)
+      await settle()
       expect(calls).equals(2)
+      // The second failure (the flag set again) waits twice as long, and the
+      // client back once it is out asks at once.
+      expect(client.offline).equals(true)
+      const [second] = timers.delays()
+      expect(second).within(WALL_POLL_MS * 1.5, WALL_POLL_MS * 2.5)
+      timers.fire(second)
+      await settle()
+      expect(calls).equals(2)
+      client.offline = false
+      for (const listener of [...listeners]) listener(false)
+      await settle()
+      expect(calls).equals(3)
       expect(heard).deep.equals([recorded])
-      // The wait and the listener went with the ask.
+      // The waits and the listener went with the ask.
       expect(timers.pending()).equals(0)
       expect(listeners.size).equals(0)
+      leave()
+      timers.fire()
+    })
+
+    it('asks with no signal at all once the longest wait is out', async function () {
+      const recorded = clockOf([angle('cam', [[ZERO, ZERO + 4000]])])
+      let calls = 0
+      const client = {
+        offline: true,
+        subscribeOffline: () => () => undefined,
+        gameClock: async () => {
+          calls += 1
+          if (calls === 1) throw new HttpError('offline', 'No signal')
+          return recorded
+        }
+      }
+      const timers = manualSchedule()
+      const leave = subscribeGameClock(
+        client as unknown as TeamStationClient,
+        'g12b',
+        () => undefined,
+        timers.schedule
+      )
+      await settle()
+      const [wait, cap] = timers.delays()
+      timers.fire(wait)
+      await settle()
+      expect(calls).equals(1)
+      timers.fire(cap)
+      await settle()
+      expect(calls).equals(2)
+      expect(timers.pending()).equals(0)
       leave()
       timers.fire()
     })
