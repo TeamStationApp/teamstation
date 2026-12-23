@@ -25,7 +25,11 @@ export const UNIT_SERVERS = {
  * pills' warm-up holds its first search to 20 ms and its longest stretch of
  * the event loop to 100 ms, which a starting group's CPU takes from it. The
  * Babel transform, 40 to 90 s on a loaded gate, ran past its 120 s timeout
- * there twice in three runs.
+ * there twice in three runs. The server process file starts whole servers
+ * and waits 30 s for each of their forked children: first in a group, its
+ * stats builder came up too late in three runs of five. The umpires' startup
+ * file gives the whole server 15 s to listen: late in a loaded group it ran
+ * out of time in 7 of 221 gates, and never alone.
  */
 export const SERIAL = [
   'src/server/live/codecHold.integration.test.ts',
@@ -35,7 +39,9 @@ export const SERIAL = [
   'src/test/testRunner.integration.test.ts',
   'src/server/search/warmLocations.integration.test.ts',
   'src/server/autoScheduler/publish.integration.test.ts',
-  'src/test/nativeBabel.integration.test.ts'
+  'src/test/nativeBabel.integration.test.ts',
+  'src/server/serverStart.integration.test.ts',
+  'src/server/umpires/startup.integration.test.ts'
 ]
 
 /**
