@@ -1722,6 +1722,10 @@ export const enUs = {
   tess_change_unlinked:
     'This device cannot read your chats yet, so this cannot be confirmed here.',
   tess_change_chat_devices: 'Chat devices',
+  tess_change_open_side:
+    'The opponent is TBD. This plays the game against a placeholder team named TBD, and the team cannot be chosen after that.',
+  tess_change_open_sides:
+    'Both teams are TBD. This plays the game against placeholder teams named TBD, and the teams cannot be chosen after that.',
   tess_change_unshown:
     'This message could not be shown, so this cannot be confirmed.',
   tess_change_requests: 'Request details',

@@ -1285,6 +1285,41 @@ export class Outbox {
   }
 
   /**
+   * Sends `call` now or not at all: with no answer, a 5xx or a refusal it
+   * throws, the request is given up, and nothing of it is kept to be sent
+   * later. An answer is stored on the phone's documents as any send's is.
+   */
+  async sendUnqueued(call: QueuedCall): Promise<unknown> {
+    const request = new AbortController()
+    let answer: unknown
+    try {
+      answer = await this.options.send(
+        methodOf(call),
+        call.path,
+        sentWithoutStore(call),
+        undefined,
+        request.signal
+      )
+    } catch (error: unknown) {
+      request.abort()
+      throw error
+    }
+    const landing: Landing = { notices: [], reads: [] }
+    try {
+      const store = await this.options.store()
+      if (store != null && this.options.owns?.() !== false)
+        await store.atomically(async tx => {
+          await this.landed(tx, call, undefined, '', call.body, answer, landing)
+        })
+    } catch {
+      // Taken by the server all the same: the next read stores the game.
+    }
+    await this.told(landing)
+    this.wake(true)
+    return answer
+  }
+
+  /**
    * Queues `call` and answers the phone's answer to it at once, written onto
    * the phone's documents in the same transaction, whatever else its chain
    * holds: the drain sends it later, in order, after a direct send of the
