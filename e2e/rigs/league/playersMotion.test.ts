@@ -50,6 +50,7 @@ const flag = (
 ): MotionFlag => ({
   kind,
   elements: [element],
+  tracks: [],
   frames,
   times: frames.map(i => i * 16),
   detail: element,

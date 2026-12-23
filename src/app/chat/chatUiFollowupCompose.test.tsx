@@ -15,7 +15,11 @@ import { whileChatBrowserOpen } from './chatBrowserVisibility'
 import { ChatDropTarget } from './ChatDropTarget'
 import { ChatDropTarget as NativeDropTarget } from './ChatDropTarget.native'
 import * as browserFiles from './chatFiles'
-import type { ChatDropTargetProps, PickedFile } from './chatFileTypes'
+import type {
+  ChatDropTargetProps,
+  PickedFile,
+  StagedFile
+} from './chatFileTypes'
 import { ChatListScreen } from './ChatListScreen'
 import { chat, member, message, view } from './chatViews.test.helpers'
 import { ChatWorkspace } from './ChatWorkspace'
@@ -111,8 +115,10 @@ async function type(value: string): Promise<void> {
     await wait()
   })
 }
-function prepared(fileName = 'notes.pdf'): PickedFile {
+let staged = 0
+function prepared(fileName = 'notes.pdf'): StagedFile {
   return {
+    stagedId: `prepared:${staged++}`,
     bytes: new Uint8Array([1]),
     contentType: 'application/pdf',
     fileName
@@ -400,7 +406,11 @@ describe('chat composer current send state', function () {
         released.push(value)
       }
     }
-    await render(<Composer {...props({ files, attachments: [file] })} />)
+    await render(
+      <Composer
+        {...props({ files, attachments: [{ ...file, stagedId: 'staged' }] })}
+      />
+    )
     expect(
       document.querySelector('[data-testid="chat-draft-photo"]')
     ).not.equals(null)
@@ -2198,7 +2208,14 @@ describe('chat conversation shared file preparation and sending', function () {
       assert(preview != null)
       const expectedSurface = document.createElement('div')
       expectedSurface.style.backgroundColor = getTheme().cardBackgroundColor
-      expect(getComputedStyle(preview.parentElement!).backgroundColor).equals(
+      let surface = preview.parentElement!
+      while (
+        ['', 'rgba(0, 0, 0, 0)'].includes(
+          getComputedStyle(surface).backgroundColor
+        )
+      )
+        surface = surface.parentElement!
+      expect(getComputedStyle(surface).backgroundColor).equals(
         expectedSurface.style.backgroundColor
       )
       expect(

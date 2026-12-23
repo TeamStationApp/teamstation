@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Image, StyleSheet, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { tsLogoSource } from '../assets'
+import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { readPicked } from './chatFiles'
@@ -103,7 +105,9 @@ export function ChatDropTarget(props: ChatDropTargetProps): React.ReactElement {
     >
       {props.children}
       {active && (
-        <View
+        <Animated.View
+          entering={FADE_IN}
+          exiting={FADE_OUT}
           pointerEvents="none"
           testID="chat-drop-overlay"
           accessibilityLiveRegion="polite"
@@ -132,7 +136,7 @@ export function ChatDropTarget(props: ChatDropTargetProps): React.ReactElement {
           >
             {lstrings.chat_attaching_file}
           </Text>
-        </View>
+        </Animated.View>
       )}
     </View>
   )

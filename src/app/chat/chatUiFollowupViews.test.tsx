@@ -554,7 +554,8 @@ describe('chat UI follow-up workspace', function () {
         {
           bytes: new Uint8Array([1, 2]),
           contentType: 'text/plain',
-          fileName: 'notes.txt'
+          fileName: 'notes.txt',
+          stagedId: 'staged-notes'
         }
       ],
       scrollOffset: 80
@@ -791,7 +792,8 @@ describe('chat UI follow-up mounted reading session', function () {
           {
             bytes: new Uint8Array([1]),
             contentType: 'text/plain',
-            fileName: 'notes.txt'
+            fileName: 'notes.txt',
+            stagedId: 'staged-notes'
           }
         ]
       })

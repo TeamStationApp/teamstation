@@ -5,6 +5,9 @@ import { fileURLToPath } from 'url'
 /** The checkout, where Babel finds its plugins whatever directory a build runs from. */
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
+/** Each file as last compiled: one run may build many bundles of the same app. */
+const compiled = new Map()
+
 export const worklets = {
   name: 'reanimated-worklets',
   setup(pluginBuild) {
@@ -16,6 +19,9 @@ export const worklets = {
       // Only files that mention Reanimated can contain a worklet, and the check
       // costs nothing next to parsing a file that cannot.
       if (!/react-native-reanimated|['"]worklet['"]/.test(source)) return null
+      const last = compiled.get(args.path)
+      if (last?.source === source)
+        return { contents: last.contents, loader: 'tsx' }
       const result = await babel.transformAsync(source, {
         filename: args.path,
         cwd: ROOT,
@@ -28,6 +34,7 @@ export const worklets = {
           'react-native-worklets/plugin'
         ]
       })
+      compiled.set(args.path, { source, contents: result.code })
       return { contents: result.code, loader: 'tsx' }
     })
   }

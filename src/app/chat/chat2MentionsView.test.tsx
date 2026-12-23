@@ -4,7 +4,6 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import {
   AccessibilityInfo,
-  Animated,
   BackHandler,
   Dimensions,
   Platform
@@ -12,12 +11,19 @@ import {
 
 import { MAX_BODY } from '../../common/chatContent'
 import { userIdOfGumbo } from '../../common/userId'
+import {
+  installFrameClock,
+  runFrames,
+  translationOf
+} from '../../test/frameClock'
 import { fakeWindowSize } from '../../test/windowSize'
 import { AppHeader } from '../components/AppHeader'
 import { Button } from '../components/Button'
 import { TextField } from '../components/TextField'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
+import { ChatActionOverlay } from './ChatActionOverlay'
 import { ChatOverlayHost } from './ChatOverlayHost'
 import { member, message, view } from './chatViews.test.helpers'
 import { setComposerSelection } from './chatWebInteractions'
@@ -41,6 +47,7 @@ let restoreAnimation: (() => void) | undefined
 let restoreDimensions: (() => void) | undefined
 let restoreBack: (() => void) | undefined
 let restorePlatform: (() => void) | undefined
+let restoreFocus: (() => void) | undefined
 afterEach(async function () {
   await act(async () => {
     root?.unmount()
@@ -60,6 +67,8 @@ afterEach(async function () {
   restorePlatform = undefined
   restoreBack?.()
   restoreBack = undefined
+  restoreFocus?.()
+  restoreFocus = undefined
 })
 const wait = async (): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, 30))
@@ -84,6 +93,9 @@ async function render(element: React.ReactElement): Promise<HTMLElement> {
 function labelled(label: string): HTMLElement {
   return host!.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
 }
+/** The Search that takes the focus and text, not one on its way out. */
+const liveSearch = (): Element | null =>
+  host!.querySelector('input[aria-label="Search members"]:not([readonly])')
 function button(label: string): HTMLElement {
   const found = [
     ...host!.querySelectorAll<HTMLElement>('[role="button"],button')
@@ -221,6 +233,43 @@ async function choose(id: string): Promise<void> {
   )
 }
 
+/** What each call to focus a field asks for, from now to the test's end. */
+function watchFocus(): unknown[] {
+  const asked: unknown[] = []
+  const prototype = window.HTMLElement.prototype
+  const saved = Object.getOwnPropertyDescriptor(prototype, 'focus')!
+  Object.defineProperty(prototype, 'focus', {
+    configurable: true,
+    writable: true,
+    value(this: HTMLElement, options?: FocusOptions) {
+      if (this.tagName === 'INPUT') asked.push(options)
+      saved.value.call(this, options)
+    }
+  })
+  restoreFocus = () => Object.defineProperty(prototype, 'focus', saved)
+  return asked
+}
+
+/** Has the app move, as it does unless the phone asks for less. */
+async function withMotion(): Promise<void> {
+  const saved = Object.getOwnPropertyDescriptor(
+    AccessibilityInfo,
+    'isReduceMotionEnabled'
+  )!
+  Object.defineProperty(AccessibilityInfo, 'isReduceMotionEnabled', {
+    configurable: true,
+    value: async () => false
+  })
+  restoreMotion = () =>
+    Object.defineProperty(AccessibilityInfo, 'isReduceMotionEnabled', saved)
+  // An overlay starts from the last answer heard: this hears it.
+  function Hears(): null {
+    useMotionPreference()
+    return null
+  }
+  await render(<Hears />)
+}
+
 function nativePicker(platform: 'ios' | 'android' = 'ios'): {
   arrive: () => Promise<void>
   finish: () => Promise<void>
@@ -230,30 +279,8 @@ function nativePicker(platform: 'ios' | 'android' = 'ios'): {
   const saved = Object.getOwnPropertyDescriptor(Platform, 'OS')!
   Object.defineProperty(Platform, 'OS', { configurable: true, value: platform })
   restorePlatform = () => Object.defineProperty(Platform, 'OS', saved)
-  const timing = Object.getOwnPropertyDescriptor(Animated, 'timing')!
-  const animations: Array<{
-    value: Animated.Value
-    toValue?: unknown
-    end?: (result: { finished: boolean }) => void
-  }> = []
-  Object.defineProperty(Animated, 'timing', {
-    configurable: true,
-    value: (value: Animated.Value, options?: { toValue?: unknown }) => {
-      const run: (typeof animations)[number] = {
-        value,
-        toValue: options?.toValue
-      }
-      animations.push(run)
-      return {
-        start: (end: (result: { finished: boolean }) => void) => {
-          run.end = end
-        },
-        stop: () => {},
-        reset: () => {}
-      }
-    }
-  })
-  restoreAnimation = () => Object.defineProperty(Animated, 'timing', timing)
+  const clock = installFrameClock()
+  restoreAnimation = clock.restore
   let onBack: (() => boolean | null | undefined) | undefined
   const back = Object.getOwnPropertyDescriptor(BackHandler, 'addEventListener')!
   Object.defineProperty(BackHandler, 'addEventListener', {
@@ -269,29 +296,19 @@ function nativePicker(platform: 'ios' | 'android' = 'ios'): {
   })
   restoreBack = () =>
     Object.defineProperty(BackHandler, 'addEventListener', back)
-  let completed: (typeof animations)[number] | undefined
+  // Longer than the scene takes either way.
+  const play = async (): Promise<void> => {
+    await runFrames(clock, 300)
+    await act(wait)
+  }
   return {
-    arrive: async () => {
-      const entrance = animations.findLast(run => run.toValue === 1)!
-      await act(async () => {
-        entrance.value.setValue(1)
-        entrance.end?.({ finished: true })
-        await wait()
-      })
-    },
-    finish: async () => {
-      completed = animations.at(-1)!
-      await act(async () => {
-        completed!.value.setValue(0)
-        completed!.end?.({ finished: true })
-        await wait()
-      })
-    },
+    arrive: play,
+    finish: play,
     back: () => {
       onBack?.()
     },
     late: () => {
-      completed?.end?.({ finished: true })
+      clock.advance(300)
     }
   }
 }
@@ -319,7 +336,7 @@ const token = {
 }
 describe('current-member mention picker', function () {
   it('releases the native modal and competing Search before selecting after exit', async function () {
-    const native = nativePicker()
+    const native = nativePicker('android')
     const calls: Array<{ id: string; hidden: boolean; search: boolean }> = []
     function Scene(): React.ReactElement {
       const [open, setOpen] = useState(true)
@@ -335,8 +352,7 @@ describe('current-member mention picker', function () {
               onSelect={id => {
                 const composer = labelled('Native composer')
                 const hidden = composer.closest('[aria-hidden="true"]') != null
-                const search =
-                  host!.querySelector('[aria-label="Search members"]') != null
+                const search = liveSearch() != null
                 calls.push({ id, hidden, search })
                 if (!hidden && !search) composer.focus()
                 setOpen(false)
@@ -347,13 +363,18 @@ describe('current-member mention picker', function () {
       )
     }
     await render(<Scene />)
+    await native.arrive()
     expect(document.activeElement).equals(labelled('Search members'))
     await choose(userIdOfGumbo(2))
     expect(
       calls,
       'Native selection must wait for Search unmount and the modal exit'
     ).deep.equals([])
-    expect(host!.querySelector('[aria-label="Search members"]')).equals(null)
+    expect(liveSearch()).equals(null)
+    // It leaves whole, with a field where Search was.
+    expect(labelled('Search members').closest('[aria-hidden="true"]')).equals(
+      host!.querySelector('[data-testid="chat-picker-scene"]')
+    )
     expect(labelled('Native composer').closest('[aria-hidden="true"]')).equals(
       null
     )
@@ -393,6 +414,9 @@ describe('current-member mention picker', function () {
               {open && (
                 <MentionPicker
                   members={[member(userIdOfGumbo(2), 'Aaron Judge')]}
+                  onLeaving={() => {
+                    labelled('Native composer').focus()
+                  }}
                   onSelect={() => {
                     throw Error('Cancelled selection')
                   }}
@@ -400,8 +424,7 @@ describe('current-member mention picker', function () {
                     const composer = labelled('Native composer')
                     calls.push(
                       composer.closest('[aria-hidden="true"]') == null &&
-                        host!.querySelector('[aria-label="Search members"]') ==
-                          null
+                        document.activeElement !== labelled('Search members')
                     )
                     composer.focus()
                     setOpen(false)
@@ -412,6 +435,7 @@ describe('current-member mention picker', function () {
           )
         }
         await render(<Scene />)
+        await native.arrive()
         await act(async () => {
           if (method === 'Cancel') button('Cancel').click()
           else if (method === 'hardware Back') native.back()
@@ -436,9 +460,10 @@ describe('current-member mention picker', function () {
           await wait()
         })
         expect(calls).deep.equals([])
-        expect(host!.querySelector('[aria-label="Search members"]')).equals(
-          null
-        )
+        // An iPhone's Search hands the keyboard over; Android's goes first.
+        if (platform === 'ios')
+          expect(document.activeElement).equals(labelled('Native composer'))
+        else expect(liveSearch()).equals(null)
         await native.finish()
         await act(async () => {
           native.late()
@@ -461,7 +486,8 @@ describe('current-member mention picker', function () {
           {
             bytes: new Uint8Array([1]),
             fileName: 'notes.pdf',
-            contentType: 'application/pdf'
+            contentType: 'application/pdf',
+            stagedId: 'staged'
           }
         ]
       }
@@ -470,6 +496,7 @@ describe('current-member mention picker', function () {
         '[data-testid="chat-composer"]'
       )!
       await type(input, '@')
+      await native.arrive()
       const selected = host!.querySelector<HTMLElement>(
         `[data-testid="chat-mention-member-${userIdOfGumbo(3)}"]`
       )!
@@ -497,13 +524,8 @@ describe('current-member mention picker', function () {
     })
   }
 
-  for (const change of [
-    'unmount',
-    'background',
-    'permission',
-    'member loss'
-  ] as const)
-    it(`rejects pending native selection after ${change}`, async () => {
+  for (const way of ['a choice', 'Cancel'] as const)
+    it(`gives an iPhone's composer the focus straight from Search as ${way} begins the exit, and keeps it`, async () => {
       const native = nativePicker()
       const state = fixture()
       await render(screen(state.engine))
@@ -511,26 +533,88 @@ describe('current-member mention picker', function () {
         '[data-testid="chat-composer"]'
       )!
       await type(input, '@')
-      await choose(userIdOfGumbo(2))
-      if (change === 'unmount') await render(<div />)
-      else if (change === 'background')
-        await render(screen(state.engine, { active: false }))
-      else
-        await act(async () => {
-          state.update({
-            ...state.shown,
-            ...(change === 'permission'
-              ? { composer: 'locked' as const }
-              : { members: [member(userIdOfGumbo(1), 'Trea Turner')] })
-          })
-          await wait()
-        })
-      await native.finish()
-      expect(input.value).equals('@')
-      expect(document.activeElement).not.equals(input)
-      expect(host!.querySelector('[aria-label="Search members"]')).equals(null)
-      expect(state.calls).deep.equals([])
+      await native.arrive()
+      const search = labelled('Search members')
+      expect(document.activeElement).equals(search)
+      // The keyboard goes whenever the focus is nowhere.
+      const left: Array<[EventTarget | null, EventTarget | null]> = []
+      const note = (event: FocusEvent): void => {
+        left.push([event.target, event.relatedTarget])
+      }
+      document.addEventListener('focusout', note)
+      try {
+        if (way === 'Cancel') await click(button('Cancel'))
+        else await choose(userIdOfGumbo(2))
+        expect(
+          host!.querySelector('[data-testid="chat-picker-scene"]'),
+          'still on its way out'
+        ).not.equals(null)
+        expect(document.activeElement).equals(input)
+        expect(input.value).equals('@')
+        // Nor does a key pressed meanwhile end the exit or lose the choice.
+        await type(input, '@x')
+        expect(input.value).equals('@')
+        await native.finish()
+      } finally {
+        document.removeEventListener('focusout', note)
+      }
+      const text = way === 'Cancel' ? '@' : '@Aaron Judge '
+      expect(host!.querySelector('[data-testid="chat-picker-scene"]')).equals(
+        null
+      )
+      expect(input.value).equals(text)
+      expect(input.selectionStart).equals(text.length)
+      expect(document.activeElement).equals(input)
+      expect(left.length).equals(1)
+      expect(left[0][0]).equals(search)
+      expect(left[0][1]).equals(input)
+      await type(input, text + 'x')
+      expect(input.value, 'and it takes keys again').equals(text + 'x')
     })
+
+  for (const change of [
+    'unmount',
+    'background',
+    'permission',
+    'member loss'
+  ] as const)
+    for (const platform of ['ios', 'android'] as const)
+      it(`rejects pending ${platform} selection after ${change}`, async () => {
+        const native = nativePicker(platform)
+        const state = fixture()
+        await render(screen(state.engine))
+        const input = host!.querySelector<HTMLTextAreaElement>(
+          '[data-testid="chat-composer"]'
+        )!
+        await type(input, '@')
+        await native.arrive()
+        await choose(userIdOfGumbo(2))
+        if (change === 'unmount') await render(<div />)
+        else if (change === 'background')
+          await render(screen(state.engine, { active: false }))
+        else
+          await act(async () => {
+            state.update({
+              ...state.shown,
+              ...(change === 'permission'
+                ? { composer: 'locked' as const }
+                : { members: [member(userIdOfGumbo(1), 'Trea Turner')] })
+            })
+            await wait()
+          })
+        await native.finish()
+        expect(input.value).equals('@')
+        // An iPhone's has had it since the exit began, and gives it up itself
+        // once it is not editable.
+        if (platform === 'android')
+          expect(document.activeElement).not.equals(input)
+        else if (change === 'background' || change === 'permission')
+          expect(input.readOnly).equals(true)
+        expect(host!.querySelector('[aria-label="Search members"]')).equals(
+          null
+        )
+        expect(state.calls).deep.equals([])
+      })
 
   it('lets Android hardware Back replace a pending selection and ignores rapid rows/late completions', async () => {
     const native = nativePicker('android')
@@ -540,6 +624,7 @@ describe('current-member mention picker', function () {
       '[data-testid="chat-composer"]'
     )!
     await type(input, '@')
+    await native.arrive()
     await choose(userIdOfGumbo(2))
     await act(async () => {
       native.back()
@@ -564,9 +649,10 @@ describe('current-member mention picker', function () {
       '[data-testid="chat-composer"]'
     )!
     await type(input, draft.text + '@')
+    await native.arrive()
     await type(labelled('Search members') as HTMLInputElement, 'Aaron')
     await choose(userIdOfGumbo(2))
-    expect(host!.querySelector('[aria-label="Search members"]')).equals(null)
+    expect(document.activeElement).equals(input)
     await native.finish()
     await native.arrive()
     const search = labelled('Search members') as HTMLInputElement
@@ -578,6 +664,7 @@ describe('current-member mention picker', function () {
     expect(input.value).equals(draft.text + '@')
     await type(input, '')
     await type(input, '@')
+    await native.arrive()
     await choose(userIdOfGumbo(3))
     await native.finish()
     expect(input.value).equals('@Aaron Judge ')
@@ -586,7 +673,7 @@ describe('current-member mention picker', function () {
   })
 
   for (const platform of ['web', 'ios', 'android'] as const)
-    it(`focuses ${platform} Search ${platform === 'web' ? 'in its trusted activation' : 'once the scene has arrived'}`, async () => {
+    it(`lets ${platform} Search's submit key ${platform === 'ios' ? 'end the editing only where it chooses nobody' : 'end the editing'}`, async () => {
       const native = platform === 'web' ? undefined : nativePicker(platform)
       await render(
         <MentionPicker
@@ -595,14 +682,114 @@ describe('current-member mention picker', function () {
           onClose={() => {}}
         />
       )
+      await native?.arrive()
       const search = labelled('Search members') as HTMLInputElement
-      expect(
-        nativeProps(search, 'onChangeText').autoFocus,
-        'A native field focused mid-slide makes iOS scroll the chooser'
-      ).equals(platform === 'web')
+      const behavior = (): unknown =>
+        nativeProps(search, 'onSubmitEditing').submitBehavior
+      expect(behavior()).equals(platform === 'ios' ? 'submit' : undefined)
+      await type(search, 'nobody')
+      expect(behavior()).equals(undefined)
+    })
+
+  for (const platform of ['web', 'ios', 'android'] as const)
+    it(`focuses ${platform} Search ${platform === 'web' ? 'in its trusted activation' : 'once the scene has arrived'}`, async () => {
+      const native = platform === 'web' ? undefined : nativePicker(platform)
+      const asked = watchFocus()
+      await render(
+        <MentionPicker
+          members={[member(userIdOfGumbo(2), 'Aaron Judge')]}
+          onSelect={() => {}}
+          onClose={() => {}}
+        />
+      )
+      const search = labelled('Search members') as HTMLInputElement
+      // A browser would scroll the page to a field still below the window. A
+      // native field focused mid-slide makes iOS scroll the chooser.
+      if (platform === 'web') {
+        expect(document.activeElement).equals(search)
+        expect(asked).deep.equals([{ preventScroll: true }])
+      } else expect(nativeProps(search, 'onChangeText').autoFocus).equals(false)
       search.blur()
       await native?.arrive()
       if (native != null) expect(document.activeElement).equals(search)
+    })
+
+  it('takes the focus for Search inside the press that types the at-sign, in a browser', async () => {
+    const state = fixture()
+    await render(screen(state.engine))
+    const input = host!.querySelector<HTMLTextAreaElement>(
+      '[data-testid="chat-composer"]'
+    )!
+    input.focus()
+    const asked = watchFocus()
+    Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      'value'
+    )!.set!.call(input, '@')
+    // Outside act, as the browser sends it: nothing is waited for.
+    input.dispatchEvent(new window.Event('input', { bubbles: true }))
+    expect(document.activeElement).equals(labelled('Search members'))
+    expect(asked).deep.equals([{ preventScroll: true }])
+    await act(wait)
+  })
+
+  for (const way of ['a choice', 'Cancel'] as const)
+    it(`answers ${way} in its press in a browser, and then slides away whole, taking no press`, async () => {
+      await withMotion()
+      const clock = installFrameClock()
+      restoreAnimation = clock.restore
+      const state = fixture()
+      await render(screen(state.engine))
+      const input = host!.querySelector<HTMLTextAreaElement>(
+        '[data-testid="chat-composer"]'
+      )!
+      await type(input, '@')
+      await runFrames(clock, 300)
+      const scene = (): HTMLElement =>
+        host!.querySelector<HTMLElement>('[data-testid="chat-picker-scene"]')!
+      const drawn = scene()
+      const search = labelled('Search members')
+      expect(translationOf(drawn).y).equals(0)
+      await act(async () => {
+        if (way === 'Cancel') button('Cancel').click()
+        else
+          host!
+            .querySelector<HTMLElement>(
+              `[data-testid="chat-mention-member-${userIdOfGumbo(2)}"]`
+            )!
+            .click()
+      })
+      const text = way === 'Cancel' ? '@' : '@Aaron Judge '
+      expect(input.value).equals(text)
+      expect(document.activeElement).equals(input)
+      expect(scene(), 'the same views').equals(drawn)
+      expect(labelled('Search members')).equals(search)
+      expect(getComputedStyle(drawn).pointerEvents).equals('none')
+      expect(drawn.getAttribute('aria-hidden')).equals('true')
+      expect(input.closest('[aria-hidden="true"]')).equals(null)
+      // Its keys are the chat's again.
+      const key = new window.KeyboardEvent('keydown', {
+        key: 'Tab',
+        bubbles: true,
+        cancelable: true
+      })
+      input.dispatchEvent(key)
+      expect(key.defaultPrevented).equals(false)
+      const seen: number[] = []
+      while (scene() != null && seen.length < 40) {
+        await runFrames(clock, 16)
+        await act(wait)
+        if (scene() != null) {
+          seen.push(translationOf(scene()).y)
+          expect(getComputedStyle(scene()).opacity).oneOf(['', '1'])
+        }
+      }
+      expect(seen).deep.equals([...seen].sort((a, b) => a - b))
+      expect(new Set(seen).size, 'frames on its way').greaterThan(4)
+      expect(seen.at(-1)).greaterThan(800)
+      expect(scene()).equals(null)
+      expect(input.value).equals(text)
+      expect(document.activeElement).equals(input)
     })
 
   it('keeps web selection and Cancel synchronous in their trusted activation', async () => {
@@ -645,6 +832,7 @@ describe('current-member mention picker', function () {
         />
       </React.StrictMode>
     )
+    await native.arrive()
     await choose(userIdOfGumbo(2))
     await native.finish()
     expect(selections).equals(1)
@@ -754,44 +942,9 @@ describe('current-member mention picker', function () {
     })
 
   it('enters the shared full-height scene from below', async function () {
-    const saved = Object.getOwnPropertyDescriptor(
-      AccessibilityInfo,
-      'isReduceMotionEnabled'
-    )!
-    Object.defineProperty(AccessibilityInfo, 'isReduceMotionEnabled', {
-      configurable: true,
-      value: async () => false
-    })
-    restoreMotion = () =>
-      Object.defineProperty(AccessibilityInfo, 'isReduceMotionEnabled', saved)
-    const originalTiming = Object.getOwnPropertyDescriptor(Animated, 'timing')!
-    const runs: Array<{
-      value: Animated.Value
-      duration: number | undefined
-      stopped: boolean
-    }> = []
-    const timing: typeof Animated.timing = (value, options) => {
-      const run = {
-        value: value as Animated.Value,
-        duration: options.duration,
-        stopped: false
-      }
-      runs.push(run)
-      return {
-        start: () => {},
-        stop: () => {
-          run.stopped = true
-        },
-        reset: () => {}
-      }
-    }
-    Object.defineProperty(Animated, 'timing', {
-      configurable: true,
-      writable: true,
-      value: timing
-    })
-    restoreAnimation = () =>
-      Object.defineProperty(Animated, 'timing', originalTiming)
+    await withMotion()
+    const clock = installFrameClock()
+    restoreAnimation = clock.restore
     const node = await render(
       <MentionPicker
         members={[member(userIdOfGumbo(2), 'Aaron Judge')]}
@@ -805,7 +958,14 @@ describe('current-member mention picker', function () {
     const transition = node.querySelector<HTMLElement>(
       '[data-testid="chat-picker-transition"]'
     )!
+    const ground = document.createElement('span')
+    ground.style.backgroundColor = tsBallpark.cardBackgroundColor
+    expect(getComputedStyle(scene).backgroundColor, 'its ground moves').equals(
+      ground.style.backgroundColor
+    )
     expect(getComputedStyle(scene).position).equals('absolute')
+    // Nothing that a browser could scroll to Search.
+    expect(getComputedStyle(scene.parentElement!).overflowY).equals('clip')
     expect(
       node.querySelector('[data-testid="chat-picker-content"]')
     ).not.equals(null)
@@ -814,21 +974,100 @@ describe('current-member mention picker', function () {
     )!
     expect(parseFloat(getComputedStyle(row).minHeight)).at.least(48)
     expect(node.textContent).contains('Mention a member').and.contains('Cancel')
-    expect(transition.style.transform)
-      .contains('translateY(')
-      .and.not.equals('translateY(0px)')
-    expect(runs.at(-1)!.duration).equals(200)
-    await act(async () => {
-      runs.at(-1)!.value.setValue(1)
-    })
-    expect(getComputedStyle(transition).opacity).equals('1')
-    expect(transition.style.transform).equals('translateY(0px)')
-    await render(<div />)
-    expect(
-      runs.every(run => run.stopped),
-      'Scene teardown stops its animations'
-    ).equals(true)
+    const seen: number[] = []
+    for (let passed = 0; passed < 192; passed += 16) {
+      await runFrames(clock, 16)
+      seen.push(translationOf(scene).y)
+      // iOS draws no glass made under a transparent parent.
+      for (const view of [scene, transition])
+        expect(getComputedStyle(view).opacity).oneOf(['', '1'])
+    }
+    expect(seen, 'it eases up').deep.equals([...seen].sort((a, b) => b - a))
+    expect(seen[0], 'from the bottom edge').greaterThan(400)
+    expect(new Set(seen).size).greaterThan(8)
+    await runFrames(clock, 48)
+    expect(translationOf(scene).y).equals(0)
   })
+
+  it('tells once that the scene is there and that it has gone, and nothing of a run cut short', async function () {
+    await withMotion()
+    const clock = installFrameClock()
+    restoreAnimation = clock.restore
+    const told: string[] = []
+    const scene = (closing: boolean): React.ReactElement => (
+      <ChatActionOverlay
+        scene
+        label="Choose"
+        closing={closing}
+        onClose={() => {}}
+        onEntered={() => told.push('entered')}
+        onClosed={() => told.push('closed')}
+      >
+        {null}
+      </ChatActionOverlay>
+    )
+    const play = async (ms: number): Promise<void> => {
+      await runFrames(clock, ms)
+      await act(wait)
+    }
+    await render(scene(false))
+    await play(32)
+    // Closed while it still comes, it never was there.
+    await render(scene(true))
+    await play(32)
+    await render(scene(false))
+    await play(400)
+    expect(told).deep.equals(['entered'])
+    await render(scene(true))
+    await play(400)
+    expect(told).deep.equals(['entered', 'closed'])
+    await render(scene(false))
+    await play(32)
+    await render(<div />)
+    await play(400)
+    expect(told, 'gone before it was there').deep.equals(['entered', 'closed'])
+  })
+
+  for (const os of ['ios', 'android'] as const)
+    it(`is seen to leave though no frame was drawn for a while, on ${os}`, async function () {
+      await withMotion()
+      const saved = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: os })
+      restorePlatform = () => Object.defineProperty(Platform, 'OS', saved)
+      const clock = installFrameClock()
+      restoreAnimation = clock.restore
+      let closed = 0
+      const panel = (closing: boolean): React.ReactElement => (
+        <ChatActionOverlay
+          label="Choose"
+          closing={closing}
+          onClose={() => {}}
+          onClosed={() => closed++}
+        >
+          {null}
+        </ChatActionOverlay>
+      )
+      const node = await render(panel(false))
+      await runFrames(clock, 400)
+      const whole = [...node.querySelectorAll<HTMLElement>('div')].find(
+        view => view.style.transform !== ''
+      )!
+      expect(translationOf(whole).y).equals(0)
+      await render(panel(true))
+      // As with its keyboard up: the first frame is late by three.
+      clock.stall(50)
+      const seen: number[] = []
+      for (let passed = 0; passed < 320; passed += 16) {
+        await runFrames(clock, 16)
+        seen.push(translationOf(whole).y)
+      }
+      const steps = seen.map((at, n) => at - (seen[n - 1] ?? 0))
+      const way = seen.at(-1)!
+      expect(way, 'off the screen').at.least(window.innerHeight)
+      expect(Math.max(...steps) / way, 'the most in one frame').lessThan(0.35)
+      await act(wait)
+      expect(closed).equals(1)
+    })
 
   it('shows searchable rows with avatars and role detail; keyboard arrows skip the search clear control', async function () {
     const picked: string[] = []
@@ -999,6 +1238,11 @@ describe('current-member mention picker', function () {
       state.update({ ...state.shown, composer: 'locked' })
       await wait()
     })
+    const left = host!.querySelector('[data-testid="chat-picker-scene"]')
+    expect(left?.getAttribute('aria-hidden')).oneOf([undefined, 'true'])
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 350))
+    })
     expect(host!.querySelector('[aria-label="Search members"]')).equals(null)
     expect(input.value).equals('@')
     expect(input.readOnly).equals(true)
@@ -1081,7 +1325,8 @@ describe('mention send/edit and draft compatibility', function () {
                 {
                   bytes: new Uint8Array([1]),
                   fileName: 'notes.pdf',
-                  contentType: 'application/pdf'
+                  contentType: 'application/pdf',
+                  stagedId: 'staged'
                 }
               ]
             })
