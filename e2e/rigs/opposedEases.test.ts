@@ -33,6 +33,7 @@ function snap(
   return {
     kind: 'snap',
     elements: [CARD],
+    tracks: ['a'],
     frames: [0, 1],
     times: [0, 50],
     edge: 'bottom',
