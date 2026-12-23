@@ -272,6 +272,7 @@ const appSuites = [
   // The setting rows those screens hold, and the umpire screen's beside them.
   'src/app/components/settings/settingRows.test.tsx',
   'src/app/umpires/notificationsScreen.test.tsx',
+  'src/app/umpires/management.test.tsx',
   'src/app/components/PinMap.test.tsx',
   'src/app/components/MapFrame.test.tsx',
   // Practice Scheduling 4: an event's map draws nothing when Google's cannot.
