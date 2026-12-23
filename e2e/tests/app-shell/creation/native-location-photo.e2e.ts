@@ -62,12 +62,31 @@ async function relaunch(phone: Phone): Promise<void> {
   await phone.m.launchApp({ appId: phone.appId, stopApp: true })
 }
 
+/**
+ * Each field's placeholder, by its label (`CreateGroupScreen.tsx`'s name
+ * field, `LocationScreen.tsx`'s City). Android's tree gives the input no
+ * label: the TextInput's `accessibilityLabel` is dropped for the hint its
+ * empty EditText reports as text, and the visible label above it is
+ * upper-cased ("TEAM NAME"). So on Android the empty field is found, and
+ * its focus read, by that placeholder; a label there matches no node and
+ * the focused input reads as another field (L106).
+ */
+const PLACEHOLDERS: Record<string, string> = {
+  'League name':
+    'North Park Little League, Springfield Little League, or San Diego Blazers',
+  'Team name': 'Hawks',
+  City: 'Start typing a city'
+}
+
+/** Types `text` into the empty field labelled `label`: by its placeholder on Android, by its label on iOS. */
 async function typeIn(
   phone: Phone,
   label: string,
   text: string
 ): Promise<void> {
-  await typeIntoField(phone.m, { id: label, name: label }, text)
+  const name = phone.ios ? label : PLACEHOLDERS[label]
+  if (name == null) throw new Error(`no placeholder known for ${label}`)
+  await typeIntoField(phone.m, { id: name, name }, text)
 }
 
 /** Picks the stand-in's city on the location page the row opened, and saves it. */
