@@ -257,6 +257,14 @@ export const JOIN_LATE_SEC = 0.25
  */
 export const LANDING_LATE_SEC = 0.75
 
+/**
+ * How long a joining tile already as far as its footage reaches is left to
+ * the seek it has before it is sent again all the same: twice a Pixel's
+ * slowest seek. A seek made while the viewer's network was out may never
+ * land, and the watchdog leaves a joining tile to its join.
+ */
+export const JOIN_RESEND_MS = 4000
+
 /** How far past the seekable end a tile's place may be and still count. */
 export const SEEKABLE_SLACK_SEC = 0.25
 
