@@ -58,6 +58,8 @@ import { CrossFade } from '../components/CrossFade'
 import { FollowButton } from '../components/FollowButton'
 import { KindOverFollow, KindPill } from '../components/KindPill'
 import { AfterRows, listGap } from '../components/listGap'
+import { MoveScope } from '../components/Moved'
+import { MovedReveal } from '../components/MovedReveal'
 import { PagedList } from '../components/PagedList'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
 import { Reveal } from '../components/Reveal'
@@ -266,6 +268,61 @@ function useDivisionLists<T extends { id: string }>(
   }
 }
 
+/**
+ * A tab's tables, counting the games its pill chose. The other pill's take
+ * their place as they are read, not as it is tapped, and a read that fails
+ * leaves the ones on show under its error.
+ */
+function GamesTable({
+  shownExhibitions,
+  loading,
+  error,
+  retry,
+  onRetry,
+  children
+}: {
+  /** Whether the tables on show count exhibitions; none before the first read. */
+  shownExhibitions: boolean | undefined
+  loading: string
+  error: string
+  retry: string
+  onRetry: () => void
+  children: React.ReactNode
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(theme.spaceMdRem)
+  return (
+    <>
+      <Reveal shown={error !== ''} gapBefore={gap} style={styles.section}>
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+        <Button
+          label={retry}
+          accessibilityLabel={retry}
+          kind="secondary"
+          onPress={onRetry}
+        />
+      </Reveal>
+      <MovedReveal
+        resizes
+        shown={shownExhibitions != null || error === ''}
+        size={String(shownExhibitions)}
+        gapBefore={gap}
+      >
+        <CrossFade id={String(shownExhibitions ?? 'loading')}>
+          {shownExhibitions == null ? (
+            <Text style={styles.muted}>{loading}</Text>
+          ) : (
+            <View style={styles.section}>{children}</View>
+          )}
+        </CrossFade>
+      </MovedReveal>
+    </>
+  )
+}
+
 /** One presentation for authorized deep links and public home/discovery links. */
 export function DivisionPresentation(
   props: DivisionPresentationProps
@@ -391,24 +448,28 @@ export function DivisionPresentation(
   // built across pill changes, are not drawn again for a new one.
   const openGame = useStableCallback(onOpenGame)
   const [teams, setTeams] = useState<TeamSummary[]>([])
-  const [standings, setStandings] = useState<StandingsRow[]>([])
-  const [batting, setBatting] = useState<BattingRow[]>([])
-  const [pitching, setPitching] = useState<PitchingRow[]>([])
+  // Each table on show, and the games it counts: it stands until the other
+  // pill's has been read. None before the first read.
+  const [standings, setStandings] = useState<{
+    rows: StandingsRow[]
+    shownExhibitions: boolean
+  }>()
+  const [stats, setStats] = useState<{
+    batting: BattingRow[]
+    pitching: PitchingRow[]
+    shownExhibitions: boolean
+  }>()
   const [loading, setLoading] = useState(mayView)
   const [error, setError] = useState('')
-  const [standingsLoading, setStandingsLoading] = useState(mayView)
   const [standingsError, setStandingsError] = useState('')
-  const [statsLoading, setStatsLoading] = useState(false)
   const [statsError, setStatsError] = useState('')
   const [divisionRetry, setDivisionRetry] = useState(0)
   const [standingsRetry, setStandingsRetry] = useState(0)
   const [statsRetry, setStatsRetry] = useState(0)
   const divisionLoaded = useRef<{ client: TeamStationClient; id: string }>(null)
-  const standingsLoaded = useRef<{
-    client: TeamStationClient
-    id: string
-    includeExhibitions: boolean
-  }>(null)
+  const standingsLoaded = useRef<{ client: TeamStationClient; id: string }>(
+    null
+  )
   const statsLoaded = useRef<{ client: TeamStationClient; id: string }>(null)
   const { headerHeight } = useHeaderSlot()
   const handoff = useHandoff(headerHeight)
@@ -543,9 +604,8 @@ export function DivisionPresentation(
       standingsLoaded.current = null
       statsLoaded.current = null
       setTeams([])
-      setStandings([])
-      setBatting([])
-      setPitching([])
+      setStandings(undefined)
+      setStats(undefined)
       setLoading(false)
       return
     }
@@ -578,22 +638,18 @@ export function DivisionPresentation(
   useEffect(() => {
     if (!mayView) return
     let active = true
-    const hasLoaded =
-      standingsLoaded.current?.client === client &&
-      standingsLoaded.current.id === division.id &&
-      standingsLoaded.current.includeExhibitions === includeExhibitions
-    setStandingsLoading(!hasLoaded)
+    if (
+      standingsLoaded.current?.client !== client ||
+      standingsLoaded.current.id !== division.id
+    )
+      setStandings(undefined)
     setStandingsError('')
     client
       .standings(division.id, { includeExhibitions })
       .then(rows => {
         if (active) {
-          standingsLoaded.current = {
-            client,
-            id: division.id,
-            includeExhibitions
-          }
-          setStandings(rows)
+          standingsLoaded.current = { client, id: division.id }
+          setStandings({ rows, shownExhibitions: includeExhibitions })
         }
       })
       .catch((caught: unknown) => {
@@ -601,9 +657,6 @@ export function DivisionPresentation(
           setStandingsError(
             caught instanceof Error ? caught.message : 'Cannot load standings'
           )
-      })
-      .finally(() => {
-        if (active) setStandingsLoading(false)
       })
     return () => {
       active = false
@@ -621,18 +674,18 @@ export function DivisionPresentation(
   useEffect(() => {
     if (!mayView || tab !== 'stats') return
     let active = true
-    const hasLoaded =
-      statsLoaded.current?.client === client &&
-      statsLoaded.current.id === division.id
-    setStatsLoading(!hasLoaded)
+    if (
+      statsLoaded.current?.client !== client ||
+      statsLoaded.current.id !== division.id
+    )
+      setStats(undefined)
     setStatsError('')
     client
-      .divisionStats(division.id)
-      .then(found => {
+      .divisionStats(division.id, { includeExhibitions })
+      .then(({ batting, pitching }) => {
         if (active) {
           statsLoaded.current = { client, id: division.id }
-          setBatting(found.batting)
-          setPitching(found.pitching)
+          setStats({ batting, pitching, shownExhibitions: includeExhibitions })
         }
       })
       .catch((caught: unknown) => {
@@ -641,13 +694,18 @@ export function DivisionPresentation(
             caught instanceof Error ? caught.message : 'Cannot load statistics'
           )
       })
-      .finally(() => {
-        if (active) setStatsLoading(false)
-      })
     return () => {
       active = false
     }
-  }, [client, mayView, publicDetail, division.id, tab, statsRetry])
+  }, [
+    client,
+    includeExhibitions,
+    mayView,
+    publicDetail,
+    division.id,
+    tab,
+    statsRetry
+  ])
 
   // Every list's are the division's, whichever of them has been read.
   const lists: Array<{ counts: ListCounts | null }> = Object.values(
@@ -932,50 +990,101 @@ export function DivisionPresentation(
       {/* Kept built: its schedule and standings run the length of a division. */}
       <TabPages keep page={tab} index={tabs.findIndex(item => item.id === tab)}>
         <View key={tab} style={styles.page}>
-          {mayView && tab === 'standings' && (
-            <View style={styles.section}>
+          {mayView && (tab === 'standings' || tab === 'stats') && (
+            <MoveScope
+              style={styles.section}
+              arrangement={tab === 'standings' ? standingsError : statsError}
+            >
               <SegmentedPill
                 options={EXHIBITION_TABS}
                 selected={includeExhibitions ? 'all' : 'inSeason'}
                 onSelect={next => {
                   setIncludeExhibitions(next === 'all')
                 }}
-                accessibilityLabel="Standings games"
+                accessibilityLabel={
+                  tab === 'standings' ? 'Standings games' : 'Statistics games'
+                }
               />
-              <SectionHeader
-                title="Standings"
-                note={`${standings.length} teams`}
-              />
-              {standingsError !== '' && (
-                <View style={styles.section}>
-                  <Text accessibilityRole="alert" style={styles.error}>
-                    {standingsError}
-                  </Text>
-                  <Button
-                    label="Retry standings"
-                    accessibilityLabel="Retry standings"
-                    kind="secondary"
-                    onPress={() => {
-                      setStandingsRetry(value => value + 1)
-                    }}
+              {tab === 'standings' ? (
+                <GamesTable
+                  shownExhibitions={standings?.shownExhibitions}
+                  loading="Loading standings…"
+                  error={standingsError}
+                  retry="Retry standings"
+                  onRetry={() => {
+                    setStandingsRetry(value => value + 1)
+                  }}
+                >
+                  <SectionHeader
+                    title="Standings"
+                    note={`${standings?.rows.length ?? 0} ${standings?.rows.length === 1 ? 'team' : 'teams'}`}
                   />
-                </View>
-              )}
-              {standingsLoading ? (
-                <Text style={styles.muted}>Loading standings…</Text>
+                  {standings == null || standings.rows.length === 0 ? (
+                    <Card>
+                      <Text style={styles.muted}>
+                        No games have been scored in this division yet.
+                      </Text>
+                    </Card>
+                  ) : (
+                    <DivisionStandings
+                      rows={standings.rows}
+                      onOpen={openStanding}
+                    />
+                  )}
+                </GamesTable>
               ) : (
-                standingsError === '' &&
-                (standings.length === 0 ? (
-                  <Card>
-                    <Text style={styles.muted}>
-                      No games have been scored in this division yet.
-                    </Text>
-                  </Card>
-                ) : (
-                  <DivisionStandings rows={standings} onOpen={openStanding} />
-                ))
+                <GamesTable
+                  shownExhibitions={stats?.shownExhibitions}
+                  loading="Loading statistics…"
+                  error={statsError}
+                  retry="Retry stats"
+                  onRetry={() => {
+                    setStatsRetry(value => value + 1)
+                  }}
+                >
+                  <SectionHeader
+                    title="Batting"
+                    note={`${stats?.batting.length ?? 0} players`}
+                  />
+                  {stats == null || stats.batting.length === 0 ? (
+                    <Card>
+                      <Text style={styles.muted}>
+                        No batting statistics yet.
+                      </Text>
+                    </Card>
+                  ) : (
+                    <Card flush>
+                      <StatisticsTable
+                        rows={stats.batting}
+                        columns={battingColumns}
+                        onOpen={openPlayer}
+                      />
+                      <StatsKey kind="batting" />
+                    </Card>
+                  )}
+                  <SectionHeader
+                    title="Pitching"
+                    note={`${stats?.pitching.length ?? 0} players`}
+                  />
+                  {stats == null || stats.pitching.length === 0 ? (
+                    <Card>
+                      <Text style={styles.muted}>
+                        No pitching statistics yet.
+                      </Text>
+                    </Card>
+                  ) : (
+                    <Card flush>
+                      <StatisticsTable
+                        rows={stats.pitching}
+                        columns={pitchingColumns}
+                        onOpen={openPlayer}
+                      />
+                      <StatsKey kind="pitching" />
+                    </Card>
+                  )}
+                </GamesTable>
               )}
-            </View>
+            </MoveScope>
           )}
           {tab === 'schedule' && !opening && (
             <View style={styles.section}>
@@ -1010,72 +1119,6 @@ export function DivisionPresentation(
                   />
                 </View>
               </TabPages>
-            </View>
-          )}
-          {mayView && tab === 'stats' && (
-            <View style={styles.section}>
-              {statsLoading && (
-                <Text style={styles.muted}>Loading statistics…</Text>
-              )}
-              {statsError !== '' && (
-                <View style={styles.section}>
-                  <Text accessibilityRole="alert" style={styles.error}>
-                    {statsError}
-                  </Text>
-                  <Button
-                    label="Retry stats"
-                    accessibilityLabel="Retry stats"
-                    kind="secondary"
-                    onPress={() => {
-                      setStatsRetry(value => value + 1)
-                    }}
-                  />
-                </View>
-              )}
-              {!statsLoading && statsError === '' && (
-                <>
-                  <SectionHeader
-                    title="Batting"
-                    note={`${batting.length} players`}
-                  />
-                  {batting.length === 0 ? (
-                    <Card>
-                      <Text style={styles.muted}>
-                        No batting statistics yet.
-                      </Text>
-                    </Card>
-                  ) : (
-                    <Card flush>
-                      <StatisticsTable
-                        rows={batting}
-                        columns={battingColumns}
-                        onOpen={openPlayer}
-                      />
-                      <StatsKey kind="batting" />
-                    </Card>
-                  )}
-                  <SectionHeader
-                    title="Pitching"
-                    note={`${pitching.length} players`}
-                  />
-                  {pitching.length === 0 ? (
-                    <Card>
-                      <Text style={styles.muted}>
-                        No pitching statistics yet.
-                      </Text>
-                    </Card>
-                  ) : (
-                    <Card flush>
-                      <StatisticsTable
-                        rows={pitching}
-                        columns={pitchingColumns}
-                        onOpen={openPlayer}
-                      />
-                      <StatsKey kind="pitching" />
-                    </Card>
-                  )}
-                </>
-              )}
             </View>
           )}
           {mayView && tab === 'videos' && !opening && (

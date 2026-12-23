@@ -22,13 +22,141 @@ export const ALL_GAMES: PreviewFilter = {
   fieldId: null
 }
 
+const NO_CROSSOVERS: ReadonlyMap<string, string> = new Map()
+
 export interface FilterChoices {
   teams: Array<{ id: string; label: string }>
   fields: Array<{ id: string; label: string }>
 }
 
+/** What of a preview says which divisions it holds, and in which leagues. */
+type PreviewDivisions = Pick<
+  SchedulePreview,
+  'divisions' | 'leagues' | 'groups'
+>
+
+/**
+ * Each division's name, in the preview's order: with its league's after it
+ * when the preview schedules several, "Majors · Eastside", those of the league
+ * it was built for first.
+ */
+export function divisionLabels({
+  divisions,
+  leagues = []
+}: PreviewDivisions): Map<string, string> {
+  if (leagues.length < 2)
+    return new Map(divisions.map(({ id, name }) => [id, name]))
+  const inLeague = new Map<string | undefined, typeof divisions>()
+  for (const division of divisions) {
+    const listed = inLeague.get(division.leagueId)
+    if (listed == null) inLeague.set(division.leagueId, [division])
+    else listed.push(division)
+  }
+  return new Map(
+    leagues.flatMap(league =>
+      (inLeague.get(league.id) ?? []).map(({ id, name }) => [
+        id,
+        `${name} · ${league.name}`
+      ])
+    )
+  )
+}
+
+/**
+ * The away team's division of each game between two divisions of a group, by
+ * the game's key: the game itself is filed in its home team's.
+ */
+export function awayDivisions(
+  { divisions, groups = [] }: PreviewDivisions,
+  games: readonly PlannedGame[]
+): Map<string, string> {
+  const crossed = games.filter(game => game.groupId != null)
+  if (crossed.length === 0) return new Map()
+  const membersOf = new Map(groups.map(group => [group.id, group.divisionIds]))
+  const teamsOf = new Map(
+    divisions.map(({ id, participants }) => [id, new Set(participants)])
+  )
+  return new Map(
+    crossed.flatMap(({ key, groupId, divisionId, awayTeamId }) => {
+      const away = membersOf
+        .get(groupId!)
+        ?.find(
+          id => id !== divisionId && teamsOf.get(id)?.has(awayTeamId) === true
+        )
+      return away == null ? [] : [[key, away] as const]
+    })
+  )
+}
+
+/**
+ * What a game between divisions is, and whom its home team plays:
+ * "Interleague · vs Rays (Eastside)", or "Interdivision · vs Rays (12U)" when
+ * both are of one league.
+ */
+export function crossoverLine(
+  { divisions, leagues = [] }: PreviewDivisions,
+  divisionId: string,
+  awayDivisionId: string,
+  awayTeam: string
+): string {
+  const home = divisions.find(({ id }) => id === divisionId)
+  const away = divisions.find(({ id }) => id === awayDivisionId)
+  const league =
+    home?.leagueId === away?.leagueId
+      ? undefined
+      : leagues.find(({ id }) => id === away?.leagueId)
+  return league == null
+    ? `Interdivision · vs ${awayTeam} (${away?.name ?? 'another division'})`
+    : `Interleague · vs ${awayTeam} (${league.name})`
+}
+
+/** Whether a game is one of a division's: filed in it, or its team's away. */
+const isIn = (
+  game: PlannedGame,
+  divisionId: string,
+  away: ReadonlyMap<string, string>
+): boolean =>
+  game.divisionId === divisionId || away.get(game.key) === divisionId
+
 const byLabel = (a: { label: string }, b: { label: string }): number =>
   a.label.localeCompare(b.label)
+
+/** What of a preview its Teams and Fields rows are made from. */
+type PreviewChoices = Pick<
+  SchedulePreview,
+  'teams' | 'divisions' | 'fields' | 'leagues'
+>
+
+/**
+ * Each team's name, with its league's after it where the preview schedules
+ * several leagues and two of its teams share the name: "Rays · Eastside".
+ */
+function teamLabels({
+  teams,
+  divisions,
+  leagues = []
+}: PreviewChoices): Map<string, string> {
+  const teamsNamed = new Map<string, number>()
+  for (const { name } of teams)
+    teamsNamed.set(name, (teamsNamed.get(name) ?? 0) + 1)
+  const leagueNames = new Map(leagues.map(({ id, name }) => [id, name]))
+  const leagueOf = new Map(
+    divisions.flatMap(({ leagueId, participants }) =>
+      participants.map(id => [id, leagueNames.get(leagueId ?? '')] as const)
+    )
+  )
+  return new Map(
+    teams.map(({ id, name }) => {
+      const league = leagueOf.get(id)
+      return [
+        id,
+        leagues.length < 2 || league == null || teamsNamed.get(name) === 1
+          ? name
+          : `${name} · ${league}`
+      ]
+    })
+  )
+}
 
 /**
  * The Teams and Fields rows under a division: its participants (every
@@ -36,22 +164,23 @@ const byLabel = (a: { label: string }, b: { label: string }): number =>
  * team and every field.
  */
 export function filterChoices(
-  preview: Pick<SchedulePreview, 'teams' | 'divisions' | 'fields'>,
+  preview: PreviewChoices,
   games: PlannedGame[],
-  divisionId: string | null
+  divisionId: string | null,
+  away: ReadonlyMap<string, string> = NO_CROSSOVERS
 ): FilterChoices {
   const division = preview.divisions.find(each => each.id === divisionId)
-  const names = new Map(preview.teams.map(team => [team.id, team.name]))
+  const names = teamLabels(preview)
   const teams =
     division == null
-      ? preview.teams.map(team => ({ id: team.id, label: team.name }))
+      ? preview.teams.map(({ id }) => ({ id, label: names.get(id)! }))
       : division.participants.map(id => ({
           id,
           label: names.get(id) ?? 'A team'
         }))
   const used = new Set(
     games
-      .filter(game => division == null || game.divisionId === division.id)
+      .filter(game => division == null || isIn(game, division.id, away))
       .map(game => game.fieldId)
   )
   const labels = fieldLabels(preview.fields)
@@ -68,15 +197,16 @@ export function filterChoices(
  */
 export function normalizeFilter(
   filter: PreviewFilter,
-  preview: Pick<SchedulePreview, 'teams' | 'divisions' | 'fields'>,
-  games: PlannedGame[]
+  preview: PreviewChoices,
+  games: PlannedGame[],
+  away: ReadonlyMap<string, string> = NO_CROSSOVERS
 ): { filter: PreviewFilter; choices: FilterChoices } {
   const divisionId = preview.divisions.some(
     each => each.id === filter.divisionId
   )
     ? filter.divisionId
     : null
-  const choices = filterChoices(preview, games, divisionId)
+  const choices = filterChoices(preview, games, divisionId, away)
   return {
     filter: {
       divisionId,
@@ -100,14 +230,18 @@ export function sameFilter(a: PreviewFilter, b: PreviewFilter): boolean {
   )
 }
 
-/** The games in the division, with the team home or away, on the field. */
+/**
+ * The games in the division, with the team home or away, on the field. A game
+ * between divisions is in both (`awayDivisions`).
+ */
 export function filteredGames(
   games: PlannedGame[],
-  filter: PreviewFilter
+  filter: PreviewFilter,
+  away: ReadonlyMap<string, string> = NO_CROSSOVERS
 ): PlannedGame[] {
   return games.filter(
     game =>
-      (filter.divisionId == null || game.divisionId === filter.divisionId) &&
+      (filter.divisionId == null || isIn(game, filter.divisionId, away)) &&
       (filter.teamId == null ||
         game.homeTeamId === filter.teamId ||
         game.awayTeamId === filter.teamId) &&
@@ -161,14 +295,15 @@ export function weekAnchor(
   preview: Pick<SchedulePreview, 'divisions'>,
   games: PlannedGame[],
   divisionId: string | null,
-  zone: string
+  zone: string,
+  away: ReadonlyMap<string, string> = NO_CROSSOVERS
 ): string | undefined {
   const dayOf = dayReader(zone)
   const first = firstDayOf(preview, divisionId)
   return [
     ...(first == null ? [] : [first]),
     ...games
-      .filter(game => divisionId == null || game.divisionId === divisionId)
+      .filter(game => divisionId == null || isIn(game, divisionId, away))
       .map(game => dayOf(game.startAt))
   ].sort()[0]
 }

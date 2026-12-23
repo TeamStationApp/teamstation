@@ -11,6 +11,10 @@ import type {
   PracticePreview
 } from '../../common/practicePreviews'
 import { Button, ListCard, ListRow, Screen, SectionHeader } from '../components'
+import { CardSwap } from '../components/CardSwap'
+import { CrossFade } from '../components/CrossFade'
+import { NameLine } from '../components/NameLine'
+import { Reveal } from '../components/Reveal'
 import { usePaneWidth } from '../components/useBreakpoint'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -172,6 +176,11 @@ export function PracticePreviewScreen({
       }
     }
   }
+  const failure = (
+    <Text accessibilityRole="alert" style={styles.error}>
+      {error}
+    </Text>
+  )
   return (
     <Screen wide={wide} onScroll={handoff.handleScroll}>
       <View style={styles.page}>
@@ -179,129 +188,147 @@ export function PracticePreviewScreen({
           <Text accessibilityRole="header" style={styles.title}>
             Practice preview
           </Text>
-          {preview != null && (
-            <Text style={styles.secondary}>
-              {preview.practices.length}{' '}
-              {preview.practices.length === 1 ? 'practice' : 'practices'}
-              {preview.status === 'published' ? ' published' : ''}
-            </Text>
-          )}
+          <NameLine
+            name={
+              preview == null
+                ? ''
+                : `${preview.practices.length} ${
+                    preview.practices.length === 1 ? 'practice' : 'practices'
+                  }${preview.status === 'published' ? ' published' : ''}`
+            }
+            style={styles.secondary}
+          />
         </View>
-        {error !== '' && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-        )}
-        {preview == null ? (
-          error === '' ? (
-            <ActivityIndicator accessibilityLabel="Loading practice preview" />
+        <CrossFade
+          id={preview != null ? 'loaded' : error === '' ? 'loading' : 'error'}
+        >
+          {preview == null ? (
+            error === '' ? (
+              <ActivityIndicator accessibilityLabel="Loading practice preview" />
+            ) : (
+              <View style={styles.part}>
+                {failure}
+                <Button
+                  label="Retry"
+                  onPress={() => {
+                    setRevision(value => value + 1)
+                  }}
+                />
+              </View>
+            )
           ) : (
-            <Button
-              label="Retry"
-              onPress={() => {
-                setRevision(value => value + 1)
-              }}
-            />
-          )
-        ) : (
-          <>
-            {preview.status === 'open' && (
-              <View style={styles.actions}>
-                <Button
-                  label="Publish practices"
-                  disabled={busy}
-                  onPress={() => {
-                    save(true).catch(() => undefined)
-                  }}
-                />
-                <Button
-                  label="Discard preview"
-                  kind="text"
-                  disabled={busy}
-                  onPress={() => {
-                    save(false).catch(() => undefined)
-                  }}
-                />
-              </View>
-            )}
-            <View style={wide ? styles.columns : styles.week}>
-              {preview.shortfalls.length > 0 && (
-                <View style={[styles.week, wide && styles.column]}>
-                  <SectionHeader title="Shortfalls" />
-                  <ListCard>
-                    {preview.shortfalls.map((line, index) => (
-                      <ListRow
-                        key={JSON.stringify([
-                          line.divisionId,
-                          line.teamId,
-                          line.weekOf,
-                          line.part,
-                          index
-                        ])}
-                        title={
-                          'Week of ' +
-                          monthDay(line.weekOf) +
-                          ' · ' +
-                          preview.teamNames[line.teamId]
-                        }
-                        subtitle={
-                          preview.divisionNames[line.divisionId] +
-                          ' · ' +
-                          line.placed +
-                          ' of ' +
-                          line.wanted +
-                          (line.part === 'weekdays' ? ' weekday' : ' weekend') +
-                          (line.wanted === 1 ? ' practice' : ' practices') +
-                          ' (' +
-                          (line.timeLimit === true
-                            ? STOPPED
-                            : reasons[line.cause]) +
-                          ')'
-                        }
-                        subtitleNumberOfLines={0}
-                      />
-                    ))}
-                  </ListCard>
-                </View>
-              )}
-              <View style={[styles.week, wide && styles.column]}>
-                {weeks.map(([monday, practices]) => (
-                  <View key={monday} style={styles.week}>
-                    <SectionHeader title={'Week of ' + monthDay(monday)} />
-                    <ListCard>
-                      {practices.map(p => (
-                        <ListRow
-                          key={p.key}
-                          title={preview.teamNames[p.teamId]}
-                          subtitle={
-                            eventLocalRange(
-                              p.startAt,
-                              p.endAt,
-                              preview.timezones[p.divisionId]
-                            ) +
-                            ' ' +
-                            zoneName(
-                              p.startAt,
-                              preview.timezones[p.divisionId]
-                            ) +
-                            ' · ' +
-                            preview.fieldNames[p.fieldId] +
-                            (p.sharedWith.length === 0
-                              ? ''
-                              : ' · Shared with ' + p.sharedWith.join(', ')) +
-                            bookedOverText(preview.bookedOver?.[p.key])
-                          }
-                          subtitleNumberOfLines={0}
-                          detail={preview.divisionNames[p.divisionId]}
-                        />
-                      ))}
-                    </ListCard>
+            // With Reduce Motion on, a line or the buttons that come or go fade
+            // what is under them to its new place.
+            <CardSwap holds={[error, preview.status].join('|')} stays>
+              <View style={styles.part}>
+                <Reveal resizes shown={error !== ''} gapAfter={theme.rem(1)}>
+                  {failure}
+                </Reveal>
+                <Reveal
+                  shown={preview.status === 'open'}
+                  gapAfter={theme.rem(1)}
+                >
+                  <View style={styles.actions}>
+                    <Button
+                      label="Publish practices"
+                      disabled={busy}
+                      onPress={() => {
+                        save(true).catch(() => undefined)
+                      }}
+                    />
+                    <Button
+                      label="Discard preview"
+                      kind="text"
+                      disabled={busy}
+                      onPress={() => {
+                        save(false).catch(() => undefined)
+                      }}
+                    />
                   </View>
-                ))}
+                </Reveal>
+                <View style={wide ? styles.columns : styles.week}>
+                  {preview.shortfalls.length > 0 && (
+                    <View style={[styles.week, wide && styles.column]}>
+                      <SectionHeader title="Shortfalls" />
+                      <ListCard>
+                        {preview.shortfalls.map((line, index) => (
+                          <ListRow
+                            key={JSON.stringify([
+                              line.divisionId,
+                              line.teamId,
+                              line.weekOf,
+                              line.part,
+                              index
+                            ])}
+                            title={
+                              'Week of ' +
+                              monthDay(line.weekOf) +
+                              ' · ' +
+                              preview.teamNames[line.teamId]
+                            }
+                            subtitle={
+                              preview.divisionNames[line.divisionId] +
+                              ' · ' +
+                              line.placed +
+                              ' of ' +
+                              line.wanted +
+                              (line.part === 'weekdays'
+                                ? ' weekday'
+                                : ' weekend') +
+                              (line.wanted === 1 ? ' practice' : ' practices') +
+                              ' (' +
+                              (line.timeLimit === true
+                                ? STOPPED
+                                : reasons[line.cause]) +
+                              ')'
+                            }
+                            subtitleNumberOfLines={0}
+                          />
+                        ))}
+                      </ListCard>
+                    </View>
+                  )}
+                  <View style={[styles.week, wide && styles.column]}>
+                    {weeks.map(([monday, practices]) => (
+                      <View key={monday} style={styles.week}>
+                        <SectionHeader title={'Week of ' + monthDay(monday)} />
+                        <ListCard>
+                          {practices.map(p => (
+                            <ListRow
+                              key={p.key}
+                              title={preview.teamNames[p.teamId]}
+                              subtitle={
+                                eventLocalRange(
+                                  p.startAt,
+                                  p.endAt,
+                                  preview.timezones[p.divisionId]
+                                ) +
+                                ' ' +
+                                zoneName(
+                                  p.startAt,
+                                  preview.timezones[p.divisionId]
+                                ) +
+                                ' · ' +
+                                preview.fieldNames[p.fieldId] +
+                                (p.sharedWith.length === 0
+                                  ? ''
+                                  : ' · Shared with ' +
+                                    p.sharedWith.join(', ')) +
+                                bookedOverText(preview.bookedOver?.[p.key])
+                              }
+                              subtitleNumberOfLines={0}
+                              detail={preview.divisionNames[p.divisionId]}
+                            />
+                          ))}
+                        </ListCard>
+                      </View>
+                    ))}
+                  </View>
+                </View>
               </View>
-            </View>
-          </>
-        )}
+            </CardSwap>
+          )}
+        </CrossFade>
       </View>
     </Screen>
   )
@@ -320,6 +347,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   column: { flex: 1, minWidth: 0 },
   week: { gap: theme.rem(0.5) },
+  part: { gap: theme.rem(1) },
   title: {
     fontFamily: theme.primaryTextFont,
     fontSize: theme.rem(1.75),

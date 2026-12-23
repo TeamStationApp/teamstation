@@ -23,7 +23,8 @@ export interface Session {
 
 /**
  * A browser of `size`, Reduce Motion on with `reduced`, taking touches with
- * `touch`, signed in as `role`.
+ * `touch`, signed in as `role`. With `observeNetwork` the scenario can answer
+ * the page's requests itself.
  */
 export async function session(
   ctx: HarnessContext,
@@ -31,11 +32,13 @@ export async function session(
   size: { width: number; height: number },
   reduced = false,
   /** A phone's screen: touches, and a mobile page. */
-  touch = false
+  touch = false,
+  observeNetwork = false
 ): Promise<Session> {
   const web = await ctx.browser(size, {
     ...(reduced ? { reducedMotion: true } : {}),
-    ...(touch ? { touch: size } : {})
+    ...(touch ? { touch: size } : {}),
+    ...(observeNetwork ? { observeNetwork } : {})
   })
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn(role, web.m)

@@ -262,6 +262,14 @@ export interface TabPagesProps {
    *   again. A kept page shows what it last drew until it is chosen again.
    */
   keep?: boolean
+  /**
+   * Something in a page sticks to the top of the screen's scroller, as a
+   * week's header does under the pinned pills: on the web, a container that
+   * hides what overflows it would be what it sticks to. With Reduce Motion no
+   * page slides and a height changes at once: nothing is cut then, for a taller
+   * list to be seen for all of its fade over the shorter one that follows.
+   */
+  sticky?: boolean
   children: React.ReactNode
 }
 
@@ -567,6 +575,7 @@ export function TabPages(props: TabPagesProps): React.ReactElement {
       }
       style={[
         styles.container,
+        props.sticky === true && (reduced ? styles.open : styles.clip),
         fill && styles.fill,
         bleed && {
           marginLeft: -inset.left,
@@ -726,6 +735,13 @@ function PageFrame(props: {
 const styles = StyleSheet.create({
   container: {
     overflow: 'hidden'
+  },
+  // Cuts what overflows it and scrolls nothing; no phone has it, nor needs it.
+  clip: (Platform.OS === 'web'
+    ? { overflow: 'clip' }
+    : {}) as unknown as ViewStyle,
+  open: {
+    overflow: 'visible'
   },
   fill: {
     flex: 1

@@ -17,7 +17,24 @@ import type {
 } from '../../common/schedulePreviews'
 import { EngineFailureError } from '../../common/scheduler/wire'
 import { MAIN_FIELD } from '../../common/venues'
-import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
+import {
+  copyOf,
+  firstStanding,
+  leaves,
+  standing,
+  standingText
+} from '../../test/fadingCopy'
+import { FRAME_MS, installFrameClock, runFrames } from '../../test/frameClock'
+import {
+  mount,
+  preferMotion,
+  press,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
+import { movedViews } from '../../test/movedViews'
+import { layOutEach } from '../../test/revealDom'
 import {
   chooseCalendarDate,
   hasLabel,
@@ -332,6 +349,33 @@ describe('a schedule preview', () => {
     )
   })
 
+  it('draws the calendar once its pane is measured, at that width from the first', async () => {
+    const own = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'offsetWidth'
+    )!
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+      configurable: true,
+      get: () => 1400
+    })
+    // Every width the calendar is drawn at, the first render's included.
+    const widths = new Set<string>()
+    const seen = new MutationObserver(() => {
+      const week = document.querySelector('[data-testid="preview-game"]')
+      for (let at = week?.parentElement; at != null; at = at.parentElement)
+        if (at.style.width.endsWith('px')) widths.add(at.style.width)
+    })
+    seen.observe(document.body, { childList: true, subtree: true })
+    try {
+      await show(fakeClient(previewOf()).client)
+      expect(standing('[data-testid="preview-game"]').length).greaterThan(0)
+      expect([...widths]).deep.equals(['1400px'])
+    } finally {
+      seen.disconnect()
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', own)
+    }
+  })
+
   it('reads a team’s fairness plainly', () => {
     expect(fairnessLine(fairness('tem_hawks'))).equals(
       '4 games · Mon 1, Sat 4 · 2 mornings, 2 afternoons, 1 evening · 3–14 days apart'
@@ -382,7 +426,65 @@ describe('a schedule preview', () => {
     )
     await tapText('Option 2')
     expect(text()).includes('Demo Hawks plays 4 of its 5 games on Saturdays')
-    expect(text()).not.includes('What couldn’t be met'.toUpperCase())
+    expect(standingText()).not.includes('What couldn’t be met'.toUpperCase())
+  })
+
+  it('fades the spinner over into the schedule or the reason it could not load', async () => {
+    const { client } = fakeClient(previewOf())
+    const read = client.schedulePreview.bind(client)
+    let give: () => void = () => undefined
+    let fail: () => void = () => undefined
+    client.schedulePreview = async id => {
+      await new Promise<void>((resolve, reject) => {
+        give = resolve
+        fail = () => {
+          reject(new Error('down'))
+        }
+      })
+      return await read(id)
+    }
+    await show(client)
+    const spinner = firstStanding('[aria-label="Loading the preview"]')!
+    expect(copyOf(spinner).opacity).equals(1)
+    fail()
+    await settle(20)
+    const alert = firstStanding('[role="alert"]')!
+    expect(copyOf(alert).opacity).lessThan(1)
+    expect(copyOf(spinner).leaving).equals(true)
+    await settle(400)
+    await press('Retry')
+    await settle(400)
+    expect(alert.isConnected).equals(false)
+    const again = firstStanding('[aria-label="Loading the preview"]')!
+    give()
+    await settle(20)
+    const tabs = firstStanding('[aria-label="Preview sections"]')!
+    expect(copyOf(tabs).opacity).lessThan(1)
+    expect(again.closest('[aria-hidden="true"]')).not.equals(null)
+    await settle(500)
+    expect(firstStanding('[aria-label="Preview sections"]')).equals(tabs)
+    expect(again.isConnected).equals(false)
+  })
+
+  it('slides Schedule and Fairness past each other, the filters fading over', async () => {
+    const undo = preferMotion(false)
+    try {
+      await show(fakeClient(previewOf()).client)
+      const pages = (): Array<string | undefined> =>
+        [...document.querySelectorAll<HTMLElement>('[data-page]')].map(
+          page => page.dataset.page
+        )
+      expect(pages()).deep.equals(['schedule'])
+      const filters = firstStanding('[aria-label="Teams"]')!
+      await tapText('Fairness')
+      expect(pages()).deep.equals(['schedule', 'fairness'])
+      expect(leaves(filters)).equals(true)
+      await settle(500)
+      expect(pages()).deep.equals(['fairness'])
+      expect(filters.isConnected).equals(false)
+    } finally {
+      undo()
+    }
   })
 
   it('lays the games out in weeks, a row for each game on the busiest day', async () => {
@@ -513,14 +615,11 @@ describe('a schedule preview', () => {
         ]
       }).client
     )
-    const boxes = (): number =>
-      document.querySelectorAll('[data-testid="preview-game"]').length
+    const boxes = (): number => standing('[data-testid="preview-game"]').length
     const tabs = (row: string): string[] =>
-      [
-        ...document.querySelectorAll<HTMLElement>(
-          `[aria-label="${row}"] [role="tab"]`
-        )
-      ].map(tab => tab.textContent!)
+      standing(`[aria-label="${row}"] [role="tab"]`).map(
+        tab => tab.textContent!
+      )
     expect(boxes()).equals(3)
     expect(tabs('Divisions')).deep.equals([
       'All divisions',
@@ -679,7 +778,7 @@ describe('a schedule preview', () => {
     expect(text()).not.includes('No games match')
     // The first division shows first, then another's pill shows only its rows.
     const rows = (): string[] =>
-      [...document.querySelectorAll<HTMLElement>('[aria-label*=": "]')]
+      standing('[aria-label*=": "]')
         .map(row => row.getAttribute('aria-label')!)
         .filter(row => !row.startsWith('Reject '))
     expect(rows()).deep.equals([
@@ -742,9 +841,7 @@ describe('a schedule preview', () => {
     expect(text()).includes(
       '1 game rejected. Recalculate to place them again; everything else stays.'
     )
-    expect(document.querySelectorAll('[aria-label^="Reject "]').length).equals(
-      1
-    )
+    expect(standing('[aria-label^="Reject "]').length).equals(1)
     expect(recalculateDisabled()).equals(false)
     // Another option has no edit of its own.
     await tapText('Option 2')
@@ -767,6 +864,158 @@ describe('a schedule preview', () => {
     expect(hasLabel('Publish this option')).equals(false)
     // A published preview is not recalculated.
     expect(recalculateDisabled()).equals(true)
+  })
+
+  it('cross-fades the line under its title as it is published', async () => {
+    const line = (words: string): HTMLElement =>
+      [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+        node => node.textContent === words
+      )!
+    const clock = installFrameClock()
+    try {
+      await show(fakeClient(previewOf({ replacing: 2 })).client)
+      await runFrames(clock, 400)
+      const before = 'Every team · replaces 2 upcoming games'
+      expect(copyOf(line(before)).opacity).equals(1)
+      await tapText('Publish this option')
+      await settle(20)
+      const now = `${before} · published Oct 22`
+      expect(copyOf(line(before)).leaving).equals(true)
+      expect(copyOf(line(now)).opacity).lessThan(0.5)
+      await runFrames(clock, 400)
+      expect(line(before)).equals(undefined)
+      expect(copyOf(line(now)).opacity).equals(1)
+    } finally {
+      clock.restore()
+    }
+  })
+
+  describe('as its line under the title takes another line to say it is published', () => {
+    const OPTIONS = 'Option 1 · RecommendedOption 2'
+    const NOTICE = 'release approval requests.'
+    const replacing = (): TeamStationClient =>
+      fakeClient(previewOf({ replacing: 2, options: [option(), option()] }))
+        .client
+    const says = (words: string) => (node: HTMLElement) =>
+      node.textContent!.includes(words)
+
+    it('eases what is under it one way with motion on, the notice coming as the options go', async () => {
+      const heightOf = (node: HTMLElement): number => {
+        const words = node.textContent!
+        if (words.startsWith('Every team'))
+          return words.includes('published') ? 38 : 19
+        if (words === OPTIONS) return 70
+        return words.startsWith('1 game scheduled') && words.endsWith(NOTICE)
+          ? 73
+          : 500
+      }
+      const clock = installFrameClock()
+      const undo = [preferMotion(false), layOutEach(heightOf)]
+      /** The height a box that eases is drawn at, by what is in it. */
+      const drawn = (fits: (node: HTMLElement) => boolean): number => {
+        const inner = [...document.querySelectorAll<HTMLElement>('div')].find(
+          node =>
+            fits(node) &&
+            node.parentElement!.style.marginTop !== '' &&
+            heightOf(node) < 500
+        )
+        const height = inner?.parentElement!.style.height ?? '0px'
+        return height === 'auto' ? heightOf(inner!) : parseFloat(height)
+      }
+      try {
+        await show(replacing())
+        await runFrames(clock, 400)
+        await tapText('Publish this option')
+        await settle(20)
+        const down: number[] = []
+        for (let frame = 0; frame < 40; frame++) {
+          down.push(
+            drawn(says('Every team')) +
+              drawn(says(OPTIONS)) +
+              drawn(says(NOTICE))
+          )
+          await runFrames(clock, FRAME_MS)
+        }
+        expect(down[0]).closeTo(19 + 70, 0.1)
+        expect(down.at(-1)).equals(38 + 73)
+        for (const [frame, height] of down.entries())
+          expect(height).least((down[frame - 1] ?? 0) - 0.1)
+        // Little by little, on the way.
+        expect(
+          down.filter(height => height > 90 && height < 110).length
+        ).greaterThan(2)
+      } finally {
+        for (const one of undo.reverse()) one()
+        clock.restore()
+      }
+    })
+
+    it('fades it to its new place with Reduce Motion on, from where it stood, and moves nothing that stands', async () => {
+      const top = (): string => {
+        const leaving = [
+          ...document.querySelectorAll<HTMLElement>('[role="tab"]')
+        ].find(says('Option 2'))!
+        expect(copyOf(leaving).leaving).equals(true)
+        return copyOf(leaving).view.style.top
+      }
+      const undo = preferMotion(true)
+      try {
+        for (const taller of [true, false]) {
+          await show(replacing())
+          await settle(300)
+          Object.defineProperty(
+            HTMLElement.prototype,
+            'getBoundingClientRect',
+            {
+              configurable: true,
+              value: () => {
+                const under = taller && says('published Oct')(document.body)
+                return new window.DOMRect(0, under ? 119 : 100, 300, 40)
+              }
+            }
+          )
+          await tapText('Publish this option')
+          await settle(20)
+          const moved = movedViews()
+          expect(moved.length).equals(taller ? 1 : 0)
+          if (taller) expect(moved[0]).includes('FairnessAll divisions')
+          expect(top()).equals(taller ? '-19px' : '0px')
+          Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+          await unmount()
+        }
+      } finally {
+        Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+        undo()
+      }
+    })
+
+    it('grows in the line that says a newer preview took its place', async () => {
+      const undo = [preferMotion(false), layOutEach(() => 19)]
+      const { client } = fakeClient(previewOf())
+      client.publishSchedulePreview = async () => ({
+        preview: previewOf({ status: 'discarded' }),
+        scheduled: 0,
+        awaiting: 0,
+        removed: 0
+      })
+      try {
+        await show(client)
+        expect(text()).not.includes('replaced by a newer one')
+        await tapText('Publish this option')
+        const line = [
+          ...document.querySelectorAll<HTMLElement>('div')
+        ].findLast(
+          node =>
+            node.textContent === 'This preview was replaced by a newer one.' &&
+            node.style.marginTop !== ''
+        )!
+        expect(parseFloat(line.style.height)).lessThan(19)
+        await settle(400)
+        expect(line.style.height).equals('auto')
+      } finally {
+        for (const one of undo.reverse()) one()
+      }
+    })
   })
 
   it('enables Recalculate for an added game, and says a failed reject in its sheet', async () => {
@@ -1047,5 +1296,274 @@ describe('a schedule preview', () => {
     expect(text()).includes(
       'Why: Not proven optimal: stopped at the time limit.'
     )
+  })
+
+  describe('of several divisions or leagues', () => {
+    const crossover = game('g3', {
+      homeTeamId: 'tem_hawks',
+      awayTeamId: 'tem_rays',
+      groupId: 'grp_majors',
+      startAt: '2027-04-18T16:00:00.000Z',
+      endAt: '2027-04-18T17:30:00.000Z'
+    })
+    const EAST = 'lea_e'
+
+    /**
+     * Demo Regular of one league and Majors of `leagues`' other, grouped, a
+     * crossover between them.
+     */
+    function together(
+      leagues: SchedulePreview['leagues'] = [
+        { id: 'lea_a', name: 'Westside' },
+        { id: EAST, name: 'Eastside' }
+      ]
+    ): SchedulePreview {
+      const base = previewOf()
+      const other = leagues.length > 1 ? EAST : 'lea_a'
+      return previewOf({
+        leagues,
+        groups: [
+          {
+            id: 'grp_majors',
+            name: 'Majors',
+            divisionIds: ['sea_a', 'sea_e']
+          }
+        ],
+        options: [
+          option({
+            games: [...base.options[0].games, crossover],
+            fairness: [
+              fairness('tem_hawks', {
+                interleague: 3,
+                crossHome: 2,
+                crossAway: 1
+              }),
+              fairness('tem_rays', { divisionId: 'sea_e' })
+            ],
+            unmet: [
+              {
+                divisionId: 'sea_a',
+                groupId: 'grp_majors',
+                message: 'Majors: Demo Hawks got 2 of 3 interleague games',
+                cause: 'not enough field time'
+              }
+            ]
+          }),
+          option({
+            reasons: ['Demo Hawks plays 4 of its 5 games on Saturdays']
+          })
+        ],
+        teams: [...base.teams, { id: 'tem_rays', name: 'Rays' }],
+        // As they are stored: not by league.
+        divisions: [
+          {
+            ...base.divisions[0],
+            id: 'sea_e',
+            name: 'Majors',
+            leagueId: other,
+            participants: ['tem_rays']
+          },
+          { ...base.divisions[0], leagueId: 'lea_a' }
+        ]
+      })
+    }
+    const pills = (): string[] =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[aria-label="Divisions"] [role="tab"]'
+        )
+      ].map(tab => tab.textContent!)
+    const boxes = (): string[] =>
+      standing('[data-testid="preview-game"]').map(box => box.textContent!)
+
+    it('names each division’s league, the league it was built for first, in one strip', async () => {
+      await show(fakeClient(together()).client)
+      expect(pills()).deep.equals([
+        'All divisions',
+        'Demo Regular · Westside',
+        'Majors · Eastside'
+      ])
+      expect(
+        document.querySelectorAll(
+          '[aria-label="Divisions"] [aria-selected="true"]'
+        ).length
+      ).equals(1)
+      expect(
+        boxes().every(box => box.includes('Demo Regular · Westside'))
+      ).equals(true)
+      expect(text()).includes('Interleague · vs Rays (Eastside)')
+      // Its line names the group, not the division again.
+      expect(text()).includes(
+        'Majors: Demo Hawks got 2 of 3 interleague games.'
+      )
+      expect(text()).not.includes('Westside: Majors: Demo Hawks')
+      // Filed in its home team's division, it is a game of both.
+      await tapText('Majors · Eastside')
+      expect(boxes().length).equals(1)
+      expect(boxes()[0]).includes('Rays @')
+      await tapText('Fairness')
+      await tapText('Demo Regular · Westside')
+      expect(standingText()).includes(' · 3 interleague · 2 home / 1 away')
+    })
+
+    it('keeps one league’s names, and calls a game of two of its divisions interdivision', async () => {
+      await show(
+        fakeClient(together([{ id: 'lea_a', name: 'Westside' }])).client
+      )
+      expect(pills()).deep.equals(['All divisions', 'Majors', 'Demo Regular'])
+      expect(text()).includes('Interdivision · vs Rays (Majors)')
+      expect(text()).not.includes('Westside')
+    })
+
+    it('cross-fades to another option’s sections and games, which take presses meanwhile', async () => {
+      await show(fakeClient(together()).client)
+      const unmet = document.querySelector('[data-testid="preview-unmet"]')!
+      const week = document.querySelector('[data-testid="preview-week"]')!
+      expect(document.querySelector('[data-testid="preview-reasons"]')).equals(
+        null
+      )
+      await tapText('Option 2')
+      expect(leaves(week)).equals(true)
+      const reject = standing('[aria-label^="Reject "]')[0]
+      await tapLabel(reject.getAttribute('aria-label')!)
+      expect(text()).includes('Reject this game?')
+      await tapText('Cancel')
+      await settle(500)
+      expect(week.isConnected).equals(false)
+      expect(unmet.isConnected).equals(false)
+      expect(
+        document.querySelector('[data-testid="preview-reasons"]')!.textContent
+      ).includes('Demo Hawks plays 4 of its 5 games on Saturdays')
+      await tapText('Option 1 · Recommended')
+      await settle(500)
+      expect(document.querySelector('[data-testid="preview-reasons"]')).equals(
+        null
+      )
+    })
+
+    it('fades what is under the options as one with Reduce Motion on, and moves it with motion', async () => {
+      const button = (): HTMLElement =>
+        standing('[role="button"]').find(
+          node => node.textContent === 'Publish this option'
+        )!
+      const options = (): HTMLElement =>
+        standing('[aria-label="Options"] [role="tab"]')[1]
+      for (const reduced of [true, false]) {
+        const undo = preferMotion(reduced)
+        try {
+          await show(fakeClient(together()).client)
+          const before = button()
+          const tab = options()
+          await tapText('Option 2')
+          expect(leaves(before)).equals(reduced)
+          expect(button() === before).equals(!reduced)
+          // The pressed tab stays, so it keeps the focus.
+          expect(options()).equals(tab)
+        } finally {
+          undo()
+          await unmount()
+        }
+      }
+    })
+
+    it('fades the row of teams as one for another division with Reduce Motion on, and moves its pills with motion', async () => {
+      const row = (label: string): HTMLElement =>
+        standing(`[aria-label="${label}"]`)[0]
+      const pills = (label: string): HTMLElement[] =>
+        standing(`[aria-label="${label}"] [role="tab"]`)
+      for (const reduced of [true, false]) {
+        const undo = preferMotion(reduced)
+        try {
+          await show(fakeClient(together()).client)
+          const teams = row('Teams')
+          const every = pills('Teams').length
+          const division = pills('Divisions')[1]
+          await tapText(division.textContent!)
+          expect(pills('Teams').length).lessThan(every)
+          expect(leaves(teams)).equals(reduced)
+          expect(row('Teams') === teams).equals(!reduced)
+          // The pressed pill stays, so it keeps the focus.
+          expect(pills('Divisions')[1]).equals(division)
+          // Another team brings no other teams: its own row stands.
+          const own = row('Teams')
+          await tapText(pills('Teams')[1].textContent!)
+          expect(row('Teams')).equals(own)
+        } finally {
+          undo()
+          await unmount()
+        }
+      }
+    })
+
+    it('cross-fades the games for a pill, a reject and an add, and for none that match', async () => {
+      const fake = fakeClient(together())
+      await show(fake.client)
+      const shown = (): HTMLElement =>
+        standing('[data-testid="preview-week"]')[0]
+      let before = shown()
+      await tapText('Demo Hawks')
+      expect(leaves(before)).equals(true)
+      await tapText('All teams')
+      await settle(400)
+
+      before = shown()
+      const target = standing('[aria-label^="Reject "]').find(node =>
+        node.getAttribute('aria-label')!.includes('Rays')
+      )!
+      await tapLabel(target.getAttribute('aria-label')!)
+      await tapText('Reject')
+      await settle(20)
+      expect(shown()).not.equals(before)
+      await settle(400)
+      // Its last game rejected, Rays has none.
+      await tapText('Rays')
+      expect(standingText()).includes('No games match these filters.')
+      expect(shown()).equals(undefined)
+      await settle(400)
+      const none = [...document.querySelectorAll<HTMLElement>('div')].findLast(
+        node => node.textContent === 'No games match these filters.'
+      )!
+      await tapText('All teams')
+      expect(leaves(none)).equals(true)
+      expect(shown()).not.equals(undefined)
+    })
+
+    it('adds a game against a team of a grouped division', async () => {
+      const fake = fakeClient(together())
+      await show(fake.client)
+      await tapText('Add game')
+      expect(hasLabel('Division: Demo Regular · Westside')).equals(true)
+      await tapLabel('Home: Choose')
+      // The home team is the division's own.
+      expect(hasLabel('Rays, Majors · Eastside')).equals(false)
+      await press('Demo Hawks')
+      await tapLabel('Away: Choose')
+      await press('Rays')
+      await tapLabel('Field: Choose')
+      await press('Example Park/Field 1')
+      await tapLabel('Size: Choose')
+      await press('50/70')
+      await tapLabel('Date: Choose')
+      await chooseCalendarDate('2027-05-01')
+      await tapLabel('Start: Choose')
+      await tapLabel('Hour 10')
+      await tapLabel('Minute 00')
+      await tapLabel('Period AM')
+      await tapText('Use time')
+      const before = standing('[data-testid="preview-week"]')[0]
+      expect(text()).includes('Publish this option')
+      await tapText('Add this game')
+      // Its form has gone, and nothing says that it publishes.
+      expect(hasLabel('Home: Demo Hawks')).equals(false)
+      expect(text()).includes('Publish this option')
+      expect(text()).includes('Game added.')
+      await settle(20)
+      expect(fake.edits[0].addedGames?.[0]).includes({
+        divisionId: 'sea_a',
+        homeTeamId: 'tem_hawks',
+        awayTeamId: 'tem_rays'
+      })
+      expect(leaves(before)).equals(true)
+    })
   })
 })

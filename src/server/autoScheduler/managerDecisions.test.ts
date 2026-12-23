@@ -115,7 +115,7 @@ describe('manager identity and booking decisions', () => {
           expect(await publishedStates(db, 'preview', clock)).deep.equals([
             { gameKey: 'slot', gameId: 'game', state: 'resolved' }
           ])
-          expect(await gamesToReschedule(db, 'league', clock)).deep.equals([])
+          expect(await gamesToReschedule(db, ['league'], clock)).deep.equals([])
         }
       )
     }

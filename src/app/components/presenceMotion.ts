@@ -231,10 +231,12 @@ export const MOVE_FADE = FadingTransition.duration(MOVE_FADE_MS).reduceMotion(
  * Motion on, it fades out where it was and in where it goes. On the web that
  * transition draws a view whose own size changed squashed, so there it is
  * given only in the render in which `arrangement`, which names what is above
- * it, changed.
+ * it, changed. `webFade` is that fade there: `MOVE_FADE` on a page whose other
+ * cards take it, so that all of them go at one pace.
  */
 export function useMovedTransition(
-  arrangement: string
+  arrangement: string,
+  webFade: BaseAnimationBuilder = CROSS_FADE
 ): BaseAnimationBuilder | undefined {
   const reduced = useMotionPreference(true)
   const last = useRef(arrangement)
@@ -243,7 +245,8 @@ export function useMovedTransition(
     last.current = arrangement
   }, [arrangement])
   if (!reduced) return undefined
-  return Platform.OS !== 'web' || changed ? CROSS_FADE : undefined
+  if (Platform.OS !== 'web') return CROSS_FADE
+  return changed ? webFade : undefined
 }
 
 // The same curve as a factory, which the web plays as a CSS cubic-bezier

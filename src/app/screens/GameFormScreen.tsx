@@ -118,6 +118,8 @@ export function GameFormScreen({
   // the team it became, and that is the team that must stay in the game.
   const [sourceGroupId, setSourceGroupId] = useState<string>()
   const [divisionConsentTeams, setDivisionConsentTeams] = useState<string[]>([])
+  /** The teams of a crossover's other division, when administered here. */
+  const [crossConsentTeams, setCrossConsentTeams] = useState<string[]>([])
   const formMode: GameFormMode =
     mode.kind === 'create' && sourceGroupId != null
       ? {
@@ -193,6 +195,7 @@ export function GameFormScreen({
     setLoadError('')
     setError('')
     setDivisionConsentTeams([])
+    setCrossConsentTeams([])
     const load = async (): Promise<void> => {
       if (sourceKind != null && sourceId != null) {
         const own = await client.group({ kind: sourceKind, id: sourceId })
@@ -254,16 +257,24 @@ export function GameFormScreen({
       setMovePrompt(undefined)
       setMoveError('')
       if (state.game.divisionId != null) {
-        const host = await client
-          .group({ kind: 'division', id: state.game.divisionId })
-          .catch(() => undefined)
+        const consentTeams = async (id?: string): Promise<string[]> => {
+          if (id == null) return []
+          const read = await client
+            .group({ kind: 'division', id })
+            .catch(() => undefined)
+          return read?.canManage === true &&
+            read.group.kind === 'division' &&
+            read.group.id === id
+            ? read.competingTeams.map(team => team.id)
+            : []
+        }
+        const [host, cross] = await Promise.all([
+          consentTeams(state.game.divisionId),
+          consentTeams(state.crossDivisionId)
+        ])
         if (!current()) return
-        if (
-          host?.canManage === true &&
-          host.group.kind === 'division' &&
-          host.group.id === state.game.divisionId
-        )
-          setDivisionConsentTeams(host.competingTeams.map(team => team.id))
+        setDivisionConsentTeams(host)
+        setCrossConsentTeams(cross)
       }
       setPermitted(state.canPropose)
       setOriginalNames({
@@ -658,12 +669,25 @@ export function GameFormScreen({
     draft.schedule.date
   ])
   const problem = draftProblem(draft, formMode, sourceName)
-  const divisionApproves = [draft.away, draft.home].every(
-    choice =>
-      choice != null &&
-      choice.placeholder == null &&
-      divisionConsentTeams.includes(choice.group.id)
-  )
+  // `divisionGameConsent`'s rule: a crossover that keeps its teams takes an
+  // administrator of both its divisions, whichever side each team is on.
+  const consents = (choice: TeamChoice | undefined, teams: string[]): boolean =>
+    choice != null &&
+    choice.placeholder == null &&
+    teams.includes(choice.group.id)
+  const crossover =
+    loaded?.crossDivisionId != null &&
+    [draft.away, draft.home].every(
+      choice =>
+        choice?.group.id === loaded.game.homeTeamId ||
+        choice?.group.id === loaded.game.awayTeamId
+    )
+  const awayTeams = crossover ? crossConsentTeams : divisionConsentTeams
+  const divisionApproves =
+    (consents(draft.home, divisionConsentTeams) &&
+      consents(draft.away, awayTeams)) ||
+    (consents(draft.away, divisionConsentTeams) &&
+      consents(draft.home, awayTeams))
   const missing = [draft.away, draft.home]
     .filter(choice => choice != null && !choice.canManage && !divisionApproves)
     .map(choice => choice!.group.name)

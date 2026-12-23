@@ -32,7 +32,8 @@ function byDivision<R extends { division_id: string }>(
 /**
  * Each division's participants, by division id: five reads however many
  * divisions there are. Owned children, competition members and committed
- * participants share one read-only list. A team's `exhibition` flag is the one
+ * participants share one read-only list. A crossover's away team plays in its
+ * own division, so the one the game is filed in does not list it. A team's `exhibition` flag is the one
  * its division admin set. A team's games are counted in one grouped read, so
  * the list never reads the divisions' game rows.
  */
@@ -78,7 +79,7 @@ async function participantsOf(
     from (
       select division_id, home_team_id as team_id, status, exhibition from games where division_id = any(${divisionIds}::text[])
       union all
-      select division_id, away_team_id, status, exhibition from games where division_id = any(${divisionIds}::text[])
+      select division_id, away_team_id, status, exhibition from games where division_id = any(${divisionIds}::text[]) and cross_division_id is null
     ) sides
     group by division_id, team_id
   `.execute(db)
@@ -188,7 +189,8 @@ export async function schedulingTeamsOf(
 }
 
 /**
- * The division's games standings count: final, with both scores, oldest first.
+ * The division's games standings count: final, with both scores, oldest
+ * first, its own and the crossovers that count in it.
  */
 export async function divisionResults(
   db: Kysely<Database>,
@@ -206,7 +208,15 @@ export async function divisionResults(
       'away_score as awayScore',
       'exhibition'
     ])
-    .where('division_id', '=', divisionId)
+    .where(eb =>
+      eb.or([
+        eb('division_id', '=', divisionId),
+        eb.and([
+          eb('cross_division_id', '=', divisionId),
+          eb('counts_in_both', '=', true)
+        ])
+      ])
+    )
     .where('status', '=', 'final')
     .where('home_score', 'is not', null)
     .where('away_score', 'is not', null)
@@ -245,6 +255,7 @@ export async function divisionParticipantCounts(
         .selectFrom('games')
         .select(['division_id as divisionId', 'away_team_id as teamId'])
         .where('division_id', 'in', divisionIds)
+        .where('cross_division_id', 'is', null)
         .$narrowType<{ divisionId: string }>()
     )
   const rows = await db

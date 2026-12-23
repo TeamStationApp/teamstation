@@ -2,8 +2,9 @@ import type {
   CrossGroup,
   ScheduleSetup
 } from '../../../src/common/divisionScheduling'
+import type { SchedulePreview } from '../../../src/common/schedulePreviews'
 import type { Session } from '../motionSession'
-import { api } from './divisionStages'
+import { api, openedPreview, tapText } from './divisionStages'
 import { scrollTo } from './schedulerSteps'
 
 /**
@@ -122,4 +123,36 @@ export const GRID_CELLS: Array<string | RegExp> = [/^grid-cell-/, /^\d+$/]
 /** Scrolls to an element, for a change of it to be checked with no scroll. */
 export async function scrolledTo(s: Session, css: string): Promise<void> {
   await scrollTo(s.web.m, { css })
+}
+
+/** Waits until the scheduler offers a build. */
+export async function waitForBuild(s: Session): Promise<void> {
+  await s.web.page.waitForFunction(
+    () => {
+      const button = Array.from(
+        document.querySelectorAll('[role="button"]')
+      ).find(node => node.textContent === 'Build schedule')
+      return (
+        button !== undefined && button.getAttribute('aria-disabled') !== 'true'
+      )
+    },
+    { timeout: 30_000 }
+  )
+}
+
+export const preview = async (
+  s: Session,
+  id: string
+): Promise<SchedulePreview> =>
+  await api<SchedulePreview>(
+    s.web,
+    'GET',
+    `/schedule-previews/${encodeURIComponent(id)}`
+  )
+
+/** Builds from the scheduler, and reads the preview it opens. */
+export async function built(s: Session): Promise<SchedulePreview> {
+  await waitForBuild(s)
+  await tapText(s.web, 'Build schedule')
+  return await preview(s, await openedPreview(s.web, 240_000))
 }
