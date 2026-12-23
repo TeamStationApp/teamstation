@@ -21,6 +21,7 @@ import {
   type ScoringAuthorship
 } from './authorship'
 import { fenceOf, foldInputsOf, type PlayFolder } from './document'
+import { wonByLastPlay } from './gameLength'
 import { type GameRulesForGame, rulesOf } from './gameRules'
 import {
   FINAL_INDEX,
@@ -128,23 +129,26 @@ export {
  * The game as the next action will find it. A decided play stays open for
  * correction until the next pitch or play is reported, which closes it, so
  * what comes next is about the next at-bat: its batter, its count, its
- * runners. An empty spot due up is out by then. `closed` describes the play
- * that closed.
+ * runners. An empty spot due up is out by then, unless the last play won the
+ * game: that game stands as it was won until the scorer plays on. `closed`
+ * describes the play that closed.
  */
 export function upcoming(session: GameState): {
   state: GameState
   closed?: string
 } {
-  if (nextDecision(session) !== 'close')
-    return { state: withAutomaticOutsTaken(session) }
+  if (nextDecision(session) !== 'close') return { state: withSpotsOut(session) }
   const applied = applyAction(session, { type: 'gameFlow', kind: 'closePlay' })
   if (applied.problems.length > 0) return { state: session }
   const play = session.liveData.plays.currentPlay
   return {
-    state: withAutomaticOutsTaken(applied.state),
+    state: withSpotsOut(applied.state),
     closed: play == null ? 'the last play' : play.result.description
   }
 }
+
+const withSpotsOut = (state: GameState): GameState =>
+  wonByLastPlay(state) ? state : withAutomaticOutsTaken(state)
 
 export interface StoredGame {
   /** Who authored each stored action, and who removed which (`authorship`). */

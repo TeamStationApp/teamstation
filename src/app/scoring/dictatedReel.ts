@@ -6,7 +6,7 @@ import type {
   ScoringAction
 } from '../../common/scoring/actions'
 import { allowedAngle, closesFirst, inPlay } from '../../common/scoring/rules'
-import { upcoming } from '../../common/scoring/session'
+import { upcoming, withAutomaticOutsTaken } from '../../common/scoring/session'
 import { fenceOf, type FielderRef } from '../../common/scoring/state'
 import { fieldingLocation } from '../field/fieldingLocation'
 import {
@@ -323,9 +323,13 @@ export class ReelBuilder {
     // will refuse it, which lets a following replay snap to the final score.
     if (given.session.final) return
     // An action that closes a finished play first finds the closed game:
-    // the next at-bat's batter, count and runners.
+    // the next at-bat's batter, count and runners. Played on after a winning
+    // hit, it takes the out of an empty spot due then.
     const state = closesFirst(action)
-      ? { ...given, session: upcoming(given.session).state }
+      ? {
+          ...given,
+          session: withAutomaticOutsTaken(upcoming(given.session).state)
+        }
       : given
     this.throwBeat = null
     this.choiceOut = undefined

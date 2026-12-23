@@ -1309,6 +1309,42 @@ describe('an empty spot at the edges', function () {
     ).equals(1)
   })
 
+  it('tells dictation of the half a winning hit was made in while the spot after it waits', function () {
+    const visitors = game().liveData.boxscore.teams.away.defense
+    const state = after(
+      withOrder([1, 2], { scheduledInnings: 1, runAhead: [] }),
+      endHalf
+    )
+    const { home } = state.liveData.boxscore.teams
+    const [first, , third] = home.battingOrder
+    home.battingOrder = [first, E, third]
+    const scorer = home.battingOrder[2]
+    const won = after(
+      state,
+      {
+        type: 'gameFlow',
+        kind: 'override',
+        outs: 2,
+        bases: [null, null, scorer]
+      },
+      { type: 'ballInPlay', contact: 'swing', fielder: visitors.CF! },
+      { type: 'result', eventType: 'single' },
+      { type: 'runnerMovement', runner: scorer, to: 'home' }
+    )
+    expect(won.liveData.linescore.teams.home.runs).equals(1)
+    const told = upcoming(won)
+    expect(told.closed).not.equals(undefined)
+    const { currentInning, isTopInning, offense } =
+      told.state.liveData.linescore
+    expect([currentInning, isTopInning, offense.first?.id]).deep.equals([
+      1,
+      false,
+      first
+    ])
+    // The next pitch still finds the out taken.
+    expect(types(after(won, ball)).at(-1)).equals('ts_automatic_out')
+  })
+
   it('tells dictation who takes the next pitch while the spot waits', function () {
     const told = promptContext(upcoming(withOrder([E, 2, 3, 4])).state)
     expect(told).contains('Batter: Player 2')

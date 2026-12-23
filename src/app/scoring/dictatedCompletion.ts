@@ -3987,6 +3987,10 @@ export function leadRunnersFirst(
   return ordered
 }
 
+/** Words that say an empty spot's automatic out and nothing else. */
+const ONLY_AUTOMATIC_OUT =
+  /^(?=.*\b(?:automatic|empty)\b)(?:[\s.,;:!–—-]|\b(?:a|an|and|another|are|automatic|because|empty|for|he['’]?s|in|is|it['’]?s|lineup|now|of|one|order|outs?|slot|so|spot|takes?|that['’]?s|the|then|there['’]?s|three|to|two|up|was|with)\b)*$/i
+
 /** Only words unambiguously belonging to the play being completed. */
 function completionWords(
   initial: GameState,
@@ -4001,7 +4005,8 @@ function completionWords(
     ).length
   const index = batted(current) - batted(initial)
   const parts = transcript.split(/\b(?:next|following)\s+(?:batter|hitter)\b/i)
-  if (parts.length > 1) return parts[index] ?? ''
+  if (parts.length > 1)
+    return parts.filter(part => !ONLY_AUTOMATIC_OUT.test(part))[index] ?? ''
   // Without a clear spoken boundary, keep canonical fielders and normal
   // base coverage rather than borrowing a receiver from another batter.
   return index > 0 ||
