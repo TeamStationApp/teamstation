@@ -3,22 +3,33 @@ import { describe, it } from 'mocha'
 
 import {
   alongRow,
+  type Bounds,
   centreOf,
+  clearOfAppBars,
+  clearOfBars,
   downPage,
   findText,
   flatten,
   heldLeft,
+  inCard,
   middleOf,
   type Node,
   onScreen,
+  pageBars,
   READER_LAYOUT,
   reads,
   rowFigures,
+  rowName,
   screenOf,
   showsFigure,
+  sidewaysFaults,
+  type TableView,
+  tableView,
   topToBottom,
   totalsShown,
-  underHead
+  towardMiddle,
+  underHead,
+  withRoom
 } from './statsPhoneLogic'
 
 const SCREEN = { width: 390, height: 844 }
@@ -69,6 +80,243 @@ describe('the stats tables on a phone, as values', function () {
         buttonsOverflow: true
       })
     ).equals(false)
+  })
+
+  describe("the app's own bars", function () {
+    const phone = { width: 393, height: 852 }
+    const large = at('Tab Bar', 0, 769, 393, 83, 'TabBar')
+    const small = at('Tab Bar', 61, 779, 271, 73, 'TabBar')
+    const back = at('Back', 12, 58, 48, 49, 'Button')
+    const pills = (y: number): Node => at('Team sections', 0, y, 393, 57)
+
+    it('hides a row under the tab bar, large or small', function () {
+      const clear = { ...CLEAR, buttonsOverflow: true }
+      expect(clearOfAppBars([large], phone, clear)).deep.equals({
+        top: 80,
+        bottom: 83,
+        buttonsOverflow: true
+      })
+      expect(clearOfAppBars([small], phone, clear).bottom).equals(73)
+      const row = at('Open Mookie Betts', 28, 766, 93, 34, 'Button')
+      expect(onScreen(row, phone, CLEAR)).equals(true)
+      expect(
+        onScreen(row, phone, clearOfAppBars([large], phone, CLEAR))
+      ).equals(false)
+    })
+
+    it('hides a row under the section pills once they are docked', function () {
+      const row = at('Open Mookie Betts', 28, 128, 93, 34, 'Button')
+      const seen = (nodes: Node[]): boolean =>
+        onScreen(row, phone, clearOfAppBars(nodes, phone, CLEAR))
+      expect(seen([back, pills(319), large])).equals(true)
+      expect(seen([back, pills(107), large])).equals(false)
+      expect(
+        clearOfAppBars([back, pills(107), large], phone, CLEAR)
+      ).deep.equals({ top: 164, bottom: 83 })
+    })
+
+    it('changes nothing without a tab bar, or where the layout keeps more', function () {
+      expect(clearOfAppBars([back, pills(107)], phone, CLEAR)).equals(CLEAR)
+      expect(clearOfAppBars([{ type: 'TabBar' }], phone, CLEAR)).equals(CLEAR)
+      const more = { top: 110, bottom: 100 }
+      expect(clearOfAppBars([back, large], phone, more)).deep.equals(more)
+    })
+  })
+
+  describe('a table scrolled sideways', function () {
+    const phone = { width: 393, height: 852 }
+    const PIK = 889
+    /** A table's head, two rows and key, its figures scrolled by `by`. */
+    const table = (by: number, nameBy = 0): Node[] => [
+      // The key of the table above reads the same.
+      at('PIK', 202, 300, 19, 16),
+      at('Player', 29, 606, 39, 17),
+      at('GP', 135 - by, 606, 18, 17),
+      at('PIK', PIK - by, 606, 19, 17),
+      at('Open Mookie Betts', 28 - nameBy, 627, 93, 44, 'Button'),
+      at('Mookie Betts, PIK, 0', 876 - by, 640, 32, 18),
+      at('3', 5, 640, 9, 18),
+      at('Open Shohei Ohtani', 28, 661, 93, 44, 'Button'),
+      at('Shohei Ohtani, PIK, 0', 876 - by, 674, 32, 18),
+      at('PIK', 202, 706, 19, 16),
+      at('Picked off', 232, 706, 58, 16)
+    ]
+    const view = (nodes: Node[]): TableView =>
+      tableView(nodes, 'Mookie Betts', 'PIK', 649)
+    const faults = (before: Node[], after: Node[]): string[] =>
+      sidewaysFaults('PIK', view(before), view(after), phone)
+
+    it('reads the head above the row, never the key below it', function () {
+      expect(view(table(0)).head?.x).equals(PIK)
+      expect(view(table(0)).name?.y).equals(627)
+      const keyOnly = table(0).filter(
+        node => node.text !== 'PIK' || node.bounds!.y > 700
+      )
+      expect(view(keyOnly).head).equals(undefined)
+      expect(faults(keyOnly, keyOnly)).deep.equals([
+        'no head PIK above the row',
+        'PIK is not in view'
+      ])
+    })
+
+    it('passes a table that scrolled with its names held', function () {
+      expect(faults(table(0), table(540))).deep.equals([])
+    })
+
+    it('fails a table that did not move, though its key is on screen', function () {
+      expect(faults(table(0), table(0))).deep.equals([
+        'PIK is not in view',
+        'the table did not move: PIK is still at 889'
+      ])
+      // Nor does the key of the table above answer for a missing head.
+      const headless = table(0).filter(node => node.bounds!.x !== PIK)
+      expect(faults(headless, headless)).deep.equals([
+        'PIK was in view before any swipe',
+        'the table did not move: PIK is still at 202'
+      ])
+    })
+
+    it('says a column was in view from the start', function () {
+      expect(faults(table(540), table(560))).deep.equals([
+        'PIK was in view before any swipe'
+      ])
+    })
+
+    it('fails a name that went with the figures, or is gone', function () {
+      expect(faults(table(0), table(540, 540))).deep.equals([
+        'the name moved from 28 to -512'
+      ])
+      expect(faults(table(0), [])).deep.equals([
+        'PIK is not in view',
+        "the row's name is not there"
+      ])
+    })
+
+    it("counts a column cut by the card's edge as out of view", function () {
+      const box = (x: number): Bounds => ({ x, y: 1114, width: 9, height: 17 })
+      expect(inCard(box(384), phone)).equals(false)
+      expect(inCard(box(356), phone)).equals(true)
+      expect(inCard(box(4), phone)).equals(false)
+      expect(inCard(undefined, phone)).equals(false)
+    })
+
+    it('names the row at a height by its frozen name, not a figure', function () {
+      expect(rowName(table(540), 649)).equals('Open Mookie Betts')
+      expect(rowName(table(0), 683)).equals('Open Shohei Ohtani')
+      expect(rowName(table(0), 760)).equals(undefined)
+      expect(rowName([{ text: 'Ravens' }], 649)).equals(undefined)
+    })
+  })
+
+  describe("a page's own bars in Safari", function () {
+    const PHONE = { width: 393, height: 852 }
+    const tabs = [
+      at('Home', 21, 671, 71, 62, 'Button'),
+      at('Search', 231, 671, 71, 62, 'Button')
+    ]
+    const header = [
+      at('Back', 12, 58, 48, 49, 'Button'),
+      at('Account, Dave Roberts', 333, 60, 44, 45)
+    ]
+    const safariBack = at('Back', 34, 770, 48, 48, 'Button')
+    const strip = (y: number): Node => at('Game sections', 0, y, 393, 56)
+
+    it('measures the header and the tab bar', function () {
+      const page = [...header, strip(460), ...tabs, safariBack]
+      expect(pageBars(page)).deep.equals({ top: 107, foot: 671 })
+      expect(pageBars([header[1], ...tabs])).deep.equals({
+        top: 105,
+        foot: 671
+      })
+    })
+
+    it('counts the section strip as the header only once it is docked', function () {
+      expect(pageBars([...header, strip(107), ...tabs])?.top).equals(163)
+      expect(pageBars([...header, strip(120), ...tabs])?.top).equals(107)
+    })
+
+    it('has none on a page with no tab bar, or no header', function () {
+      expect(pageBars([...header, safariBack])).equals(undefined)
+      expect(pageBars([...tabs, safariBack])).equals(undefined)
+      // A Search button elsewhere on the page is no tab.
+      expect(
+        pageBars([
+          ...header,
+          tabs[0],
+          at('Search', 300, 200, 60, 40, 'Button'),
+          { text: 'Search', type: 'Button' }
+        ])
+      ).equals(undefined)
+    })
+
+    it('hides a row under the tab bar, and keeps the layout where none is', function () {
+      const row = at('Mookie Betts', 28, 705, 93, 44, 'Button')
+      const page = [...header, ...tabs, row]
+      const clear = clearOfBars(page, PHONE, {
+        ...CLEAR,
+        buttonsOverflow: true
+      })
+      expect(clear).deep.equals({
+        top: 107,
+        bottom: 181,
+        buttonsOverflow: true
+      })
+      expect(onScreen(row, PHONE, CLEAR)).equals(true)
+      expect(onScreen(row, PHONE, clear)).equals(false)
+      expect(clearOfBars([row], PHONE, CLEAR)).equals(CLEAR)
+    })
+
+    it('leaves the room a node needs beside it', function () {
+      const clear = { top: 107, bottom: 181, buttonsOverflow: true }
+      expect(withRoom(clear, {})).deep.equals(clear)
+      expect(withRoom(clear, { above: 72, below: 40 })).deep.equals({
+        top: 179,
+        bottom: 221,
+        buttonsOverflow: true
+      })
+    })
+
+    it('swipes a node to the middle of what is clear, from inside it', function () {
+      const clear = { top: 107, bottom: 181 }
+      const box = (y: number): Bounds => ({ x: 28, y, width: 93, height: 44 })
+      expect(towardMiddle(box(705), PHONE, clear, 0.1)).deep.equals({
+        startX: 39,
+        startY: 465,
+        endX: 39,
+        endY: 313,
+        duration: 400
+      })
+      // Far off, no farther than fits between the bars, down the page or up.
+      const down = towardMiddle(box(1700), PHONE, clear, 0.1)
+      expect([down.startY, down.endY]).deep.equals([586, 192])
+      const up = towardMiddle(box(-900), PHONE, clear, 0.1)
+      expect([up.startY, up.endY]).deep.equals([192, 586])
+      // Near the middle, still far enough to be a scroll.
+      const near = towardMiddle(box(372), PHONE, clear, 0.1)
+      expect([near.startY, near.endY]).deep.equals([409, 369])
+    })
+
+    it('settles between the bars, however far the page runs on after a swipe', function () {
+      const clear = { top: 107, bottom: 181 }
+      for (const run of [1, 1.6, 2.3, 2.6])
+        for (const from of [-900, 60, 627, 705, 1700]) {
+          let y = from
+          let swipes = 0
+          const shown = (): boolean =>
+            onScreen(at('Total', 28, y, 93, 44), PHONE, clear)
+          for (; swipes < 16 && !shown(); swipes++) {
+            const swipe = towardMiddle(
+              { x: 28, y, width: 93, height: 44 },
+              PHONE,
+              clear,
+              0.1
+            )
+            y -= (swipe.startY - swipe.endY) * run
+          }
+          expect(shown(), `from ${from}, running on ${run}`).equals(true)
+          expect(swipes, `from ${from}, running on ${run}`).lessThan(8)
+        }
+    })
   })
 
   it('finds the first or the last node of a text on the page', function () {
