@@ -202,18 +202,37 @@ function band(nodes: Node[]): {
 }
 
 /**
- * Taps `text` once it sits clear of the header and the tab bar; with
- * `scope`, only the `text` inside that container (a division tab, never the
- * tab bar's item of the same name).
+ * Whether the division's section strip lies over a point this far down the
+ * screen: docked under the header, it covers what scrolls beneath it, which
+ * the hierarchy lists all the same.
  */
-async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
+function underStrip(nodes: Node[], y: number): boolean {
+  const strip = nodes.find(
+    n => n.id === DIVISION_SECTIONS.id && n.bounds != null
+  )?.bounds
+  return strip != null && y > strip.y - 24 && y < strip.y + strip.height + 24
+}
+
+/**
+ * Taps `text` once it sits clear of the header, the docked section strip and
+ * the tab bar; with `scope`, only the `text` inside that container (a
+ * division tab, never the tab bar's item of the same name).
+ */
+async function nativeTap(
+  m: any,
+  text: string,
+  scope?: Scope,
+  search: { maxScrolls: number; timeout: number } = {
+    maxScrolls: 6,
+    timeout: 7000
+  }
+): Promise<void> {
   const element = scope == null ? { text } : { text, childOf: scope }
   try {
     await m.scrollUntilVisible({
       element,
       centerElement: true,
-      maxScrolls: 6,
-      timeout: 7000
+      ...search
     })
   } catch {
     await m.scrollUntilVisible({
@@ -232,7 +251,7 @@ async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
     if (node?.bounds == null) throw new Error('Native action missing: ' + text)
     const { top, bottom } = band(nodes)
     const center = node.bounds.y + node.bounds.height / 2
-    if (center < top + 24) {
+    if (center < top + 24 || (scope == null && underStrip(nodes, center))) {
       await m.swipe({ start: '50%,35%', end: '50%,75%', duration: 400 })
       continue
     }
@@ -240,7 +259,14 @@ async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
       await m.swipe({ start: '50%,75%', end: '50%,35%', duration: 400 })
       continue
     }
-    await m.tapOn({ ...element, timeout: 15000 })
+    // In a container, the one just found: a selector takes any text that
+    // holds the word, so the "11 teams" of a header scrolled under the strip
+    // can be tapped for the strip's Teams.
+    if (scope == null) await m.tapOn({ ...element, timeout: 15000 })
+    else {
+      const x = Math.round(node.bounds.x + node.bounds.width / 2)
+      await m.tapOn({ point: `${x},${Math.round(center)}` })
+    }
     return
   }
   throw new Error('Native action is obscured by navigation: ' + text)
@@ -255,7 +281,11 @@ async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
 async function openPlaceholderForm(m: any): Promise<void> {
   let missed: unknown
   for (let tap = 1; tap <= 2; tap++) {
-    await nativeTap(m, 'Create Placeholder Team')
+    // Under up to 50 suggested teams, a card each.
+    await nativeTap(m, 'Create Placeholder Team', undefined, {
+      maxScrolls: 50,
+      timeout: 90000
+    })
     try {
       await m.assertVisible({ text: 'TEAM NAME', timeout: 15000 })
       return
@@ -388,13 +418,17 @@ export default defineHarness({
       await m.assertVisible({ text: 'Withdraw invitation', timeout: 15000 })
       await open(`/groups/division/${s.ids.division}`)
       await m.assertVisible({ text: 'In-Season', timeout: 15000 })
-      await m.swipe({ direction: 'UP', duration: 450 })
       await m.assertVisible({ text: 'Standings', timeout: 15000 })
       await nativeTap(m, 'Include Exhibitions')
+      // Its team's row can stand below the fold.
+      await m.scrollUntilVisible({ element: { text: '.625' }, timeout: 15000 })
       await m.assertVisible({ text: '.625', timeout: 15000 })
       const docked = await dockDivisionStrip(m)
-      expect(docked.bounds.y).at.least(250)
-      expect(docked.bounds.y).lessThan(400)
+      // Docked right under the header, whatever its height on this phone.
+      const header = band(flatten(await m.hierarchy())).top
+      expect(header).greaterThan(0)
+      expect(docked.bounds.y).at.least(header - 1)
+      expect(docked.bounds.y - header).lessThan(docked.bounds.height / 2)
       const nameBefore = flatten(await m.hierarchy()).find(
         n => n.text === s.names.Hawks
       )
