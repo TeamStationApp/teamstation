@@ -117,7 +117,7 @@ interface ProposalOptions {
 export async function requireImmediateGameConsent(
   db: Kysely<Database>,
   actor: Actor,
-  games: GameIntent[]
+  games: Array<GameIntent & { crossDivisionId?: string | null }>
 ): Promise<void> {
   const fresh = await currentActor(db, actor)
   const sides = new Map<string, GroupRef>()
@@ -2313,6 +2313,8 @@ export async function schedulingGame(
 ): Promise<{
   game: GameIntent
   version: string
+  /** A crossover's other division, whose administrators approve too. */
+  crossDivisionId?: string
   canPropose: boolean
   withdrawTeamIds: string[]
   administeredTeamIds: string[]
@@ -2359,6 +2361,9 @@ export async function schedulingGame(
   return {
     game: materialGame(row),
     version: gameVersion(materialGame(row)),
+    ...(row.cross_division_id != null && {
+      crossDivisionId: row.cross_division_id
+    }),
     canPropose: teamIds.length > 0 && !withdrawn,
     withdrawTeamIds: teamIds,
     administeredTeamIds: teamIds,

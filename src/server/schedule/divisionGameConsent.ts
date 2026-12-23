@@ -31,14 +31,12 @@ async function activeTeams(
 /**
  * Participation delegates game consent only inside its division, against
  * another member. A crossover has a member of each of its two divisions, so
- * it takes an administrator of both, and to cancel it only of the one it is
- * filed in.
+ * it takes an administrator of both.
  */
 export async function divisionGameConsent(
   db: Kysely<Database>,
   actor: Actor,
   game: Pick<GameIntent, 'divisionId' | 'homeTeamId' | 'awayTeamId'> & {
-    status?: GameIntent['status']
     crossDivisionId?: string | null
   }
 ): Promise<boolean> {
@@ -46,9 +44,7 @@ export async function divisionGameConsent(
     return false
   const asked = [
     game.divisionId,
-    ...(game.crossDivisionId == null || game.status === 'cancelled'
-      ? []
-      : [game.crossDivisionId])
+    ...(game.crossDivisionId == null ? [] : [game.crossDivisionId])
   ]
   for (const id of asked)
     if (!(await canAdminister(db, actor, { kind: 'division', id })))

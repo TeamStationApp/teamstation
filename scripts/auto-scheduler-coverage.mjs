@@ -247,6 +247,7 @@ const tsSuites = [
   'src/server/stats/divisionTeams.unit.test.ts',
   // Games between two divisions of a run: published, counted, sent and
   // cleared across its leagues.
+  'src/server/groups/publicSummary.unit.test.ts',
   'src/migrate/migrations/148crossDivisionGames.integration.test.ts',
   'src/server/autoScheduler/send.integration.test.ts',
   'src/server/autoScheduler/placementChecks.unit.test.ts',

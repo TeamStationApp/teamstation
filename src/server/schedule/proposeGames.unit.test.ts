@@ -1052,10 +1052,14 @@ describe('a side of a crossover', () => {
               typeof requests.approvesSide
             >[3]
           )
-        expect(await approves()).equals(true)
-        for (const only of ['sea_a', 'sea_b']) {
-          administers = new Set([only])
-          expect(await approves(), only).equals(false)
+        for (const status of ['scheduled', 'cancelled'] as const) {
+          terms.game = { ...terms.game, status }
+          administers = new Set(['sea_a', 'sea_b'])
+          expect(await approves(), status).equals(true)
+          for (const only of ['sea_a', 'sea_b']) {
+            administers = new Set([only])
+            expect(await approves(), `${status} ${only}`).equals(false)
+          }
         }
       }
     )
