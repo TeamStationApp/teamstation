@@ -65,6 +65,13 @@ const change = {
         }
       }
     },
+    openSides: {
+      type: 'integer',
+      minimum: 1,
+      maximum: 2,
+      description:
+        "On a pending change that is the first scoring write on a game whose team is TBD: how many of the game's sides it gives a placeholder team named TBD, after which their teams cannot be chosen. A client says so before it takes a hold, and names open-sides-v1 in x-teamstation-scoring as it confirms. Absent otherwise"
+    },
     notKept: {
       type: 'boolean',
       description:

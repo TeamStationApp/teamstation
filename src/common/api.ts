@@ -3575,6 +3575,12 @@ const asTessChangeShape = asObject({
   expiresInMs: asOptional(asNumber),
   /** How long to wait before confirming this pending change again. */
   retryAfterSec: asOptional(asNumber),
+  /**
+   * On a pending change that is the first scoring write on a game whose
+   * team is TBD: how many of its sides that gives a placeholder team, after
+   * which their teams cannot be chosen. The card says so.
+   */
+  openSides: asOptional(asNumber),
   /** On a change to a chat, which the person's app makes. */
   chat: asOptional(asTessChatChange),
   /**
@@ -3585,8 +3591,15 @@ const asTessChangeShape = asObject({
 })
 export type TessChange = Omit<
   ReturnType<typeof asTessChangeShape>,
-  'details' | 'expiresAt' | 'expiresInMs' | 'retryAfterSec' | 'chat' | 'notKept'
+  | 'details'
+  | 'expiresAt'
+  | 'expiresInMs'
+  | 'retryAfterSec'
+  | 'openSides'
+  | 'chat'
+  | 'notKept'
 > & {
+  openSides?: number
   chat?: TessChatChange
   notKept?: boolean
   details?: TessChangeDetail[]
@@ -3596,8 +3609,8 @@ export type TessChange = Omit<
 }
 /**
  * A change, without `details` when it has none, nor `expiresAt` and
- * `expiresInMs` when none is due, and with `chat` and `notKept` only on one
- * they are true of.
+ * `expiresInMs` when none is due, and with `openSides`, `chat` and `notKept`
+ * only on one they are true of.
  */
 export const asTessChange: Cleaner<TessChange> = raw => {
   const {
@@ -3605,12 +3618,14 @@ export const asTessChange: Cleaner<TessChange> = raw => {
     expiresAt,
     expiresInMs,
     retryAfterSec,
+    openSides,
     chat,
     notKept,
     ...change
   } = asTessChangeShape(raw)
   return {
     ...change,
+    ...(openSides == null || openSides === 0 ? {} : { openSides }),
     ...(chat == null ? {} : { chat }),
     ...(notKept === true ? { notKept } : {}),
     ...(details == null || details.length === 0 ? {} : { details }),
@@ -9473,6 +9488,8 @@ export class TeamStationClient {
       xhr.setRequestHeader('content-type', 'application/json')
     if (this.analyticsApp != null)
       xhr.setRequestHeader('x-teamstation-app', this.analyticsApp)
+    // A confirm may be the first scoring write on a game with an open side.
+    xhr.setRequestHeader(SCORING_FEATURE_HEADER, SCORING_FEATURES)
     xhr.setRequestHeader(PROTOCOL_HEADER, String(GAME_SOCKET_PROTOCOL))
     if (this.token != null)
       xhr.setRequestHeader('authorization', `Bearer ${this.token}`)

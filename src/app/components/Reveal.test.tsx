@@ -9,6 +9,7 @@ import {
   LinearTransition
 } from 'react-native-reanimated'
 
+import { leftNoCopy } from '../../test/motionDom'
 import { useMovedTransition } from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 
@@ -75,8 +76,23 @@ function laidOutAsDrawn(heights: Record<string, number>): () => void {
     window.Element.prototype,
     'getBoundingClientRect'
   )!
-  const sizeOf = (node: HTMLElement): number | undefined =>
-    heights[node.parentElement?.dataset.testid ?? '']
+  const sizeOf = (node: HTMLElement): number | undefined => {
+    const size = heights[node.parentElement?.dataset.testid ?? '']
+    if (size == null || Platform.OS === 'web') return size
+    // The phones' layout (Yoga) measures words within the height of the box
+    // they are in, however deep, unless that box scrolls: seen on an iPhone
+    // and a Pixel, where one closed left them no height but its padding.
+    const { height, overflowY } = node.parentElement!.style
+    if (!height.endsWith('px') || overflowY === 'scroll') return size
+    const { paddingTop, paddingBottom } = node.style
+    return Math.min(
+      size,
+      Math.max(
+        parseFloat(height),
+        parseFloat(`0${paddingTop}`) + parseFloat(`0${paddingBottom}`)
+      )
+    )
+  }
   // The view named, and its children's own view, are laid out.
   Object.defineProperty(proto, 'offsetParent', {
     configurable: true,
@@ -566,6 +582,38 @@ describe('Reveal, on the phones', () => {
     expect(heightOf()).equals('160px')
   })
 
+  for (const resizes of [true, false])
+    it(`on a phone, ${resizes ? 'asked to resize, ' : ''}opens to its children’s whole height, the first time and again`, async () => {
+      await prefer(false)
+      const drawn = laidOutAsDrawn({ r: 60 })
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown} resizes={resizes} gapBefore={12}>
+          <Text>Withdraw Demo Hawks?</Text>
+        </Reveal>
+      )
+      await render(view(false))
+      for (const time of ['first', 'again']) {
+        await render(view(true))
+        await wait(100)
+        const midway = parseFloat(heightOf())
+        expect(midway, time).greaterThan(0).and.lessThan(60)
+        await wait(80)
+        // Past all that its padding alone would open it to.
+        expect(parseFloat(heightOf()), time).greaterThan(28)
+        await wait(250)
+        expect(heightOf(), time).equals(resizes ? '60px' : 'auto')
+        expect(opacityOf(), time).equals(1)
+        await render(view(false))
+        await wait(400)
+        expect(outer(), time).equals(null)
+      }
+    })
+
   it('not asked to resize, stays as tall as its children through a render that changes them, as it grows and shrinks', async () => {
     await prefer(false)
     const heights: Record<string, number> = { r: 40 }
@@ -622,7 +670,7 @@ describe('Reveal, on the phones', () => {
     await render(view('One line'))
     await wait(40)
     expect(heightOf()).equals('40px')
-    expect(outer()!.style.overflowY).equals('hidden')
+    expect(outer()!.style.overflowY).equals('scroll')
     reduced = true
     await act(async () => {
       for (const hear of heard) hear(true)
@@ -674,6 +722,27 @@ describe('Reveal, still', () => {
     } finally {
       restore()
     }
+  })
+})
+
+describe('Reveal, gone with what is around it', () => {
+  it('leaves no copy of its own on the web, as it does when it goes itself', async () => {
+    await prefer(false)
+    const line = (shown: boolean): React.ReactElement => (
+      <Reveal still shown={shown} testID="r">
+        <Text>Loading</Text>
+      </Reveal>
+    )
+    await render(line(true))
+    const whole = outer()!
+    await render(<Text>Another screen</Text>)
+    expect(whole.isConnected).equals(false)
+    expect(leftNoCopy(whole)).equals(true)
+    await render(line(true))
+    const itself = outer()!
+    await render(line(false))
+    expect(itself.isConnected).equals(false)
+    expect(leftNoCopy(itself)).equals(false)
   })
 })
 

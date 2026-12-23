@@ -227,6 +227,42 @@ describe('ChangeBatch', function () {
     expect(document.body.textContent).not.includes('marked Check')
   })
 
+  it('says what the first scoring write of a game whose team is TBD settles, until it is settled', async function () {
+    const note = (): string | undefined =>
+      byTestId('Tess change open side')?.textContent ?? undefined
+    const strike: TessChange = {
+      id: 's1',
+      summary: 'Strike one on Tony Gwynn',
+      method: 'POST',
+      path: '/games/gam_1/events',
+      body: { mode: 'live' },
+      status: 'pending'
+    }
+    const batch = (...changes: TessChange[]): React.ReactElement => (
+      <ChangeBatch
+        changes={changes}
+        onConfirmAll={() => undefined}
+        onNavigate={() => undefined}
+      />
+    )
+    await render(batch(strike))
+    expect(note()).equals(undefined)
+    await unmount()
+    await render(batch(GAMES[0], { ...strike, openSides: 1 }))
+    expect(note()).equals(
+      'The opponent is TBD. This plays the game against a placeholder team named TBD, and the team cannot be chosen after that.'
+    )
+    expect(byTestId('Tess hold')).not.equals(null)
+    await unmount()
+    await render(batch({ ...strike, openSides: 2 }))
+    expect(note()).equals(
+      'Both teams are TBD. This plays the game against placeholder teams named TBD, and the teams cannot be chosen after that.'
+    )
+    await unmount()
+    await render(batch({ ...strike, status: 'done' }))
+    expect(note()).equals(undefined)
+  })
+
   it('offers Expand only beside a pane, and opens the table over it', async function () {
     await render(
       <ChangeBatch

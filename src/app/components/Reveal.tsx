@@ -16,6 +16,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
+import { endFades } from './leavingCopy'
 import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -274,12 +275,17 @@ function MovingReveal({
   // web the style is on only while moving, so it never only fades there.
   const fades = useSharedValue(Platform.OS !== 'web' && !moving)
   const fading = useRef(!moving)
+  // How it cuts its children at a height of its own. On the phones as a scroll
+  // view does: under any other `overflow` their layout measures what is in a
+  // box within the box's height, so while it is closed its words would have no
+  // height for it to open to, and standing they could never grow.
+  const cut = Platform.OS === 'web' ? 'hidden' : 'scroll'
   const animated = useAnimatedStyle(() =>
     fades.value
       ? { height: 'auto', overflow: 'visible' }
       : height.value === AUTO
         ? { opacity: opacity.value, height: 'auto', overflow: 'visible' }
-        : { opacity: opacity.value, height: height.value, overflow: 'hidden' }
+        : { opacity: opacity.value, height: height.value, overflow: cut }
   )
   const gone = useCallback(() => {
     setOut(true)
@@ -424,6 +430,8 @@ function MovingReveal({
     // from.
     const from = moving ? (now ?? natural.current) : undefined
     if (from == null) {
+      if (Platform.OS === 'web')
+        endFades(inner.current as unknown as HTMLElement | null)
       gone()
       return
     }

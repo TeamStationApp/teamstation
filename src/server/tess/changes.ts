@@ -8,9 +8,16 @@ import {
 } from 'kysely'
 
 import type { TessChange, TessChatChange } from '../../common/api'
-import { badRequest, conflict, HttpError, notFound } from '../../common/errors'
+import {
+  badRequest,
+  conflict,
+  HttpError,
+  notFound,
+  updateRequired
+} from '../../common/errors'
 import { skipWhileRunning } from '../backgroundJobs'
 import type { Database, TessChangesTable } from '../db/database'
+import { OPEN_SIDES_UPDATE, scoresOpenSides } from '../games/openSides'
 import { CONFIRM_REFILL_SECONDS } from '../middleware/apiRateLimits'
 import { isUuid, playsText } from './attachments'
 import {
@@ -30,6 +37,7 @@ import {
   type Credentials,
   LOOPBACK_DEADLINE_MS
 } from './loopback'
+import { openSidesFilled } from './openSideChanges'
 import {
   CLEARED,
   hideFields,
@@ -345,9 +353,15 @@ function storedDetails(value: unknown): ChangeDetail[] | undefined {
  * never shows: a code or a key is hidden, and a whole game is its number of
  * plays, before the change runs and after. A chat change's text is beside its
  * body, never in it, and only while the row has it. One proposed after a chat
- * was read says so once its body is gone (`notKept`).
+ * was read says so once its body is gone (`notKept`). `openSides` is how many
+ * sides of its game it would fill (`openSidesFilled`), which only one still
+ * waiting says.
  */
-export function changeView(row: ChangeRow, now = new Date()): TessChange {
+export function changeView(
+  row: ChangeRow,
+  now = new Date(),
+  openSides = 0
+): TessChange {
   const details = storedDetails(row.details)
   const retryAt = (row.result as { retryAt?: number } | null)?.retryAt
   const status = lost(row, now) ? 'unknown' : row.status
@@ -362,6 +376,7 @@ export function changeView(row: ChangeRow, now = new Date()): TessChange {
           null)
         : { plays: playsText(row.plays) },
     status,
+    ...(status === 'pending' && openSides > 0 ? { openSides } : {}),
     ...(row.kind === 'chat' ? { chat: chatOf(row) } : {}),
     ...(row.after_chat && !row.clears ? { notKept: true } : {}),
     ...(details == null ? {} : { details }),
@@ -414,7 +429,37 @@ export async function changesById(
     .where('user_id', '=', userId)
     .where('id', 'in', [...ids])
     .execute()
-  return new Map(rows.map(row => [row.id, changeView(row, now)]))
+  const openSides = await openSidesOfPending(db, rows)
+  return new Map(
+    rows.map(row => [row.id, changeView(row, now, openSides.get(row.id))])
+  )
+}
+
+/** The open sides each change still waiting would fill, by its id. */
+async function openSidesOfPending(
+  db: Kysely<Database>,
+  rows: readonly ChangeRow[]
+): Promise<Map<string, number>> {
+  const waiting = rows.filter(
+    row => row.status === 'pending' && row.kind !== 'chat'
+  )
+  const filled = await openSidesFilled(db, waiting)
+  return new Map(waiting.map((row, at) => [row.id, filled[at]]))
+}
+
+/**
+ * Refuses to confirm the first scoring write on a game with an open side
+ * from an app that does not handle one, as its own such write is refused: its
+ * card cannot say what `openSides` says, and there is no way back.
+ */
+async function requireOpenSidesShown(
+  deps: ConfirmDeps,
+  rows: readonly ChangeRow[]
+): Promise<void> {
+  if (scoresOpenSides(deps.features)) return
+  const openSides = await openSidesOfPending(deps.db, rows)
+  if ([...openSides.values()].some(sides => sides > 0))
+    throw updateRequired(OPEN_SIDES_UPDATE)
 }
 
 export interface ConfirmDeps {
@@ -425,6 +470,8 @@ export interface ConfirmDeps {
   loopback?: ApiCallOptions
   /** The app that held Confirm, when it can do chat. */
   chat?: ChatApp
+  /** The scoring features that app names, by which it shows `openSides`. */
+  features?: string
 }
 
 export const CONFIRM_NEEDS_APP =
@@ -500,6 +547,7 @@ export async function runChange(
     if (!canAsk(app)) throw conflict(CONFIRM_NEEDS_APP)
     if (app.stopped.aborted) throw conflict(STOPPED_BEFORE_SENT)
   }
+  await requireOpenSidesShown(deps, [found])
   const running = await deps.db
     .updateTable('tess_changes')
     .set({
@@ -549,7 +597,11 @@ export async function runChange(
       .returning(SHOWN)
       .executeTakeFirstOrThrow()
     return {
-      change: changeView(saved, at),
+      change: changeView(
+        saved,
+        at,
+        (await openSidesOfPending(deps.db, [saved])).get(saved.id)
+      ),
       note: expiresBeforeRetry
         ? `The change "${running.summary}" did not run. Its confirmation expires before the allowance refills. Ask Tess for a fresh proposal.`
         : `The change "${running.summary}" did not run. It can be confirmed again after ${retryAfterSec} seconds.`
@@ -718,6 +770,7 @@ export async function runChanges(
   if (settled != null) throw conflict(`A change is already ${settled.status}`)
   if (rows.some(row => row.kind === 'chat') && !canAsk(deps.chat))
     throw conflict(CONFIRM_NEEDS_APP)
+  await requireOpenSidesShown(deps, rows)
   const byId = new Map(rows.map(row => [row.id, row]))
   const ran: Array<{ change: TessChange; note: string }> = []
   for (const changeId of changeIds) {

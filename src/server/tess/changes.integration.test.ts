@@ -12,6 +12,12 @@ import {
   TESS_HIDDEN,
   type TessChange
 } from '../../common/api'
+import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
+import { makeId } from '../../common/ids'
+import {
+  SCORING_FEATURE_HEADER,
+  SCORING_FEATURES
+} from '../../common/scoring/teamRecord'
 import {
   callTools,
   readTurnStream,
@@ -20,6 +26,7 @@ import {
   tessWorld
 } from '../../test/tessFakes'
 import { eventually } from '../../test/testTime'
+import { OPEN_SIDES_UPDATE } from '../games/openSides'
 import { API_ADMISSION_HEADER } from '../middleware/apiRateLimits'
 import {
   CHANGE_TTL_MS,
@@ -422,6 +429,82 @@ describe("Tess's changes", function () {
     )
     expect(hanging.length).equals(1)
   })
+  it('says on the card, and to Tess, that the first scoring write gives a TBD side its placeholder, and takes it only from an app that shows it', async () => {
+    const game = makeId('game')
+    await w.h.db
+      .insertInto('games')
+      .values({
+        id: game,
+        home_team_id: 'tem_account',
+        away_team_id: null,
+        start_at: new Date(),
+        timezone: 'UTC'
+      })
+      .execute()
+    const strike = {
+      method: 'POST',
+      path: `/games/${game}/events`,
+      body: { mode: 'live', plays: [] },
+      summary: 'Strike one on Tony Gwynn'
+    }
+    const card = await propose(strike)
+    // Her own words say nothing of it; the server's count does.
+    expect(card.summary).equals('Strike one on Tony Gwynn')
+    expect(card.openSides).equals(1)
+    const told = JSON.stringify(w.model.calls.at(-1)?.body.messages)
+    expect(told).includes('the opponent is TBD')
+    expect(told).includes('the team cannot be chosen after that')
+    // An app that names no open sides cannot show it: nothing runs.
+    for (const answer of [
+      await confirm(card.id),
+      await confirmAll([card.id])
+    ]) {
+      expect(((await answer.json()) as { message: string }).message).equals(
+        OPEN_SIDES_UPDATE
+      )
+      expect(answer.ok).equals(false)
+    }
+    const status = async (): Promise<string> =>
+      (
+        await w.h.db
+          .selectFrom('tess_changes')
+          .select('status')
+          .where('id', '=', card.id)
+          .executeTakeFirstOrThrow()
+      ).status
+    expect(await status()).equals('pending')
+    // One that names them may, and the ended change says nothing more.
+    w.model.reply(say('I sent it.'))
+    const taken = await fetch(
+      `${w.h.origin}/api/v1/me/tess/changes/${card.id}/confirm`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${w.h.tokens.get(101)!}`,
+          [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL),
+          [SCORING_FEATURE_HEADER]: SCORING_FEATURES
+        }
+      }
+    )
+    expect(taken.status).equals(200)
+    expect(await status()).not.equals('pending')
+    expect(asTessConfirmation(await taken.json()).change).not.to.have.property(
+      'openSides'
+    )
+    // Once its team is known, there is nothing to say.
+    const named = makeId('team')
+    await w.h.db
+      .insertInto('teams')
+      .values({ id: named, name: 'Demo Eagles' })
+      .execute()
+    await w.h.db
+      .updateTable('games')
+      .set({ away_team_id: named })
+      .where('id', '=', game)
+      .execute()
+    expect(await propose(strike)).not.to.have.property('openSides')
+  })
+
   /** Has Tess propose these changes to user 101 in one round, and answers their cards. */
   const proposeAll = async (
     inputs: Array<Record<string, unknown>>
