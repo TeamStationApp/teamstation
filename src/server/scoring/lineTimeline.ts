@@ -14,6 +14,7 @@ import type { SessionContext, StoredGame } from '../../common/scoring/session'
 import type { Database } from '../db/database'
 import { readSnapshot } from '../db/readSnapshot'
 import { atBatInProgress } from '../events/atBatInProgress'
+import { scopeStampOf } from '../users/nameBook'
 import { resolveScoringGame } from './openRow'
 import { contextOf } from './replayContext'
 
@@ -74,12 +75,23 @@ export async function computeLineTimeline(
     db,
     async trx => await readLineTimeline(trx, gameId)
   )
-  return read == null ? undefined : replayLineTimeline(gameId, read, log)
+  if (read == null) return undefined
+  const timeline = replayLineTimeline(gameId, read, log)
+  stamps.set(timeline, read.stamp)
+  return timeline
 }
+
+/**
+ * The stamp of the rows each timeline was built from (`scopeStampOf`), kept
+ * beside it so that no answer gains a field.
+ */
+const stamps = new WeakMap<LineTimeline, string>()
 
 /** What a line timeline is replayed from, as one snapshot holds it. */
 export interface LineTimelineRead {
   version: string
+  /** The rows it was read from (`scopeStampOf`). */
+  stamp: string
   game: { start_at: unknown; homeTeam: string; awayTeam: string }
   /** The stored plays, as they are stored. */
   plays: Array<{
@@ -114,7 +126,8 @@ export async function readLineTimeline(
       atBatInProgress('games').as('currentPlay'),
       'games.start_at',
       'home.name as homeTeam',
-      'away.name as awayTeam'
+      'away.name as awayTeam',
+      scopeStampOf('games').as('stamp')
     ])
     .where('games.id', '=', gameId)
     .executeTakeFirst()
@@ -137,7 +150,7 @@ export async function readLineTimeline(
     stored.plays.length === 0 && stored.currentPlay == null
       ? null
       : await contextOf(trx, gameId, game, stored)
-  return { version, game, plays, stored, context }
+  return { version, stamp: game.stamp, game, plays, stored, context }
 }
 
 /** Every step of a game's line score, from what `readLineTimeline` read. */
@@ -248,6 +261,8 @@ export function makeLineTimelineCache(
     gameId: string,
     log?: (message: string) => void
   ) => Promise<LineTimeline | undefined>
+  /** The timeline kept for a game, whatever has been written since. */
+  kept: (gameId: string) => LineTimeline | undefined
 } {
   const held = new Map<string, LineTimeline>()
   const building = new Map<string, Promise<LineTimeline | undefined>>()
@@ -278,7 +293,8 @@ export function makeLineTimelineCache(
       held.set(gameId, timeline)
       while (held.size > size) held.delete(held.keys().next().value!)
       return timeline
-    }
+    },
+    kept: gameId => held.get(gameId)
   }
 }
 
@@ -291,6 +307,24 @@ export async function lineTimeline(
   log?: (message: string) => void
 ): Promise<LineTimeline | undefined> {
   return await workerCache.get(db, gameId, log)
+}
+
+/**
+ * The line timeline this worker holds for a game, when it is the one the
+ * snapshot `trx` gives: built from the rows of `stamp`, the snapshot's own
+ * (`scopeStampOf`), and at its version. Neither moves with rules that are
+ * not locked, so ask only for a game whose rules are.
+ */
+export async function heldLineTimeline(
+  trx: Transaction<Database>,
+  gameId: string,
+  stamp: string
+): Promise<LineTimeline | undefined> {
+  const timeline = workerCache.kept(gameId)
+  if (timeline == null || stamps.get(timeline) !== stamp) return undefined
+  return timeline.version === (await lineTimelineVersion(trx, gameId))
+    ? timeline
+    : undefined
 }
 
 function msOf(value: unknown): number | undefined {

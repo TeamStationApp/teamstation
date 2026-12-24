@@ -60,11 +60,14 @@ import { scoreboardRoutes } from '../routes/scoreboard'
 import { attachScoreboard } from './attachScoreboard'
 import {
   type BoardStep,
+  boardTimeline,
   computeBoardTimeline,
+  heldBoardTimeline,
   importedBoards,
   makeBoardTimelineCache,
   stepsInWindow,
-  timelineVersion
+  timelineVersion,
+  versionParts
 } from './boardTimeline'
 import { gameWrittenHook } from './gameSource'
 import { makeScoreboardHub } from './scoreboardHub'
@@ -2216,6 +2219,35 @@ describe('the board timeline', function () {
       for (const other of others) await cache.get(db, other)
       expect(await cache.get(db, gameId)).not.equals(logged)
       expect(await cache.get(db, 'gam_nothere')).equals(undefined)
+    })
+
+    it('gives the board it holds to a snapshot of its version and rows only', async function () {
+      const gameId = await newGame()
+      const score = await scorer(gameId, direct)
+      clock += 1000
+      await score({ type: 'pitch', call: 'B' })
+      const stampOf = async (): Promise<string> =>
+        (await versionParts(db, gameId))!.stamp
+      const stamp = await stampOf()
+      const version = (await timelineVersion(db, gameId))!
+      expect(heldBoardTimeline(gameId, version, stamp)).equals(undefined)
+      const board = await boardTimeline(db, gameId)
+      expect(Object.keys(board!)).deep.equals(['version', 'steps'])
+      expect(heldBoardTimeline(gameId, version, stamp)).equals(board)
+      expect(heldBoardTimeline(gameId, `${version}0`, stamp)).equals(undefined)
+
+      // Another stamp at the same version: rows written, and nothing else.
+      await db
+        .updateTable('games')
+        .set(eb => ({ home_score: eb.ref('home_score') }))
+        .where('id', '=', gameId)
+        .execute()
+      const written = await stampOf()
+      expect(written).not.equals(stamp)
+      expect(await timelineVersion(db, gameId)).equals(version)
+      expect(heldBoardTimeline(gameId, version, written)).equals(undefined)
+      // The view's own check does not look at the rows.
+      expect(await boardTimeline(db, gameId)).equals(board)
     })
 
     it('builds the timeline again when a team is renamed', async function () {

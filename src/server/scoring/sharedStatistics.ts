@@ -15,16 +15,23 @@ import { readSnapshot } from '../db/readSnapshot'
 import { atBatOf } from '../events/atBatInProgress'
 import { pregameFold } from '../events/currentPlay'
 import { playForWire } from '../events/wireRecords'
-import { gameRulesState, loadGameRules } from '../gameRules/loadGameRules'
+import { gameRulesState } from '../gameRules/loadGameRules'
+import { loopTurn } from '../loopTurn'
 import {
+  heldBoardTimeline,
   readBoardTimeline,
   replayBoardTimeline,
+  versionOf,
   versionParts
 } from '../scoreboard/boardTimeline'
 import type { GameScope } from '../users/nameBook'
 import type { Reader } from '../users/readerNames'
 import { historicalStatistics } from './historicalStatistics'
-import { readLineTimeline, replayLineTimeline } from './lineTimeline'
+import {
+  heldLineTimeline,
+  readLineTimeline,
+  replayLineTimeline
+} from './lineTimeline'
 import { namedScoringGame, type ReaderNaming, readerNaming } from './openRow'
 import {
   type Boxes,
@@ -224,8 +231,11 @@ export const playbackBuilds = makeSharedBuilds<PlaybackBuild, ReaderNaming>(
   KEPT_BYTES
 )
 
-/** What names can change in each build, from its first reader with any. */
-const reaches = new WeakMap<PlaybackBuild, NameReach>()
+/**
+ * What names can change in each build, from its first reader with any: found
+ * once, however many readers wait for it.
+ */
+const reaches = new WeakMap<PlaybackBuild, Promise<NameReach>>()
 
 /**
  * The playback answer for `reader`, from the build everybody at this moment
@@ -247,7 +257,7 @@ export async function sharedStatistics(
   )
   const { version, board, line, source } = build
   const { readerNames } = named
-  const { initial, boxes } = boxesFor(build, query, readerNames)
+  const { initial, boxes } = await boxesFor(build, query, readerNames)
   return {
     version,
     board: { ...board, steps: statisticsWindow(board.steps, query) },
@@ -259,11 +269,11 @@ export async function sharedStatistics(
   }
 }
 
-function boxesFor(
+async function boxesFor(
   build: PlaybackBuild,
   query: StatisticsQuery,
   readerNames: Record<string, string> | undefined
-): Boxes {
+): Promise<Boxes> {
   const cut = ({ initial, boxes }: Boxes): Boxes => ({
     initial,
     boxes: statisticsWindow(boxes, query)
@@ -271,11 +281,17 @@ function boxesFor(
   if (readerNames == null) return cut(build)
   const fold = (names: Record<string, string>): Boxes =>
     historicalStatistics(build.game, withReaderNames(build.source, names))
-  let reach = reaches.get(build)
-  if (reach == null) {
-    reach = nameReachOf(build.source, build, fold)
-    reaches.set(build, reach)
+  let found = reaches.get(build)
+  if (found == null) {
+    found = (async () => {
+      // The build this reader may just have made ends in a fold of its own.
+      await loopTurn()
+      return nameReachOf(build.source, build, fold)
+    })()
+    reaches.set(build, found)
+    found.catch(() => reaches.delete(build))
   }
+  const reach = await found
   const names = namesToWrite(reach, readerNames)
   return names == null
     ? cut(fold(readerNames))
@@ -294,23 +310,44 @@ function momentOf(
   gameId: string,
   reader: Reader | undefined
 ): Moment<PlaybackBuild, ReaderNaming> {
+  let known: Known | undefined
+  const know = async (): Promise<Known> => {
+    if (known != null) return known
+    const parts = await versionParts(trx, gameId)
+    if (parts == null) throw notFound()
+    known = { ...parts, ...(await gameRulesState(trx, gameId)) }
+    return known
+  }
   return {
     basis: async () => {
-      const parts = await versionParts(trx, gameId)
-      if (parts == null) throw notFound()
-      const { rules } = await gameRulesState(trx, gameId)
-      return JSON.stringify([parts.base, parts.stamp, rules])
+      const { base, stamp, rules } = await know()
+      return JSON.stringify([base, stamp, rules])
     },
     names: async build => await readerNaming(trx, gameId, build.scope, reader),
-    read: async () => await readPlayback(trx, gameId, reader)
+    read: async () => await readPlayback(trx, gameId, reader, await know())
   }
 }
 
-/** Reads all a build needs; what it answers replays and folds it. */
+/** What a snapshot's basis is made of, and whether its rules are locked. */
+type Known = { base: string; stamp: string } & Awaited<
+  ReturnType<typeof gameRulesState>
+>
+
+/**
+ * Reads all a build needs; what it answers replays and folds it. The board
+ * and the line come from the timelines this process holds for their own
+ * views when those are this snapshot's. Locked rules are in the game's row,
+ * which the stamp covers; the timelines say nothing of any others, so a game
+ * whose rules are not locked has both read and replayed here.
+ *
+ * Each replay and the fold hold the event loop for a while, so the loop has a
+ * turn after each: other requests wait for one of them at most, not for all.
+ */
 async function readPlayback(
   trx: Transaction<Database>,
   gameId: string,
-  reader: Reader | undefined
+  reader: Reader | undefined,
+  { base, stamp, locked, rules }: Known
 ): Promise<() => Promise<Shared<PlaybackBuild, ReaderNaming>>> {
   const game = await trx
     .selectFrom('games')
@@ -348,9 +385,16 @@ async function readPlayback(
     { gameId, listFullNamesFor: reader }
   )
   const atBat = await pregameFold(trx, gameId, game, resolved)
-  const boardRead = await readBoardTimeline(trx, gameId)
-  const lineRead = await readLineTimeline(trx, gameId)
-  if (boardRead == null || lineRead == null) throw notFound()
+  const heldBoard = locked
+    ? heldBoardTimeline(gameId, versionOf(base, names.digest), stamp)
+    : undefined
+  const boardRead =
+    heldBoard == null ? await readBoardTimeline(trx, gameId) : undefined
+  const heldLine = locked
+    ? await heldLineTimeline(trx, gameId, stamp)
+    : undefined
+  const lineRead =
+    heldLine == null ? await readLineTimeline(trx, gameId) : undefined
   const facts: PlaybackBuild['game'] = {
     id: gameId,
     awayTeamId: game.away_team_id,
@@ -361,7 +405,7 @@ async function readPlayback(
       game.start_at instanceof Date
         ? game.start_at.toISOString()
         : game.start_at,
-    rules: await loadGameRules(trx, gameId)
+    rules
   }
   return async () => {
     const teams = teamsOfRow(game)
@@ -370,8 +414,17 @@ async function readPlayback(
       currentPlay: playForWire(await atBat(), teams),
       generation: game.play_generation
     }
-    const board = replayBoardTimeline(gameId, boardRead)
-    const line = replayLineTimeline(gameId, lineRead)
+    let board = heldBoard
+    if (boardRead != null) {
+      board = replayBoardTimeline(gameId, boardRead)
+      await loopTurn()
+    }
+    let line = heldLine
+    if (lineRead != null) {
+      line = replayLineTimeline(gameId, lineRead)
+      await loopTurn()
+    }
+    if (board == null || line == null) throw notFound()
     const answer = {
       version: `${board.version}:${line.version}:${game.play_generation}`,
       board,
@@ -379,6 +432,7 @@ async function readPlayback(
       ...historicalStatistics(facts, source),
       source
     }
+    await loopTurn()
     return {
       build: {
         ...answer,

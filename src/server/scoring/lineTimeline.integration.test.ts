@@ -26,9 +26,12 @@ import {
 } from '../../test/scoreboardKit'
 import type { Database } from '../db/database'
 import { postGamePlays, readPlays } from '../events/postPlays'
+import { scopeStampOf } from '../users/nameBook'
 import {
   computeLineTimeline,
+  heldLineTimeline,
   lineStepsFor,
+  lineTimeline,
   lineTimelineVersion,
   makeLineTimelineCache
 } from './lineTimeline'
@@ -315,6 +318,57 @@ describe('the line timeline (U2)', function () {
     ])
     expect(lineStepsFor(steps, { to: 150 })).deep.equals([steps[0]])
     expect(lineStepsFor(steps, {})).deep.equals(steps)
+  })
+
+  it('gives the line it holds to a snapshot of its version and rows only', async function () {
+    const gameId = await newGame()
+    await score(gameId, homeRun)
+    const stampOf = async (): Promise<string> =>
+      (
+        await db
+          .selectFrom('games')
+          .select(scopeStampOf('games').as('stamp'))
+          .where('id', '=', gameId)
+          .executeTakeFirstOrThrow()
+      ).stamp
+    const held = async (stamp: string): ReturnType<typeof heldLineTimeline> =>
+      await db
+        .transaction()
+        .execute(async trx => await heldLineTimeline(trx, gameId, stamp))
+    const stamp = await stampOf()
+    expect(await held(stamp)).equals(undefined)
+    const line = await lineTimeline(db, gameId)
+    expect(Object.keys(line!)).deep.equals(['version', 'teams', 'steps'])
+    expect(await held(stamp)).equals(line)
+
+    // Another stamp at the same version: rows written, and nothing else.
+    const version = await lineTimelineVersion(db, gameId)
+    await db
+      .updateTable('games')
+      .set(eb => ({ home_score: eb.ref('home_score') }))
+      .where('id', '=', gameId)
+      .execute()
+    expect(await lineTimelineVersion(db, gameId)).equals(version)
+    const written = await stampOf()
+    expect(written).not.equals(stamp)
+    expect(await held(written)).equals(undefined)
+
+    // Another version at the same rows: a team renamed.
+    await lineTimeline(db, gameId)
+    const rename = async (name: string): Promise<void> => {
+      await db
+        .updateTable('teams')
+        .set({ name })
+        .where('id', '=', context.teams.home.id)
+        .execute()
+    }
+    await rename('Renamed')
+    try {
+      expect(await stampOf()).equals(written)
+      expect(await held(stamp)).equals(undefined)
+    } finally {
+      await rename(context.teams.home.name)
+    }
   })
 
   it('builds once per version and forgets the oldest', async function () {
