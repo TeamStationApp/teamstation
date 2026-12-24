@@ -1,4 +1,10 @@
-import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import {
   type LayoutChangeEvent,
   Platform,
@@ -16,6 +22,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
+import { ContentEase } from './contentEase'
 import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -171,6 +178,12 @@ export interface RevealProps {
    * leaves around them there.
    */
   resizes?: boolean
+  /**
+   * Turned off or removed, it goes in that same render, with no fade: for
+   * children the viewer may no longer be shown. It comes as it otherwise
+   * would.
+   */
+  leavesAtOnce?: boolean
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
   /** The children's own look: padding and gaps. */
@@ -187,7 +200,10 @@ export interface RevealProps {
  * height made in a render, from their old height to their new one. With
  * Reduce Motion on, or `still`, nothing grows or shrinks: they fade in where
  * they stand, and fade out over the page while what was below them takes
- * their place.
+ * their place. Private children leave no such trace (`leavesAtOnce`).
+ *
+ * Under a pinned head it tells the head of each change of height as it starts
+ * (`ContentEase`), as one with any `Reveal`s inside it.
  *
  * One that has never been shown is nothing at all: what moves it is made as
  * it first comes.
@@ -214,6 +230,7 @@ function MovingReveal({
   appear = false,
   still = false,
   resizes = false,
+  leavesAtOnce = false,
   gapBefore = 0,
   gapAfter = 0,
   layout,
@@ -240,7 +257,8 @@ function MovingReveal({
   // Going with Reduce Motion on, or still, it is drawn once more on the web,
   // so that Reanimated's copy of it fades from where it stands (Reanimated
   // reads where a view is only as it is drawn); elsewhere it goes at once.
-  const atOnce = !moving && Platform.OS !== 'web'
+  // With `leavesAtOnce` it goes at once everywhere, drawn no more.
+  const atOnce = leavesAtOnce || (!moving && Platform.OS !== 'web')
   const drawn = shown || (!out && !atOnce)
   // What it draws while it goes: its children as they last were on show.
   const kept = useRef(children)
@@ -285,14 +303,37 @@ function MovingReveal({
     setOut(true)
     ended.current?.()
   }, [])
+  const tell = useContext(ContentEase)
+  // Until when it follows a `Reveal` inside it, which the head was told of.
+  const followsUntil = useRef(0)
+  // What a `Reveal` inside it tells. Standing as tall as its children, it
+  // changes by as much, in the same time. Easing itself, it eases on to each
+  // height they take, and so ends later than they do. Going, it changes by
+  // its own height alone, already told.
+  const tellInside = useCallback(
+    (change: number, ms: number) => {
+      if (height.value === AUTO) {
+        tell?.(change, ms)
+        return
+      }
+      if (!showing.current) return
+      followsUntil.current = Date.now() + ms + SIZE.duration
+      tell?.(change, ms + SIZE.duration)
+    },
+    [height, tell]
+  )
+  // Eases to a height: from `from` as a change of its own starts, or else from
+  // where it is, to one its children took.
   const ease = useCallback(
-    (to: number) => {
+    (to: number, from?: number) => {
       target.current = to
+      if (from != null || Date.now() >= followsUntil.current)
+        tell?.(to - (from ?? height.value), SIZE.duration)
       height.value = withTiming(to, SIZE, done => {
         if (done === true && autoAtRest) height.value = AUTO
       })
     },
-    [height, autoAtRest]
+    [height, autoAtRest, tell]
   )
   // A height its children take between renders (one growing inside it, say).
   // Standing as tall as they are (on the web), it follows them as it is.
@@ -328,7 +369,7 @@ function MovingReveal({
       sizing.current = false
       natural.current = to
       opacity.value = withTiming(1, SHOW)
-      ease(to)
+      ease(to, 0)
     },
     [ease, opacity]
   )
@@ -385,7 +426,7 @@ function MovingReveal({
         // On again while it was going: back to its height.
         sizing.current = false
         opacity.value = withTiming(1, SHOW)
-        ease(now ?? natural.current!)
+        ease(now ?? natural.current!, height.value)
         return
       }
       if (now == null) return
@@ -414,7 +455,7 @@ function MovingReveal({
       sizing.current = true
       pin(inner.current, before)
       height.value = before
-      ease(now)
+      ease(now, before)
       return
     }
     if (was?.shown !== true) return
@@ -430,6 +471,7 @@ function MovingReveal({
     growing.current = false
     sizing.current = false
     natural.current = from
+    tell?.(-from, SIZE.duration)
     height.value = from
     height.value = withTiming(0, SIZE, done => {
       if (done === true) scheduleOnRN(gone)
@@ -465,7 +507,9 @@ function MovingReveal({
   // On the web it is drawn once more as it goes, and only then has a fade:
   // Reanimated would play it for one that goes with what holds it, too, in a
   // copy over the page once that has shrunk away.
-  const fadesOut = !moving && (Platform.OS !== 'web' || !shown)
+  // One that leaves at once has none anywhere: the fade would keep what it
+  // drew on the screen after it was removed.
+  const fadesOut = !moving && !leavesAtOnce && (Platform.OS !== 'web' || !shown)
   return (
     <Animated.View
       testID={testID}
@@ -500,7 +544,9 @@ function MovingReveal({
         ]}
         onLayout={still || watches ? undefined : onLayout}
       >
-        {shown ? children : kept.current}
+        <ContentEase.Provider value={tell == null ? undefined : tellInside}>
+          {shown ? children : kept.current}
+        </ContentEase.Provider>
       </View>
     </Animated.View>
   )

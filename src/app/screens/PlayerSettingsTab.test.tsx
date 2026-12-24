@@ -1,6 +1,8 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import { afterEach, beforeEach, describe, it } from 'mocha'
+import React, { act, useCallback, useLayoutEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import {
@@ -8,11 +10,25 @@ import {
   type RosterEntry,
   type TeamStationClient
 } from '../../common/api'
+import {
+  forbidden,
+  type HttpError,
+  rateLimited,
+  unavailable
+} from '../../common/errors'
 import type {
   PersonSettings,
   PlayerSettings
 } from '../../common/playerSettings'
 import { userIdOfGumbo } from '../../common/userId'
+import { endFades, growing, leaving, pageSays } from '../../test/revealTesting'
+import {
+  type ManualClock,
+  manualClock,
+  type MotionStage,
+  motionStage,
+  settle
+} from '../../test/tessTestKit'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { changesOf, PlayerSettingsTab } from './PlayerSettingsTab'
 
@@ -28,7 +44,7 @@ const delay = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
-async function render(element: React.ReactElement): Promise<void> {
+async function render(element: React.ReactElement): Promise<HTMLElement> {
   const host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -36,6 +52,7 @@ async function render(element: React.ReactElement): Promise<void> {
     root!.render(<ThemeProvider>{element}</ThemeProvider>)
     await delay(10)
   })
+  return host
 }
 
 function labelled(label: string): HTMLElement {
@@ -825,5 +842,688 @@ describe('a player’s settings form', function () {
       await delay(10)
     })
     expect(text()).includes('Nobody is linked yet.')
+  })
+})
+
+/**
+ * How the form's read fails, recovers and moves: a busy server is asked again
+ * by itself, what cannot load says so and offers Try again, and every card and
+ * line comes and goes with frames, but for what is private, which goes at once.
+ */
+describe('a player’s settings form, when its read fails', function () {
+  const CANNOT_LOAD = 'Cannot load this player’s settings.'
+  const LOADING = 'Loading…'
+  /** Runs the page's frames only as a test asks (`play`). */
+  let stage: MotionStage | undefined
+  /** Holds the waits between tries until a test passes them. */
+  let clock: ManualClock | undefined
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    stage?.restore()
+    stage = undefined
+    clock?.restore()
+    clock = undefined
+    document.body.replaceChildren()
+  })
+
+  const busy = (): HttpError => unavailable('The server is busy; try again')
+  const outOfTries = (): HttpError => rateLimited('Too many requests', 60)
+  const wait = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await delay(ms)
+    })
+  }
+  /** Runs the frames of the next `ms`, and lets what they led to finish. */
+  const play = async (ms: number): Promise<void> => {
+    await stage!.advance(ms)
+    await settle()
+  }
+  const retry = (): HTMLElement | null =>
+    document.querySelector('[role="button"][aria-label="Try again"]')
+  const formShown = (): boolean =>
+    document.querySelector('[aria-label="Jersey number"]') != null
+
+  type Read = 'roster' | 'player' | 'guardians' | 'save' | 'age'
+  /** A client whose every request waits for the test to answer it. */
+  function waitingClient(): {
+    client: TeamStationClient
+    asked: (read: Read) => number
+    answer: (read: Read, value: unknown) => Promise<void>
+  } {
+    const counts: Partial<Record<Read, number>> = {}
+    const held: Array<{ read: Read; settle: (value: unknown) => void }> = []
+    const ask = (read: Read) => async () => {
+      counts[read] = (counts[read] ?? 0) + 1
+      return await new Promise((resolve, reject) => {
+        held.push({
+          read,
+          settle: value => {
+            if (value instanceof Error) reject(value)
+            else resolve(value)
+          }
+        })
+      })
+    }
+    return {
+      client: {
+        roster: ask('roster'),
+        player: ask('player'),
+        guardians: ask('guardians'),
+        setPlayerSettings: ask('save'),
+        setAge: ask('age')
+      } as unknown as TeamStationClient,
+      asked: read => counts[read] ?? 0,
+      // Every one of that kind still waiting gets the same answer.
+      answer: async (read, value) => {
+        await act(async () => {
+          for (const one of held.filter(one => one.read === read)) {
+            held.splice(held.indexOf(one), 1)
+            one.settle(value)
+          }
+          await delay(0)
+        })
+      }
+    }
+  }
+  const person = (birthMonth: string): object => ({
+    userId: userIdOfGumbo(7),
+    name: 'Jordan P',
+    bats: 'right',
+    throws: null,
+    birthMonth,
+    mayClearAge: true
+  })
+  const pat = {
+    userId: userIdOfGumbo(20),
+    name: 'Pat P',
+    email: 'pat@example.test',
+    kind: 'guardian'
+  }
+  const tab = (client: TeamStationClient, id = 7): React.ReactElement => (
+    <PlayerSettingsTab client={client} teamId="t1" userId={userIdOfGumbo(id)} />
+  )
+  it('S1 asks a busy server again, and draws the form with nothing pressed', async function () {
+    clock = manualClock()
+    let asked = 0
+    const client = settingsClient([jordan], [])
+    client.roster = async () => {
+      asked++
+      if (asked === 1) throw busy()
+      return [jordan]
+    }
+    await render(tab(client))
+    expect(asked).equals(1)
+    expect(text()).equals(LOADING)
+    await clock.advance(1400)
+    await settle()
+    expect(asked).equals(2)
+    expect(formShown()).equals(true)
+    expect(text()).not.includes(CANNOT_LOAD)
+  })
+
+  it('S2 asks for the player again the same way, away from a team', async function () {
+    clock = manualClock()
+    let asked = 0
+    const client = settingsClient([jordan], [])
+    const read = client.player.bind(client)
+    client.player = async (...args) => {
+      asked++
+      if (asked === 1) throw busy()
+      return await read(...args)
+    }
+    await render(
+      <PlayerSettingsTab client={client} userId={userIdOfGumbo(7)} />
+    )
+    expect(asked).equals(1)
+    expect(text()).equals(LOADING)
+    await clock.advance(1400)
+    await settle()
+    // The form's two, then the birth month's own.
+    expect(asked).equals(3)
+    expect(checked('Bats Right')).equals(true)
+  })
+
+  it('S3 says the settings cannot load once it is out of tries, and Try again draws them; S4 or says so again', async function () {
+    const { client, asked, answer } = waitingClient()
+    await render(tab(client))
+    await answer('roster', outOfTries())
+    await wait(300)
+    expect(text()).equals(`${CANNOT_LOAD}Try again`)
+    expect(document.querySelector('[role="alert"]')?.textContent).equals(
+      CANNOT_LOAD
+    )
+
+    await press('Try again')
+    expect(asked('roster')).equals(2)
+    await wait(300)
+    expect(text()).equals(LOADING)
+    await answer('roster', outOfTries())
+    await wait(300)
+    expect(text()).equals(`${CANNOT_LOAD}Try again`)
+
+    await press('Try again')
+    await wait(300)
+    expect(text()).equals(LOADING)
+    await answer('roster', [jordan])
+    await wait(300)
+    expect(formShown()).equals(true)
+    expect(asked('roster')).equals(3)
+  })
+
+  it('S5 takes a refusal and a player not on the team as the answer, and offers Try again for one of the wrong shape', async function () {
+    clock = manualClock()
+    for (const [given, said, again] of [
+      [forbidden(), CANNOT_LOAD, false],
+      [[], 'This player is not on this team’s roster.', false],
+      [new TypeError('Expected a string'), CANNOT_LOAD, true]
+    ] as const) {
+      const { client, asked, answer } = waitingClient()
+      await render(tab(client))
+      await answer('roster', given)
+      await clock.advance(1400)
+      await settle()
+      expect(text()).equals(again ? `${said}Try again` : said)
+      expect(retry() != null).equals(again)
+      expect(asked('roster')).equals(1)
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+      document.body.replaceChildren()
+    }
+  })
+
+  it('S6 asks no more for a player it no longer shows, or once it is gone', async function () {
+    clock = manualClock()
+    const { client, asked, answer } = waitingClient()
+    const users: unknown[] = []
+    const roster = client.roster.bind(client)
+    let userId = 7
+    client.roster = async (...args) => {
+      users.push(userId)
+      return await roster(...args)
+    }
+    await render(tab(client))
+    await answer('roster', busy())
+    userId = 8
+    await act(async () => {
+      root!.render(<ThemeProvider>{tab(client, 8)}</ThemeProvider>)
+    })
+    expect(users).deep.equals([7, 8])
+    await clock.advance(1400)
+    await settle()
+    // The first player's wait ended with them.
+    expect(users).deep.equals([7, 8])
+    await answer('roster', busy())
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    await clock.advance(1400)
+    await settle()
+    expect(asked('roster')).equals(2)
+  })
+
+  describe('on a clock of the test’s own', function () {
+    beforeEach(function () {
+      mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
+    })
+    afterEach(function () {
+      mock.timers.reset()
+    })
+    /** Runs the clock a second at a time, each answer landing in its own. */
+    const tick = async (seconds: number): Promise<void> => {
+      for (let second = 0; second < seconds; second++)
+        await act(async () => {
+          mock.timers.tick(1000)
+          await new Promise(resolve => setImmediate(resolve))
+        })
+    }
+
+    it('S7 asks a server that stays busy four times, then not again until Try again, which asks four more', async function () {
+      let asked = 0
+      const client = settingsClient([jordan], [])
+      client.roster = async () => {
+        asked++
+        throw busy()
+      }
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+      await act(async () => {
+        root!.render(<ThemeProvider>{tab(client)}</ThemeProvider>)
+      })
+      expect(asked).equals(1)
+      for (const round of [1, 2]) {
+        for (let second = 0; second < 30 && retry() == null; second++)
+          await tick(1)
+        expect(asked, `round ${round}`).equals(4 * round)
+        await tick(60)
+        expect(asked, `a minute after round ${round}`).equals(4 * round)
+        expect(text()).includes(CANNOT_LOAD)
+        await act(async () => {
+          if (round === 1) retry()!.click()
+        })
+        if (round === 1) await tick(1)
+      }
+    })
+  })
+
+  it('S8 draws the card that leaves and the one that comes together, then only the one that came', async function () {
+    stage = await motionStage()
+    const { client, answer } = waitingClient()
+    await render(tab(client))
+    expect(leaving(LOADING)).deep.equals([false])
+
+    await answer('roster', outOfTries())
+    expect(leaving(LOADING)).deep.equals([true])
+    expect(leaving(CANNOT_LOAD)).deep.equals([false])
+    await play(400)
+    expect(text()).equals(`${CANNOT_LOAD}Try again`)
+
+    await press('Try again')
+    expect(leaving(CANNOT_LOAD)).deep.equals([true])
+    expect(leaving(LOADING)).deep.equals([false])
+    await play(400)
+    expect(text()).equals(LOADING)
+
+    await answer('roster', [{ ...jordan, ownIdentity: true }])
+    expect(leaving(LOADING)).deep.equals([true])
+    expect(formShown()).equals(true)
+    await play(400)
+    expect(leaving(LOADING)).deep.equals([])
+    expect(formShown()).equals(true)
+  })
+
+  it('S9 brings in the birth month and the guardians’ answers, and each form’s lines, as others leave', async function () {
+    stage = await motionStage()
+    for (const [given, said] of [
+      [[pat], 'Pat P'],
+      [[], 'Nobody is linked yet.'],
+      [new Error('offline'), 'Cannot load the guardians.']
+    ] as const) {
+      const { client, answer } = waitingClient()
+      await render(tab(client))
+      await answer('roster', [jordan])
+      await play(400)
+      expect(leaving(LOADING)).deep.equals([false])
+      await answer('guardians', given)
+      expect(leaving(LOADING), said).deep.equals([true])
+      expect(leaving(said), said).deep.equals([false])
+      await play(400)
+      expect(leaving(LOADING), said).deep.equals([])
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+      document.body.replaceChildren()
+    }
+
+    const { client, answer } = waitingClient()
+    await render(tab(client))
+    await answer('roster', [jordan])
+    await answer('guardians', [])
+    await play(400)
+    expect(text()).not.includes('Birth month')
+    await answer('player', person('2014-03'))
+    const born = document.querySelector<HTMLElement>(
+      '[aria-label="Save birth month"]'
+    )!
+    // Just come, it is still growing.
+    expect(growing(born)).equals(true)
+    await play(400)
+    expect(growing(born)).equals(false)
+
+    // The player form's error, then its problem line, then Saved.
+    await type('Jersey number', '14')
+    await press('Save')
+    await answer('save', new Error('Cannot save now'))
+    expect(leaving('Cannot save now')).deep.equals([false])
+    await play(400)
+    await press('Save')
+    expect(leaving('Cannot save now')).deep.equals([true])
+    await answer('save', { ...jordan, jersey: '14' })
+    expect(leaving('Saved.')).deep.equals([false])
+    await play(400)
+    expect(leaving('Cannot save now')).deep.equals([])
+    await type('Jersey number', '1a')
+    expect(leaving('Saved.')).deep.equals([true])
+    expect(leaving('Use digits for the jersey number.')).deep.equals([false])
+    await play(400)
+    await type('Jersey number', '14')
+    expect(leaving('Use digits for the jersey number.')).deep.equals([true])
+    await play(400)
+
+    // The birth month's own two lines.
+    await press('Month May')
+    await press('Save birth month')
+    await answer('age', new Error('Not this one'))
+    expect(leaving('Not this one')).deep.equals([false])
+    await play(400)
+    await press('Save birth month')
+    expect(leaving('Not this one')).deep.equals([true])
+    await answer('age', { band: 'minor', birthMonth: '2014-05' })
+    expect(leaving('Birth month saved.')).deep.equals([false])
+    await play(400)
+    await press('Month June')
+    expect(leaving('Birth month saved.')).deep.equals([true])
+    await play(400)
+    expect(text()).not.includes('Birth month saved.')
+  })
+
+  it('S10 tells its page once of each change, in the commit that draws it, with Reduce Motion on', async function () {
+    stage = await motionStage({ reduced: true })
+    const { client, answer } = waitingClient()
+    /** What each commit that followed a call drew, by the calls so far. */
+    const commits = new Map<number, string>()
+    function Page(): React.ReactElement {
+      const [calls, setCalls] = useState(0)
+      const onArranged = useCallback(() => {
+        setCalls(count => count + 1)
+      }, [])
+      useLayoutEffect(() => {
+        commits.set(calls, text())
+      }, [calls])
+      return (
+        <PlayerSettingsTab
+          client={client}
+          teamId="t1"
+          userId={userIdOfGumbo(7)}
+          onArranged={onArranged}
+        />
+      )
+    }
+    await render(<Page />)
+    let calls = 0
+    const once = async (
+      change: () => Promise<void>,
+      comes: string,
+      goes?: string
+    ): Promise<void> => {
+      await change()
+      calls++
+      expect([...commits.keys()].at(-1), comes).equals(calls)
+      expect(commits.get(calls), comes).includes(comes)
+      await play(200)
+      endFades()
+      expect([...commits.keys()].at(-1), comes).equals(calls)
+      expect(text()).includes(comes)
+      if (goes != null) expect(text()).not.includes(goes)
+    }
+    await once(
+      async () => {
+        await answer('roster', outOfTries())
+      },
+      CANNOT_LOAD,
+      LOADING
+    )
+    await once(
+      async () => {
+        await press('Try again')
+      },
+      LOADING,
+      CANNOT_LOAD
+    )
+    await once(async () => {
+      await answer('roster', [jordan])
+    }, 'JERSEY NUMBER')
+    await once(
+      async () => {
+        await answer('guardians', [pat])
+      },
+      'Pat P',
+      LOADING
+    )
+    await once(async () => {
+      await answer('player', person('2014-03'))
+    }, 'Born March 2014')
+    await type('Jersey number', '14')
+    await press('Save')
+    await once(async () => {
+      await answer('save', new Error('Cannot save now'))
+    }, 'Cannot save now')
+    await once(
+      async () => {
+        await press('Save')
+      },
+      'JERSEY NUMBER',
+      'Cannot save now'
+    )
+    await once(async () => {
+      await answer('save', { ...jordan, jersey: '14' })
+    }, 'Saved.')
+    await once(
+      async () => {
+        await type('Jersey number', '1a')
+      },
+      'Use digits for the jersey number.',
+      'Saved.'
+    )
+    await press('Month May')
+    await press('Save birth month')
+    await once(
+      async () => {
+        await answer('age', { band: 'minor', birthMonth: '2014-05' })
+      },
+      'Birth month saved.',
+      'Born March 2014'
+    )
+    await once(
+      async () => {
+        await press('Month June')
+      },
+      'Born May 2014',
+      'Birth month saved.'
+    )
+    await press('Save birth month')
+    await once(async () => {
+      await answer('age', new Error('Not this one'))
+    }, 'Not this one')
+    await once(
+      async () => {
+        await press('Save birth month')
+      },
+      'Born May 2014',
+      'Not this one'
+    )
+  })
+
+  for (const reduced of [false, true])
+    it(`S11 draws nothing of the first player from the commit that asks for another, with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
+      stage = await motionStage({ reduced })
+      const { client, answer } = waitingClient()
+      const drawn: string[] = []
+      function EachCommit({ id }: { id: number }): React.ReactElement {
+        useLayoutEffect(() => {
+          drawn.push(pageSays())
+        })
+        return tab(client, id)
+      }
+      await render(<EachCommit id={7} />)
+      await answer('roster', [
+        {
+          ...jordan,
+          nameDetails: {
+            firstName: 'Mookie',
+            lastName: 'Betts',
+            displayName: 'Mookie Betts'
+          }
+        }
+      ])
+      await answer('player', person('2014-03'))
+      await answer('guardians', [pat])
+      await type('Jersey number', '14')
+      await press('Save')
+      await play(400)
+      const SECRETS = ['Mookie', 'Betts', '2014', 'Pat P', 'pat@example.test']
+      for (const secret of SECRETS) expect(pageSays()).includes(secret)
+
+      drawn.length = 0
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <EachCommit id={8} />
+          </ThemeProvider>
+        )
+      })
+      drawn.push(pageSays())
+      await play(16)
+      drawn.push(pageSays())
+      // The first player's save, answered now, reaches nothing on the page.
+      await answer('save', {
+        ...jordan,
+        nameDetails: {
+          firstName: 'Mookie',
+          lastName: 'Betts',
+          displayName: 'Mookie Betts'
+        }
+      })
+      await play(400)
+      drawn.push(pageSays())
+      for (const [index, page] of drawn.entries())
+        for (const secret of SECRETS)
+          expect(page, `commit ${index}`).not.includes(secret)
+      endFades()
+      expect(text()).equals(LOADING)
+    })
+
+  for (const reduced of [false, true])
+    it(`S13 follows each change made in the guardians’ sheet, with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
+      stage = await motionStage({ reduced })
+      const sam = {
+        userId: userIdOfGumbo(21),
+        name: 'Sam P',
+        email: null,
+        kind: 'family'
+      }
+      let list = [pat, sam] as Array<typeof pat | typeof sam>
+      let joins: typeof pat | typeof sam = pat
+      const client = Object.assign(settingsClient([jordan], []), {
+        guardians: async () => list,
+        removeGuardian: async (
+          _teamId: string,
+          _playerId: string,
+          userId: string
+        ) => {
+          list = list.filter(one => one.userId !== userId)
+        },
+        addGuardian: async () => {
+          list = [...list, joins]
+          return { guardians: list }
+        }
+      }) as unknown as TeamStationClient
+      let arranged = 0
+      const host = await render(
+        <PlayerSettingsTab
+          client={client}
+          teamId="t1"
+          userId={userIdOfGumbo(7)}
+          onArranged={() => {
+            arranged++
+          }}
+        />
+      )
+      await play(400)
+      /** The tab alone: the sheet is drawn outside it, with its own rows. */
+      const tabSays = (): string => host.textContent ?? ''
+      const NOBODY = 'Nobody is linked yet.'
+      expect(tabSays()).includes('Pat PGuardian · pat@example.testSam PFamily')
+      await press('Change guardians and family')
+
+      // One of two: with motion on their row fades as it shrinks.
+      const before = arranged
+      await press('Remove Pat P')
+      expect(arranged).equals(before + 1)
+      expect(leaving('Pat P')).deep.equals(reduced ? [] : [true])
+      expect(tabSays()).includes('Sam PFamily')
+      await play(400)
+      endFades()
+      expect(tabSays()).not.includes('Pat P')
+      expect(tabSays()).includes('Sam PFamily')
+
+      // The last: the list goes as the empty line comes.
+      await press('Remove Sam P')
+      expect(arranged).equals(before + 2)
+      expect(leaving('Sam P')).deep.equals(reduced ? [] : [true])
+      expect(tabSays()).includes(NOBODY)
+      await play(400)
+      endFades()
+      expect(tabSays()).not.includes('Sam P')
+      expect(tabSays()).includes(NOBODY)
+
+      // Somebody taken off before is listed again, alone.
+      await type('E-mail address or name', 'pat@example.test')
+      await press('Add by e-mail')
+      expect(arranged).equals(before + 3)
+      await play(400)
+      endFades()
+      expect(tabSays()).includes('Pat PGuardian · pat@example.test')
+      expect(tabSays()).not.includes('Sam P')
+      expect(tabSays()).not.includes(NOBODY)
+
+      // And one who joins a list on show.
+      joins = sam
+      await type('E-mail address or name', 'sam@example.test')
+      await press('Add by e-mail')
+      const joined = [...host.querySelectorAll<HTMLElement>('div')].find(
+        node => node.textContent === 'Sam P'
+      )
+      expect(growing(joined)).equals(!reduced)
+      await play(400)
+      endFades()
+      expect(tabSays()).includes('Pat PGuardian · pat@example.testSam PFamily')
+      expect(growing(joined)).equals(false)
+    })
+
+  it('S14 moves only the guardians listed below the one taken off, with Reduce Motion on', async function () {
+    stage = await motionStage({ reduced: true })
+    const named = (id: number, name: string): typeof pat => ({
+      ...pat,
+      userId: userIdOfGumbo(id),
+      name
+    })
+    let list = [pat, named(21, 'Sam P'), named(22, 'Robin P')]
+    const client = Object.assign(settingsClient([jordan], []), {
+      guardians: async () => list,
+      removeGuardian: async (
+        _teamId: string,
+        _playerId: string,
+        userId: string
+      ) => {
+        list = list.filter(one => one.userId !== userId)
+      }
+    }) as unknown as TeamStationClient
+    const host = await render(
+      <PlayerSettingsTab
+        client={client}
+        teamId="t1"
+        userId={userIdOfGumbo(7)}
+      />
+    )
+    await play(400)
+    await press('Change guardians and family')
+    /** The move a guardian's row in the tab, not the sheet, plays. */
+    const moveOf = (name: string): string =>
+      [...host.querySelectorAll<HTMLElement>('div')].find(
+        node => node.childElementCount === 0 && node.textContent === name
+      )!.parentElement!.parentElement!.style.animationName
+    // As when the shorter page scrolls: every view stands elsewhere each time
+    // it is asked where it is.
+    let top = 0
+    const proto = window.HTMLElement.prototype
+    Object.defineProperty(proto, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => new window.DOMRect(0, ++top, 100, 40)
+    })
+    try {
+      await press('Remove Sam P')
+      expect(moveOf('Pat P')).equals('')
+      expect(moveOf('Robin P')).not.equals('')
+    } finally {
+      Reflect.deleteProperty(proto, 'getBoundingClientRect')
+    }
   })
 })

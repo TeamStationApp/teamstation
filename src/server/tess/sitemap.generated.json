@@ -950,11 +950,12 @@
         }
       ],
       "settings": [
+        "Loading…",
         "This player is not on this team’s roster.",
         "Cannot load this player’s settings.",
-        "Loading…",
-        "Cannot save these settings.",
+        "Try again",
         "Saved.",
+        "Cannot save these settings.",
         "Save",
         "Birth month cleared.",
         "Birth month saved.",

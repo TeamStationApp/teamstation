@@ -7,9 +7,14 @@ import {
   errorStatus,
   forbidden,
   HttpError,
+  isRefusal,
+  isTransient,
   membersOnly,
   notFound,
-  toApiError
+  rateLimited,
+  replayOutdated,
+  toApiError,
+  updateRequired
 } from './errors'
 
 describe('errors', function () {
@@ -85,5 +90,44 @@ describe('errors', function () {
       code: 'badRequest',
       message: 'Bad id'
     })
+  })
+
+  it('P1 calls a lost signal, a busy server and an unreadable answer transient', function () {
+    for (const code of ['offline', 'internal', 'unavailable'] as const)
+      expect(isTransient(new HttpError(code, 'No')), code).equals(true)
+    expect(isTransient(rateLimited('Slow down', 3))).equals(true)
+    expect(isTransient(new HttpError('unavailable', 'No', 'text'))).equals(true)
+  })
+
+  it('P2 calls nothing transient that the next try would get again', function () {
+    for (const error of [
+      updateRequired('Update TeamStation'),
+      replayOutdated('Update TeamStation'),
+      new HttpError('notStored', 'No copy'),
+      new HttpError('unauthorized', 'Sign in'),
+      forbidden(),
+      notFound(),
+      new HttpError('conflict', 'Already there'),
+      new Error('Expected a string'),
+      undefined
+    ])
+      expect(isTransient(error), String(error)).equals(false)
+  })
+
+  it('P3 calls a refusal what the server said no to, and too many requests not one', function () {
+    for (const error of [
+      new HttpError('unauthorized', 'Sign in'),
+      forbidden(),
+      notFound()
+    ])
+      expect(isRefusal(error), error.code).equals(true)
+    for (const error of [
+      rateLimited('Slow down', 3),
+      new HttpError('offline', 'No signal'),
+      new HttpError('internal', 'No'),
+      new HttpError('unavailable', 'No'),
+      new Error('Expected a string')
+    ])
+      expect(isRefusal(error), error.message).equals(false)
   })
 })

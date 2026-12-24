@@ -188,6 +188,44 @@ export function isUpdateRequired(error: unknown): boolean {
   )
 }
 
+/** The codes a request may get now and not on its next try. */
+const TRANSIENT_CODES: ReadonlySet<ErrorCode> = new Set([
+  'offline',
+  'rateLimited',
+  'internal',
+  'unavailable'
+])
+
+/**
+ * A failure that asking again may mend: no signal, a busy server, too many
+ * requests, or an answer that was not the API's. A refusal that names its
+ * `reason` (`updateRequired`, `replayOutdated`) is not one: the same build
+ * would get the same answer.
+ */
+export function isTransient(error: unknown): boolean {
+  if (!(error instanceof HttpError) || !TRANSIENT_CODES.has(error.code))
+    return false
+  const details = error.details
+  return (
+    details == null ||
+    typeof details !== 'object' ||
+    (details as { reason?: unknown }).reason == null
+  )
+}
+
+/**
+ * The server understood the request and said no (400 to 499), which it would
+ * say again. Too many requests is not a no: it is asked again later.
+ */
+export function isRefusal(error: unknown): boolean {
+  return (
+    error instanceof HttpError &&
+    error.code !== 'rateLimited' &&
+    error.status >= 400 &&
+    error.status < 500
+  )
+}
+
 export const notFound = (message = 'Not found'): HttpError =>
   new HttpError('notFound', message)
 

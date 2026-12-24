@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
 
 import {
   type AgeBand,
@@ -8,6 +9,7 @@ import {
   parseBirthMonth
 } from '../../common/age'
 import type { Guardian, RosterEntry, TeamStationClient } from '../../common/api'
+import { isRefusal } from '../../common/errors'
 import { rosterFullName } from '../../common/names'
 import { playerFormError, type PlayerFormValue } from '../../common/playerForm'
 import {
@@ -18,7 +20,11 @@ import {
 import { Button, Card, SectionHeader } from '../components'
 import { GuardiansModal, kindLabel } from '../components/GuardiansModal'
 import { PlayerForm, type PlayerFormFields } from '../components/PlayerForm'
+import { useMovedTransition } from '../components/presenceMotion'
+import { Reveal, useLeaving } from '../components/Reveal'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
+import { readWithRetry } from '../retryRead'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
 export interface PlayerSettingsTabProps {
@@ -43,6 +49,12 @@ export interface PlayerSettingsTabProps {
     hands: Pick<RosterEntry, 'bats' | 'throws'>,
     entry?: RosterEntry
   ) => void
+  /**
+   * Something in it came, went or changed height, called in the step that
+   * draws it so: with Reduce Motion on, what a page draws below takes its new
+   * place in that same render (`useMovedTransition`).
+   */
+  onArranged?: () => void
 }
 
 /** What the form starts from: a roster entry, or the person away from one. */
@@ -65,6 +77,27 @@ interface Draft {
   throws: RosterEntry['throws']
 }
 
+type Status = 'loading' | 'failed' | 'refused' | 'missing' | 'loaded'
+
+/** How one read ended, and with a form to draw, what it starts from. */
+interface Answer {
+  /** What was asked: an answer to anything else is no answer. */
+  asked: unknown
+  status: Exclude<Status, 'loading'>
+  entry?: Saved
+}
+
+/** One card, or one form, drawn in the tab's place until the next. */
+interface Panel {
+  key: number
+  status: Status
+  entry?: Saved
+  /** Takes the place of a form that went at once: it only fades in. */
+  still: boolean
+}
+
+const panelKey = (panel: Panel): string => String(panel.key)
+
 /**
  * What a roster manager or a guardian sets for one player. Opened from a
  * team, the jersey number and the positions they play there, and the
@@ -73,89 +106,207 @@ interface Draft {
  * both: a page opened for one team is about that team.
  *
  * The form starts from the player's roster entry on the team, or from the
- * player. Save is offered only once something differs from it, and sends
- * only what differs, so two coaches changing two different things do not
- * undo each other. A refusal stays on the form, beside what was typed, rather
- * than throwing it away.
+ * player. A busy server or a lost signal is asked again by itself
+ * (`readWithRetry`); when that does not help, the tab says so and offers Try
+ * again. Each read that lands draws a form of its own, so nothing typed or
+ * read for one player, or under one right to read it, is left in the next:
+ * once anything else is asked for, the form is gone in that same render.
  */
 export function PlayerSettingsTab(
   props: PlayerSettingsTabProps
 ): React.ReactElement {
-  const { client, teamId, userId, fullNames = true, onSaved } = props
+  const {
+    client,
+    teamId,
+    userId,
+    fullNames = true,
+    onSaved,
+    onArranged
+  } = props
+  const styles = getStyles(useTheme())
+
+  const [tries, setTries] = useState(0)
+  const asked = useMemo(
+    () => ({ client, teamId, userId, fullNames, tries }),
+    [client, teamId, userId, fullNames, tries]
+  )
+  const [answer, setAnswer] = useState<Answer | undefined>(undefined)
+  const arranged = useRef(onArranged)
+  arranged.current = onArranged
+
+  useEffect(() => {
+    const { client, teamId, userId, fullNames } = asked
+    const land = (status: Answer['status'], entry?: Saved): void => {
+      setAnswer({ asked, status, entry })
+      arranged.current?.()
+    }
+    const read = async (): Promise<Saved | undefined> => {
+      if (teamId == null) {
+        const { bats, throws, name } = await client.player(userId)
+        return {
+          shortName: name,
+          jersey: null,
+          positions: [],
+          bats,
+          throws,
+          nameDetails: undefined
+        }
+      }
+      const roster = await client.roster(teamId, {
+        includeFullNames: fullNames
+      })
+      return roster.find(row => String(row.userId) === userId && row.isPlayer)
+    }
+    return readWithRetry(read, {
+      loaded: entry => {
+        land(entry == null ? 'missing' : 'loaded', entry)
+      },
+      failed: error => {
+        land(isRefusal(error) ? 'refused' : 'failed')
+      }
+    })
+  }, [asked])
+
+  // What is drawn follows from what was asked, in the render that asks it: a
+  // form never stands a moment longer under another player or right.
+  const now = answer?.asked === asked ? answer : undefined
+  const status = now?.status ?? 'loading'
+  const [panels, setPanels] = useState<Panel[]>([
+    { key: 0, status, still: false }
+  ])
+  const [panel] = panels
+  if (panel.status !== status || panel.entry !== now?.entry)
+    setPanels([
+      {
+        key: panel.key + 1,
+        status,
+        entry: now?.entry,
+        still: panel.status === 'loaded'
+      }
+    ])
+  const { entries, gone } = useLeaving(panels, panelKey)
+
+  return (
+    <View>
+      {entries.map(({ key, item, shown, fresh }) => (
+        <Reveal
+          key={key}
+          shown={shown}
+          appear={fresh}
+          // It fades in where the form stood, and leaves as any card does.
+          still={item.still && shown}
+          leavesAtOnce={item.entry != null}
+          onGone={() => {
+            gone(key)
+          }}
+        >
+          {item.entry != null ? (
+            <SettingsForm
+              client={client}
+              teamId={teamId}
+              userId={userId}
+              entry={item.entry}
+              onSaved={onSaved}
+              onArranged={onArranged}
+            />
+          ) : item.status === 'loading' ? (
+            <Card>
+              <Text style={styles.muted}>{lstrings.player_loading}</Text>
+            </Card>
+          ) : (
+            <Card style={styles.form}>
+              <Text accessibilityRole="alert" style={styles.error}>
+                {item.status === 'missing'
+                  ? lstrings.player_settings_not_on_team
+                  : lstrings.player_settings_cannot_load}
+              </Text>
+              {item.status === 'failed' && (
+                <Button
+                  label={lstrings.common_retry}
+                  accessibilityLabel={lstrings.common_retry}
+                  kind="secondary"
+                  onPress={() => {
+                    setTries(count => count + 1)
+                    onArranged?.()
+                  }}
+                />
+              )}
+            </Card>
+          )}
+        </Reveal>
+      ))}
+    </View>
+  )
+}
+
+/**
+ * The form one read drew, with the sections under it. Save is offered only
+ * once something differs from what was read, and sends only what differs, so
+ * two coaches changing two different things do not undo each other. A refusal
+ * stays on the form, beside what was typed, rather than throwing it away.
+ * Everything it holds ends with it: a save answered after it went changes no
+ * later form, and still tells `onSaved`.
+ */
+function SettingsForm(props: {
+  client: TeamStationClient
+  teamId?: string
+  userId: string
+  entry: Saved
+  onSaved?: PlayerSettingsTabProps['onSaved']
+  onArranged?: () => void
+}): React.ReactElement {
+  const { client, teamId, userId, entry: read, onSaved, onArranged } = props
   const theme = useTheme()
   const styles = getStyles(theme)
 
-  const [saved, setSaved] = useState<Saved | undefined>(undefined)
-  const [draft, setDraft] = useState<Draft | undefined>(undefined)
-  const [loadError, setLoadError] = useState<string | undefined>(undefined)
+  const [saved, setSaved] = useState(read)
+  const [draft, setDraft] = useState(() => draftOf(read))
   const [error, setError] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
 
+  const live = useRef(true)
   useEffect(() => {
-    let cancelled = false
-    setSaved(undefined)
-    setDraft(undefined)
-    setLoadError(undefined)
-    const loaded: Promise<Saved | undefined> =
-      teamId == null
-        ? client.player(userId).then(({ bats, throws, name }) => ({
-            shortName: name,
-            jersey: null,
-            positions: [],
-            bats,
-            throws,
-            nameDetails: undefined
-          }))
-        : client
-            .roster(teamId, { includeFullNames: fullNames })
-            .then(roster =>
-              roster.find(row => String(row.userId) === userId && row.isPlayer)
-            )
-    loaded
-      .then(entry => {
-        if (cancelled) return
-        if (entry == null) {
-          setLoadError(lstrings.player_settings_not_on_team)
-          return
-        }
-        setSaved(entry)
-        setDraft(draftOf(entry))
-      })
-      .catch(() => {
-        if (!cancelled) setLoadError(lstrings.player_settings_cannot_load)
-      })
+    live.current = true
     return () => {
-      cancelled = true
+      live.current = false
     }
-  }, [client, teamId, userId, fullNames])
-
-  if (loadError != null) {
-    return (
-      <Card>
-        <Text style={styles.error}>{loadError}</Text>
-      </Card>
-    )
-  }
-  if (saved == null || draft == null) {
-    return (
-      <Card>
-        <Text style={styles.muted}>{lstrings.player_loading}</Text>
-      </Card>
-    )
-  }
+  }, [])
+  const told = useRef(onArranged)
+  told.current = onArranged
+  const rearranged = useCallback(() => {
+    if (live.current) told.current?.()
+  }, [])
+  // How often the birth month's section changed the height of what stands
+  // above the guardians.
+  const [births, setBirths] = useState(0)
+  const birthArranged = useCallback(() => {
+    setBirths(count => count + 1)
+    rearranged()
+  }, [rearranged])
 
   const changes = changesOf(saved, draft)
   const changed = Object.keys(changes).length > 0
+  const problem = problemOf(saved, draft)
+  const shownError = error ?? problem
+  const note = done && !changed ? lstrings.player_settings_saved : undefined
+  const lines = `${shownError ?? ''} ${note ?? ''}`
+  const movedByLines = useMovedTransition(lines)
+  const movedByBirth = useMovedTransition(`${lines} ${births}`)
+
   const edit = (next: Partial<Draft>): void => {
     if (busy) return
-    setDraft({ ...draft, ...next })
+    const edited = { ...draft, ...next }
+    setDraft(edited)
     setDone(false)
+    if (note != null || (error ?? problemOf(saved, edited)) !== shownError)
+      rearranged()
   }
 
   const save = (): void => {
     setBusy(true)
     setError(undefined)
+    if (error != null) rearranged()
     const stored: Promise<{ saved: Saved; entry?: RosterEntry }> =
       teamId == null
         ? client
@@ -169,6 +320,7 @@ export function PlayerSettingsTab(
         setSaved(now)
         setDraft(draftOf(now))
         setDone(true)
+        rearranged()
         onSaved?.({ bats: now.bats, throws: now.throws }, entry)
       })
       .catch((caught: unknown) => {
@@ -177,6 +329,7 @@ export function PlayerSettingsTab(
             ? caught.message
             : lstrings.player_settings_cannot_save
         )
+        rearranged()
       })
       .finally(() => {
         setBusy(false)
@@ -188,30 +341,15 @@ export function PlayerSettingsTab(
       ? { name: 'hidden', hands: 'edit', jersey: false, positions: false }
       : {
           name: draft.name == null ? 'hidden' : 'edit',
-          hands: saved?.ownIdentity === true ? 'readOnly' : 'edit',
+          hands: saved.ownIdentity === true ? 'readOnly' : 'edit',
           jersey: true,
           positions: true
         }
-  const value: PlayerFormValue = {
-    firstName: draft.name?.firstName ?? '',
-    lastName: draft.name?.lastName ?? '',
-    jersey: draft.jersey,
-    throws: draft.throws,
-    bats: draft.bats,
-    positions: draft.positions
-  }
-  // A jersey stored before the form checked jerseys is the player's until
-  // somebody changes it: only an edited one is held to the digits rule.
-  const problem = playerFormError(
-    { ...value, jersey: 'jersey' in changes ? value.jersey : '' },
-    { nameRequired: draft.name != null }
-  )
-
   return (
     <View style={styles.sections}>
       <Card style={styles.form}>
         <PlayerForm
-          value={value}
+          value={formValueOf(draft)}
           fields={fields}
           disabled={busy}
           onChange={next => {
@@ -232,41 +370,130 @@ export function PlayerSettingsTab(
           }}
         />
 
-        {(error ?? (changed ? problem : undefined)) != null && (
-          <Text style={styles.error}>{error ?? problem}</Text>
-        )}
-        {done && !changed && (
-          <Text style={styles.muted}>{lstrings.player_settings_saved}</Text>
-        )}
+        <Lines
+          error={shownError}
+          note={note}
+          gapBefore={theme.rem(theme.spaceMdRem)}
+        />
 
-        <Button
-          label={lstrings.player_settings_save}
-          accessibilityLabel={lstrings.player_settings_save}
-          busy={busy}
-          disabled={!changed || problem != null}
-          onPress={save}
-        />
+        <Animated.View layout={movedByLines}>
+          <Button
+            label={lstrings.player_settings_save}
+            accessibilityLabel={lstrings.player_settings_save}
+            busy={busy}
+            disabled={!changed || problem != null}
+            onPress={save}
+          />
+        </Animated.View>
       </Card>
-      <BirthMonthSection client={client} userId={userId} />
+      <BirthMonthSection
+        client={client}
+        userId={userId}
+        layout={movedByLines}
+        onArranged={birthArranged}
+      />
       {teamId != null && saved.ownIdentity !== true && (
-        <GuardiansSection
-          client={client}
-          teamId={teamId}
-          userId={userId}
-          playerName={saved.shortName}
-        />
+        <Animated.View layout={movedByBirth}>
+          <GuardiansSection
+            client={client}
+            teamId={teamId}
+            userId={userId}
+            playerName={saved.shortName}
+            onArranged={rearranged}
+          />
+        </Animated.View>
       )}
     </View>
   )
 }
 
+/** The draft as the player form holds it. */
+function formValueOf(draft: Draft): PlayerFormValue {
+  return {
+    firstName: draft.name?.firstName ?? '',
+    lastName: draft.name?.lastName ?? '',
+    jersey: draft.jersey,
+    throws: draft.throws,
+    bats: draft.bats,
+    positions: draft.positions
+  }
+}
+
+/** Why the changes cannot be sent, if there are any and they cannot. */
+function problemOf(saved: Saved, draft: Draft): string | undefined {
+  const changes = changesOf(saved, draft)
+  if (Object.keys(changes).length === 0) return undefined
+  const value = formValueOf(draft)
+  // A jersey stored before the form checked jerseys is the player's until
+  // somebody changes it: only an edited one is held to the digits rule.
+  return playerFormError(
+    { ...value, jersey: 'jersey' in changes ? value.jersey : '' },
+    { nameRequired: draft.name != null }
+  )
+}
+
+/**
+ * An error and a note in a card, each coming and going with its gap, and one
+ * text leaving as another takes its place.
+ */
+function Lines(props: {
+  error?: string
+  note?: string
+  gapBefore?: number
+  gapAfter?: number
+  leavesAtOnce?: boolean
+}): React.ReactElement {
+  const { error, note, ...reveal } = props
+  const styles = getStyles(useTheme())
+  const lines = useMemo(
+    () => [
+      ...(error == null ? [] : [{ text: error, isError: true }]),
+      ...(note == null ? [] : [{ text: note, isError: false }])
+    ],
+    [error, note]
+  )
+  const { entries, gone } = useLeaving(lines, lineKey)
+  return (
+    <>
+      {entries.map(({ key, item, shown, fresh }) => (
+        <Reveal
+          key={key}
+          {...reveal}
+          shown={shown}
+          appear={fresh}
+          onGone={() => {
+            gone(key)
+          }}
+        >
+          <Text
+            accessibilityRole={item.isError ? 'alert' : undefined}
+            style={item.isError ? styles.error : styles.muted}
+          >
+            {item.text}
+          </Text>
+        </Reveal>
+      ))}
+    </>
+  )
+}
+
+const lineKey = (line: { text: string; isError: boolean }): string =>
+  `${line.isError ? 'error' : 'note'} ${line.text}`
+
 /** A month and a year of birth, never a day, with the age it makes today. */
 function BirthMonthSection(props: {
   client: TeamStationClient
   userId: string
-}): React.ReactElement | null {
-  const { client, userId } = props
-  const styles = getStyles(useTheme())
+  /** Its own move, when what is above it comes or goes (`Reveal`). */
+  layout?: BaseAnimationBuilder
+  /** It came, or a line in it came or went. */
+  onArranged: () => void
+}): React.ReactElement {
+  const { client, userId, layout, onArranged } = props
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(theme.spaceMdRem)
+  const reduced = useMotionPreference(true)
   /** Undefined while loading, and for somebody not shown it at all. */
   const [saved, setSaved] = useState<BirthMonth | null | undefined>(undefined)
   const [month, setMonth] = useState<number | null>(null)
@@ -292,14 +519,14 @@ function BirthMonthSection(props: {
         setMayClear(player.mayClearAge)
         setBand(player.ageBand ?? 'unknown')
         show(parseBirthMonth(player.birthMonth) ?? null)
+        onArranged()
       })
       .catch(() => undefined)
     return () => {
       live = false
     }
-  }, [client, userId])
-
-  if (saved === undefined) return null
+  }, [client, userId, onArranged])
+  const moved = useMovedTransition(`${error ?? ''} ${note ?? ''}`)
 
   const thisYear = new Date().getUTCFullYear()
   const changed =
@@ -308,6 +535,7 @@ function BirthMonthSection(props: {
     setBusy(true)
     setError(undefined)
     setNote(undefined)
+    if (error != null || note != null) onArranged()
     client
       .setAge(userId, birth)
       .then(answer => {
@@ -318,6 +546,7 @@ function BirthMonthSection(props: {
             ? lstrings.player_birth_cleared
             : lstrings.player_birth_saved
         )
+        onArranged()
       })
       .catch((caught: unknown) => {
         setError(
@@ -325,28 +554,46 @@ function BirthMonthSection(props: {
             ? caught.message
             : lstrings.player_settings_cannot_save
         )
+        onArranged()
       })
       .finally(() => {
         setBusy(false)
       })
   }
+  const choose = (next: { month?: number; year?: number }): void => {
+    if (next.month != null) setMonth(next.month)
+    if (next.year != null) setYear(next.year)
+    setNote(undefined)
+    if (note != null) onArranged()
+  }
 
   return (
-    <View style={styles.section}>
+    <Reveal
+      shown={saved !== undefined}
+      leavesAtOnce
+      gapBefore={theme.rem(theme.spaceLgRem)}
+      layout={layout}
+      style={styles.section}
+    >
       <SectionHeader title={lstrings.player_birth} />
       <Card style={styles.form}>
-        <Text style={styles.muted}>
-          {saved == null
-            ? band === 'adult'
-              ? lstrings.player_birth_adult
-              : lstrings.player_birth_none
-            : sprintf(
-                lstrings.player_birth_shown,
-                monthName(saved.month),
-                saved.year,
-                ageOn(saved.year, saved.month, new Date())
-              )}
-        </Text>
+        <Lines
+          note={
+            saved == null
+              ? band === 'adult'
+                ? lstrings.player_birth_adult
+                : lstrings.player_birth_none
+              : sprintf(
+                  lstrings.player_birth_shown,
+                  monthName(saved.month),
+                  saved.year,
+                  ageOn(saved.year, saved.month, new Date())
+                )
+          }
+          gapAfter={gap}
+          // Private: with Reduce Motion on, a fade would outlast the form.
+          leavesAtOnce={reduced}
+        />
         <Text style={styles.muted}>{lstrings.player_birth_detail}</Text>
         {/*
          * A guardian changes an age the person gave, among the bands a
@@ -372,8 +619,7 @@ function BirthMonthSection(props: {
                   on={month === number}
                   disabled={busy}
                   onPress={() => {
-                    setMonth(number)
-                    setNote(undefined)
+                    choose({ month: number })
                   }}
                 />
               ))}
@@ -390,8 +636,7 @@ function BirthMonthSection(props: {
                 on={false}
                 disabled={busy || year <= EARLIEST_YEAR}
                 onPress={() => {
-                  setYear(year - 1)
-                  setNote(undefined)
+                  choose({ year: year - 1 })
                 }}
               />
               <Text
@@ -407,34 +652,34 @@ function BirthMonthSection(props: {
                 on={false}
                 disabled={busy || year >= thisYear}
                 onPress={() => {
-                  setYear(year + 1)
-                  setNote(undefined)
+                  choose({ year: year + 1 })
                 }}
               />
             </View>
 
-            {error != null && <Text style={styles.error}>{error}</Text>}
-            {note != null && <Text style={styles.muted}>{note}</Text>}
-            <Button
-              label={lstrings.player_birth_save}
-              accessibilityLabel={lstrings.player_birth_save}
-              busy={busy}
-              disabled={!changed}
-              onPress={() => {
-                if (month != null) send({ year, month })
-              }}
-            />
-            {mayClear && (
+            <Lines error={error} note={note} gapBefore={gap} />
+            <Animated.View layout={moved} style={styles.form}>
               <Button
-                label={lstrings.player_birth_clear}
-                accessibilityLabel={lstrings.player_birth_clear}
-                kind="text"
-                disabled={busy || band === 'unknown'}
+                label={lstrings.player_birth_save}
+                accessibilityLabel={lstrings.player_birth_save}
+                busy={busy}
+                disabled={!changed}
                 onPress={() => {
-                  send(null)
+                  if (month != null) send({ year, month })
                 }}
               />
-            )}
+              {mayClear && (
+                <Button
+                  label={lstrings.player_birth_clear}
+                  accessibilityLabel={lstrings.player_birth_clear}
+                  kind="text"
+                  disabled={busy || band === 'unknown'}
+                  onPress={() => {
+                    send(null)
+                  }}
+                />
+              )}
+            </Animated.View>
           </>
         ) : (
           <Text style={styles.muted}>
@@ -444,7 +689,7 @@ function BirthMonthSection(props: {
           </Text>
         )}
       </Card>
-    </View>
+    </Reveal>
   )
 }
 
@@ -456,18 +701,65 @@ function monthName(month: number): string {
   return (lstrings as Record<string, string>)[`month_${month}`] ?? String(month)
 }
 
+const NO_GUARDIANS: Guardian[] = []
+
+const guardianKey = (guardian: Guardian): string => guardian.userId
+
+/** `Guardian · pat@example.test`. */
+const guardianDetail = (guardian: Guardian): string =>
+  [kindLabel(guardian.kind), guardian.email]
+    .filter(item => item != null)
+    .join(' \u00b7 ')
+
+/** One of the player's guardians, coming to and leaving a list on show. */
+function GuardianRow(props: {
+  guardian: Guardian
+  shown: boolean
+  appear: boolean
+  /**
+   * What the rows above it say. Only a change of theirs moves it: one below
+   * can shorten the page enough to scroll it, which is no move of its own.
+   */
+  above: string
+  onGone: () => void
+}): React.ReactElement {
+  const { guardian, above, ...row } = props
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const reduced = useMotionPreference(true)
+  const moved = useMovedTransition(above)
+  return (
+    <Reveal
+      {...row}
+      leavesAtOnce={reduced}
+      gapAfter={theme.rem(theme.spaceMdRem)}
+      layout={moved}
+    >
+      <Text style={styles.name}>{guardian.name}</Text>
+      <Text style={styles.muted}>{guardianDetail(guardian)}</Text>
+    </Reveal>
+  )
+}
+
 /**
  * The player's guardians and adult family members, and the way to change
- * them: `GuardiansModal`.
+ * them: `GuardiansModal`. One taken off there shrinks and fades away, as the
+ * viewer may still see them; the whole form goes at once with the right to
+ * (`PlayerSettingsTab`).
  */
 function GuardiansSection(props: {
   client: TeamStationClient
   teamId: string
   userId: string
   playerName: string
+  /** What its card lists came, went or changed. */
+  onArranged: () => void
 }): React.ReactElement {
-  const { client, teamId, userId, playerName } = props
-  const styles = getStyles(useTheme())
+  const { client, teamId, userId, playerName, onArranged } = props
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(theme.spaceMdRem)
+  const reduced = useMotionPreference(true)
   const [guardians, setGuardians] = useState<Guardian[] | undefined>(undefined)
   const [failed, setFailed] = useState(false)
   const [open, setOpen] = useState(false)
@@ -477,46 +769,85 @@ function GuardiansSection(props: {
     client
       .guardians(teamId, userId)
       .then(list => {
-        if (live) setGuardians(list)
+        if (!live) return
+        setGuardians(list)
+        onArranged()
       })
       .catch(() => {
-        if (live) setFailed(true)
+        if (!live) return
+        setFailed(true)
+        onArranged()
       })
     return () => {
       live = false
     }
-  }, [client, teamId, userId])
+  }, [client, teamId, userId, onArranged])
+  const listed = !failed && guardians != null ? guardians : NO_GUARDIANS
+  // Every change of the list, whose rows change the height above Manage.
+  const [changes, setChanges] = useState(0)
+  const moved = useMovedTransition(
+    `${failed} ${guardians == null} ${listed.length} ${changes}`
+  )
+  const rows = useLeaving(listed, guardianKey)
+  // Rows that come with the list come as part of it; only one that joins a
+  // list already drawn grows in on its own.
+  const wasListed = useRef(false)
+  useEffect(() => {
+    wasListed.current = listed.length > 0
+  })
 
   return (
     <View style={styles.section}>
       <SectionHeader title={lstrings.guardians_title} />
       <Card style={styles.form}>
-        {failed ? (
-          <Text style={styles.error}>{lstrings.guardians_cannot_load}</Text>
-        ) : guardians == null ? (
+        <Reveal shown={!failed && guardians == null} gapAfter={gap}>
           <Text style={styles.muted}>{lstrings.player_loading}</Text>
-        ) : guardians.length === 0 ? (
+        </Reveal>
+        <Reveal shown={failed} gapAfter={gap}>
+          <Text accessibilityRole="alert" style={styles.error}>
+            {lstrings.guardians_cannot_load}
+          </Text>
+        </Reveal>
+        <Reveal
+          shown={!failed && guardians != null && listed.length === 0}
+          gapAfter={gap}
+        >
           <Text style={styles.muted}>{lstrings.guardians_none}</Text>
-        ) : (
-          guardians.map(guardian => (
-            <View key={guardian.userId}>
-              <Text style={styles.name}>{guardian.name}</Text>
-              <Text style={styles.muted}>
-                {[kindLabel(guardian.kind), guardian.email]
-                  .filter(item => item != null)
-                  .join(' \u00b7 ')}
-              </Text>
-            </View>
-          ))
-        )}
-        <Button
-          label={lstrings.guardians_manage}
-          accessibilityLabel={lstrings.guardians_manage}
-          kind="secondary"
-          onPress={() => {
-            setOpen(true)
-          }}
-        />
+        </Reveal>
+        <Reveal
+          shown={listed.length > 0}
+          // Private: with Reduce Motion on, a fade would outlast the form.
+          leavesAtOnce={reduced}
+          gapAfter={gap}
+          style={styles.form}
+        >
+          {rows.entries.map(({ key, item: guardian, shown, fresh }, index) => (
+            <GuardianRow
+              key={key}
+              guardian={guardian}
+              shown={shown}
+              appear={fresh && wasListed.current}
+              above={rows.entries
+                .slice(0, index)
+                .filter(entry => entry.shown)
+                .map(({ item }) => `${item.name} ${guardianDetail(item)}`)
+                .join('\n')}
+              onGone={() => {
+                rows.gone(key)
+              }}
+            />
+          ))}
+        </Reveal>
+        <Animated.View layout={moved}>
+          <Button
+            label={lstrings.guardians_manage}
+            accessibilityLabel={lstrings.guardians_manage}
+            kind="secondary"
+            onPress={() => {
+              setOpen(true)
+            }}
+          />
+        </Animated.View>
       </Card>
       {open && (
         <GuardiansModal
@@ -524,7 +855,11 @@ function GuardiansSection(props: {
           teamId={teamId}
           playerId={userId}
           playerName={playerName}
-          onChanged={setGuardians}
+          onChanged={list => {
+            setGuardians(list)
+            setChanges(count => count + 1)
+            onArranged()
+          }}
           onClose={() => {
             setOpen(false)
           }}

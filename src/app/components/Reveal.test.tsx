@@ -1,14 +1,24 @@
 /* eslint-disable @typescript-eslint/unbound-method -- Retain accessibility functions for restoration. */
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import { afterEach, beforeEach, describe, it } from 'mocha'
+import React, { act, useLayoutEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, Platform, Text } from 'react-native'
+import {
+  AccessibilityInfo,
+  Platform,
+  Text,
+  TextInput,
+  View
+} from 'react-native'
 import {
   type BaseAnimationBuilder,
   LinearTransition
 } from 'react-native-reanimated'
 
+import { type FrameClock, installFrameClock } from '../../test/frameClock'
+import { ContentEase } from './contentEase'
 import { useMovedTransition } from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 
@@ -20,6 +30,23 @@ let host: HTMLDivElement
 async function wait(ms: number): Promise<void> {
   await act(async () => {
     await new Promise(resolve => setTimeout(resolve, ms))
+  })
+}
+
+/**
+ * Time that passes only as a test says (`pass`), the frames and the date
+ * alike: however long a machine takes over a line, an ease is where the test
+ * left it.
+ */
+let frames: FrameClock | undefined
+function holdTime(): void {
+  frames = installFrameClock(performance.now())
+  mock.timers.enable({ apis: ['Date'], now: Date.now() })
+}
+async function pass(ms: number): Promise<void> {
+  await act(async () => {
+    frames!.advance(ms)
+    mock.timers.tick(ms)
   })
 }
 
@@ -127,6 +154,9 @@ afterEach(async () => {
     root?.unmount()
   })
   root = undefined
+  frames?.restore()
+  frames = undefined
+  mock.timers.reset()
   AccessibilityInfo.isReduceMotionEnabled = query
   AccessibilityInfo.addEventListener = subscribe
 })
@@ -638,6 +668,180 @@ describe('Reveal, on the phones', () => {
   })
 })
 
+describe('Reveal, under a pinned head on the phones', () => {
+  let restore: () => void = () => undefined
+  let told: Array<[change: number, ms: number]> = []
+  const hear = (change: number, ms: number): void => {
+    told.push([change, ms])
+  }
+  let toggle: (shown: boolean) => void = () => undefined
+  beforeEach(holdTime)
+  afterEach(() => {
+    restore()
+  })
+
+  function phone(heights: Record<string, number>): void {
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    told = []
+  }
+
+  it('H1 tells the head once of each change of its height, as it starts', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 52 }
+    phone(heights)
+    const view = (shown: boolean, resizes: boolean): React.ReactElement => (
+      <ContentEase.Provider value={hear}>
+        <Reveal testID="r" shown={shown} resizes={resizes} gapBefore={12}>
+          <Text>Field 1</Text>
+        </Reveal>
+      </ContentEase.Provider>
+    )
+    for (const resizes of [false, true]) {
+      heights.r = 52
+      told = []
+      await render(view(false, resizes))
+      expect(told).deep.equals([])
+      await render(view(true, resizes))
+      expect(told).deep.equals([[52, 220]])
+      await layOut(52)
+      await pass(320)
+      expect(told).to.have.length(1)
+      if (resizes) {
+        // A render that changes its children's height, eased from the old one.
+        heights.r = 80
+        await render(view(true, resizes))
+        await layOut(80)
+        await pass(320)
+        expect(told.slice(1)).deep.equals([[28, 220]])
+      }
+      told = []
+      await render(view(false, resizes))
+      expect(told).deep.equals([[-heights.r, 220]])
+      await pass(320)
+      expect(outer()).equals(null)
+      expect(told).to.have.length(1)
+    }
+  })
+
+  it('H2 tells of the rest when it turns back as it goes, and of a height its children took by themselves as it grew', async () => {
+    await prefer(false)
+    phone({ r: 100 })
+    const view = (shown: boolean): React.ReactElement => (
+      <ContentEase.Provider value={hear}>
+        <Reveal testID="r" shown={shown}>
+          <Text>Field 1</Text>
+        </Reveal>
+      </ContentEase.Provider>
+    )
+    await render(view(true))
+    expect(told).deep.equals([])
+    await render(view(false))
+    await pass(64)
+    await render(view(true))
+    expect(told).to.have.length(2)
+    expect(told[1][0]).greaterThan(0).and.lessThan(100)
+    await layOut(160)
+    expect(told).to.have.length(3)
+    expect(told[2][0]).greaterThan(60).and.lessThan(160)
+    await pass(320)
+    expect(told).to.have.length(3)
+  })
+
+  it('H3 tells nothing when it only fades, or leaves at once', async () => {
+    phone({ r: 40 })
+    const view = (
+      shown: boolean,
+      still: boolean,
+      leavesAtOnce: boolean
+    ): React.ReactElement => (
+      <ContentEase.Provider value={hear}>
+        <Reveal
+          testID="r"
+          shown={shown}
+          still={still}
+          leavesAtOnce={leavesAtOnce}
+        >
+          <Text>Field 1</Text>
+        </Reveal>
+      </ContentEase.Provider>
+    )
+    for (const [reduced, still, leavesAtOnce] of [
+      [true, false, false],
+      [false, true, false],
+      [false, false, true]
+    ] as const) {
+      await prefer(reduced)
+      await render(view(true, still, leavesAtOnce))
+      await render(view(false, still, leavesAtOnce))
+      await pass(48)
+      if (!leavesAtOnce) {
+        await render(view(true, still, leavesAtOnce))
+        await pass(48)
+      }
+      expect(told).deep.equals([])
+    }
+  })
+
+  it('H4 passes on what one inside it tells, once, and nothing once it goes itself', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 100, in: 30 }
+    phone(heights)
+    function Inside(): React.ReactElement {
+      const [shown, setShown] = useState(false)
+      toggle = setShown
+      return (
+        <Reveal testID="in" shown={shown}>
+          <Text>Guardian</Text>
+        </Reveal>
+      )
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <ContentEase.Provider value={hear}>
+        <Reveal testID="r" shown={shown}>
+          <Inside />
+        </Reveal>
+      </ContentEase.Provider>
+    )
+    const turn = async (shown: boolean): Promise<void> => {
+      await act(async () => {
+        toggle(shown)
+      })
+    }
+    // Growing itself, it eases on after the one inside, frame by frame, and
+    // tells of none of those frames.
+    await render(view(false))
+    await render(view(true))
+    await turn(true)
+    expect(told).deep.equals([
+      [100, 220],
+      [30, 440]
+    ])
+    for (const height of [105, 118, 130]) {
+      heights.r = height
+      await layOut(height)
+      await pass(16)
+    }
+    await pass(512)
+    expect(told).to.have.length(2)
+    expect(heightOf()).equals('auto')
+    // Standing as tall as they are, it changes just as the one inside does.
+    told = []
+    await turn(false)
+    expect(told).deep.equals([[-30, 220]])
+    await pass(320)
+    // Going, it takes the one inside with it.
+    told = []
+    await render(view(false))
+    await turn(true)
+    expect(told).deep.equals([[-130, 220]])
+  })
+})
+
 describe('Reveal, still', () => {
   it('only fades, where it stands: it never grows, shrinks or eases a new height, and goes at once, fading over the page', async () => {
     await prefer(false)
@@ -722,6 +926,132 @@ describe('Reveal, with Reduce Motion on', () => {
     )
     expect(outer()).equals(null)
     expect(gone).equals(1)
+  })
+})
+
+describe('Reveal, leaving at once', () => {
+  const SECRET = 'pat@example.test'
+  let restore: () => void = () => undefined
+  beforeEach(holdTime)
+  afterEach(() => {
+    restore()
+  })
+
+  /** What the document says in each commit, texts and typed values alike. */
+  const drawnNow = (): string =>
+    [
+      document.body.textContent ?? '',
+      ...[...document.querySelectorAll('input')].map(input => input.value)
+    ].join(' ')
+  function EachCommit({ seen }: { seen: string[] }): null {
+    useLayoutEffect(() => {
+      seen.push(drawnNow())
+    })
+    return null
+  }
+
+  for (const reduced of [false, true])
+    it(`V1 draws nothing of its children from the commit that turns it off, with Reduce Motion ${reduced ? 'on' : 'off'}`, async () => {
+      await prefer(reduced)
+      restore = laidOutAsDrawn({ r: 40 })
+      let gone = 0
+      const seen: string[] = []
+      const view = (shown: boolean): React.ReactElement => (
+        <View>
+          <Reveal
+            testID="r"
+            shown={shown}
+            leavesAtOnce
+            onGone={() => {
+              gone++
+            }}
+          >
+            <Text>{SECRET}</Text>
+            <TextInput
+              value={`typed ${SECRET}`}
+              onChangeText={() => undefined}
+            />
+          </Reveal>
+          <EachCommit seen={seen} />
+        </View>
+      )
+      await render(view(true))
+      expect(seen.at(-1)).includes(`typed ${SECRET}`)
+      seen.length = 0
+      await render(view(false))
+      expect(seen).to.have.length(1)
+      expect(seen[0]).not.includes(SECRET)
+      expect(outer()).equals(null)
+      expect(gone).equals(1)
+      await pass(16)
+      expect(drawnNow()).not.includes(SECRET)
+      await pass(304)
+      expect(gone).equals(1)
+    })
+
+  it('V2 leaves no copy of its children when a view that holds it is removed with Reduce Motion on', async () => {
+    await prefer(true)
+    restore = laidOutAsDrawn({ r: 40 })
+    const view = (held: boolean, leavesAtOnce: boolean): React.ReactElement => (
+      <View>
+        {held && (
+          <View>
+            <Reveal testID="r" leavesAtOnce={leavesAtOnce}>
+              <Text>{SECRET}</Text>
+            </Reveal>
+          </View>
+        )}
+      </View>
+    )
+    // Without it, the fade a phone's has puts what it drew back on the page.
+    const web = onPhone()
+    const drawn = restore
+    restore = () => {
+      web()
+      drawn()
+    }
+    await render(view(true, false))
+    await render(view(false, false))
+    await pass(16)
+    expect(document.body.textContent).includes(SECRET)
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    document.body.replaceChildren()
+
+    await render(view(true, true))
+    await render(view(false, true))
+    expect(document.body.textContent).not.includes(SECRET)
+    await pass(16)
+    expect(document.body.textContent).not.includes(SECRET)
+  })
+
+  it('V3 comes as any other does: growing as it fades in, or fading in with Reduce Motion on', async () => {
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown} leavesAtOnce>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    await prefer(false)
+    await render(view(false))
+    await render(view(true))
+    expect(heightOf()).equals('0px')
+    expect(opacityOf()).equals(0)
+    await layOut(52)
+    await pass(80)
+    expect(parseFloat(heightOf())).greaterThan(0).and.lessThan(52)
+    await pass(304)
+    expect(heightOf()).equals('auto')
+    expect(opacityOf()).equals(1)
+
+    await prefer(true)
+    await render(view(false))
+    await render(view(true))
+    await pass(48)
+    // Reanimated's own fade, by its name in the page's stylesheet.
+    expect(outer()!.style.animationName).includes('FadeIn')
+    expect(heightOf()).equals('')
   })
 })
 

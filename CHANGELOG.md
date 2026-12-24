@@ -150,6 +150,7 @@
 - fixed: Safari on iPhone: a live game's angle grid starts playing soon after going full screen or a scrub, instead of seconds late or not at all
 - changed: TeamStation and TS Cameraman for Android build their releases with R8 in full mode, so their code is optimized and obfuscated
 - fixed: On iPhone and Android, Build works again as soon as a schedule build is canceled, instead of a few seconds later
+- fixed: A player's settings ask again when the server is busy or the signal drops, and offer Try again when they still cannot load
 
 ## 1.6.2 (2026-12-18)
 
