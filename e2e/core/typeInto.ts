@@ -14,7 +14,7 @@ const wait = async (ms: number): Promise<void> => {
 }
 
 /** The driver's raw hierarchy, as text, or nothing when this device has none. */
-async function hierarchyText(device: any): Promise<string | undefined> {
+export async function hierarchyText(device: any): Promise<string | undefined> {
   if (typeof device.hierarchyRaw !== 'function') return undefined
   try {
     const raw = await device.hierarchyRaw()
