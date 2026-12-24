@@ -301,3 +301,27 @@ describe('persistent dictated player creation', () => {
     expect(sheet.draft).equals(draft)
   })
 })
+
+describe('Practice Scoring dictated players', () => {
+  for (const local of [false, true])
+    it(
+      local
+        ? 'keeps a named player for this game alone in practice'
+        : 'leaves a named player on the team in a real game',
+      async () => {
+        const draft = scoringSession(gameFixture)
+        const result = await createDictatedPlayers(
+          draft,
+          [{ type: 'addPlayer', side: 'home', name: 'Alex Lee', jersey: '17' }],
+          rosterSituation(draft),
+          async (_teamId, player) => await guestCreator(7001)('home', player),
+          undefined,
+          undefined,
+          undefined,
+          local ? { local } : undefined
+        )
+        if ('problem' in result) throw new Error(result.problem)
+        expect(result.draft.gameData.players[7001].local).equals(local)
+      }
+    )
+})
