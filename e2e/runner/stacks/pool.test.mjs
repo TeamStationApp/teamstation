@@ -16,6 +16,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { gunzipSync, gzipSync } from 'node:zlib'
 
 import {
@@ -126,6 +127,9 @@ import {
   USAGE,
   validBucket,
   validIp,
+  VIEWPORT_PROBE,
+  VIEWPORT_PROBE_PREPARE,
+  VIEWPORT_PROBE_START,
   webEnvOf,
   writePrivate,
   XAI_DICTATION
@@ -3363,7 +3367,7 @@ describe('an e2e stack', () => {
     }).catch(caught => caught)
     assert.equal(
       unknown.message,
-      'a stack is brought up with real-dictation, google-maps, real-model, real-push, stack-builds, log-collector, stream-publisher, rtmp-bench, not mail-capture'
+      'a stack is brought up with real-dictation, google-maps, real-model, real-push, stack-builds, log-collector, viewport-probe, stream-publisher, rtmp-bench, not mail-capture'
     )
     assert.deepEqual(calls, [])
     assert.deepEqual(posted(), [])
@@ -4414,6 +4418,7 @@ describe('the services a stack supplies', () => {
       [REAL_PUSH]: ['apns'],
       [STACK_BUILDS]: [],
       [LOG_COLLECTOR]: [],
+      [VIEWPORT_PROBE]: [],
       [STREAM_PUBLISHER]: [],
       [RTMP_BENCH]: []
     })
@@ -4656,13 +4661,18 @@ ${text}`
         STACK_BUILDS,
         REAL_MODEL,
         LOG_COLLECTOR,
+        VIEWPORT_PROBE,
         GOOGLE_MAPS,
         REAL_DICTATION,
         'mail-capture'
       ]),
       [REAL_MODEL, GOOGLE_MAPS, REAL_DICTATION]
     )
-    assert.deepEqual(keyedServices([STACK_BUILDS, LOG_COLLECTOR]), [])
+    assert.deepEqual(
+      keyedServices([STACK_BUILDS, LOG_COLLECTOR, VIEWPORT_PROBE]),
+      []
+    )
+    assert.deepEqual(serviceSecrets([VIEWPORT_PROBE], {}), {})
     // The streaming services need no secret, and still make a sweep's stack of their own.
     assert.deepEqual(
       keyedServices([STACK_BUILDS, STREAM_PUBLISHER, RTMP_BENCH]),
@@ -4700,7 +4710,7 @@ ${text}`
     }
     assert.doesNotMatch(
       plain,
-      /step "stack-builds|step "log-collector|<<'BUILDER'|npm run build\.logs|TS_SENTRY_DSN=|\/srv\/e2e\/web|step "the stack builder|step "the log collector/
+      /viewportProbe|step "viewport-probe|step "the viewport probe|step "stack-builds|step "log-collector|<<'BUILDER'|npm run build\.logs|TS_SENTRY_DSN=|\/srv\/e2e\/web|step "the stack builder|step "the log collector/
     )
     const both = render([STACK_BUILDS, LOG_COLLECTOR, REAL_MODEL])
     assert.doesNotThrow(() => execFileSync('bash', ['-n'], { input: both }))
@@ -4771,6 +4781,82 @@ ${text}`
       assert.throws(
         () => runShell(`healthy() { return 1; }\n${starts}`, dir),
         /Command failed/
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('stages the viewport probe pages in the web build just made, before the checkout goes to the service user, and starts no unit for them', () => {
+    const script = render([VIEWPORT_PROBE])
+    assert.doesNotThrow(() => execFileSync('bash', ['-n'], { input: script }))
+    const order = [
+      ' npm run build.web\n',
+      'node e2e/fixtures/viewportProbe/stage.mjs dist\n',
+      'chown -R teamstation:teamstation /srv/e2e/app\n',
+      'step "migrate"',
+      AFTER_RESTARTER,
+      '  step "the viewport probe pages"',
+      SERVICES_LINE,
+      '\nfi\n\nstep "caddy"'
+    ].map(text => {
+      assert.equal(script.split(text).length, 2, text)
+      return script.indexOf(text)
+    })
+    assert.deepEqual(
+      order,
+      [...order].sort((a, b) => a - b)
+    )
+    // Its own two steps and where the services line stands are all it adds.
+    const plain = render([])
+    const line = plain.slice(
+      plain.indexOf('  # The services the stack supplies'),
+      plain.indexOf('  step "the restart-api route"')
+    )
+    assert.equal(
+      script
+        .replace(VIEWPORT_PROBE_PREPARE, '')
+        .replace(VIEWPORT_PROBE_START, '')
+        .replace(line, ''),
+      plain.replace(line, '')
+    )
+  })
+
+  it("reports viewport-probe only when the scoring page is the probe's, and ends the deploy when it is missing or the app's own index", () => {
+    const script = render([VIEWPORT_PROBE])
+    const start = script.slice(
+      script.indexOf(AFTER_RESTARTER) + AFTER_RESTARTER.length,
+      script.indexOf('\nfi\n\nstep "caddy"')
+    )
+    assert.ok(start.startsWith('  step "the viewport probe pages"'))
+    const dir = mkdtempSync(join(tmpdir(), 'stack-probe-'))
+    const page = join(dir, 'dist', 'viewportProbe', 'scoring.html')
+    const refused = error => {
+      assert.match(
+        error.stderr,
+        /^viewport-probe: dist\/viewportProbe\/scoring\.html is not the probe's page$/m
+      )
+      assert.doesNotMatch(error.stdout, /services: /)
+      return true
+    }
+    try {
+      assert.throws(() => runShell(start, dir), refused)
+      const index =
+        '<!DOCTYPE html><html><body><script defer src="/app-0abc.js"></script></body></html>'
+      mkdirSync(join(dir, 'dist', 'viewportProbe'), { recursive: true })
+      writeFileSync(page, index)
+      assert.throws(() => runShell(start, dir), refused)
+      // The page the ref's own stage.mjs makes of that index.
+      writeFileSync(join(dir, 'dist', 'index.html'), index)
+      execFileSync(process.execPath, [
+        fileURLToPath(
+          new URL('../../fixtures/viewportProbe/stage.mjs', import.meta.url)
+        ),
+        join(dir, 'dist')
+      ])
+      assert.equal(
+        runShell(start, dir),
+        '== the viewport probe pages\nservices: ["mail-capture","viewport-probe"]\n'
       )
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -5012,6 +5098,9 @@ ${text}`
     assert.deepEqual(stackServices({}, {}, false, ' log-collector'), [
       LOG_COLLECTOR
     ])
+    assert.deepEqual(stackServices({}, {}, false, ' viewport-probe'), [
+      VIEWPORT_PROBE
+    ])
     for (const running of [undefined, '', ' mail-capture', 'stack-builds-old'])
       assert.deepEqual(stackServices({}, {}, false, running), [])
     // On the machine, from E2E_RUNNING.
@@ -5212,6 +5301,7 @@ ${text}`
       REAL_PUSH,
       STACK_BUILDS,
       LOG_COLLECTOR,
+      VIEWPORT_PROBE,
       STREAM_PUBLISHER,
       RTMP_BENCH
     ])

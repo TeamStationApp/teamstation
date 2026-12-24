@@ -139,9 +139,10 @@ export class StackSlots {
    * both. Only keyed services (pool.mjs keyedServices: a secret's, or
    * stream-publisher's and rtmp-bench's own stack) choose: a sweep brings
    * every one of its stacks up with the other services, which need no secret
-   * (stack-builds, log-collector), so those choose nothing. An item with a
-   * home (its per-stack app built for that stack alone) takes only its home
-   * while it is live, and waits for it; once it is retired, any eligible one.
+   * (stack-builds, log-collector, viewport-probe), so those choose nothing.
+   * An item with a home (its per-stack app built for that stack alone) takes
+   * only its home while it is live, and waits for it; once it is retired, any
+   * eligible one.
    */
   tryTake(item) {
     const wanted = item.services ?? []

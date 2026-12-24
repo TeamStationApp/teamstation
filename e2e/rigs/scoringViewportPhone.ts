@@ -263,10 +263,10 @@ export async function nativeFooterRows(
 }
 
 /**
- * The probe pages are copied into the stack's web build by
- * `e2e/fixtures/viewportProbe/stage.mjs`; nothing in `stack up` does it. On a
- * stack nobody staged, `/viewportProbe/*.html` is the app's own index.html
- * (the single-page fallback), and a phone opening it only lands on the app.
+ * The probe pages are in the web build of a stack brought up with the
+ * `viewport-probe` service. On any other stack, `/viewportProbe/*.html` is
+ * the app's own index.html (the single-page fallback), and a phone opening it
+ * only lands on the app.
  * Checked from this machine before a phone is asked to open one.
  */
 export async function requireStagedProbe(origin: string): Promise<void> {
@@ -284,7 +284,6 @@ export async function requireStagedProbe(origin: string): Promise<void> {
   if (missing.length > 0)
     throw new BlockedError(
       `The viewport probe is not staged on ${origin} (${missing.join(', ')} served as the app). ` +
-        'On the stack droplet, as the service user in its checkout: ' +
-        'node e2e/fixtures/viewportProbe/stage.mjs dist'
+        'Bring the stack up with --services viewport-probe'
     )
 }

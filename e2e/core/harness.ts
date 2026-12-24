@@ -297,6 +297,7 @@ export const POOL_SERVICES = [
   'reverse-proxy',
   'log-collector',
   'stack-builds',
+  'viewport-probe',
   'real-push',
   // The stack's publisher machine and its synthetic cameras.
   'stream-publisher',

@@ -5506,7 +5506,7 @@ describe('a sweep', () => {
     }
   })
 
-  it('brings every stack up with stack-builds and log-collector when items declare them, making no stack for them, and one more for real-model, with them too', async () => {
+  it('brings every stack up with stack-builds, log-collector and viewport-probe when items declare them, making no stack for them, and one more for real-model, with them too', async () => {
     const anthropic = 'anthropic-model-key-value-66'
     const scenarios = [
       scenario('messaging/history-recovery/segments#automatic-recovery', {
@@ -5515,6 +5515,9 @@ describe('a sweep', () => {
       }),
       scenario('platform/observability/web-errors#collector-cors', {
         services: ['log-collector']
+      }),
+      scenario('scoring/layout/side-column#ipad', {
+        services: ['viewport-probe']
       }),
       scenario('account/settings/cancel-audit#date-range')
     ]
@@ -5549,10 +5552,10 @@ describe('a sweep', () => {
         ups: deps.ups.map(row => [row.services ?? [], row.secrets ?? {}])
       }
     }
-    // One plain stack, brought up with both: no stack for either.
+    // One plain stack, brought up with all three: no stack for any.
     assert.deepEqual(await sweepWith([]), {
       code: 0,
-      ups: [[['stack-builds', 'log-collector'], {}]]
+      ups: [[['stack-builds', 'log-collector', 'viewport-probe'], {}]]
     })
     assert.ok(
       said.includes(
@@ -5560,7 +5563,7 @@ describe('a sweep', () => {
       ),
       said.join('\n')
     )
-    // With real-model: one stack more, brought up with it on the caller's key and with both.
+    // With real-model: one stack more, brought up with it on the caller's key and with all three.
     const model = await sweepWith(
       [
         scenario('assistant/chat/real-model#off-topic-declined-with-no-tool', {
@@ -5573,9 +5576,12 @@ describe('a sweep', () => {
     assert.deepEqual(model, {
       code: 0,
       ups: [
-        [['stack-builds', 'log-collector'], {}],
-        [['stack-builds', 'log-collector'], {}],
-        [['real-model', 'stack-builds', 'log-collector'], { anthropic }]
+        [['stack-builds', 'log-collector', 'viewport-probe'], {}],
+        [['stack-builds', 'log-collector', 'viewport-probe'], {}],
+        [
+          ['real-model', 'stack-builds', 'log-collector', 'viewport-probe'],
+          { anthropic }
+        ]
       ]
     })
     // A full sweep's --names: the plain stacks, real-dictation's, google-maps' and real-model's; one short blocks naming the set.
