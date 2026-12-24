@@ -414,8 +414,33 @@ export async function openFalconsSettings(
   await m.scrollUntilVisible({ element: { text: 'Create Player' } })
 }
 
-/** The scoring caret is the surface's accent; the app theme's is iOS blue. */
-export const SCORING_CARET: Array<[number, number, number]> = [[52, 211, 153]]
+type Rgb = [number, number, number]
+
+/**
+ * `color` as it is drawn at each of `alphas` over `under`. iOS fades its
+ * caret in and out: a screenshot taken mid-fade holds the caret's colour
+ * blended into the field's (row E7 on an iPhone caught the scoring accent
+ * at about a quarter over the dark input, never at full).
+ */
+export function fadesOver(
+  color: Rgb,
+  under: Rgb,
+  alphas: number[] = [0.25, 0.5, 0.75, 1]
+): Rgb[] {
+  return alphas.map(
+    alpha =>
+      color.map((channel, i) =>
+        Math.round(under[i] + alpha * (channel - under[i]))
+      ) as Rgb
+  )
+}
+
+/**
+ * The scoring caret is the surface's accent (`#34d399`), seen at any point
+ * of its fade over the scoring input (`#243b30`); the app theme's is iOS
+ * blue.
+ */
+export const SCORING_CARET: Rgb[] = fadesOver([52, 211, 153], [36, 59, 48])
 export const APP_CARET: Array<[number, number, number]> = [[67, 107, 240]]
 
 /**
