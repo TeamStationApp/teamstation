@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 
-import { type Kysely, sql } from 'kysely'
+import { type Kysely, type Selectable, sql, type Transaction } from 'kysely'
 
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
 import {
@@ -21,9 +21,10 @@ import { replayPlays, storedRecordOf } from '../../common/scoring/gumbo'
 import { forPlayback } from '../../common/scoring/playbackTimes'
 import { radarPacket } from '../../common/scoring/radarSpeeds'
 import { scoreboardOfGame } from '../../common/scoring/scoreboardOf'
+import type { SessionContext, StoredGame } from '../../common/scoring/session'
 import type { GamePlay } from '../../common/scoring/state'
 import type { NameOf } from '../../common/scoring/storedNames'
-import type { Database } from '../db/database'
+import type { Database, ScoreboardLogTable } from '../db/database'
 import { readSnapshot } from '../db/readSnapshot'
 import { atBatOf } from '../events/atBatInProgress'
 import { namedScoringGame } from '../scoring/openRow'
@@ -80,87 +81,133 @@ export async function computeBoardTimeline(
 ): Promise<BoardTimeline | undefined> {
   // One snapshot: the version and everything it stands for, read together, so
   // a timeline is never cached under a version newer or older than its data.
-  const read = await readSnapshot(db, async trx => {
-    const parts = await versionParts(trx, gameId)
-    if (parts == null) return undefined
-    const game = await trx
-      .selectFrom('games')
-      .innerJoin('teams as home', 'home.id', 'games.home_team_id')
-      .innerJoin('teams as away', 'away.id', 'games.away_team_id')
-      .select([
-        'games.home_team_id',
-        'games.away_team_id',
-        'games.start_at',
-        'games.currentPlay',
-        'games.pregame',
-        'home.name as homeTeam',
-        'away.name as awayTeam'
-      ])
-      .where('games.id', '=', gameId)
-      .executeTakeFirst()
-    if (game == null) return undefined
-    const plays = await trx
-      .selectFrom('events')
-      .select([
-        'atBatIndex',
-        'gumbo',
-        'startTime',
-        'endTime',
-        'awayScore',
-        'homeScore'
-      ])
-      .where('gameId', '=', gameId)
-      .orderBy('atBatIndex')
-      .execute()
-    const {
-      game: stored,
-      names: book,
-      scope
-    } = await namedScoringGame(
-      trx,
-      {
-        plays: plays.map(row => row.gumbo as GumboPlay),
-        // Before the first pitch, the pregame lineups, as `gameScopes`
-        // reads them: the scope kept under the stamp is the one every
-        // other reader of the game keeps.
-        currentPlay: atBatOf(game, plays.length > 0) as CurrentPlay | null
-      },
-      { gameId }
+  const read = await readSnapshot(
+    db,
+    async trx => await readBoardTimeline(trx, gameId)
+  )
+  return read == null ? undefined : replayBoardTimeline(gameId, read, log)
+}
+
+/** What a board timeline is replayed from, as one snapshot holds it. */
+export interface BoardTimelineRead {
+  version: string
+  game: { start_at: unknown; homeTeam: string; awayTeam: string }
+  /** The stored plays, named. */
+  plays: Array<{
+    atBatIndex: number
+    gumbo: unknown
+    startTime: unknown
+    endTime: unknown
+    awayScore: number | null
+    homeScore: number | null
+  }>
+  stored: StoredGame
+  /** Null when TeamStation scored nothing of the game. */
+  context: SessionContext | null
+  /** The scoreboard log, in time order. */
+  rows: Array<
+    Pick<
+      Selectable<ScoreboardLogTable>,
+      'at' | 'version' | 'publisher' | 'overrides' | 'cause' | 'radar'
+    >
+  >
+  names: NameOf
+}
+
+/**
+ * Everything a board timeline reads, on the snapshot given; undefined when
+ * there is no such game. The replay it is for asks the database nothing.
+ */
+export async function readBoardTimeline(
+  trx: Transaction<Database>,
+  gameId: string
+): Promise<BoardTimelineRead | undefined> {
+  const parts = await versionParts(trx, gameId)
+  if (parts == null) return undefined
+  const game = await trx
+    .selectFrom('games')
+    .innerJoin('teams as home', 'home.id', 'games.home_team_id')
+    .innerJoin('teams as away', 'away.id', 'games.away_team_id')
+    .select([
+      'games.home_team_id',
+      'games.away_team_id',
+      'games.start_at',
+      'games.currentPlay',
+      'games.pregame',
+      'home.name as homeTeam',
+      'away.name as awayTeam'
+    ])
+    .where('games.id', '=', gameId)
+    .executeTakeFirst()
+  if (game == null) return undefined
+  const plays = await trx
+    .selectFrom('events')
+    .select([
+      'atBatIndex',
+      'gumbo',
+      'startTime',
+      'endTime',
+      'awayScore',
+      'homeScore'
+    ])
+    .where('gameId', '=', gameId)
+    .orderBy('atBatIndex')
+    .execute()
+  const {
+    game: stored,
+    names: book,
+    scope
+  } = await namedScoringGame(
+    trx,
+    {
+      plays: plays.map(row => row.gumbo as GumboPlay),
+      // Before the first pitch, the pregame lineups, as `gameScopes`
+      // reads them: the scope kept under the stamp is the one every
+      // other reader of the game keeps.
+      currentPlay: atBatOf(game, plays.length > 0) as CurrentPlay | null
+    },
+    { gameId }
+  )
+  // The board's version holds the names it is named with, and the scope
+  // is kept under its stamp: the next check reads no play.
+  keepScope(gameId, parts.stamp, scope)
+  const version = versionOf(parts.base, book.digest)
+  const context =
+    stored.plays.length === 0 && stored.currentPlay == null
+      ? null
+      : await contextOf(trx, gameId, game, stored)
+  const rows = await trx
+    .selectFrom('scoreboard_log')
+    .select(['at', 'version', 'publisher', 'overrides', 'cause', 'radar'])
+    .where('game_id', '=', gameId)
+    // A late pitch alone does not change the board. An explicit exit
+    // reading always participates in the batter-row timeline.
+    .where(
+      sql<boolean>`(radar -> 'measurementOnly' is distinct from 'true'::jsonb or radar ? 'exitVelocity')`
     )
-    // The board's version holds the names it is named with, and the scope
-    // is kept under its stamp: the next check reads no play.
-    keepScope(gameId, parts.stamp, scope)
-    const version = versionOf(parts.base, book.digest)
-    const context =
-      stored.plays.length === 0 && stored.currentPlay == null
-        ? null
-        : await contextOf(trx, gameId, game, stored)
-    const rows = await trx
-      .selectFrom('scoreboard_log')
-      .select(['at', 'version', 'publisher', 'overrides', 'cause', 'radar'])
-      .where('game_id', '=', gameId)
-      // A late pitch alone does not change the board. An explicit exit
-      // reading always participates in the batter-row timeline.
-      .where(
-        sql<boolean>`(radar -> 'measurementOnly' is distinct from 'true'::jsonb or radar ? 'exitVelocity')`
-      )
-      .orderBy('at')
-      .orderBy('version')
-      .execute()
-    return {
-      version,
-      game,
-      plays: plays.map((row, index) => ({
-        ...row,
-        gumbo: stored.plays[index]
-      })),
-      stored,
-      context,
-      rows,
-      names: book.nameOf
-    }
-  })
-  if (read == null) return undefined
+    .orderBy('at')
+    .orderBy('version')
+    .execute()
+  return {
+    version,
+    game,
+    plays: plays.map((row, index) => ({
+      ...row,
+      gumbo: stored.plays[index]
+    })),
+    stored,
+    context,
+    rows,
+    names: book.nameOf
+  }
+}
+
+/** Every step of a game's board, from what `readBoardTimeline` read. */
+export function replayBoardTimeline(
+  gameId: string,
+  read: BoardTimelineRead,
+  log: (message: string) => void = () => undefined
+): BoardTimeline {
   const { game, plays, stored, context, names } = read
 
   const scoring: Array<{ at: number; state: GameScoreboard }> = []
@@ -323,7 +370,7 @@ export async function computeBoardTimeline(
  * merge; and, beside them, the stamp the game's scope is kept under
  * (`scopeStampOf`). Undefined for no game.
  */
-async function versionParts(
+export async function versionParts(
   db: Kysely<Database>,
   gameId: string
 ): Promise<{ base: string; stamp: string } | undefined> {
@@ -342,7 +389,7 @@ async function versionParts(
 }
 
 /** A version from its parts and the digest of the game's names. */
-function versionOf(base: string, digest: string): string {
+export function versionOf(base: string, digest: string): string {
   return `${base}:${digest.slice(0, 16)}`
 }
 
