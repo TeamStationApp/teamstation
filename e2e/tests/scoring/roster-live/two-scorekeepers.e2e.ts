@@ -35,6 +35,12 @@ import { scenarioState } from '../../../rigs/scenarioState'
  */
 const WIDTH = 402
 const HEIGHT = 874
+/** A box's vertical edges, as the page lays it out. */
+interface Edges {
+  top: number
+  bottom: number
+  height: number
+}
 const BANNER =
   'Someone else edited this roster. Saving may overwrite their changes. Cancel takes theirs.'
 
@@ -214,6 +220,24 @@ class Scorer {
     return await this.page.evaluate(() => {
       const node = document.querySelector('[data-testid="scoringNotice"]')
       return node == null ? null : String(node.textContent)
+    })
+  }
+
+  /**
+   * The rosters sheet's box and its footer bar's, outside what is leaving
+   * (a cross-fade keeps the old layer drawn, hidden).
+   */
+  async sheetBoxes(): Promise<{ sheet: Edges; bar: Edges }> {
+    return await this.page.evaluate(() => {
+      const box = (id: string): Edges => {
+        const node = [
+          ...document.querySelectorAll(`[data-testid="${id}"]`)
+        ].find(one => one.closest('[aria-hidden="true"]') == null)
+        if (node == null) throw new Error(`${id} is not shown`)
+        const { top, bottom, height } = node.getBoundingClientRect()
+        return { top, bottom, height }
+      }
+      return { sheet: box('Scoring sheet'), bar: box('Roster footer bar') }
     })
   }
 
@@ -451,6 +475,8 @@ export default defineHarness({
         const mine = await a.lineup()
         expect(mine).not.includes('Maldonado')
         expect(await a.saveDisabled()).equals(false)
+        // The sheet's box and its footer's, before the notice comes.
+        const still = await a.sheetBoxes()
         await b.openRosters()
         await b.dragAfter(0, 2)
         const theirs = await b.lineup()
@@ -477,6 +503,20 @@ export default defineHarness({
         expect(bar.bottom).closeTo(HEIGHT, 1)
         expect(bar.width).equals(WIDTH)
         expect(bar.fill).equals('rgb(255, 211, 77)')
+        // The notice lies over the sheet's bottom: nothing under it moved or
+        // resized, and the footer bar ends at or above the notice's top.
+        const over = await a.sheetBoxes()
+        for (const key of ['sheet', 'bar'] as const)
+          for (const edge of ['top', 'bottom', 'height'] as const)
+            expect(over[key][edge], `${key} ${edge}`).closeTo(
+              still[key][edge],
+              1
+            )
+        const noticeTop = await a.page.$eval(
+          '[data-testid="scoringNotice"]',
+          node => node.getBoundingClientRect().top
+        )
+        expect(over.bar.bottom).at.most(noticeTop + 1)
         await a.shot('roster-conflict-banner.png')
         await a.tap('Cancel')
         await a.page.waitForSelector('[aria-label="Save Rosters"]', {

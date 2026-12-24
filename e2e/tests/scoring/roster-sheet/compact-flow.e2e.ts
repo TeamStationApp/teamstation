@@ -399,9 +399,10 @@ export default defineHarness({
               expect(awayTab.width).closeTo(homeTab.width, 1)
               expect((await rect(s, '[aria-label="Lineup"]')).height).equals(36)
               expect(footer.bottom).at.most(height)
-              // The sheet ends above the notice band, reserved whether or
-              // not a notice shows: the footer sits on the band, not on the
-              // window's bottom.
+              // The notice band is drawn over the sheet's bottom, and the
+              // sheet pads its content clear of it whether or not a notice
+              // shows: the footer, not the sheet, ends on the band, not on
+              // the window's bottom.
               expect(height - footer.bottom).at.least(NOTICE_TEXT_AREA - 1)
               expect(height - footer.bottom - NOTICE_TEXT_AREA).lessThan(30)
               for (const label of ['Roster players', 'Batting lineup']) {

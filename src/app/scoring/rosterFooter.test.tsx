@@ -23,8 +23,9 @@ import {
   rosterModes,
   rosterPillModes
 } from './RosterEditor'
+import { NOTICE_TEXT_AREA } from './scoringControlStyle'
 import { copyState, initialScoringState } from './scoringMachine'
-import { ScoringSheetHeight } from './ScoringSheet'
+import { ScoringNoticeBand, ScoringSheetHeight } from './ScoringSheet'
 import type { ScoringSessionState } from './scoringTypes'
 
 let root: Root | undefined
@@ -404,6 +405,54 @@ describe('roster screen bottom bar and slider', function () {
     await render(<RosterEditor state={fresh()} onSave={() => undefined} />)
     const margin = testId('Roster footer bar')!.style.marginBottom
     expect(margin === '' ? 0 : Number.parseFloat(margin)).equals(0)
+  })
+
+  it('keeps the scorekeeper’s bar above a sheet’s notice band, lowering it into nothing, and the coach’s drop where there is none', async function () {
+    const bar = (): { margin: number; gap: number } => {
+      const style = testId('Roster footer bar')!.style
+      const px = (value: string): number =>
+        value === '' ? 0 : Number.parseFloat(value)
+      // RN Web writes a drop of 0 as -0px.
+      return {
+        margin: px(style.marginBottom) + 0,
+        gap: px(style.paddingBottom)
+      }
+    }
+    await render(
+      <ScoringNoticeBand.Provider value={NOTICE_TEXT_AREA}>
+        <RosterEditor
+          state={fresh()}
+          bottomInset={34}
+          onSave={() => undefined}
+        />
+      </ScoringNoticeBand.Provider>
+    )
+    expect(bar()).deep.equals({
+      margin: 0,
+      gap: rosterFooterGap({ bottom: 34 }, 'scorekeeper')
+    })
+    await act(async () => {
+      root!.unmount()
+    })
+    host.remove()
+    // No band (the coach's screen, or any sheet without a notice): the
+    // drop is today's.
+    await render(
+      <ScoringNoticeBand.Provider value={0}>
+        <RosterEditor
+          state={fresh()}
+          audience="coach"
+          fixedSide="home"
+          bottomInset={34}
+          onSave={() => undefined}
+        />
+      </ScoringNoticeBand.Provider>
+    )
+    expect(bar()).deep.equals({
+      margin: -rosterFooterDrop({ bottom: 34 }),
+      gap: rosterFooterGap({ bottom: 34 }, 'coach')
+    })
+    expect(bar().margin).equals(-10)
   })
 
   it('draws dictation’s own control in the microphone’s place, and its chat over the top of the screen', async function () {

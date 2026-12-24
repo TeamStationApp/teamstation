@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
 import type { HarnessContext } from '../../../core/spec'
@@ -13,7 +15,8 @@ import {
   offlineLineLit,
   type OfflinePhone,
   openOfflinePhone,
-  pauseMs
+  pauseMs,
+  type Rect
 } from '../../../rigs/platform/offlineScreens'
 import {
   apiRequests,
@@ -228,6 +231,103 @@ async function freeCards(phone: OfflinePhone): Promise<void> {
   await rosterTab(phone, 'Roster')
 }
 
+/** What roster-notice-overlay reads under the notice on every tab. */
+const UNDER_NOTICE: Record<string, RegExp> = {
+  sheet: /^Scoring sheet$/,
+  bar: /^Roster footer bar$/,
+  cancel: /^Cancel$/,
+  save: /^Save Rosters$/,
+  mic: /^Roster mic$/
+}
+/** And the lists of each tab. */
+const TAB_LISTS: Record<string, Record<string, RegExp>> = {
+  Roster: { list: /^Edit roster players$/ },
+  Lineup: { lineup: /^Batting lineup$/, column: ROSTER_COLUMN },
+  Defense: { grid: DEFENSE_GRID }
+}
+/** The footer's parts, whose lowest edge must clear the notice strip. */
+const FOOTER_PARTS = ['bar', 'cancel', 'save', 'mic']
+
+/**
+ * The bounds of what lies under the notice on `tab`, from one hierarchy:
+ * the last match of each, as the sheet comes after the screen it covers.
+ */
+async function boundsUnder(
+  phone: OfflinePhone,
+  tab: string
+): Promise<Record<string, Rect>> {
+  const all = await phone.nodes()
+  const read: Record<string, Rect> = {}
+  for (const [key, name] of Object.entries({
+    ...UNDER_NOTICE,
+    ...TAB_LISTS[tab]
+  })) {
+    const found = all
+      .filter(
+        n => (name.test(label(n)) || name.test(n.id ?? '')) && phone.onScreen(n)
+      )
+      .at(-1)
+    if (found?.bounds != null) read[key] = found.bounds
+  }
+  return read
+}
+
+/**
+ * The offline notice strip's top: the narrowest full-width node holding the
+ * notice's line, or the line's own top where the hierarchy has no such node.
+ */
+async function stripTop(
+  phone: OfflinePhone
+): Promise<{ top: number; from: string } | undefined> {
+  const all = await phone.nodes()
+  const line = all.find(n => label(n) === OFFLINE_LINE && phone.onScreen(n))
+  const l = line?.bounds
+  if (l == null) return undefined
+  const strip = all
+    .filter(n => {
+      const b = n.bounds
+      return (
+        b != null &&
+        n !== line &&
+        b.width >= phone.screen.width * 0.9 &&
+        b.height < phone.screen.height * 0.2 &&
+        b.y <= l.y &&
+        b.y + b.height >= l.y + l.height
+      )
+    })
+    .sort((a, b) => a.bounds!.height - b.bounds!.height)[0]
+  return strip?.bounds == null
+    ? { top: l.y, from: 'line' }
+    : { top: strip.bounds.y, from: strip.id ?? strip.type ?? 'strip' }
+}
+
+/** Where `read` differs from `before` by more than a pixel, by name. */
+function moved(
+  before: Record<string, Rect>,
+  read: Record<string, Rect>
+): string[] {
+  return Object.entries(before)
+    .filter(([key, was]) => {
+      const now = read[key]
+      return (
+        now == null ||
+        (['x', 'y', 'width', 'height'] as const).some(
+          edge => Math.abs(now[edge] - was[edge]) > 1
+        )
+      )
+    })
+    .map(([key]) => key)
+}
+
+/** One tab's reads: before the notice, with it, and once it has gone. */
+interface NoticeReads {
+  tab: string
+  before: Record<string, Rect>
+  showing?: Record<string, Rect>
+  strip?: { top: number; from: string }
+  after?: Record<string, Rect>
+}
+
 export default offlineSpec({
   id: 'platform/offline/stalled-link',
   title:
@@ -241,11 +341,15 @@ export default offlineSpec({
     'refresh-stalled': ['network-shaping'],
     'exit-stalled': ['network-shaping'],
     'drain-without-relaunch': ['network-shaping'],
+    'roster-notice-overlay': ['network-shaping'],
     // It also turns the iPhone's Reduce Motion on and back (withReduceMotion).
     'roster-status-line': ['network-shaping', 'appearance']
   },
   // withReduceMotion drives the iPhone's Settings app; Android has no path.
-  scenarioOn: { 'roster-status-line': ['ios-app'] },
+  scenarioOn: {
+    'roster-status-line': ['ios-app'],
+    'roster-notice-overlay': ['ios-app', 'android-app']
+  },
   scenarios: {
     'stall-deadline': async ctx => {
       await offlineWorld(ctx)
@@ -775,6 +879,102 @@ export default offlineSpec({
                 joined,
                 `${JOINER.first} ${JOINER.last}'s card joins under Reduce Motion`
               ).equals(true)
+            }
+          },
+          phone.m
+        )
+      })
+    },
+
+    // The offline notice arrives over the open Set Team Rosters sheet and
+    // leaves, on Roster, Lineup and Defense: it lies over the sheet's
+    // bottom, nothing under it moves or resizes, and the footer stays
+    // wholly above it.
+    'roster-notice-overlay': async ctx => {
+      await offlineWorld(ctx)
+      const phone = await openOfflinePhone(ctx, 'scorer')
+      const reads: NoticeReads[] = []
+      await whileShaped(phone.m, async () => {
+        await scoringOnline(phone)
+        await phone.tap(/^Open scoring menu$/)
+        await phone.tap(/^Set Team Rosters$/)
+        await phone.waitFor(/^Save Rosters$/, 30000)
+        await recordScreen(
+          phone.m,
+          ctx.runDir,
+          `roster-notice-overlay-${phone.platform}`,
+          async () => {
+            for (const tab of ['Roster', 'Lineup', 'Defense']) {
+              // A narrow phone opens the sheet as tabs; a wide one on
+              // Roster too.
+              const named = new RegExp(`^${tab}$`)
+              if ((await phone.find(named, phone.upper(0.45))) != null)
+                await rosterTab(phone, tab)
+              await pauseMs(1500)
+              await heldStill(phone, /^Save Rosters$/)
+              const read: NoticeReads = {
+                tab,
+                before: await boundsUnder(phone, tab)
+              }
+              reads.push(read)
+              await drop(phone.m)
+              const line = new RegExp(`^${literal(OFFLINE_LINE)}$`)
+              if ((await phone.waitFor(line, 60000)) != null) {
+                await heldStill(phone, line)
+                read.showing = await boundsUnder(phone, tab)
+                read.strip = await stripTop(phone)
+              }
+              await clear(phone.m)
+              await phone.gone(line, 60000)
+              // The strip slides away after its line leaves the hierarchy.
+              await pauseMs(1500)
+              read.after = await boundsUnder(phone, tab)
+            }
+          }
+        )
+        writeFileSync(
+          ctx.artifact('roster-notice-overlay-bounds.log'),
+          JSON.stringify({ platform: phone.platform, reads }, null, 2)
+        )
+        await ctx.checkpoint(
+          'roster-notice-overlay',
+          {
+            expect: [{ text: 'Save Rosters' }],
+            readBack: async () => {
+              expect(
+                reads.map(read => read.tab),
+                'Roster, Lineup and Defense are each read'
+              ).deep.equals(['Roster', 'Lineup', 'Defense'])
+              for (const read of reads) {
+                const { tab, before } = read
+                for (const key of ['sheet', 'cancel', 'save'])
+                  expect(before[key], `${tab}: ${key} is read`).not.equals(
+                    undefined
+                  )
+                expect(
+                  read.showing,
+                  `${tab}: the offline notice shows over the sheet`
+                ).not.equals(undefined)
+                expect(
+                  moved(before, read.showing!),
+                  `${tab}: nothing under the notice moves or resizes as it comes`
+                ).deep.equals([])
+                expect(
+                  moved(before, read.after ?? {}),
+                  `${tab}: nothing moves or resizes as it goes`
+                ).deep.equals([])
+                const footer = FOOTER_PARTS.flatMap(key => {
+                  const b = read.showing![key]
+                  return b == null ? [] : [b.y + b.height]
+                })
+                expect(read.strip, `${tab}: the strip is read`).not.equals(
+                  undefined
+                )
+                expect(
+                  Math.max(...footer),
+                  `${tab}: the footer ends at or above the strip's top (${read.strip!.from})`
+                ).at.most(read.strip!.top + 1)
+              }
             }
           },
           phone.m

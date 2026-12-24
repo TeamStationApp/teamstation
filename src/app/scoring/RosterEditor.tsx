@@ -124,7 +124,11 @@ import { copyState } from './scoringMachine'
 import { ScoringPlayerCard, scoringPlayerCardStyle } from './ScoringPlayerCard'
 import { editRosterRows, lineupQrOffer } from './scoringRosterEdit'
 import { baseIds, battingSide } from './scoringSelectors'
-import { ScoringError, ScoringSheetHeight } from './ScoringSheet'
+import {
+  ScoringError,
+  ScoringNoticeBand,
+  ScoringSheetHeight
+} from './ScoringSheet'
 import {
   type Position,
   POSITIONS,
@@ -490,7 +494,12 @@ export function RosterEditor({
   const coach = audience === 'coach'
   const theme = useTheme()
   const insets = useInsets()
-  const footerDrop = rosterFooterDrop({ bottom: bottomInset ?? insets.bottom })
+  // Under a sheet's notice band the bar stays above it, lowering into nothing.
+  const noticeBand = useContext(ScoringNoticeBand)
+  const footerDrop =
+    noticeBand > 0
+      ? 0
+      : rosterFooterDrop({ bottom: bottomInset ?? insets.bottom })
   const footerGap = rosterFooterGap(
     { bottom: bottomInset ?? insets.bottom },
     audience

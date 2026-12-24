@@ -681,15 +681,15 @@ export default defineHarness({
       await scorer.m.assertVisible({ text: 'Save Rosters', timeout: 30000 })
       const sheet = await (await phoneOf(ctx, scorer)).footer()
       const sheetBottom = sheet.bar.y + sheet.bar.height
-      // His sheet ends above the scoring screen's notice strip, which is
-      // kept under it whether or not a notice shows (`ScoringSheet`): the
-      // bar lowers into that strip, above the bottom inset.
+      // The scoring screen's notice strip is drawn over his sheet's bottom,
+      // and the sheet pads its content clear of it whether or not a notice
+      // shows (`ScoringSheet`): the bar ends on the strip's top, lowering
+      // into nothing.
       expect(
         Math.abs(
-          sheetBottom -
-            (sheet.height - BOTTOM_INSET - NOTICE_TEXT_AREA + FOOTER_DROP)
+          sheetBottom - (sheet.height - BOTTOM_INSET - NOTICE_TEXT_AREA)
         ),
-        `the scorekeeper's bar ends ${FOOTER_DROP} points into the notice strip above the bottom inset`
+        "the scorekeeper's bar ends on the notice strip's top, clear of it"
       ).at.most(1)
       // Checked last, so the scorekeeper's bar is read whatever Cancel did.
       expect(restored, 'Cancel restored the lineup').deep.equals(order)
