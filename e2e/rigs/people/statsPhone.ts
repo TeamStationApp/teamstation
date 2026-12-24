@@ -9,6 +9,7 @@ import {
   centreOf,
   type Clearance,
   clearOfBars,
+  clearOfTabBar,
   downPage,
   findText,
   flatten,
@@ -36,8 +37,8 @@ export interface StatsPhone {
   nodes: () => Promise<Node[]>
   /**
    * What counts as on the page: in Safari what is clear of the page's own
-   * header and tab bar, measured in `nodes`; in the app, and on a page with
-   * no such bars, the layout's.
+   * header and tab bar, measured in `nodes`; in the app the layout's, less
+   * what the tab bar covers; the layout's on a page with no such bars.
    */
   clearIn: (nodes: Node[]) => Clearance
   find: (text: string, last?: boolean) => Promise<Node | undefined>
@@ -78,8 +79,8 @@ export interface StatsPhone {
 
 export interface StatsPhoneLayout {
   /**
-   * What counts as on the page: in the app, and in Safari where the page has
-   * no tab bar to measure.
+   * What counts as on the page where no bar is measured: in the app all but
+   * the tab bar's place, and in Safari a page with no tab bar.
    */
   clear: (native: boolean) => Clearance
   /** Where a page swipe runs, as a share of the width. */
@@ -115,7 +116,7 @@ export async function statsPhone(
   const screen = screenOf(await nodes())
   const clear = layout.clear(native)
   const clearIn = (all: Node[]): Clearance =>
-    native ? clear : clearOfBars(all, screen, clear)
+    (native ? clearOfTabBar : clearOfBars)(all, screen, clear)
   const find = async (
     text: string,
     last = false
