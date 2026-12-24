@@ -52,7 +52,8 @@ const TAB_BAR_LABELS = new Set(['Home', 'Videos', 'Schedule', 'Search', 'Chat'])
 
 /**
  * The system picker's drawer roots that are not the phone's storage: its
- * kinds of file, and the apps that offer files.
+ * kinds of file, and the apps that offer files (the Galaxy S23 lists
+ * OneDrive beside its own storage).
  */
 const NOT_STORAGE = new Set([
   'Recent',
@@ -65,6 +66,7 @@ const NOT_STORAGE = new Set([
   'This week',
   'Bug reports',
   'Drive',
+  'OneDrive',
   'Photos'
 ])
 
