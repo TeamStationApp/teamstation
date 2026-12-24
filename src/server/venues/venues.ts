@@ -552,7 +552,9 @@ export async function searchVenues(
     // A search of some leagues' venues takes only theirs of these.
     rows = [
       ...rows,
-      ...(ofLeagues == null ? found : found.filter(row => row.of_leagues))
+      ...(ofLeagues == null
+        ? found
+        : found.filter(row => row.of_leagues === true))
     ]
   }
   const claims = await liveClaims(
