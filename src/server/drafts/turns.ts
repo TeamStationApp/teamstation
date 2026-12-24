@@ -27,6 +27,22 @@ import { survivorsOf } from '../users/survivors'
 
 export type DraftRow = Selectable<Database['league_drafts']>
 
+/** The draft as it stands, holding nobody up: for a read that writes nothing. */
+export async function readDraft(
+  db: Kysely<Database>,
+  leagueId: string,
+  id: string
+): Promise<DraftRow> {
+  const record = await db
+    .selectFrom('league_drafts')
+    .selectAll()
+    .where('league_id', '=', leagueId)
+    .where('id', '=', id)
+    .executeTakeFirst()
+  if (record == null) throw notFound()
+  return record
+}
+
 export async function lockedDraft(
   trx: Transaction<Database>,
   leagueId: string,
@@ -46,7 +62,7 @@ export async function lockedDraft(
 }
 
 export async function draftTeams(
-  trx: Transaction<Database>,
+  trx: Kysely<Database>,
   draft: DraftRow,
   lockManagers = false
 ): Promise<Array<DraftTeam & { affiliated: boolean }>> {

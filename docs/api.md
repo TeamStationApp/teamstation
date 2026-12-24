@@ -624,6 +624,11 @@ is published. In the season's other drafts that player is among the board's
 answered 409, and so is taking them out of the season. A draft imports only from
 assessments of its own season.
 
+A board carries a `token`. Sent back as `?since=` on the next read, it is
+answered `{ "unchanged": true }` while no draft of the season and none of the
+pool's assessments has changed; at least once a minute the whole board is
+answered again.
+
 ### Assessment rating definitions
 
 An assessment is in `setup`, `open` or `closed`. Its ratings are saved with
