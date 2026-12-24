@@ -50,6 +50,8 @@ interface World {
   ctx: HarnessContext
   web: WebSession
   ids: Record<string, string>
+  /** The timing log's lines, each build's added as it ends. */
+  lines: string[]
 }
 
 type Ranks = Record<string, Record<string, number>>
@@ -95,12 +97,30 @@ interface Built {
   limitMs: number
 }
 
+/** Adds a build to the timing log, which a check that fails later keeps. */
+function record(
+  { ctx, lines }: World,
+  heading: string,
+  log: readonly string[]
+): void {
+  lines.push(heading, ...log.map(line => `  ${line}`))
+  writeFileSync(
+    ctx.artifact('field-priority-build.log'),
+    [...lines, ''].join('\n')
+  )
+}
+
 /** Builds the league's games and reads the preview's best option. */
-async function build(world: World): Promise<Built> {
+async function build(world: World, name: string): Promise<Built> {
   const { web, ids } = world
   await web.m.openLink({ link: schedulerUrl(world) })
   await web.m.tapOn({ text: 'Build schedule', timeout: 30_000 })
-  await web.m.assertVisible({ text: PREVIEW_OPEN, timeout: 240_000 })
+  try {
+    await web.m.assertVisible({ text: PREVIEW_OPEN, timeout: 240_000 })
+  } catch (failure) {
+    record(world, `${name}: no preview opened`, await buildLog(web))
+    throw failure
+  }
   const id = await previewRequested(web, RESULT, 10_000)
   const { status, body } = await apiGet(
     web,
@@ -121,13 +141,19 @@ async function build(world: World): Promise<Built> {
   const [limitMs] = await web.page.evaluate(
     () => (window as unknown as { __solverLimits: number[] }).__solverLimits
   )
-  return {
+  const built = {
     games: games.length,
     on,
     log,
     seconds: Number(minutes) * 60 + Number(seconds),
     limitMs
   }
+  record(
+    world,
+    `${name}: ${built.games} games in ${built.seconds} s of ${limitMs / 1000} s; ${JSON.stringify(on)}`,
+    log
+  )
+  return built
 }
 
 /** How many times the log says each of these steps started. */
@@ -193,16 +219,23 @@ async function gamesPreferHigher(ctx: HarnessContext): Promise<void> {
   })
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn('admin')
-  const world: World = { ctx, web, ids }
+  const world: World = {
+    ctx,
+    web,
+    ids,
+    lines: [
+      '$ npm run e2e -- run e2e/tests/schedule/auto-scheduler/field-priority-build.e2e.ts --scenario games-prefer-higher --surface web-chromium'
+    ]
+  }
 
-  const equal = await build(world)
+  const equal = await build(world, 'equal')
   expect(
     equal.log.filter(line => line.includes('ield priorities'))
   ).deep.equals([])
 
   // Juniors on F1 and AA on F2, each with room for all its games.
   await store(world, { Juniors: { f1: 5, f2: 1 }, AA: { f1: 1, f2: 5 } })
-  const apart = await build(world)
+  const apart = await build(world, 'apart')
   await ctx.checkpoint('each-on-its-field', {
     readBack: async () => {
       expect(apart.games).equals(equal.games)
@@ -219,7 +252,7 @@ async function gamesPreferHigher(ctx: HarnessContext): Promise<void> {
     Juniors: { f1: 5, f2: 1 },
     Majors: { f1: 4, f2: 3 }
   })
-  const over = await build(world)
+  const over = await build(world, 'over')
   await ctx.checkpoint('overflow-on-the-next', {
     readBack: async () => {
       expect(over.games).equals(equal.games)
@@ -245,20 +278,7 @@ async function gamesPreferHigher(ctx: HarnessContext): Promise<void> {
   )
   await store(world, {})
   await typeTable(world, twenty)
-  const full = await build(world)
-  writeFileSync(
-    ctx.artifact('field-priority-build.log'),
-    [
-      '$ npm run e2e -- run e2e/tests/schedule/auto-scheduler/field-priority-build.e2e.ts --scenario games-prefer-higher --surface web-chromium',
-      ...Object.entries({ equal, apart, over, full }).flatMap(
-        ([name, built]) => [
-          `${name}: ${built.games} games in ${built.seconds} s of ${built.limitMs / 1000} s; ${JSON.stringify(built.on)}`,
-          ...built.log.map(line => `  ${line}`)
-        ]
-      ),
-      ''
-    ].join('\n')
-  )
+  const full = await build(world, 'full')
   await ctx.checkpoint('twenty-numbers', {
     readBack: async () => {
       expect(full.games).equals(equal.games)
