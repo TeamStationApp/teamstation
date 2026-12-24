@@ -27,8 +27,9 @@ import { clear, drop, whileShaped } from '../../../rigs/platform/phoneNetwork'
  * way after a relaunch with its traffic dropped: with its schedule, and never
  * Retry group.
  *
- * `people-tab-reconnects`: a member's Division page opened by a link to its
- * People tab with no network, where nothing yet says they may see it. The
+ * `people-tab-reconnects`: a member's Division page, listed on the phone but
+ * never opened, opened by a link to its People tab with no network, where
+ * nothing yet says they may see it. The
  * tab the link asks for is kept, and opens by itself once the phone is back
  * online.
  *
@@ -241,7 +242,14 @@ async function peopleTabReconnects(ctx: HarnessContext): Promise<void> {
   const world = await offlineWorld(ctx)
   const phone = await openOfflinePhone(ctx, 'scorer')
   await whileShaped(phone.m, async () => {
-    // Home alone is stored: the division has never been opened.
+    // A link is looked up among the divisions the phone has stored, which
+    // Home does not read. One to a division that is not there has them read
+    // and opens nothing: this one has never been opened.
+    await openInApp(
+      phone.m,
+      phone.appId,
+      appLink(`divisions/${makeId('division')}`)
+    )
     await must(phone, DIVISION_ROW, 'Home lists the division')
     await pauseMs(3000)
     await drop(phone.m)
