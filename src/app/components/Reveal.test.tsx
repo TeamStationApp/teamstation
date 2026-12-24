@@ -19,6 +19,7 @@ import {
 
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import { ContentEase } from './contentEase'
+import { clipping } from './Expanding'
 import { useMovedTransition, useReorderedTransition } from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 
@@ -770,6 +771,31 @@ describe('Reveal, on the phones', () => {
     expect(heightOf()).equals('auto')
   })
 
+  it('grows from nothing in a box that lays its children out at their own height: one that hid what it cuts would lay them out no taller than itself', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 64 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    await render(
+      <Reveal testID="r" appear>
+        <Text>Majors</Text>
+      </Reveal>
+    )
+    expect(outer()!.style.overflowY).equals(clipping.overflow)
+    await wait(80)
+    const midway = parseFloat(heightOf())
+    expect(midway).greaterThan(0)
+    expect(midway).lessThan(64)
+    expect(outer()!.style.overflowY).equals(clipping.overflow)
+    await wait(300)
+    expect(heightOf()).equals('auto')
+    expect(outer()!.style.overflowY).equals('visible')
+  })
+
   it('with Reduce Motion turned on while it stands, stands as tall as its children, wholly seen, so that what grows after is not cut', async () => {
     const heights: Record<string, number> = { r: 40 }
     const drawn = laidOutAsDrawn(heights)
@@ -798,7 +824,7 @@ describe('Reveal, on the phones', () => {
     await render(view('One line'))
     await wait(40)
     expect(heightOf()).equals('40px')
-    expect(outer()!.style.overflowY).equals('hidden')
+    expect(outer()!.style.overflowY).equals(clipping.overflow)
     reduced = true
     await act(async () => {
       for (const hear of heard) hear(true)
