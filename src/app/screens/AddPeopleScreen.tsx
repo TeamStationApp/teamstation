@@ -198,7 +198,9 @@ export function AddPeopleScreen({
             spectator={
               group.kind === 'team'
                 ? lstrings.role_spectator_detail_team
-                : lstrings.role_spectator_detail
+                : group.kind === 'league'
+                  ? lstrings.role_spectator_detail_league
+                  : lstrings.role_spectator_detail
             }
           />
         </Card>

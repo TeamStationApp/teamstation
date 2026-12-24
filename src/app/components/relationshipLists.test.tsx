@@ -99,8 +99,8 @@ describe('relationship list presentation and confirmation', () => {
           group={group('team')}
           detail="Placeholder team"
           links={[
-            { label: name, onPress: () => undefined },
-            { label: 'Demo Fall', onPress: () => undefined }
+            { id: 'majors', label: name, onPress: () => undefined },
+            { id: 'fall', label: 'Demo Fall', onPress: () => undefined }
           ]}
         />
       </ActionList>
