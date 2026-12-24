@@ -31,6 +31,9 @@ import {
  * a live game (`BUILD_GAP_MS`, 3 s), so the last is built by the builder's
  * own timer. The page is then compared with the box the server answers the
  * same person, and its box reads with the builds it was told of.
+ *
+ * `coach-columns` watches the box change its columns: a game not yet locked
+ * answers Baseball's, and a slowpitch game's first pitch takes HBP away.
  */
 
 const PHONE = { width: 402, height: 874 }
@@ -312,6 +315,129 @@ async function bringIntoView(web: EventWeb, testId: string): Promise<void> {
   )
 }
 
+/**
+ * Coach Game's Box Score tab, opened by the head coach and followed. The
+ * game's page stays mounted beneath Coach Game and reads its own box while
+ * its Box Score tab is chosen: from its Info tab, every box read is the
+ * coach's page's.
+ */
+async function followCoachBox(
+  ctx: HarnessContext,
+  fixture: Lineup,
+  log: string
+): Promise<Followed> {
+  const page = await follow(
+    ctx,
+    fixture,
+    'headCoach',
+    `/games/${fixture.gameId}?tab=info`,
+    log,
+    TALL
+  )
+  try {
+    const { m, page: tab } = page.web
+    const coach = '[aria-label="Coach"]'
+    await tab.waitForSelector(coach, { timeout: 60000 })
+    expect(page.boxReads(0), 'box reads of the Info tab').deep.equals([])
+    await m.tapOn({ css: coach, timeout: 15000 })
+    const css = '[data-scene-role="top"] [aria-label="Box Score"][role="tab"]'
+    await tab.waitForSelector(css, { timeout: 60000 })
+    await m.tapOn({ css, timeout: 15000 })
+    await tab.waitForSelector(`${css}[aria-selected="true"]`)
+  } catch (error) {
+    await page.stop()
+    throw error
+  }
+  return page
+}
+
+/** One copy of a table or of the key: how strongly it is drawn, and what. */
+interface Copy {
+  opacity: number
+  text: string
+}
+
+/** What a frame drew of the coach's box, kept when it differs from the last. */
+interface BoxFrame {
+  at: number
+  /** The copies of his batting table, by its columns, and of the key. */
+  table: Copy[]
+  key: Copy[]
+  /** The key's own height, and how far down the page it stands. */
+  keyHeight: number
+  keyTop: number
+}
+
+const HOME_BATTING = '[data-testid="box-batting-home"]'
+
+/** Samples his batting table and the key on every frame until `sampled`. */
+async function sampleBox(web: EventWeb): Promise<void> {
+  await web.page.evaluate(() => {
+    const strength = (node: Element): number => {
+      if (getComputedStyle(node).visibility === 'hidden') return 0
+      let opacity = 1
+      for (let up: Element | null = node; up != null; up = up.parentElement)
+        opacity *= Number(getComputedStyle(up).opacity)
+      return Math.round(opacity * 1000) / 1000
+    }
+    const copies = (css: string): Array<{ opacity: number; text: string }> =>
+      Array.from(document.querySelectorAll(css)).map(node => ({
+        opacity: strength(node),
+        text: Array.from(node.querySelectorAll('div'))
+          // A figure is named for a screen reader; a column's label is not.
+          .filter(
+            leaf =>
+              leaf.childElementCount === 0 && !leaf.hasAttribute('aria-label')
+          )
+          .map(leaf => leaf.textContent)
+          .join('|')
+      }))
+    const frames: unknown[] = []
+    let last = ''
+    const sample = (): void => {
+      const reveal = document.querySelector('[data-testid="box-key-reveal"]')
+      const box = reveal == null ? null : reveal.getBoundingClientRect()
+      const frame = {
+        table: copies(
+          '[data-testid="box-batting-home"] [data-testid="frozen-figures"]'
+        ),
+        key: copies('[data-testid="box-stats-key"]'),
+        keyHeight: box == null ? 0 : Math.round(box.height * 10) / 10,
+        keyTop: box == null ? 0 : Math.round(box.top * 10) / 10
+      }
+      const now = JSON.stringify(frame)
+      if (now !== last) {
+        last = now
+        frames.push({ at: Math.round(performance.now()), ...frame })
+      }
+      requestAnimationFrame(sample)
+    }
+    ;(window as unknown as { boxFrames: unknown[] }).boxFrames = frames
+    sample()
+  })
+}
+
+async function sampled(web: EventWeb): Promise<BoxFrame[]> {
+  return await web.page.evaluate(
+    () => (window as unknown as { boxFrames: BoxFrame[] }).boxFrames
+  )
+}
+
+/** How much of the page's ground a cross-fade's copies cover together. */
+const covered = (copies: Copy[]): number =>
+  1 - copies.reduce((through, { opacity }) => through * (1 - opacity), 1)
+
+/** The names in his batting table, in its order. */
+async function battingNames(web: EventWeb): Promise<string[]> {
+  return await web.page.evaluate(
+    css =>
+      Array.from(
+        document.querySelectorAll(`${css} [data-testid="frozen-names"] > *`)
+      ).map(name => String(name.textContent)),
+    HOME_BATTING
+  )
+}
+
 export default defineHarness({
   id: 'scoring/box-score/last-play',
   title:
@@ -408,28 +534,8 @@ export default defineHarness({
     'coach-page': async ctx => {
       const fixture = await lineupWorld(ctx)
       const score = await scorerOf(ctx, fixture)
-      // The game's page stays mounted beneath Coach Game and reads its own
-      // box while its Box Score tab is chosen: from its Info tab, every box
-      // read is the coach's page's.
-      const page = await follow(
-        ctx,
-        fixture,
-        'headCoach',
-        `/games/${fixture.gameId}?tab=info`,
-        'coach-box-reads.log',
-        TALL
-      )
+      const page = await followCoachBox(ctx, fixture, 'coach-box-reads.log')
       try {
-        const { m, page: tab } = page.web
-        const coach = '[aria-label="Coach"]'
-        await tab.waitForSelector(coach, { timeout: 60000 })
-        expect(page.boxReads(0), 'box reads of the Info tab').deep.equals([])
-        await m.tapOn({ css: coach, timeout: 15000 })
-        const css =
-          '[data-scene-role="top"] [aria-label="Box Score"][role="tab"]'
-        await tab.waitForSelector(css, { timeout: 60000 })
-        await m.tapOn({ css, timeout: 15000 })
-        await tab.waitForSelector(`${css}[aria-selected="true"]`)
         // Longer than the page's own 5 s, so its opening read's is over.
         await opened(page, 6500)
         const reads = page.seen.reads.length
@@ -455,6 +561,92 @@ export default defineHarness({
               4950
             )
         expect(read.length, 'a box read for each notice at most').most(told)
+      } finally {
+        await page.stop()
+      }
+    },
+
+    'coach-columns': async ctx => {
+      const fixture = await lineupWorld(ctx)
+      const admin = await clientAs(ctx, fixture, 'teamAdmin')
+      await admin.setGameRules(fixture.gameId, {
+        preset: 'usaSoftball.slowpitch.mens.C'
+      })
+      // Opened after the rules are set: it folds by them.
+      const score = await scorerOf(ctx, fixture)
+      const page = await followCoachBox(ctx, fixture, 'coach-columns.log')
+      try {
+        await opened(page, 6500)
+        const before = await battingNames(page.web)
+        let after: string[] = []
+        let frames: BoxFrame[] = []
+        await recordScreen(
+          page.web.m,
+          ctx.runDir,
+          'coach-columns',
+          async () => {
+            await sampleBox(page.web)
+            await sleep(1000)
+            await score([{ type: 'pitch', call: 'B' }])
+            const posted = Date.now()
+            page.say('posted the first pitch')
+            while (Date.now() < posted + 15000) {
+              frames = await sampled(page.web)
+              const now = frames[frames.length - 1]
+              if (
+                now.table.length === 1 &&
+                now.key.length === 1 &&
+                !now.table[0].text.split('|').includes('HBP')
+              ) {
+                page.say(
+                  `the columns changed within ${Date.now() - posted} ms of the pitch`
+                )
+                break
+              }
+              await sleep(200)
+            }
+            // Whatever still eases comes to rest on the recording.
+            await sleep(1500)
+            frames = await sampled(page.web)
+            after = await battingNames(page.web)
+            await page.web.shot('coach-columns.png')
+          }
+        )
+        writeFileSync(
+          ctx.artifact('coach-columns-frames.json'),
+          JSON.stringify(frames, null, 1)
+        )
+        const [first] = frames
+        const rest = frames[frames.length - 1]
+        const columns = (frame: BoxFrame): string[] =>
+          frame.table[0].text.split('|')
+        page.say(`before: ${columns(first).join(' ')}`)
+        page.say(`after: ${columns(rest).join(' ')}`)
+        expect(columns(first), 'the columns before').includes('HBP')
+        expect(columns(rest), 'the columns after').deep.equals(
+          columns(first).filter(label => label !== 'HBP')
+        )
+        expect(first.key[0].text, 'the key before').includes('Hit by pitch')
+        expect(rest.key[0].text, 'the key after')
+          .includes('Illegal pitches')
+          .and.not.includes('Hit by pitch')
+        expect(before.length, 'names in his order').greaterThan(9)
+        expect(after, 'his order').deep.equals(before)
+        for (const part of ['table', 'key'] as const) {
+          const crossing = frames.filter(
+            frame =>
+              frame[part].length === 2 &&
+              frame[part].every(
+                ({ opacity }) => opacity > 0.02 && opacity < 0.98
+              )
+          )
+          const least = Math.min(...frames.map(frame => covered(frame[part])))
+          page.say(
+            `the ${part}: ${crossing.length} frames with both copies part-way, never under ${Math.round(least * 100)}% drawn`
+          )
+          expect(crossing.length, `frames crossing the ${part}`).least(1)
+          expect(least, `the ${part} at its faintest`).greaterThan(0.4)
+        }
       } finally {
         await page.stop()
       }
