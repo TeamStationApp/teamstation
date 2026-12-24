@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GroupPicture } from '../../common/groupCreation'
+import { copyOf } from '../../test/fadingCopy'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { DangerText } from './DangerText'
@@ -232,5 +233,74 @@ describe('photo sheet saves and recovery', () => {
       await new Promise(resolve => setTimeout(resolve, 15))
     })
     expect(closes).equals(1)
+  })
+})
+
+describe('a hero’s name, line and tile when they change', () => {
+  afterEach(cleanup)
+  async function rerender(element: React.ReactElement): Promise<void> {
+    await act(async () => {
+      root!.render(<ThemeProvider>{element}</ThemeProvider>)
+    })
+  }
+  /** Every element whose own text is `text`, drawn now. */
+  const texts = (text: string): HTMLElement[] =>
+    [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].filter(
+      node => node.textContent === text
+    )
+  const hero = (
+    name: string,
+    secondary: string,
+    uri?: string
+  ): React.ReactElement => (
+    <HeroCard
+      name={name}
+      secondary={secondary}
+      uri={uri}
+      group={{ kind: 'division', id: 'div_majors' }}
+      onEdit={() => undefined}
+    />
+  )
+  /** The innermost view of the tile drawn in the picture button. */
+  function tile(label: string): HTMLElement {
+    let node: Element = button(label)
+    while (node.firstElementChild != null) node = node.firstElementChild
+    return node as HTMLElement
+  }
+
+  it('draws its first name, line and tile at once', async () => {
+    await render(hero('Majors', 'Mar 1 – Jun 30, 2027'))
+    expect(copyOf(texts('Majors')[0]).opacity).equals(1)
+    expect(copyOf(texts('Mar 1 – Jun 30, 2027')[0]).opacity).equals(1)
+    expect(copyOf(tile('Add picture')).opacity).equals(1)
+  })
+
+  it('fades a new name, line and tile in where the old ones stand, the old name over it out of the flow, so the card keeps one copy’s height', async () => {
+    await render(hero('Majors', 'Mar 1 – Jun 30, 2027'))
+    await rerender(
+      hero(
+        'Majors 2',
+        'Mar 8 – Jun 30, 2027',
+        'https://images.example.test/m.png'
+      )
+    )
+    for (const next of [
+      texts('Majors 2')[0],
+      texts('Mar 8 – Jun 30, 2027')[0]
+    ]) {
+      expect(copyOf(next).leaving).equals(false)
+      expect(copyOf(next).opacity).lessThan(0.5)
+    }
+    expect(copyOf(texts('Majors')[0]).leaving).equals(true)
+    // A new picture is a new tile, fading in where the old stood.
+    expect(
+      copyOf(button('Change picture').querySelector('img')!).opacity
+    ).lessThan(0.5)
+  })
+
+  it('stands the line that did not change', async () => {
+    await render(hero('Majors', 'Mar 1 – Jun 30, 2027'))
+    await rerender(hero('Majors 2', 'Mar 1 – Jun 30, 2027'))
+    expect(copyOf(texts('Mar 1 – Jun 30, 2027')[0]).opacity).equals(1)
   })
 })

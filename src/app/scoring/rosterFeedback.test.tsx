@@ -93,6 +93,57 @@ describe('roster gesture feedback', function () {
 })
 
 describe('rendered roster feedback', function () {
+  it('ticks only while a card is held', async function () {
+    const { setInterval: set, clearInterval: clear } = globalThis
+    const running = new Set<unknown>()
+    globalThis.setInterval = ((...args: Parameters<typeof set>) => {
+      const timer = set(...args)
+      // The engine's own, among any other's.
+      if (args[1] === 80) running.add(timer)
+      return timer
+    }) as typeof set
+    globalThis.clearInterval = ((...args: Parameters<typeof clear>) => {
+      running.delete(args[0])
+      clear(...args)
+    }) as typeof clear
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    let engine: RosterGesture | undefined
+    function Probe(): React.ReactElement {
+      engine = useRosterGesture()
+      return <Text>Source</Text>
+    }
+    try {
+      await act(async () => {
+        root.render(
+          <ThemeProvider>
+            <RosterDragGroup>
+              <Probe />
+            </RosterDragGroup>
+          </ThemeProvider>
+        )
+      })
+      expect(running.size).equals(0)
+      await act(async () => {
+        engine!.begin(1, 'Demo Player', { x: 10, y: 10 })
+      })
+      expect(running.size).equals(1)
+      await act(async () => {
+        engine!.cancel()
+      })
+      expect(running.size).equals(0)
+      await act(async () => {
+        engine!.begin(1, 'Demo Player', { x: 10, y: 10 })
+        root.unmount()
+      })
+      expect(running.size).equals(0)
+    } finally {
+      globalThis.setInterval = set
+      globalThis.clearInterval = clear
+      host.remove()
+    }
+  })
   for (const reduced of [true, false]) {
     it(`keeps light readiness with reduced motion ${String(reduced)} and resets on movement/end`, async function () {
       // Preserve the original method identity when restoring global test state.

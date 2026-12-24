@@ -13,6 +13,7 @@ import {
   setupFieldDetail
 } from '../../common/divisionScheduling'
 import type { WindowPeriod } from '../../common/fieldAvailability'
+import { compareNames } from '../../common/nameOrder'
 import { FIELD_SIZES, fieldSizeLabel, placeLabel } from '../../common/venues'
 import {
   Button,
@@ -281,7 +282,7 @@ export function ScheduleDivisionScreen({
             )
             .sort((a, b) =>
               a.settings.startsOn === b.settings.startsOn
-                ? a.name.localeCompare(b.name)
+                ? compareNames(a.name, b.name)
                 : b.settings.startsOn.localeCompare(a.settings.startsOn)
             )
         )

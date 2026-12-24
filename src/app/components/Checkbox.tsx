@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   type NativeSyntheticEvent,
   Platform,
@@ -6,9 +6,29 @@ import {
   Text,
   View
 } from 'react-native'
+import Animated, {
+  interpolateColor,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
+import { EASE_OUT } from './presenceMotion'
+
+/** The fill and border of a ticked box. */
+const TICKED = '#1565C0'
+/** The same blue with no alpha: the fill passes through no grey. */
+const UNTICKED_FILL = 'rgba(21, 101, 192, 0)'
+/** A tick or untick: colour and opacity only, so Reduce Motion keeps it. */
+const TICK = {
+  duration: 160,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
 
 export interface CheckboxModifiers {
   shiftKey?: boolean
@@ -31,7 +51,29 @@ export function Checkbox({
   disabled = false,
   hideLabel = false
 }: CheckboxProps): React.ReactElement {
-  const s = getStyles(useTheme())
+  const theme = useTheme()
+  const s = getStyles(theme)
+  // Its first draw stands; a tick fades the fill, border and mark in, an
+  // untick out.
+  const progress = useSharedValue(checked ? 1 : 0)
+  // The mark is drawn while ticked and while it fades out.
+  const [marked, setMarked] = useState(checked)
+  if (checked && !marked) setMarked(true)
+  useEffect(() => {
+    progress.value = withTiming(checked ? 1 : 0, TICK, finished => {
+      if (finished === true && !checked) scheduleOnRN(setMarked, false)
+    })
+  }, [checked, progress])
+  const unticked = theme.secondaryTextColor
+  const boxStyle = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(
+      progress.value,
+      [0, 1],
+      [UNTICKED_FILL, TICKED]
+    ),
+    borderColor: interpolateColor(progress.value, [0, 1], [unticked, TICKED])
+  }))
+  const markStyle = useAnimatedStyle(() => ({ opacity: progress.value }))
   return (
     <Pressable
       accessibilityRole="checkbox"
@@ -60,13 +102,15 @@ export function Checkbox({
       style={[s.target, disabled && s.disabled]}
     >
       <View style={s.hitArea}>
-        <View testID="checkbox-square" style={[s.box, checked && s.checked]}>
-          {checked && (
-            <ButtonIcon name="check">
-              <Text style={s.mark}>✓</Text>
-            </ButtonIcon>
+        <Animated.View testID="checkbox-square" style={[s.box, boxStyle]}>
+          {marked && (
+            <Animated.View style={markStyle}>
+              <ButtonIcon name="check">
+                <Text style={s.mark}>✓</Text>
+              </ButtonIcon>
+            </Animated.View>
           )}
-        </View>
+        </Animated.View>
       </View>
       {!hideLabel && <Text style={s.label}>{label}</Text>}
     </Pressable>
@@ -94,7 +138,6 @@ const getStyles = cacheStyles((t: Theme) => ({
     alignItems: 'center',
     justifyContent: 'center'
   },
-  checked: { backgroundColor: '#1565C0', borderColor: '#1565C0' },
   mark: { color: '#FFFFFF', fontSize: 18, lineHeight: 20 },
   label: {
     flexShrink: 1,
