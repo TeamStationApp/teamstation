@@ -1061,6 +1061,8 @@ export function historyFlags(
 const REST_MS = 1000
 /** A mean luma change below this is a recording's own noise. */
 const NOISE = 0.1
+/** What changes the whole screen by no more than this is an icon or a word. */
+const SMALL = 0.3
 /** And of the one tile of the screen that changed most. */
 const TILE_NOISE = 1
 /**
@@ -1086,7 +1088,8 @@ const FIRST_S = 2 / 60
 function mostIn(
   at: number,
   times: number[],
-  moved: (i: number) => boolean
+  moved: (i: number) => boolean,
+  fades = false
 ): number {
   let since = at - 1
   while (since > 0 && times[at] - times[since] < SKIPPED_S && !moved(since))
@@ -1095,7 +1098,7 @@ function mostIn(
     since > 0 && moved(since)
       ? times[at] - times[since]
       : Math.max(FIRST_S, times[at] - times[at - 1])
-  return appEase(Math.min(SKIPPED_S, seconds) * 1000) + PHONE_SLACK
+  return appEase(Math.min(SKIPPED_S, seconds) * 1000, fades) + PHONE_SLACK
 }
 
 /** The offline bar's own brightness (`OFFLINE_BANNER_BACKGROUND`), and how near counts. */
@@ -1132,7 +1135,8 @@ export function isOfflineBar(lines: Uint8Array, width: number): boolean {
 export function verdictOf(
   steps: number[],
   times: number[],
-  noise = NOISE
+  noise = NOISE,
+  fades = false
 ): {
   verdict: AuditRow['verdict']
   detail: string
@@ -1161,7 +1165,8 @@ export function verdictOf(
   const share = largest / (largest + around)
   // What is a tenth of it or less, a caret's blink say, does not begin it.
   const eased =
-    share <= mostIn(at, times, i => steps[i] >= Math.max(floor, largest / 10))
+    share <=
+    mostIn(at, times, i => steps[i] >= Math.max(floor, largest / 10), fades)
   if (!eased && skipped > SKIPPED_S)
     return {
       verdict: 'unseen',
@@ -1389,11 +1394,18 @@ export function judgeChange(
     for (let i = first; i <= last; i++)
       if (recording.spread[i] >= WHOLE_SCREEN) first = i + 1
   const within = <T>(values: T[]): T[] => values.slice(first, last + 1)
+  // The first is against a frame from before it.
   const calm = (values: number[]): number[] =>
-    within(values).map((by, i) => (recording.lifted[first + i] ? 0 : by))
+    within(values).map((by, i) =>
+      i === 0 || recording.lifted[first + i] ? 0 : by
+    )
   const at = within(times)
-  const whole = verdictOf(calm(recording.means), at)
-  const place = verdictOf(calm(recording.tiles), at, TILE_NOISE)
+
+  // Something small, an icon or a word, only ever fades, in 120 ms: up to five
+  // sixths of that in one frame passes for a late start.
+  const small = Math.max(...calm(recording.means)) < SMALL
+  const whole = verdictOf(calm(recording.means), at, NOISE, small)
+  const place = verdictOf(calm(recording.tiles), at, TILE_NOISE, small)
   const { strip } = change
   const rows =
     strip == null

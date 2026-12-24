@@ -599,6 +599,17 @@ describe('the motion audit of a phone’s recording', () => {
     ).to.equal('moves')
   })
 
+  it('gives something small that fades the shorter time it takes', () => {
+    const tiles = between([20, 7])
+    const judged = (means: number[]): string =>
+      judgeChange(recording({ tiles, means }), change).verdict
+    expect(judged(tiles.map(by => by / 100))).to.equal('moves')
+    expect(judged(tiles)).to.equal('snaps')
+    expect(
+      judgeChange(recording({ tiles: between([20, 1]) }), change).verdict
+    ).to.equal('snaps')
+  })
+
   it('finds rows that jump beside something that eases', () => {
     const means = between([3, 2, 2, 1, 1, 1, 1])
     const profiles = means.map((_, i) => strip(i < 22 ? 0 : 60))

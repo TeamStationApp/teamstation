@@ -315,7 +315,8 @@ async function motionSteps(
       class: 'attachment',
       action: 'hold-then-release',
       person: me,
-      holdMs: 6000
+      // A phone is slow to open the chat: `clear` lets it go.
+      holdMs: phone ? 30000 : 6000
     })
     try {
       const sent = await (
@@ -663,7 +664,7 @@ async function motionSteps(
         person: me,
         conversation: s.unread,
         beforeAtMost: 60,
-        holdMs: 4000
+        holdMs: phone ? 20000 : 4000
       })
       await audit.change(
         'retry-to-loading-strip',
