@@ -212,6 +212,33 @@ function tab(label: string): HTMLElement {
   return targets().find(n => n.getAttribute('aria-label') === label)!
 }
 
+/** Every tab's slot, those of tabs on their way out too, in order. */
+function slots(): HTMLElement[] {
+  return [...list().querySelectorAll<HTMLElement>('[data-testid="tab-slot"]')]
+}
+
+function slotOf(label: string): HTMLElement {
+  return slots().find(
+    slot => slot.querySelector(`[aria-label="${label}"]`) != null
+  )!
+}
+
+/** Tells a slot and its tab they are `width` wide: jsdom lays nothing out. */
+async function layOutSlot(label: string, width: number): Promise<void> {
+  await act(async () => {
+    for (const node of [slotOf(label).firstElementChild, tab(label)])
+      (node as LayoutTarget).__reactLayoutHandler({
+        nativeEvent: { layout: { x: 0, y: 0, width, height: 48 } }
+      })
+  })
+}
+
+/** How far the pill is drawn from its place. */
+function driftOf(node: HTMLElement): number {
+  const [, x] = /translateX\((-?[\d.e-]+)px\)/.exec(node.style.transform) ?? []
+  return parseFloat(x)
+}
+
 type LayoutTarget = HTMLElement & {
   __reactLayoutHandler: (event: {
     nativeEvent: {
@@ -410,6 +437,8 @@ describe('the glass tab strip', function () {
         expect(getComputedStyle(active).justifyContent).equals('center')
         const text = active.querySelector<HTMLElement>('div[dir]')!
         expect(getComputedStyle(text).textOverflow).not.equals('ellipsis')
+        // On one line, however narrow the slot a joining tab is measured in.
+        expect(getComputedStyle(text).whiteSpace).equals('nowrap')
         expect(active.textContent).equals(label)
       }
       await act(async () => {
@@ -433,7 +462,7 @@ describe('the glass tab strip', function () {
     expect(getComputedStyle(target).paddingBottom).equals('6px')
     // The pill's padding and 4 more on each side, and no gap between.
     expect(getComputedStyle(target).paddingLeft).equals('20px')
-    const row = target.parentElement!
+    const row = slots()[0].parentElement!
     expect(['', '0px']).includes(getComputedStyle(row).gap)
     expect(getComputedStyle(row).marginLeft).equals('-4px')
     const xs = await layOut(document, [60, 70, 50])
@@ -775,7 +804,7 @@ describe('the glass tab strip', function () {
       expect(placed()).deep.equals(under(xs[1], 140))
       for (const frame of seen) {
         expect(frame.opacity).equals(1)
-        expect(frame.transform).equals('scale(1)')
+        expect(frame.transform).equals('translateX(0px) scale(1)')
       }
       expect(glassOf(pill())?.tint).equals(
         `${tsBallpark.pillActiveBackground}8C`
@@ -836,6 +865,108 @@ describe('the glass tab strip', function () {
     })
     await settle()
     expect(placed()).deep.equals(under(90 + WIDTHS[1], WIDTHS[2]))
+  })
+
+  it('grows a tab that joins from no width, the pill going along with its label, and settles it', async function () {
+    await render(<Harness initial="all" tabs={[TABS[0], TABS[2]]} />)
+    await layOut(document, [80, 60])
+    await settle()
+    // Tabs of the first draw stand as they are.
+    expect(slotOf('Past').style.width).equals('')
+    expect(placed()).deep.equals(under(80, 60))
+    await rerender(<Harness tabs={TABS} />)
+    expect(slots().indexOf(slotOf('Upcoming'))).equals(1)
+    expect(parseFloat(slotOf('Upcoming').style.width)).equals(0)
+    const clock = holdClock()
+    await layOutSlot('Upcoming', 120)
+    await clock.tick(60)
+    const midway = parseFloat(slotOf('Upcoming').style.width)
+    expect(midway).greaterThan(0)
+    expect(midway).lessThan(120)
+    expect(opacity(slotOf('Upcoming'))).lessThan(1)
+    // The pill is on its way to its new place, with its label.
+    const drift = driftOf(pill())
+    expect(drift).greaterThan(-120)
+    expect(drift).lessThan(0)
+    clock.release()
+    await settle()
+    // Settled: it sizes to its own label again.
+    expect(['', 'auto']).includes(slotOf('Upcoming').style.width)
+    expect(placed()).deep.equals(under(200, 60))
+    expect(driftOf(pill())).equals(0)
+  })
+
+  it('keeps a tab that leaves in its place while it shrinks and fades, unchoosable, then removes it', async function () {
+    const chosen: string[] = []
+    const strip = (tabs: PillTab[]): React.ReactElement => (
+      <PillTabs
+        tabs={tabs}
+        selected="all"
+        onSelect={id => {
+          chosen.push(id)
+        }}
+        accessibilityLabel="Games"
+      />
+    )
+    await render(strip(TABS))
+    await layOut()
+    await layOutSlot('Upcoming', 120)
+    await settle()
+    await rerender(strip([TABS[0], TABS[2]]))
+    expect(slots()).length(3)
+    const leaving = slotOf('Upcoming')
+    expect(getComputedStyle(leaving).pointerEvents).equals('none')
+    // Read as nothing now: no longer one of the strip's tabs.
+    expect(targets().map(n => n.getAttribute('aria-label'))).deep.equals([
+      'Past',
+      'All'
+    ])
+    expect(leaving.getAttribute('aria-hidden')).equals('true')
+    await act(async () => {
+      leaving.querySelector<HTMLElement>('[aria-label="Upcoming"]')!.click()
+    })
+    expect(chosen).deep.equals([])
+    await settle()
+    expect(slots()).length(2)
+    expect(placed()).deep.equals(under(80, 60))
+    expect(driftOf(pill())).equals(0)
+  })
+
+  it('places every tab again when one comes back before it has gone, with no new layout', async function () {
+    await render(<Harness initial="all" />)
+    await layOut()
+    await settle()
+    expect(placed()).deep.equals(under(200, WIDTHS[2]))
+    await rerender(<Harness tabs={[TABS[0], TABS[2]]} />)
+    expect(slots()).length(3)
+    await rerender(<Harness tabs={TABS} />)
+    await settle()
+    expect(slots()).length(3)
+    expect(placed()).deep.equals(under(200, WIDTHS[2]))
+    // A tab after it still takes the pill.
+    await act(async () => {
+      tab('Upcoming').click()
+    })
+    await settle()
+    expect(placed()).deep.equals(under(WIDTHS[0], WIDTHS[1]))
+  })
+
+  it('fades a joining and a leaving tab where they stand under Reduce Motion', async function () {
+    reduceMotion()
+    await render(<Harness initial="all" tabs={[TABS[0], TABS[2]]} />)
+    await layOut(document, [80, 60])
+    await settle()
+    await rerender(<Harness tabs={TABS} />)
+    // No width easing: it takes its room at once and fades in.
+    expect(['', 'auto']).includes(slotOf('Upcoming').style.width)
+    expect(opacity(slotOf('Upcoming'))).lessThan(1)
+    await settle()
+    expect(opacity(slotOf('Upcoming'))).equals(1)
+    await rerender(<Harness tabs={[TABS[0], TABS[2]]} />)
+    expect(['', 'auto']).includes(slotOf('Upcoming').style.width)
+    await settle()
+    expect(slots()).length(2)
+    expect(driftOf(pill())).equals(0)
   })
 
   it('travels the pill to a tab chosen as the selected one leaves, at that tab’s new place', async function () {
@@ -913,13 +1044,13 @@ describe('the glass tab strip', function () {
       press('onPressIn', 'Past')
     })
     await settle(300)
-    expect(pill().style.transform).equals('scale(1.12)')
+    expect(pill().style.transform).equals('translateX(0px) scale(1.12)')
     expect(glassOf(pill())?.tint).equals(`${tsBallpark.pillActiveBackground}33`)
     await act(async () => {
       press('onPressOut', 'Past')
     })
     await settle(400)
-    expect(pill().style.transform).equals('scale(1)')
+    expect(pill().style.transform).equals('translateX(0px) scale(1)')
     expect(glassOf(pill())?.tint).equals(`${tsBallpark.pillActiveBackground}8C`)
     // Holding a tab that is not selected leaves the pill where it is.
     await act(async () => {
@@ -965,7 +1096,7 @@ describe('the glass tab strip', function () {
   it('starts the selected pill, not its label, on the strip’s edge', async function () {
     for (const props of [{}, { dense: true }, { size: 'small' as const }]) {
       await render(<Harness {...props} />)
-      const row = targets()[0].parentElement!
+      const row = slots()[0].parentElement!
       const xs = await layOut()
       // The row moves by what the pill reaches past its target's side, so
       // the pill's left edge, row and all, is the strip's content edge.
@@ -1101,11 +1232,12 @@ describe('the glass tab strip', function () {
     await settle(300)
     expect(placed()[0]).equals(to)
     expect(opacity(pill())).equals(1)
-    for (const frame of frames) expect(frame.transform).equals('scale(1)')
+    for (const frame of frames)
+      expect(frame.transform).equals('translateX(0px) scale(1)')
     // No lift, and no lifted glass, while a tab is held either.
     ;(propsWith(tab('All'), 'onPressIn').onPressIn as () => void)()
     await settle(200)
-    expect(pill().style.transform).equals('scale(1)')
+    expect(pill().style.transform).equals('translateX(0px) scale(1)')
     expect(glassOf(pill())?.tint).equals(`${tsBallpark.pillActiveBackground}8C`)
     // The labels still cross-fade.
     expect(opacity(face('All', 'active'))).equals(1)

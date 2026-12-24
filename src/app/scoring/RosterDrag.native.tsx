@@ -19,7 +19,7 @@ import {
 import type { RosterDragProps, RosterGripProps } from './rosterDragProps'
 import type { RosterGesture, RosterTarget } from './rosterGesture'
 import { RosterHold } from './rosterHold'
-import { ROSTER_CARD_GAP } from './rosterLayout'
+import { isDivisionRow, ROSTER_CARD_GAP } from './rosterLayout'
 export { RosterDragGroup, RosterScrollArea } from './RosterDragContext'
 /**
  * Extracted responder adapter also exercised with native page coordinates in
@@ -57,7 +57,8 @@ export function rosterResponder(
     hold.cancel()
     owned = false
     contact = false
-    if (engine.active?.id === current().playerId) engine.cancel()
+    const { active } = engine
+    if (active != null && active.id === current().playerId) engine.cancel()
   }
   const move = (e: GestureResponderEvent): void => {
     hold.move(point(e))
@@ -198,6 +199,11 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   useEffect(() => adapter.dispose, [adapter, props.disabled, props.playerId])
   const { dispose, grip, ...handlers } = adapter
   const [hover, setHover] = useState<RosterHover>(false)
+  // A row that has had a name keeps the last one on Android, which clears a
+  // description only for an empty name: out of Sort, it would still be read
+  // as one to reorder.
+  const labelled = useRef(false)
+  if (props.label != null) labelled.current = true
   useEffect(() => {
     if (props.playerId == null) return
     engine.sources.set(source, {
@@ -221,6 +227,8 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       insertion: props.insertion,
       fixed: props.fixed,
       drop: (id, edge) => {
+        // Gone with the drop, not drawn on for a moment where the row moves to.
+        setHover(false)
         latest.current.onDropPlayer?.(id, edge)
       }
     }
@@ -248,7 +256,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
             }
       }
       accessibilityRole={props.onTap != null ? 'button' : undefined}
-      accessibilityLabel={props.label}
+      accessibilityLabel={props.label ?? (labelled.current ? '' : undefined)}
       accessibilityValue={
         props.value == null ? undefined : { text: props.value }
       }
@@ -267,7 +275,11 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       onAccessibilityAction={event => {
         rosterAccessibilityAction(props, event.nativeEvent.actionName)
       }}
-      style={rosterItemLayout(lifted, props.disabled === true)}
+      // Division rows abut: a lifted one has no gap to take back.
+      style={rosterItemLayout(
+        lifted && !isDivisionRow(props.targetId),
+        props.disabled === true
+      )}
     >
       <RosterGripContext.Provider value={grip}>
         {props.targetId === 'roster' ? (

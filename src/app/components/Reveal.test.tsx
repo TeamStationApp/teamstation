@@ -3,7 +3,7 @@ import { mock } from 'node:test'
 
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
-import React, { act, useLayoutEffect, useState } from 'react'
+import React, { act, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import {
   AccessibilityInfo,
@@ -19,7 +19,7 @@ import {
 
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import { ContentEase } from './contentEase'
-import { useMovedTransition } from './presenceMotion'
+import { useMovedTransition, useReorderedTransition } from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
@@ -475,6 +475,45 @@ describe('Reveal, on a page laid out as it is drawn', () => {
     expect(parseFloat(heightOf()) - before).closeTo(30, 1)
     await wait(400)
     expect(heightOf()).equals('auto')
+  })
+
+  it('swapping cards, holds the page’s height while the shorter one is measured, and shrinks to it once the old one has faded', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 400 }
+    restore = laidOutAsDrawn(heights)
+    /** The box's height as its new card's own parts are measured. */
+    const measured: string[] = []
+    function Card({ label }: { label: string }): React.ReactElement {
+      React.useLayoutEffect(() => {
+        measured.push(heightOf())
+      }, [label])
+      return <Text>{label}</Text>
+    }
+    const view = (label: string): React.ReactElement => (
+      <Reveal testID="r" swaps>
+        <Card label={label} />
+      </Reveal>
+    )
+    await render(view('Review'))
+    expect(heightOf()).equals('auto')
+    // Drawn again as tall, it is as tall as its children again.
+    await render(view('Review, again'))
+    expect(measured.at(-1)).equals('400px')
+    expect(heightOf()).equals('auto')
+    heights.r = 100
+    await render(view('Search'))
+    expect(measured.at(-1)).equals('400px')
+    await wait(50)
+    expect(parseFloat(heightOf())).equals(400)
+    await wait(110)
+    expect(parseFloat(heightOf())).lessThan(400)
+    await wait(400)
+    expect(heightOf()).equals('auto')
+    // A taller card grows at once.
+    heights.r = 300
+    await render(view('Review'))
+    await wait(60)
+    expect(parseFloat(heightOf())).greaterThan(100)
   })
 
   it('shrinks from the height its children were last laid out at, though no layout reached it', async () => {
@@ -1179,5 +1218,79 @@ describe('useMovedTransition', () => {
     seen.length = 0
     await render(<Moved arrangement="b" seen={record} />)
     expect(seen.at(-1)).equals(undefined)
+  })
+})
+
+describe('useReorderedTransition', () => {
+  /**
+   * A list as its screens draw it: through `useLeaving`, which sets state in
+   * the render that is given a new order, so React runs that render twice.
+   */
+  function Reordered({
+    order,
+    drops,
+    seen
+  }: {
+    order: string
+    /** This order comes of the reader's own drop. */
+    drops: boolean
+    seen: (moved: BaseAnimationBuilder | undefined) => void
+  }): React.ReactElement {
+    const dropped = useRef(false)
+    const [given, setGiven] = useState(order)
+    if (given !== order) {
+      // As a drop's handler turns it on, before the render it makes.
+      if (drops) dropped.current = true
+      setGiven(order)
+    }
+    const items = useMemo(() => order.split(' '), [order])
+    const rows = useLeaving(items, item => item)
+    const moved = useReorderedTransition(
+      rows.entries
+        .filter(entry => entry.shown)
+        .map(entry => entry.key)
+        .join(' '),
+      dropped
+    )
+    // What was committed, not each pass of the render.
+    useLayoutEffect(() => {
+      seen(moved)
+    })
+    return <Text>{order}</Text>
+  }
+
+  it('slides rows put back in order, in that render only, and gives a drop none', async () => {
+    const seen: Array<BaseAnimationBuilder | undefined> = []
+    const record = (moved: BaseAnimationBuilder | undefined): void => {
+      seen.push(moved)
+    }
+    /** What the commits of one order gave, the first given if any was. */
+    const given = async (
+      order: string,
+      drops = false
+    ): Promise<BaseAnimationBuilder | undefined> => {
+      seen.length = 0
+      await render(<Reordered order={order} drops={drops} seen={record} />)
+      return seen.find(moved => moved != null)
+    }
+    await prefer(false)
+    expect(await given('a b')).equals(undefined)
+    await wait(0)
+    // The reader's own drop lands in its gap.
+    expect(await given('b a', true)).equals(undefined)
+    // Cancel puts the rows back: they slide, in that render only.
+    const slide = await given('a b')
+    expect(slide).not.equals(undefined)
+    expect(await given('a b')).equals(undefined)
+    // A row that joins or leaves moves none of the others.
+    expect(await given('a c b')).equals(undefined)
+    expect(await given('a b')).equals(undefined)
+    // With Reduce Motion they cross-fade instead.
+    await prefer(true)
+    expect(await given('a b')).equals(undefined)
+    await wait(0)
+    const fade = await given('b a')
+    expect(fade).not.equals(undefined)
+    expect(fade).not.equals(slide)
   })
 })
