@@ -100,7 +100,7 @@ export function MoveScope({
 /**
  * On the web with Reduce Motion on, a view moved again while it still fades
  * goes on from how much of it shows: a new fade starts whole, and would bring
- * back at once what had already gone.
+ * back at once what had already gone. Every move is paced (`paceMoves`).
  */
 function useFadesGoOn(
   page: React.RefObject<React.ComponentRef<typeof View> | null>,
@@ -109,8 +109,9 @@ function useFadesGoOn(
   const reduced = useMotionPreference(true)
   const last = useRef(arrangement)
   const fading: Array<{ node: HTMLElement; name: string; opacity: number }> = []
+  const moves = reduced && Platform.OS === 'web' && last.current !== arrangement
   // Read before the change is drawn.
-  if (reduced && Platform.OS === 'web' && last.current !== arrangement)
+  if (moves)
     for (const node of (
       page.current as unknown as HTMLElement
     ).querySelectorAll<HTMLElement>(`[style*="${MOVE_NAME}"]`))
@@ -127,7 +128,60 @@ function useFadesGoOn(
       if (style.animationName === name || !isMove(style.animationName)) continue
       style.animationDelay = `${-(1 - opacity) * MOVE_OUT_MS}ms`
     }
+    if (moves) paceMoves(page.current as unknown as HTMLElement)
   })
+}
+
+/** The most of a move's fade out one drawn frame may play, in ms. */
+const MOVE_PACE_MS = 24
+
+/**
+ * How long a move's fade out may be held back, in ms. Reanimated takes a
+ * move's keyframes away five times its length after it starts, wherever it is
+ * by then, and the rest of it must be over before that.
+ */
+const MOVE_HELD_MS = MOVE_FADE_MS * 2
+
+/** How much of a move has played, in ms, its delay counted. */
+const playedOf = (move: Animation): number =>
+  Number(move.currentTime) - Number(move.effect?.getTiming().delay)
+
+/**
+ * Paces the moves a render has just started. The page lays out and paints
+ * whatever came in the frames they start in, its slowest, and a fade out timed
+ * by the clock could be over in one of them, and be seen as a jump. So it
+ * starts at the frame that first draws it, and no frame plays more than a
+ * short step of it, as `withPacedTiming`, for as long as `MOVE_HELD_MS`. The
+ * rest of the move goes by the clock.
+ */
+function paceMoves(page: HTMLElement): void {
+  // Not one that an earlier change started: it is past its fade out, or held.
+  let leaving = page
+    .getAnimations({ subtree: true })
+    .filter(
+      move =>
+        move.effect?.getTiming().duration === MOVE_FADE_MS &&
+        move.playState !== 'paused' &&
+        playedOf(move) < MOVE_OUT_MS
+    )
+  if (leaving.length === 0) return
+  for (const move of leaving) move.pause()
+  const until = performance.now() + MOVE_HELD_MS
+  let last: number | undefined
+  const step = (now: number): void => {
+    const passed = Math.min(Math.max(0, now - (last ?? now)), MOVE_PACE_MS)
+    last = now
+    leaving = leaving.filter(move => {
+      // Cut short: by another move, or as its view left the page.
+      if (move.playState !== 'paused') return false
+      move.currentTime = Number(move.currentTime) + passed
+      if (playedOf(move) < MOVE_OUT_MS && now < until) return true
+      move.play()
+      return false
+    })
+    if (leaving.length > 0) requestAnimationFrame(step)
+  }
+  requestAnimationFrame(step)
 }
 
 /** Marks a view that its move has out of sight. */
@@ -394,16 +448,28 @@ const MOVE_NAME = 'REA-LAYOUT'
 const isMove = (name: string | undefined): boolean =>
   name?.startsWith(MOVE_NAME) === true
 
-/** Reanimated's name for the latest move of whatever holds a view, if any. */
-function moveOf(view: React.ComponentRef<typeof View> | null): string {
+/** Whatever holds a view and has moved, if any. */
+function movedAround(
+  view: React.ComponentRef<typeof View> | null
+): HTMLElement | null {
   let node = view as unknown as HTMLElement | null
-  while (node != null) {
-    const name = node.style.animationName
-    if (isMove(name)) return name
+  while (node != null && !isMove(node.style.animationName))
     node = node.parentElement
-  }
-  return ''
+  return node
 }
+
+/** Reanimated's name for the latest move of whatever holds a view, if any. */
+const moveOf = (view: React.ComponentRef<typeof View> | null): string =>
+  movedAround(view)?.style.animationName ?? ''
+
+/** Whether whatever holds a view still fades out where it was (`paceMoves`). */
+const fadesOut = (view: React.ComponentRef<typeof View> | null): boolean =>
+  movedAround(view)
+    ?.getAnimations()
+    .some(({ playState }) => playState === 'paused') === true
+
+/** How soon words look again whether their card has faded out, in ms. */
+const LOOK_AGAIN_MS = 16
 
 /** What a `WebCarriedFade` draws. */
 interface Carried {
@@ -477,10 +543,17 @@ function WebCarriedFade({
     if (!covered) return
     if (moveOf(box.current) !== before.current) {
       clearTimeout(timer.current)
-      timer.current = setTimeout(() => {
+      const look = (): void => {
+        // On a page slow to draw the card may still be seen. Not for long: its
+        // move is taken away in the end, also in a tab that draws nothing.
+        if (fadesOut(box.current)) {
+          timer.current = setTimeout(look, LOOK_AGAIN_MS)
+          return
+        }
         timer.current = undefined
         setDrawn(now => ({ ...now, old: undefined }))
-      }, HIDDEN_MS)
+      }
+      timer.current = setTimeout(look, HIDDEN_MS)
     } else if (timer.current == null)
       setDrawn(now => ({
         ...now,
