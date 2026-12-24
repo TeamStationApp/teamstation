@@ -26,6 +26,8 @@ const HOLD = (words: string): string => `(() => {
       // Reanimated takes a move's keyframes away once it should be over,
       // which would end this one: it goes on by a copy of them.
       const frames = [...document.styleSheets]
+        // Not the icon font's, from another origin, which can't be read.
+        .filter(sheet => sheet.href === null)
         .flatMap(sheet => [...sheet.cssRules])
         .find(rule => rule.name === move.animationName)
       const copy = document.createElement('style')
