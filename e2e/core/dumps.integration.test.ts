@@ -50,7 +50,9 @@ describe('e2e dump takes baseline’s accounts off a real database', function ()
     const held = await heldFor(ids)
     return held == null ? '' : await lines(held)
   }
-  const count = async (table: 'users' | 'user_emails'): Promise<number> => {
+  const count = async (
+    table: 'users' | 'user_emails' | 'slugs'
+  ): Promise<number> => {
     const { rows } = await sql<{
       n: string
     }>`select count(*) as n from ${sql.table(table)}`.execute(db!)
@@ -97,7 +99,7 @@ describe('e2e dump takes baseline’s accounts off a real database', function ()
 
   it('finds a row that names baseline’s accounts, and leaves them all when one cannot go', async function () {
     const ids = await fresh()
-    // Fresh from runBaseline, nothing but their addresses and gumbo ids names them.
+    // Fresh from runBaseline, nothing but their addresses, gumbo ids and slugs names them.
     expect(await holding(ids)).equals('')
     await sql`create table dump_hold (user_id text not null references users (id))`.execute(
       db!
@@ -130,9 +132,11 @@ describe('e2e dump takes baseline’s accounts off a real database', function ()
 
   it('takes them off, addresses and all, when nothing holds them', async function () {
     const ids = await fresh()
+    expect(await count('slugs')).equals(2)
     const held = await heldFor(ids)
     expect(await attempt(deleteAccountsSql(ids, held))).equals('')
     expect(await count('users')).equals(0)
     expect(await count('user_emails')).equals(0)
+    expect(await count('slugs')).equals(0)
   })
 })
