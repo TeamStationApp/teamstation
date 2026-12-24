@@ -5,6 +5,23 @@ A sentence the scorer says is read by the prompt in
 and checked, against Claude Haiku, by the real-model evals (`*.models.ts`,
 run by `npm run test.models`).
 
+## Who may speak, and about what
+
+Every `start` names a scope and a target, and the scope
+([`src/server/dictation/scopes.ts`](../src/server/dictation/scopes.ts)) checks
+the target before any audio is read. The server never reads or changes the
+game itself: the device sends the rosters and the state with each sentence, and
+applies the actions that come back.
+
+| Target | Who may speak |
+| --- | --- |
+| `{ gameId }`, `scoring` | Anyone who can see the game |
+| `{ gameId, side }`, `roster` | A scorekeeper of either team, or a coach or assistant of the team on `side` |
+| `{ practice: true, side? }`, both scopes | Any person signed in themselves, never a machine token |
+
+A practice game lives only on the device that scores it, so there is no row to
+check. A target that names both a practice game and a `gameId` is refused.
+
 ## A phrase in the prompt is a real-model eval
 
 When a sentence scores wrong and the prompt is changed because of it, add

@@ -925,6 +925,33 @@ describe('dictation route', function () {
     client.ws.close()
   })
 
+  it('takes a practice game from somebody with no team, and not one that also names a game', async function () {
+    const client = await connect({ authorization: `Bearer ${STRANGER}` })
+    const recogniser = recognisers[recognisers.length - 1]
+    client.send(start('p1', { target: { practice: true, gameId: ownGame } }))
+    const both = await client.next()
+    expect(both.kind === 'error' && both.id).equals('p1')
+    const targets = [
+      { scope: 'scoring', target: { practice: true } },
+      { scope: 'roster', target: { practice: true, side: 'home' } }
+    ]
+    for (const [index, more] of targets.entries()) {
+      const id = `p${index + 2}`
+      client.send(start(id, more))
+      await settled(recogniser, 'begin', index + 1)
+      client.audio(4)
+      client.send({ kind: 'release', id })
+      await settled(recogniser, 'end', index + 1)
+      script.push({ kind: 'actions', actions: [], dropped: [] })
+      recogniser.handlers.onFinal('Ball.')
+      expect((await client.next()).kind).equals('transcript')
+      const answer = await client.next()
+      expect(answer.kind === 'actions' && answer.id).equals(id)
+    }
+    client.ws.close()
+    await pause()
+  })
+
   it('keeps one utterance in flight and answers a second start with an error', async function () {
     const client = await connect()
     const recogniser = recognisers[recognisers.length - 1]

@@ -10,7 +10,8 @@ import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { dictationScopes, SCOPES } from './scopes'
 
-// The Tess scope never reads the database; one that tried would throw here.
+// Neither Tess nor a practice game reads the database; one that tried would
+// throw here.
 const db = new Proxy(
   {},
   {
@@ -102,5 +103,67 @@ describe('dictation scopes', function () {
     expect(roster.transcriptOnly).equals(undefined)
     expect(roster.tools).deep.equals([])
     expect(roster.rosterTools).deep.equals(rosterToolSchema())
+  })
+
+  describe('a practice game', function () {
+    const person: Actor = {
+      userId: userIdOfGumbo(1),
+      isAdmin: false,
+      scopes: [],
+      sessionId: 's1'
+    }
+    const refusal = async (
+      name: string,
+      actor: Actor,
+      target: Record<string, unknown>
+    ): Promise<unknown> => {
+      try {
+        await SCOPES.get(name)!.authorise(db, actor, target)
+      } catch (error) {
+        return error
+      }
+      return undefined
+    }
+
+    for (const name of ['scoring', 'roster']) {
+      it(`admits any signed-in person to ${name}, reading nothing`, async function () {
+        for (const target of [
+          { practice: true },
+          { practice: true, side: 'away' },
+          { practice: true, side: 'home' }
+        ])
+          expect(await refusal(name, person, target)).equals(undefined)
+      })
+
+      it(`refuses ${name} to a machine token and to Tess`, async function () {
+        const machines: Actor[] = [
+          { ...person, scopes: ['read'], apiTokenId: 'tok_1' },
+          { ...person, viaTess: true }
+        ]
+        for (const actor of machines) {
+          const error = await refusal(name, actor, { practice: true })
+          expect((error as HttpError).status).equals(403)
+          expect((error as HttpError).message).equals(
+            'Sign in to practice scoring'
+          )
+        }
+      })
+
+      it(`refuses ${name} a practice target it cannot read, or one that names a game`, async function () {
+        for (const target of [
+          { practice: false },
+          { practice: 'yes' },
+          { practice: true, side: 'left' },
+          { practice: true, gameId: 'gam_1' },
+          { practice: false, gameId: 'gam_1' }
+        ])
+          expect(await refusal(name, person, target)).instanceOf(TypeError)
+      })
+
+      it(`still asks the database about a real game for ${name}`, async function () {
+        const error = await refusal(name, person, { gameId: 'gam_1' })
+        expect((error as Error).message).equals('the database was read')
+      })
+    }
   })
 })

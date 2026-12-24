@@ -45,6 +45,28 @@ const asRosterTarget = asObject({
   gameId: asString,
   side: asOptional(asLiteral('away', 'home'))
 })
+const asPracticeTarget = asObject({
+  practice: asLiteral(true),
+  side: asOptional(asLiteral('away', 'home'))
+})
+
+/**
+ * Whether the target is a practice game, which lives only on the device that
+ * scores it, so there is no game here to ask about. Any person signed in
+ * themselves may speak about one, and a machine token may not. A target that
+ * also names a game is refused: it would skip that game's own check.
+ */
+function authorisePractice(
+  actor: Actor,
+  target: Record<string, unknown>
+): boolean {
+  if (target.practice === undefined) return false
+  asPracticeTarget(target)
+  if (target.gameId !== undefined)
+    throw new TypeError('A practice game has no gameId')
+  if (!isHumanSession(actor)) throw forbidden('Sign in to practice scoring')
+  return true
+}
 
 /**
  * The roster sheet: a scorekeeper of either team, or a coach or assistant of
@@ -55,6 +77,7 @@ async function authoriseRoster(
   actor: Actor,
   target: Record<string, unknown>
 ): Promise<void> {
+  if (authorisePractice(actor, target)) return
   const { gameId, side } = asRosterTarget(target)
   await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
   const game = await db
@@ -111,6 +134,7 @@ const SCOPES_BUT_TESS: ReadonlyArray<[string, Scope]> = [
       tools: toolSchema().filter(tool => tool.name !== 'lineup'),
       rosterTools: rosterToolSchema(),
       authorise: async (db, actor, target) => {
+        if (authorisePractice(actor, target)) return
         const { gameId } = asScoringTarget(target)
         await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
       }
