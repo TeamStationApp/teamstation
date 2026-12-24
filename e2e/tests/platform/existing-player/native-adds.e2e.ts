@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { typeIntoField } from '../../../core/typeInto'
 import type { GoldenOptions } from '../../../core/visual'
 import { navTab } from '../../../rigs/app/navTab'
 import {
@@ -280,10 +281,20 @@ export default defineHarness({
         expect: [{ text: 'First name', timeout: 15000 }],
         golden: await golden(m, world)
       })
-      await tap(m, 'First name')
-      await m.inputText({ text: 'Walker' })
-      await tap(m, 'Last name')
-      await m.inputText({ text: 'Buehler' })
+      // iOS 27 drops keys under a whole string (row 20's recording made the
+      // player "Wer Bhler"): the core's typing reads each field back and
+      // types a dropped key again. Android types the string where it is.
+      for (const [label, text] of [
+        ['First name', 'Walker'],
+        ['Last name', 'Buehler']
+      ]) {
+        if (ctx.surface === 'ios-app') {
+          await typeIntoField(m, { id: label, name: label }, text)
+          continue
+        }
+        await tap(m, label)
+        await m.inputText({ text })
+      }
       await m.hideKeyboard()
       await tap(m, 'Player position P')
       await tap(m, 'Create Player and Add Another')
