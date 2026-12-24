@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
@@ -893,6 +894,74 @@ export default defineHarness({
       const bayside = `Bayside Lot ${manifest.nonce}`
       const parkField = `${names.park}/Field 1`
       const harborField = `${names.harbor}/Harbor Diamond`
+      const lines: string[] = []
+      const said = (out: unknown): void => {
+        lines.push(JSON.stringify(out))
+        console.log(`PROBE ${JSON.stringify(out)}`)
+        writeFileSync(ctx.artifact('probe.jsonl'), lines.join('\n'))
+      }
+      const stageOf = Object.fromEntries(
+        Object.entries(world.ids)
+          .filter(([key]) => /Venue$/.test(key))
+          .map(([key, id]) => [id, key])
+      )
+      await visit(`/games/${encodeURIComponent(ids.g1)}/settings`)
+      await pageHolds(web, 'Swap home and away')
+      await web.page.evaluate(`(() => {
+        window.__lists = []; window.__opened = []
+        const real = window.fetch
+        window.fetch = async (...args) => {
+          const url = String(args[0]?.url ?? args[0])
+          const answer = await real(...args)
+          if (/\\/venues\\?/.test(url)) answer.clone().json().then(body => { window.__lists.push([url.split('?')[1], (body.items ?? body).map(item => item.id)]) })
+          const one = /\\/venues\\/([^/?]+)$/.exec(url)
+          if (one) window.__opened.push(decodeURIComponent(one[1]))
+          return answer
+        }
+      })()`)
+      await tapUncovered(web.m, '[aria-label^="Field: "]')
+      await pageHolds(web, 'Choose field')
+      await fillLabel(web, 'Search venues', names.park)
+      await new Promise(resolve => setTimeout(resolve, 2500))
+      const lists = (await web.page.evaluate('window.__lists')) as Array<
+        [string, string[]]
+      >
+      said({
+        lists: lists.map(([query, found]) => [
+          query,
+          found.map(id => stageOf[id] ?? id)
+        ])
+      })
+      const rowCss = labelCss(`${names.park}, ${EXAMPLE_PARK_ADDRESS}`)
+      const count = Number(
+        await web.page.evaluate(
+          `document.querySelectorAll(${JSON.stringify(rowCss)}).length`
+        )
+      )
+      for (let row = 0; row <= count; row++) {
+        // Last of all, the test's own tap.
+        if (row === count)
+          await tapLabel(web, `${names.park}, ${EXAMPLE_PARK_ADDRESS}`)
+        else
+          await web.page.evaluate(
+            `document.querySelectorAll(${JSON.stringify(rowCss)})[${row}].click()`
+          )
+        await new Promise(resolve => setTimeout(resolve, 1500))
+        const text = String(
+          await web.page.evaluate(
+            `document.querySelector('[data-testid="field-picker"]').innerText`
+          )
+        )
+        const opened = (await web.page.evaluate('window.__opened')) as string[]
+        said({
+          tap: row === count ? 'the test\u2019s' : row,
+          venue: stageOf[String(opened.at(-1))] ?? opened.at(-1),
+          text: text.replace(/\s+/g, ' ').slice(0, 90)
+        })
+        await tapText(web, 'Back')
+        await labelled(web, 'Search venues')
+      }
+      if (lines.length > 0) return
       // Step 3: Harbor Field offers one game field, so tapping it adds that field.
       await visit(paths.division(ids.division))
       await pageHolds(web, 'Step 3: Select fields to use')
