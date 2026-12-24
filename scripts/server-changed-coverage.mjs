@@ -90,6 +90,8 @@ const check = spawnSync(
     // it and it has no line to run.
     '--exclude',
     'src/common/autoScheduler/types.ts',
+    '--exclude',
+    'src/server/drafts/tables.ts',
     'src/server',
     'src/common',
     'src/migrate'

@@ -82,6 +82,7 @@ import { inWindow } from '../scoring/UndoTicker'
 import { useRunPage } from '../screens/runPages'
 import { searchFieldOnTop } from '../screens/SearchFieldDock'
 import { SeasonChoicePage } from '../screens/SeasonPicker'
+import { SeasonPoolPicker } from '../screens/SeasonPoolPicker'
 import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
@@ -204,7 +205,14 @@ export function LeagueDraftScreen({
   } | null>(null)
   const [chooseSeason, setChooseSeason] = useState(false)
   const [section, setSection] = useState<
-    'teams' | 'players' | 'import' | 'metrics' | 'publish' | 'announce' | null
+    | 'teams'
+    | 'players'
+    | 'season'
+    | 'import'
+    | 'metrics'
+    | 'publish'
+    | 'announce'
+    | null
   >(null)
   const [pick, setPick] = useState<{
     pickId: string
@@ -696,6 +704,41 @@ export function LeagueDraftScreen({
       />
     )
   } else if (
+    section === 'season' &&
+    board.canAdmin &&
+    board.state === 'setup'
+  ) {
+    body = section
+    content = (
+      <SeasonPoolPicker
+        key={JSON.stringify([userId, leagueId, recordId])}
+        client={client}
+        seasonId={board.season.id}
+        offer={{ forDraft: board.id }}
+        onAdd={async choice => {
+          try {
+            await api.setup(
+              leagueId,
+              board.id,
+              board.version,
+              'addFromSeason',
+              {
+                ...choice
+              }
+            )
+          } catch (e) {
+            // Somebody else changed it: the next try has its new version.
+            await load().catch(() => undefined)
+            throw e
+          }
+          await load()
+        }}
+        onBack={() => {
+          setSection(null)
+        }}
+      />
+    )
+  } else if (
     section === 'import' &&
     board.canAdmin &&
     board.state === 'setup'
@@ -949,8 +992,17 @@ export function LeagueDraftScreen({
                   // A list, not a fragment: the card divides its rows.
                   board.canAdmin && [
                     <ListRow
+                      key="season"
+                      title="Add players from the season"
+                      titleNumberOfLines={2}
+                      onPress={() => {
+                        setSection('season')
+                      }}
+                    />,
+                    <ListRow
                       key="import"
                       title="Add players from assessments"
+                      titleNumberOfLines={2}
                       onPress={() => {
                         setSection('import')
                       }}
@@ -958,6 +1010,7 @@ export function LeagueDraftScreen({
                     <ListRow
                       key="players"
                       title="Add player manually"
+                      titleNumberOfLines={2}
                       onPress={() => {
                         setSection('players')
                       }}
@@ -966,6 +1019,7 @@ export function LeagueDraftScreen({
                       <ListRow
                         key="metrics"
                         title="Map rating columns"
+                        titleNumberOfLines={2}
                         onPress={() => {
                           setSection('metrics')
                         }}

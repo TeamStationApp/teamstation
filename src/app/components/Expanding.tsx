@@ -392,6 +392,25 @@ export function useBulkChanges(keys: readonly string[]): number {
   return held.current.changes
 }
 
+/**
+ * Counts the changes of `keys` that put those that stay in another order: a
+ * list that cross-fades on it moves as one view, where its rows would trade
+ * places in one frame. One that comes or goes alone counts for nothing.
+ */
+export function useReorders(keys: readonly string[]): number {
+  const held = useRef<{ keys: readonly string[]; changes: number }>(undefined)
+  held.current ??= { keys, changes: 0 }
+  const { keys: was, changes } = held.current
+  const now = new Set(keys)
+  const before = new Set(was)
+  const stayed = was.filter(key => now.has(key))
+  const moved = keys
+    .filter(key => before.has(key))
+    .some((key, at) => key !== stayed[at])
+  held.current = { keys, changes: changes + (moved ? 1 : 0) }
+  return held.current.changes
+}
+
 /** `children` by key, as `useKept` keeps them. */
 export function useKeptChildren(
   children: React.ReactNode

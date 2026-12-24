@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import type { Kysely, Transaction } from 'kysely'
+import { type Kysely, type RawBuilder, sql, type Transaction } from 'kysely'
 
 import {
   type DraftMetricMapping,
@@ -33,6 +33,12 @@ import { lockKeys, lockKeysShared } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { requireGroupAdmin } from '../groups/rights'
+import {
+  chosenPeople,
+  enrollInSeason,
+  requireChosenInSeason,
+  seasonChoiceOf
+} from '../seasons/players'
 import { leagueSeason } from '../seasons/seasons'
 import { createPlayerIdentity } from '../teams/addPlayers'
 import { survivorsOf } from '../users/survivors'
@@ -141,6 +147,8 @@ async function preview(
   const results = []
   for (const id of [...assessmentIds].sort()) {
     const record = await lockedAssessment(trx, draft.league_id, id, false)
+    if (record.season_id !== draft.season_id)
+      throw badRequest('Choose assessments of this draft’s season')
     if (record.state === 'setup')
       throw conflict('Choose an open or closed assessment')
     sources.push({
@@ -244,31 +252,51 @@ async function importPlayers(
   const selected = ids(data.playerIds, 'players')
   if (selected.length === 0) throw badRequest('Choose players to import')
   const byId = new Map(review.players.map(p => [p.userId, p]))
-  for (const userId of selected) {
+  const links = selected.flatMap(userId => {
     const player = byId.get(userId)
     if (player == null)
       throw conflict('A selected player is no longer in these assessments')
-    const links = player.sources.map(source => ({
-      draft_id: draft.id,
-      user_id: source.sourcePlayerId ?? userId,
-      assessment_id: source.id
+    return player.sources.map(source => ({
+      userId: source.sourcePlayerId ?? userId,
+      assessmentId: source.id
     }))
-    await trx
-      .insertInto('draft_players')
-      .values(
-        [...new Set(links.map(row => row.user_id))].map(id => ({
-          draft_id: draft.id,
-          user_id: id
-        }))
-      )
-      .onConflict(oc => oc.doNothing())
-      .execute()
-    await trx
-      .insertInto('draft_player_sources')
-      .values(links)
-      .onConflict(oc => oc.doNothing())
-      .execute()
-  }
+  })
+  await addToPool(
+    trx,
+    draft,
+    sql`select unnest(${[...new Set(links.map(link => link.userId))]}::text[])`
+  )
+  await sql`
+    insert into draft_player_sources (draft_id, user_id, assessment_id)
+      select ${draft.id}, link.user_id, link.assessment_id
+        from unnest(
+          ${links.map(link => link.userId)}::text[],
+          ${links.map(link => link.assessmentId)}::text[]
+        ) as link(user_id, assessment_id)
+      on conflict do nothing`.execute(trx)
+}
+
+/**
+ * Puts the accounts `chosen` selects in the draft's pool, and whoever was not
+ * in it yet in its season. Says how many joined. One write to each, however
+ * many there are; the caller holds off account merges (`lockPlayerEdits`).
+ */
+async function addToPool(
+  trx: Transaction<Database>,
+  draft: DraftRow,
+  chosen: RawBuilder<unknown>
+): Promise<number> {
+  const { rows } = await sql<{ user_id: string }>`
+    insert into draft_players (draft_id, user_id)
+      select ${draft.id}, chosen.id from (${chosen}) as chosen(id)
+      on conflict do nothing
+      returning user_id`.execute(trx)
+  await enrollInSeason(
+    trx,
+    draft.season_id,
+    rows.map(row => row.user_id)
+  )
+  return rows.length
 }
 
 async function saveTeams(
@@ -443,11 +471,17 @@ export async function editDraftSetup(
   leagueId: string,
   id: string,
   data: Record<string, unknown>
-): Promise<{ version: number; state: DraftState; userId?: string }> {
+): Promise<{
+  version: number
+  state: DraftState
+  userId?: string
+  added?: number
+}> {
   return await atomic(db, async trx => {
     const draft = await adminSetup(trx, actor, leagueId, id, false)
     let receipt: { key: string; hash: string } | undefined
     let created: string | undefined
+    let added: number | undefined
     const { matchUserId, createDistinct, registrationVersion } = data
     const hasChoice = matchUserId !== undefined || createDistinct !== undefined
     if (
@@ -527,6 +561,7 @@ export async function editDraftSetup(
         if (userId != null) {
           if (typeof userId !== 'string' || data.name != null)
             throw badRequest('Choose a single player')
+          await lockPlayerEdits(trx)
           const player = await trx
             .selectFrom('users')
             .select('id')
@@ -568,11 +603,18 @@ export async function editDraftSetup(
             await savePlayerRegistration(trx, leagueId, created, name.birthDate)
           userId = created
         }
-        await trx
-          .insertInto('draft_players')
-          .values({ draft_id: id, user_id: userId as string })
-          .onConflict(oc => oc.doNothing())
-          .execute()
+        await addToPool(trx, draft, sql`select ${userId}::text`)
+        break
+      }
+      case 'addFromSeason': {
+        const choice = seasonChoiceOf(data)
+        await lockPlayerEdits(trx)
+        await requireChosenInSeason(trx, draft.season_id, choice)
+        added = await addToPool(
+          trx,
+          draft,
+          chosenPeople(draft.season_id, { kind: 'draft', id }, choice)
+        )
         break
       }
       case 'removePlayer':
@@ -593,7 +635,8 @@ export async function editDraftSetup(
         .execute()
     return {
       ...(await advanceDraft(trx, draft, 'setup')),
-      ...(created != null && { userId: created })
+      ...(created != null && { userId: created }),
+      ...(added != null && { added })
     }
   })
 }
