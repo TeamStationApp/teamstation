@@ -7,15 +7,11 @@ import { defineHarness } from '../../../core/spec'
 import {
   contactSheet,
   frames,
+  type GrayFrame,
   recordScreen,
   STRIP,
   videoSize
 } from '../../../core/video'
-import {
-  patchOf,
-  patchTopPerFrame,
-  restRow
-} from '../../../rigs/app/keyboardMotion'
 import {
   type Bounds,
   flatten,
@@ -37,10 +33,9 @@ import { apiAs } from '../divisions/divisionWeb'
  *
  * `season-row-joins`: on Spring 2027, Add Division, Add existing division,
  * Majors under "In Riverside LL": back on the season, Majors grows in below
- * 12U and the Auto-Scheduler row moves down with it. The phone's screen is
- * recorded around the tap, and the row's top edge, followed back from where
- * it rests, passes through at least three places between where it stood
- * and where it rests: never one jump.
+ * 12U. The phone's screen is recorded around the tap, and Majors' emblem,
+ * read back from where it rests, comes in over frames, from its top down:
+ * never in one.
  *
  * `copy-picks-season`: on a season with no divisions, Add Division, Copy
  * divisions from a previous season: the season picker comes up as the sheet
@@ -169,28 +164,34 @@ function boxStarting(
 }
 
 /**
- * The places a row passed through strictly between `from` and `to` (rows of
- * the picture, `from` above `to`), read back from the last frame, where it
- * rests at `to`, until it is at `from` or out of the picture: its own move
- * down, so read back each place is no lower than the one after it. One that
- * goes back down on the way is not that move: none. `tolerance` absorbs the
- * picture's own shimmer.
+ * How a row's emblem came into the picture, in the frames just before it
+ * rests (the last ones): how dark a band near its top and one near its foot
+ * are, of what each is at rest. Read back until neither is there, so the
+ * page sliding in before is not counted.
  */
-function placesBetween(
-  positions: Array<number | undefined>,
-  from: number,
-  to: number,
-  tolerance = 2
-): number[] {
-  const places = new Set<number>()
-  let below = to + tolerance
-  for (const y of [...positions].reverse()) {
-    if (y == null || y <= from + tolerance) break
-    if (y > below + tolerance) return []
-    below = Math.min(below, y)
-    if (y < to - tolerance) places.add(y)
+function emblemArrives(
+  film: GrayFrame[],
+  row: { y: number; height: number }
+): Array<{ top: number; foot: number }> {
+  const dark = (frame: GrayFrame, from: number): number => {
+    const start = Math.round(row.y + from * row.height) * frame.width
+    const end = Math.round(row.y + (from + 0.1) * row.height) * frame.width
+    let sum = 0
+    for (let i = start; i < end; i++) sum += 255 - frame.data[i]
+    return sum / (end - start)
   }
-  return [...places]
+  const rest = film.at(-1)!
+  const arriving: Array<{ top: number; foot: number }> = []
+  for (const frame of [...film].reverse()) {
+    const top = dark(frame, 0.3) / dark(rest, 0.3)
+    const foot = dark(frame, 0.6) / dark(rest, 0.6)
+    if (top < 0.2 && foot < 0.2) break
+    const last = arriving.at(-1)
+    if (top > 0.97 && foot > 0.97) continue
+    // A film sampled above the phone's own frames repeats each of them.
+    if (last?.top !== top || last.foot !== foot) arriving.push({ top, foot })
+  }
+  return arriving
 }
 
 export default defineHarness({
@@ -450,7 +451,6 @@ export default defineHarness({
           await seen(phone, holding('Auto-Scheduler')),
           'Spring 2027 shows its Auto-Scheduler row'
         )
-        const twelve = boxStarting(await nodesOf(phone), `Open ${n('12U')}`)
         await m.tapOn({ text: exactly('Add Division') })
         check(
           phone,
@@ -493,13 +493,12 @@ export default defineHarness({
           return
         }
         const nodes = await nodesOf(phone)
-        const auto = boxStarting(nodes, 'Auto-Scheduler')
         const majors = boxStarting(nodes, `Open ${n('Majors')}`)
         const twelveNow = boxStarting(nodes, `Open ${n('12U')}`)
         check(
           phone,
-          auto != null && majors != null && twelveNow != null,
-          'the Auto-Scheduler, Majors and 12U rows are on screen'
+          majors != null && twelveNow != null,
+          'the Majors and 12U rows are on screen'
         )
         check(phone, majors!.y > twelveNow!.y, 'Majors is listed below 12U')
         const size = videoSize(file)
@@ -508,43 +507,39 @@ export default defineHarness({
           ctx.artifact(`season-row-joins-${platform}-strip.png`)
         )
         const screen = screenHeight(nodes)
-        const rest = restRow(auto!.y, screen, size.height)
-        // Where it stood: one row higher, the height Majors' row takes.
-        const stood = restRow(
-          auto!.y -
-            (majors!.height > 0 ? majors!.height : (twelve?.height ?? 0)),
-          screen,
-          size.height
-        )
-        // Found by its look, down the middle of its emblem, which stands as
-        // far in as it does down: the page may still be sliding in, and a
-        // phone filmed at 10 to 20 frames a second moves it a long way
-        // from one frame to the next.
+        // Majors' own emblem, which nothing stands over (the notice that it
+        // was added floats over the row below), down the middle of it: it
+        // stands as far in from the row's edge as from its top.
         const scale = size.height / screen
         const film = await frames(file, {
-          x: Math.round((auto!.x + auto!.height / 2) * scale) - STRIP / 2,
+          x: Math.round((majors!.x + majors!.height / 2) * scale) - STRIP / 2,
           y: 0,
           width: STRIP,
           height: size.height
         })
-        const positions = patchTopPerFrame(
-          film,
-          patchOf(film.at(-1)!, rest, Math.round(auto!.height * scale)),
-          stood,
-          rest,
-          12
-        )
-        const between = placesBetween(positions, stood, rest)
+        const arriving = emblemArrives(film, {
+          y: majors!.y * scale,
+          height: majors!.height * scale
+        })
+        const percent = (part: number): number => Math.round(part * 100)
         phone.lines.push(
-          `Auto-Scheduler top per frame: ${positions.map(y => y ?? '-').join(' ')}`,
-          `stood ${stood}, rests ${rest}: ${between.length} places between`
+          `Majors' emblem before it rests, last first (top/foot, % of its rest): ${arriving.map(({ top, foot }) => `${percent(top)}/${percent(foot)}`).join(' ')}`
         )
+        // An Android phone's film of 10 to 20 frames a second has two or
+        // three of the fifth of a second this takes.
         check(
           phone,
-          // A film of 10 to 20 frames a second has two or three of the move.
-          between.length >= (ios ? 3 : 2),
-          'the Auto-Scheduler row moves down over frames, never in one'
+          arriving.length >= (ios ? 3 : 2),
+          'Majors comes in over frames, never in one'
         )
+        // Its height grows too, from its top down: a row whose height jumps
+        // only fades, its emblem's top and foot alike.
+        if (ios)
+          check(
+            phone,
+            arriving.some(({ top, foot }) => top - foot > 0.2),
+            'Majors grows in from its top down'
+          )
       } finally {
         writeFileSync(
           ctx.artifact(`season-row-joins-${platform}.txt`),
