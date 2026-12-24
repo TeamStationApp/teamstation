@@ -150,7 +150,8 @@ async function leagueTeams(ctx: HarnessContext): Promise<void> {
 
     // The placeholder's row, the only way to its page.
     await open(run, tab, row('Visitors'))
-    await see(run, 'Placeholder team')
+    // An iPhone reads a row by its label alone, without its second line.
+    if (run.phone.platform === 'android') await see(run, 'Placeholder team')
     await press(run, row('Visitors'))
     await until(
       run,
@@ -251,7 +252,10 @@ async function followingBadge(ctx: HarnessContext): Promise<void> {
         }
       )
       const most = Math.max(...diffs)
-      const moving = diffs.filter(diff => diff > most / 10).length
+      // The first step is the largest, the name drawn whole beside a badge
+      // already moving: an iPhone's clean film shows the rest at a twentieth.
+      const part = platform === 'android' ? 10 : 20
+      const moving = diffs.filter(diff => diff > most / part).length
       run.lines.push(`frames that differ at the row’s end: ${moving}`)
       // A jump differs in one frame. Mason films an Android screen at 10 to 20
       // frames a second, which leaves two or three of the badge's exit.
