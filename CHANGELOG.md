@@ -32,6 +32,7 @@
 - changed: Test infrastructure: a test with reference screenshots saved from the shared mesh browsers runs on the one Chrome version those screenshots were taken on, waiting for a mesh browser of that version rather than taking another; a test whose screenshots were saved only on other machines runs on any version
 - changed: Test infrastructure: a test that asks for a time zone gets it on a shared mesh browser by Mason's own emulation, once the mesh's Mason can set it; until then the test is blocked naming that Mason gap
 - fixed: Tests: `npm run coverage.chat-ui` puts the app's files through the phone bundle's Babel transform outside coverage, so that check no longer runs past its two-minute timeout
+- fixed: Tests: the live Plays test waits for the page to stop scrolling, instead of for a whole page that keeps changing
 - changed: Builds: each branch counts its own develop app builds, so all branches together can make more than 99 a day
 - fixed: Tests: the phone playback scenarios read the test pattern's frame counter by matching its own digits, so a clear 8 is no longer read as a 3, and a blank or unclear digit leaves the counter unread
 - fixed: Tests: the screen notice tests wait for each expected frame, and for earlier writes' notices to be sent before they subscribe, instead of pausing a fixed 400 ms
