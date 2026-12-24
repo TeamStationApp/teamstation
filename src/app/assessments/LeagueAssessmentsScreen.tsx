@@ -34,6 +34,7 @@ import { TextField } from '../components/TextField'
 import { useRunPage } from '../screens/runPages'
 import { searchFieldOnTop } from '../screens/SearchFieldDock'
 import { SeasonChoicePage } from '../screens/SeasonPicker'
+import { SeasonPoolPicker } from '../screens/SeasonPoolPicker'
 import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
@@ -64,6 +65,7 @@ export type AssessmentPage =
   | 'assessors'
   | 'playersAdd'
   | 'assessorsAdd'
+  | 'playersSeason'
 
 /**
  * The most removed players one results read asks about: well under the
@@ -641,11 +643,15 @@ export function LeagueAssessmentsScreen({
   // lists keep the same functions and are not drawn again with the page.
   const listActions = useRef<{
     add: () => void
+    addFromSeason?: () => void
     number: () => void
     open: (id: string) => void
   }>(undefined)
   const addPeople = useCallback((): void => {
     listActions.current?.add()
+  }, [])
+  const addSeasonPeople = useCallback((): void => {
+    listActions.current?.addFromSeason?.()
   }, [])
   const numberPeople = useCallback((): void => {
     listActions.current?.number()
@@ -834,11 +840,44 @@ export function LeagueAssessmentsScreen({
         }
       />
     )
-  } else if (page === 'players' || page === 'playersAdd') {
+  } else if (
+    page === 'playersSeason' &&
+    info.canAdmin &&
+    info.state !== 'closed'
+  ) {
+    content = (
+      <SeasonPoolPicker
+        key={JSON.stringify([userId, leagueId, recordId])}
+        client={client}
+        seasonId={info.season.id}
+        offer={{ forAssessment: recordId }}
+        onAdd={async choice => {
+          try {
+            await api.addFromSeason(leagueId, recordId, {
+              version: info.version,
+              ...choice
+            })
+          } catch (e) {
+            // Somebody else changed it: the next try has its new version.
+            await load().catch(() => undefined)
+            throw e
+          }
+        }}
+        onBack={onBack}
+      />
+    )
+  } else if (
+    page === 'players' ||
+    page === 'playersAdd' ||
+    page === 'playersSeason'
+  ) {
     const editable = info.canAdmin && info.state !== 'closed'
     listActions.current = {
       add: () => {
         open('playersAdd')
+      },
+      addFromSeason: () => {
+        open('playersSeason')
       },
       number: () => {
         act(async () => {
@@ -880,6 +919,7 @@ export function LeagueAssessmentsScreen({
         title="Players"
         addLabel="Add players"
         onAdd={editable ? addPeople : undefined}
+        onAddFromSeason={editable ? addSeasonPeople : undefined}
         people={info.players}
         details={listRole == null ? NO_DETAILS : listPeople}
         numbered={numbered}

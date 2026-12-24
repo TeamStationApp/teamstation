@@ -11,13 +11,19 @@ import {
 } from '../../common/assessmentRubric'
 import { badRequest, conflict, forbidden, notFound } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
-import { onePerson } from '../admin/people'
+import { lockPlayerEdits, onePerson } from '../admin/people'
 import type { Actor } from '../auth/sessions'
 import { lockKeys, lockKeysShared } from '../db/advisoryLocks'
 import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { currentActor, requireGroupAdmin } from '../groups/rights'
+import {
+  chosenPeople,
+  enrollInSeason,
+  requireChosenInSeason,
+  seasonChoiceOf
+} from '../seasons/players'
 import { leagueSeason } from '../seasons/seasons'
 import {
   eligibleAssessor,
@@ -168,17 +174,23 @@ type AdminChange = (
   trx: Transaction<Database>,
   a: AssessmentRow
 ) => Promise<void>
+/**
+ * `addsPlayers` holds off account merges from before the assessment's row is
+ * locked, in the order every roster writer takes the two (`lockPlayerEdits`).
+ */
 async function adminChange(
   db: Kysely<Database>,
   actor: Actor,
   leagueId: string,
   id: string,
   version: unknown,
-  edit: AdminChange
+  edit: AdminChange,
+  addsPlayers = false
 ): Promise<{ version: number }> {
   return await atomic(db, async trx => {
     await lockKeysShared(trx, ['creation:parent-graph'])
     await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
+    if (addsPlayers) await lockPlayerEdits(trx)
     const a = await lockedAssessment(trx, leagueId, id)
     expectedVersion(version, a.version)
     await edit(trx, a)
@@ -313,7 +325,8 @@ export async function changeParticipant(
     throw badRequest('discardEntries must be true or false')
   if (discard === true && (kind !== 'players' || !remove))
     throw badRequest('Only a removed player’s entries can be discarded')
-  return await adminChange(db, actor, leagueId, id, data.version, async trx => {
+  const addsPlayers = kind === 'players' && !remove
+  const change: AdminChange = async (trx, a) => {
     const table =
       kind === 'players' ? 'assessment_players' : 'assessment_assessors'
     if (remove) {
@@ -372,23 +385,25 @@ export async function changeParticipant(
     if (player != null) {
       const number = tryoutNumber(data.number)
       let participantId = player.userId
-      if (player.userIds.length > 1) {
-        const existing = await trx
-          .selectFrom('assessment_players')
-          .select(['user_id', 'number'])
-          .where('assessment_id', '=', id)
-          .where('user_id', '=', anyOf(player.userIds))
-          .execute()
-        if (existing.some(p => p.user_id === userId)) {
-          // An explicit edit of the original participant keeps its readings.
-          participantId = userId
-        } else if (existing.length > 0) {
-          if (number != null && !existing.some(p => p.number === number))
-            throw conflict('This player already has a different tryout number')
-          return
-        }
+      const existing = await trx
+        .selectFrom('assessment_players')
+        .select(['user_id', 'number'])
+        .where('assessment_id', '=', id)
+        .where('user_id', '=', anyOf(player.userIds))
+        .execute()
+      if (existing.some(p => p.user_id === userId)) {
+        // An explicit edit of the original participant keeps its readings.
+        participantId = userId
+      } else if (existing.length > 0) {
+        if (number != null && !existing.some(p => p.number === number))
+          throw conflict('This player already has a different tryout number')
+        return
       }
       await savePoolPlayer(trx, id, participantId, number)
+      // Whoever joins an assessment joins its season; a new number for one
+      // already in it puts nobody back in a season they were taken out of.
+      if (existing.length === 0)
+        await enrollInSeason(trx, a.season_id, [participantId])
     } else {
       await trx
         .insertInto('assessment_assessors')
@@ -396,7 +411,57 @@ export async function changeParticipant(
         .onConflict(oc => oc.columns(['assessment_id', 'user_id']).doNothing())
         .execute()
     }
-  })
+  }
+  return await adminChange(
+    db,
+    actor,
+    leagueId,
+    id,
+    data.version,
+    change,
+    addsPlayers
+  )
+}
+
+/**
+ * Puts players of the assessment's season in it, none with a number: those
+ * chosen, or everybody it does not hold yet but those left out
+ * (`seasonChoiceOf`). Each is also added straight to the season, so they stay
+ * in it if they leave their team. Says how many joined.
+ */
+export async function addFromSeason(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  id: string,
+  data: Record<string, unknown>
+): Promise<{ version: number; added: number }> {
+  const choice = seasonChoiceOf(data)
+  let added = 0
+  const changed = await adminChange(
+    db,
+    actor,
+    leagueId,
+    id,
+    data.version,
+    async (trx, a) => {
+      await requireChosenInSeason(trx, a.season_id, choice)
+      const offer = { kind: 'assessment' as const, id }
+      const { rows } = await sql<{ user_id: string }>`
+        insert into assessment_players (assessment_id, user_id)
+          select ${id}, chosen.id
+            from (${chosenPeople(a.season_id, offer, choice)}) chosen
+          returning user_id`.execute(trx)
+      added = rows.length
+      await enrollInSeason(
+        trx,
+        a.season_id,
+        rows.map(row => row.user_id)
+      )
+    },
+    true
+  )
+  return { ...changed, added }
 }
 
 /**
@@ -430,17 +495,24 @@ export async function autoNumber(
         .execute()
       const taken = new Set(players.map(p => p.number))
       let next = 1
+      const ids: string[] = []
+      const numbers: number[] = []
       for (const p of players) {
         if (p.number != null) continue
         while (taken.has(next)) next++
-        await trx
-          .updateTable('assessment_players')
-          .set({ number: next++ })
-          .where('assessment_id', '=', id)
-          .where('user_id', '=', p.user_id)
-          .execute()
-        numbered++
+        ids.push(p.user_id)
+        numbers.push(next++)
       }
+      numbered = ids.length
+      if (numbered === 0) return
+      // One write however many there are: a whole season can be unnumbered.
+      await sql`
+        update assessment_players p set number = given.number
+          from unnest(${ids}::text[], ${numbers}::integer[])
+            as given(user_id, number)
+          where p.assessment_id = ${id} and p.user_id = given.user_id`.execute(
+        trx
+      )
     }
   )
   return { ...changed, numbered }

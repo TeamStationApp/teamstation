@@ -12,7 +12,8 @@ import {
   MOST_SEASONS,
   readEverySeason,
   seasonBeside,
-  type SeasonPage
+  type SeasonPage,
+  seasonTeamsLine
 } from './seasons'
 import { userIdOfGumbo } from './userId'
 
@@ -243,5 +244,17 @@ describe('season cleaners', () => {
     })
     for (const raw of [null, 'x', {}, { userId: '' }, { userId: 7 }])
       expect(() => asAddSeasonPlayer(raw)).throws(TypeError)
+  })
+})
+
+describe('the line under a season player’s name', () => {
+  it('names their teams in the season, or says that they have none', () => {
+    expect(seasonTeamsLine([])).equals('Not on a team')
+    expect(
+      seasonTeamsLine([
+        { id: 'tea_1', name: 'Demo Hawks', division: 'Majors' },
+        { id: 'tea_2', name: 'Demo Lakes', division: '12U' }
+      ])
+    ).equals('Demo Hawks · Majors, Demo Lakes · 12U')
   })
 })

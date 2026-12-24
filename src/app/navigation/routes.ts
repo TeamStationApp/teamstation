@@ -158,6 +158,8 @@ export type CreationRoute =
         /** The Add players and Add assessors screens: `players/add`. */
         | 'playersAdd'
         | 'assessorsAdd'
+        /** Add players from the season: `players/season`. */
+        | 'playersSeason'
     }
   | { name: 'leagueDrafts'; leagueId: string; recordId?: string }
   /** A league's Auto-Scheduler, and its Field Manager. */
@@ -770,13 +772,15 @@ export function parseRoute(askedPath: string, askedSearch = ''): Route {
           ...(recordId == null ? {} : { recordId }),
           ...((page === 'players' || page === 'assessors') && parts[6] === 'add'
             ? { page: page === 'players' ? 'playersAdd' : 'assessorsAdd' }
-            : page === 'entry' ||
-                page === 'results' ||
-                page === 'rubric' ||
-                page === 'players' ||
-                page === 'assessors'
-              ? { page }
-              : {})
+            : page === 'players' && parts[6] === 'season'
+              ? { page: 'playersSeason' }
+              : page === 'entry' ||
+                  page === 'results' ||
+                  page === 'rubric' ||
+                  page === 'players' ||
+                  page === 'assessors'
+                ? { page }
+                : {})
         }
       }
       if (parts[3] === 'scheduler' && id === 'league')
@@ -1224,7 +1228,9 @@ export function routePath(route: Route): string {
             ? '/players/add'
             : route.page === 'assessorsAdd'
               ? '/assessors/add'
-              : '/' + route.page)
+              : route.page === 'playersSeason'
+                ? '/players/season'
+                : '/' + route.page)
       )
     case 'leagueDrafts':
       return (

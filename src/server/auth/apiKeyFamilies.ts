@@ -45,6 +45,7 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'PATCH /leagues/{leagueId}/assessments/{assessmentId}',
     'PUT /leagues/{leagueId}/assessments/{assessmentId}/rubric',
     'POST /leagues/{leagueId}/assessments/{assessmentId}/numbering',
+    'POST /leagues/{leagueId}/assessments/{assessmentId}/season-players',
     'PUT /leagues/{leagueId}/assessments/{assessmentId}/players/{userId}',
     'DELETE /leagues/{leagueId}/assessments/{assessmentId}/players/{userId}',
     'PUT /leagues/{leagueId}/assessments/{assessmentId}/assessors/{userId}',
