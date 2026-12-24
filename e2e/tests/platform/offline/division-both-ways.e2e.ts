@@ -242,14 +242,7 @@ async function peopleTabReconnects(ctx: HarnessContext): Promise<void> {
   const world = await offlineWorld(ctx)
   const phone = await openOfflinePhone(ctx, 'scorer')
   await whileShaped(phone.m, async () => {
-    // A link is looked up among the divisions the phone has stored, which
-    // Home does not read. One to a division that is not there has them read
-    // and opens nothing: this one has never been opened.
-    await openInApp(
-      phone.m,
-      phone.appId,
-      appLink(`divisions/${makeId('division')}`)
-    )
+    // Home alone has been read, whose row the link opens.
     await must(phone, DIVISION_ROW, 'Home lists the division')
     await pauseMs(3000)
     await drop(phone.m)
