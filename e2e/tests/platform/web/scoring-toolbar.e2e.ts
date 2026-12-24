@@ -16,8 +16,9 @@ import {
   type SurfaceNeeds
 } from '../../../core/spec'
 import type { GoldenOptions } from '../../../core/visual'
+import { withCleanups } from '../../../rigs/chat/cleanups'
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
-import { browserAppOf, signInOnPhone } from '../../../rigs/mobileWeb'
+import { browserAppOf, SAFARI, signInOnPhone } from '../../../rigs/mobileWeb'
 import {
   addressBarMask,
   eachToolbarLayout,
@@ -30,7 +31,8 @@ import {
 } from '../../../rigs/scoringLayout'
 import { freshReading, type Reading } from '../../../rigs/scoringViewport'
 import {
-  hideSafariToolbar,
+  foldSafariToolbar,
+  footColours,
   nativeFooterRows,
   reopenSafariToolbar,
   requireStagedProbe,
@@ -39,6 +41,16 @@ import {
 
 const grass = 'rgb(79, 121, 56)'
 const COVER = 'Rotate to portrait to continue scoring.'
+
+/**
+ * Known fault, so no golden: with Safari's toolbar layout on Top and the
+ * toolbar hidden, iOS 27 draws the whole scoring page 103 px too high, and
+ * its menu and sound buttons end behind the status bar. `root.top` in
+ * `toolbar-layout.json` records it (-103, where the other layouts have 0).
+ * Once the page stays in place, pin this state and expect `root.top` at the
+ * visible top in every state.
+ */
+const UNPINNED = 'scoring-top-collapsed'
 
 /**
  * A phone browser's screen as a golden: its address field shows the pool
@@ -72,31 +84,6 @@ async function chromeFolded(
 }
 const pause = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
-}
-
-/** In the bottom 100 physical pixels, the longest level run in each
- * off-centre column is the background behind icons and the home indicator. */
-function footColours(png: PNG, rows: number): number[][] {
-  if (rows === 0) return []
-  return [0.12, 0.3, 0.7, 0.88].map(fraction => {
-    let longest = 0
-    let result: number[] = []
-    let anchor: number[] = []
-    let length = 0
-    for (let y = png.height - 1; y >= Math.max(0, png.height - rows); y--) {
-      const i = 4 * (png.width * y + Math.floor(fraction * png.width))
-      const rgb = Array.from(png.data.subarray(i, i + 3))
-      if (!rgb.every((v, j) => Math.abs(v - anchor[j]) <= 5)) {
-        anchor = rgb
-        length = 0
-      }
-      if (++length > longest) {
-        longest = length
-        result = anchor
-      }
-    }
-    return result
-  })
 }
 
 function controlOf(ctx: HarnessContext): StackControl {
@@ -157,6 +144,12 @@ async function eachLayout(
   await eachToolbarLayout(m, { ...browserAppOf(ctx.surface), evidence }, body)
 }
 
+/** Turns the phone upright and leaves the probe's page, each on its own. */
+const leavePage = (m: any, origin: string): Array<() => Promise<void>> => [
+  async () => await m.setOrientation({ orientation: 'PORTRAIT' }),
+  async () => await m.openLink({ link: origin, browser: true })
+]
+
 async function bottomStrip(ctx: HarnessContext): Promise<void> {
   const control = controlOf(ctx)
   const origin = ctx.stack.origin
@@ -164,14 +157,14 @@ async function bottomStrip(ctx: HarnessContext): Promise<void> {
   const { platform, appId } = browserAppOf(ctx.surface)
   const ios = platform === 'ios'
   const m = await ctx.attach('phone', { platform, appId })
-  try {
-    await eachLayout(ctx, m, async layout => {
-      await stripIn(ctx, m, control, layout, ios)
-    })
-  } finally {
-    await m.setOrientation({ orientation: 'PORTRAIT' })
-    await m.openLink({ link: origin, browser: true })
-  }
+  await withCleanups(
+    async () => {
+      await eachLayout(ctx, m, async layout => {
+        await stripIn(ctx, m, control, layout, ios)
+      })
+    },
+    leavePage(m, origin)
+  )
 }
 
 /** The reset notice sits in the strip above the toolbar, in one layout. */
@@ -212,12 +205,12 @@ async function stripIn(
       )
       if (state !== 'expanded') {
         await m.swipe({ start: '50%,65%', end: '50%,25%' })
-        if (
-          ios &&
-          (await fresh('scoring', turned)).bottom <= expanded.bottom + 8
-        ) {
-          await hideSafariToolbar(m)
-        }
+        if (ios)
+          await foldSafariToolbar(
+            m,
+            async () => await fresh('scoring', turned),
+            expanded.bottom
+          )
         if (
           !ios &&
           !(await chromeFolded(
@@ -309,18 +302,19 @@ async function aboveToolbar(ctx: HarnessContext): Promise<void> {
     string,
     { reading: Reading; colours: number[][]; footerRows: number }
   > = {}
-  try {
+  await withCleanups(async () => {
     await eachLayout(ctx, m, async layout => {
       await aboveIn(ctx, m, control, world, layout, ios, results)
     })
-  } finally {
-    writeFileSync(
-      ctx.artifact('toolbar-layout.json'),
-      JSON.stringify(results, null, 2) + '\n'
-    )
-    await m.setOrientation({ orientation: 'PORTRAIT' })
-    await m.openLink({ link: origin, browser: true })
-  }
+  }, [
+    () => {
+      writeFileSync(
+        ctx.artifact('toolbar-layout.json'),
+        JSON.stringify(results, null, 2) + '\n'
+      )
+    },
+    ...leavePage(m, origin)
+  ])
 }
 
 /** The scoring page above the toolbar as it folds and opens, in one layout. */
@@ -361,6 +355,10 @@ async function aboveIn(
   }
   for (const channel of ['scoring', 'reference']) {
     await m.setOrientation({ orientation: 'PORTRAIT' })
+    // Once turned sideways and back, Safari on iOS 27 folds its toolbar on a
+    // swipe but no longer tells any page of the new height, until it starts
+    // again. The cover's turn is behind the reference page and later layouts.
+    if (ios) await m.launchApp({ appId: SAFARI, stopApp: true })
     const url = new URL('/viewportProbe/' + channel + '.html', origin)
     url.searchParams.set('run', run)
     url.searchParams.set('game', game)
@@ -419,9 +417,10 @@ async function aboveIn(
               'bottom background matches the same toolbar over grass'
             ).equals(true)
         }
+        const name = [channel, layout, state].join('-')
         await ctx.checkpoint(
-          [channel, layout, state].join('-'),
-          { golden: await phoneGolden(m) },
+          name,
+          name === UNPINNED ? {} : { golden: await phoneGolden(m) },
           m
         )
         return r
@@ -437,9 +436,11 @@ async function aboveIn(
         await m.setOrientation({ orientation: 'LANDSCAPE_LEFT' })
         await m.assertVisible({ text: COVER, timeout: 15000 })
         await pause(1000)
+        // No golden: sideways, Safari draws a row of the phone's open tabs
+        // above the page, which no two phones share.
         await ctx.checkpoint(
           `scoring-${layout}-cover`,
-          { expect: [{ text: COVER }], golden: await phoneGolden(m) },
+          { expect: [{ text: COVER }] },
           m
         )
         // Where Ball sits under the cover, and the middle of the
@@ -481,11 +482,12 @@ async function aboveIn(
         continue
       }
       await m.swipe({ start: '50%,65%', end: '50%,25%' })
-      if (ios && (await fresh(channel, turned)).bottom <= expanded.bottom + 8) {
-        // A fixed scoring page does not scroll. Safari's own menu
-        // can hide its bars on such a page.
-        await hideSafariToolbar(m)
-      }
+      if (ios)
+        await foldSafariToolbar(
+          m,
+          async () => await fresh(channel, turned),
+          expanded.bottom
+        )
       if (
         folds === undefined &&
         !(folds = await chromeFolded(
@@ -549,8 +551,9 @@ export default defineHarness({
   apps: [],
   secrets: [],
   costUsd: 0,
-  // Three Safari layouts, each the old six minutes.
-  minutes: 18,
+  // The whole row took about 25 minutes over Safari's three layouts, as
+  // measured; 35 leaves room.
+  minutes: 35,
   guards: [],
   faults: [],
   manual: false,

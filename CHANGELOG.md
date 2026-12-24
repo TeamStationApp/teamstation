@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- fixed: Tests: the scoring toolbar test sets, reads and puts back Safari's toolbar layout on iOS 27, and folds and reopens its toolbar there; a phone that fails sideways is turned upright before its own layout is put back
 - added: Test infrastructure: `npm run e2e -- stack up --services viewport-probe` puts the viewport probe pages in the stack's web build, for the tests that read a phone browser's layout through them
 - changed: Test infrastructure: the preflight doctor checks a leased shared mesh browser, never one on its own machine, and says it skipped the check when none is free
 - changed: Test infrastructure: a test that asks for touch runs on the shared mesh browsers through Mason's own emulation, and is blocked naming that Mason gap where the mesh's Mason cannot set it
