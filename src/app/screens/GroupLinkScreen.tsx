@@ -25,6 +25,7 @@ import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneShown } from '../components/sceneShown'
 import { useColumnSide } from '../components/Screen'
 import { SEARCH_FIELD_HEIGHT, SearchField } from '../components/SearchField'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { SCREENFUL, useScreenful } from '../components/useScreenful'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -225,6 +226,16 @@ export function GroupLinkScreen({
    * it is typed and back again as its answer comes.
    */
   const [answered, setAnswered] = useState('')
+  // Under the docked field a new answer opens at its first card: the page may
+  // stand scrolled past all of it, down the longer list it replaces.
+  const page = useRef<React.ComponentRef<typeof Animated.ScrollView>>(null)
+  const still = useMotionPreference(true)
+  const shownAnswer = useRef(answered)
+  useEffect(() => {
+    if (shownAnswer.current === answered) return
+    shownAnswer.current = answered
+    if (!top) page.current?.scrollTo({ y: 0, animated: !still })
+  }, [answered, top, still])
   const [candidates, setCandidates] = useState<PublicGroup[]>([])
   const [selected, setSelected] = useState<PublicGroup | undefined>()
   const [preview, setPreview] = useState<ParentPreview | undefined>()
@@ -684,7 +695,10 @@ export function GroupLinkScreen({
     drawn.current = true
   }, [])
   const screen = (
-    <Screen onScrollBeginDrag={top ? undefined : dismissKeyboard}>
+    <Screen
+      scrollRef={page}
+      onScrollBeginDrag={top ? undefined : dismissKeyboard}
+    >
       <View style={styles.page}>
         <Text style={styles.title} accessibilityRole="header">
           {words.title}
