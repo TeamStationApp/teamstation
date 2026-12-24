@@ -11,6 +11,9 @@ import {
   type Box,
   changedAfterFirst,
   checkMotion,
+  DRAWN,
+  drawnFrames,
+  drawnIndexes,
   fileSafe,
   MotionError,
   type MotionFrame,
@@ -696,6 +699,10 @@ function fakePage(
       },
       send: async method => {
         calls.push(method)
+        if (method === 'Page.captureScreenshot')
+          return {
+            data: `SHOT${calls.filter(call => call === method).length}`
+          }
         if (method === 'Page.startScreencast')
           onFrame?.({
             data: 'AAAA',
@@ -847,6 +854,20 @@ describe('checkMotion', () => {
   })
 
   it('stops the sampler and the screencast when the action throws', async () => {
+    // Without a film there is no screencast to stop.
+    const plain = fakePage(snapFrames(), { cdp: true })
+    await checkMotion(
+      plain,
+      'remove',
+      async () => {
+        throw new Error('no button')
+      },
+      { dir: dir(), quietMs: 0 }
+    ).catch(() => undefined)
+    expect(plain.calls.slice(-2)).to.deep.equal([
+      'window.__motion && window.__motion.halt()',
+      'detach'
+    ])
     const page = fakePage(snapFrames(), { cdp: true })
     let error: unknown
     try {
@@ -856,7 +877,7 @@ describe('checkMotion', () => {
         async () => {
           throw new Error('no button')
         },
-        { dir: dir(), quietMs: 0 }
+        { dir: dir(), quietMs: 0, film: true }
       )
     } catch (e) {
       error = e
@@ -870,14 +891,85 @@ describe('checkMotion', () => {
     ])
   })
 
+  it('draws a strip for a flag between two photographs, and films nothing', async () => {
+    const page = fakePage(snapFrames(), { cdp: true })
+    const report = await checkMotion(
+      page,
+      'remove <window>',
+      async () => {
+        page.calls.push('act')
+      },
+      { dir: dir(), quietMs: 0 }
+    )
+    expect(report.flags.map(f => f.kind)).to.deep.equal(['snap'])
+    expect(report.strip).to.match(/remove-window-strip\.png$/)
+    expect(report).to.not.have.property('filmed')
+    // Photographed at rest only: before the first sample, and after the last.
+    expect(
+      page.calls.filter(call => call !== 'window.__motion.quietFor()')
+    ).to.deep.equal([
+      'SAMPLER',
+      'Page.captureScreenshot',
+      'window.__motion.reset()',
+      'performance.now()',
+      'act',
+      'window.__motion.stop()',
+      'Page.captureScreenshot',
+      'detach'
+    ])
+    const html = page.shots[0]
+    expect(html).to.include('remove &lt;window>')
+    const order = ['SHOT1', DRAWN, 'SHOT2'].map(text => html.indexOf(text))
+    expect(order[0]).to.be.greaterThan(-1)
+    expect(order).to.deep.equal([...order].sort((a, b) => a - b))
+    // Each frame between the photographs says that it is drawn.
+    expect(html.split('<svg')).to.have.length(4)
+    expect(html.split(DRAWN)).to.have.length(4)
+  })
+
+  it('says in the strip when the page could not be photographed', async () => {
+    const page = fakePage(snapFrames(), { cdp: true })
+    const open = page.createCDPSession!
+    page.createCDPSession = async () => ({
+      ...(await open()),
+      send: async () => {
+        throw new Error('the page is gone')
+      }
+    })
+    const report = await checkMotion(page, 'remove', async () => undefined, {
+      dir: dir(),
+      quietMs: 0
+    })
+    expect(report.stripError).to.equal(undefined)
+    expect(page.shots[0].split('none could be taken')).to.have.length(3)
+  })
+
+  it('films a check when MOTION_FILM=1 asks for it', async () => {
+    process.env.MOTION_FILM = '1'
+    try {
+      const page = fakePage(snapFrames(), { cdp: true })
+      const report = await checkMotion(page, 'remove', async () => undefined, {
+        dir: dir(),
+        quietMs: 0
+      })
+      expect(report.filmed).to.equal(true)
+      expect(page.calls).to.include('Page.startScreencast')
+    } finally {
+      delete process.env.MOTION_FILM
+    }
+  })
+
   it('draws a strip for a flag from the screencast', async () => {
     const page = fakePage(snapFrames(), { cdp: true })
     const report = await checkMotion(
       page,
       'remove <window>',
       async () => undefined,
-      { dir: dir(), quietMs: 0 }
+      { dir: dir(), quietMs: 0, film: true }
     )
+    expect(report.filmed).to.equal(true)
+    expect(page.calls).to.not.include('Page.captureScreenshot')
+    expect(page.shots[0]).to.not.include(DRAWN)
     expect(report.flags.map(f => f.kind)).to.deep.equal(['snap'])
     expect(report.strip).to.match(/remove-window-strip\.png$/)
     expect(page.shots[0]).to.include('remove &lt;window>')
@@ -960,10 +1052,60 @@ describe('checkMotion', () => {
   })
 })
 
+describe('drawnFrames', () => {
+  it('draws the frames around a flag, or spread over what changed', () => {
+    const snapped = samples({
+      a: [at(500), at(500), at(500), at(100), at(100), at(100), at(100)]
+    })
+    expect(drawnIndexes(snapped, analyzeMotion(snapped))).to.deep.equal([
+      2, 3, 4, 5
+    ])
+    // Clean: the frames in which something changed, and no more than asked.
+    const slid = samples({
+      a: [
+        at(100),
+        at(100),
+        ...[1, 2, 3, 4, 5, 6].map(n => at(100 + n)),
+        at(106)
+      ]
+    })
+    expect(drawnIndexes(slid, [])).to.deep.equal([2, 3, 4, 5, 6, 7])
+    expect(drawnIndexes(slid, [], 3)).to.deep.equal([2, 5, 7])
+    expect(drawnIndexes(samples({ a: [at(100), at(100)] }), [])).to.deep.equal(
+      []
+    )
+  })
+
+  it('draws what the page showed, at its strength, and marks each picture as drawn', () => {
+    const s = samples(
+      {
+        'A & B': [at(500), at(100), at(100)],
+        faint: [at(300, 0.4), at(300, 0.5), at(300, 0.6)],
+        unseen: [at(200, 0), at(200, 0), at(200, 0)],
+        clipped: [at(240, 1, 20, 0), at(240, 1, 20, 0), at(240, 1, 20, 0)]
+      },
+      ['A & B', 'unseen', 'clipped']
+    )
+    const pictures = drawnFrames(s, analyzeMotion(s))
+    expect(pictures).to.have.length(3)
+    for (const picture of pictures) {
+      expect(picture).to.include(DRAWN)
+      expect(picture).to.include('ms, drawn')
+      expect(picture).to.include('A &amp; B')
+      expect(picture).to.not.include('unseen')
+      expect(picture).to.not.include('clipped')
+    }
+    // What a flag names is red; the rest is not.
+    expect(pictures[1]).to.include('fill="#d00">A &amp; B')
+    expect(pictures[1]).to.match(/<g opacity="0.5"><rect[^>]*stroke="#333"/)
+  })
+})
+
 /**
  * A DOM with the sampler installed: boxes come from each element's
- * `data-rect` ("x,y,w,h"), opacity from its inline style, and animation
- * frames run only when the test calls them.
+ * `data-rect` ("x,y,w,h"), opacity and visibility from its inline style (the
+ * latter inherited, as in a browser), and animation frames run only when the
+ * test calls them.
  */
 function samplerDom(body: string): {
   window: JSDOM['window']
@@ -984,7 +1126,9 @@ function samplerDom(body: string): {
       const overflow = el.style.overflow === '' ? 'visible' : el.style.overflow
       return {
         opacity: el.style.opacity === '' ? '1' : el.style.opacity,
-        visibility: 'visible',
+        visibility:
+          el.closest<HTMLElement>('[style*="visibility"]')?.style.visibility ??
+          'visible',
         overflow,
         overflowX: overflow,
         overflowY: overflow,
@@ -1185,6 +1329,34 @@ describe('SAMPLER', () => {
     expect(
       analyzeMotion(s).map(f => `${f.kind}: ${f.elements.join()}`)
     ).to.deep.equal(['pop-in: notice'])
+  })
+
+  it('counts what the page hides, by its own visibility or that of what holds it', () => {
+    const { window, install } = samplerDom(
+      '<div id="card" style="visibility: hidden; opacity: 0.94"><span data-rect="10,100,100,20">Card</span>' +
+        '<span style="visibility: visible" data-rect="10,130,100,20">Shown</span></div>'
+    )
+    const motion = install()
+    motion.sample()
+    const card = window.document.getElementById('card')!
+    card.style.opacity = '1'
+    motion.sample()
+    card.style.visibility = 'visible'
+    motion.sample()
+    const s = motion.stop()
+    const strengths = (label: string): Array<number | undefined> => {
+      const id = Object.keys(s.tracks).find(k => s.tracks[k].label === label)!
+      return seriesOf(s)
+        .get(id)!
+        .slice(0, 3)
+        .map(b => b?.[4])
+    }
+    expect(strengths('Card')).to.deep.equal([0, 0, 1])
+    expect(strengths('Shown')).to.deep.equal([0.94, 1, 1])
+    // Hidden until its fade was over: the page showed none of it.
+    expect(
+      analyzeMotion(s).map(f => `${f.kind}: ${f.elements.join()}`)
+    ).to.deep.equal(['pop-in: Card'])
   })
 
   it('stops a sampler left running before installing another', () => {
