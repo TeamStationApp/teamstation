@@ -131,6 +131,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
     flexShrink: 0,
     flexBasis: 0,
     minWidth: '25%' as const,
+    // Android gives an input padding of its own, which `besideClear` would add
+    // to its height as text is typed.
+    paddingVertical: 0,
     paddingHorizontal: 0,
     minHeight: 44,
     color: theme.inputTextColor,
