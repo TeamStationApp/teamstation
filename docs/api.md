@@ -286,20 +286,20 @@ owner cannot. Its permissions are `<area>:read` for `GET` and `HEAD`, and
 `<area>:write`, which brings read, for the rest. The routes of each area are
 `API_KEY_FAMILIES` in `src/server/auth/apiKeyFamilies.ts`:
 
-| Area | What it opens |
-| --- | --- |
-| `account` | Name, email addresses, photo, home, first-run setup and memberships |
-| `gameEvents` | Scoring, lineups, roster, stats, RSVPs, game plans, guests, walk-up songs, narration |
-| `schedule` | Games, events, requests, schedule and practice previews, league times on a field |
-| `league`, `division`, `team` | Their details, and what belongs to each |
-| `umpire` | Umpire management |
-| `people` | People, roles and invites; guardians to read only |
-| `venue` | Venues, fields, claims and place search |
-| `live` | A game's stream keys and cameras |
-| `video` | Recorded video and highlights, sending a recording in and downloading one |
-| `sponsor` | A league's logos, reels and sponsor rows |
-| `social` | Follows and notifications |
-| `merge` | Merging another account into the key's own, and merging two player records |
+| Area                         | What it opens                                                                        |
+| ---------------------------- | ------------------------------------------------------------------------------------ |
+| `account`                    | Name, email addresses, photo, home, first-run setup and memberships                  |
+| `gameEvents`                 | Scoring, lineups, roster, stats, RSVPs, game plans, guests, walk-up songs, narration |
+| `schedule`                   | Games, events, requests, schedule and practice previews, league times on a field     |
+| `league`, `division`, `team` | Their details, and what belongs to each                                              |
+| `umpire`                     | Umpire management                                                                    |
+| `people`                     | People, roles and invites; guardians to read only                                    |
+| `venue`                      | Venues, fields, claims and place search                                              |
+| `live`                       | A game's stream keys and cameras                                                     |
+| `video`                      | Recorded video and highlights, sending a recording in and downloading one            |
+| `sponsor`                    | A league's logos, reels and sponsor rows                                             |
+| `social`                     | Follows and notifications                                                            |
+| `merge`                      | Merging another account into the key's own, and merging two player records           |
 
 No key may call what `KEPT_REFUSED` lists there, whatever it holds: signing in
 and out, join codes, passwords, deleting the account, the keys themselves, age
@@ -594,6 +594,23 @@ After fresh segments exist, retain the upgraded server when rolling back a
 feature flag. Older clients retaining keys continue verifying and reading
 messages; cross-segment recovery requires upgraded granting and receiving
 clients. Recoverability depends on an authorized device retaining old keys.
+
+### Assessments and drafts of a season
+
+Every assessment and every draft belongs to one season of its league. `POST` on
+either collection requires `seasonId`, and `?season=` narrows either list to one.
+A draft may take the teams of any division of its season.
+
+Who reads an assessment, its people, results and notes: an administrator of the
+league reads every one, an assessor those they are assigned to. Anybody else,
+coaches included, is answered 404. The head coach of a team in a draft reads the
+ratings of that draft's own players on its board and nowhere else. `GET
+/seasons/{seasonId}` says for its reader alone whether there is anything to open:
+`canOpenAssessments` and `canOpenDrafts`.
+
+`GET /seasons/{seasonId}/players` with `forAssessment` or `forDraft` lists whom
+that assessment or draft may still add from the season. A player who is on a team
+of the season, or picked in any of its drafts, is not offered to a draft.
 
 ### Assessment rating definitions
 

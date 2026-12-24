@@ -4,7 +4,12 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import { makeId } from '../../common/ids'
 import type { Notification } from '../../common/notifications'
 import { userIdOfGumbo } from '../../common/userId'
-import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import {
+  DEMO_SEASON,
+  type GroupFixture,
+  groupFixture,
+  seasonOfLeagueA
+} from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { closeInto } from '../admin/people'
 import type { PlacementReview } from './publication'
@@ -54,6 +59,7 @@ describe('reviewed draft publication through the league API', function () {
   }
   beforeEach(async () => {
     f = await groupFixture()
+    await seasonOfLeagueA(f)
     await f.h.db
       .insertInto('division_teams')
       .values({ team_id: f.teamA, division_id: f.divisionA })
@@ -70,7 +76,7 @@ describe('reviewed draft publication through the league API', function () {
       .values({
         id,
         league_id: f.leagueA,
-        division_id: f.divisionA,
+        season_id: DEMO_SEASON,
         state: 'setup',
         name: 'Spring draft'
       })
@@ -276,7 +282,7 @@ describe('reviewed draft publication through the league API', function () {
     expect(sent.rows.every(r => r.recipients.every(p => p.sent))).eq(true)
   })
 
-  it('refuses a detached roster between preview and publication and revokes an old-division preview', async () => {
+  it('refuses a detached roster between preview and publication and refuses to preview one whose division left the season', async () => {
     const before = await review('publication')
     await f.h.db
       .updateTable('division_teams')
@@ -292,10 +298,10 @@ describe('reviewed draft publication through the league API', function () {
       .execute()
     await f.h.db
       .updateTable('divisions')
-      .set({ league_id: f.leagueB })
+      .set({ league_id: f.leagueB, season_id: null })
       .where('id', '=', f.divisionA)
       .execute()
-    expect((await post('/publication/preview')).status).eq(404)
+    expect((await post('/publication/preview')).status).eq(409)
   })
   it('carries this league’s pool provenance across a merge into an otherwise unrelated player-only identity', async () => {
     const kept = userIdOfGumbo(727)

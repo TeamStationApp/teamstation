@@ -20,12 +20,14 @@ import { shortParts } from '../../common/names'
 import type { Actor } from '../auth/sessions'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
+import { adminReadsInFull } from '../seasons/players'
+import { leagueSeason } from '../seasons/seasons'
 import { shortNamesOf } from '../users/nameBook'
 import { isSpoken, readerOf } from '../users/readerNames'
 import {
   eligibleAssessorOne,
-  leagueAssessmentAccess,
-  lockedAssessment
+  lockedAssessment,
+  seasonAssessmentAccess
 } from './access'
 
 type AssessmentRow = Selectable<Database['league_assessments']>
@@ -43,6 +45,7 @@ function storedRating(
 
 function summary(
   a: AssessmentRow,
+  seasonName: string,
   playerCount: number,
   assessorCount: number,
   closedBy: string | null
@@ -50,6 +53,7 @@ function summary(
   return {
     id: a.id,
     leagueId: a.league_id,
+    season: { id: a.season_id, name: seasonName },
     name: a.name,
     state: a.state,
     version: a.version,
@@ -62,20 +66,23 @@ function summary(
 }
 
 /**
- * The league's assessments the actor may see, newest first; with `states`,
- * only those in one of them. Each says whether the actor is one of its
- * assessors and may still rate (`assigned`, the detail's rule): one
- * eligibility read for the list and one correlated `exists` per row, never a
- * read per assessment.
+ * The league's assessments the actor may see, all of them for its
+ * administrators and their own for an assessor, newest first; with `states`,
+ * only those in one of them, and with `seasonId` only that season's. Each
+ * says whether the actor is one of its assessors and may still rate
+ * (`assigned`, the detail's rule): one eligibility read for the list and one
+ * correlated `exists` per row, never a read per assessment.
  */
 export async function listAssessments(
   db: Kysely<Database>,
   actor: Actor,
   leagueId: string,
-  states?: readonly AssessmentState[]
+  states?: readonly AssessmentState[],
+  seasonId?: string
 ): Promise<{ canAdmin: boolean; assessments: AssessmentSummary[] }> {
-  const access = await leagueAssessmentAccess(db, actor, leagueId)
+  const access = await seasonAssessmentAccess(db, actor, { leagueId, seasonId })
   if (!access.view) throw notFound()
+  if (seasonId != null) await leagueSeason(db, leagueId, seasonId)
   const eligible =
     (await db
       .selectFrom('users')
@@ -85,6 +92,7 @@ export async function listAssessments(
       .executeTakeFirst()) != null
   const records = await db
     .selectFrom('league_assessments as a')
+    .innerJoin('seasons', 'seasons.id', 'a.season_id')
     .leftJoin('users as closer', 'closer.id', 'a.closed_by')
     .selectAll('a')
     .select(eb => [
@@ -107,9 +115,22 @@ export async function listAssessments(
             .where('m.user_id', '=', actor.userId)
         )
         .as('mine'),
-      'closer.display_name as closedBy'
+      'closer.display_name as closedBy',
+      'seasons.name as seasonName'
     ])
     .where('a.league_id', '=', leagueId)
+    .$if(!access.admin, query =>
+      query.where(eb =>
+        eb.exists(
+          eb
+            .selectFrom('assessment_assessors as own')
+            .select('own.user_id')
+            .whereRef('own.assessment_id', '=', 'a.id')
+            .where('own.user_id', '=', actor.userId)
+        )
+      )
+    )
+    .$if(seasonId != null, query => query.where('a.season_id', '=', seasonId!))
     .$if(states != null && states.length > 0, query =>
       query.where('a.state', 'in', states ?? [])
     )
@@ -127,6 +148,7 @@ export async function listAssessments(
     assessments: records.map(a => ({
       ...summary(
         a,
+        a.seasonName,
         Number(a.playerCount),
         Number(a.assessorCount),
         a.closed_by == null ? null : (safeNames?.get(a.closed_by) ?? a.closedBy)
@@ -165,7 +187,10 @@ async function detail(
   const names = await shortNamesOf(
     trx,
     players.map(p => p.userId),
-    { reader: readerOf(actor) }
+    {
+      reader: readerOf(actor),
+      ...(admin && { readsFull: adminReadsInFull })
+    }
   )
   const playersShown: AssessmentPlayer[] = players.map(p => {
     const name = names.get(p.userId) ?? ''
@@ -234,6 +259,11 @@ async function detail(
               .executeTakeFirstOrThrow()
           ).n
         )
+  const season = await trx
+    .selectFrom('seasons')
+    .select('name')
+    .where('id', '=', a.season_id)
+    .executeTakeFirstOrThrow()
   const closer =
     a.closed_by == null
       ? null
@@ -245,6 +275,7 @@ async function detail(
   return {
     ...summary(
       a,
+      season.name,
       playerCount,
       assessors.length,
       isSpoken() && a.closed_by != null
@@ -346,7 +377,11 @@ export async function readAssessment(
 ): Promise<AssessmentDetail> {
   return await atomic(db, async trx => {
     const a = await lockedAssessment(trx, leagueId, id, false)
-    const access = await leagueAssessmentAccess(trx, actor, leagueId)
+    const access = await seasonAssessmentAccess(trx, actor, {
+      leagueId,
+      seasonId: a.season_id,
+      assessmentId: id
+    })
     if (!access.view) throw notFound()
     return await detail(trx, actor, a, access.admin, playerIds)
   })

@@ -7,7 +7,7 @@ export interface DraftTables {
   league_drafts: {
     id: string
     league_id: string
-    division_id: string
+    season_id: string
     name: string
     state: Generated<DraftState>
     version: Generated<number>
@@ -51,6 +51,8 @@ export interface DraftTables {
     created_at: Generated<Date>
     undone_by: string | null
     undone_at: Date | null
+    /** The season this pick claims its player for, while it stands. */
+    season_id: string | null
   }
   draft_placements: {
     draft_id: string

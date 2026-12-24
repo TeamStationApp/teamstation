@@ -128,7 +128,7 @@ describe('team-scoped manager projections', () => {
     mock.method(access, 'seesPeopleOf', async () => false)
     mock.method(rights, 'canManagePeople', async () => false)
     mock.method(rights, 'canAdminister', async () => false)
-    mock.method(assessments, 'leagueAssessmentAccess', async () => ({
+    mock.method(assessments, 'seasonAssessmentAccess', async () => ({
       view: false
     }))
     let affiliated = true
@@ -137,7 +137,7 @@ describe('team-scoped manager projections', () => {
         if (q.sql.includes('from "draft_teams"')) {
           expect(q.sql).includes('join "teams"')
           expect(q.sql).includes('st.active')
-          expect(q.sql).includes('"d"."division_id"')
+          expect(q.sql).includes('"d"."season_id"')
           return affiliated ? [{ id: 'draft' }] : []
         }
         if (q.sql.includes('from "leagues"'))

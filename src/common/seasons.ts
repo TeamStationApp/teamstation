@@ -122,7 +122,10 @@ export const asSeasonDetail = asObject({
     name: asString,
     logoUrl: asNullable(asString)
   }),
-  canManage: asBoolean
+  canManage: asBoolean,
+  /** Whether the reader may open its assessments, and its drafts. */
+  canOpenAssessments: asOptional(asBoolean),
+  canOpenDrafts: asOptional(asBoolean)
 })
 export type SeasonDetail = ReturnType<typeof asSeasonDetail>
 

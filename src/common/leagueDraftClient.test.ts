@@ -87,18 +87,17 @@ describe('typed draft requests', () => {
       undefined
     ])
     response = { id: 'new' }
-    expect((await api.create(league, 'new', 'Sunday draft', 'division')).id).eq(
+    expect((await api.create(league, 'new', 'Sunday draft', 'season')).id).eq(
       'new'
     )
     response = {
       id,
       leagueId: league,
       name: 'Draft',
-      divisionId: 'spring',
+      season: { id: 'spring', name: 'Spring' },
       state: 'setup',
       version: 0,
       canAdmin: false,
-      divisionName: 'Spring',
       nextTeamId: null,
       teams: [],
       picks: [],
@@ -215,13 +214,13 @@ describe('typed draft requests', () => {
       new URLSearchParams({ q: 'o', after: 'astros' })
     )
     expect(paths).deep.eq([
-      '/teams?q=o&after=astros&draftLeague=A%2FB&division=spring'
+      '/teams?q=o&after=astros&draftLeague=A%2FB&season=spring'
     ])
     // Q1: React Native's URLSearchParams keeps its pairs in an own field;
     // copied as an object, that field would become a stray query key.
     await api.teams('A/B', 'spring', nativeQuery('q=o&after=astros'))
     expect(paths.at(-1)).eq(
-      '/teams?q=o&after=astros&draftLeague=A%2FB&division=spring'
+      '/teams?q=o&after=astros&draftLeague=A%2FB&season=spring'
     )
     expect(page).deep.eq({
       items: [

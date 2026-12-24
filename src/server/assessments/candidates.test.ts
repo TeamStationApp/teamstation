@@ -26,7 +26,7 @@ describe('league participant search contracts', () => {
     mock.restoreAll()
   })
   it('requires explicit scopes, accepts only their own filters and bounds every page', () => {
-    const team = { draftLeague: 'league', division: 'division' }
+    const team = { draftLeague: 'league', season: 'season' }
     for (const [q, teams] of [
       [{ poolRole: 'player' }, false],
       [{ poolLeague: 'l' }, false],
@@ -39,12 +39,13 @@ describe('league participant search contracts', () => {
       [{ ...player, poolRole: 'assessor', sourceDivision: 'year' }, false],
       [{ ...player, sourceSeason: '12U' }, false],
       [{ draftLeague: 'league' }, true],
-      [{ ...team, division: ['one', 'two'] }, true]
+      [{ ...team, season: ['one', 'two'] }, true],
+      [{ draftLeague: 'league', division: 'division' }, true]
     ] as const)
       expect(() => selectionQuery(q, teams)).to.throw()
     expect(selectionQuery({ ...team, q: 'HawKs', limit: '5' }, true)).includes({
       leagueId: 'league',
-      division: 'division',
+      season: 'season',
       q: 'hawks',
       limit: 5
     })
@@ -223,7 +224,7 @@ describe('league participant search contracts', () => {
     })
     await withQueryReplies(
       [
-        ['from "divisions"', [{ id: 'year' }]],
+        ['from "seasons"', [{ id: 'year' }]],
         [
           'from "teams"',
           [
@@ -236,7 +237,7 @@ describe('league participant search contracts', () => {
         expect(
           await draftTeamCandidates(db, actor, {
             draftLeague: 'league',
-            division: 'year',
+            season: 'year',
             q: '',
             after: '0',
             limit: '1'

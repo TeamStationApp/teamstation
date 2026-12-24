@@ -33,6 +33,7 @@ import { lockKeys, lockKeysShared } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { requireGroupAdmin } from '../groups/rights'
+import { leagueSeason } from '../seasons/seasons'
 import { createPlayerIdentity } from '../teams/addPlayers'
 import { survivorsOf } from '../users/survivors'
 import { projectPool } from './board'
@@ -60,28 +61,22 @@ export async function createDraft(
   leagueId: string,
   data: Record<string, unknown>
 ): Promise<{ id: string }> {
-  const { id, divisionId } = data
+  const { id, seasonId } = data
   const name = typeof data.name === 'string' ? data.name.trim() : ''
   const pickOrder = draftPickOrder(data.pickOrder ?? 'snake')
   if (
     typeof id !== 'string' ||
     !/^[a-zA-Z0-9_-]{1,90}$/.test(id) ||
-    typeof divisionId !== 'string' ||
+    typeof seasonId !== 'string' ||
+    seasonId === '' ||
     name.length === 0 ||
     name.length > 180
   )
-    throw badRequest('A draft needs an ID, a name and one league division')
+    throw badRequest('A draft needs an ID, a name and one season of the league')
   return await atomic(db, async trx => {
     await lockKeysShared(trx, ['creation:parent-graph'])
     await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
-    const division = await trx
-      .selectFrom('divisions')
-      .select('id')
-      .where('id', '=', divisionId)
-      .where('league_id', '=', leagueId)
-      .forShare()
-      .executeTakeFirst()
-    if (division == null) throw notFound()
+    await leagueSeason(trx, leagueId, seasonId)
     await lockKeys(trx, ['draft-create:' + id])
     const existing = await trx
       .selectFrom('league_drafts')
@@ -91,7 +86,7 @@ export async function createDraft(
     if (existing != null) {
       if (
         existing.league_id !== leagueId ||
-        existing.division_id !== divisionId ||
+        existing.season_id !== seasonId ||
         existing.name !== name ||
         existing.pick_order !== pickOrder
       )
@@ -104,7 +99,7 @@ export async function createDraft(
         id,
         name,
         league_id: leagueId,
-        division_id: divisionId,
+        season_id: seasonId,
         pick_order: pickOrder
       })
       .execute()
@@ -289,11 +284,11 @@ async function saveTeams(
     const eligible = await trx
       .selectFrom('teams')
       .select('id')
-      .where(draftTeamEligible(draft.league_id, draft.division_id))
+      .where(draftTeamEligible(draft.league_id, draft.season_id))
       .where('id', 'in', teams)
       .execute()
     if (eligible.length !== teams.length)
-      throw badRequest('Choose active teams from this league and division')
+      throw badRequest('Choose active teams of this season')
   }
   await trx.deleteFrom('draft_teams').where('draft_id', '=', draft.id).execute()
   if (teams.length > 0)

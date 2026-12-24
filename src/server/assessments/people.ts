@@ -11,7 +11,7 @@ import type { SpaceSettings } from '../media/spacesHls'
 import { PERSON_ASSOCIATIONS_MAX } from '../search/engine'
 import { personAffiliations } from '../users/personAffiliations'
 import { readerOf } from '../users/readerNames'
-import { leagueAssessmentAccess } from './access'
+import { seasonAssessmentAccess } from './access'
 
 /** One person of a page, and the picture path the page's read found. */
 export interface PersonRow {
@@ -72,12 +72,16 @@ export async function readAssessmentPeople(
   const rows = await atomic(db, async trx => {
     const assessment = await trx
       .selectFrom('league_assessments')
-      .select('id')
+      .select(['id', 'season_id'])
       .where('id', '=', assessmentId)
       .where('league_id', '=', leagueId)
       .executeTakeFirst()
     if (assessment == null) throw notFound()
-    const access = await leagueAssessmentAccess(trx, actor, leagueId)
+    const access = await seasonAssessmentAccess(trx, actor, {
+      leagueId,
+      seasonId: assessment.season_id,
+      assessmentId
+    })
     if (!access.view) throw notFound()
     // The join `detail()` makes, with each person's picture path.
     if (role === 'player')

@@ -28,6 +28,8 @@ import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { canAdminister } from '../groups/rights'
 import type { SpaceSettings } from '../media/spacesHls'
+import { adminReadsInFull } from '../seasons/players'
+import { leagueSeason } from '../seasons/seasons'
 import { rowsOfPeople } from '../teams/teamStaff'
 import { shortNamesOf } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
@@ -42,22 +44,23 @@ import {
   representativeRows
 } from './turns'
 
-const summaryFields = [
-  'id',
-  'league_id',
-  'division_id',
-  'name',
-  'state',
-  'version',
-  'pick_order'
-] as const
 function summary(
-  draft: Pick<DraftRow, (typeof summaryFields)[number]>
+  draft: Pick<
+    DraftRow,
+    | 'id'
+    | 'league_id'
+    | 'season_id'
+    | 'name'
+    | 'state'
+    | 'version'
+    | 'pick_order'
+  >,
+  seasonName: string
 ): DraftSummary {
   return {
     id: draft.id,
     leagueId: draft.league_id,
-    divisionId: draft.division_id,
+    season: { id: draft.season_id, name: seasonName },
     name: draft.name,
     state: draft.state,
     version: draft.version,
@@ -70,19 +73,21 @@ function summary(
  * read, which only names a draft and opens its board), only those in one of
  * them, read outside any transaction and under no lock: the board's own read
  * checks the parent graph when it opens. Without, the Drafts screen's read
- * holds the shared parent-graph lock in its transaction.
+ * holds the shared parent-graph lock in its transaction. With `seasonId`,
+ * only that season's.
  */
 export async function listDrafts(
   db: Kysely<Database>,
   actor: Actor,
   leagueId: string,
-  states?: readonly DraftState[]
+  states?: readonly DraftState[],
+  seasonId?: string
 ): Promise<{ canAdmin: boolean; drafts: DraftSummary[] }> {
   if (states != null && states.length > 0)
-    return await draftSummaries(db, actor, leagueId, states)
+    return await draftSummaries(db, actor, leagueId, states, seasonId)
   return await atomic(db, async trx => {
     await lockKeysShared(trx, ['creation:parent-graph'])
-    return await draftSummaries(trx, actor, leagueId)
+    return await draftSummaries(trx, actor, leagueId, undefined, seasonId)
   })
 }
 
@@ -90,24 +95,30 @@ async function draftSummaries(
   db: Kysely<Database>,
   actor: Actor,
   leagueId: string,
-  states?: readonly DraftState[]
+  states?: readonly DraftState[],
+  seasonId?: string
 ): Promise<{ canAdmin: boolean; drafts: DraftSummary[] }> {
   const canAdmin = await canAdminister(db, actor, {
     kind: 'league',
     id: leagueId
   })
+  if (seasonId != null) await leagueSeason(db, leagueId, seasonId)
   let selection = db
     .selectFrom('league_drafts')
-    .select(summaryFields)
-    .where('league_id', '=', leagueId)
-    .where(eb =>
-      eb.exists(
-        eb
-          .selectFrom('divisions')
-          .select('divisions.id')
-          .whereRef('divisions.id', '=', 'league_drafts.division_id')
-          .where('divisions.league_id', '=', leagueId)
-      )
+    .innerJoin('seasons', 'seasons.id', 'league_drafts.season_id')
+    .select([
+      'league_drafts.id',
+      'league_drafts.league_id',
+      'league_drafts.season_id',
+      'league_drafts.name',
+      'league_drafts.state',
+      'league_drafts.version',
+      'league_drafts.pick_order',
+      'seasons.name as seasonName'
+    ])
+    .where('league_drafts.league_id', '=', leagueId)
+    .$if(seasonId != null, query =>
+      query.where('league_drafts.season_id', '=', seasonId!)
     )
   if (!canAdmin) {
     const identities = await rowsOfPeople(db, [actor.userId])
@@ -122,18 +133,20 @@ async function draftSummaries(
           .where('scope_roles.is_head_coach', '=', true)
           .where('scope_roles.user_id', '=', anyOf(identities))
           .where(
-            draftTeamEligible(leagueId, sql.ref('league_drafts.division_id'))
+            draftTeamEligible(leagueId, sql.ref('league_drafts.season_id'))
           )
       )
     )
   }
   const wanted =
-    states == null ? selection : selection.where('state', 'in', states)
+    states == null
+      ? selection
+      : selection.where('league_drafts.state', 'in', states)
   const records = await wanted
-    .orderBy('created_at', 'desc')
-    .orderBy('id')
+    .orderBy('league_drafts.created_at', 'desc')
+    .orderBy('league_drafts.id')
     .execute()
-  const drafts = records.map(summary)
+  const drafts = records.map(row => summary(row, row.seasonName))
   // Nothing found is not found to who may see none of the league's drafts;
   // where only the states left none, the answer is an empty list.
   if (
@@ -153,19 +166,28 @@ export function draftFieldKeys(pool: DraftRatings): Set<string> {
   )
 }
 
+/**
+ * The pool with its ratings. `admin`, whom the pool's names are for: a
+ * league's administrator reads them in full, a head coach as their own
+ * grants say.
+ */
 export async function projectPool(
   trx: Transaction<Database>,
   actor: Actor,
   draft: DraftRow,
   mappings?: DraftMetricMapping[],
-  projectedRows?: Map<string, string>
+  projectedRows?: Map<string, string>,
+  admin = false
 ): Promise<DraftRatings> {
   await lockPlayerEdits(trx)
   const representatives =
     projectedRows ??
     representativeRows(await survivorsOf(trx, await poolIds(trx, draft.id)))
   const ids = [...new Set(representatives.values())]
-  const names = await shortNamesOf(trx, ids, { reader: readerOf(actor) })
+  const names = await shortNamesOf(trx, ids, {
+    reader: readerOf(actor),
+    ...(admin && { readsFull: adminReadsInFull })
+  })
   const pool = ids.map(userId => ({ userId, name: names.get(userId) ?? '' }))
   const links = await trx
     .selectFrom('draft_player_sources')
@@ -222,7 +244,8 @@ export async function readDraftBoard(
       actor,
       draft,
       undefined,
-      representatives
+      representatives,
+      canAdmin
     )
     const history = await trx
       .selectFrom('draft_picks')
@@ -250,20 +273,20 @@ export async function readDraftBoard(
     const unavailablePlayerIds = [...new Set(representatives.values())].filter(
       id => !available.has(id) && !pickedIds.has(id)
     )
-    const division = await trx
-      .selectFrom('divisions')
-      .innerJoin('leagues', 'leagues.id', 'divisions.league_id')
+    const season = await trx
+      .selectFrom('seasons')
+      .innerJoin('leagues', 'leagues.id', 'seasons.league_id')
       .select([
-        'divisions.name',
-        'divisions.year',
+        'seasons.name',
+        sql<number>`extract(year from seasons.starts_on)::integer`.as('year'),
         sql<string | null>`to_char(leagues.league_age_cutoff, 'YYYY-MM-DD')`.as(
           'cutoff'
         )
       ])
-      .where('divisions.id', '=', draft.division_id)
+      .where('seasons.id', '=', draft.season_id)
       .executeTakeFirstOrThrow()
     const birthdays =
-      division.cutoff == null || ids.length === 0
+      season.cutoff == null || ids.length === 0
         ? []
         : await trx
             .selectFrom('users')
@@ -281,7 +304,7 @@ export async function readDraftBoard(
       birthdays.map(p => [
         p.id,
         leagueAgeOn(
-          division.cutoff,
+          season.cutoff,
           p.birth_year,
           p.birth_month,
           registrations.get(p.id)?.birthDate
@@ -299,17 +322,16 @@ export async function readDraftBoard(
           )?.teamId ?? null)
     const fields = draftFieldKeys(pool)
     return {
-      ...summary(draft),
+      ...summary(draft, season.name),
       ...pool,
-      leagueAgeCutoff: division.cutoff,
-      divisionYear: division.year,
+      leagueAgeCutoff: season.cutoff,
+      seasonYear: season.year,
       players: pool.players.map(p => ({
         ...p,
         leagueAge: ages.get(survivors.get(p.userId)!) ?? null
       })),
       unavailablePlayerIds,
       canAdmin,
-      divisionName: division.name,
       teams,
       picks,
       nextTeamId,
@@ -323,7 +345,7 @@ export async function readDraftBoard(
 }
 
 /**
- * Draft setup's Add teams: a page of the division's eligible teams
+ * Draft setup's Add teams: a page of the season's eligible teams
  * (`draftTeamCandidates`), each with the picture, city line and associations
  * the Search screen draws a team with (`teamLines`).
  */
