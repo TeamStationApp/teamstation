@@ -225,7 +225,7 @@ const CROSS_FADE = FadingTransition.duration(300).reduceMotion(
   ReduceMotion.Never
 )
 
-/** How long `MOVE_FADE` takes, in ms. */
+/** How long `MOVE_FADE` takes on a page drawn at its full rate, in ms. */
 export const MOVE_FADE_MS = 320
 
 /**
@@ -233,7 +233,8 @@ export const MOVE_FADE_MS = 320
  * that go along with something drawn again in the same render. The web
  * fades out in the first fifth, which must outlast two slow frames, or what
  * is redrawn as a whole page changes is seen to vanish: `CROSS_FADE`'s 60 ms
- * can fall between two.
+ * can fall between two. Inside a `MoveScope` the page paces it (`paceMoves`),
+ * so there it is given only in a render that changes its arrangement.
  */
 export const MOVE_FADE = FadingTransition.duration(MOVE_FADE_MS).reduceMotion(
   ReduceMotion.Never
