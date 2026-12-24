@@ -51,6 +51,16 @@ export function scrolled(state: HeadState, y: number): HeadState {
   return { y, collapse: Math.min(state.collapse + up, Math.max(0, y)) }
 }
 
+/**
+ * The head as it is to be drawn: where the page last scrolled to, or, while
+ * Android's closing keyboard room takes the page down, where it goes next. A
+ * transform shows a frame after it is set, and that scroll at once.
+ */
+export function leading(state: HeadState, lead: number | undefined): HeadState {
+  'worklet'
+  return lead == null ? state : scrolled(state, lead)
+}
+
 /** How far the card is drawn below where the page would put it. */
 export function cardOffset(state: HeadState): number {
   'worklet'
