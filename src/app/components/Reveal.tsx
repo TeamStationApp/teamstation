@@ -2,6 +2,7 @@ import React, {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState
@@ -251,7 +252,27 @@ export interface RevealProps {
  * their place.
  */
 export function Reveal(props: RevealProps): React.ReactElement | null {
-  return useStill() ? <Plain {...props} /> : <Moving {...props} />
+  const still = useStill()
+  // One that has had nothing to show yet costs nothing: it is made, coming in,
+  // once it has.
+  const waited = useRef(false)
+  const [met, setMet] = useState(props.shown !== false)
+  if (!met) {
+    if (props.shown === false) waited.current = true
+    else setMet(true)
+  }
+  if (still) return <Plain {...props} />
+  if (!met) return <Absent onGone={props.onGone} />
+  return <Moving {...props} appear={props.appear === true || waited.current} />
+}
+
+/** Drawn first already gone (an item that left while its list was not drawn). */
+function Absent(props: Pick<RevealProps, 'onGone'>): null {
+  const ended = useRef(props.onGone)
+  useEffect(() => {
+    ended.current?.()
+  }, [])
+  return null
 }
 
 function Plain({
@@ -266,6 +287,9 @@ function Plain({
   'shown' | 'gapBefore' | 'gapAfter' | 'style' | 'testID' | 'children'
 >): React.ReactElement | null {
   if (!shown) return null
+  // Nothing of its own to lay out or be found by: no view at all.
+  if (gapBefore === 0 && gapAfter === 0 && style == null && testID == null)
+    return <>{children}</>
   return (
     <View
       testID={testID}
