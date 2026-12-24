@@ -568,6 +568,16 @@ describe('the motion audit of a phone’s recording', () => {
     expect(verdict([10])).to.equal('snaps')
     expect(verdict([10, 0.4, 0.4, 0.4, 0.4, 0.4])).to.equal('snaps')
     expect(verdict([0])).to.equal('unseen')
+    // A digit fades into the next one, on a screen that stands; or does not.
+    const digit = [0.7, 0.7, 0.8, 0.8, 0.7, 0.4, 0.3, 0.2]
+    const tile = (steps: number[], stir = 0): string => {
+      const all = between(steps).map(one => Math.max(one, stir))
+      return verdictOf(all, dense(all.length), 1).verdict
+    }
+    expect(tile(digit)).to.equal('moves')
+    expect(tile([0.8])).to.equal('snaps')
+    expect(tile([0.4])).to.equal('unseen')
+    expect(tile(digit, 0.3)).to.equal('unseen')
   })
 
   it('passes the app’s curve, also one that lost its first frame or is drawn at half the rate', () => {

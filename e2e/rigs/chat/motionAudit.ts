@@ -1173,8 +1173,6 @@ export function verdictOf(
   detail: string
 } {
   const largest = Math.max(0, ...steps)
-  if (largest < noise)
-    return { verdict: 'unseen', detail: 'nothing on the screen changed' }
   const at = steps.indexOf(largest)
   // A line of small words fades by less than that a frame. Where the rest of
   // the recording stands still, so much less is a change too.
@@ -1182,6 +1180,9 @@ export function verdictOf(
     .filter((_, i) => Math.abs(times[i] - times[at]) > MOTION_S)
     .sort((a, b) => a - b)
   const quiet = still[Math.floor(still.length / 2)] ?? noise
+  // A digit's crossfade is half the noise at most, over a screen that stands.
+  if (largest < Math.min(noise, Math.max(noise / 2, quiet * 5)))
+    return { verdict: 'unseen', detail: 'nothing on the screen changed' }
   const floor = Math.min(noise, Math.max(noise / 5, quiet * 3))
   const around = steps.reduce(
     (sum, step, i) =>

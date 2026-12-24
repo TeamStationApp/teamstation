@@ -230,7 +230,11 @@ async function motionSteps(
     }
   }
   const slowBlocks = async (work: () => Promise<void>): Promise<void> => {
-    await control.call('PUT', 'delay', { prefix: BLOCKS, ms: 2000 })
+    // A phone's tree takes seconds to read.
+    await control.call('PUT', 'delay', {
+      prefix: BLOCKS,
+      ms: phone ? 6000 : 2000
+    })
     try {
       await work()
     } finally {
@@ -521,7 +525,10 @@ async function motionSteps(
         })
         await audit.change('notice-error-to-loading', 1, async () => {
           await chat.tapId('chat-history-jump-retry')
-          await chat.shown({ id: 'chat-history-jump-cancel' })
+          // The app gives the request up after ten seconds, and a phone's
+          // tree takes most of them to read: the tap on Cancel finds it.
+          if (phone) await delay(500)
+          else await chat.shown({ id: 'chat-history-jump-cancel' })
         })
         await audit.change('notice-leaves', 1, async () => {
           await chat.tapId('chat-history-jump-cancel')
@@ -673,7 +680,10 @@ async function motionSteps(
         1,
         async () => {
           await chat.tapId('chat-attention-retry')
-          await chat.shown({ id: 'chat-attention-loading' })
+          // Its request is held for nine seconds, and a phone's tree takes
+          // most of them to read: that the badge then comes proves the strip.
+          if (phone) await delay(500)
+          else await chat.shown({ id: 'chat-attention-loading' })
         },
         { about: OVER_THE_HISTORY }
       )
@@ -917,10 +927,15 @@ async function motionSteps(
     })
     await chat.toLatest()
     await chat.menu(await newest(s.main))
-    await rowsStay('arrival-with-a-menu-open', 2, async () => {
-      await b.sendText(s.main, 'While a menu is open')
-      await delay(1200)
-    })
+    await rowsStay(
+      'arrival-with-a-menu-open',
+      2,
+      async () => {
+        await b.sendText(s.main, 'While a menu is open')
+        await delay(1200)
+      },
+      true
+    )
     await chat.closeMenu()
     await chat.toLatest()
     await audit.change(
@@ -1382,6 +1397,12 @@ async function motionSteps(
       await m.tapOn({ id: 'chat-conversation-' + s.main })
       await chat.shown({ id: 'chat-composer' }, 30000)
       await delay(1000)
+      // iOS's question about notifications comes over the chat once a message
+      // of one's own was sent.
+      if (await chat.sees({ text: 'Not Now' }, 800)) {
+        await m.tapOn({ text: 'Not Now' })
+        await delay(1000)
+      }
       await audit.change('left-for-the-list-by-a-drag', 1, async () => {
         await chat.dragBack()
       })
@@ -1530,7 +1551,8 @@ async function motionSteps(
   async function rowsStay(
     change: string,
     easedBy: 2 | 3,
-    act: () => Promise<void>
+    act: () => Promise<void>,
+    menu = false
   ): Promise<void> {
     const rows = (await (await mine()).open(s.main)).messages
       .slice(-30)
@@ -1561,6 +1583,9 @@ async function motionSteps(
     }
     const before = await places()
     await audit.change(change, easedBy, act, { unseen: true })
+    // A phone's tree has nothing of what a menu covers: its recording alone
+    // tells whether the rows jumped there.
+    if (menu && web == null) return
     const after = await chat.allBounds()
     audit.hold(
       `${change}-moves-no-row`,
