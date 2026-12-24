@@ -6,8 +6,9 @@ import { UMPIRE_SORT_KEYS } from '../../common/umpireSort'
 
 const sortKeys =
   '`date` (the calendar day in the zone the schedule is shown in), ' +
-  '`division` (the division name), `divisionPriority` (the league division order, ' +
-  'divisions with none after, by name) or `certification` (the division’s ' +
+  '`division` (the division name), `divisionPriority` (the league division order: ' +
+  'divisions with a position first, by position, then by start date, newest ' +
+  'first, then by name) or `certification` (the division’s ' +
   'required umpire level), each with an optional leading `-` for the other ' +
   'direction; `division` and `divisionPriority` are one field. Date, start time ' +
   'and game id break every tie, newest first under `-date`'

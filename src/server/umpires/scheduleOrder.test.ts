@@ -20,9 +20,24 @@ import {
 } from './scheduleOrder'
 
 const divisions = [
-  { divisionId: 'sea_a', divisionName: 'Demo Alpha', divisionPriority: 2 },
-  { divisionId: 'sea_b', divisionName: 'Demo Bravo', divisionPriority: null },
-  { divisionId: 'sea_c', divisionName: 'Demo Charlie', divisionPriority: 1 }
+  {
+    divisionId: 'sea_a',
+    divisionName: 'Demo Alpha',
+    divisionPriority: 2,
+    divisionStartsOn: '2027-03-01'
+  },
+  {
+    divisionId: 'sea_b',
+    divisionName: 'Demo Bravo',
+    divisionPriority: null,
+    divisionStartsOn: null
+  },
+  {
+    divisionId: 'sea_c',
+    divisionName: 'Demo Charlie',
+    divisionPriority: 1,
+    divisionStartsOn: '2026-03-01'
+  }
 ]
 const levels = ['majors', 'minors', 'AAA']
 // Twelve rows over four days, three divisions, with tied starts.
@@ -58,12 +73,15 @@ const encoded = (value: unknown): string =>
   })
 
 describe('umpire schedule cursors', () => {
-  it('round-trips a cursor with its sort and the boundary row', () => {
+  it('round-trips a cursor with its sort and the boundary row, its eight fields with the start date', () => {
     for (const cursor of [
-      { sort: ['-date', 'divisionPriority'], row: rows[4], direction: 'next' },
+      { sort: ['-date', 'divisionPriority'], row: rows[5], direction: 'next' },
+      // A division with no start date.
       { sort: [], row: rows[1], direction: 'prev' }
     ] as UmpireCursor[])
       expect(decodeUmpireCursor(encodeUmpireCursor(cursor))).deep.equals(cursor)
+    expect(rows[5].divisionStartsOn).equals('2026-03-01')
+    expect(rows[1].divisionStartsOn).equals(null)
   })
 
   it('refuses a malformed, wrong-shaped or old cursor', () => {
@@ -96,7 +114,11 @@ describe('umpire schedule cursors', () => {
       encoded({ ...good, row: swap(3, 4) }),
       encoded({ ...good, row: swap(4, null) }),
       encoded({ ...good, row: swap(5, 1.5) }),
-      encoded({ ...good, row: swap(6, false) }),
+      encoded({ ...good, row: swap(6, 20270301) }),
+      encoded({ ...good, row: swap(6, 'March 2027') }),
+      encoded({ ...good, row: swap(7, false) }),
+      // A cursor from before the start date, its seven fields.
+      encoded({ ...good, row: row.filter((_, i) => i !== 6) }),
       // The other schedules' cursor is not this list's.
       encodeScheduleCursor({
         startAt: new Date(rows[0].start).toISOString(),
@@ -129,6 +151,54 @@ describe('umpire schedule pages', () => {
     }
     return pages.map(page => ids(page.items))
   }
+
+  it('pages divisions that start together 8U, 10U, 12U, Majors, neither repeating nor skipping one', () => {
+    const named = ['Majors', '10U', '8U', '12U'].flatMap(name =>
+      [3, 4].map((day): UmpireSortRow => ({
+        id: `${name} ${day}`,
+        start: Date.UTC(2027, 3, day),
+        day: `2027-04-0${day}`,
+        divisionId: name,
+        divisionName: name,
+        divisionPriority: null,
+        divisionStartsOn: '2027-03-01',
+        levelName: 'majors'
+      }))
+    )
+    const list = named.toSorted(umpireRowOrder(['divisionPriority']))
+    const whole = ['8U', '10U', '12U', 'Majors'].flatMap(name => [
+      `${name} 3`,
+      `${name} 4`
+    ])
+    expect(ids(list)).deep.equals(whole)
+    for (const limit of [1, 3]) {
+      let page = umpirePageOfHeld(list, limit, ['divisionPriority'], keys)
+      const forward = ids(page.items)
+      while (page.nextCursor != null) {
+        page = umpirePageOfHeld(
+          list,
+          limit,
+          ['divisionPriority'],
+          keys,
+          decodeUmpireCursor(page.nextCursor)
+        )
+        forward.push(...ids(page.items))
+      }
+      expect(forward, `${limit}`).deep.equals(whole)
+      const back = ids(page.items)
+      while (page.prevCursor != null) {
+        page = umpirePageOfHeld(
+          list,
+          limit,
+          ['divisionPriority'],
+          keys,
+          decodeUmpireCursor(page.prevCursor)
+        )
+        back.unshift(...ids(page.items))
+      }
+      expect(back, `${limit} back`).deep.equals(whole)
+    }
+  })
 
   it('walks forward and back under each sort, meeting each row once', () => {
     const sorts: UmpireSortKey[][] = [

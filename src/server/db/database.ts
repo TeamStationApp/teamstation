@@ -167,7 +167,10 @@ export interface DivisionsTable {
    */
   starts_on: string
   ends_on: string
-  /** Its league's season; null exactly when it has no league (157thinSeasons). */
+  /**
+   * The season of its league it is in; null when it is in none, reporting to
+   * its league directly, and always null without a league.
+   */
   season_id: string | null
   /** True when its dates are its own rather than its season's. */
   dates_overridden: Generated<boolean>

@@ -7,7 +7,7 @@ export interface ParentAction {
   parent: GroupRef
   /**
    * Only on an `attach` of a division to a league: the league's season it
-   * joins. Without it the division gets a season of its own. Left out, never
+   * joins. Without it the division reports to the league with no season. Left out, never
    * null, so a request stored before seasons still equals its fresh preview.
    */
   seasonId?: string
