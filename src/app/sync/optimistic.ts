@@ -2,6 +2,7 @@ import { formatName, shortName } from '../../common/names'
 import { PLAYER_NAME_PRIVACY } from '../../common/playerNamePrivacy'
 import type { NewRosterPlayer } from '../../common/playerSettings'
 import { FINAL_INDEX, storedRecordOf } from '../../common/scoring/gumbo'
+import { reconciledRostersIn } from '../../common/scoring/lineupHistory'
 import {
   sameScoringMutation,
   type ScoringMutation
@@ -375,7 +376,9 @@ export function appliedEvents(
  * rewrote keeps them only for its leading actions left as they were, and one
  * it removed keeps none. The phone's own unsent actions are credited to
  * nobody, never by position to whoever scored the actions they replaced
- * (`AcceptedPicture`: never this session's unsaved actions).
+ * (`AcceptedPicture`: never this session's unsaved actions). As on the server
+ * (`stampAuthorship`), a roster nobody scored and a person's are never the
+ * same action, and one in an at-bat it rewrote has no author.
  */
 function keptAuthorship(
   authorship: unknown,
@@ -397,14 +400,20 @@ function keptAuthorship(
     }
     const old = storedRecordOf(was)?.actions ?? []
     const actions = storedRecordOf(now)?.actions ?? []
+    const oldUnscored = reconciledRostersIn(was)
+    const unscored = reconciledRostersIn(now)
     let same = 0
     while (
       same < old.length &&
       same < actions.length &&
+      oldUnscored.has(old[same]) === unscored.has(actions[same]) &&
       JSON.stringify(old[same]) === JSON.stringify(actions[same])
     )
       same++
-    if (same > 0) kept[key] = authors.slice(0, same)
+    if (same > 0)
+      kept[key] = authors
+        .slice(0, same)
+        .map((author, i) => (unscored.has(actions[i]) ? null : author))
   }
   return { ...held, plays: kept }
 }

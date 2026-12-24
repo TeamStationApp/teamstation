@@ -30,6 +30,7 @@ import {
   lineScore,
   withHalfOuts
 } from '../../common/scoring/linescore'
+import { reconciledRostersIn } from '../../common/scoring/lineupHistory'
 import { radarTargets, withRadarSpeeds } from '../../common/scoring/radarSpeeds'
 import {
   asScoringMutation,
@@ -939,6 +940,9 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
       ? statusAfterLivePost(game.status, stored, hasStarted)
       : statusAfterPost(game.status, posted, hasStarted)
     // Who added each stored action, kept beside the records with every write.
+    // The side-free actions stamped here have lost what marks a person's
+    // roster, so the rosters nobody scored are told from the whole records.
+    const unscored = new Set<ScoringAction>()
     const recordsByAtBat = (
       plays: readonly unknown[]
     ): Map<number, ScoringAction[]> => {
@@ -946,8 +950,9 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
       for (const play of plays) {
         const index = (play as Partial<GumboPlay> | null)?.about?.atBatIndex
         const record = storedRecordOf(play)
-        if (typeof index === 'number' && record != null)
-          out.set(index, [...record.actions])
+        if (typeof index !== 'number' || record == null) continue
+        for (const action of reconciledRostersIn(play)) unscored.add(action)
+        out.set(index, [...record.actions])
       }
       return out
     }
@@ -967,7 +972,8 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
           : atBatOf(game, stored.length > 0)
       ]),
       live && system === 'teamstation' ? options.scoringUserId : undefined,
-      randomUUID
+      randomUUID,
+      action => unscored.has(action)
     )
     const authorshipMoved =
       JSON.stringify(scoringAuthorship) !== JSON.stringify(priorAuthorship)

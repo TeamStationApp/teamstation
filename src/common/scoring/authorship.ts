@@ -1,4 +1,5 @@
 import { cleanAction, type ScoringAction } from './actions'
+import { isReconciledRoster } from './lineupHistory'
 import { scoringFingerprintInput } from './scoringMutation'
 
 /**
@@ -101,15 +102,23 @@ export function storedAuthorship(raw: unknown): StoredAuthorship {
  * The authorship after one write: per at-bat, the actions both sides share
  * from the start keep their authors, the new tail is `userId`'s (or nobody's
  * for a write no scorer made), and a scorer's write that drops actions past
- * that prefix records who removed them. `before` and `after` map an at-bat
- * to its record's actions, a current play overriding a retained row.
+ * that prefix records who removed them. A roster nobody scored has no author
+ * and is in no removal, whoever's write carried it, and one an older write
+ * credited loses that author here. Such a roster and a person's are never
+ * shared, so the prefix also ends where one takes the other's place.
+ * `before` and `after` map an at-bat to its record's actions, a current play
+ * overriding a retained row. `isUnscored` says which actions are such
+ * rosters, for a caller whose actions no longer carry the fields
+ * `isReconciledRoster` reads (`storedRecordOf`): without them the two kinds
+ * can look the same.
  */
 export function stampAuthorship(
   prior: StoredAuthorship,
   before: ReadonlyMap<number, readonly ScoringAction[]>,
   after: ReadonlyMap<number, readonly ScoringAction[]>,
   userId: string | undefined,
-  newId: () => string
+  newId: () => string,
+  isUnscored: (action: ScoringAction) => boolean = isReconciledRoster
 ): StoredAuthorship {
   const users = [...prior.users]
   const userIndex = (id: string): number => {
@@ -123,13 +132,14 @@ export function stampAuthorship(
   const removals = [...prior.removals]
   let sequence = prior.removals.at(-1)?.sequence ?? 0
   const remove = (atBatIndex: number, actions: ScoringAction[]): void => {
-    if (by == null || actions.length === 0) return
+    const scored = actions.filter(action => !isUnscored(action))
+    if (by == null || scored.length === 0) return
     removals.push({
       id: newId(),
       sequence: ++sequence,
       user: by,
       atBatIndex,
-      actions
+      actions: scored
     })
   }
   for (const [atBatIndex, next] of after) {
@@ -139,12 +149,13 @@ export function stampAuthorship(
     while (
       shared < old.length &&
       shared < next.length &&
+      isUnscored(old[shared]) === isUnscored(next[shared]) &&
       scoringFingerprintInput(old[shared]) ===
         scoringFingerprintInput(next[shared])
     )
       shared++
-    plays[String(atBatIndex)] = next.map((_, i) =>
-      i < shared ? (oldAuthors[i] ?? null) : by
+    plays[String(atBatIndex)] = next.map((action, i) =>
+      isUnscored(action) ? null : i < shared ? (oldAuthors[i] ?? null) : by
     )
     remove(atBatIndex, old.slice(shared))
   }

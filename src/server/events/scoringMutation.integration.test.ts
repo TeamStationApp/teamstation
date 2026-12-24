@@ -3,6 +3,11 @@ import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 
 import {
+  nextRemoteLog,
+  type RemoteLogRow,
+  startRemoteLog
+} from '../../app/scoring/remoteLog'
+import {
   resumedScoringState,
   scoringReducer
 } from '../../app/scoring/scoringMachine'
@@ -14,6 +19,7 @@ import {
   type GumboPlay
 } from '../../common/gumboPlay'
 import { applyPlayEdits } from '../../common/playEdits'
+import type { LineupAction, ScoringAction } from '../../common/scoring/actions'
 import { FINAL_INDEX } from '../../common/scoring/gumbo'
 import {
   MAX_SCORING_TIME,
@@ -24,7 +30,7 @@ import {
   ScoringSession,
   type StoredGame
 } from '../../common/scoring/session'
-import { setupOf } from '../../common/scoring/state'
+import { copyState, type GameSetup, setupOf } from '../../common/scoring/state'
 import { withNames } from '../../common/scoring/storedNames'
 import { userIdOfGumbo } from '../../common/userId'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
@@ -806,12 +812,18 @@ describe('scoring mutation ordering', function () {
         })
       })
     }
+  interface SessionHooks {
+    read?: () => Promise<void>
+    scoringUserId?: string
+    /** The setup the team rosters call for, given the game's own. */
+    reconcile?: (setup: GameSetup) => GameSetup
+  }
   async function sessions(resolveNames = false): Promise<{
     open: () => Promise<ScoringSession>
     load: () => Promise<StoredGame>
     gameId: string
     requests: SaveChange[]
-    hooks: { read?: () => Promise<void>; scoringUserId?: string }
+    hooks: SessionHooks
   }> {
     const context = await addScorableTeams(db, { home: 'Owls', away: 'Jays' })
     const gameId = await addGame(db, {
@@ -820,7 +832,7 @@ describe('scoring mutation ordering', function () {
       startAt: new Date()
     })
     const requests: SaveChange[] = []
-    const hooks: { read?: () => Promise<void>; scoringUserId?: string } = {}
+    const hooks: SessionHooks = {}
     const load = async (): Promise<StoredGame> => {
       await hooks.read?.()
       const game = await db
@@ -885,7 +897,8 @@ describe('scoring mutation ordering', function () {
         {
           now: () => new Date(++now),
           setTimer: () => null,
-          clearTimer: () => undefined
+          clearTimer: () => undefined,
+          reconcileSetup: setup => hooks.reconcile?.(setup) ?? setup
         }
       )
     return { open, load, gameId, requests, hooks }
@@ -2456,6 +2469,203 @@ describe('scoring mutation ordering', function () {
     expect(JSON.stringify(raw.scoring_authorship)).not.matches(/"lines"|Ball/)
     expect(requests.length).greaterThan(0)
   })
+  /**
+   * Scorer A's game after `scored` and an automatic roster, saved as the
+   * server saves its own: by no scorer. Every later read finds the rosters
+   * calling for the same setup. `rows` is A's remote log since then. A
+   * scored action may be made from the setup the game has by then.
+   */
+  async function reconciledAfter(
+    userIds: readonly [number, number],
+    scored: ReadonlyArray<ScoringAction | ((setup: GameSetup) => ScoringAction)>
+  ): Promise<{
+    a: string
+    b: string
+    load: () => Promise<StoredGame>
+    openAsB: () => Promise<ScoringSession>
+    rows: () => Promise<Array<Pick<RemoteLogRow, 'name' | 'lines'>>>
+  }> {
+    const { open, load, hooks } = await sessions()
+    await insertFixtureUsers(db, [
+      { id: userIds[0], display_name: 'Ann', first_name: 'Ann' },
+      { id: userIds[1], display_name: 'Bea', first_name: 'Bea' }
+    ])
+    const [a, b] = userIds.map(userIdOfGumbo)
+    hooks.scoringUserId = a
+    const observer = await open()
+    for (const action of scored)
+      apply(
+        observer,
+        typeof action === 'function' ? action(setupOf(observer.state)) : action
+      )
+    await observer.flush()
+    const [fifth, sixth] = setupOf(
+      observer.state
+    ).sides.away.battingOrder.slice(4, 6)
+    const reconcile = (setup: GameSetup): GameSetup => {
+      const next = copyState(setup)
+      next.sides.away.battingOrder.splice(4, 2, sixth, fifth)
+      return next
+    }
+    hooks.scoringUserId = undefined
+    const server = await open()
+    apply(server, {
+      type: 'lineup',
+      kind: 'roster',
+      setup: reconcile(setupOf(server.state))
+    })
+    await server.flush()
+    hooks.reconcile = reconcile
+    await observer.reload()
+    expect(observer.accepted!.authors).deep.equals([
+      ...scored.map(() => a),
+      null
+    ])
+    const log = startRemoteLog(observer.accepted, a)
+    return {
+      a,
+      b,
+      load,
+      openAsB: async () => {
+        hooks.scoringUserId = b
+        return await open()
+      },
+      rows: async () => {
+        await observer.reload()
+        return nextRemoteLog(log, observer.accepted).state.rows.map(
+          ({ name, lines }) => ({ name, lines })
+        )
+      }
+    }
+  }
+  it('leaves an automatic roster to nobody when another scorer taps Undo', async () => {
+    const { a, b, load, openAsB, rows } = await reconciledAfter(
+      [900021, 900022],
+      [
+        { type: 'pitch', call: 'B' },
+        { type: 'pitch', call: 'C' }
+      ]
+    )
+    const undoing = await openAsB()
+    expect(undoing.undo().problems).deep.equals([])
+    await undoing.flush()
+    const authorship = (await load()).scoringAuthorship!
+    expect(authorship.plays).deep.equals({ 0: [a, null] })
+    const last = (await openAsB()).actions.at(-1)
+    expect(last).include({ type: 'lineup', kind: 'roster' })
+    expect(authorship.removals).lengthOf(1)
+    expect(authorship.removals[0]).include({ userId: b, atBatIndex: 0 })
+    expect(authorship.removals[0].actions).deep.equals([
+      { type: 'pitch', call: 'C' }
+    ])
+    expect(await rows()).deep.equals([
+      { name: 'Bea', lines: ['Undo — Called strike'] }
+    ])
+  })
+  it('leaves an automatic roster to nobody when an Undo reopens a closed play', async () => {
+    const { a, b, load, openAsB, rows } = await reconciledAfter(
+      [900031, 900032],
+      [
+        { type: 'pitch', call: 'C' },
+        { type: 'pitch', call: 'C' },
+        { type: 'pitch', call: 'C' },
+        { type: 'gameFlow', kind: 'closePlay' }
+      ]
+    )
+    const undoing = await openAsB()
+    expect(undoing.undo().problems).deep.equals([])
+    await undoing.flush()
+    expect((await openAsB()).playUnderWay).equals(true)
+    const reopened = await load()
+    expect(reopened.scoringAuthorship!.plays).deep.equals({ 0: [a, a, a] })
+    const { removals } = reopened.scoringAuthorship!
+    expect(removals).lengthOf(1)
+    // The close opens the next at-bat's record.
+    expect(removals[0]).include({ userId: b, atBatIndex: 1 })
+    expect(removals[0].actions).deep.equals([
+      { type: 'gameFlow', kind: 'closePlay' }
+    ])
+    expect(await rows()).deep.equals([])
+    // Closing the play again brings in the roster that waited for it.
+    apply(undoing, { type: 'gameFlow', kind: 'closePlay' })
+    await undoing.flush()
+    const closed = (await load()).scoringAuthorship!
+    expect(closed.plays).deep.equals({ 0: [a, a, a], 1: [b, null] })
+    expect(closed.removals).deep.equals(removals)
+    expect(await rows()).deep.equals([])
+  })
+  // Stripped for stamping, the scorer's roster and the automatic one put back
+  // in its place look the same.
+  for (const [when, userIds, pitches] of [
+    ['before the first pitch', [900041, 900042], []],
+    ['after a Ball', [900051, 900052], [{ type: 'pitch', call: 'B' }]]
+  ] as Array<[string, [number, number], ScoringAction[]]>)
+    it(`records an Undo of a lineup change an automatic roster replaces ${when}`, async () => {
+      const { a, b, load, openAsB, rows } = await reconciledAfter(userIds, [
+        ...pitches,
+        setup => {
+          const order = setup.sides.away.battingOrder
+          ;[order[6], order[7]] = [order[7], order[6]]
+          return { type: 'lineup', kind: 'roster', setup, confirmed: ['away'] }
+        }
+      ])
+      const undoing = await openAsB()
+      expect(undoing.undo().problems).deep.equals([])
+      await undoing.flush()
+      expect((await openAsB()).actions.at(-1)).has.all.keys(
+        'type',
+        'kind',
+        'setup'
+      )
+      const authorship = (await load()).scoringAuthorship!
+      expect(authorship.plays).deep.equals({
+        0: [...pitches.map(() => a), null]
+      })
+      expect(authorship.removals).lengthOf(1)
+      expect(authorship.removals[0]).include({ userId: b, atBatIndex: 0 })
+      expect(authorship.removals[0].actions).deep.equals([
+        { type: 'lineup', kind: 'roster' }
+      ])
+      expect(await rows()).deep.equals([
+        { name: 'Bea', lines: ['Undo — Lineup change'] }
+      ])
+    })
+  // The stamped actions carry neither mark, so only the whole record tells
+  // these rosters from an automatic one.
+  for (const [mark, fields] of [
+    ['confirmed', { confirmed: ['away'] }],
+    ['side', { side: 'away' }]
+  ] as Array<[string, Partial<LineupAction>]>)
+    it(`credits a scorer with a roster whose only mark is \`${mark}\``, async () => {
+      const { open, load, hooks } = await sessions()
+      const actors = await db
+        .selectFrom('users')
+        .select('id')
+        .limit(2)
+        .execute()
+      const [a, b] = actors.map(actor => actor.id)
+      hooks.scoringUserId = a
+      const scorer = await open()
+      apply(scorer, { type: 'pitch', call: 'B' })
+      const setup = setupOf(scorer.state)
+      const order = setup.sides.away.battingOrder
+      ;[order[4], order[5]] = [order[5], order[4]]
+      apply(scorer, { type: 'lineup', kind: 'roster', setup, ...fields })
+      await scorer.flush()
+      hooks.scoringUserId = b
+      const undoing = await open()
+      expect(undoing.actions.at(-1)).has.all.keys('type', 'kind', 'setup', mark)
+      expect((await load()).scoringAuthorship!.plays).deep.equals({ 0: [a, a] })
+      expect(undoing.undo().problems).deep.equals([])
+      await undoing.flush()
+      const authorship = (await load()).scoringAuthorship!
+      expect(authorship.plays).deep.equals({ 0: [a] })
+      expect(authorship.removals).lengthOf(1)
+      expect(authorship.removals[0]).include({ userId: b, atBatIndex: 0 })
+      expect(authorship.removals[0].actions).deep.equals([
+        { type: 'lineup', kind: 'roster' }
+      ])
+    })
   it('names merged authors by their survivors without storing a name', async () => {
     const { open, load, hooks, gameId } = await sessions()
     await insertFixtureUsers(db, [

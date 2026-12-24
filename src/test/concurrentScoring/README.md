@@ -73,11 +73,12 @@ must show only what B then scores, credited to B.
 The server words nothing. With every write of a game's plays it keeps
 `games.scoring_authorship`: the user whose accepted request added each stored
 action (nobody for a write no scorer made), and the latest 100 removals of
-stored actions by a scorer, as structured actions. Reads and save answers carry
-it as `scoringAuthorship`, with merged accounts as their survivors and each
-author's short name. Each client builds the log itself, in its own language,
-from the plays it syncs: a row is one scorer's consecutive actions within a
-batter's run, credited to that scorer, or a removal. It shows only other
-scorers' actions and removals new since the panel opened, and only from the
-history the server has confirmed, never this device's unsaved scoring. Each
-attempt still requires a fresh fixture.
+stored actions by a scorer, as structured actions. An automatic roster update
+has no author and is in no removal, whoever's write carried it. Reads and save
+answers carry it as `scoringAuthorship`, with merged accounts as their
+survivors and each author's short name. Each client builds the log itself, in
+its own language, from the plays it syncs: a row is one scorer's consecutive
+actions within a batter's run, credited to that scorer, or a removal. It shows
+only other scorers' actions and removals new since the panel opened, and only
+from the history the server has confirmed, never this device's unsaved scoring.
+Each attempt still requires a fresh fixture.
