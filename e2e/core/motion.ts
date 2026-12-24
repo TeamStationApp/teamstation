@@ -21,6 +21,8 @@ export type Box = [
 export interface MotionFrame {
   /** Milliseconds from the action. */
   t: number
+  /** When the browser began the frame, on its own clock: `t` waits for the page's scripts. */
+  began?: number
   /**
    * Each sampled element's box, by its track id: every element on the page,
    * or, in samples marked `delta`, only those whose box changed since the
@@ -64,6 +66,8 @@ export interface MotionFlag {
   kind: FlagKind
   /** The elements, more than one when they jumped together (a scroll or a layout jump). */
   elements: string[]
+  /** Their tracks, by id: two elements can share a name. */
+  tracks: string[]
   /** The frames, by index, and their times from the action. */
   frames: number[]
   times: number[]
@@ -72,6 +76,8 @@ export interface MotionFlag {
   from?: number
   to?: number
   px?: number
+  /** How much of a whole eased move that one step was (`AnalyzeOptions.easing`). */
+  share?: number
   detail: string
 }
 
@@ -79,12 +85,40 @@ export interface AnalyzeOptions {
   reducedMotion?: boolean
   /** A move between two frames larger than this is a jump unless the frames around it move the same way. */
   jumpPx?: number
+  /**
+   * How much of a move the page's easing covers at most in a frame of so many
+   * milliseconds (`appEase`), told whether the element scales, both ways at
+   * once, which takes less time than a move. A step over `jumpPx` that is more of its whole
+   * move than that is a jump, though what is left of the move then eases.
+   */
+  easing?: (ms: number, scales: boolean) => number
   /** Labels whose enter had frames, from earlier checks of the same session. */
   entered?: Set<string>
   /** Elements whose flags are known and accepted elsewhere (a label, or a pattern): a flag naming only these is dropped. */
   ignore?: Array<string | RegExp>
 }
 
+/**
+ * How much of its way the app's curve has made after `ms`: `EASE_OUT`
+ * (src/app/components/presenceMotion.ts), quickest at its start, over the
+ * 220 ms of a move, or the 120 ms of the shortest scale (`ChatScale`).
+ */
+export function appEase(ms: number, scales = false): number {
+  const progress = Math.min(1, Math.max(0, ms / (scales ? 120 : 220)))
+  const curve = (t: number, a: number, b: number): number =>
+    3 * (1 - t) ** 2 * t * a + 3 * (1 - t) * t * t * b + t ** 3
+  let [low, high] = [0, 1]
+  for (let i = 0; i < 30; i++) {
+    const middle = (low + high) / 2
+    if (curve(middle, 0.2, 0.3) < progress) low = middle
+    else high = middle
+  }
+  return curve(high, 0.9, 1)
+}
+
+const REFRESH_MS = 1000 / 60
+/** What a frame sampled late or early adds to a step's share of its move. */
+const SHARE_SLACK = 0.15
 const OPAQUE = 0.95
 /** Unchanged frames a slide may hold between two moves (one drawn at a quarter of the sampler's rate). */
 const HOLD = 3
@@ -258,6 +292,7 @@ export function analyzeMotion(
         flags.push({
           kind: 'swap',
           elements: [was.label, name],
+          tracks: [track.swapOf!, id],
           frames: [i - 1, i],
           times: [ts[i - 1], ts[i]],
           detail: `"${shown(was)}" became "${shown(track)}" at full opacity in one frame`
@@ -271,6 +306,7 @@ export function analyzeMotion(
         flags.push({
           kind: 'pop-in',
           elements: [name],
+          tracks: [id],
           frames: [i - 1, i],
           times: [ts[i - 1], ts[i]],
           detail: `${name} appeared at full opacity in one frame`
@@ -292,6 +328,7 @@ export function analyzeMotion(
         flags.push({
           kind,
           elements: [name],
+          tracks: [id],
           frames: [i - 1, i],
           times: [ts[i - 1], ts[i]],
           detail:
@@ -321,6 +358,7 @@ export function analyzeMotion(
             flags.push({
               kind: 'backwards',
               elements: [name],
+              tracks: [id],
               frames: [i],
               times: [ts[i]],
               edge,
@@ -359,20 +397,57 @@ export function analyzeMotion(
           }
           return false
         }
-        if (near(-1) || near(1)) continue
+        // How much of the whole move this step was, and the time since the one
+        // before it: the steps the same way on either side of it, past as many
+        // repeated positions.
+        const shareOf = (): { share: number; ms: number } => {
+          let whole = Math.abs(d)
+          let since = i - 1
+          for (const dir of [-1, 1] as const)
+            for (let k = i + dir, still = 0; still <= HOLD; k += dir) {
+              const x = step(k)
+              if (x === undefined) break
+              if (Math.abs(x) <= 0.5) {
+                still++
+                continue
+              }
+              if (!same(x)) break
+              if (dir === -1 && whole === Math.abs(d)) since = k
+              whole += Math.abs(x)
+              still = 0
+            }
+          const [from, to] = [s.frames[since], s.frames[i]]
+          const ms =
+            from.began !== undefined && to.began !== undefined
+              ? to.began - from.began
+              : to.t - from.t
+          // Two frames are a refresh apart, however close they were sampled.
+          return { share: Math.abs(d) / whole, ms: Math.max(ms, REFRESH_MS) }
+        }
+        let share: number | undefined
+        if (near(-1) || near(1)) {
+          if (opts.easing === undefined) continue
+          const part = shareOf()
+          const scales =
+            Math.abs(b[2] - a[2]) > 0.5 && Math.abs(b[3] - a[3]) > 0.5
+          if (part.share <= opts.easing(part.ms, scales) + SHARE_SLACK) continue
+          share = part.share
+        }
         // With Reduce Motion a move is expected inside a cross-fade, while faded.
         if (opts.reducedMotion === true && (a[4] < OPAQUE || b[4] < OPAQUE))
           continue
         flags.push({
           kind: 'snap',
           elements: [name],
+          tracks: [id],
           frames: [i - 1, i],
           times: [ts[i - 1], ts[i]],
           edge,
           from: round(edgeOf(a, edge)),
           to: round(edgeOf(b, edge)),
           px: round(Math.abs(d)),
-          detail: `${name}'s ${edge} jumped ${round(Math.abs(d))} px in one frame`
+          ...(share === undefined ? {} : { share }),
+          detail: `${name}'s ${edge} jumped ${round(Math.abs(d))} px in one frame${partOf(share)}`
         })
       }
     }
@@ -393,6 +468,7 @@ export function analyzeMotion(
         flags.push({
           kind: 'distort',
           elements: [name],
+          tracks: [id],
           frames: [i],
           times: [ts[i]],
           edge: dim,
@@ -426,6 +502,7 @@ export function analyzeMotion(
           flags.push({
             kind: 'reduced-slide',
             elements: [name],
+            tracks: [id],
             frames: [run[0], run[run.length - 1]],
             times: [ts[run[0]], ts[run[run.length - 1]]],
             edge,
@@ -462,6 +539,10 @@ export function analyzeMotion(
   return groupFlags(flags).filter(f => !f.elements.every(ignored))
 }
 
+/** A jump that eases what was left of its move, in words. */
+const partOf = (share: number | undefined): string =>
+  share === undefined ? '' : `, ${Math.round(share * 100)}% of its whole move`
+
 /** One flag for elements that jumped the same way in the same frame (a scroll or a section's jump). */
 function groupFlags(flags: MotionFlag[]): MotionFlag[] {
   const out: MotionFlag[] = []
@@ -474,18 +555,24 @@ function groupFlags(flags: MotionFlag[]): MotionFlag[] {
     const key = `${f.frames.join(',')}:${f.edge === 'left' || f.edge === 'right' ? 'x' : 'y'}:${Math.round(f.to - f.from)}`
     const g = byKey.get(key)
     if (g === undefined) {
-      const copy = { ...f, elements: [...f.elements] }
+      const copy = {
+        ...f,
+        elements: [...f.elements],
+        tracks: [...f.tracks]
+      }
       byKey.set(key, copy)
       out.push(copy)
-    } else if (!g.elements.includes(f.elements[0]))
-      g.elements.push(f.elements[0])
+      continue
+    }
+    if (!g.elements.includes(f.elements[0])) g.elements.push(f.elements[0])
+    if (!g.tracks.includes(f.tracks[0])) g.tracks.push(f.tracks[0])
   }
   for (const g of byKey.values()) {
     if (g.elements.length > 1) {
       const names =
         g.elements.slice(0, 5).join(', ') +
         (g.elements.length > 5 ? ` and ${g.elements.length - 5} more` : '')
-      g.detail = `${g.elements.length} elements (${names}) jumped ${g.px} px together in one frame (${g.from} → ${g.to})`
+      g.detail = `${g.elements.length} elements (${names}) jumped ${g.px} px together in one frame${partOf(g.share)} (${g.from} → ${g.to})`
     }
   }
   return out
@@ -531,7 +618,7 @@ export const SAMPLER = `(() => {
   }
   const observer = new MutationObserver(forget)
   observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-testid', 'aria-label', 'role'] })
-  const sample = () => {
+  const sample = started => {
     forget(observer.takeRecords())
     const began = performance.now()
     const vw = innerWidth, vh = innerHeight
@@ -638,11 +725,12 @@ export const SAMPLER = `(() => {
     const frame = { t: now, cost: Math.round(now - began) }
     if (Object.keys(changed).length) frame.boxes = changed
     if (gone.length) frame.gone = gone
+    if (started !== undefined) frame.began = started
     frames.push(frame)
     // The viewport is read last so a resize during the frame still counts.
     window.__motion.viewport = { width: vw, height: vh }
   }
-  const loop = () => { if (!running) return; sample(); requestAnimationFrame(loop) }
+  const loop = started => { if (!running) return; sample(started); requestAnimationFrame(loop) }
   const halt = () => { running = false; observer.disconnect() }
   window.__motion = {
     tracks, viewport: { width: innerWidth, height: innerHeight },
@@ -727,6 +815,8 @@ export interface MotionReport {
   frameMs: { median: number; max: number }
   flags: MotionFlag[]
   report: string
+  /** The action's time on the page's clock (`performance.now()`), which frames are timed from. */
+  startedAt: number
   strip?: string
   /** Why the strip could not be drawn. */
   stripError?: string
@@ -896,6 +986,7 @@ export async function checkMotion(
     },
     flags,
     report: join(opts.dir, `${name}.json`),
+    startedAt: at,
     settled,
     changed
   }
