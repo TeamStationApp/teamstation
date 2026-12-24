@@ -74,12 +74,15 @@ async function tapIfShown(m: any, text: string, timeout = 3000): Promise<void> {
  * still lists, so the tap lands on the keyboard and sends nothing: a
  * keyboard that is up is hidden first (only one that is up: with none,
  * Android's hide is Back, which leaves the screen), as `signIn.ts` does.
+ * `below` names a node above the button, for a label the screen also
+ * gives a title.
  */
 async function send(
   m: any,
   label: string,
   next: string,
-  android: boolean
+  android: boolean,
+  below?: { text: string }
 ): Promise<void> {
   if (await shows(m, next, 2000)) return
   if (
@@ -91,7 +94,7 @@ async function send(
     if (await shows(m, next, 2000)) return
   }
   if (!(await shows(m, `^${label}$`, 3000))) return
-  await m.tapOn({ text: label })
+  await m.tapOn(below == null ? { text: label } : { text: label, below })
 }
 
 /** The stack's control routes, or blocked: the checks read its database. */
@@ -135,7 +138,16 @@ async function signUp(
   const code = /\b(\d{6})\b/.exec(mail.subject)?.[1] ?? ''
   expect(code, 'the e-mailed sign-in code').matches(/^\d{6}$/)
   await typeInto(m, 'Sign-in code', code)
-  await send(m, 'Sign in', 'What is your name?', android)
+  // The iPhone's driver takes the first node labelled "Sign in", the
+  // header's title above the form (the row's failure showed the code typed
+  // and the form unsent): there the button is the one below the code field.
+  await send(
+    m,
+    'Sign in',
+    'What is your name?',
+    android,
+    android ? undefined : { text: 'Sign-in code' }
+  )
   await m.assertVisible({ text: 'What is your name?', timeout: 15_000 })
   await typeInto(m, 'Name', SIGNUP_NAME)
   await send(m, 'Continue', 'Choose your photo', android)
