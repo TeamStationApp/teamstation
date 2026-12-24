@@ -380,14 +380,25 @@ export async function importPlays(
   )
   // What the session's one save met, which it keeps to itself.
   const failed: { error?: Error } = {}
-  let saved: PostedPlays | undefined
+  const overtaken = (): Error =>
+    conflict('Somebody else changed the scoring since this game was read', {
+      stale: true
+    })
+  // The request's read is the session's to open on, once. A rebase reopens
+  // through `load` after a write overtook the request; the snapshot would
+  // send the same refused base again, so the request ends there instead.
+  let opened = false
   const store: EventStore = {
-    load: async () => loaded,
+    load: async () => {
+      if (!opened) return loaded
+      failed.error ??= overtaken()
+      throw failed.error
+    },
     save: async (_id, change) => {
       if (!append || options.dryRun === true)
         throw new Error("The import's replay writes through postGamePlays")
       try {
-        saved = await deps.post(
+        const saved: PostedPlays = await deps.post(
           db,
           gameId,
           asPostEventsBody(liveEventsBody(change)),
@@ -402,7 +413,16 @@ export async function importPlays(
             answer: 'all'
           }
         )
-        return (await deps.stored(db, gameId, game)).loaded
+        // Another write moved the scoring first: nothing was written.
+        if (saved.superseded === true) throw overtaken()
+        // The game as it is now, on the scoring this post wrote: a write
+        // landing after it is not this save's to rebase onto.
+        return {
+          ...(await deps.stored(db, gameId, game)).loaded,
+          ...(saved.scoringMutation == null
+            ? {}
+            : { scoringMutation: saved.scoringMutation })
+        }
       } catch (error) {
         failed.error =
           error instanceof Error ? error : new Error('The save failed')
@@ -415,6 +435,7 @@ export async function importPlays(
     setTimer: () => null,
     clearTimer: () => undefined
   })
+  opened = true
   try {
     if (append) {
       // A play sent before stays open until its close comes first in the
@@ -472,11 +493,6 @@ export async function importPlays(
     if (append) {
       await session.flush()
       if (failed.error != null) throw failed.error
-      if (saved?.superseded === true)
-        throw conflict(
-          'Somebody else changed the scoring since this game was read',
-          { stale: true }
-        )
       if (session.problem != null) throw conflict(session.problem)
       return { gameId, dryRun: false, plays: states }
     }

@@ -9,6 +9,7 @@ import { Client } from 'pg'
 
 import { memoryStore } from '../../../app/scoring/scoringSource'
 import { TeamStationClient } from '../../../common/api'
+import { HttpError } from '../../../common/errors'
 import { makeId } from '../../../common/ids'
 import { NO_OVERRIDES } from '../../../common/scoreboard'
 import type { ScoringAction } from '../../../common/scoring/actions'
@@ -57,6 +58,7 @@ import { logScoreboard } from '../../scoreboard/scoreboardLog'
 import type { ScoreboardStore } from '../../scoreboard/scoreboardStore'
 import { GAME_CHANGES_CHANNEL } from '../../socket/gameChanges'
 import { drain } from '../../statsBuilder/builder'
+import { DATABASE_DEPS, importPlays } from './replay'
 import { importRoutes } from './routes'
 
 /**
@@ -823,6 +825,58 @@ describe('import API v1', function () {
     expect(appended.imported_from).to.include({
       plays: (await rows(gameId)).length
     })
+  })
+
+  it("ends an append a coach's pitch overtook with the stale 409 after its one post, and leaves the game as the coach left it", async function () {
+    const split = Math.floor(body.plays.length / 2)
+    const gameId = await newGame()
+    const first = await plays(gameId, {
+      ...body,
+      plays: body.plays.slice(0, split)
+    })
+    expect(first.status, JSON.stringify(first.body)).equals(200)
+    let posts = 0
+    let coached: unknown
+    const refused = await importPlays(
+      db,
+      gameId,
+      { ...body, plays: body.plays.slice(split) },
+      { mode: 'append', userId: scorer.userId },
+      {
+        ...DATABASE_DEPS,
+        post: (async (...args: Parameters<typeof DATABASE_DEPS.post>) => {
+          posts += 1
+          // Past a handful, the append would post on the base it read
+          // until the process ends.
+          if (posts > 5)
+            throw new Error('The append kept posting on the base it read')
+          if (posts === 1) {
+            // Between the append's read and its post, the coach scores a
+            // pitch in the app on the game it is importing.
+            const coach = await appSession(gameId)
+            try {
+              expect(
+                coach.apply({ type: 'pitch', call: 'B' }).problems
+              ).deep.equals([])
+              await coach.flush()
+              expect(coach.problem).equals(null)
+            } finally {
+              coach.close()
+            }
+            coached = await everything(gameId)
+          }
+          return await DATABASE_DEPS.post(...args)
+        }) as never
+      }
+    ).then(
+      () => undefined,
+      (error: unknown) => error
+    )
+    expect(refused, String(refused)).instanceOf(HttpError)
+    expect((refused as HttpError).code).equals('conflict')
+    expect((refused as HttpError).details).deep.equals({ stale: true })
+    expect(posts).equals(1)
+    expect(await everything(gameId)).deep.equals(coached)
   })
 
   it('appends to a game PUT from a body whose plays each end in their own close', async function () {

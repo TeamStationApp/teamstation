@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { HttpError } from '../../../common/errors'
 import type { PostEventsBody } from '../../../common/gumboPlay'
 import { recordOf } from '../../../common/scoring/gumbo'
 import {
@@ -264,5 +265,71 @@ describe('import v1 replay', function () {
       )
     ).equals('badRequest')
     expect(deps.posts).length(0)
+  })
+
+  it('ends an append another write overtook with the stale 409 after its one post, never posting again on the base it read', async function () {
+    const deps = memoryDeps()
+    // A coach's write moves the game's scoring between the append's read
+    // and its post: the post is superseded, and every read after it holds
+    // the coach's mutation.
+    const coach = {
+      at: Date.parse(importTime(0)),
+      id: 'coach',
+      revision: 4,
+      frontier: 0
+    }
+    let reads = 0
+    deps.stored = async () => {
+      reads += 1
+      return {
+        loaded: {
+          plays: [],
+          currentPlay: null,
+          ...(reads === 1 ? {} : { scoringMutation: coach })
+        },
+        context: null
+      }
+    }
+    deps.post = (async (
+      _db: unknown,
+      _gameId: string,
+      body: PostEventsBody,
+      _authorize: unknown,
+      _written: unknown,
+      options: PostOptions
+    ) => {
+      deps.posts.push({ body, options })
+      // Past a handful, the append would post on that base forever.
+      if (deps.posts.length > 5)
+        throw new Error('The append kept posting on the base it read')
+      return {
+        plays: [],
+        currentPlay: null,
+        superseded: true,
+        scoringMutation: coach,
+        lineupsDigest: null,
+        playsDigest: 'theirs',
+        priorPlaysDigest: 'theirs',
+        generation: 0
+      }
+    }) as never
+    const refused = await importPlays(
+      null as never,
+      'g',
+      await scoredBody(),
+      { mode: 'append', userId: 'usr_importer' },
+      deps
+    ).then(
+      () => undefined,
+      (error: unknown) => error
+    )
+    expect(refused).instanceOf(HttpError)
+    expect((refused as HttpError).code).equals('conflict')
+    expect((refused as HttpError).details).deep.equals({ stale: true })
+    expect(deps.posts).length(1)
+    expect(deps.posts[0].options).to.deep.include({
+      scoringAuthor: true,
+      scoringUserId: 'usr_importer'
+    })
   })
 })
