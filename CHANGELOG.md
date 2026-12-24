@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- fixed: Team, League and Season management in settings have a line between their rows, and the rows keep their chevrons while a change on the page is being saved
 - fixed: A badge in a list row, such as League admin in a season's People, sits on the middle of its row instead of at the top
 - changed: In a week of hours, a day's button eases between its on and off colours; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
 - fixed: In the phone apps, with Reduce Motion turned on while a screen is open, a message or panel that comes again on it stays, instead of fading in and then vanishing

@@ -11,6 +11,7 @@ import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import {
   type Bounds,
   boundsOf,
+  buttonAround,
   fieldSearchStep,
   fieldStep,
   flatten,
@@ -51,6 +52,8 @@ async function keyboardAway(
 }
 
 const WORLD = 'team-restoration'
+/** The most a badge's middle may sit off its row's, in the tree's own unit. */
+const BADGE_OFF = 2
 /** What a visitor's Stats says in place of its players' figures. */
 const MEMBERS_ONLY = '.*member of this team to see individual player stats.*'
 /** The sign-in page's title, which a signed-out app opens on. */
@@ -375,8 +378,9 @@ async function homeShell(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * N2: management behind the gear, Back leaving a typed name unsaved, a name
- * saved on its own and the page back on its tab; a visitor's sections.
+ * N2: management behind the gear, its rows divided, Back leaving a typed name
+ * unsaved, a name saved on its own and the page back on its tab; a visitor's
+ * sections; and the season's People, a badge on the middle of its row.
  */
 async function gearManagement(ctx: HarnessContext): Promise<void> {
   const p = await signedIn(ctx)
@@ -390,6 +394,26 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
     element: { text: 'TEAM MANAGEMENT' },
     timeout: 15000
   })
+  // The whole card, for its picture: a phone's tree has no node for the
+  // dividers between its rows.
+  await m.scrollUntilVisible({
+    element: { text: 'Create Invite Link' },
+    centerElement: true,
+    timeout: 15000
+  })
+  await m.waitForAnimationToEnd()
+  await ctx.checkpoint(
+    'team-management',
+    {
+      expect: [
+        { text: 'Add Person to Team' },
+        { text: 'Create Invite Link' },
+        { text: 'Add Player' },
+        { text: 'Create Player' }
+      ]
+    },
+    m
+  )
   await p.input('Name', 'Demo Preview Name')
   await keyboardAway(m)
   await p.back()
@@ -437,6 +461,37 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint(
     'visitor-sections',
     { expect: [{ text: MEMBERS_ONLY }] },
+    m
+  )
+  // The league's administrator is one in its season too, and a badge says so.
+  await p.visit(`groups/season/${ids.seasonA}?tab=people`)
+  await p.show('ADMINS')
+  await m.scrollUntilVisible({
+    element: { text: '.*Babe Ruth.*' },
+    centerElement: true,
+    timeout: 15000
+  })
+  await m.waitForAnimationToEnd()
+  await ctx.checkpoint(
+    'season-people',
+    {
+      expect: [{ text: '.*Babe Ruth.*' }],
+      readBack: async () => {
+        const drawn = buttonAround(
+          (await m.hierarchy()) as Node,
+          'League admin'
+        )
+        // iOS reads a row as one button, with no node for its badge: there
+        // the checkpoint's picture alone shows where the badge sits.
+        if (drawn == null && ctx.surface === 'ios-app') return
+        expect(drawn, 'the League admin badge in its row').not.equals(undefined)
+        const middle = ({ y, height }: Bounds): number => y + height / 2
+        expect(
+          middle(drawn!.text) - middle(drawn!.button),
+          "the badge's middle, from its row's"
+        ).within(-BADGE_OFF, BADGE_OFF)
+      }
+    },
     m
   )
 }
