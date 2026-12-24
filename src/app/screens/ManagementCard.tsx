@@ -38,22 +38,18 @@ export function ManagementCard({
   const players =
     ref.kind === 'team' && !detail.group.external && detail.canManageRoster
   if (!detail.canManage && !players) return null
-  const playerRow = (
+  /** A row waits, with its chevron, while `disabled`; with nothing to open it is still. */
+  const row = (
     title: string,
-    open: ((teamId: string) => void) | undefined
+    open: (() => void) | undefined
   ): React.ReactElement => (
-    <ListRow
-      title={title}
-      onPress={
-        disabled || open == null
-          ? undefined
-          : () => {
-              open(ref.id)
-            }
-      }
-    />
+    <ListRow title={title} disabled={disabled} onPress={open} />
   )
   const noun = `${ref.kind[0].toUpperCase()}${ref.kind.slice(1)}`
+  const external = detail.group.external
+  const manages = detail.canManage && !external
+  // Each row is the card's own child: the card draws a divider between its
+  // children, and would take a fragment of rows for one.
   return (
     <View style={{ gap: theme.rem(0.75) }}>
       <SectionHeader title={`${noun} management`} />
@@ -63,52 +59,24 @@ export function ManagementCard({
         </Text>
       )}
       <ListCard>
-        {detail.group.external ? (
-          <ListRow
-            title="Invite team administrator"
-            onPress={
-              disabled || onPromote == null
-                ? undefined
-                : () => {
-                    onPromote(ref)
-                  }
-            }
-          />
-        ) : (
-          <>
-            {detail.canManage && (
-              <>
-                <ListRow
-                  title={`Add Person to ${noun}`}
-                  onPress={
-                    disabled || onAddPeople == null
-                      ? undefined
-                      : () => {
-                          onAddPeople(ref)
-                        }
-                  }
-                />
-                <ListRow
-                  title="Create Invite Link"
-                  onPress={
-                    disabled || onInvites == null
-                      ? undefined
-                      : () => {
-                          onInvites(ref)
-                        }
-                  }
-                />
-              </>
-            )}
-            {players && (
-              <>
-                {playerRow('Add Player', onAddPlayer)}
-                {playerRow('Create Player', onCreatePlayer)}
-              </>
-            )}
-          </>
-        )}
+        {external && row('Invite team administrator', opening(onPromote, ref))}
+        {manages && row(`Add Person to ${noun}`, opening(onAddPeople, ref))}
+        {manages && row('Create Invite Link', opening(onInvites, ref))}
+        {players && row('Add Player', opening(onAddPlayer, ref.id))}
+        {players && row('Create Player', opening(onCreatePlayer, ref.id))}
       </ListCard>
     </View>
   )
+}
+
+/** A row's press, which opens `target`; none where the screen gave no handler. */
+function opening<T>(
+  open: ((target: T) => void) | undefined,
+  target: T
+): (() => void) | undefined {
+  return open == null
+    ? undefined
+    : () => {
+        open(target)
+      }
 }
