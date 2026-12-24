@@ -1,5 +1,12 @@
-/** Start copying in the user gesture, and report denial instead of false success. */
-export async function copyChatText(text: string): Promise<void> {
+/**
+ * Start copying in the user gesture, and report denial instead of false
+ * success. A browser may take its time to refuse, so the second way asks
+ * whether the text `may` still be handed over.
+ */
+export async function copyChatText(
+  text: string,
+  may: () => boolean = () => true
+): Promise<void> {
   if (navigator.clipboard?.writeText != null) {
     try {
       await navigator.clipboard.writeText(text)
@@ -8,6 +15,7 @@ export async function copyChatText(text: string): Promise<void> {
       // Insecure origins and denied clipboard permissions may allow selection.
     }
   }
+  if (!may()) throw new Error('No longer available')
   const previous = document.activeElement
   const input = document.createElement('textarea')
   input.value = text
