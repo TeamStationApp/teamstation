@@ -266,9 +266,12 @@ const makesWay = (reducedMotion: boolean): RegExp =>
 
 /**
  * A card closes fast enough that its edge passes over a whole button in one
- * frame, while the button fades.
+ * frame, while the button fades. With Reduce Motion on, none closes.
  */
-const closesOver: Accepts = (_name, { kind }) => kind === 'pop-out'
+const closesOver =
+  (reducedMotion: boolean): Accepts =>
+  (_name, { kind }) =>
+    kind === 'pop-out' && !reducedMotion
 
 /** Runs `check` at each width, with motion and with Reduce Motion, and fails on all that jumped. */
 async function atEachWidth(
@@ -360,7 +363,7 @@ async function keepsFinal(
             reducedMotion,
             ignore: [makesWay(reducedMotion)]
           },
-          { faults, accepts: closesOver }
+          { faults, accepts: closesOver(reducedMotion) }
         )
       }
       const withdrawal = (team: string): string =>
@@ -474,7 +477,7 @@ async function refused(
             reducedMotion,
             ignore: [BUSY, makesWay(reducedMotion)]
           },
-          { faults, accepts: closesOver }
+          { faults, accepts: closesOver(reducedMotion) }
         )
       }
       try {
