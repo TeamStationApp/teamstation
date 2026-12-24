@@ -32,7 +32,8 @@ const EPOCHS = /^\/api\/v1\/chat\/conversations\/([^/]+)\/epochs$/
 
 /**
  * The request classes, narrower ones before the classes they narrow, so the
- * first row a request fits is its class. chatRelay adds its classes here.
+ * first row a request fits is its class. chatRelay adds its classes here,
+ * and the streaming rigs theirs.
  */
 export const REQUEST_CLASSES: RequestClassRow[] = [
   { name: 'send', method: 'POST', path: MESSAGES },
@@ -57,7 +58,13 @@ export const REQUEST_CLASSES: RequestClassRow[] = [
     method: 'GET',
     path: /^\/api\/v1\/chat\/attachments\/[^/]+$/
   },
-  { name: 'socket', method: 'GET', path: /^\/socket$/, actions: ['fail'] }
+  { name: 'socket', method: 'GET', path: /^\/socket$/, actions: ['fail'] },
+  // A game's cameras, as the owner's camera panel reads them: the game is the conversation.
+  {
+    name: 'live-streams',
+    method: 'GET',
+    path: /^\/api\/v1\/games\/([^/]+)\/live-streams$/
+  }
 ]
 
 export const RULE_ACTIONS = [
