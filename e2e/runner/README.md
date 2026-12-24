@@ -40,7 +40,10 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    browser row only the mesh class at `GOLDEN_CHROMIUM_BUILD` of the row's
    GPU class (`goldens.mjs` pinFitsRow): `-mesh-gpu` for a need with
    features, which always gets a GPU browser, plain `-mesh` for a generic
-   one, which never does (`meshBrowsers.mjs` takesGpuBrowser). A pin of
+   one, which never does (`meshBrowsers.mjs` takesGpuBrowser). A screen
+   with no pin at that build takes the nearest older build's of the same
+   class instead (`goldens.mjs` pinsForRow), which the harness compares it
+   with. A pin of
    the other GPU class is neither fetched nor blocking. A kept pin no
    stage holds is written as `goldens-in/<goldenKey>.missing` (the
    scenario's markers from an earlier run into the same directory are

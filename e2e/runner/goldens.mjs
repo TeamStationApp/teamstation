@@ -174,6 +174,34 @@ export function pinFitsRow(goldenKey, { surface, meshBuild, meshGpu } = {}) {
   )
 }
 
+/** A mesh browser's golden key: what comes before the build, the build, the marker. */
+const MESH_KEY = /^(.*@chromium-\d+x\d+-)(\d+)(-mesh(?:-gpu)?)$/
+
+/**
+ * Of a scenario's golden keys, those a row can compare against: each that
+ * fits it (pinFitsRow), and, for a mesh browser's screen with no pin at
+ * `meshBuild`, the one of the nearest older build of the same class, which
+ * the harness falls back to (core/goldens.ts olderChromiumGolden). An older
+ * pin beside one of the build itself is never compared, so it is not taken.
+ */
+export function pinsForRow(goldenKeys, row = {}) {
+  const wanted = new Set(goldenKeys.filter(key => pinFitsRow(key, row)))
+  if (row.meshBuild == null) return wanted
+  const nearest = new Map()
+  for (const key of goldenKeys) {
+    const [, screen, build, marker] = MESH_KEY.exec(key) ?? []
+    if (screen == null || Number(build) >= Number(row.meshBuild)) continue
+    if (!pinFitsRow(key, { ...row, meshBuild: build })) continue
+    const exact = `${screen}${row.meshBuild}${marker}`
+    if (wanted.has(exact)) continue
+    const best = nearest.get(exact)
+    if (best == null || Number(build) > best.build)
+      nearest.set(exact, { key, build: Number(build) })
+  }
+  for (const { key } of nearest.values()) wanted.add(key)
+  return wanted
+}
+
 /**
  * Which rows of a checkout are golden rows, whose mesh browser runs the
  * pinned Chromium build (meshBrowsers.mjs goldenNeed): every row of a run or
@@ -401,7 +429,7 @@ const unescapeXml = text =>
 
 /**
  * Downloads every pin under the scenario's prefix that `keep` takes (all of
- * them when none is given; the run passes pinFitsRow for the row's surface
+ * them when none is given; the run passes pinsForRow for the row's surface
  * and browser build), each from the first stage of the chain that has its
  * hash, checks its bytes, and writes it to `<dir>/<goldenKey>.png`. A kept
  * hash in no stage (the goldens were not imported: a setup gap) is written

@@ -2073,6 +2073,13 @@ describe('the runner', () => {
       `${needs.id}#one/first/web-chromium@chromium-1280x900-${GOLDEN_CHROMIUM_BUILD}-mesh`,
       'PNG golden row'
     )
+    // Pins of the build before: fetched for a screen with none of the pinned build, not for one that has it.
+    const OLDER = String(Number(GOLDEN_CHROMIUM_BUILD) - 1)
+    for (const checkpoint of ['first', 'third'])
+      pinned(
+        `${needs.id}#one/${checkpoint}/web-chromium@chromium-1280x900-${OLDER}-mesh`,
+        `PNG older ${checkpoint}`
+      )
     runs = []
     const golden = await runOne(
       options({ apps: {}, runDir: join(dir, 'run2') }),
@@ -2092,6 +2099,17 @@ describe('the runner', () => {
           `${needs.id}#one/first/web-chromium@chromium-1280x900-${GOLDEN_CHROMIUM_BUILD}-mesh.png`
         )
       )
+    )
+    assert.deepEqual(
+      ['first', 'third'].map(checkpoint =>
+        existsSync(
+          join(
+            fetchedIn,
+            `${needs.id}#one/${checkpoint}/web-chromium@chromium-1280x900-${OLDER}-mesh.png`
+          )
+        )
+      ),
+      [false, true]
     )
     assert.ok(!existsSync(join(fetchedIn, `${unimported}.png`)))
     assert.ok(!existsSync(join(fetchedIn, `${unimportedGpu}.missing`)))

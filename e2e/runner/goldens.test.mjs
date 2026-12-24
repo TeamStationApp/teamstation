@@ -28,6 +28,7 @@ import {
   pinFile,
   pinFitsRow,
   pinnedAtRefs,
+  pinsForRow,
   pinsUnder,
   prefetch,
   pruneShared,
@@ -253,6 +254,42 @@ describe('goldens on the testing Space', () => {
     // No row given: every pin, as before.
     assert.equal(pinFitsRow(at('chromium-1280x900-158-mac')), true)
     assert.equal(pinFitsRow(`${PREFIX}first/noclass`), true)
+  })
+
+  it("takes the nearest older build's pin for a screen with none at the row's build, of the row's own class only, and none beside one of the build itself", () => {
+    const at = (checkpoint, browserClass) =>
+      `${PREFIX}${checkpoint}/web-chromium@${browserClass}`
+    const keys = [
+      at('both', 'chromium-1280x900-158-mesh'),
+      at('both', 'chromium-1280x900-159-mesh'),
+      at('older', 'chromium-1280x900-99-mesh'),
+      at('older', 'chromium-1280x900-157-mesh'),
+      at('older', 'chromium-1280x900-158-mesh'),
+      at('older', 'chromium-1280x900-160-mesh'),
+      at('older', 'chromium-1280x900-158-mac'),
+      at('older', 'chromium-1280x900-158-mesh-gpu'),
+      at('older', 'chromium-390x844-157-mesh'),
+      `${PREFIX}older/web-chrome-android@chromium-1280x900-158-mesh`
+    ]
+    const row = { surface: 'web-chromium', meshBuild: '159', meshGpu: false }
+    assert.deepEqual(
+      [...pinsForRow(keys, row)].sort(),
+      [
+        at('both', 'chromium-1280x900-159-mesh'),
+        at('older', 'chromium-1280x900-158-mesh'),
+        at('older', 'chromium-390x844-157-mesh')
+      ].sort()
+    )
+    assert.deepEqual(
+      [...pinsForRow(keys, { ...row, meshGpu: true })],
+      [at('older', 'chromium-1280x900-158-mesh-gpu')]
+    )
+    // A row no mesh browser serves takes what fits it, and nothing older.
+    const phone = `${PREFIX}older/ios-app@ios-device-1179x2556-26`
+    assert.deepEqual(
+      [...pinsForRow([...keys, phone], { surface: 'ios-app' })],
+      [phone]
+    )
   })
 
   it("fetches only the pins keep takes, so another class's pin with no stored object blocks nothing", async () => {
