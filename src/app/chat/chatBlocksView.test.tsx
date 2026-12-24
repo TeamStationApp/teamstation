@@ -4,10 +4,12 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import type { ChatBlock } from '../../common/api'
+import { HttpError } from '../../common/errors'
 import type { ChatSocketListener } from '../../common/gameSocket'
 import { userIdOfGumbo } from '../../common/userId'
 import { rowTextColor } from '../../test/gameFormDom'
 import { fakeWindowSize } from '../../test/windowSize'
+import { lstrings } from '../locales/strings'
 import { ScopedThemeProvider, ThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
 import { BlockedPeople } from './BlockedPeople'
@@ -380,6 +382,43 @@ describe('block and report controls', () => {
       'The row'
     )
   })
+  for (const saved of [true, false])
+    it(`says that an unblock with no answer is not known yet, then that it was ${saved ? 'saved' : 'not saved'}`, async () => {
+      let reads = 0
+      const answers: Array<(rows: ChatBlock[]) => void> = []
+      const client = {
+        chatBlocks: async (): Promise<ChatBlock[]> => {
+          reads += 1
+          if (reads === 1) return [person]
+          return await new Promise(resolve => {
+            answers.push(resolve)
+          })
+        },
+        setChatBlock: async (): Promise<ChatBlock[]> => {
+          throw new HttpError('offline', 'No answer in time')
+        }
+      }
+      await render(<BlockedPeople client={client} onClose={() => {}} />)
+      await click('Unblock Fixture Peer')
+      await click('Unblock')
+      const text = (): string => document.body.textContent ?? ''
+      expect(text()).contains(lstrings.chat_block_unknown)
+      expect(text()).not.contains(lstrings.chat_block_failed)
+      await act(async () => {
+        for (const answer of answers) answer(saved ? [] : [person])
+        await wait()
+      })
+      if (saved) {
+        await untilGone(
+          () => text().includes(lstrings.chat_block_unknown),
+          'The confirmation'
+        )
+        expect(text()).contains('You have not blocked anyone')
+      } else {
+        expect(text()).contains(lstrings.chat_block_failed)
+        expect(text()).contains('Unblock Fixture Peer?')
+      }
+    })
   it('keeps blocked people and the profile row readable on a dark card', async () => {
     await render(
       <ScopedThemeProvider theme={tsDark}>

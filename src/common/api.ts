@@ -8822,7 +8822,9 @@ export class TeamStationClient {
     return await this.request(
       blocked ? 'PUT' : 'DELETE',
       `/chat/blocks/${encodeURIComponent(userId)}`,
-      asArray(asChatBlock)
+      asArray(asChatBlock),
+      undefined,
+      { deadline: true }
     )
   }
 
@@ -8842,7 +8844,8 @@ export class TeamStationClient {
       'PATCH',
       `${chatPath(conversationId)}/preferences`,
       asChatPreferences,
-      patch
+      patch,
+      { deadline: true }
     )
   }
 
@@ -8862,7 +8865,9 @@ export class TeamStationClient {
     return await this.request(
       pinned ? 'PUT' : 'DELETE',
       `${chatPath(conversationId)}/pins/${encodeURIComponent(messageId)}`,
-      asArray(asChatPin)
+      asArray(asChatPin),
+      undefined,
+      { deadline: true }
     )
   }
 
@@ -9155,7 +9160,8 @@ export class TeamStationClient {
       'POST',
       `${chatPath(conversationId)}/epochs`,
       asChatEpochMade,
-      epoch
+      epoch,
+      { deadline: true }
     )
   }
 
@@ -9215,7 +9221,8 @@ export class TeamStationClient {
           throw new HttpError('internal', 'Unreadable chat delivery receipt')
         }
       },
-      envelope
+      envelope,
+      { deadline: true }
     )
   }
 
@@ -9256,7 +9263,8 @@ export class TeamStationClient {
         ...(clearManualUnreadRevision == null
           ? {}
           : { clearManualUnreadRevision })
-      }
+      },
+      { deadline: true }
     )
   }
 
@@ -9275,7 +9283,8 @@ export class TeamStationClient {
         verified: asBoolean,
         blockedUserIds: asOptional(asArray(asUserId))
       }),
-      report
+      report,
+      { deadline: true }
     )
   }
 

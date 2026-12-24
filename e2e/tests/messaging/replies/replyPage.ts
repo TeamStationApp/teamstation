@@ -202,7 +202,7 @@ export function replyPage(ctx: HarnessContext, chat: WebChat) {
       bold: boolean
     }>(
       device,
-      `const post=document.querySelector(${scriptLiteral(row(fixture.replyId))});const target=post.querySelector('[aria-label^="Jump to message from "]');return JSON.stringify({label:target?.getAttribute('aria-label')||'',quoteCount:post.querySelectorAll('[aria-label^="Jump to message from "]').length,bold:target!=null&&Number(getComputedStyle(target.firstElementChild).fontWeight)>=600});`
+      `const post=document.querySelector(${scriptLiteral(row(fixture.replyId))});const target=post.querySelector('[aria-label^="Jump to message from "]');const sender=[...(target?.querySelectorAll('*')||[])].find(n=>n.childElementCount===0&&n.textContent==='You');return JSON.stringify({label:target?.getAttribute('aria-label')||'',quoteCount:post.querySelectorAll('[aria-label^="Jump to message from "]').length,bold:sender!=null&&Number(getComputedStyle(sender).fontWeight)>=600});`
     )
     assert(
       resolved.label.includes(`You: ${excerpt}`),
@@ -496,12 +496,14 @@ export function replyPage(ctx: HarnessContext, chat: WebChat) {
       !deleted.includes(originalBody),
       'Deleted quote must not retain a cached snippet'
     )
-    assert(
-      !(await evaluate<Array<{ messageId: string }>>(device, pinScript)).some(
+    // The page shows it deleted as it asks; the server's answer comes after.
+    const pinned = async (): Promise<boolean> =>
+      (await evaluate<Array<{ messageId: string }>>(device, pinScript)).some(
         pin => pin.messageId === originalId
-      ),
-      'Deletion must purge the personal pin'
-    )
+      )
+    for (let attempt = 0; attempt < 30 && (await pinned()); attempt += 1)
+      await new Promise(resolve => setTimeout(resolve, 100))
+    assert(!(await pinned()), 'Deletion must purge the personal pin')
     results.push({
       case: 'own deletion placeholder and pin purge',
       pass: true,
