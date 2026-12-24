@@ -22,6 +22,11 @@ export interface SectionHeaderProps {
    */
   actions?: HeaderAction[]
   /**
+   * `actions` may join once the screen has loaded: it is as tall as they are
+   * from its first draw, so nothing below it moves when they do.
+   */
+  awaitsActions?: boolean
+  /**
    * Small pills drawn immediately before the `note`, the same as `actions`:
    * an add beside the count of what it adds to.
    */
@@ -62,6 +67,7 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
     onAction,
     actionPill = false,
     actions = [],
+    awaitsActions = false,
     noteActions = [],
     titleLines = 1,
     uppercase = true
@@ -122,9 +128,11 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
   }
 
   return (
-    // Once it has held pills, as tall as they are while it has none (a save
+    // Once it has held pills, or while it awaits them, as tall as they are while it has none (a save
     // under way), so the section below does not jump up and back.
-    <View style={[styles.row, hadActions.current && styles.held]}>
+    <View
+      style={[styles.row, (awaitsActions || hadActions.current) && styles.held]}
+    >
       <Text
         style={[styles.title, !uppercase && styles.asWritten]}
         numberOfLines={titleLines}

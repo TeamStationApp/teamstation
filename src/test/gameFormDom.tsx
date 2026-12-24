@@ -19,6 +19,17 @@ export async function mount(element: React.ReactElement): Promise<void> {
   await settle()
 }
 
+/** Draws `element` where the last `mount` drew, or mounts it if nothing is. */
+export async function redraw(element: React.ReactElement): Promise<void> {
+  if (root == null) {
+    await mount(element)
+    return
+  }
+  await act(async () => {
+    root!.render(<ThemeProvider>{element}</ThemeProvider>)
+  })
+}
+
 export async function unmount(): Promise<void> {
   await act(async () => root?.unmount())
   root = undefined
