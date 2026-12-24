@@ -579,7 +579,10 @@ describe('current assessment results in a separate draft pool', function () {
     const changedThrow = { ...throwRating, maximum: 12 }
     await f.h.db
       .updateTable('league_assessments')
-      .set({ rubric: JSON.stringify([{ ...arm, maximum: 10 }, changedThrow]) })
+      .set(eb => ({
+        rubric: JSON.stringify([{ ...arm, maximum: 10 }, changedThrow]),
+        version: eb('version', '+', 1)
+      }))
       .where('id', '=', 'sunday')
       .execute()
     const changedSource = await client.drafts.board(f.leagueA, id)
@@ -608,7 +611,7 @@ describe('current assessment results in a separate draft pool', function () {
     // Unversioned persisted mappings from an older build require a fresh review.
     await f.h.db
       .updateTable('league_drafts')
-      .set({ mappings: JSON.stringify(mappings) })
+      .set({ mappings: JSON.stringify(mappings), version: ++version })
       .where('id', '=', id)
       .execute()
     expect((await board(admin)).mappingWarnings).deep.eq([
@@ -933,7 +936,7 @@ describe('current assessment results in a separate draft pool', function () {
     })
     await f.h.db
       .updateTable('assessment_entries')
-      .set({ reading: 2 })
+      .set({ reading: 2, version: 2 })
       .where('assessment_id', '=', 'sunday')
       .execute()
     expect(
@@ -954,7 +957,12 @@ describe('current assessment results in a separate draft pool', function () {
     ).deep.eq({ value: 2, contributors: 1 })
     await f.h.db
       .updateTable('league_assessments')
-      .set({ state: 'closed', closed_by: admin.userId, closed_at: new Date() })
+      .set(eb => ({
+        state: 'closed',
+        closed_by: admin.userId,
+        closed_at: new Date(),
+        version: eb('version', '+', 1)
+      }))
       .where('id', 'in', assessmentIds)
       .execute()
     const final = await board()

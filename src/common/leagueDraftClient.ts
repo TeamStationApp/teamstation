@@ -65,6 +65,7 @@ const metric = asObject({
 })
 const board: Cleaner<DraftBoard> = asObject({
   ...summary,
+  token: asOptional(asString),
   canAdmin: asBoolean,
   unavailablePlayerIds: asOptional(asArray(asString), () => []),
   pickedElsewhere: asOptional(
@@ -268,6 +269,12 @@ interface LeagueDraftClient {
     pickOrder?: DraftPickOrder
   ) => Promise<{ id: string }>
   board: (leagueId: string, id: string) => Promise<DraftBoard>
+  /** The board, or null when nothing changed since the one `token` came with. */
+  boardSince: (
+    leagueId: string,
+    id: string,
+    token: string
+  ) => Promise<DraftBoard | null>
   /** The season's teams a draft may add, as Search draws them. */
   teams: (
     leagueId: string,
@@ -337,6 +344,14 @@ export function leagueDraftClient(request: Request): LeagueDraftClient {
       }),
     board: async (leagueId, id) =>
       await request('GET', one(leagueId, id), board),
+    boardSince: async (leagueId, id, token) => {
+      const answer = await request(
+        'GET',
+        `${one(leagueId, id)}?since=${encodeURIComponent(token)}`,
+        asEither(asObject({ unchanged: asLiteral(true) }), board)
+      )
+      return 'unchanged' in answer ? null : answer
+    },
     teams: async (leagueId, seasonId, query) => {
       // By its string: React Native's URLSearchParams copies another
       // instance's own fields, which adds a stray key the server refuses.
