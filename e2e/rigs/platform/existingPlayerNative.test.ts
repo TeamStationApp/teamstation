@@ -118,7 +118,7 @@ describe('the existing-player rig', function () {
     const falcons = 'Ridgeview Falcons n1'
 
     /** A device that records each command; its screen shows the Falcons. */
-    function device(): { m: any; steps: unknown[] } {
+    function device(shown: unknown[] = []): { m: any; steps: unknown[] } {
       const steps: unknown[] = []
       const record =
         (name: string) =>
@@ -134,7 +134,7 @@ describe('the existing-player rig', function () {
           launchApp: record('launchApp'),
           hierarchy: async () => {
             steps.push(['hierarchy'])
-            return { children: [{ text: falcons }] }
+            return { children: [{ text: falcons }, ...shown] }
           }
         }
       }
@@ -186,7 +186,29 @@ describe('the existing-player rig', function () {
           ['hierarchy'],
           ...tapText(falcons),
           ['waitForAnimationToEnd', { timeout: 3000 }],
+          ['hierarchy'],
           ...tapText('Manage')
+        ])
+      })
+
+      it(`opens the Team tab on ${surface}, not the header's pill that reads Team too`, async function () {
+        const { m, steps } = device([
+          { id: 'hero-kind-pill', text: 'Team', bounds: at(300, 21) },
+          {
+            id: 'tab-slot',
+            bounds: { x: 121, y: 440, width: 64, height: 49 },
+            children: [{ text: 'Schedule' }]
+          },
+          {
+            id: 'tab-slot',
+            bounds: { x: 185, y: 440, width: 64, height: 49 },
+            children: [{ text: 'Team' }]
+          }
+        ])
+        await openFalcons(ctx(surface), m, 'app.id', world, 'Team')
+        expect(steps.slice(-2)).deep.equals([
+          ['tapOn', { point: '217,465', retryTapIfNoChange: false }],
+          ['waitForAnimationToEnd', { timeout: 1500 }]
         ])
       })
     }
