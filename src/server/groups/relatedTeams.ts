@@ -7,6 +7,7 @@ import { publicStaffName } from '../../common/publicStaffName'
 import { givenRolesOnTeams } from '../access'
 import type { Database } from '../db/database'
 import type { SpaceSettings } from '../media/spacesHls'
+import { orderDivisions } from '../seasons/order'
 import { publicGroup } from './publicSummary'
 
 /** What a game's other side is suggested around. */
@@ -280,26 +281,31 @@ export async function teamRowExtras(
     .filter(group => group.kind === 'team')
     .map(group => group.id)
   if (ids.length === 0) return groups
-  const divisions = await db
-    .selectFrom(eb =>
-      eb
-        .selectFrom('division_teams')
-        .select(['team_id', 'division_id'])
-        .where('team_id', 'in', ids)
-        .where('active', '=', true)
-        .union(
-          eb
-            .selectFrom('division_team_parents')
-            .select(['team_id', 'division_id'])
-            .where('team_id', 'in', ids)
-        )
-        .as('held')
-    )
-    .innerJoin('divisions', 'divisions.id', 'held.division_id')
-    .select(['held.team_id', 'divisions.name'])
-    .orderBy('divisions.starts_on', ob => ob.desc().nullsLast())
-    .orderBy('divisions.name')
-    .execute()
+  const divisions = orderDivisions(
+    await db
+      .selectFrom(eb =>
+        eb
+          .selectFrom('division_teams')
+          .select(['team_id', 'division_id'])
+          .where('team_id', 'in', ids)
+          .where('active', '=', true)
+          .union(
+            eb
+              .selectFrom('division_team_parents')
+              .select(['team_id', 'division_id'])
+              .where('team_id', 'in', ids)
+          )
+          .as('held')
+      )
+      .innerJoin('divisions', 'divisions.id', 'held.division_id')
+      .select([
+        'held.team_id',
+        'divisions.id',
+        'divisions.name',
+        'divisions.starts_on'
+      ])
+      .execute()
+  )
   const roles = await givenRolesOnTeams(db, ids)
   const userIds = [
     ...new Set([...roles.values()].flatMap(held => [...held.keys()]))

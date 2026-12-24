@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely'
 import type { PersonProfile, ProfileSection } from '../../common/api'
 import { notFound } from '../../common/errors'
 import type { GroupRef } from '../../common/groupCreation'
+import { compareNames } from '../../common/nameOrder'
 import { ROLES } from '../../common/roles'
 import {
   guardedPlayers,
@@ -408,7 +409,7 @@ async function sections(
         ? { headCoach: { userId: headCoach.userId, name: headCoach.name } }
         : {}),
       level,
-      groups: groups.sort((a, b) => a.name.localeCompare(b.name)),
+      groups: groups.sort((a, b) => compareNames(a.name, b.name)),
       roles: ROLES.filter(role => roles.has(role)),
       member,
       follower,

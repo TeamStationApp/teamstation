@@ -2,6 +2,7 @@ import type { Kysely } from 'kysely'
 
 import { HttpError } from '../../common/errors'
 import type { GroupKind } from '../../common/groupCreation'
+import { compareNames } from '../../common/nameOrder'
 import type { PublicGroup } from '../../common/publicGroups'
 import { type Role, ROLE_FLAGS, ROLES } from '../../common/roles'
 import { guardedPeopleOfEach, teamsPlayedOnNowByRow } from '../access'
@@ -228,7 +229,7 @@ async function groupsOf(
   groups.sort((a, b) => {
     const byKind = ORDER[a.kind] - ORDER[b.kind]
     if (byKind !== 0) return byKind
-    const byName = a.group.name.localeCompare(b.group.name)
+    const byName = compareNames(a.group.name, b.group.name)
     if (byName !== 0) return byName
     return byId(a.id, b.id)
   })

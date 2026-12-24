@@ -2,6 +2,7 @@ import { type Insertable, type Kysely, sql, type Transaction } from 'kysely'
 
 import { badRequest } from '../../common/errors'
 import type { GameRequestTerms } from '../../common/gameApprovals'
+import { compareNames } from '../../common/nameOrder'
 import type { Actor } from '../auth/sessions'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
@@ -123,7 +124,7 @@ async function summaries(
     left join shared sh on sh.team_id = m.team_id and sh.division_id = m.division_id
     left join calendar c on c.team_id = m.team_id and c.division_id = m.division_id
     group by m.team_id, t.name, m.division_id, s.name, sh.shared_with
-    order by t.name, m.team_id, s.name, m.division_id
+    order by t.name, m.team_id, m.division_id
   `.execute(db)
   return result.rows
 }
@@ -215,7 +216,10 @@ async function noticeTeams(
         actorId: actor.userId,
         recipients,
         title: 'Schedule for ' + rows[0].team_name,
-        description: rows.map(describeSummary).join('\n'),
+        description: rows
+          .toSorted((a, b) => compareNames(a.division_name, b.division_name))
+          .map(describeSummary)
+          .join('\n'),
         metadata: {
           teamId,
           ...(rows.length === 1 ? { divisionId: rows[0].division_id } : {})

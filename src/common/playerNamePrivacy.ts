@@ -1,5 +1,7 @@
 import { asMaybe, asValue } from 'cleaners'
 
+import { compareNames } from './nameOrder'
+
 /**
  * How a player's name is written for anyone who may not read the stored full
  * name. A league, division or team stores one of these, or nothing: Default,
@@ -95,8 +97,8 @@ function winnerOf(
     inheritedFrom: voting
       .filter(source => source.value === format)
       .sort((a, b) =>
-        a.name.localeCompare(b.name) !== 0
-          ? a.name.localeCompare(b.name)
+        compareNames(a.name, b.name) !== 0
+          ? compareNames(a.name, b.name)
           : a.id < b.id
             ? -1
             : 1

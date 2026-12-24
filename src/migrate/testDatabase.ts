@@ -38,9 +38,9 @@ export async function addPlayerNamePrivacy(pool: Pool): Promise<void> {
  * Runs `fn` with 157's thin seasons and 156's renames undone, for a test that
  * replays an older migration's own SQL on the full schema: that SQL meets the
  * season tables it was written for, and every row goes back through 156 and
- * 157 afterwards, which wraps its league divisions in seasons again. 157 goes
- * first, since 156's `down` names its divisions `seasons`. `run` executes
- * one SQL text on the test's connection or transaction.
+ * 157 afterwards, each division in no season. 157 goes first, since 156's
+ * `down` names its divisions `seasons`. `run` executes one SQL text on the
+ * test's connection or transaction.
  */
 export async function withSeasonNames<T>(
   run: (text: string) => Promise<unknown>,

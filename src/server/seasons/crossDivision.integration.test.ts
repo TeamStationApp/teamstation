@@ -390,4 +390,141 @@ describe('where a game counts across the divisions of a season', function () {
       }
     })
   })
+
+  describe('a game between two divisions of a league, in no season and then in one', function () {
+    const league = 'lea_xd_open'
+    const under10 = 'sea_xd_open_10u'
+    const under12 = 'sea_xd_open_12u'
+    const tigers = 'tem_xd_open_tigers'
+    const owls = 'tem_xd_open_owls'
+    const game = 'gam_xd_open'
+    const season = 'szn_xd_open'
+    const filed = async (): Promise<{
+      home_team_id: string
+      away_team_id: string
+      division_id: string | null
+    }> => await rowOf(game)
+    /** Whether `divisionId`'s schedule lists the game. */
+    const onSchedule = async (divisionId: string): Promise<boolean> =>
+      (
+        await the()
+          .selectFrom('games')
+          .select('id')
+          .where('id', '=', game)
+          .where(listedIn([divisionId]))
+          .execute()
+      ).length === 1
+
+    before(async function () {
+      await the()
+        .insertInto('leagues')
+        .values({ id: league, name: 'Demo Open League' })
+        .execute()
+      // Made in no season, as every league division is.
+      await the()
+        .insertInto('divisions')
+        .values(
+          [
+            [under10, '10U'],
+            [under12, '12U']
+          ].map(([id, divisionName]) => ({
+            id,
+            league_id: league,
+            name: divisionName,
+            year: 2027,
+            starts_on: '2027-03-01',
+            ends_on: '2027-06-30',
+            timezone: 'UTC'
+          }))
+        )
+        .execute()
+      await the()
+        .insertInto('teams')
+        .values([
+          { id: tigers, name: 'Demo Tigers' },
+          { id: owls, name: 'Demo Owls' }
+        ])
+        .execute()
+      await the()
+        .insertInto('division_teams')
+        .values([
+          { division_id: under10, team_id: tigers, active: true },
+          { division_id: under12, team_id: owls, active: true }
+        ])
+        .execute()
+      // Tigers (10U) host Owls (12U), filed in 10U.
+      await the()
+        .insertInto('games')
+        .values({
+          id: game,
+          home_team_id: tigers,
+          away_team_id: owls,
+          division_id: under10,
+          start_at: new Date('2027-04-17T17:00:00Z'),
+          timezone: 'UTC',
+          status: 'scheduled'
+        } as any)
+        .execute()
+    })
+
+    it('files it in one division and shows it only there, counts it in each team’s once both join a season, and in one again once they leave', async function () {
+      // Seasonless: 10U's alone, for both teams' lines.
+      expect(await onSchedule(under10)).equals(true)
+      expect(await onSchedule(under12)).equals(false)
+      expect(await gameTeamDivisions(the(), await filed())).deep.equals({
+        home: under10,
+        away: under10
+      })
+      expect(await countedIn(the(), await filed())).deep.equals([under10])
+      expect(await lineDivision(game, owls)).equals(under10)
+
+      // The league's administrators put both in one season.
+      await the()
+        .insertInto('seasons')
+        .values({
+          id: season,
+          league_id: league,
+          name: 'Spring 2027',
+          starts_on: '2027-03-01',
+          ends_on: '2027-06-30',
+          timezone: 'UTC'
+        })
+        .execute()
+      await the()
+        .updateTable('divisions')
+        .set({ season_id: season })
+        .where('id', 'in', [under10, under12])
+        .execute()
+      expect(await onSchedule(under10)).equals(true)
+      expect(await onSchedule(under12)).equals(true)
+      expect(await gameTeamDivisions(the(), await filed())).deep.equals({
+        home: under10,
+        away: under12
+      })
+      expect((await countedIn(the(), await filed())).sort()).deep.equals(
+        [under10, under12].sort()
+      )
+      expect(await lineDivision(game, owls)).equals(under12)
+      expect(await lineDivision(game, tigers)).equals(under10)
+
+      // Out of the season again: 10U's alone, as before.
+      await the()
+        .updateTable('divisions')
+        .set({ season_id: null })
+        .where('id', 'in', [under10, under12])
+        .execute()
+      expect(await onSchedule(under10)).equals(true)
+      expect(await onSchedule(under12)).equals(false)
+      expect(await countedIn(the(), await filed())).deep.equals([under10])
+      expect(await lineDivision(game, owls)).equals(under10)
+      // Only one of them in the season: 10U's alone too.
+      await the()
+        .updateTable('divisions')
+        .set({ season_id: season })
+        .where('id', '=', under12)
+        .execute()
+      expect(await onSchedule(under12)).equals(false)
+      expect(await countedIn(the(), await filed())).deep.equals([under10])
+    })
+  })
 })
