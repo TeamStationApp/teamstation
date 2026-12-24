@@ -3124,3 +3124,35 @@ describe('the Draft3 Players, Assessors and Add pages', () => {
     expect(f.backs).deep.eq(['playersAdd'])
   })
 })
+
+describe('Practice Scoring: the pools’ Save, drawn by the shared fading button', () => {
+  it('is idle until something is staged, eases to the score colour, and saves once', async () => {
+    const f = setup()
+    const theme = getTheme()
+    const done: PoolChanges[] = []
+    close = await mountAssessment(
+      <PoolSearch
+        client={f.client}
+        leagueId="league"
+        seasonId="season"
+        role="team"
+        selected={[]}
+        onBack={() => {}}
+        onDone={async changes => {
+          done.push(changes)
+        }}
+      />
+    )
+    await pause()
+    expect(saveEnabled()).eq(false)
+    expect(saveFill()).eq(rgb(theme.idleActionColor))
+    await flip('Add Comets')
+    expect(saveEnabled()).eq(true)
+    await pause(400)
+    expect(saveShown()).eq(1)
+    expect(saveFill()).eq(rgb(theme.scoreActionColor))
+    await click('Save')
+    await pause()
+    expect(done).length(1)
+  })
+})
