@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { plainPicture, tileBeside } from '../../../rigs/platform/displayNames'
+import { holdUnseen, letGo, tapUnderHeld } from '../../../rigs/unseenMoves'
 import {
   apiAs,
   fill,
@@ -84,6 +85,9 @@ import {
  * - `season-add-existing`: the Season screen's Add Division pill, Add
  *   existing division's "In Riverside LL" section and its search, Sort, and
  *   Lakeside LL's See more.
+ * - `joined-row-takes-tap`: with Reduce Motion on, a tap on a division that
+ *   joined the Season screen above another opens it, while the other still
+ *   lies over it unseen on its way down.
  *
  * Every state change is wrapped in `checkMotion`; each report and its strip
  * go to the run directory's `motion`, and the plan's proof frames beside
@@ -257,6 +261,52 @@ const LAKESIDE_TEAM_NAMES = [
   'Lakeside Bison',
   ...Array.from({ length: 15 }, (_, index) => `Lakeside Reserves ${15 - index}`)
 ]
+
+/** The Season screen's rows as a division joins above them, tapped through. */
+async function joinedRowTakesTap(ctx: HarnessContext): Promise<void> {
+  const w = await seasonlessOf(ctx)
+  const { ids, n } = w
+  const s = await session(ctx, 'leagueAdmin', PHONE, true)
+  const { web } = s
+  await open(s, `/seasons/${ids.spring2027}`, n('12U'))
+  await pressNamed(web, `Open ${n('12U')}`)
+  await pathMatches(web, /^\/(?:divisions|groups\/division)\//)
+  await settle(web)
+  // While its page is covered, Majors joins the season above 12U.
+  for (const [path, body] of [
+    [`/groups/division/${ids.majors}`, { seasonId: ids.spring2027 }],
+    [
+      `/seasons/${ids.spring2027}/division-order`,
+      { divisionIds: [ids.majors, ids.twelveU] }
+    ]
+  ] as const) {
+    const reply = await apiAs(ctx, w.world, 'leagueAdmin', 'PUT', path, body)
+    expect(reply.status, JSON.stringify(reply.body)).equals(200)
+  }
+  await holdUnseen(web, n('12U'))
+  await pressNamed(web, 'Back')
+  // 12U, on its way down, can't be seen where Majors now stands.
+  const majors = `Open ${n('Majors')}`
+  expect(
+    await tapUnderHeld(web, `[aria-label="${majors}"]`),
+    'what took the tap on the row that joined'
+  ).equals(majors)
+  await letGo(web)
+  await pathMatches(web, new RegExp(ids.majors))
+  await ctx.checkpoint('joined-row-tapped', {
+    expect: [{ text: holding(n('Majors')) }]
+  })
+  // 12U takes its own again once it is seen, where it stands now.
+  await pressNamed(web, 'Back')
+  await shows(web, 'Add Division')
+  await settle(web)
+  expect(await seasonOrder(s, [n('12U'), n('Majors')])).deep.equals([
+    majors,
+    `Open ${n('12U')}`
+  ])
+  await pressNamed(web, `Open ${n('12U')}`)
+  await pathMatches(web, new RegExp(ids.twelveU))
+}
 
 /** The League page's Teams tab: the order, and five, fifteen, then all. */
 async function leagueTeams(ctx: HarnessContext): Promise<void> {
@@ -1668,6 +1718,7 @@ export default defineHarness({
     'src/app/components/HeroCard.tsx',
     'src/app/components/PictureSheet.tsx',
     'src/app/components/Reveal.tsx',
+    'src/app/components/presenceMotion.ts',
     'src/app/components/SectionHeader.tsx',
     'src/server/routes/groups.ts',
     'src/server/routes/seasons.ts',
@@ -1701,6 +1752,7 @@ export default defineHarness({
     'home-seasons': homeSeasons,
     'create-in-league': createInLeague,
     'season-add-existing': seasonAddExisting,
+    'joined-row-takes-tap': joinedRowTakesTap,
     'long-season-list': longSeasonList,
     'rows-scroll-by-touch': rowsScrollByTouch,
     'sort-drops-land': sortDropsLand
