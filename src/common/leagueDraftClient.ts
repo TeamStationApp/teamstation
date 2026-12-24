@@ -328,18 +328,22 @@ interface LeagueDraftClient {
     data: DraftPickInput
   ) => Promise<VersionedDraft>
 }
+/** The read of a league's drafts, or those of them `filter` keeps. */
+export function draftsPath(
+  leagueId: string,
+  filter: ProgramFilter<DraftSummary['state']> = {}
+): string {
+  return root(leagueId) + programQuery(filter)
+}
+export const asDraftList: Cleaner<DraftList> = asObject({
+  canAdmin: asBoolean,
+  season: asOptional(asSeasonRef),
+  drafts: asArray(asObject(summary))
+})
 export function leagueDraftClient(request: Request): LeagueDraftClient {
   return {
     list: async (leagueId, filter = {}) =>
-      await request(
-        'GET',
-        root(leagueId) + programQuery(filter),
-        asObject({
-          canAdmin: asBoolean,
-          season: asOptional(asSeasonRef),
-          drafts: asArray(asObject(summary))
-        })
-      ),
+      await request('GET', draftsPath(leagueId, filter), asDraftList),
     create: async (leagueId, id, name, seasonId, pickOrder) =>
       await request('POST', root(leagueId), asObject({ id: asString }), {
         id,

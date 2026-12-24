@@ -17,6 +17,8 @@ import {
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { pageOf } from '../../test/pageOf'
+import { LeagueAssessmentsScreen } from '../assessments/LeagueAssessmentsScreen'
+import { LeagueDraftScreen } from '../drafts/LeagueDraftScreen'
 import { cacheFileName, openCacheStore } from '../sync/cacheStore'
 import { CachingClient } from '../sync/cachingClient'
 import { OFFLINE_UNPLAYABLE } from '../sync/useOffline'
@@ -421,7 +423,63 @@ describe('a league and its season the phone read before it lost signal', functio
     }),
     '/seasons?league=lea_demo&limit=20&offset=0': page,
     '/seasons?league=lea_demo&limit=50&offset=0': page,
-    '/seasons/szn_fall': { ...fall, league, canManage: false }
+    '/seasons/szn_fall': {
+      ...fall,
+      league,
+      canManage: false,
+      canOpenAssessments: true,
+      canOpenDrafts: true
+    },
+    '/leagues/lea_demo/assessments?season=szn_fall': {
+      canAdmin: true,
+      season: { id: fall.id, name: fall.name },
+      assessments: [
+        {
+          id: 'tryouts',
+          leagueId: league.id,
+          season: { id: fall.id, name: fall.name },
+          name: 'Fall tryouts',
+          state: 'open',
+          version: 1,
+          createdAt: '2027-08-01T00:00:00.000Z',
+          closedAt: null,
+          closedBy: null,
+          playerCount: 2,
+          assessorCount: 1
+        }
+      ]
+    },
+    '/leagues/lea_demo/drafts?season=szn_fall': {
+      canAdmin: true,
+      season: { id: fall.id, name: fall.name },
+      drafts: [
+        {
+          id: 'fall-draft',
+          name: 'Fall draft',
+          leagueId: league.id,
+          season: { id: fall.id, name: fall.name },
+          state: 'setup',
+          version: 1,
+          pickOrder: 'snake'
+        }
+      ]
+    },
+    '/seasons/szn_fall/players?limit=50': {
+      items: [
+        {
+          userId: 'usr_aaron',
+          name: 'Hank Aaron',
+          avatarUrl: null,
+          teams: [],
+          added: true
+        }
+      ],
+      nextCursor: null,
+      prevCursor: null,
+      anchorId: null,
+      counts: null,
+      total: 1
+    }
   }
   const leaguePage = (
     client: CachingClient,
@@ -447,10 +505,14 @@ describe('a league and its season the phone read before it lost signal', functio
       onSettings={() => undefined}
       onCreateDivision={() => undefined}
       onLink={() => undefined}
+      onAssessments={() => undefined}
+      onDrafts={() => undefined}
     />
   )
   const opens = (label: string): boolean =>
-    host?.querySelector(`[aria-label="${label}"]`) != null
+    [...(host?.querySelectorAll('[role="button"]') ?? [])].some(
+      node => (node.getAttribute('aria-label') ?? node.textContent) === label
+    )
 
   /** Draws `first` with signal, then `then` on a link that never answers. */
   async function stalled(
@@ -468,8 +530,10 @@ describe('a league and its season the phone read before it lost signal', functio
       host?.remove()
       phone.net.stalled = true
       await draw(then(phone.client))
+      // Long enough for the loading words to fade out, and no more: nothing
+      // answers, and a read gives up only at its deadline, seconds later.
       await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 50))
+        await new Promise(resolve => setTimeout(resolve, 400))
       })
       check()
     } finally {
@@ -496,6 +560,74 @@ describe('a league and its season the phone read before it lost signal', functio
       expect(opens('Open 12U')).equals(true)
       expect(text()).not.includes('Loading…')
     })
+  })
+
+  it('draws the season’s Player Assessments and Draft at once, no read answered', async function () {
+    await stalled(seasonPage, seasonPage, () => {
+      expect(opens('Player Assessments')).equals(true)
+      expect(opens('Draft')).equals(true)
+    })
+  })
+
+  const nothing = (): void => undefined
+  const lists: Array<
+    [string, (client: CachingClient) => React.ReactElement, string]
+  > = [
+    [
+      'assessments',
+      client => (
+        <LeagueAssessmentsScreen
+          client={client}
+          leagueId={league.id}
+          seasonId={fall.id}
+          page="overview"
+          userId="admin"
+          onOpen={nothing}
+          onBack={nothing}
+        />
+      ),
+      'Fall tryouts'
+    ],
+    [
+      'drafts',
+      client => (
+        <LeagueDraftScreen
+          client={client}
+          leagueId={league.id}
+          seasonId={fall.id}
+          userId="admin"
+          onOpen={nothing}
+          onAssessment={nothing}
+          onBack={nothing}
+        />
+      ),
+      'Fall draft'
+    ]
+  ]
+  for (const [name, screen, row] of lists)
+    it(`lists the season’s ${name} at once, no read answered`, async function () {
+      await stalled(screen, screen, () => {
+        expect(text()).includes(row).and.includes('Fall 2027')
+        expect(text()).not.includes('Loading')
+      })
+    })
+
+  it('keeps no season player on the phone', async function () {
+    const phone = phoneOf(routes)
+    try {
+      const read = await phone.client.seasonPlayers(fall.id, { limit: 50 })
+      expect(read.items.map(one => one.name)).deep.equals(['Hank Aaron'])
+      phone.net.offline = true
+      const refused = await phone.client
+        .seasonPlayers(fall.id, { limit: 50 })
+        .then(
+          () => 'answered',
+          (error: unknown) => (error as { code?: string }).code
+        )
+      expect(refused).equals('offline')
+    } finally {
+      await phone.done()
+    }
   })
 
   it('takes the first page for the whole once the longer read fails with no signal', async function () {
