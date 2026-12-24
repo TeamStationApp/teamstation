@@ -5,6 +5,7 @@ import {
   asNull,
   asNumber,
   asObject,
+  asOptional,
   asString,
   type Cleaner
 } from 'cleaners'
@@ -16,6 +17,7 @@ import {
   asTimezone,
   isRecord
 } from './groupCreation'
+import { asUserId } from './userId'
 
 /**
  * A season (`szn_`) belongs to a league and groups the league's divisions
@@ -123,6 +125,43 @@ export const asSeasonDetail = asObject({
   canManage: asBoolean
 })
 export type SeasonDetail = ReturnType<typeof asSeasonDetail>
+
+/** A season's player, as its administrators' list shows them. */
+export const asSeasonPlayer = asObject({
+  userId: asString,
+  /** As the reader may read it. */
+  name: asString,
+  avatarUrl: asNullable(asString),
+  /** The season's teams they play on, by name; empty for none. */
+  teams: asArray(
+    asObject({ id: asString, name: asString, division: asString })
+  ),
+  /** Whether they were added straight to the season, on a team or not. */
+  added: asBoolean
+})
+export type SeasonPlayer = ReturnType<typeof asSeasonPlayer>
+
+/**
+ * A page of a season's players by name (`GET /seasons/:seasonId/players`).
+ * It has the shape of every page, and reads forward alone. A page of a search
+ * may hold nobody and still have a `nextCursor`: the search goes on there.
+ */
+export const asSeasonPlayerPage = asObject({
+  items: asArray(asSeasonPlayer),
+  nextCursor: asNullable(asString),
+  prevCursor: asNull,
+  anchorId: asNull,
+  counts: asNull,
+  /** Everybody in the season: on the first page of the whole list only. */
+  total: asOptional(asNumber)
+})
+export type SeasonPlayerPage = ReturnType<typeof asSeasonPlayerPage>
+
+/** The body of `POST /seasons/:seasonId/players`: the person's user id. */
+export function asAddSeasonPlayer(raw: unknown): { userId: string } {
+  if (!isRecord(raw)) throw new TypeError('Choose a player')
+  return { userId: asUserId(raw.userId) }
+}
 
 /** The body of `POST /seasons`. */
 export interface CreateSeason {

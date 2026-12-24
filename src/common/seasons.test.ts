@@ -2,9 +2,11 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  asAddSeasonPlayer,
   asCreateSeason,
   asSeasonDetail,
   asSeasonPage,
+  asSeasonPlayerPage,
   asSeasonRef,
   asUpdateSeason,
   MOST_SEASONS,
@@ -12,6 +14,7 @@ import {
   seasonBeside,
   type SeasonPage
 } from './seasons'
+import { userIdOfGumbo } from './userId'
 
 const division = {
   id: 'div_regular',
@@ -210,5 +213,33 @@ describe('season cleaners', () => {
     expect(refusal(() => asUpdateSeason({ timezone: 'Nowhere/Else' }))).equals(
       'Choose a valid timezone'
     )
+  })
+
+  it('reads a page of players, and who to add', () => {
+    const player = {
+      userId: 'usr_demo',
+      name: 'Mookie B',
+      avatarUrl: null,
+      teams: [{ id: 'tem_hawks', name: 'Hawks', division: 'Majors' }],
+      added: true
+    }
+    const page = {
+      items: [player],
+      nextCursor: null,
+      prevCursor: null,
+      anchorId: null,
+      counts: null
+    }
+    expect(asSeasonPlayerPage(page)).deep.include({ items: [player] })
+    expect(asSeasonPlayerPage({ ...page, total: 4 }).total).equals(4)
+    expect(() =>
+      asSeasonPlayerPage({ ...page, items: [{ ...player, teams: null }] })
+    ).throws(TypeError)
+    const userId = userIdOfGumbo(7)
+    expect(asAddSeasonPlayer({ userId, name: 'ignored' })).deep.equals({
+      userId
+    })
+    for (const raw of [null, 'x', {}, { userId: '' }, { userId: 7 }])
+      expect(() => asAddSeasonPlayer(raw)).throws(TypeError)
   })
 })

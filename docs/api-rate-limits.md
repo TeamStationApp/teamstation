@@ -398,6 +398,8 @@ The following table groups the published API contract by path and method. A cell
 | `/seasons/{seasonId}` | — | GET, PUT, DELETE | — |
 | `/seasons/{seasonId}/copy-divisions` | — | — | POST |
 | `/seasons/{seasonId}/division-order` | — | — | PUT |
+| `/seasons/{seasonId}/players` | — | GET, POST | — |
+| `/seasons/{seasonId}/players/{userId}` | — | DELETE | — |
 | `/divisions` | — | GET, POST | — |
 | `/divisions/{id}` | — | GET | — |
 | `/divisions/{id}/people` | — | GET | — |
