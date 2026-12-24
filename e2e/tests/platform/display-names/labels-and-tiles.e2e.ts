@@ -185,7 +185,12 @@ export default defineHarness({
       const chatRows = `[aria-label*="${season}"]`
       await ctx.checkpoint('season-chat', {
         readBack: async () => {
-          expect(await web.page.$$(chatRows)).length.greaterThan(0)
+          expect(
+            await web.web.evaluate(
+              (css: string) => document.querySelectorAll(css).length,
+              chatRows
+            )
+          ).greaterThan(0)
           await eventually(async () => {
             expect(
               (await picturesOf(web, picture, chatRows)).length,

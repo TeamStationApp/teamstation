@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { exists } from '../../../core/webReads'
 import { stableGolden } from '../../../rigs/platform/groupPages'
 import {
   type CapturedPush,
@@ -120,12 +121,7 @@ async function chatKeysLoaded(
   await open(ctx, web, '/chat')
   await until(
     'the chat list',
-    async () =>
-      await web.page.evaluate(
-        () =>
-          document.querySelector('[data-testid="chat-conversation-list"]') !=
-          null
-      ),
+    async () => await exists(web, '[data-testid="chat-conversation-list"]'),
     60000
   )
 }
@@ -357,7 +353,7 @@ export default defineHarness({
       const hint = await until(
         'the hint',
         async () =>
-          await web.page.evaluate(() => {
+          await web.web.evaluate(() => {
             const hint = document.querySelector<HTMLElement>(
               '[data-testid="notification-ask-hint"]'
             )
