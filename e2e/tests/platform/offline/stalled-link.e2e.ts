@@ -640,7 +640,7 @@ export default offlineSpec({
             await phone.tap(/^Away Team$/)
             await pauseMs(1000)
             await rosterTab(phone, 'Lineup')
-            await phone.waitFor(/^Lineup players$/, 10000)
+            await phone.waitFor(/^Batting lineup$/, 10000)
             await pauseMs(1000)
             await rosterTab(phone, 'Roster')
             returned =
