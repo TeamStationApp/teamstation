@@ -322,9 +322,10 @@ describe('dump worlds', function () {
   })
 
   describe('what else names baseline’s accounts', function () {
-    it('asks every table that references them but the two baseline fills, through users and gumbo ids', function () {
+    it('asks every table that references them, through users and gumbo ids, but those with a row for every account', function () {
       const references = [
         'gumbo_ids\u001fuser_id\u001fusers',
+        'slugs\u001fuser_id\u001fusers',
         'memberships\u001fuser_id\u001fusers',
         '"eventCredits"\u001f"creditGumboId"\u001fgumbo_ids',
         'user_emails\u001fuser_id\u001fusers'
