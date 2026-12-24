@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 
+import { REQUEST_DEADLINE_MS } from '../../../../src/common/api'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
@@ -16,8 +17,11 @@ import {
   type WebDevice
 } from './webChat'
 
-/** How long the stack holds the reader's own post on its way to the API. */
-const OWN_HOLD_MS = 15000
+/**
+ * How long the stack holds the reader's own post on its way to the API: less
+ * than the app waits for an answer to it.
+ */
+const OWN_HOLD_MS = REQUEST_DEADLINE_MS - 2000
 
 /**
  * The single arrival announcer: a peer's post into another conversation

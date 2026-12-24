@@ -42,7 +42,7 @@ import {
   type ConversationFiles,
   ConversationScreen
 } from './ConversationScreen'
-import { UnconfirmedChatPost } from './engine/context'
+import { ChatPostStands, UnconfirmedChatPost } from './engine/context'
 import type { ConversationView } from './engine/engine'
 import type { ChatEngineListener } from './engine/store'
 import type { ChatScreenEngine } from './screenEngine'
@@ -2248,6 +2248,45 @@ describe('chat conversation shared file preparation and sending', function () {
       expect(received?.textContent).contains(metadata.title)
       await press('Send')
       expect(engine.calls).to.deep.include(['send', room, next, {}])
+
+      // A card dismissed after its post was lost leaves the post that stands.
+      const last = 'Last game https://example.org/last'
+      await type(last)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 650))
+      })
+      let sends = 0
+      engine.sendText = async () => {
+        sends += 1
+        if (sends === 1)
+          throw new UnconfirmedChatPost(
+            new HttpError('offline', 'Lost reply'),
+            async () => {},
+            'msg_last'
+          )
+        engine.update(room, {
+          messages: [
+            message({
+              id: 'msg_last',
+              mine: true,
+              seq: 12,
+              body: last,
+              preview: { ...metadata, url: 'https://example.org/last' }
+            })
+          ]
+        })
+        throw new ChatPostStands()
+      }
+      const edits: unknown[][] = []
+      engine.edit = async (...args) => {
+        edits.push(args)
+      }
+      await press('Send')
+      await press('Remove link preview')
+      await press('Send')
+      expect(sends).equals(2)
+      expect(edits).deep.equals([[room, 'msg_last', last]])
+      expect(input().value).equals('')
     } finally {
       observer.disconnect()
       if (sandbox == null) Reflect.deleteProperty(prototype, 'sandbox')

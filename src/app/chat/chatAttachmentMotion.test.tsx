@@ -15,6 +15,7 @@ import { ChatBlockConfirmation } from './ChatBlockConfirmation'
 import { ChatCrossfade } from './ChatCrossfade'
 import { ChatDropTarget } from './ChatDropTarget'
 import type { StagedFile } from './chatFileTypes'
+import { NO_HOLD } from './chatHold'
 import { ChatLinkPreviewCard } from './ChatLinkPreviewCard'
 import {
   all,
@@ -108,7 +109,7 @@ describe('chat attachment motion', () => {
     />
   )
   const replying = (name: string, snippet = 'Bring water') =>
-    ({ kind: 'reply', name, snippet }) as const
+    ({ kind: 'reply', hold: NO_HOLD, from: undefined, name, snippet }) as const
 
   describe('the composer’s own motion', () => {
     it('draws a restored draft at rest', async () => {
@@ -729,6 +730,8 @@ describe('chat attachment motion', () => {
       over: Partial<React.ComponentProps<typeof ChatAttentionControl>> = {}
     ): React.ReactElement => (
       <ChatAttentionControl
+        hold={NO_HOLD}
+        from={undefined}
         latest={false}
         count={0}
         loading={false}
@@ -842,6 +845,8 @@ describe('chat attachment motion', () => {
       over: Partial<React.ComponentProps<typeof PinnedMessages>> = {}
     ): React.ReactElement => (
       <PinnedMessages
+        hold={NO_HOLD}
+        from={undefined}
         pins={pins.slice(0, 2)}
         messages={messages}
         onJump={() => {}}

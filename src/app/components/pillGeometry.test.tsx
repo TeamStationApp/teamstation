@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { NO_HOLD } from '../chat/chatHold'
 import {
   TestComposer as Composer,
   type TestComposerProps as ComposerProps
@@ -105,7 +106,13 @@ describe('pill label clearance', () => {
       const context: ComposerProps['context'] =
         kind === 'edit'
           ? { kind }
-          : { kind, name: 'Teammate', snippet: 'Practice time' }
+          : {
+              kind,
+              name: 'Teammate',
+              snippet: 'Practice time',
+              hold: NO_HOLD,
+              from: undefined
+            }
       const container = await render(
         <Composer
           text="Practice time"
