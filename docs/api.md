@@ -314,7 +314,9 @@ other account is theirs too, with exactly one of:
   whether or not an account has the address.
 
 It answers `{ userId, mergedUserId }`. The closed account's teams, roles,
-history and follows become the caller's, its sessions and keys end, and signing
+history and follows become the caller's, and so do its places as an assessor
+with the ratings entered in them (where both accounts assessed, the closed one's
+ratings stay under its own name); its sessions and keys end, and signing
 in with its address opens the caller's account. The audit log gets a row for
 each. Nothing undoes it. When a node administrator has turned account mail on,
 the verified address of each of the two accounts is told of the merge, once it is

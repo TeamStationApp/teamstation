@@ -579,6 +579,7 @@ async function moveAndClose(
   await moveFollows(db, closing, keeping)
   await moveReminders(db, closing, keeping)
   await moveUmpireNotifications(db, closing, keeping)
+  await moveAssessorPlaces(db, closing, keeping)
   await keepTheFullerName(db, closing, keeping)
   // Keys never move between user ids: the closed row's sessions and chat
   // devices are revoked, and the survivor takes its place in its open DMs.
@@ -737,6 +738,53 @@ async function moveUmpireNotifications(
   await db
     .deleteFrom('league_umpire_notifications')
     .where('user_id', '=', closing)
+    .execute()
+}
+
+/**
+ * The closing row's places as an assessor go to the survivor, with every
+ * rating, note and inclusion entered in them, so whoever signs in from now on
+ * goes on rating where they were. Where the survivor assesses too, both may
+ * have rated one player on one skill: the closing row keeps its place and all
+ * it entered, and nothing entered is dropped.
+ *
+ * What names either as a player (their ratings, tryout numbers, draft pool
+ * rows, picks and registrations) stays under the row it was written with, as
+ * plays do: the readers of those resolve a merged person themselves.
+ */
+async function moveAssessorPlaces(
+  db: Kysely<Database>,
+  closing: string,
+  keeping: string
+): Promise<void> {
+  const moved = (
+    await sql<{ id: string }>`insert into assessment_assessors
+        (assessment_id, user_id, last_player_id, last_rating_id, started)
+      select closed.assessment_id, ${keeping}, closed.last_player_id,
+             closed.last_rating_id, closed.started
+        from assessment_assessors closed
+        where closed.user_id = ${closing}
+      on conflict do nothing
+      returning assessment_id as id`.execute(db)
+  ).rows.map(row => row.id)
+  if (moved.length === 0) return
+  for (const table of ['assessment_entries', 'assessment_inclusions'] as const)
+    await db
+      .updateTable(table)
+      .set({ assessor_id: keeping })
+      .where('assessment_id', 'in', moved)
+      .where('assessor_id', '=', closing)
+      .execute()
+  await db
+    .deleteFrom('assessment_assessors')
+    .where('assessment_id', 'in', moved)
+    .where('user_id', '=', closing)
+    .execute()
+  // An administrator who has the old list open reads it again before a change.
+  await db
+    .updateTable('league_assessments')
+    .set(eb => ({ version: eb('version', '+', 1) }))
+    .where('id', 'in', moved)
     .execute()
 }
 
