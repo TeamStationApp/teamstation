@@ -786,6 +786,63 @@ describe('league draft screens', () => {
     expect(text()).contains('Theodore Williams')
     expect(asked).deep.eq(['whole', 'first', 'first', 'second', 'third'])
   })
+  it('reads the whole board after a league age cutoff is saved, whatever token it holds', async () => {
+    const asked: string[] = []
+    const b: DraftBoard = {
+      ...board(),
+      state: 'setup',
+      canAdmin: true,
+      seasonYear: 2027,
+      leagueAgeCutoff: null,
+      token: 'first'
+    }
+    const client = {
+      updateGroup: async (
+        _ref: unknown,
+        change: { leagueAgeCutoff: string }
+      ) => {
+        b.leagueAgeCutoff = change.leagueAgeCutoff
+        b.token = 'second'
+      },
+      drafts: {
+        board: async () => {
+          asked.push('whole')
+          return structuredClone(b)
+        },
+        boardSince: async () => {
+          asked.push('since')
+          return null
+        },
+        choices: noChoices
+      }
+    } as unknown as TeamStationClient
+    close = await mountAssessment(
+      <LeagueDraftScreen
+        client={client}
+        leagueId="league"
+        recordId="draft"
+        userId="admin"
+        onOpen={() => {}}
+        onAssessment={() => {}}
+        onBack={() => {}}
+      />
+    )
+    const cutoff = (): string =>
+      document.querySelector('[data-testid="league-age-cutoff-row"]')
+        ?.textContent ?? ''
+    expect(cutoff()).contains('Not set')
+    const press = async (id: string): Promise<void> => {
+      await act(async () => {
+        document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!.click()
+      })
+      await faded()
+    }
+    await press('league-age-cutoff-row')
+    await press('league-age-cutoff-suggest')
+    await press('league-age-cutoff-save')
+    expect(cutoff()).contains('2027-08-31')
+    expect(asked).deep.eq(['whole', 'whole'])
+  })
   it('adds players of its season in setup, and tries again at the version somebody else left', async () => {
     const b = board()
     b.state = 'setup'
