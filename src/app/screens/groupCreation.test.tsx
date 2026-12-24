@@ -578,9 +578,8 @@ describe('creation and organization interface behavior', () => {
     )
     await fill('Division name', 'Demo New Division')
     await press('Continue')
+    // Made in its league, it asks for no photo: the dates are the last step.
     await press(seasonTimeFrames()[1].label)
-    await press('Continue')
-    await press('Use initials')
     await press('Create Division')
     expect(zone).equals('America/New_York')
   })
@@ -716,12 +715,13 @@ describe('creation and organization interface behavior', () => {
       />
     )
     await fill('Division name', 'C')
-    await press('Continue')
-    // The photo is the last step: the season holds the dates.
+    // The name is the only step: the season holds the dates, and the
+    // league's picture stands for it until one is chosen.
     expect(document.body.textContent).not.includes('Custom time frame')
-    await press('Use initials')
+    expect(document.body.textContent).not.includes('Use initials')
     await press('Create Division')
     expect(sent).length(1)
+    expect(sent[0].picture).equals(undefined)
     expect(sent[0]).deep.include({
       kind: 'division',
       name: 'C',
@@ -1052,12 +1052,19 @@ describe('creation and organization interface behavior', () => {
         onCancel={() => {}}
       />
     )
+    // Its name's examples are the divisions a league plays.
+    expect(
+      document
+        .querySelector('input[aria-label="Division name"]')!
+        .getAttribute('placeholder')
+    ).equals('Majors, Minors, AAA, AA, 10U, 11U')
     await fill('Division name', 'Demo Classic')
     await press('Continue')
     await press('Dates: Not set')
     await press('Cancel')
     await press(seasonTimeFrames()[0].label)
     await press('Continue')
+    // Made from Home, with no league to show, it asks for its picture.
     await press('Use initials')
     await press('Create Division')
     expect(document.body.textContent).includes('Save offline')

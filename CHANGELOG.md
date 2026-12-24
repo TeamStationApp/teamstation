@@ -83,6 +83,7 @@
 - changed: Test infrastructure: the dictation pipeline tests, and two Overrides sheet tests that count every save the app sends and read back the stored game, run on the shared mesh browsers; a watch inside the page follows the app's saves, and a save it misses fails the test
 - added: Every Android build of TeamStation and TS Cameraman, production included, reports its crashes and app errors to Sentry, where Mason's uploaded R8 mapping turns their Java frames back into readable source
 - changed: Scoring screen: the Undo button fades between its states, and its words cross-fade
+- added: A league's division no longer needs a season: it can report straight to its league. League administrators add a division to a season, or remove it from one after a confirmation, in Division Settings
 - added: A division's and a team's page has an Orgs tab with the league, the season and the divisions it belongs to, each opening its page
 - added: A season's Add existing division opens a search, titled as the button is, that lists the league's own divisions first, says which season each is in now and that it takes the season's dates, and invites a division from outside the league
 - added: The pages of a league, a season, a division and a team show which of them they are
@@ -90,11 +91,15 @@
 - added: Scoring: Double Play in Swing in Play and Bunt in Play lists 1-2-3 with the bases loaded, and 5-4 with runners on first and second: the third baseman tags third, throws to second, and the batter is safe at first
 - added: Dictation: "5-4 double play" and "1-2-3 double play" score the plays the Double Play menu does, a 5-4 with the batter safe at first
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
+- changed: A league's Divisions tab lists its seasons and the divisions with none together, the latest start first, and holds the Auto-Scheduler
+- changed: A league's Teams tab lists the most recent teams first, by their newest division's start date, or the day a team was made when no division of it has dates; it shows five, and More adds ten at a time; a team's divisions read newest first, with their dates when two have the same name
 - changed: Choosing a season for a division, or one to copy divisions from, opens a full screen of the league's seasons that scrolls to the oldest, says when they cannot load and offers Retry
 - changed: Adding a division to a league opens a screen titled Add existing division, no longer Add a management relationship, and its review says that joining shares the league's roles and permissions
 - changed: The search for a group to link (adding a division, a team or a league, and joining a division) has the app's search field, which floats at the bottom on a phone or tablet and rises with the keyboard
+- changed: A league's People tab lists its admins and staff only
 - changed: Umpire requirements and the umpire schedule put divisions with no set order by start date, the newest first
 - changed: Lists of divisions read a number in a name as a number, so 8U comes before 10U everywhere, not only on the umpire schedule
+- changed: A division made in a league takes the league's picture, with no photo step
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
 - changed: Test infrastructure: the real-model evals (dictation's interpreter cases and Tess's) are `*.models.ts` files that `npm run test.models` runs, no longer parked legacy suite files; each reports its pass rate and the tokens and dollars it spent
