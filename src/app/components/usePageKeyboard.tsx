@@ -17,7 +17,9 @@ import {
 import Animated, {
   type AnimatedRef,
   ReduceMotion,
+  setNativeProps,
   type SharedValue,
+  useAnimatedReaction,
   useAnimatedRef,
   useAnimatedStyle,
   useScrollOffset,
@@ -256,6 +258,22 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
   const viewport = useSharedValue(0)
   const turn = useSharedValue(0)
   const offset = useScrollOffset(animated)
+  const flip = useSharedValue(false)
+  // Android puts off a scrolled view's redraw to its next animation frame, and
+  // a pinned head's transform is drawn in this one: the head would show a frame
+  // ahead of the page. A property of the page changed with the head has both
+  // drawn together. The border has no width, so nothing of it shows.
+  useAnimatedReaction(
+    () => offset.value,
+    (now, before) => {
+      if (lead == null || height.value === 0 || now === before) return
+      flip.value = !flip.value
+      setNativeProps(animated, {
+        borderTopColor: flip.value ? 'rgba(0, 0, 0, 0)' : 'rgba(1, 1, 1, 0)'
+      })
+    },
+    [lead]
+  )
   const now: Now = {
     rem: theme.rem,
     headerHeight,
