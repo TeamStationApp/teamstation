@@ -918,6 +918,10 @@ async function tapUncovered(device: any, tapping: FieldTap): Promise<void> {
 const TEXT_FIELD_TYPE =
   /TextField|SecureTextField|TextView|SearchField|EditText|textbox/i
 
+/** Whether the tree gives `node` no id and no label. */
+const nameless = (node: FocusNode): boolean =>
+  (node.id ?? '') === '' && (node.accessibilityText ?? '') === ''
+
 /** How `focusField` taps a field, and how it knows the tapped node. */
 export interface FieldTap {
   selector: { id?: string; text?: string }
@@ -935,7 +939,9 @@ export interface FieldTap {
  * apply an index, and with none pick the deepest match, so neither an
  * index counted in tree order nor the bare id is sure to reach the field,
  * and a point tap presses it where it lies, as Safari's sheets need; else
- * by its label's text.
+ * by its label's text. Android may list a field by its placeholder alone,
+ * with neither id nor label: where that is the one text field on the screen,
+ * it is the field the label's tap reached.
  */
 export function fieldTap(nodes: FocusNode[], field: FieldRef): FieldTap {
   if (nodes.some(node => node.id === field.id))
@@ -948,9 +954,12 @@ export function fieldTap(nodes: FocusNode[], field: FieldRef): FieldTap {
     node.id === field.name && TEXT_FIELD_TYPE.test(node.type ?? '')
   if (nodes.some(isLabelField))
     return { selector: { id: field.name }, isField: isLabelField, atNode: true }
+  const typed = nodes.filter(node => (node.type ?? '').includes('EditText'))
+  const alone = typed.length === 1 && nameless(typed[0])
   return {
     selector: { text: field.name },
     isField: node =>
+      (alone && (node.type ?? '').includes('EditText') && nameless(node)) ||
       node.id === field.name ||
       node.accessibilityText === field.name ||
       node.text === field.name,

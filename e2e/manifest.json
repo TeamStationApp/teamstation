@@ -16799,7 +16799,7 @@
       "file": "e2e/tests/league/draft/team-setup.e2e.ts"
     },
     {
-      "id": "league/season-tools#phone",
+      "id": "league/season/tools#phone",
       "title": "Player Assessments and Draft stand at the bottom of a season for whoever may open one, and nowhere on the league",
       "kind": "e2e",
       "covers": [
@@ -16855,11 +16855,11 @@
         "blank-screen"
       ],
       "manual": false,
-      "spec": "league/season-tools",
-      "file": "e2e/tests/league/season-tools.e2e.ts"
+      "spec": "league/season/tools",
+      "file": "e2e/tests/league/season/tools.e2e.ts"
     },
     {
-      "id": "league/season-tools#who-sees",
+      "id": "league/season/tools#who-sees",
       "title": "Player Assessments and Draft stand at the bottom of a season for whoever may open one, and nowhere on the league",
       "kind": "e2e",
       "covers": [
@@ -16900,8 +16900,8 @@
         "blank-screen"
       ],
       "manual": false,
-      "spec": "league/season-tools",
-      "file": "e2e/tests/league/season-tools.e2e.ts"
+      "spec": "league/season/tools",
+      "file": "e2e/tests/league/season/tools.e2e.ts"
     },
     {
       "id": "messaging/age-gate/apple-answers#adult-no-modal",
