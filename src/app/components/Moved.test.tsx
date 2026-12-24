@@ -293,6 +293,160 @@ describe('what moves with a page', () => {
     )
   })
 
+  describe('a move on a page slow to draw', () => {
+    /** A move as the browser holds it, whose clock only a test turns. */
+    class FakeMove {
+      currentTime = 0
+      playState = 'running'
+      effect: { getTiming: () => { duration: number; delay: number } }
+
+      constructor(duration = MOVE_FADE_MS, delay = 0) {
+        this.effect = { getTiming: () => ({ duration, delay }) }
+      }
+
+      pause(): void {
+        this.playState = 'paused'
+      }
+
+      play(): void {
+        this.playState = 'running'
+      }
+    }
+
+    let frames: FrameRequestCallback[]
+    let started: number
+
+    /** Changes a page as `moves` start on it, its frames then `draw`n by hand. */
+    async function open(moves: FakeMove[]): Promise<void> {
+      undo.push(preferMotion(true))
+      const change = await openScope(<View testID="inside" />)
+      const page = find('inside').parentElement!
+      page.getAnimations = () => moves as unknown as Animation[]
+      const { requestAnimationFrame: ask } = globalThis
+      frames = []
+      globalThis.requestAnimationFrame = callback => frames.push(callback)
+      undo.push(() => {
+        globalThis.requestAnimationFrame = ask
+      })
+      started = performance.now()
+      await change('a')
+    }
+    /** Draws the frame `ms` after the change. */
+    const draw = (ms: number): void => {
+      for (const callback of frames.splice(0)) callback(started + ms)
+    }
+
+    it('starts as it is first drawn, and plays a short step a frame until it is out of sight', async () => {
+      const move = new FakeMove()
+      await open([move])
+      expect(move.playState).equals('paused')
+      const played: number[] = []
+      for (const ms of [200, 300, 310, 400]) {
+        draw(ms)
+        played.push(move.currentTime)
+        expect(move.playState).equals('paused')
+      }
+      expect(played).deep.equals([0, 24, 34, 58])
+      draw(500)
+      expect([move.currentTime, move.playState]).deep.equals([82, 'running'])
+      // The clock has it now: no frame is asked for.
+      expect(frames).length(0)
+    })
+
+    it('goes by the clock on a page drawn at its full rate', async () => {
+      const move = new FakeMove()
+      await open([move])
+      for (const frame of [1, 2, 3, 4, 5]) draw(frame * 16)
+      expect([move.currentTime, move.playState]).deep.equals([64, 'running'])
+    })
+
+    it('counts what an earlier move had faded already', async () => {
+      const move = new FakeMove(MOVE_FADE_MS, -48)
+      await open([move])
+      draw(100)
+      expect(move.playState).equals('paused')
+      draw(200)
+      expect([move.currentTime, move.playState]).deep.equals([24, 'running'])
+    })
+
+    it('lets be what is no such move, and one cut short', async () => {
+      const fade = new FakeMove(160)
+      // What an earlier change started: held by it, or past its fade out.
+      const held = new FakeMove()
+      held.pause()
+      const gone = new FakeMove()
+      gone.currentTime = 100
+      await open([fade, held, gone])
+      expect([fade, held, gone].map(move => move.playState)).deep.equals([
+        'running',
+        'paused',
+        'running'
+      ])
+      expect(frames).length(0)
+      await unmount()
+      const move = new FakeMove()
+      await open([move])
+      move.playState = 'idle'
+      draw(100)
+      expect(move.currentTime).equals(0)
+      expect(frames).length(0)
+    })
+
+    it('is over before Reanimated takes its keyframes away, however slow the page', async () => {
+      const removal = await removalOf()
+      for (const gap of [8, 16, 50, 100, 200, 300, 350, 500, 639, 640, 1000]) {
+        const move = new FakeMove()
+        await open([move])
+        let now = 0
+        while (move.playState === 'paused') draw((now += gap))
+        expect(now + MOVE_FADE_MS - move.currentTime, `${gap} ms a frame`).most(
+          removal
+        )
+        await unmount()
+      }
+    })
+
+    /** How long after a change Reanimated takes a real move's keyframes away. */
+    async function removalOf(): Promise<number> {
+      undo.push(preferMotion(true))
+      let place = 0
+      HTMLElement.prototype.getBoundingClientRect = () =>
+        new window.DOMRect(0, (place += 50), 300, 40)
+      undo.push(() => {
+        Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+      })
+      const change = await openScope(
+        <Moved>
+          <View testID="moved" />
+        </Moved>
+      )
+      const waits: Array<{ then: () => void; delay: number }> = []
+      const { setTimeout: start } = globalThis
+      globalThis.setTimeout = ((then: () => void, delay = 0) => {
+        waits.push({ then, delay })
+        return start(() => undefined, 0)
+      }) as unknown as typeof setTimeout
+      try {
+        await change('a')
+      } finally {
+        globalThis.setTimeout = start
+      }
+      const name = find('moved').parentElement!.style.animationName
+      expect(name).includes('REA-LAYOUT')
+      const held = (): boolean =>
+        [...document.styleSheets].some(sheet =>
+          [...sheet.cssRules].some(rule => rule.cssText.includes(name))
+        )
+      expect(held()).equals(true)
+      const taking = waits.find(({ then }) => {
+        then()
+        return !held()
+      })
+      await unmount()
+      return taking!.delay
+    }
+  })
+
   describe('a view its move has out of sight', () => {
     /** A move as the browser plays it, for as long as `progress` says. */
     interface Move {
@@ -617,6 +771,28 @@ describe('what moves with a page', () => {
       place = to
     }
 
+    /** The card's move is held, still fading out, until `go`. */
+    function hold(): { go: (playState?: string) => void } {
+      const move = { playState: 'paused' }
+      const proto = HTMLElement.prototype
+      proto.getAnimations = function (this: HTMLElement, options) {
+        // The page's own look finds none to pace.
+        return options == null && this.style.animationName !== ''
+          ? [move as unknown as Animation]
+          : []
+      }
+      const undoIt = (): void => {
+        Reflect.deleteProperty(proto, 'getAnimations')
+      }
+      undo.push(undoIt)
+      return {
+        go: playState => {
+          if (playState == null) undoIt()
+          else move.playState = playState
+        }
+      }
+    }
+
     /** The words that can be seen, as far as their own styles say. */
     const seen = (): string[] =>
       [...document.querySelectorAll<HTMLElement>('[dir="auto"]')]
@@ -649,6 +825,44 @@ describe('what moves with a page', () => {
       expect(seen()).deep.equals(['two'])
       expect(find('one')).equals(null)
       expect(fadesAlone('two')).equals(false)
+    })
+
+    it('stay the old ones while the card still fades out on a page slow to draw, and always go', async () => {
+      // It plays on; or its move is cut short or taken away, in a tab that
+      // draws no frame.
+      for (const end of ['running', undefined]) {
+        const { go } = hold()
+        await open()
+        const { requestAnimationFrame: ask } = globalThis
+        const frames: FrameRequestCallback[] = []
+        globalThis.requestAnimationFrame = frame => frames.push(frame)
+        await change('two', 'a', 100)
+        await hide()
+        await settle(60)
+        expect(seen()).deep.equals(['one'])
+        go(end)
+        await settle(60)
+        expect(seen()).deep.equals(['two'])
+        expect(find('one')).equals(null)
+        globalThis.requestAnimationFrame = ask
+        frames.forEach(ask)
+        await unmount()
+      }
+    })
+
+    it('look no more once their page has gone', async () => {
+      hold()
+      await open()
+      await change('two', 'a', 100)
+      await hide()
+      await unmount()
+      let looks = 0
+      HTMLElement.prototype.getAnimations = () => {
+        looks++
+        return []
+      }
+      await settle(60)
+      expect(looks).equals(0)
     })
 
     it('fade on their own in a card that stays, and with motion on', async () => {
