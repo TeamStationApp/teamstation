@@ -8,6 +8,7 @@ import { makeId } from '../../common/ids'
 import { type Database, isConnectionUnavailable } from '../db/database'
 import { lockedRulesOf } from '../gameRules/lockedRules'
 import { resolvedFenceDistance } from '../games/fenceDistance'
+import { notifyGameChange } from '../socket/gameChanges'
 import { expandedGameStatLines } from '../stats/expandedStats'
 import type { ChargedPlay } from '../stats/gumboStats'
 import { type PlateAppearance, rowsOf } from '../stats/plateAppearances'
@@ -574,6 +575,12 @@ export async function writePlateAppearances(
     .execute()
 }
 
+/**
+ * Records a build as the game's latest, and tells the game's viewers to read
+ * its box score again. The notice is part of the build's own transaction, so
+ * it is heard once the new figures can be read, and never for a build that
+ * rolls back.
+ */
 async function updateState(
   db: Kysely<Database>,
   gameId: string,
@@ -588,7 +595,7 @@ async function updateState(
   // One statement, so a poke that commits during the update cannot be
   // overwritten with built. Still advance built_generation for the gen we
   // processed, and leave status pending when more work is owed.
-  await sql`
+  const stored = await sql`
     update game_stats_state
     set built_generation = ${gen},
         status = case
@@ -606,6 +613,8 @@ async function updateState(
     where game_id = ${gameId}
       and built_generation < ${gen}
   `.execute(db)
+  if (stored.numAffectedRows !== 1n) return
+  await notifyGameChange(db, { game: gameId, kind: 'boxScore' })
 }
 
 async function markFailed(
