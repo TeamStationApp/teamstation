@@ -208,6 +208,9 @@ export function leagueAssessmentClient(request: Request) {
             : '?' + players.map(player => 'player=' + enc(player)).join('&')),
         result
       ),
+    /** The assessment with every player, and of the readings only the caller's. */
+    myResults: async (league: string, id: string) =>
+      await request('GET', record(league, id) + '/results?assessor=me', result),
     /** Each added player's or assessor's picture and associations line. */
     people: async (
       league: string,
