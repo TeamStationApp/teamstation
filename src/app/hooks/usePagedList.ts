@@ -392,6 +392,7 @@ export function usePagedList<T>(options: PagedListOptions<T>): PagedRows<T> {
     const lastKey = keyOf(lastRow)
     const firstHeldKey = keyOf(held.current.rows[0])
     const heldRows = held.current.rows.length
+    const ended = held.current.nextCursor == null
     const topCursor = held.current.topCursor
     const { largestPage } = latest.current
     const rows: T[] = []
@@ -473,7 +474,11 @@ export function usePagedList<T>(options: PagedListOptions<T>): PagedRows<T> {
             : Math.min(now.above, fresh.length),
       error: undefined
     })
-  }, [change, kept, refresh, unique])
+    // It had been read to its end, which Legend List has reported and does
+    // not again for a list no longer than it was: those who came after the
+    // old last row are read now.
+    if (ended && held.current.nextCursor != null) await walk('next')
+  }, [change, kept, refresh, unique, walk])
 
   const fail = useCallback(
     (error: unknown): void => {

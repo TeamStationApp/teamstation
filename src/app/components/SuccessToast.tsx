@@ -144,12 +144,18 @@ export function ChannelToast({
 export function SuccessToast({
   notice,
   bannerHeight = 0,
-  navigationHeight
+  navigationHeight,
+  clear
 }: {
   notice?: SuccessNotice
   navigationHeight?: number
   /** The offline banner's height while it shows: the toast rides above it. */
   bannerHeight?: number
+  /**
+   * In a scene of its own, which has no bar: the height of what floats over
+   * the scene's foot (Search's dock), which the toast stands above.
+   */
+  clear?: number
 }): React.ReactElement | null {
   const theme = useTheme()
   const insets = useInsets()
@@ -170,15 +176,18 @@ export function SuccessToast({
   const live = notice == null || notice.id === ended ? undefined : notice
   const listed = useMemo(() => (live == null ? [] : [live]), [live])
   const { entries, gone } = useLeaving(listed, noticeKey)
-  const bottom = phone
-    ? floatingBarTop({
-        theme,
-        platform: Platform.OS,
-        insetBottom: insets.bottom,
-        navigationHeight,
-        banner: bannerHeight
-      }) + theme.rem(1)
-    : insets.bottom + bannerHeight + theme.rem(2)
+  const bottom =
+    clear != null
+      ? insets.bottom + clear + theme.rem(1)
+      : phone
+        ? floatingBarTop({
+            theme,
+            platform: Platform.OS,
+            insetBottom: insets.bottom,
+            navigationHeight,
+            banner: bannerHeight
+          }) + theme.rem(1)
+        : insets.bottom + bannerHeight + theme.rem(2)
   if (entries.length === 0) return null
   // The notice on show first, then those still sinking away.
   const drawn = [

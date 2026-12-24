@@ -75,6 +75,7 @@ import { runScoringPreview } from './scoringPreview'
 import { runRosterEdit, runScoringSheets } from './scoringSheets'
 import { runSearch } from './search'
 import { runSeasonlessLeague } from './seasonlessLeague'
+import { runSeasonPlayers } from './seasonPlayers'
 import { runSettingsLeague } from './settingsLeague'
 import { runSponsors } from './sponsors'
 import { runStackTransitions } from './stackTransitions'
@@ -165,6 +166,7 @@ export const WORLDS: Record<
   'division-refinements': runDivisionRefinements,
   'settings-league': runSettingsLeague,
   'seasonless-league': runSeasonlessLeague,
+  'season-players': runSeasonPlayers,
   'umpire-leaderboard': runUmpireLeaderboard,
   'umpire-league': runUmpireLeague,
   'user-ids': runUserIds,

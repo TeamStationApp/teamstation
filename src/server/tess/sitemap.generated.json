@@ -1255,6 +1255,13 @@
       "settings": []
     },
     {
+      "name": "seasonPlayers",
+      "path": "/seasons/:seasonId/players",
+      "title": "Season players",
+      "tabs": [],
+      "settings": []
+    },
+    {
       "name": "seasonSettings",
       "path": "/seasons/:seasonId/settings",
       "title": "Season settings",
@@ -1378,10 +1385,10 @@
       "settings": [
         "Retry",
         "Showing the first %s — type more to narrow.",
-        "Search players",
-        "Cancel",
-        "This needs approval first. We sent the request.",
+        "Add Player",
         "Add to Roster",
+        "This needs approval first. We sent the request.",
+        "Add",
         "Left",
         "Right",
         "Switch",
@@ -1390,7 +1397,9 @@
         "Jersey number",
         "Throws",
         "Bats",
-        "Select player positions"
+        "Select player positions",
+        "Search players",
+        "Cancel"
       ]
     },
     {

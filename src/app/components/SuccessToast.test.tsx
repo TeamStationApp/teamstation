@@ -347,6 +347,31 @@ describe('success confirmation toast', () => {
     ])
   })
 
+  it('stands above what floats at the foot of its own scene, not above the bar', async () => {
+    controlledDismissals()
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    /** Where its foot stands, once it has come or moved there. */
+    const place = async (clear: number): Promise<number> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <SuccessToast
+              notice={{ id: 1, message: 'Added Mookie B' }}
+              clear={clear}
+            />
+          </ThemeProvider>
+        )
+      })
+      await waitFor(320)
+      return parseFloat(foot()) - pills()[0].drop
+    }
+    const alone = await place(0)
+    expect(alone).equals(tsBallpark.rem(1))
+    expect(await place(60)).equals(alone + 60)
+  })
+
   it('only fades with Reduce Motion on', async () => {
     const timers = controlledDismissals()
     await prefer(true)
