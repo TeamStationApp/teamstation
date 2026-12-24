@@ -15,16 +15,22 @@ import { readSnapshot } from '../db/readSnapshot'
 import { atBatOf } from '../events/atBatInProgress'
 import { pregameFold } from '../events/currentPlay'
 import { playForWire } from '../events/wireRecords'
-import { gameRulesState, loadGameRules } from '../gameRules/loadGameRules'
+import { gameRulesState } from '../gameRules/loadGameRules'
 import {
+  heldBoardTimeline,
   readBoardTimeline,
   replayBoardTimeline,
+  versionOf,
   versionParts
 } from '../scoreboard/boardTimeline'
 import type { GameScope } from '../users/nameBook'
 import type { Reader } from '../users/readerNames'
 import { historicalStatistics } from './historicalStatistics'
-import { readLineTimeline, replayLineTimeline } from './lineTimeline'
+import {
+  heldLineTimeline,
+  readLineTimeline,
+  replayLineTimeline
+} from './lineTimeline'
 import { namedScoringGame, type ReaderNaming, readerNaming } from './openRow'
 import {
   type Boxes,
@@ -294,23 +300,41 @@ function momentOf(
   gameId: string,
   reader: Reader | undefined
 ): Moment<PlaybackBuild, ReaderNaming> {
+  let known: Known | undefined
+  const know = async (): Promise<Known> => {
+    if (known != null) return known
+    const parts = await versionParts(trx, gameId)
+    if (parts == null) throw notFound()
+    known = { ...parts, ...(await gameRulesState(trx, gameId)) }
+    return known
+  }
   return {
     basis: async () => {
-      const parts = await versionParts(trx, gameId)
-      if (parts == null) throw notFound()
-      const { rules } = await gameRulesState(trx, gameId)
-      return JSON.stringify([parts.base, parts.stamp, rules])
+      const { base, stamp, rules } = await know()
+      return JSON.stringify([base, stamp, rules])
     },
     names: async build => await readerNaming(trx, gameId, build.scope, reader),
-    read: async () => await readPlayback(trx, gameId, reader)
+    read: async () => await readPlayback(trx, gameId, reader, await know())
   }
 }
 
-/** Reads all a build needs; what it answers replays and folds it. */
+/** What a snapshot's basis is made of, and whether its rules are locked. */
+type Known = { base: string; stamp: string } & Awaited<
+  ReturnType<typeof gameRulesState>
+>
+
+/**
+ * Reads all a build needs; what it answers replays and folds it. The board
+ * and the line come from the timelines this process holds for their own
+ * views when those are this snapshot's. Locked rules are in the game's row,
+ * which the stamp covers; the timelines say nothing of any others, so a game
+ * whose rules are not locked has both read and replayed here.
+ */
 async function readPlayback(
   trx: Transaction<Database>,
   gameId: string,
-  reader: Reader | undefined
+  reader: Reader | undefined,
+  { base, stamp, locked, rules }: Known
 ): Promise<() => Promise<Shared<PlaybackBuild, ReaderNaming>>> {
   const game = await trx
     .selectFrom('games')
@@ -348,9 +372,16 @@ async function readPlayback(
     { gameId, listFullNamesFor: reader }
   )
   const atBat = await pregameFold(trx, gameId, game, resolved)
-  const boardRead = await readBoardTimeline(trx, gameId)
-  const lineRead = await readLineTimeline(trx, gameId)
-  if (boardRead == null || lineRead == null) throw notFound()
+  const heldBoard = locked
+    ? heldBoardTimeline(gameId, versionOf(base, names.digest), stamp)
+    : undefined
+  const boardRead =
+    heldBoard == null ? await readBoardTimeline(trx, gameId) : undefined
+  const heldLine = locked
+    ? await heldLineTimeline(trx, gameId, stamp)
+    : undefined
+  const lineRead =
+    heldLine == null ? await readLineTimeline(trx, gameId) : undefined
   const facts: PlaybackBuild['game'] = {
     id: gameId,
     awayTeamId: game.away_team_id,
@@ -361,7 +392,7 @@ async function readPlayback(
       game.start_at instanceof Date
         ? game.start_at.toISOString()
         : game.start_at,
-    rules: await loadGameRules(trx, gameId)
+    rules
   }
   return async () => {
     const teams = teamsOfRow(game)
@@ -370,8 +401,13 @@ async function readPlayback(
       currentPlay: playForWire(await atBat(), teams),
       generation: game.play_generation
     }
-    const board = replayBoardTimeline(gameId, boardRead)
-    const line = replayLineTimeline(gameId, lineRead)
+    const board =
+      heldBoard ??
+      (boardRead == null ? undefined : replayBoardTimeline(gameId, boardRead))
+    const line =
+      heldLine ??
+      (lineRead == null ? undefined : replayLineTimeline(gameId, lineRead))
+    if (board == null || line == null) throw notFound()
     const answer = {
       version: `${board.version}:${line.version}:${game.play_generation}`,
       board,
