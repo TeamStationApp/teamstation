@@ -1,0 +1,80 @@
+import { expect } from 'chai'
+import { describe, it } from 'mocha'
+
+import type { ScoringSession } from '../../common/scoring/session'
+import { POSITIONS } from '../../common/scoring/state'
+import { userIdOfGumbo } from '../../common/userId'
+import { PLACEHOLDER_AWAY, PLACEHOLDER_HOME } from './placeholderTeams'
+import { PracticeClient } from './practiceClient'
+import { PRACTICE_GAME_ID, type PracticeTeam } from './practiceGame'
+import { PracticeScoringSource } from './practiceSource'
+
+const APP = { baseUrl: 'https://api.example.test/api/v1', token: 'session' }
+const REAL: PracticeTeam = {
+  id: 'team-real',
+  name: 'Ridgeview Dodgers',
+  logoUrl: null,
+  affiliations: 'Fall 2026',
+  placeholder: false,
+  roster: PLACEHOLDER_AWAY.roster.slice(0, 10).map((entry, index) => ({
+    ...entry,
+    userId: userIdOfGumbo(7001 + index),
+    gumboId: 7001 + index
+  }))
+}
+
+/** Opens a new practice game, as Start does. */
+async function start(
+  away: PracticeTeam,
+  home: PracticeTeam
+): Promise<ScoringSession> {
+  const client = new PracticeClient(APP, away, home)
+  return await new PracticeScoringSource().open(
+    await client.game(PRACTICE_GAME_ID),
+    await client.roster(away.id),
+    await client.roster(home.id)
+  )
+}
+
+describe('Practice Scoring game', function () {
+  const teams: Array<[string, PracticeTeam]> = [
+    ['a placeholder team', PLACEHOLDER_AWAY],
+    ['a real roster', REAL],
+    ['an empty roster', { ...REAL, roster: [] }]
+  ]
+  for (const [title, away] of teams)
+    it(`opens in the top of the 1st with everybody of ${title} on the bench`, async function () {
+      const { state } = await start(away, PLACEHOLDER_HOME)
+      expect(state.liveData.linescore).includes({
+        currentInning: 1,
+        isTopInning: true
+      })
+      expect(state.liveData.plays.allPlays).deep.equals([])
+      const { teams } = state.liveData.boxscore
+      for (const side of [teams.away, teams.home]) {
+        expect(side.battingOrder).deep.equals([])
+        for (const position of POSITIONS)
+          expect(side.defense[position], position).equals(null)
+      }
+      expect(teams.away.players).lengthOf(away.roster.length)
+      expect(teams.home.players).lengthOf(PLACEHOLDER_HOME.roster.length)
+      const players = Object.values(state.gameData.players)
+      expect(players).lengthOf(
+        away.roster.length + PLACEHOLDER_HOME.roster.length
+      )
+      expect(players.every(player => player.local)).equals(true)
+    })
+
+  it('starts the next game from the teams as they were', async function () {
+    const before = JSON.stringify([PLACEHOLDER_AWAY, PLACEHOLDER_HOME])
+    const first = await start(PLACEHOLDER_AWAY, PLACEHOLDER_HOME)
+    const opened = JSON.stringify(first.state.gameData.players)
+    for (const player of Object.values(first.state.gameData.players)) {
+      player.fullName = 'Changed'
+      player.positions?.push('C')
+    }
+    const second = await start(PLACEHOLDER_AWAY, PLACEHOLDER_HOME)
+    expect(JSON.stringify(second.state.gameData.players)).equals(opened)
+    expect(JSON.stringify([PLACEHOLDER_AWAY, PLACEHOLDER_HOME])).equals(before)
+  })
+})
