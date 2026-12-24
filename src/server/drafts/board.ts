@@ -36,11 +36,11 @@ import { readerOf } from '../users/readerNames'
 import { survivorsOf } from '../users/survivors'
 import { teamLines } from './teamLines'
 import {
-  availablePoolIds,
   type DraftRow,
   draftTeams,
   lockedDraft,
   poolIds,
+  poolStanding,
   representativeRows
 } from './turns'
 
@@ -269,7 +269,9 @@ export async function readDraftBoard(
     const pickedIds = new Set(
       picks.filter(p => p.undoneAt == null).map(p => p.playerId)
     )
-    const available = await availablePoolIds(trx, ids, [...pickedIds])
+    const { available, pickedIn } = await poolStanding(trx, draft, ids, [
+      ...pickedIds
+    ])
     const unavailablePlayerIds = [...new Set(representatives.values())].filter(
       id => !available.has(id) && !pickedIds.has(id)
     )
@@ -331,6 +333,10 @@ export async function readDraftBoard(
         leagueAge: ages.get(survivors.get(p.userId)!) ?? null
       })),
       unavailablePlayerIds,
+      pickedElsewhere: unavailablePlayerIds.flatMap(userId => {
+        const other = pickedIn.get(userId)
+        return other == null ? [] : [{ userId, draft: other }]
+      }),
       canAdmin,
       teams,
       picks,

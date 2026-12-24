@@ -107,12 +107,19 @@ describe('typed draft requests', () => {
       editableSources: []
     }
     expect((await api.board(league, id)).unavailablePlayerIds).deep.eq([])
+    expect((await api.board(league, id)).pickedElsewhere).deep.eq([])
     response = {
       ...(response as Record<string, unknown>),
       unavailablePlayerIds: ['disabled'],
+      pickedElsewhere: [
+        { userId: 'disabled', draft: { id: 'minors', name: 'Minors' } }
+      ],
       mappingWarnings: ['spring rubric']
     }
     const cleaned = await api.board(league, id)
+    expect(cleaned.pickedElsewhere).deep.eq([
+      { userId: 'disabled', draft: { id: 'minors', name: 'Minors' } }
+    ])
     expect(cleaned.unavailablePlayerIds).deep.eq(['disabled'])
     expect(cleaned.mappingWarnings).deep.eq(['spring rubric'])
     const source = {

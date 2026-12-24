@@ -613,8 +613,16 @@ that assessment or draft may still add from the season. A player who is on a tea
 of the season, or picked in any of its drafts, is not offered to a draft.
 `POST /leagues/{leagueId}/assessments/{assessmentId}/season-players` adds them:
 `{ version, playerIds }`, or `{ version, all: true, exceptIds }` for
-everybody offered at that moment. Whoever is added to an assessment, by hand or
-from a file too, is added to its season.
+everybody offered at that moment. A draft takes the same choice in setup:
+`PATCH /leagues/{leagueId}/drafts/{draftId}` with the action `addFromSeason`.
+Whoever is added to an assessment or a draft, by hand or from a file or an
+import too, is added to its season.
+
+A pick claims its player for the season until it is undone, also once its draft
+is published. In the season's other drafts that player is among the board's
+`unavailablePlayerIds`, and `pickedElsewhere` names the draft; picking them is
+answered 409, and so is taking them out of the season. A draft imports only from
+assessments of its own season.
 
 ### Assessment rating definitions
 

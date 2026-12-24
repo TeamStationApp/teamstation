@@ -115,8 +115,15 @@ describe('league draft API decisions at the database boundary', () => {
     mock.method(rights, 'currentActor', async () => admin)
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
     mock.method(rights, 'canAdminister', async () => canAdminister)
-    mock.method(coaches, 'teamHeadCoach', async () =>
-      designated ? { userId: 'manager', name: 'Manager' } : undefined
+    mock.method(
+      coaches,
+      'activeHeadCoaches',
+      async (_db: unknown, teamIds: string[]) =>
+        new Map(
+          designated
+            ? teamIds.map(id => [id, { userId: 'manager', name: 'Manager' }])
+            : []
+        )
     )
     mock.method(assess, 'eligiblePoolPlayer', () => sql`true`)
     mock.method(
@@ -125,6 +132,7 @@ describe('league draft API decisions at the database boundary', () => {
       async (_db: unknown, _league: string, id: string) => ({
         id,
         name: id,
+        season_id: 'season',
         version: 1,
         state: sourceState
       })
@@ -194,7 +202,7 @@ describe('league draft API decisions at the database boundary', () => {
     run: (db: Kysely<Database>) => Promise<void>
   ): Promise<void> {
     await withQueryReplies(({ sql: statement, parameters }) => {
-      if (/^(insert|delete|update)/.test(statement)) {
+      if (/^\s*(insert|delete|update)/.test(statement)) {
         writes.push({ statement, parameters })
         if (statement.includes('into "creation_idempotency"'))
           storedCreation = {
@@ -208,6 +216,12 @@ describe('league draft API decisions at the database boundary', () => {
         statement.includes('from "scope_roles"')
       )
         return []
+      // The versions behind the board's token.
+      if (statement.includes('from league_assessments a')) return []
+      // In the season, and picked in none of its other drafts.
+      if (statement.includes('join draft_picks k')) return []
+      if (statement.includes('join season_players sp'))
+        return [{ asked: 'player' }]
       if (statement.includes('from "creation_idempotency"'))
         return storedCreation == null ? [] : [storedCreation]
       if (statement.includes('from "league_drafts"'))
@@ -626,8 +640,8 @@ describe('league draft API decisions at the database boundary', () => {
       expect(
         writes.some(
           w =>
-            w.statement.includes('insert into "draft_player_sources"') &&
-            w.parameters.includes('Sunday')
+            w.statement.includes('insert into draft_player_sources') &&
+            w.parameters.flat().includes('Sunday')
         )
       ).eq(true)
       const mapping = {
