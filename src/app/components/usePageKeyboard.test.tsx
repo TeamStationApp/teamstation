@@ -601,7 +601,11 @@ describe('a page’s side of Android’s keyboard', function () {
         await mount({ low: { y: 700, h: 48 } }, { scrollRef: ref })
         expect(room(), os).equals(null)
         expect(ref.current, os).equals(scroller())
-        for (const name of ['onFocus', 'onTouchEnd'])
+        for (const name of [
+          'onFocus',
+          'onTouchEnd',
+          'needsOffscreenAlphaCompositing'
+        ])
           expect(columnProp(name), `${os} ${name}`).equals(undefined)
         await focus('low')
         await show(500)
@@ -1092,6 +1096,8 @@ describe('a page’s side of Android’s keyboard', function () {
       await mount({ low: { y: 900, h: 48 } })
       await focus('low')
       await show(400, 600)
+      // As one picture, so nothing shows through what covers it.
+      expect(columnProp('needsOffscreenAlphaCompositing')).equals(true)
       // The room opened unseen; the scroll is what faded.
       crossFaded(0, 400)
       expect(asked).length(1)
