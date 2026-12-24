@@ -2,7 +2,7 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 
-import { checkMotion, type MotionReport } from '../core/motion'
+import { type Accepted, checkMotion, type MotionReport } from '../core/motion'
 import type { HarnessContext, WebSession } from '../core/spec'
 import { recordPage } from './schedule/autoScheduler'
 
@@ -56,7 +56,7 @@ export async function motion(
   s: Session,
   label: string,
   act: () => Promise<unknown>,
-  ignore: Array<string | RegExp> = [],
+  ignore: Accepted[] = [],
   options: { settledOk?: boolean; settleMs?: number } = {}
 ): Promise<MotionReport | undefined> {
   if (s.filming === true) {
@@ -108,7 +108,7 @@ async function checked(
   s: Session,
   label: string,
   act: () => Promise<unknown>,
-  ignore: Array<string | RegExp>,
+  ignore: Accepted[],
   options: { settledOk?: boolean; settleMs?: number }
 ): Promise<MotionReport> {
   const report = await checkMotion(
