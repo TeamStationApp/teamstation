@@ -16,6 +16,7 @@ import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
 import type { TimedBlackout } from '../../common/blackouts'
 import type { WindowPeriod } from '../../common/windowPeriods'
 import { InPlaceFade } from './InPlaceFade'
+import { useLeavingCopy } from './leavingCopy'
 import { CROSS_FADE, FADE_OUT, MOVE_FADE, MOVE_FADE_MS } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -546,6 +547,7 @@ function WebCarriedFade({
     },
     []
   )
+  const outOfReach = useLeavingCopy(true)
   // One list, so the old words keep their view as others take their place.
   const views = [
     <Animated.View key={drawn.view} style={covered && UNSEEN}>
@@ -558,6 +560,7 @@ function WebCarriedFade({
     views.unshift(
       <Animated.View
         key={old.view}
+        {...outOfReach}
         exiting={old.fades ? FADE_OUT : undefined}
         aria-hidden
         pointerEvents="none"

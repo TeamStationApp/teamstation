@@ -655,6 +655,19 @@ describe('what moves with a page', () => {
       expect(fadesAlone('two')).equals(false)
     })
 
+    it('keep Tab and its keys from the old ones, which would still be pressed', async () => {
+      await open()
+      expect(find('one').closest('[inert]')).equals(null)
+      await change('two', 'a', 100)
+      // What is `inert` a browser gives no focus, and so no key.
+      const old = find('one').closest('[inert]')
+      expect(old).not.equals(null)
+      expect(old!.contains(find('two'))).equals(false)
+      expect(find('two').closest('[inert]')).equals(null)
+      await hide()
+      expect(find('two').closest('[inert]')).equals(null)
+    })
+
     it('stay the old ones while the card still fades out on a page slow to draw, and always go', async () => {
       // It plays on; or its move is cut short or taken away, in a tab that
       // draws no frame.
