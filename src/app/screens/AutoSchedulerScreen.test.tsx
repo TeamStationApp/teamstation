@@ -41,6 +41,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { movedViews, movingEverything } from '../../test/movedViews'
 import {
   hasLabel,
   tapLabel,
@@ -364,6 +365,10 @@ async function show(
   )
   await settle(50)
 }
+
+/** The buttons at the foot of the page, as one block of words. */
+const BUTTONS =
+  'Build scheduleBuild practicesClear games and practices…Send notifications…'
 
 const buildButton = (): HTMLElement =>
   [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
@@ -1581,6 +1586,21 @@ describe('the Auto-Scheduler setup', () => {
       expect(row('run-season', EAST)).equals(null)
       expect(row('run-fields', EAST)).equals(null)
       expect(text()).includes('Only your league is in this schedule')
+    })
+
+    it('moves each heading, grid and block of buttons by itself as a league leaves with Reduce Motion on, never with a part that resizes', async () => {
+      const { fake } = run()
+      await open(fake.client, 'szn_now')
+      const back = movingEverything()
+      try {
+        await press('Remove Eastside')
+        const moved = movedViews()
+        expect(moved).includes('Step 6: Select division schedule constraints')
+        expect(moved.filter(words => words.includes('Demo Regular'))).length(1)
+        expect(moved).includes(BUTTONS)
+      } finally {
+        back()
+      }
     })
 
     it('says in a notice, once, that a league left by itself', async () => {

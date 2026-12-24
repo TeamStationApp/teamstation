@@ -59,6 +59,7 @@ import {
   scrollPageToKeyboard
 } from '../components/GridNumberCell'
 import { Moved, MoveScope } from '../components/Moved'
+import { MovedReveal } from '../components/MovedReveal'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
@@ -1209,17 +1210,19 @@ export function AutoSchedulerScreen({
         {/* The division tables alone grow past the column, to the margins a
             phone has, so their columns fit on a wide screen; narrower than
             that, they and their heading sit in the middle. */}
-        <Moved
+        <View
           style={
             rows.every(row => (row.setup?.divisions.length ?? 0) === 0)
               ? narrow
               : [styles.section, styles.tableSection]
           }
         >
-          <StepHeader
-            step={STEPS.divisions}
-            title="Select division schedule constraints"
-          />
+          <Moved>
+            <StepHeader
+              step={STEPS.divisions}
+              title="Select division schedule constraints"
+            />
+          </Moved>
           <LeagueGrids
             rows={rows}
             gap={gap}
@@ -1267,7 +1270,7 @@ export function AutoSchedulerScreen({
               />
             )}
           />
-        </Moved>
+        </View>
         {[
           {
             step: STEPS.gameRanks,
@@ -1298,38 +1301,40 @@ export function AutoSchedulerScreen({
             />
           </View>
         ))}
-        <Moved style={narrow}>
-          <StepHeader step={STEPS.other} title="Other constraints" />
-          <CardThemeScope>
-            <ListCard>
-              <ListRow
-                title="Count interdivision games in both divisions"
-                titleNumberOfLines={0}
-                subtitle="Interdivision and interleague games count in both teams’ records and stats"
-                subtitleNumberOfLines={3}
-                toggle
-                checked={run.countInBoth}
-                onPress={() => {
-                  setRunCountInBoth(client, leagueId, !run.countInBoth)
-                }}
-                end={<Switch value={run.countInBoth} />}
-              />
-              <ListRow
-                title="Avoid manager/head coach double bookings"
-                titleNumberOfLines={0}
-                toggle
-                checked={coaches}
-                disabled={busy || partial}
-                onPress={() => {
-                  chooseCoaches(!coaches).catch(() => undefined)
-                }}
-                end={<Switch value={coaches} disabled={busy || partial} />}
-              />
-            </ListCard>
-          </CardThemeScope>
-          <StepHeader title="Early warnings" note={String(checks.length)} />
+        <View style={narrow}>
+          <Moved style={styles.section}>
+            <StepHeader step={STEPS.other} title="Other constraints" />
+            <CardThemeScope>
+              <ListCard>
+                <ListRow
+                  title="Count interdivision games in both divisions"
+                  titleNumberOfLines={0}
+                  subtitle="Interdivision and interleague games count in both teams’ records and stats"
+                  subtitleNumberOfLines={3}
+                  toggle
+                  checked={run.countInBoth}
+                  onPress={() => {
+                    setRunCountInBoth(client, leagueId, !run.countInBoth)
+                  }}
+                  end={<Switch value={run.countInBoth} />}
+                />
+                <ListRow
+                  title="Avoid manager/head coach double bookings"
+                  titleNumberOfLines={0}
+                  toggle
+                  checked={coaches}
+                  disabled={busy || partial}
+                  onPress={() => {
+                    chooseCoaches(!coaches).catch(() => undefined)
+                  }}
+                  end={<Switch value={coaches} disabled={busy || partial} />}
+                />
+              </ListCard>
+            </CardThemeScope>
+            <StepHeader title="Early warnings" note={String(checks.length)} />
+          </Moved>
           <EarlyWarnings checks={checks} gap={gap} />
-          <Reveal
+          <MovedReveal
             shown={latest != null}
             gapBefore={gap}
             style={styles.previous}
@@ -1346,53 +1351,58 @@ export function AutoSchedulerScreen({
                 <Text style={styles.meta}>{latestLabel(latest)}</Text>
               </>
             )}
-          </Reveal>
-          <Button
-            label="Build schedule"
-            disabled={busy || building || partial || !buildable(checks)}
-            onPress={() => {
-              build({ mode: 'full' }).catch(() => undefined)
-            }}
-          />
-          <Button
-            label="Build practices"
-            disabled={busy || building || stale || divisions.length === 0}
-            kind="secondary"
-            onPress={() => {
-              build('practices').catch(() => undefined)
-            }}
-          />
-          <Button
-            label="Clear games and practices…"
-            kind="secondary"
-            disabled={busy || building || stale || setup.divisions.length === 0}
-            onPress={() => {
-              setClearing(true)
-            }}
-          />
-          <Button
-            label="Send notifications…"
-            kind="secondary"
-            // A league still to be read has divisions the sheet would miss.
-            disabled={
-              busy ||
-              building ||
-              stale ||
-              partial ||
-              rows.every(row => row.setup?.divisions.length === 0)
-            }
-            onPress={() => {
-              setSentForLeague(undefined)
-              setSending(true)
-            }}
-          />
-          <Reveal shown={sentForLeague === leagueId} gapBefore={gap}>
+          </MovedReveal>
+          <Moved style={styles.section}>
+            <Button
+              label="Build schedule"
+              disabled={busy || building || partial || !buildable(checks)}
+              onPress={() => {
+                build({ mode: 'full' }).catch(() => undefined)
+              }}
+            />
+            <Button
+              label="Build practices"
+              disabled={busy || building || stale || divisions.length === 0}
+              kind="secondary"
+              onPress={() => {
+                build('practices').catch(() => undefined)
+              }}
+            />
+            <Button
+              label="Clear games and practices…"
+              kind="secondary"
+              disabled={
+                busy || building || stale || setup.divisions.length === 0
+              }
+              onPress={() => {
+                setClearing(true)
+              }}
+            />
+            <Button
+              label="Send notifications…"
+              kind="secondary"
+              // A league still to be read has divisions the sheet would miss.
+              disabled={
+                busy ||
+                building ||
+                stale ||
+                partial ||
+                rows.every(row => row.setup?.divisions.length === 0)
+              }
+              onPress={() => {
+                setSentForLeague(undefined)
+                setSending(true)
+              }}
+            />
+          </Moved>
+          <MovedReveal shown={sentForLeague === leagueId} gapBefore={gap}>
             <Text accessibilityLiveRegion="polite" style={styles.meta}>
               Schedule notifications sent.
             </Text>
-          </Reveal>
-          <Reveal
+          </MovedReveal>
+          <MovedReveal
             shown={toReschedule.length > 0}
+            size={String(toReschedule.length)}
             gapBefore={gap}
             style={styles.section}
           >
@@ -1440,8 +1450,8 @@ export function AutoSchedulerScreen({
                 build({ mode: 'full' }).catch(() => undefined)
               }}
             />
-          </Reveal>
-        </Moved>
+          </MovedReveal>
+        </View>
       </MoveScope>
       {scheduleBuild.modal}
       {clearing && (
@@ -1644,9 +1654,9 @@ export function EarlyWarnings({
   const styles = getStyles(useTheme())
   return (
     <>
-      <Reveal shown={checks.length === 0} gapBefore={gap}>
+      <MovedReveal shown={checks.length === 0} gapBefore={gap}>
         <Text style={styles.meta}>No early warnings.</Text>
-      </Reveal>
+      </MovedReveal>
       <WarningLines
         testID="early-warnings"
         gap={gap}
@@ -1682,7 +1692,7 @@ function LeagueGrids({
         const count = item.setup?.divisions.length
         return (
           <React.Fragment key={key}>
-            <Reveal
+            <MovedReveal
               shown={shown && count === 0}
               gapBefore={gap}
               onGone={() => {
@@ -1694,16 +1704,17 @@ function LeagueGrids({
                   ? `${item.name} has no divisions in this season yet.`
                   : 'This season has no divisions yet.'}
               </Text>
-            </Reveal>
-            <Reveal
+            </MovedReveal>
+            <MovedReveal
               shown={shown && count != null && count > 0}
+              size={String(count)}
               gapBefore={gap}
               onGone={() => {
                 if (!shown) gone(key)
               }}
             >
               {shown && count != null && count > 0 && draw(item)}
-            </Reveal>
+            </MovedReveal>
           </React.Fragment>
         )
       })}

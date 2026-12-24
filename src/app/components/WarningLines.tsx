@@ -2,6 +2,7 @@ import React, { useMemo, useRef } from 'react'
 import { Text, View } from 'react-native'
 
 import { useTheme } from '../theme/ThemeContext'
+import { MovedReveal } from './MovedReveal'
 import { Reveal, useLeaving } from './Reveal'
 import { warningCardStyles } from './warningCard'
 
@@ -40,7 +41,7 @@ export function WarningLines({
   const { entries, gone } = useLeaving(kept.current, keyOf)
   const first = entries.findIndex(entry => entry.shown)
   return (
-    <Reveal shown={steady.length > 0} gapBefore={gap}>
+    <MovedReveal shown={steady.length > 0} size={said} gapBefore={gap}>
       <View style={styles.card} testID={testID}>
         {entries.map(({ key, item, shown, fresh }, index) => (
           <Reveal
@@ -57,6 +58,6 @@ export function WarningLines({
           </Reveal>
         ))}
       </View>
-    </Reveal>
+    </MovedReveal>
   )
 }
