@@ -304,7 +304,7 @@ describe('a page’s side of Android’s keyboard', function () {
         const height = roomHeight()
         if (heights.at(-1) !== height) heights.push(height)
         if (fades.at(-1) !== opacity()) fades.push(opacity())
-        if (scroller().scrollTop > pageEnd() + 1) {
+        if (scroller().scrollTop > pageEnd()) {
           clamps++
           scrollTo(pageEnd())
         }
@@ -480,9 +480,8 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(strictlyBetween(heights, 0, 296)).length.greaterThan(1)
       expect(roomHeight()).equals(0)
       expect(scroller().scrollTop).equals(200)
-      // The page went ahead of the room, in motion: the phone never had to
-      // put it back at its end.
-      expect(clamps).equals(0)
+      // The phone puts the page at its end with each height, in motion.
+      expect(clamps).greaterThan(1)
       expect(strictlyBetween(offsets, 200, 496)).length.greaterThan(1)
       expect(commits).equals(1)
       expect(
@@ -789,16 +788,25 @@ describe('a page’s side of Android’s keyboard', function () {
       await show(500)
       expect(told.held.value).equals(300)
       expect(told.shrinking.value).equals(false)
+      forget()
       await hide(100)
       expect(told.shrinking.value).equals(true)
       expect(told.held.value).equals(300)
       await run(400)
       expect(told.shrinking.value).equals(false)
       expect(told.held.value).equals(0)
-      // Each place it took the page to on the way, and none once there.
+      // Each place on the way, and none once there: the page's end with the
+      // room at the height it was drawn at, where the phone alone puts it.
       const places = leads.filter(at => at != null)
       expect(places).length.greaterThan(1)
       expect(places).deep.equals([...places].sort((a, b) => b - a))
+      const drawn = heights.filter(height => height > 0 && height < 290)
+      expect(drawn).length.greaterThan(1)
+      for (const height of drawn) {
+        const end = content + height - VIEWPORT
+        expect(places.some(at => Math.abs(at - end) < 0.5)).equals(true)
+      }
+      expect(clamps).greaterThan(1)
       expect(told.lead.value).equals(undefined)
       // A room whose last layout never comes is let go all the same.
       await show(500)
