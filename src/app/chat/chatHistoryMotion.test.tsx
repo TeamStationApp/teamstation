@@ -297,6 +297,38 @@ describe('chat history motion', () => {
       expect(at()).equals(end())
     })
 
+    it('puts an iPhone’s follower at the end at once as the chat comes back from a hold', async () => {
+      let doubt: number | undefined = 1
+      const page = conversation({ messages: posts(20), doubt })
+      page.engine.doubtOf = () => doubt
+      await open(page)
+      await page.scrollTo(page.history().scrollHeight)
+      await settle()
+      platform('ios')
+      await page.show({ active: true })
+      await settle(550)
+      const told = async (): Promise<void> => {
+        await layOut(
+          page.history().firstElementChild as HTMLElement,
+          page.history().scrollHeight
+        )
+      }
+      await told()
+      await settle()
+      await act(async () => {
+        page.history().dispatchEvent(new window.Event('scroll'))
+      })
+      await settle(150)
+      doubt = undefined
+      await page.update({ rereading: true })
+      await settle(150)
+      doubt = 2
+      await page.update({ rereading: undefined, doubt, messages: posts(21) })
+      await told()
+      const end = page.history().scrollHeight - VIEWPORT
+      expect(page.history().scrollTop).equals(end)
+    })
+
     for (const [os, reduced] of [
       ['ios', true],
       ['android', false]
@@ -391,6 +423,29 @@ describe('chat history motion', () => {
       expect(seenAt.some(({ opacity }) => opacity < 0.1)).equals(true)
       expect(fade()).equals(1)
       expect(seenAt.at(-1)!.at).closeTo(from + 140 - STEP, 1)
+    })
+
+    it('with Reduce Motion on, gives its draft’s room up unseen as a hold ends', async () => {
+      await prefer(true)
+      const { page, send } = await sendTall()
+      let doubt: number | undefined = 1
+      page.engine.doubtOf = () => doubt
+      await page.update({ doubt })
+      const from = page.place('msg_20')
+      await send()
+      expect(page.place('msg_20')).closeTo(from, 1)
+      doubt = undefined
+      await page.update({ rereading: true })
+      doubt = 2
+      await page.update({ rereading: undefined, doubt, messages: posts(21) })
+      const places = await watch(
+        () => ({ at: page.place('msg_20'), opacity: fade() }),
+        700
+      )
+      for (const { at, opacity } of places) {
+        expect(at).closeTo(from + 140 - STEP, 1)
+        expect(opacity, 'no crossfade of its own after it').equals(1)
+      }
     })
 
     it('comes at rest while a menu is open', async () => {
@@ -852,6 +907,37 @@ describe('chat history motion', () => {
       expect(saying(long)).has.length(1)
       expect(saying('Bring water')).deep.equals([])
       expect(plain()).equals(true)
+    })
+
+    it('keeps no old words for its first change once it is out of sight', async () => {
+      platform('ios')
+      layWidths()
+      const drawn = (rest: boolean, body: string): React.ReactElement => (
+        <RevealAtRest.Provider value={rest}>
+          <HistoryBubble {...(bubble({ body }).props as MessageBubbleProps)} />
+        </RevealAtRest.Provider>
+      )
+      await render(drawn(false, 'Casey says so'))
+      const frames: FrameRequestCallback[] = []
+      const { requestAnimationFrame: ask } = globalThis
+      // The two frames it waits for have not come when the hold does.
+      globalThis.requestAnimationFrame = frame => frames.push(frame)
+      try {
+        await render(drawn(false, 'Edited since'))
+        expect(saying('Casey says so')).has.length(1)
+        await render(drawn(true, 'Edited since'))
+        await render(drawn(true, 'Blocked since'))
+        expect(words()).contains('Blocked since')
+        expect(words()).not.contains('Casey')
+        await render(drawn(false, 'Blocked since'))
+        expect(words()).not.contains('Casey')
+      } finally {
+        globalThis.requestAnimationFrame = ask
+      }
+      await act(async () => {
+        for (const frame of frames) frame(performance.now())
+      })
+      expect(words()).contains('Blocked since')
     })
 
     it('draws what stands beside it on a phone with no motion until that changes', async () => {

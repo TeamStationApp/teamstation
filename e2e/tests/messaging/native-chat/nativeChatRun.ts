@@ -2445,7 +2445,14 @@ async function runMode(
       // Held until the newer draft is verified, then released by the relay's
       // clear: B's round trip and the newer draft take from seconds to most
       // of a minute on a phone driven through Mason, which types key by key
-      // on Android.
+      // on Android. A message's own post may take ten seconds only, so what is
+      // held is the upload of its photo, which has no limit.
+      assert(fixture.photoPath != null, 'Owned small photo required')
+      const sentPhoto = fixture.photoPath
+      const stagedPhoto = async (): Promise<string | undefined> =>
+        strings(flatten(await m.hierarchy())).find(
+          label => label.startsWith('Remove ') && !label.includes('reaction')
+        )
       const pendingDelay = UNTIL_CLEAR
       results.pendingTestMethod = {
         delayMs: pendingDelay,
@@ -2473,6 +2480,20 @@ async function runMode(
         await m.tapOn({ id: 'chat-composer' })
         await clearNativeComposer(m, await composerValue(m))
         await m.inputText({ text: submitted })
+        const freshPhoto = ctx.artifact(
+          `${platform}-pending-photo-${Date.now()}.png`
+        )
+        copyFileSync(sentPhoto, freshPhoto)
+        utimesSync(freshPhoto, new Date(), new Date())
+        await m.addMedia({ files: [freshPhoto] })
+        await m.tapOn({ text: 'Attach' })
+        await m.tapOn({ text: 'Photos' })
+        await tapImportedPhoto(m, platform)
+        await until(
+          'The photo must be staged with the draft',
+          stagedPhoto,
+          30000
+        )
         const center = (bounds: Bounds): { x: number; y: number } => ({
           x: Math.round(bounds.x + bounds.width / 2),
           y: Math.round(bounds.y + bounds.height / 2)
@@ -2638,7 +2659,7 @@ async function runMode(
         const gateId = `native-${platform}-pending-${outcome}-${Date.now()}`
         await faults.control([
           platform,
-          `pending-${outcome}`,
+          `pending-upload-${outcome}`,
           gateId,
           pendingDelay
         ])
@@ -2651,7 +2672,7 @@ async function runMode(
         await m.tapOnPoint({ point: `${sendPoint.x},${sendPoint.y}` })
         milestones.push({ action: 'send returned', at: Date.now() })
         await until(
-          'The normal encrypted post must consume the delayed gate',
+          'The photo’s upload must consume the delayed gate',
           async () =>
             (await auditFor(gateId)).some(hit => hit.event == null)
               ? true
@@ -2846,6 +2867,11 @@ async function runMode(
         await faults.control(['clear'])
         if (strings(flatten(await m.hierarchy())).includes('Cancel reply'))
           await tapStableControl(m, 'Cancel reply')
+        // A draft changed while its send was pending is all the person's own,
+        // the photo with it: it comes off by its own control.
+        const kept = await stagedPhoto()
+        assert(kept != null, 'The newer draft must keep its photo')
+        await tapVisibleControl(m, kept)
       }
       await m.tapOn({ id: 'chat-composer' })
       await clearNativeComposer(m, await composerValue(m))

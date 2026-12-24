@@ -182,14 +182,22 @@ export async function releaseUri(uri: string): Promise<void> {
 
 /**
  * Offers opened bytes to the system: the share sheet on iOS (Save to
- * Files, AirDrop, Mail), and an app that opens the type on Android.
+ * Files, AirDrop, Mail), and an app that opens the type on Android. Writing
+ * them is slow, so `may` is asked after it: one that may no longer be handed
+ * over is deleted, and offered to nobody.
  */
 export async function saveFile(
   bytes: Uint8Array,
   contentType: string,
-  fileName: string
+  fileName: string,
+  may: () => boolean = () => true
 ): Promise<void> {
-  const path = pathOf(await bytesUri(bytes, contentType, fileName))
+  const uri = await bytesUri(bytes, contentType, fileName)
+  if (!may()) {
+    await releaseUri(uri)
+    return
+  }
+  const path = pathOf(uri)
   if (Platform.OS === 'ios') {
     ReactNativeBlobUtil.ios.presentOptionsMenu(path)
     return

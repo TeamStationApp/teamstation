@@ -421,4 +421,28 @@ describe('attachments on a phone', function () {
       'view /cache/chat-N-roster.pdf application/pdf'
     ])
   })
+
+  it('offers no file that may not be handed over once it is written', async function () {
+    for (const system of ['ios', 'android'] as const) {
+      log.length = 0
+      os = system
+      const asked: string[] = []
+      await twin.saveFile(
+        new Uint8Array([1]),
+        'application/pdf',
+        'roster.pdf',
+        () => {
+          asked.push(...log)
+          return false
+        }
+      )
+      expect(asked, 'after the write').deep.equals([
+        'write /cache/chat-N-roster.pdf base64'
+      ])
+      expect(log).deep.equals([
+        'write /cache/chat-N-roster.pdf base64',
+        'unlink /cache/chat-N-roster.pdf'
+      ])
+    }
+  })
 })

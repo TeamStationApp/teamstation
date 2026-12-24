@@ -38,12 +38,19 @@ const RETRY = new Set(['staleEpoch', 'locked', 'staleIdentity'])
 
 export interface PostAttempt {
   candidate?: { envelope: ChatMessageEnvelope; preview?: ChatLinkPreview }
+  /** The post it was to take the place of had been stored. */
+  stands?: boolean
 }
 
 interface PostOptions {
   targetIds?: string[]
   attachmentIds?: string[]
   preview?: ChatLinkPreview
+  /**
+   * The id of an earlier post that may have been stored, which this one takes
+   * the place of: the server keeps one message under it, never two.
+   */
+  replaces?: string
 }
 
 async function preparePost(
@@ -115,7 +122,8 @@ export async function postContent(
   options: PostOptions = {},
   attempt: PostAttempt = {}
 ): Promise<ChatMessage> {
-  const id = attempt.candidate?.envelope.id ?? newMessageId()
+  const id =
+    attempt.candidate?.envelope.id ?? options.replaces ?? newMessageId()
   let preview = options.preview
   let retryEpoch = true
   for (;;) {
@@ -134,14 +142,17 @@ export async function postContent(
     preview = candidate.preview
     attempt.candidate = candidate
     try {
-      const post = async (): Promise<ChatMessage> =>
-        await ctx.client.postChatMessage(conversationId, envelope)
-      const stored = await post().catch(async (error: unknown) => {
-        // The server may already have stored this ID. Replay the same signed
-        // bytes once to retrieve it before attempting any other recovery.
-        if (options.preview == null || !uncertainDelivery(error)) throw error
-        return await post()
-      })
+      // Asked once. Without an answer it may be stored, and has held the
+      // chat's queue for a deadline: `UnconfirmedChatPost` keeps the replay.
+      const stored = await ctx.client.postChatMessage(conversationId, envelope)
+      if (
+        options.replaces != null &&
+        stored.ciphertext !== envelope.ciphertext
+      ) {
+        // The earlier one, as the server has it: the caller reads it.
+        attempt.stands = true
+        return stored
+      }
       const state = await stateOf(ctx, conversationId)
       state.envelopes.set(stored.seq, stored)
       state.opened.set(stored.id, {

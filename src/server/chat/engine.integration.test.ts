@@ -10,6 +10,7 @@ import { after, before, describe, it } from 'mocha'
 
 import {
   ChatEngineError,
+  ChatPostStands,
   UnconfirmedChatPost
 } from '../../app/chat/engine/context'
 import { ChatEngine, type ConversationView } from '../../app/chat/engine/engine'
@@ -2317,20 +2318,37 @@ describe('the chat engine (U12)', function () {
       return reply
     }
     try {
-      const sent = await author.engine.sendText(room, url, { preview })
-      expect(sent?.preview).deep.equals(preview)
+      const lost = await author.engine
+        .sendText(room, url, { preview })
+        .catch((error: unknown) => error)
+      // Asked once. The person asks again, with the same bytes.
+      expect(requests).length(1)
+      if (!(lost instanceof UnconfirmedChatPost))
+        throw Error('Expected a replayable post')
+      expect(lost.messageId).equals(requests[0].id)
+      await lost.retry()
       expect(requests).length(2)
       expect(requests[1]).deep.equals(requests[0])
+      expect(
+        (await author.engine.open(room)).messages.find(
+          message => message.id === lost.messageId
+        )?.preview
+      ).deep.equals(preview)
+      // Other words under the id of one that was stored post nothing.
+      const stands = await author.engine
+        .sendText(room, 'Other words', { replaces: lost.messageId })
+        .catch((error: unknown) => error)
+      expect(stands).instanceOf(ChatPostStands)
+      expect(bodies(await author.engine.open(room))).not.include('Other words')
       requests.length = 0
       author.client.postChatMessage = async (id, envelope) => {
         requests.push(envelope)
         const reply = await post(id, envelope)
-        if (requests.length <= 2) {
+        if (requests.length === 1) {
           // The server committed the envelope. Only its success response is damaged.
           const receipt = new TeamStationClient({
             baseUrl: 'http://fixture.invalid',
-            fetch: async () =>
-              new Response(requests.length === 1 ? '' : '{"seq":1}')
+            fetch: async () => new Response('{"seq":1}')
           })
           return await receipt.postChatMessage(id, envelope)
         }
@@ -2343,8 +2361,8 @@ describe('the chat engine (U12)', function () {
       if (!(unconfirmed instanceof UnconfirmedChatPost))
         throw Error('Expected a replayable post')
       await unconfirmed.retry()
-      expect(requests).length(3)
-      expect(requests[2]).deep.equals(requests[0])
+      expect(requests).length(2)
+      expect(requests[1]).deep.equals(requests[0])
       expect(
         (await author.engine.open(room)).messages.filter(
           message => message.body === 'Read again ' + url

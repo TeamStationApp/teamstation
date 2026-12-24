@@ -4,7 +4,8 @@ import React, {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState
+  useState,
+  useSyncExternalStore
 } from 'react'
 import {
   Keyboard,
@@ -78,6 +79,7 @@ import {
   ChatHistoryList,
   useChatHistoryKeyboard
 } from './ChatHistoryList'
+import { chatHold, holdShows } from './chatHold'
 import { anchorAfterChromeChange } from './chatLayoutModel'
 import { ChatLinkPreviewCard } from './ChatLinkPreviewCard'
 import {
@@ -121,8 +123,10 @@ import {
 import { Composer, type ComposerPicker } from './Composer'
 import { EmojiPicker } from './EmojiPicker'
 import { type MessageView, reactionKey } from './engine/apply'
+import { ChatPostStands } from './engine/context'
 import type { ConversationView, GrantApproval } from './engine/engine'
 import { findOriginal, replyExcerpt } from './engine/reply'
+import { HeldContent, HeldRowsProvider, useHeldRows } from './HeldContent'
 import { HistoryBubble } from './HistoryBubble'
 import {
   HeaderPiece,
@@ -227,6 +231,8 @@ const FOLLOW_THRESHOLD = 48
 export const GROWTH_QUIET_MS = 250
 /** An iPhone's rows this far from the end, in points, are seen to jump there. */
 const FOLLOW_STEP = 8
+/** How long after a hold's end its rows are measured, and fade in. */
+const HOLD_LAID_MS = 150
 /** How long an opened history may still be measuring its first rows. */
 export const OPENING_MS = 500
 
@@ -264,11 +270,21 @@ const NO_NOTICES: Notice[] = []
 type Resting = ReadonlySet<string> | 'all'
 const NONE_REST: Resting = new Set<string>()
 
+/** How long the chat may be read again before a line says so. */
+const HOLD_WORDS_MS = 1000
+
+/** How long a view that ends a hold may take to be drawn. */
+const HOLD_DRAWN_MS = 2200
+
 /** How long the rows a view changes out of sight take to be drawn again. */
 const RESTING_MS = 100
 
 /** How long an arriving row may take to be drawn by the list, to grow in. */
 const ARRIVAL_MS = 1000
+
+/** The number of the view, if what it holds may be shown at all. */
+const numberOf = (view: ConversationView): number | undefined =>
+  view.rereading === true ? undefined : view.doubt
 
 /** Names what a row draws that can change its size. */
 function rowContent(
@@ -449,6 +465,70 @@ export function ConversationScreen(
   const bodyRefs = useRef(new Map<string, React.ComponentRef<typeof View>>())
   const refreshAttention = useRef<(manual?: boolean) => void>(() => {})
   const committed = useRef(0)
+  const paneActive = useRef(props.active !== false)
+  paneActive.current = props.active !== false
+  // The engine is reading the conversation again: what is drawn from the last
+  // view stays in its place, hidden, until a view the engine stands by is.
+  const { frame } = viewport
+  const hold = useMemo(
+    () =>
+      chatHold(
+        engine,
+        conversationId,
+        () => paneActive.current && readDocumentActive() && inForeground(),
+        () => frame.current
+      ),
+    [engine, conversationId, frame]
+  )
+  const doubt = useSyncExternalStore(hold.subscribe, hold.current, hold.current)
+  /** Whether what is drawn is held back, asked of the engine now. */
+  const isHeld = (): boolean => {
+    const drawn = latestView.current
+    return drawn != null && !holdShows(hold.current(), numberOf(drawn))
+  }
+  // The engine's last view that was whole, as it gave it.
+  const wholeView = useRef<ConversationView | undefined>(undefined)
+  /**
+   * The conversation as the person knows it: the engine's own view, and while
+   * that is being read again, the last whole one, if there has been one.
+   */
+  const heldView = (id = conversationId): ConversationView | undefined => {
+    const now = engine.view(id)
+    if (now?.rereading !== true) return now
+    const kept = wholeView.current
+    return kept?.conversation.id === id ? kept : now
+  }
+  /**
+   * Work that must see the conversation whole: it waits for the end of a hold,
+   * and starts again when one began as it ran, whatever came of it.
+   */
+  const outsideHold = async <T,>(
+    work: () => Promise<T>,
+    cancelled: () => boolean = () => false
+  ): Promise<T> => {
+    for (;;) {
+      let deadline = Infinity
+      while (isHeld()) {
+        if (hold.current() === undefined) {
+          await engine.settled?.(conversationId)
+          // The view that ended it is drawn a moment later.
+          deadline = Date.now() + HOLD_DRAWN_MS
+        }
+        if (!isHeld()) break
+        if (!mounted.current || !paneActive.current || Date.now() > deadline)
+          throw new AttentionCancelled()
+        await new Promise<void>(resolve => setTimeout(resolve, 10))
+      }
+      const before = hold.current()
+      const outcome = await work().then(
+        value => ({ value }),
+        (error: unknown) => ({ error })
+      )
+      if (before !== hold.current() && mounted.current && !cancelled()) continue
+      if ('error' in outcome) throw outcome.error
+      return outcome.value
+    }
+  }
   /** The pane the rows are read in, on the screen now. */
   const readerPane = (): DOMRect | undefined =>
     (Platform.OS === 'web'
@@ -456,6 +536,21 @@ export function ConversationScreen(
       : viewport.frame.current
     )?.getBoundingClientRect()
   const publishView = (next: ConversationView | undefined): void => {
+    if (next == null) wholeView.current = undefined
+    else if (next.rereading !== true) wholeView.current = next
+    else {
+      // What was drawn stays as it was, as one; a conversation that has shown
+      // nothing yet keeps nothing. A page or a search under way is of the
+      // conversation as it was.
+      historyGeneration.current += 1
+      if (prepend.current != null) dropPage()
+      const drawn = nextView.current ?? latestView.current
+      if (
+        wholeView.current?.conversation.id === conversationId &&
+        drawn?.conversation.id === conversationId
+      )
+        return
+    }
     const pending = new Set(
       latestView.current?.messages
         .filter(
@@ -548,11 +643,29 @@ export function ConversationScreen(
         }
       }
     }
+    const drawn = latestView.current
+    if (next != null && drawn != null && drawn.doubt !== next.doubt)
+      keepAttention(next)
     showView(
       next == null
         ? undefined
         : projectAttentionHistory(next, attentionSession.current)
     )
+  }
+  /**
+   * On the view that ends a hold, before anything is measured: the badge
+   * counts only what is still there.
+   */
+  const keepAttention = (next: ConversationView): void => {
+    const session = attentionSession.current
+    if (session == null || attentionTargets.current.length === 0) return
+    const there = new Set(
+      attentionMessages(next, userId, session).map(message => message.id)
+    )
+    attentionTargets.current = attentionTargets.current.filter(id =>
+      there.has(id)
+    )
+    setAttentionCount(attentionTargets.current.length)
   }
   // Every message drawn since the conversation opened: one drawn before never
   // arrives again.
@@ -651,6 +764,18 @@ export function ConversationScreen(
       nextView.current = next
       return
     }
+    const drawn = latestView.current
+    if (
+      drawn?.conversation.id === next.conversation.id &&
+      (drawn.rereading === true || drawn.doubt !== next.doubt)
+    ) {
+      // What was drawn is hidden: the new view takes its place whole, unseen,
+      // and the room of a draft that was sent goes with it.
+      setHeldEnd(undefined)
+      setResting('all')
+      setView(next)
+      return
+    }
     const change = changeTo(next)
     const arrive = (): void => {
       if (change.how !== 'arrive') return
@@ -677,7 +802,8 @@ export function ConversationScreen(
         return
       }
     } else arrive()
-    setResting(outOfSight(next))
+    // A view that comes right after one taken unseen is a part of that.
+    setResting(now => (now === 'all' ? now : outOfSight(next)))
     setView(next)
   }
   const [view, setView] = useState<ConversationView | undefined>(undefined)
@@ -695,6 +821,27 @@ export function ConversationScreen(
   }, [view])
   const latestView = useRef<ConversationView | undefined>(undefined)
   latestView.current = view
+  const from = view == null ? undefined : numberOf(view)
+  const held = view != null && !holdShows(doubt, from)
+  const heldRows = useHeldRows(hold, doubt, from)
+  // Each message by the view it came in: the list can ask for a row of the
+  // last view once more after this one has been drawn.
+  const [cameIn] = useState(() => new WeakMap<MessageView, number>())
+  useMemo(() => {
+    if (from == null) return
+    for (const message of view?.messages ?? []) cameIn.set(message, from)
+  }, [view, from, cameIn])
+  const [heldLong, setHeldLong] = useState(false)
+  useEffect(() => {
+    if (!held) return
+    const timer = setTimeout(() => {
+      setHeldLong(true)
+    }, HOLD_WORDS_MS)
+    return () => {
+      clearTimeout(timer)
+      setHeldLong(false)
+    }
+  }, [held])
   const hasPins = (view?.pins?.length ?? 0) > 0
   const band = useDrawn(hasPins)
   const pinned = useRef(hasPins)
@@ -763,6 +910,9 @@ export function ConversationScreen(
         : chatLinkOrigins(props.apiBaseUrl),
     [props.apiBaseUrl]
   )
+  const [error, setError] = useState<string | undefined>(() =>
+    draftOwner.failure(conversationId)
+  )
   const draftPreview = useChatLinkPreview(
     engine,
     conversationId,
@@ -787,9 +937,6 @@ export function ConversationScreen(
       preparationGeneration.current += 1
     }
   }, [conversationId])
-  const [error, setError] = useState<string | undefined>(() =>
-    draftOwner.failure(conversationId)
-  )
   const [reported, setReported] = useState(false)
   const [safetyAction, setSafetyAction] = useState<{
     message: MessageView
@@ -800,6 +947,16 @@ export function ConversationScreen(
   }, [conversationId, engine])
   const [retryingHistory, setRetryingHistory] = useState(false)
   const [menu, setMenu] = useState<MessageView | undefined>(undefined)
+  const [menuGone, setMenuGone] = useState(false)
+  const menuDrawn = useRef<
+    | {
+        message: MessageView
+        actions: MessageAction[]
+        view: ConversationView
+        from: number | undefined
+      }
+    | undefined
+  >(undefined)
   const [menuAnchor, setMenuAnchor] = useState<unknown>(undefined)
   const [menuSource, setMenuSource] = useState<MessageSource>()
   useEffect(() => {
@@ -948,8 +1105,6 @@ export function ConversationScreen(
     [endPadding]
   )
   const readRevision = useRef<number | undefined>(undefined)
-  const paneActive = useRef(props.active !== false)
-  paneActive.current = props.active !== false
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -1214,9 +1369,10 @@ export function ConversationScreen(
    * Takes a following reader to the end the content has just grown to. An
    * iPhone is told of the growth by JavaScript, all at once when that was busy,
    * so a step a person would see is eased, and one already on its way goes on
-   * to the new end. What the opening still measures, more than a screen, and
-   * Reduce Motion go there at once; so does Android, whose own scrolling
-   * already keeps up, and which an ease beside it would only make waver.
+   * to the new end. What the opening still measures, what a hold hides or its
+   * end has just brought back, more than a screen, and Reduce Motion go there
+   * at once; so does Android, whose own scrolling already keeps up, and which
+   * an ease beside it would only make waver.
    */
   const followGrowth = useRef<() => void>(() => {})
   // Where a follower was last taken, until the list hears of that scroll.
@@ -1248,6 +1404,8 @@ export function ConversationScreen(
       menuReading.current != null ||
       height <= 0 ||
       Date.now() - opened.current.at < OPENING_MS ||
+      isHeld() ||
+      Date.now() - heldRows.endedAt.current < HOLD_LAID_MS ||
       to - from > height ||
       (readerEase.current == null && to - from <= FOLLOW_STEP) ||
       to <= from
@@ -1519,6 +1677,7 @@ export function ConversationScreen(
       current == null ||
       attentionSession.current == null ||
       props.active === false ||
+      isHeld() ||
       !readableNow() ||
       menu != null ||
       mentionChoosing != null ||
@@ -1686,6 +1845,12 @@ export function ConversationScreen(
     [conversationId]
   )
 
+  /** The page a hold overtook is never drawn: the rows keep their places. */
+  const dropPage = (): void => {
+    for (const [id, y] of prepend.current?.positions ?? [])
+      if (!messagePositions.current.has(id)) messagePositions.current.set(id, y)
+    prepend.current = undefined
+  }
   const loadOlderPage = async (
     cancelled: () => boolean = () => false
   ): Promise<ConversationView> => {
@@ -1738,6 +1903,10 @@ export function ConversationScreen(
       }
       foregroundHistory.current = owner
       const raw = await engine.loadEarlier(conversationId)
+      if (raw.rereading === true) {
+        publishView(raw)
+        return raw
+      }
       const session = attentionSession.current
       const liveOwner =
         foregroundHistory.current === owner &&
@@ -2281,7 +2450,7 @@ export function ConversationScreen(
     return await historyCoordinator.current.run(stopped, async () => {
       await waitForReading()
       if (stopped()) throw new AttentionCancelled()
-      const raw = engine.view(conversationId)
+      const raw = heldView()
       const session = attentionSession.current
       if (raw == null) throw new Error('Conversation unavailable')
       if (session != null && revealAttentionEarlier(session, raw)) {
@@ -2295,7 +2464,7 @@ export function ConversationScreen(
           restoreReadingAnchor()
         }
         await waitForReading()
-        if (!page) return engine.view(conversationId) ?? raw
+        if (!page) return heldView() ?? raw
         if (stopped()) throw new AttentionCancelled()
       }
       const next = await loadOlderPage(stopped)
@@ -2311,7 +2480,7 @@ export function ConversationScreen(
     await historyCoordinator.current.run(cancelled, async () => {
       await waitForReading()
       if (cancelled()) throw new AttentionCancelled()
-      const before = engine.view(conversationId)
+      const before = heldView()
       if (before == null) throw new Error('Conversation unavailable')
       const physical = readMessageScrollPosition(
         scroller.current,
@@ -2334,6 +2503,7 @@ export function ConversationScreen(
       backgroundReading.current = held
       try {
         const next = await engine.loadEarlier(conversationId)
+        if (next.rereading === true) throw new AttentionCancelled()
         const session = attentionSession.current
         if (session != null) recordAttentionPage(session, next)
         const revision = committed.current
@@ -2384,12 +2554,7 @@ export function ConversationScreen(
     historyGeneration.current += 1
     discoveryPaused.current = true
     setAttentionLoading(false)
-    if (
-      !mounted.current ||
-      !paneActive.current ||
-      engine.view(conversationId) == null
-    )
-      return
+    if (!mounted.current || !paneActive.current || heldView() == null) return
     jumping.current = { id, attention }
     setJumpRetry(undefined)
     setResolvingJump(true)
@@ -2409,25 +2574,63 @@ export function ConversationScreen(
     atBottom.current = false
     headingToLatest.current = false
     syncLiveEdge()
-    findOriginal(
-      {
-        view: engine.view.bind(engine),
-        loadEarlier: async () =>
-          await loadOlder(
-            () =>
-              generation !== jumpGeneration.current ||
-              !mounted.current ||
-              !paneActive.current,
-            true
-          )
-      },
-      conversationId,
-      id,
-      () => generation !== jumpGeneration.current || props.active === false
-    )
-      .then(async original => {
-        if (generation !== jumpGeneration.current) return
-        if (original?.status !== 'ok') {
+    const overtaken = (): boolean => generation !== jumpGeneration.current
+    const cancelled = (): boolean =>
+      overtaken() ||
+      !mounted.current ||
+      !paneActive.current ||
+      heldView() == null
+    const find = async (): Promise<
+      { requested: number; rowY: number; y: number } | 'missing' | undefined
+    > => {
+      const original = await findOriginal(
+        {
+          view: heldView,
+          loadEarlier: async () =>
+            await loadOlder(
+              () => overtaken() || !mounted.current || !paneActive.current,
+              true
+            )
+        },
+        conversationId,
+        id,
+        () => overtaken() || props.active === false
+      )
+      if (overtaken()) return undefined
+      if (original?.status !== 'ok') return 'missing'
+      const session = attentionSession.current
+      if (session != null && original.seq < session.floor) {
+        revealAttentionTarget(session, original)
+        const revision = committed.current
+        publishView(heldView())
+        await waitForCommit(revision)
+      }
+      // Measure the mounted row relative to scroll content. Paging resolves
+      // before native/DOM layout, so wait for actual geometry, not a guessed delay.
+      // The virtualized window keeps the target mounted wherever it is.
+      prepend.current = undefined
+      if (mounted.current) setMountedTarget(id)
+      const y = await measurePosition(id, cancelled, false, attention, true)
+      if (cancelled()) {
+        if (measuringJump.current === generation)
+          measuringJump.current = undefined
+        return undefined
+      }
+      const readable = (): boolean =>
+        heldView()?.messages.find(message => message.id === id)?.status === 'ok'
+      if (y == null || !readable()) throw new Error('Message unavailable')
+      const requested = Math.max(0, y - readableTop.current - theme.rem(0.5))
+      const rowY = attention
+        ? await measurePosition(id, cancelled, false, false, true)
+        : y
+      if (cancelled()) return undefined
+      if (rowY == null || !readable()) throw new Error('Message unavailable')
+      return { requested, rowY, y }
+    }
+    outsideHold(find, cancelled)
+      .then(found => {
+        if (found == null || cancelled()) return
+        if (found === 'missing') {
           jumping.current = undefined
           measuringJump.current = undefined
           setResolvingJump(false)
@@ -2436,46 +2639,7 @@ export function ConversationScreen(
           restoreReadingAnchor()
           return
         }
-        const session = attentionSession.current
-        if (session != null && original.seq < session.floor) {
-          revealAttentionTarget(session, original)
-          const revision = committed.current
-          publishView(engine.view(conversationId))
-          await waitForCommit(revision)
-        }
-        // Measure the mounted row relative to scroll content. Paging resolves
-        // before native/DOM layout, so wait for actual geometry, not a guessed delay.
-        // The virtualized window keeps the target mounted wherever it is.
-        prepend.current = undefined
-        if (mounted.current) setMountedTarget(id)
-        const cancelled = (): boolean =>
-          generation !== jumpGeneration.current ||
-          !mounted.current ||
-          !paneActive.current ||
-          engine.view(conversationId) == null
-        const y = await measurePosition(id, cancelled, false, attention, true)
-        if (cancelled()) {
-          if (measuringJump.current === generation)
-            measuringJump.current = undefined
-          return
-        }
-        const current = engine
-          .view(conversationId)
-          ?.messages.find(message => message.id === id)
-        if (y == null || current?.status !== 'ok')
-          throw new Error('Message unavailable')
-        const requested = Math.max(0, y - readableTop.current - theme.rem(0.5))
-        const rowY = attention
-          ? await measurePosition(id, cancelled, false, false, true)
-          : y
-        if (cancelled()) return
-        if (
-          rowY == null ||
-          engine
-            .view(conversationId)
-            ?.messages.find(message => message.id === id)?.status !== 'ok'
-        )
-          throw new Error('Message unavailable')
+        const { requested, rowY, y } = found
         jumping.current = undefined
         measuringJump.current = undefined
         setResolvingJump(false)
@@ -2569,14 +2733,19 @@ export function ConversationScreen(
       restoreAnchor.current = { ...scrolled.current.anchor }
   }, [window.width])
   useEffect(() => {
-    if (
-      menuReading.current == null ||
-      (menu != null &&
-        props.active !== false &&
-        view?.messages.some(message => message.id === menu.id) === true)
-    )
+    const listed =
+      menu != null &&
+      view?.messages.some(message => message.id === menu.id) === true
+    // Its message has gone: the menu goes, empty, and is not to open again if
+    // it comes back.
+    if (menu != null && view != null && !held && !listed) {
+      if (menuDrawn.current?.view.conversation.id === conversationId)
+        setMenuGone(true)
+      else setMenu(undefined)
+    }
+    if (menuReading.current == null || (listed && props.active !== false))
       return
-    const held = menuReading.current
+    const lifted = menuReading.current
     menuReading.current = undefined
     restoreTarget.current = undefined
     restoreAnchor.current = undefined
@@ -2588,21 +2757,21 @@ export function ConversationScreen(
       scrolled.current.content - 48
     // One at the end stays there, whatever the band covers further up.
     const covered =
-      held.anchor == null || atEnd
+      lifted.anchor == null || atEnd
         ? undefined
-        : newlyCovered.current(held.top, readableTop.current)
+        : newlyCovered.current(lifted.top, readableTop.current)
     if (covered != null) {
       // Chrome that arrived during the lift only uncovers the row after exit.
       atBottom.current = false
       easeReaderNow.current(covered.anchor, covered.by)
       return
     }
-    askAgain.current(held.offset)
+    askAgain.current(lifted.offset)
     // Arrivals while the actions were open must remain below that reader.
     scrolled.current.followNewest = atEnd
     atBottom.current = scrolled.current.followNewest
     syncLiveEdge()
-  }, [menu, view?.messages, props.active, theme, syncLiveEdge])
+  }, [menu, view, held, props.active, theme, syncLiveEdge])
   const previousClearances = useRef({
     top: viewport.readableTop,
     bottom: contentBottom,
@@ -2952,6 +3121,7 @@ export function ConversationScreen(
     let live = true
     let opened = false
     let opening = false
+    let gone = false
     let tries = 0
     // On a return the conversation stands as it was until it is read again.
     if (engine.view(conversationId) == null) showView(undefined)
@@ -2969,8 +3139,21 @@ export function ConversationScreen(
         publishView(known)
       }
     }
+    // Attention begins from a view that is whole: the first one the engine
+    // gives once it is open.
+    let begun = false
+    const begin = (next: ConversationView): void => {
+      if (begun || next.rereading === true) return
+      begun = true
+      attentionSession.current = draftOwner.beginAttention(conversationId, next)
+      setAttentionRevision(value => value + 1)
+      answerArrived.current = true
+      readRevision.current ??=
+        next.conversation.preferences?.manualUnreadRevision ?? 0
+    }
     const tryOpen = (): void => {
       if (opened || opening || !live) return
+      if (gone && engine.view(conversationId) == null) return
       listed()
       opening = true
       tries += 1
@@ -2979,15 +3162,8 @@ export function ConversationScreen(
         .then(next => {
           opened = true
           if (live) {
-            attentionSession.current = draftOwner.beginAttention(
-              conversationId,
-              next
-            )
-            setAttentionRevision(value => value + 1)
-            answerArrived.current = true
+            begin(next)
             publishView(next)
-            readRevision.current ??=
-              next.conversation.preferences?.manualUnreadRevision ?? 0
             setFailed(false)
             const cut = jumping.current
             if (cut != null) jumpNow.current(cut.id, cut.attention)
@@ -3008,12 +3184,22 @@ export function ConversationScreen(
           event.conversationId === conversationId) ||
         event.type === 'conversations'
       ) {
+        const next = engine.view(conversationId)
         if (!opened) {
+          // A hold can begin, and end, before the chat has answered its opening.
+          const drawn = latestView.current
+          if (
+            next != null &&
+            (next.rereading === true ||
+              (drawn != null && (next.doubt ?? 0) > (drawn.doubt ?? 0)))
+          )
+            publishView(next)
           tryOpen()
           return
         }
-        const next = engine.view(conversationId)
-        if (next != null) {
+        if (next?.rereading === true) publishView(next)
+        else if (next != null) {
+          begin(next)
           const session = attentionSession.current
           if (
             foregroundHistory.current?.conversationId === conversationId &&
@@ -3028,9 +3214,13 @@ export function ConversationScreen(
         } else {
           draftOwner.forgetAttention(conversationId)
           attentionSession.current = undefined
-          showView(undefined)
+          publishView(undefined)
           setFailed(true)
           setMenu(undefined)
+          // Nothing reads it now. It is opened anew if the list brings it back.
+          opened = false
+          begun = false
+          gone = true
         }
       }
     })
@@ -3085,6 +3275,9 @@ export function ConversationScreen(
   useEffect(() => {
     if (
       attentionSession.current == null ||
+      // What was missed is in the engine before its rows are on show.
+      held ||
+      isHeld() ||
       props.active === false ||
       !documentActive ||
       !readableNow() ||
@@ -3111,16 +3304,18 @@ export function ConversationScreen(
     mentionChoosing,
     pinsOpen,
     reacting,
+    held,
     attentionRevision
   ])
   useEffect(() => {
     readRevision.current = undefined
-    const current = engine.view(conversationId)
+    const current = heldView()
     if (current == null) return
     readRevision.current =
       current.conversation.preferences?.manualUnreadRevision ?? 0
     if (
       attentionSession.current == null ||
+      isHeld() ||
       !paneActive.current ||
       !readableNow()
     )
@@ -3143,10 +3338,11 @@ export function ConversationScreen(
     lastAttentionOffset.current = offset
     const generation = ++visibilityGeneration.current
     const session = attentionSession.current
-    const raw = engine.view(conversationId)
+    const raw = heldView()
     if (
       session == null ||
       raw == null ||
+      isHeld() ||
       !session.complete ||
       props.active === false ||
       !documentActive ||
@@ -3211,6 +3407,7 @@ export function ConversationScreen(
         !session.complete ||
         initialFollow.current ||
         discovering.current ||
+        isHeld() ||
         menuReading.current != null
       )
         return
@@ -3231,7 +3428,7 @@ export function ConversationScreen(
             below.push(target.id)
           continue
         }
-        const current = engine.view(conversationId)
+        const current = heldView()
         if (
           current == null ||
           !attentionMessages(current, userId, session).some(
@@ -3271,11 +3468,13 @@ export function ConversationScreen(
   discoverPageNow.current = discoverPage
   useEffect(() => {
     const session = attentionSession.current
-    const raw = engine.view(conversationId)
+    const raw = heldView()
     if (
       session == null ||
       raw == null ||
       view == null ||
+      held ||
+      isHeld() ||
       props.active === false ||
       discovering.current
     )
@@ -3310,7 +3509,7 @@ export function ConversationScreen(
       generation !== historyGeneration.current ||
       !mounted.current ||
       !paneActive.current ||
-      engine.view(conversationId) == null
+      heldView() == null
     discovering.current = true
     const resumed = resuming.current && attentionShown.current
     resuming.current = false
@@ -3325,7 +3524,7 @@ export function ConversationScreen(
       conversationId,
       userId,
       session,
-      view: engine.view.bind(engine),
+      view: heldView,
       loadEarlier: async () => await discoverPageNow.current(cancelled),
       cancelled
     })
@@ -3345,6 +3544,12 @@ export function ConversationScreen(
       })
       .finally(() => {
         discovering.current = false
+        // Cut off by a hold, it starts again at its end, the strip as it was.
+        if (isHeld()) {
+          resuming.current = true
+          setAttentionRevision(value => value + 1)
+          return
+        }
         if (mounted.current && paneActive.current) {
           if (!more) setAttentionLoading(false)
           refreshAttention.current()
@@ -3354,7 +3559,15 @@ export function ConversationScreen(
           }
         }
       })
-  }, [view, engine, conversationId, userId, props.active, attentionRevision])
+  }, [
+    view,
+    held,
+    engine,
+    conversationId,
+    userId,
+    props.active,
+    attentionRevision
+  ])
   const run = useCallback(
     (work: () => Promise<unknown>, failure = lstrings.chat_send_failed) => {
       setError(undefined)
@@ -3366,6 +3579,7 @@ export function ConversationScreen(
     []
   )
 
+  const sendNow = useRef(() => {})
   const shortcutRevision = useRef(0)
   const shortcutsActive =
     props.active !== false &&
@@ -3392,7 +3606,9 @@ export function ConversationScreen(
   }, [conversationId, discardEdit, draftOwner])
   useEffect(() => {
     if (editing == null || view == null || props.active === false) return
-    const raw = engine.view(conversationId)
+    // An edit is judged by the whole conversation, once that is on show.
+    if (held || isHeld()) return
+    const raw = heldView()
     if (raw == null) return
     const target = raw.messages.find(message => message.id === editing.id)
     // An older original may still be outside the loaded page on reopening.
@@ -3408,6 +3624,7 @@ export function ConversationScreen(
     }
   }, [
     view,
+    held,
     editing,
     conversationId,
     engine,
@@ -3415,6 +3632,19 @@ export function ConversationScreen(
     cancelEditing,
     savingEdit
   ])
+  // A post that nobody heard the end of has arrived: its draft is done.
+  const arrived = useRef(() => draftOwner.arrived(conversationId, []))
+  arrived.current = () => {
+    const how = draftOwner.arrived(conversationId, heldView()?.messages ?? [])
+    if (how === 'sent') draftPreview.sent()
+    if (how != null && props.draftOwner == null)
+      props.onDraftChange?.(draftOwner.draft(conversationId))
+    return how
+  }
+  useEffect(() => {
+    // With its row, not before it.
+    if (view != null && !held && !isHeld()) arrived.current()
+  }, [view, held, error, submissionPhase])
   const banner =
     view?.composer === 'closed'
       ? lstrings.chat_closed_notice
@@ -3533,7 +3763,7 @@ export function ConversationScreen(
   if (view == null) return screen(null)
 
   const send = (): void => {
-    const current = engine.view(conversationId)
+    const current = heldView()
     if (current?.composer !== 'enabled') return
     if (
       !sendAllowed({
@@ -3555,27 +3785,30 @@ export function ConversationScreen(
       let members = current.members
       if (submitted.editing != null) {
         const targetId = submitted.editing.id
-        let latest = engine.view(conversationId)
-        let original = latest?.messages.find(message => message.id === targetId)
-        if (original == null) {
-          const cancelled = (): boolean =>
-            !mounted.current ||
-            !paneActive.current ||
-            !draftOwner.ownsSubmission(conversationId, submission) ||
-            engine.view(conversationId)?.composer !== 'enabled'
-          await findOriginal(
-            {
-              view: engine.view.bind(engine),
-              loadEarlier: async () => await discoverPage(cancelled)
-            },
-            conversationId,
-            targetId,
-            cancelled
-          )
-          if (cancelled()) throw new AttentionCancelled()
-          latest = engine.view(conversationId)
-          original = latest?.messages.find(message => message.id === targetId)
-        }
+        const look = (): MessageView | undefined =>
+          heldView()?.messages.find(message => message.id === targetId)
+        const cancelled = (): boolean =>
+          !mounted.current ||
+          !paneActive.current ||
+          !draftOwner.ownsSubmission(conversationId, submission) ||
+          heldView()?.composer !== 'enabled'
+        // Found in the whole conversation, whatever a hold cuts short.
+        if (isHeld() || look() == null)
+          await outsideHold(async () => {
+            if (look() != null) return
+            await findOriginal(
+              {
+                view: heldView,
+                loadEarlier: async () => await discoverPage(cancelled)
+              },
+              conversationId,
+              targetId,
+              cancelled
+            )
+            if (cancelled()) throw new AttentionCancelled()
+          }, cancelled)
+        const latest = heldView()
+        const original = look()
         if (
           latest == null ||
           original == null ||
@@ -3613,6 +3846,7 @@ export function ConversationScreen(
         return
       }
       const quote = {
+        ...(submission.postId == null ? {} : { replaces: submission.postId }),
         ...(preview == null ? {} : { preview }),
         ...(submitted.replyTo == null ? {} : { quoteId: submitted.replyTo.id }),
         ...(mentions.length === 0 ? {} : { mentions })
@@ -3648,9 +3882,19 @@ export function ConversationScreen(
       },
       (error: unknown) => {
         finish(false, error)
+        // The post it was to take the place of is in the chat: the new words
+        // are an edit of it, and are saved as one, as they were sent.
+        if (
+          error instanceof ChatPostStands &&
+          mounted.current &&
+          arrived.current() === 'edits' &&
+          textNow.current === submitted.text
+        )
+          sendNow.current()
       }
     )
   }
+  sendNow.current = send
 
   const onText = (next: string, change?: ComposerChange): void => {
     const before = textNow.current
@@ -3673,7 +3917,7 @@ export function ConversationScreen(
     const choosing =
       view.composer === 'enabled' &&
       props.active !== false &&
-      engine.view(conversationId)?.composer === 'enabled'
+      heldView()?.composer === 'enabled'
         ? mentionRequest(before, next, change)
         : undefined
     setMentionChoosing(choosing)
@@ -3687,7 +3931,7 @@ export function ConversationScreen(
     setText(next)
     readRevision.current =
       view.conversation.preferences?.manualUnreadRevision ?? 0
-    if (attentionSession.current != null && readableNow())
+    if (attentionSession.current != null && !isHeld() && readableNow())
       engine
         .markRead(conversationId, readRevision.current)
         .then(clearOnRead(conversationId))
@@ -3698,7 +3942,7 @@ export function ConversationScreen(
   }
 
   const chooseMention = (userId: string): void => {
-    const current = engine.view(conversationId)
+    const current = heldView()
     const member = current?.members.find(member => member.userId === userId)
     if (
       props.active === false ||
@@ -3734,7 +3978,7 @@ export function ConversationScreen(
   }
 
   const edit = (id: string): void => {
-    const current = engine.view(conversationId)
+    const current = heldView()
     const target = current?.messages.find(message => message.id === id)
     if (
       !mounted.current ||
@@ -3774,7 +4018,7 @@ export function ConversationScreen(
       replyNow.current != null ||
       sendingNow.current ||
       preparingNow.current > 0 ||
-      engine.view(conversationId)?.composer !== 'enabled'
+      heldView()?.composer !== 'enabled'
     const select = (page: ConversationView): boolean => {
       if (cancelled()) return false
       const target = page.messages.findLast(message =>
@@ -3784,8 +4028,8 @@ export function ConversationScreen(
       edit(target.id)
       return true
     }
-    run(async () => {
-      let current = engine.view(conversationId)
+    const search = async (): Promise<void> => {
+      let current = heldView()
       if (current == null || select(current)) return
       while (current.hasEarlier && !cancelled()) {
         const before = current
@@ -3801,11 +4045,14 @@ export function ConversationScreen(
         )
           return
       }
+    }
+    run(async () => {
+      await outsideHold(search, cancelled)
     }, lstrings.chat_message_unavailable)
   }
 
   const reply = (pressed: MessageView): void => {
-    const current = engine.view(conversationId)
+    const current = heldView()
     const original = current?.messages.find(
       message => message.id === pressed.id
     )
@@ -3824,7 +4071,7 @@ export function ConversationScreen(
   }
 
   const react = (message: MessageView, emoji: string, remove = false): void => {
-    const current = engine.view(conversationId)
+    const current = heldView()
     const target = current?.messages.find(item => item.id === message.id)
     if (
       target == null ||
@@ -3864,8 +4111,22 @@ export function ConversationScreen(
     menu == null || props.active === false
       ? undefined
       : view.messages.find(message => message.id === menu.id)
+  if (currentMenu != null && !menuGone)
+    menuDrawn.current = {
+      message: currentMenu,
+      actions: actionsFor(currentMenu, view),
+      view,
+      from
+    }
+  // Without its message, the menu is drawn as it last was, on its way out.
+  const drawnMenu =
+    menu == null ||
+    props.active === false ||
+    menuDrawn.current?.view.conversation.id !== conversationId
+      ? undefined
+      : menuDrawn.current
   const selectedFor = (action: MessageAction): MessageView | undefined => {
-    const current = engine.view(conversationId)
+    const current = heldView()
     const selected = current?.messages.find(message => message.id === menu?.id)
     if (
       props.active === false ||
@@ -4199,6 +4460,8 @@ export function ConversationScreen(
     <RestingRow rests={headerRests}>
       <View
         testID="chat-history-header"
+        // While the chat is read again it stands as it was, out of reach.
+        pointerEvents={held ? 'none' : 'auto'}
         onLayout={event => {
           historyHeader.current = event.nativeEvent.layout.height
           syncPositions()
@@ -4298,13 +4561,17 @@ export function ConversationScreen(
                 historyGeneration.current += 1
                 discoveryPaused.current = true
                 setAttentionLoading(false)
-                await loadOlder()
+                await outsideHold(async () => await loadOlder())
               })
             }}
           />
         </HeaderPiece>
         <HeaderPiece
-          shown={view.messages.length === 0 && !view.earlierLost}
+          shown={
+            view.messages.length === 0 &&
+            !view.earlierLost &&
+            view.rereading !== true
+          }
           gap={rowGap}
         >
           <Text style={[shared.muted, styles.empty]}>
@@ -4316,13 +4583,15 @@ export function ConversationScreen(
   )
   const historyFooterRow = (
     <RestingRow rests={resting === 'all'}>
-      <HistoryItems
-        items={notices.get(view.messages.length) ?? NO_NOTICES}
-        keyOf={keyOfNotice}
-        gapAbove={rowGap}
-      >
-        {renderNotice}
-      </HistoryItems>
+      <HeldContent hold={hold} from={from}>
+        <HistoryItems
+          items={notices.get(view.messages.length) ?? NO_NOTICES}
+          keyOf={keyOfNotice}
+          gapAbove={rowGap}
+        >
+          {renderNotice}
+        </HistoryItems>
+      </HeldContent>
     </RestingRow>
   )
   acts.current = {
@@ -4331,6 +4600,8 @@ export function ConversationScreen(
     react,
     rowPlaced,
     openLink: address => {
+      // A key reaches a hidden row on Android.
+      if (isHeld()) return
       props.onOpenLink?.(address).catch(() => {
         setError(lstrings.chat_link_failed)
       })
@@ -4343,6 +4614,7 @@ export function ConversationScreen(
     >
       <HistoryRow
         gap={rowGap}
+        from={cameIn.get(message)}
         arrives={() => {
           const until = arriving.current.get(message.id)
           arriving.current.delete(message.id)
@@ -4354,98 +4626,106 @@ export function ConversationScreen(
           growingRows.current.delete(message.id)
         }}
       >
-        <View
-          testID={`chat-message-row-${message.id}`}
-          ref={node => {
-            if (node == null) messageRefs.current.delete(message.id)
-            else messageRefs.current.set(message.id, node)
-          }}
-          collapsable={false}
-          onLayout={event => {
-            const { height } = event.nativeEvent.layout
-            // A row still growing in is as tall as the list sees it drawn.
-            if (height > 0 && !growingRows.current.has(message.id))
-              scroller.current?.reportRowHeight(message.id, height + rowGap)
-            acts.current?.rowPlaced(message.id)
-          }}
-        >
-          <HistoryItems
-            items={notices.get(index) ?? NO_NOTICES}
-            keyOf={keyOfNotice}
+        {hides => (
+          <View
+            testID={`chat-message-row-${message.id}`}
+            style={hides}
+            ref={node => {
+              if (node == null) messageRefs.current.delete(message.id)
+              else messageRefs.current.set(message.id, node)
+            }}
+            collapsable={false}
+            onLayout={event => {
+              const { height } = event.nativeEvent.layout
+              // A row still growing in is as tall as the list sees it drawn.
+              if (height > 0 && !growingRows.current.has(message.id))
+                scroller.current?.reportRowHeight(message.id, height + rowGap)
+              acts.current?.rowPlaced(message.id)
+            }}
           >
-            {renderNotice}
-          </HistoryItems>
-          <HistoryBubble
-            onOpenLink={address => {
-              acts.current?.openLink(address)
-            }}
-            bodyRef={node => {
-              if (node == null) bodyRefs.current.delete(message.id)
-              else bodyRefs.current.set(message.id, node)
-            }}
-            onBodyLayout={() => {
-              refreshAttention.current()
-            }}
-            message={message}
-            conversation={view.conversation}
-            members={view.members}
-            engine={engine}
-            files={files}
-            maxWidth={bubbleWidth}
-            swipes={swipe}
-            swipe={swipe && !savingEdit && view.composer === 'enabled'}
-            actions={actionsFor(message, view).filter(
-              action => !savingEdit || action !== 'reply'
-            )}
-            pinned={view.pins?.some(pin => pin.messageId === message.id)}
-            userId={userId}
-            onJump={id => {
-              acts.current?.jumpTo(id)
-            }}
-            highlighted={highlight === message.id}
-            gestureGeneration={gestureGeneration}
-            showSenderAvatar={endsIncomingRun(
-              view.messages,
-              index,
-              notices.has(index + 1)
-            )}
-            onLongPress={(pressed, anchor, source) => {
-              const current = latestView.current
-              if (current != null && actionsFor(pressed, current).length > 0) {
-                initialFollow.current = false
-                endGrowth()
-                stopEase.current()
-                const visible = readMessageScrollPosition(
-                  scroller.current,
-                  messageRefs.current
-                )
-                menuReading.current = {
-                  offset: visible?.offset ?? scrolled.current.offset,
-                  top: readableTop.current,
-                  anchor:
-                    visible?.anchor ?? readingAnchor(messagePositions.current)
+            <HistoryItems
+              items={notices.get(index) ?? NO_NOTICES}
+              keyOf={keyOfNotice}
+            >
+              {renderNotice}
+            </HistoryItems>
+            <HistoryBubble
+              onOpenLink={address => {
+                acts.current?.openLink(address)
+              }}
+              bodyRef={node => {
+                if (node == null) bodyRefs.current.delete(message.id)
+                else bodyRefs.current.set(message.id, node)
+              }}
+              onBodyLayout={() => {
+                refreshAttention.current()
+              }}
+              message={message}
+              conversation={view.conversation}
+              members={view.members}
+              engine={engine}
+              files={files}
+              maxWidth={bubbleWidth}
+              swipes={swipe}
+              swipe={swipe && !savingEdit && view.composer === 'enabled'}
+              actions={actionsFor(message, view).filter(
+                action => !savingEdit || action !== 'reply'
+              )}
+              pinned={view.pins?.some(pin => pin.messageId === message.id)}
+              userId={userId}
+              onJump={id => {
+                acts.current?.jumpTo(id)
+              }}
+              highlighted={highlight === message.id}
+              gestureGeneration={gestureGeneration}
+              showSenderAvatar={endsIncomingRun(
+                view.messages,
+                index,
+                notices.has(index + 1)
+              )}
+              onLongPress={(pressed, anchor, source) => {
+                const current = latestView.current
+                if (
+                  current != null &&
+                  actionsFor(pressed, current).length > 0
+                ) {
+                  initialFollow.current = false
+                  endGrowth()
+                  stopEase.current()
+                  const visible = readMessageScrollPosition(
+                    scroller.current,
+                    messageRefs.current
+                  )
+                  menuReading.current = {
+                    offset: visible?.offset ?? scrolled.current.offset,
+                    top: readableTop.current,
+                    anchor:
+                      visible?.anchor ?? readingAnchor(messagePositions.current)
+                  }
+                  scrolled.current.offset = menuReading.current.offset
+                  scrolled.current.anchor = menuReading.current.anchor
+                  scrolled.current.hasPosition = true
+                  scrolled.current.followNewest = false
+                  atBottom.current = false
+                  menuDrawn.current = undefined
+                  setMenuGone(false)
+                  setMenu(pressed)
+                  setMenuAnchor(anchor)
+                  setMenuSource(source)
                 }
-                scrolled.current.offset = menuReading.current.offset
-                scrolled.current.anchor = menuReading.current.anchor
-                scrolled.current.hasPosition = true
-                scrolled.current.followNewest = false
-                atBottom.current = false
-                setMenu(pressed)
-                setMenuAnchor(anchor)
-                setMenuSource(source)
-              }
-            }}
-            onReact={pressed => {
-              setReacting(pressed)
-            }}
-            onReply={pressed => {
-              acts.current?.reply(pressed)
-            }}
-            onToggleReaction={(pressed, emoji, mine) => {
-              acts.current?.react(pressed, emoji, mine)
-            }}
-          />
-        </View>
+              }}
+              onReact={pressed => {
+                setReacting(pressed)
+              }}
+              onReply={pressed => {
+                acts.current?.reply(pressed)
+              }}
+              onToggleReaction={(pressed, emoji, mine) => {
+                acts.current?.react(pressed, emoji, mine)
+              }}
+            />
+          </View>
+        )}
       </HistoryRow>
     </RestingRow>
   )
@@ -4501,6 +4781,8 @@ export function ConversationScreen(
             <PinnedMessageSummary
               pins={view.pins ?? []}
               messages={view.messages}
+              hold={hold}
+              from={from}
               appear={answered.current}
               onHeight={height => {
                 // Its whole height, known before it has grown to it. A
@@ -4525,304 +4807,185 @@ export function ConversationScreen(
           testID="chat-history-frame"
           style={[styles.history, historyMotion.style]}
         >
-          <ChatHistoryList
-            testID="chat-message-history"
-            listRef={scroller}
-            data={view.messages}
-            keyOf={keyOfMessage}
-            renderItem={renderRow}
-            extraData={rowContext}
-            header={historyHeaderRow}
-            footer={historyFooterRow}
-            alwaysRender={alwaysRender}
-            initialScroll={initialScroll.current}
-            estimatedItemSize={theme.rem(4)}
-            // The history fills the window behind its overlays.
-            estimatedListSize={window}
-            drawDistance={theme.rem(24)}
-            onPositions={syncPositions}
-            onPlaced={holdRecovered}
-            onExtent={by => {
-              // A step of what grows at the end, before the frame is painted:
-              // the content's own size is only told a frame later.
-              if (
-                Platform.OS === 'web' &&
-                mounted.current &&
-                paneActive.current &&
-                !initialFollow.current &&
-                followsNewest()
-              ) {
-                // Only one who was at the end until this step is taken along.
-                const at = readMessageScrollPosition(
-                  scroller.current,
-                  new Map()
-                )
-                if (at?.geometry == null) return
-                const { content, height } = at.geometry
-                const short = content - height - at.offset - by
-                if (short > FOLLOW_THRESHOLD) return
-                followEnd()
-                // One a little short of the end is eased there as well.
-                if (growing.current == null && !reducedNow.current && short > 1)
-                  slideHistory.current(short)
-              }
-            }}
-            keyboard={keyboard.listProps}
-            style={styles.fill}
-            contentContainerStyle={[
-              styles.messages,
-              {
-                paddingTop: viewport.contentTop - rowGap,
-                paddingBottom: keyboard.endPadding(contentBottom),
-                paddingLeft: Math.max(margin, insets.left),
-                paddingRight: Math.max(margin, insets.right)
-              }
-            ]}
-            keyboardShouldPersistTaps="handled"
-            onTouchStart={() => {
-              if (Platform.OS === 'android')
-                touchFirst.current = latestView.current?.messages[0]?.id
-            }}
-            onTouchEnd={() => {
-              touchFirst.current = undefined
-              if (Platform.OS !== 'web' && attachmentPanel)
-                setComposerPicker(undefined)
-            }}
-            onTouchCancel={() => {
-              touchFirst.current = undefined
-            }}
-            onScroll={event => {
-              const { x = 0, y } = event.nativeEvent.contentOffset
-              const content = event.nativeEvent.contentSize?.height ?? 0
-              const first = latestView.current?.messages[0]?.id
-              const previous = gestureOffset.current
-              const moved = x !== previous.x || y !== previous.y
-              if (Platform.OS === 'android' && moved) {
-                // A page that landed during this touch moves the list again as
-                // its rows measure; a following reader's end scroll grows the
-                // content by as much, but below the rows, so it never counts.
-                const following =
-                  initialFollow.current ||
-                  headingToLatest.current ||
-                  scrolled.current.followNewest ||
-                  atBottom.current
-                listMovedItself.current =
-                  content !== previous.content &&
-                  Math.abs(y - previous.y - (content - previous.content)) <= 1
-                movedUp.current = y < previous.y && !listMovedItself.current
-                listHeldRows.current =
-                  listMovedItself.current &&
-                  (first !== previous.first ||
-                    (touchFirst.current !== undefined &&
-                      first !== touchFirst.current &&
-                      !following))
-              }
-              // Web motion is observed before RNW throttles notifications.
-              // Native packets cancel on actual motion or uncertain coordinates,
-              // except Android's list holding the rows still for an older page.
-              if (
-                Platform.OS !== 'web' &&
-                (!Number.isFinite(x) ||
-                  !Number.isFinite(y) ||
-                  (moved &&
-                    !(Platform.OS === 'android' && listHeldRows.current)))
-              )
-                gestureGeneration.current += 1
-              gestureOffset.current = { x, y, content, first }
-              rememberNativeScroll(event)
-            }}
-            // A throttled Android stream need not send its last edge offset.
-            // End events carry the authoritative settled position.
-            onScrollEndDrag={event => {
-              rememberNativeScroll(event, 'drag')
-              keyboardDragStart.current = undefined
-            }}
-            onMomentumScrollEnd={event => {
-              rememberNativeScroll(event, 'momentum')
-            }}
-            onMomentumScrollBegin={() => {
-              // A wheel starts no drag on Android, only this momentum. The list's
-              // own momentum, after it held the rows still for an older page,
-              // is not the reader.
-              if (
-                Platform.OS === 'android' &&
-                (nativeMomentumFromDrag.current || !listHeldRows.current)
-              )
-                gestureGeneration.current += 1
-              // Its offset first, then this: a wheel or trackpad moving up away
-              // from the end is the reader leaving it. The list's own moves (a
-              // closing keyboard's frames, rows held still) start no momentum.
-              if (
-                Platform.OS === 'android' &&
-                !nativeMomentumFromDrag.current &&
-                movedUp.current &&
-                !scrolled.current.followNewest
-              ) {
-                endGrowth()
-                atBottom.current = false
-                syncLiveEdge()
-              }
-              if (
-                Platform.OS !== 'web' &&
-                mounted.current &&
-                paneActive.current &&
-                nativeMomentumFromDrag.current &&
-                nativeUserScroll.current !== 'drag'
-              ) {
-                nativeUserScroll.current = 'momentum'
-                userScrolled()
-              }
-            }}
-            onScrollBeginDrag={event => {
-              gestureGeneration.current += 1
-              if (
-                Platform.OS !== 'web' &&
-                mounted.current &&
-                paneActive.current
-              ) {
-                keyboardDragStart.current = viewport.softwareKeyboardOpen
-                  ? (event?.nativeEvent.contentOffset.y ??
-                    gestureOffset.current.y)
-                  : undefined
-                nativeUserScroll.current = 'drag'
-                nativeMomentumFromDrag.current = true
-                userScrolled()
-              }
-            }}
-            onLayout={event => {
-              if (!mounted.current || !paneActive.current) return
-              if (scrolled.current.width !== event.nativeEvent.layout.width) {
-                widthRevision.current += 1
-                if (restoringAnchor.current) restoreAnchorDirty.current = true
-              }
-              scrolled.current.width = event.nativeEvent.layout.width
-              scrolled.current.height = event.nativeEvent.layout.height
-              awaitingWidthLayout.current = false
-              acknowledgeInitialFollow()
-              if (
-                restoreTarget.current != null &&
-                restoreAnchor.current == null &&
-                widthLayoutReady()
-              )
-                scroller.current?.scrollTo({
-                  y: restoreTarget.current,
-                  animated: false
-                })
-              restoreReadingAnchor()
-            }}
-            onContentSizeChange={(width, contentHeight) => {
-              if (!mounted.current) return
-              if (!paneActive.current && growing.current == null) return
-              // The reader's extent includes the end clearance wherever the
-              // platform keeps it: content padding, or the scroll view's inset.
-              const height = contentHeight + insetOutsideContent(contentBottom)
-              // The content changed: a reader held for the end inset stays
-              // where the list put it.
-              if (height !== scrolled.current.content)
-                heldShort.current = undefined
-              if (scrolled.current.contentWidth !== width) {
-                widthRevision.current += 1
-                if (restoringAnchor.current) restoreAnchorDirty.current = true
-              }
-              scrolled.current.contentWidth = width
-              if (growing.current != null) {
-                scrolled.current.content = height
-                holdGrowth()
-                followGrowth.current()
-                return
-              }
-              acknowledgeInitialFollow()
-              const background = backgroundReading.current
-              if (background != null) {
-                scrolled.current.content = height
+          <HeldRowsProvider value={heldRows}>
+            <ChatHistoryList
+              testID="chat-message-history"
+              listRef={scroller}
+              data={view.messages}
+              keyOf={keyOfMessage}
+              renderItem={renderRow}
+              extraData={rowContext}
+              header={historyHeaderRow}
+              footer={historyFooterRow}
+              alwaysRender={alwaysRender}
+              initialScroll={initialScroll.current}
+              estimatedItemSize={theme.rem(4)}
+              // The history fills the window behind its overlays.
+              estimatedListSize={window}
+              drawDistance={theme.rem(24)}
+              onPositions={syncPositions}
+              onPlaced={holdRecovered}
+              onExtent={by => {
+                // A step of what grows at the end, before the frame is painted:
+                // the content's own size is only told a frame later.
                 if (
-                  (initialFollow.current ||
-                    scrolled.current.followNewest ||
-                    atBottom.current) &&
-                  menuReading.current == null
-                )
-                  followEnd()
-                return
-              }
-              if (prepend.current != null) {
-                const previous = prepend.current
-                const firstSeq = view.messages[0]?.seq
-                if (
-                  firstSeq != null &&
-                  (previous.firstSeq == null || firstSeq < previous.firstSeq)
+                  Platform.OS === 'web' &&
+                  mounted.current &&
+                  paneActive.current &&
+                  !initialFollow.current &&
+                  followsNewest()
                 ) {
-                  prepend.current = undefined
-                  scrolled.current.content = height
-                  // The list holds the first visible row in the commit that
-                  // added the page (the browser's list itself, a phone's scroll
-                  // view natively), before this later notification; an offset
-                  // from it would move that reader again. Only a reader with no
-                  // row in view is placed by the content's growth.
+                  // Only one who was at the end until this step is taken along.
+                  const at = readMessageScrollPosition(
+                    scroller.current,
+                    new Map()
+                  )
+                  if (at?.geometry == null) return
+                  const { content, height } = at.geometry
+                  const short = content - height - at.offset - by
+                  if (short > FOLLOW_THRESHOLD) return
+                  followEnd()
+                  // One a little short of the end is eased there as well.
                   if (
-                    previous.anchor == null ||
-                    measuringJump.current != null
-                  ) {
-                    const target = rememberPosition(
-                      Math.max(0, previous.offset + height - previous.content)
-                    )
-                    scroller.current?.scrollTo({ y: target, animated: false })
-                  }
-                  if (
-                    previous.anchor != null &&
-                    measuringJump.current == null
-                  ) {
-                    const anchor = previous.anchor
-                    const generation = jumpGeneration.current
-                    const cancelled = (): boolean =>
-                      generation !== jumpGeneration.current ||
-                      !mounted.current ||
-                      !paneActive.current ||
-                      engine.view(conversationId) == null
-                    historyRestorations.current += 1
-                    // Total height also includes quote/image changes below the
-                    // reader. Preserve the same existing row's viewport position.
-                    measurePosition(anchor.id, cancelled)
-                      .then(y => {
-                        if (y == null || cancelled()) return
-                        const measured = rememberPosition(
-                          Math.max(0, y - anchor.relativeY),
-                          anchor
-                        )
-                        scroller.current?.scrollTo({
-                          y: measured,
-                          animated: false
-                        })
-                      })
-                      .catch(() => undefined)
-                      .finally(() => {
-                        historyRestorations.current -= 1
-                      })
-                  }
-                  return
+                    growing.current == null &&
+                    !reducedNow.current &&
+                    short > 1
+                  )
+                    slideHistory.current(short)
                 }
-                // An appended post or a layout pass is not an older page.
-                // Exclude its height from the eventual prepend compensation.
-                restoreExhaustedPage()
-                previous.content = height
-              }
-              const held = menuReading.current
-              if (held != null) {
-                scrolled.current.content = height
-                if (held.anchor != null) {
-                  restoreAnchor.current = held.anchor
-                  restoreReadingAnchor()
-                } else
-                  scroller.current?.scrollTo({
-                    y: held.offset,
-                    animated: false
-                  })
-                return
-              }
-              if (
-                restoreTarget.current != null ||
-                restoreAnchor.current != null
-              ) {
-                scrolled.current.content = height
+              }}
+              keyboard={keyboard.listProps}
+              style={styles.fill}
+              contentContainerStyle={[
+                styles.messages,
+                {
+                  paddingTop: viewport.contentTop - rowGap,
+                  paddingBottom: keyboard.endPadding(contentBottom),
+                  paddingLeft: Math.max(margin, insets.left),
+                  paddingRight: Math.max(margin, insets.right)
+                }
+              ]}
+              keyboardShouldPersistTaps="handled"
+              onTouchStart={() => {
+                if (Platform.OS === 'android')
+                  touchFirst.current = latestView.current?.messages[0]?.id
+              }}
+              onTouchEnd={() => {
+                touchFirst.current = undefined
+                if (Platform.OS !== 'web' && attachmentPanel)
+                  setComposerPicker(undefined)
+              }}
+              onTouchCancel={() => {
+                touchFirst.current = undefined
+              }}
+              onScroll={event => {
+                const { x = 0, y } = event.nativeEvent.contentOffset
+                const content = event.nativeEvent.contentSize?.height ?? 0
+                const first = latestView.current?.messages[0]?.id
+                const previous = gestureOffset.current
+                const moved = x !== previous.x || y !== previous.y
+                if (Platform.OS === 'android' && moved) {
+                  // A page that landed during this touch moves the list again as
+                  // its rows measure; a following reader's end scroll grows the
+                  // content by as much, but below the rows, so it never counts.
+                  const following =
+                    initialFollow.current ||
+                    headingToLatest.current ||
+                    scrolled.current.followNewest ||
+                    atBottom.current
+                  listMovedItself.current =
+                    content !== previous.content &&
+                    Math.abs(y - previous.y - (content - previous.content)) <= 1
+                  movedUp.current = y < previous.y && !listMovedItself.current
+                  listHeldRows.current =
+                    listMovedItself.current &&
+                    (first !== previous.first ||
+                      (touchFirst.current !== undefined &&
+                        first !== touchFirst.current &&
+                        !following))
+                }
+                // Web motion is observed before RNW throttles notifications.
+                // Native packets cancel on actual motion or uncertain coordinates,
+                // except Android's list holding the rows still for an older page.
+                if (
+                  Platform.OS !== 'web' &&
+                  (!Number.isFinite(x) ||
+                    !Number.isFinite(y) ||
+                    (moved &&
+                      !(Platform.OS === 'android' && listHeldRows.current)))
+                )
+                  gestureGeneration.current += 1
+                gestureOffset.current = { x, y, content, first }
+                rememberNativeScroll(event)
+              }}
+              // A throttled Android stream need not send its last edge offset.
+              // End events carry the authoritative settled position.
+              onScrollEndDrag={event => {
+                rememberNativeScroll(event, 'drag')
+                keyboardDragStart.current = undefined
+              }}
+              onMomentumScrollEnd={event => {
+                rememberNativeScroll(event, 'momentum')
+              }}
+              onMomentumScrollBegin={() => {
+                // A wheel starts no drag on Android, only this momentum. The list's
+                // own momentum, after it held the rows still for an older page,
+                // is not the reader.
+                if (
+                  Platform.OS === 'android' &&
+                  (nativeMomentumFromDrag.current || !listHeldRows.current)
+                )
+                  gestureGeneration.current += 1
+                // Its offset first, then this: a wheel or trackpad moving up away
+                // from the end is the reader leaving it. The list's own moves (a
+                // closing keyboard's frames, rows held still) start no momentum.
+                if (
+                  Platform.OS === 'android' &&
+                  !nativeMomentumFromDrag.current &&
+                  movedUp.current &&
+                  !scrolled.current.followNewest
+                ) {
+                  endGrowth()
+                  atBottom.current = false
+                  syncLiveEdge()
+                }
+                if (
+                  Platform.OS !== 'web' &&
+                  mounted.current &&
+                  paneActive.current &&
+                  nativeMomentumFromDrag.current &&
+                  nativeUserScroll.current !== 'drag'
+                ) {
+                  nativeUserScroll.current = 'momentum'
+                  userScrolled()
+                }
+              }}
+              onScrollBeginDrag={event => {
+                gestureGeneration.current += 1
+                if (
+                  Platform.OS !== 'web' &&
+                  mounted.current &&
+                  paneActive.current
+                ) {
+                  keyboardDragStart.current = viewport.softwareKeyboardOpen
+                    ? (event?.nativeEvent.contentOffset.y ??
+                      gestureOffset.current.y)
+                    : undefined
+                  nativeUserScroll.current = 'drag'
+                  nativeMomentumFromDrag.current = true
+                  userScrolled()
+                }
+              }}
+              onLayout={event => {
+                if (!mounted.current || !paneActive.current) return
+                if (scrolled.current.width !== event.nativeEvent.layout.width) {
+                  widthRevision.current += 1
+                  if (restoringAnchor.current) restoreAnchorDirty.current = true
+                }
+                scrolled.current.width = event.nativeEvent.layout.width
+                scrolled.current.height = event.nativeEvent.layout.height
+                awaitingWidthLayout.current = false
+                acknowledgeInitialFollow()
                 if (
                   restoreTarget.current != null &&
                   restoreAnchor.current == null &&
@@ -4833,38 +4996,183 @@ export function ConversationScreen(
                     animated: false
                   })
                 restoreReadingAnchor()
-                return
-              }
-              if (measuringJump.current != null) {
+              }}
+              onContentSizeChange={(width, contentHeight) => {
+                if (!mounted.current) return
+                if (!paneActive.current && growing.current == null) return
+                // The reader's extent includes the end clearance wherever the
+                // platform keeps it: content padding, or the scroll view's inset.
+                const height =
+                  contentHeight + insetOutsideContent(contentBottom)
+                // The content changed: a reader held for the end inset stays
+                // where the list put it.
+                if (height !== scrolled.current.content)
+                  heldShort.current = undefined
+                if (scrolled.current.contentWidth !== width) {
+                  widthRevision.current += 1
+                  if (restoringAnchor.current) restoreAnchorDirty.current = true
+                }
+                scrolled.current.contentWidth = width
+                if (growing.current != null) {
+                  scrolled.current.content = height
+                  holdGrowth()
+                  followGrowth.current()
+                  return
+                }
+                acknowledgeInitialFollow()
+                const background = backgroundReading.current
+                if (background != null) {
+                  scrolled.current.content = height
+                  if (
+                    (initialFollow.current ||
+                      scrolled.current.followNewest ||
+                      atBottom.current) &&
+                    menuReading.current == null
+                  )
+                    followEnd()
+                  return
+                }
+                if (prepend.current != null) {
+                  const previous = prepend.current
+                  const firstSeq = view.messages[0]?.seq
+                  if (
+                    firstSeq != null &&
+                    (previous.firstSeq == null || firstSeq < previous.firstSeq)
+                  ) {
+                    prepend.current = undefined
+                    scrolled.current.content = height
+                    // The list holds the first visible row in the commit that
+                    // added the page (the browser's list itself, a phone's scroll
+                    // view natively), before this later notification; an offset
+                    // from it would move that reader again. Only a reader with no
+                    // row in view is placed by the content's growth.
+                    if (
+                      previous.anchor == null ||
+                      measuringJump.current != null
+                    ) {
+                      const target = rememberPosition(
+                        Math.max(0, previous.offset + height - previous.content)
+                      )
+                      scroller.current?.scrollTo({ y: target, animated: false })
+                    }
+                    if (
+                      previous.anchor != null &&
+                      measuringJump.current == null
+                    ) {
+                      const anchor = previous.anchor
+                      const generation = jumpGeneration.current
+                      const cancelled = (): boolean =>
+                        generation !== jumpGeneration.current ||
+                        !mounted.current ||
+                        !paneActive.current ||
+                        heldView() == null
+                      historyRestorations.current += 1
+                      // Total height also includes quote/image changes below the
+                      // reader. Preserve the same existing row's viewport position.
+                      measurePosition(anchor.id, cancelled)
+                        .then(y => {
+                          if (y == null || cancelled()) return
+                          const measured = rememberPosition(
+                            Math.max(0, y - anchor.relativeY),
+                            anchor
+                          )
+                          scroller.current?.scrollTo({
+                            y: measured,
+                            animated: false
+                          })
+                        })
+                        .catch(() => undefined)
+                        .finally(() => {
+                          historyRestorations.current -= 1
+                        })
+                    }
+                    return
+                  }
+                  // An appended post or a layout pass is not an older page.
+                  // Exclude its height from the eventual prepend compensation.
+                  restoreExhaustedPage()
+                  previous.content = height
+                }
+                const held = menuReading.current
+                if (held != null) {
+                  scrolled.current.content = height
+                  if (held.anchor != null) {
+                    restoreAnchor.current = held.anchor
+                    restoreReadingAnchor()
+                  } else
+                    scroller.current?.scrollTo({
+                      y: held.offset,
+                      animated: false
+                    })
+                  return
+                }
+                if (
+                  restoreTarget.current != null ||
+                  restoreAnchor.current != null
+                ) {
+                  scrolled.current.content = height
+                  if (
+                    restoreTarget.current != null &&
+                    restoreAnchor.current == null &&
+                    widthLayoutReady()
+                  )
+                    scroller.current?.scrollTo({
+                      y: restoreTarget.current,
+                      animated: false
+                    })
+                  restoreReadingAnchor()
+                  return
+                }
+                if (measuringJump.current != null) {
+                  scrolled.current.content = height
+                  return
+                }
+                const { offset, content } = scrolled.current
+                // At the bottom of what was there before it grew (or asked to
+                // go there by a send): follow it down.
+                const following =
+                  initialFollow.current ||
+                  atBottom.current ||
+                  content === 0 ||
+                  offset + scrolled.current.height >= content - 48
                 scrolled.current.content = height
-                return
-              }
-              const { offset, content } = scrolled.current
-              // At the bottom of what was there before it grew (or asked to
-              // go there by a send): follow it down.
-              const following =
-                initialFollow.current ||
-                atBottom.current ||
-                content === 0 ||
-                offset + scrolled.current.height >= content - 48
-              scrolled.current.content = height
-              // Keep following on web and Android when a card grows again before
-              // the previous end scroll arrives. User scrolling clears this flag.
-              atBottom.current =
-                following &&
-                (Platform.OS === 'web' ||
-                  Platform.OS === 'android' ||
-                  initialFollow.current)
-              if (following) {
-                if (content !== 0 && height !== content) holdGrowth()
-                followGrowth.current()
-              } else recaptureLiveAnchor()
-            }}
-          />
+                // Keep following on web and Android when a card grows again before
+                // the previous end scroll arrives. User scrolling clears this flag.
+                atBottom.current =
+                  following &&
+                  (Platform.OS === 'web' ||
+                    Platform.OS === 'android' ||
+                    initialFollow.current)
+                if (following) {
+                  if (content !== 0 && height !== content) holdGrowth()
+                  followGrowth.current()
+                } else recaptureLiveAnchor()
+              }}
+            />
+          </HeldRowsProvider>
+          <ChatScale
+            shown={heldLong}
+            from={1}
+            fadesIn
+            style={[
+              styles.reading,
+              { top: viewport.readableTop + theme.rem(theme.spaceLgRem) }
+            ]}
+          >
+            <Text
+              testID="chat-history-reading"
+              style={[shared.muted, styles.readingWords]}
+              accessibilityLiveRegion="polite"
+            >
+              {lstrings.common_loading}
+            </Text>
+          </ChatScale>
         </Animated.View>
         <ChatAttentionControl
           latest={!atLiveEdge}
           count={attentionCount}
+          hold={hold}
+          from={from}
           loading={attentionLoading}
           failed={attentionFailed}
           disabled={resolvingJump}
@@ -5048,9 +5356,11 @@ export function ConversationScreen(
             resizes
           >
             <ChatCrossfade id={typing.length > 0 ? typingWords : undefined}>
-              <Text style={shared.small} accessibilityLiveRegion="polite">
-                {typingWords}
-              </Text>
+              <HeldContent hold={hold} from={from}>
+                <Text style={shared.small} accessibilityLiveRegion="polite">
+                  {typingWords}
+                </Text>
+              </HeldContent>
             </ChatCrossfade>
           </Reveal>
           <Reveal key={`${conversationId}:reported`} shown={reported} resizes>
@@ -5083,6 +5393,7 @@ export function ConversationScreen(
               onRead={() => {
                 if (
                   attentionSession.current == null ||
+                  isHeld() ||
                   props.active === false ||
                   !readableNow() ||
                   isRestoringPopupFocus()
@@ -5120,7 +5431,9 @@ export function ConversationScreen(
                           view.messages.find(
                             message => message.id === replyTo.id
                           )
-                        )
+                        ),
+                        hold,
+                        from
                       }
                     : undefined
               }
@@ -5185,37 +5498,44 @@ export function ConversationScreen(
             }}
           />
         )}
-      {currentMenu != null && (
+      {drawnMenu != null && (
         <MessageMenu
-          message={currentMenu}
+          key={drawnMenu.message.id}
+          message={drawnMenu.message}
           onSafetyAction={action => {
-            setSafetyAction({ message: currentMenu, action })
+            setSafetyAction({ message: drawnMenu.message, action })
           }}
-          actions={actionsFor(currentMenu, view)}
+          actions={drawnMenu.actions}
           desktop={isFinePointer() && menuAnchor != null}
           anchor={menuAnchor}
           source={menuSource}
+          held={held}
+          gone={menuGone || currentMenu == null}
           selected={
-            <MessageBubble
-              message={currentMenu}
-              conversation={view.conversation}
-              members={view.members}
-              engine={engine}
-              files={files}
-              maxWidth={Math.min(
-                bubbleWidth,
-                menuSource?.bounds.width ?? bubbleWidth
-              )}
-              swipe={false}
-              selected
-              pictures={menuSource?.pictures?.()}
-              actions={[]}
-              userId={userId}
-              pinned={view.pins?.some(pin => pin.messageId === currentMenu.id)}
-              onLongPress={() => {}}
-              onReply={() => {}}
-              onToggleReaction={() => {}}
-            />
+            <HeldContent hold={hold} from={drawnMenu.from}>
+              <MessageBubble
+                message={drawnMenu.message}
+                conversation={drawnMenu.view.conversation}
+                members={drawnMenu.view.members}
+                engine={engine}
+                files={files}
+                maxWidth={Math.min(
+                  bubbleWidth,
+                  menuSource?.bounds.width ?? bubbleWidth
+                )}
+                swipe={false}
+                selected
+                pictures={menuSource?.pictures?.()}
+                actions={[]}
+                userId={userId}
+                pinned={drawnMenu.view.pins?.some(
+                  pin => pin.messageId === drawnMenu.message.id
+                )}
+                onLongPress={() => {}}
+                onReply={() => {}}
+                onToggleReaction={() => {}}
+              />
+            </HeldContent>
           }
           onClose={() => {
             setMenu(undefined)
@@ -5258,7 +5578,11 @@ export function ConversationScreen(
           onCopy={async () => {
             const selected = selectedFor('copy')
             if (selected == null) throw new Error('Message unavailable')
-            await copyChatText(selected.body)
+            const from = hold.current()
+            await copyChatText(
+              selected.body,
+              () => mounted.current && !isHeld() && hold.current() === from
+            )
           }}
           onPin={pinned => {
             const selected = selectedFor(pinned ? 'pin' : 'unpin')
@@ -5287,7 +5611,12 @@ export function ConversationScreen(
       {safetyAction != null && (
         <ChatBlockConfirmation
           key={`${conversationId}:${safetyAction.message.id}:${safetyAction.action}`}
-          name={safetyAction.message.senderName ?? lstrings.chat_former_member}
+          name={
+            // The engine never withholds who is in the chat.
+            view.members.find(
+              member => member.userId === safetyAction.message.senderUserId
+            )?.shortName ?? lstrings.chat_former_member
+          }
           action={safetyAction.action}
           onClose={() => {
             setSafetyAction(undefined)
@@ -5314,6 +5643,8 @@ export function ConversationScreen(
         <PinnedMessages
           pins={view.pins ?? []}
           messages={view.messages}
+          hold={hold}
+          from={from}
           onJump={jumpTo}
           onClose={() => {
             setPinsOpen(false)
@@ -5381,6 +5712,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     flex: 1,
     minHeight: 0
   },
+  reading: { position: 'absolute', left: 0, right: 0, pointerEvents: 'none' },
+  readingWords: { textAlign: 'center' },
   fill: {
     flex: 1,
     gap: theme.rem(theme.spaceSmRem)

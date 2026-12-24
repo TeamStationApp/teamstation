@@ -52,8 +52,9 @@ export interface ChatFaultRelay {
 /** The `RuleSpec` the relay sends to `PUT rules`: only the classes and actions it uses. */
 export interface RuleBody extends RuleSpec {
   person: string
-  conversation: string
-  class: 'send' | 'history-page' | 'epochs' | 'epoch-post'
+  /** Absent for a class whose path names no conversation. */
+  conversation?: string
+  class: 'send' | 'history-page' | 'epochs' | 'epoch-post' | 'attachment-part'
   action: 'fail' | 'empty' | 'hold-then-release' | 'hold-then-fail'
   times: number
   holdMs?: number
@@ -94,6 +95,20 @@ const ACTIONS: Record<
   },
   'pending-success': {
     class: 'send',
+    now: undefined,
+    held: 'hold-then-release',
+    mode: 'success'
+  },
+  // A file's upload has no limit of its own, so a send stays pending for as
+  // long as a phone takes over what it does meanwhile.
+  'pending-upload-failure': {
+    class: 'attachment-part',
+    now: 'fail',
+    held: 'hold-then-fail',
+    mode: 'failure'
+  },
+  'pending-upload-success': {
+    class: 'attachment-part',
     now: undefined,
     held: 'hold-then-release',
     mode: 'success'
@@ -185,7 +200,9 @@ export function relayRule(
   const times = spec.times ?? 1
   const rule: RuleBody = {
     person: actor.userId,
-    conversation: actor.conversationId,
+    ...(spec.class === 'attachment-part'
+      ? {}
+      : { conversation: actor.conversationId }),
     class: spec.class,
     action: verb,
     times

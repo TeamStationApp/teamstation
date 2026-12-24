@@ -21,6 +21,7 @@ import { memberIdentity } from './chatIdentityModel'
 import { ChatOverlayHost } from './ChatOverlayHost'
 import { ChatRow } from './ChatRow'
 import { getChatStyles } from './chatStyles'
+import { uncertainDelivery, UnconfirmedChatBlock } from './engine/context'
 
 const NOBODY: ChatBlock[] = []
 
@@ -186,7 +187,19 @@ export function BlockedPeople(props: {
               onConfirm={async () => {
                 const owner = lifetime.current
                 const version = ++generation.current
-                const rows = await client.setChatBlock(selected.userId, false)
+                const rows = await client
+                  .setChatBlock(selected.userId, false)
+                  .catch((error: unknown) => {
+                    if (!uncertainDelivery(error)) throw error
+                    // The list says whether it was saved, here as in the card.
+                    if (owner === lifetime.current) refresh()
+                    throw new UnconfirmedChatBlock(error, async () => {
+                      const people = await client.chatBlocks()
+                      return !people.some(
+                        person => person.userId === selected.userId
+                      )
+                    })
+                  })
                 if (owner !== lifetime.current) return
                 // One overtaken by another read asks again, the list staying
                 // until the answer comes.

@@ -966,6 +966,8 @@ export const enUs = {
   chat_unblock_detail:
     'Their messages will be visible again, and they can message you directly. They will not be notified.',
   chat_block_failed: 'That did not save. Check your connection and try again.',
+  chat_block_unknown:
+    'No answer yet, so this may or may not have saved. It closes by itself once it has.',
   chat_report_and_block: 'Report and Block',
   chat_blocked_people: 'Blocked people',
   chat_blocked_people_detail: 'Manage the people you have blocked in chat.',

@@ -577,7 +577,8 @@ const PHOTO = new Set([
   'picker',
   'picker-large',
   'picker-inspect',
-  'fault-send'
+  'fault-send',
+  'fault-pending-send'
 ])
 const OVERSIZE = new Set(['picker', 'picker-large'])
 const LOCKED = new Set([

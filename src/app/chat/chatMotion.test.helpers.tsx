@@ -270,7 +270,11 @@ export interface Chat {
   /** The height of a row that differs from the others'. */
   heights: Record<string, number>
 }
-export function conversation(initial: Partial<ConversationView>): Chat {
+export function conversation(
+  initial: Partial<ConversationView>,
+  /** The real engine, and the messages its screen draws. */
+  real?: { engine: ChatScreenEngine; drawn: () => MessageView[] }
+): Chat {
   let shown = view({
     ...initial,
     conversation: {
@@ -280,7 +284,8 @@ export function conversation(initial: Partial<ConversationView>): Chat {
     ownReadSeq: initial.messages?.at(-1)?.seq ?? 0
   })
   const listeners = new Set<ChatEngineListener>()
-  const engine: ChatScreenEngine = {
+  const messages = (): MessageView[] => real?.drawn() ?? shown.messages
+  const engine: ChatScreenEngine = real?.engine ?? {
     start: async () => 'ready',
     refresh: async () => [shown.conversation],
     conversations: () => [shown.conversation],
@@ -332,7 +337,7 @@ export function conversation(initial: Partial<ConversationView>): Chat {
 
   const bottom = (): number => padding('paddingBottom')
   const content = (): number =>
-    top() + tall(shown.messages) + extent.more + bottom()
+    top() + tall(messages()) + extent.more + bottom()
   const shift = (): number =>
     Number(
       /translateY\((-?[\d.]+)px\)/.exec(
@@ -342,9 +347,9 @@ export function conversation(initial: Partial<ConversationView>): Chat {
   const rowTop = (id: string): number =>
     top() +
     tall(
-      shown.messages.slice(
+      messages().slice(
         0,
-        shown.messages.findIndex(item => item.id === id)
+        messages().findIndex(item => item.id === id)
       )
     )
   const proto = window.HTMLElement.prototype
