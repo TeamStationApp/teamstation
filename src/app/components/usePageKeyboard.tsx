@@ -125,6 +125,7 @@ interface ColumnPart {
   onFocus?: () => void
   onTouchEnd?: (event: GestureResponderEvent) => void
   style?: React.ComponentProps<typeof View>['style']
+  needsOffscreenAlphaCompositing?: boolean
 }
 
 export interface PageKeyboard<T> {
@@ -200,7 +201,11 @@ export function usePageKeyboard<T>(
       // A text field's focus bubbles here, so no field has to report itself.
       onFocus: () => page.focus?.(),
       onTouchEnd: event => page.touch?.(event),
-      style: faded as ColumnPart['style']
+      style: faded as ColumnPart['style'],
+      // Faded as one picture. Android otherwise fades each view in the column
+      // by itself, and what the pinned pills cover shows through them. At full
+      // opacity it costs nothing.
+      needsOffscreenAlphaCompositing: true
     }),
     [faded, page]
   )

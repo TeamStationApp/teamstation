@@ -304,7 +304,9 @@ export function contrastOf(picture: Picture, rows: Rows): number {
 export interface FadeRead {
   /** Frames with the page out, or part of the way. */
   faded: number
-  /** Whole frames that show the page at neither place. */
+  /** What is left of the page where it is least there: 0 out, 1 whole. */
+  least: number
+  /** Frames that show the page, whole or part of the way, out of its place. */
   astray: number[]
 }
 
@@ -322,28 +324,36 @@ function dimmed(picture: Picture, out: Picture, share: number): Picture {
 }
 
 /**
- * Reads a cross-fade: every frame that shows the page whole must show it as
- * the first frame or as the last does, never between the two. A frame part of
- * the way to a place that has more in it than the other can look as full as
- * the other's whole: it is held against that place at its own opacity.
+ * Reads a cross-fade. Up to the frame that shows least of the page, every
+ * frame must show it as the first does; from there on, as the last does. A
+ * frame part of the way is held against its place at its own opacity, down
+ * to a fifth of it, under which the picture has too little in it to say.
  */
 export function fadeRead(pictures: Picture[], rows: Rows, slack = 4): FadeRead {
-  const first = pictures[0]
-  const last = pictures[pictures.length - 1]
   const full = pictures.map(picture => contrastOf(picture, rows))
-  const whole = Math.min(full[0], full[full.length - 1]) * 0.9
-  const out = pictures[full.indexOf(Math.min(...full))]
-  const read: FadeRead = { faded: 0, astray: [] }
+  const first = full[0]
+  const last = full[full.length - 1]
+  const lowest = Math.min(...full)
+  const turn = full.indexOf(lowest)
+  const out = pictures[turn]
+  const read: FadeRead = {
+    faded: 0,
+    least: lowest / Math.max(Math.min(first, last), 1e-6),
+    astray: []
+  }
   pictures.forEach((picture, n) => {
-    const at = (place: Picture): boolean => {
-      if (unlike(place, picture, rows) <= slack) return true
-      const share = full[n] / contrastOf(place, rows)
-      return (
-        share < 0.9 && unlike(dimmed(place, out, share), picture, rows) <= slack
-      )
-    }
-    if (full[n] < whole) read.faded++
-    else if (!at(first) && !at(last)) read.astray.push(n)
+    const before = n < turn
+    const place = before ? pictures[0] : pictures[pictures.length - 1]
+    const share = full[n] / Math.max(before ? first : last, 1e-6)
+    if (share < 0.9) read.faded++
+    if (n === turn || share < 0.2) return
+    if (unlike(place, picture, rows) <= slack) return
+    if (
+      share < 0.9 &&
+      unlike(dimmed(place, out, share), picture, rows) <= slack
+    )
+      return
+    read.astray.push(n)
   })
   return read
 }

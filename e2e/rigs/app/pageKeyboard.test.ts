@@ -211,37 +211,61 @@ describe('what a page did in a recording', function () {
     expect(wentBack([20, 0, 12], -1)).equals(12)
   })
 
-  it('reads a fade between two places, and a slide as none', () => {
-    const fade = [
-      picture(0),
-      picture(0, 0.5),
-      picture(0, 0),
-      picture(30, 0.5),
-      picture(30)
-    ]
-    expect(contrastOf(fade[2], ROWS)).equals(0)
-    expect(fadeRead(fade, ROWS)).deep.equals({ faded: 3, astray: [] })
-    const slid = fadeRead(
-      [0, 10, 20, 30].map(up => picture(up)),
-      ROWS
-    )
-    expect(slid).deep.equals({ faded: 0, astray: [1, 2] })
+  const read = (...frames: Picture[]): ReturnType<typeof fadeRead> =>
+    fadeRead(frames, ROWS)
+  const out = picture(0, 0)
+
+  it('reads a fade between two places', () => {
+    expect(contrastOf(out, ROWS)).equals(0)
+    expect(
+      read(picture(0), picture(0, 0.5), out, picture(30, 0.5), picture(30))
+    ).deep.equals({ faded: 3, least: 0, astray: [] })
   })
 
-  it('takes a fuller place on its way in as that place', () => {
-    const out = picture(0, 0)
+  it('says a page that snaps, or snaps half faded, was never out', () => {
+    expect(read(picture(0), picture(30)).least).equals(1)
+    const half = read(
+      picture(0),
+      picture(0, 0.6),
+      picture(30, 0.6),
+      picture(30)
+    )
+    expect(half.least).within(0.5, 0.7)
+  })
+
+  it('finds a slide, whole or part of the way out or in', () => {
+    const whole = read(...[0, 10, 20, 30].map(up => picture(up)))
+    expect(whole.least).greaterThan(0.9)
+    expect(whole.astray).not.deep.equals([])
+    expect(
+      read(picture(0), picture(10, 0.5), out, picture(30, 0.5), picture(30))
+        .astray
+    ).deep.equals([1])
+    expect(
+      read(picture(0), picture(0, 0.5), out, picture(20, 0.5), picture(30))
+        .astray
+    ).deep.equals([3])
+    expect(
+      read(picture(0), picture(0, 0.5), out, picture(15), picture(30)).astray
+    ).deep.equals([3])
+  })
+
+  it('finds a page that comes back where it was, and then snaps', () => {
+    expect(
+      read(picture(0), out, picture(0, 0.5), picture(0), picture(30)).astray
+    ).deep.equals([2, 3])
+  })
+
+  it('takes a place with more in it, on its way in, as that place', () => {
     const first = picture(0, 0.5)
-    const fuller = picture(30)
-    const partWay = picture(30, 0.7)
-    expect(fadeRead([first, out, partWay, fuller], ROWS)).deep.equals({
-      faded: 1,
+    expect(read(first, out, picture(30, 0.7), picture(30))).deep.equals({
+      faded: 2,
+      least: 0,
       astray: []
     })
-    const elsewhere = picture(15, 0.7)
-    expect(fadeRead([first, out, elsewhere, fuller], ROWS)).deep.equals({
-      faded: 1,
-      astray: [2]
-    })
+    expect(read(first, out, picture(15, 0.7), picture(30)).astray).deep.equals([
+      2
+    ])
   })
 
   it('takes the frames between two times', () => {
