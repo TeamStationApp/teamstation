@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react'
-import { Platform, type View } from 'react-native'
+import { Platform, type StyleProp, View, type ViewStyle } from 'react-native'
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -32,9 +32,14 @@ function cutBy(hidden: number): string {
  * in a render comes into sight as what is below it slides away from there,
  * never drawn over it. For the web only:
  * on a phone the box a view reports may or may not hold the move it is making,
- * and there it stands where it is laid out.
+ * and there it is a plain view, which stands where it is laid out.
  */
-export function ChatSlide(props: {
+export function ChatSlide(props: SlideProps): React.ReactElement {
+  if (Platform.OS === 'web') return <Slide {...props} />
+  return <View style={props.style}>{props.children}</View>
+}
+
+interface SlideProps {
   container: React.RefObject<HostView | null>
   /** Only up and down, for one beside something that opens its own way. */
   vertical?: boolean
@@ -44,9 +49,11 @@ export function ChatSlide(props: {
    * carries what is in it up the screen: that is a move too.
    */
   standing?: boolean
-  style?: React.ComponentProps<typeof Animated.View>['style']
+  style?: StyleProp<ViewStyle>
   children: React.ReactNode
-}): React.ReactElement {
+}
+
+function Slide(props: SlideProps): React.ReactElement {
   const { container, vertical = false, standing = false } = props
   const reduced = useMotionPreference(true)
   const node = useRef<HostView>(null)
@@ -56,16 +63,15 @@ export function ChatSlide(props: {
   const seen = useSharedValue(1)
   /** How much of its foot is out of sight. */
   const cut = useSharedValue(0)
-  const web = Platform.OS === 'web'
+
   const moved = useAnimatedStyle(() => ({
     opacity: seen.value,
     transform: [{ translateX: x.value }, { translateY: y.value }],
-    ...(web ? { clipPath: cutBy(cut.value) } : {})
+    clipPath: cutBy(cut.value)
   }))
   /** Its place within the container, less the move it is making. */
   const place = useRef<() => Place | undefined>(() => undefined)
   place.current = () => {
-    if (Platform.OS !== 'web') return undefined
     const box = node.current?.getBoundingClientRect()
     const around = container.current?.getBoundingClientRect()
     if (box == null || around == null) return undefined
