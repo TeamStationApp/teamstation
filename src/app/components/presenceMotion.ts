@@ -229,6 +229,91 @@ if (Platform.OS === 'web' && typeof document !== 'undefined')
     true
   )
 
+/** Marks a view that its move has out of sight. */
+const UNSEEN = 'data-unseen'
+
+/** A move, and the part of it, by its progress, in which its view is unseen. */
+interface UnseenMove {
+  move: Animation
+  from: number
+  until: number
+}
+
+/**
+ * The part of a move its view is unseen in: between the keyframes that have it
+ * at no opacity. None for a move that only slides.
+ */
+function unseenPart(move: Animation): UnseenMove | undefined {
+  const unseen = (move.effect as KeyframeEffect)
+    .getKeyframes()
+    .filter(({ opacity }) => opacity === '0')
+    .map(({ computedOffset }) => computedOffset)
+  return unseen.length < 2
+    ? undefined
+    : { move, from: unseen[0], until: unseen[unseen.length - 1] }
+}
+
+/** Whether an animation is one of Reanimated's moves: how their names start. */
+const isMove = ({ animationName }: { animationName?: string }): boolean =>
+  animationName?.startsWith('REA-LAYOUT') === true
+
+/**
+ * On the web, a view that moves takes no presses while it can't be seen. For
+ * two fifths of a `CROSS_FADE` it is on its way across the page at no opacity,
+ * over views that can be seen, and pressed. The whole app's at once, with one
+ * look a frame: a long list moves whole, and asking each of its views for its
+ * animations, or the page to work out its styles for each, would hold that
+ * move up. A move that has ended, or was cut short, has no progress, and its
+ * view takes presses again.
+ */
+function letPressesThrough(): void {
+  const moves = new Map<HTMLElement, UnseenMove>()
+  const known = new WeakSet<Animation>()
+  let looking = false
+  let started = false
+  const look = (): void => {
+    if (started)
+      for (const move of document.getAnimations()) {
+        if (known.has(move) || !isMove(move as CSSAnimation)) continue
+        known.add(move)
+        const part = unseenPart(move)
+        const view = (move.effect as KeyframeEffect).target as HTMLElement
+        if (part != null) moves.set(view, part)
+      }
+    started = false
+    // All are read before any is marked.
+    const turned: Array<[HTMLElement, boolean]> = []
+    for (const [view, { move, from, until }] of moves) {
+      const progress = move.effect?.getComputedTiming().progress
+      if (progress == null) moves.delete(view)
+      const unseen = progress != null && progress >= from && progress <= until
+      if (view.hasAttribute(UNSEEN) !== unseen) turned.push([view, unseen])
+    }
+    for (const [view, unseen] of turned) view.toggleAttribute(UNSEEN, unseen)
+    looking = moves.size > 0
+    if (looking) requestAnimationFrame(look)
+  }
+  const rule = document.createElement('style')
+  // Whatever is inside it too, which may take presses by a rule of its own.
+  rule.textContent = `[${UNSEEN}], [${UNSEEN}] * { pointer-events: none !important; }`
+  document.head.append(rule)
+  document.addEventListener(
+    'animationstart',
+    event => {
+      if (!isMove(event)) return
+      started = true
+      if (looking) return
+      // In this very frame, before it is drawn.
+      looking = true
+      requestAnimationFrame(look)
+    },
+    true
+  )
+}
+
+if (Platform.OS === 'web' && typeof document !== 'undefined')
+  letPressesThrough()
+
 /** What goes in place fades out, a little faster than it came: an `exiting`. */
 export const FADE_OUT = FadeOut.duration(FADE_OUT_MS).reduceMotion(
   ReduceMotion.Never
