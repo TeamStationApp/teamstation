@@ -79,6 +79,8 @@ interface Opened {
 /** An hour after `recent` started: inside its three days. */
 const STARTED = Date.parse('2026-10-04T19:30:00Z')
 const HOUR = 60 * 60 * 1000
+/** The room the star keeps, in the name's font's line, and the star itself. */
+const STAR = '\u00a0★\u00a0★'
 
 async function renderHome(
   setup: (client: TeamStationClient) => void = () => undefined,
@@ -186,7 +188,7 @@ describe('HomeScreen', function () {
         .map(node => node.textContent)
         .join('')
     expect(leaf(container, 'FINAL')).not.equals(undefined)
-    expect(star()).includes('★')
+    expect(star()).equals(STAR)
     game = { ...final, status: 'inProgress', isGameLive: true }
     await notices.notify()
     await settle()
@@ -197,7 +199,7 @@ describe('HomeScreen', function () {
     await notices.notify()
     await settle()
     expect(leaf(container, 'FINAL')).not.equals(undefined)
-    expect(star()).includes('★')
+    expect(star()).equals(STAR)
     // The same card throughout, so what changed eased in its place.
     expect(leaf(container, 'Amber Gardens')).equals(name)
   })

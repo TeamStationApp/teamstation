@@ -26,13 +26,25 @@ function shows(animation: unknown, frames: number[], setAt = 1000): number[] {
   })
 }
 
+/** `animation` as Reanimated starts it, for a value set to it at `setAt`. */
+function started(animation: unknown, setAt: number): Running {
+  const running = (animation as () => Running)()
+  running.onStart(running, 0, setAt)
+  running.onFrame(running, setAt)
+  return running
+}
+
 describe('an animation that starts with the first frame drawn', function () {
   it('loses none of itself to a commit longer than it, as one that starts when it is set does', function () {
-    const frames = [1300, 1350, 1400]
-    expect(shows(fade(), frames)).deep.equals([0, 1, 1, 1])
-    const [set, first, midway, last] = shows(fromFirstFrame(fade()), frames)
+    const frames = [1300, 1350, 1400, 1450]
+    expect(shows(fade(), frames)).deep.equals([0, 1, 1, 1, 1])
+    const [set, first, second, midway, last] = shows(
+      fromFirstFrame(fade()),
+      frames
+    )
     expect([set, first, last]).deep.equals([0, 0, 1])
-    expect(midway).within(0.1, 0.9)
+    expect(second).within(0.01, 0.5)
+    expect(midway).within(0.5, 0.99)
   })
 
   it('starts with all that its commit set, in a frame stamped before the commit had set it', function () {
@@ -43,12 +55,9 @@ describe('an animation that starts with the first frame drawn', function () {
   })
 
   it('loses none of itself to a slow commit whose frame was stamped before it was over, in step with all it set', function () {
-    const running = [1000, 1080].map(setAt => {
-      const animation = (fromFirstFrame(fade()) as unknown as () => Running)()
-      animation.onStart(animation, 0, setAt)
-      animation.onFrame(animation, setAt)
-      return animation
-    })
+    const running = [1000, 1080].map(setAt =>
+      started(fromFirstFrame(fade()), setAt)
+    )
     const [first, second, third, last] = [1004, 1104, 1120, 1300].map(now =>
       running.map(animation => {
         animation.onFrame(animation, now)
@@ -63,6 +72,22 @@ describe('an animation that starts with the first frame drawn', function () {
       expect(earlier).equals(later)
       expect(earlier).within(0.01, 0.5)
     }
+  })
+
+  it('stays in step with all its commit set when another is set between two of them in their first frame', function () {
+    const [earlier, later] = [1000, 1001].map(setAt =>
+      started(fromFirstFrame(fade()), setAt)
+    )
+    earlier.onFrame(earlier, 1010)
+    // A fade that ends in this frame has its next one set before the rest.
+    started(fromFirstFrame(fade()), 1012)
+    later.onFrame(later, 1010)
+    for (const now of [1043, 1060, 1077]) {
+      earlier.onFrame(earlier, now)
+      later.onFrame(later, now)
+      expect(earlier.current, `at ${now}`).equals(later.current)
+    }
+    expect(earlier.current).within(0.01, 0.99)
   })
 
   it('is left as it is on a phone', function () {
