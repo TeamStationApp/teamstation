@@ -54,6 +54,7 @@ import { ButtonIcon } from '../components/ButtonIcon'
 import { Modal } from '../components/Modal'
 import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
 import { useHardwareBack } from '../hooks/useHardwareBack'
+import { type SpacedRead, useSpacedRead } from '../hooks/useSpacedRead'
 import { edgeMarginRem } from '../layout/margins'
 import { lstrings, sprintf } from '../locales/strings'
 import type { Route } from '../navigation/routes'
@@ -98,16 +99,17 @@ import {
 } from '../sync/useOffline'
 import { whenBack } from '../sync/whenBack'
 import { ScopedThemeProvider, useTheme } from '../theme/ThemeContext'
+import { type BoxNews, makeBoxNews } from './boxNews'
 import { BoxScore, type BoxScoreProps, type LineupBatter } from './BoxScore'
 import { PlayerSettingsTab } from './PlayerSettingsTab'
 
 /** The screen's opening reads: from the phone at once while no signal is known. */
 const OFFLINE_FIRST = { offlineFirst: true } as const
 
-/** How often, at most, the box score is read again as plays arrive. */
+/** How often, at most, the box score is read again, and the game too. */
 export const BOX_SCORE_EVERY_MS = 5000
 
-/** The longest a box just read takes to ease to its new rows and innings. */
+/** The longest a game or box just read takes to ease its innings and rows. */
 const BOX_EASES_MS = 300
 
 export interface CoachGameScreenProps {
@@ -129,7 +131,7 @@ export interface CoachGameScreenProps {
     RosterDictationOptions,
     'openSocket' | 'openMicrophone' | 'tapMs' | 'tailMs'
   >
-  /** How often, at most, the box score is read again: shorter in tests. */
+  /** How often, at most, the game and its box are read: shorter in tests. */
   boxScoreEveryMs?: number
   /** Leaves for the game's Box score tab. */
   onExit: () => void
@@ -470,9 +472,9 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   // holds nothing, and one put off meanwhile is drawn once it holds nothing.
   const editorHeld = useRef(false)
   const heldRedraw = useRef<(() => void) | undefined>(undefined)
-  // Until when a box just read eases to what it changed. One put off for a
-  // moment longer lets it: the box is drawn in the editor, so an editor drawn
-  // again draws it whole.
+  // Until when a game or box just read eases to what it changed. One put off
+  // for a moment longer lets it: the box is drawn in the editor, so an editor
+  // drawn again draws it whole.
   const boxEases = useRef(0)
   /** What his box was last drawn with, while it is drawn. */
   const lastBox = useRef<BoxScoreProps | undefined>(undefined)
@@ -753,48 +755,52 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     }
   }, [client, gameId, teamId, source, startLive, stopLive, heard, reopened])
 
-  // The box score, read as the screen opens and again as plays and the
-  // score change, at most once every five seconds.
-  const lastRead = useRef(0)
-  const pending = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // The game, for its guests, availability and line score, and the box
+  // score: each read as the screen opens and again when it has news, at most
+  // once a period of its own, so a read of the game never has the box wait.
+  // Only the first of each may be the phone's copy: a later one follows a
+  // notice, whose news is the server's.
   const every = props.boxScoreEveryMs ?? BOX_SCORE_EVERY_MS
-  const refreshBox = useCallback((): void => {
-    if (pending.current != null) return
-    const wait = Math.max(0, lastRead.current + every - Date.now())
-    pending.current = setTimeout(() => {
-      pending.current = null
-      // Only the read as the screen opens may be the phone's copy: a later
-      // one follows a notice, whose news is the server's.
-      const opening = lastRead.current === 0 ? OFFLINE_FIRST : {}
-      lastRead.current = Date.now()
-      Promise.all([
-        client.game(gameId, opening),
-        client.boxScore(gameId, opening)
-      ])
-        .then(([game, rows]) => {
-          setDetail(game)
-          setBox(rows)
-          boxEases.current = Date.now() + BOX_EASES_MS
-        })
-        .catch(() => {
-          setBox(
-            shown => shown ?? { batting: [], pitching: [], stats: undefined }
-          )
-        })
-    }, wait)
-  }, [client, gameId, every])
+  const readGame = useCallback<SpacedRead>(
+    async (first, lands) => {
+      const game = await client.game(gameId, first ? OFFLINE_FIRST : {})
+      if (!lands()) return
+      setDetail(game)
+      boxEases.current = Date.now() + BOX_EASES_MS
+    },
+    [client, gameId]
+  )
+  /** Decides when the box is read again, from what is heard and answered. */
+  const boxTeller = useRef<BoxNews | null>(null)
+  const readBox = useCallback<SpacedRead>(
+    async (first, lands) => {
+      try {
+        const rows = await client.boxScore(gameId, first ? OFFLINE_FIRST : {})
+        if (!lands()) return
+        boxTeller.current?.answered(rows)
+        setBox(rows)
+        boxEases.current = Date.now() + BOX_EASES_MS
+      } catch {
+        // A box on show stays until the next notice.
+        setBox(
+          shown => shown ?? { batting: [], pitching: [], stats: undefined }
+        )
+      }
+    },
+    [client, gameId]
+  )
+  const askGame = useSpacedRead(readGame, every)
+  const askBox = useSpacedRead(readBox, every)
   // It eases from when it is drawn, however long after its read that is, and
-  // for a changed lineup as for a changed box.
+  // for a changed line score or lineup as for a changed box.
   useLayoutEffect(() => {
-    if (box != null) boxEases.current = Date.now() + BOX_EASES_MS
-  }, [box, state])
+    if (detail != null || box != null)
+      boxEases.current = Date.now() + BOX_EASES_MS
+  }, [detail, box, state])
   useEffect(() => {
-    refreshBox()
-    return () => {
-      if (pending.current != null) clearTimeout(pending.current)
-      pending.current = null
-    }
-  }, [refreshBox])
+    askGame()
+    askBox()
+  }, [askGame, askBox])
   // His side's plan, read again when a save of it is announced and after the
   // socket was down, since a notice missed then is never sent again. Only a
   // save that changes the inning in play of a started game is announced: a
@@ -821,13 +827,18 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   }, [client, gameId])
   useEffect(() => {
     if (socket == null) return
-    return listen(socket, gameId, event => {
+    // The box is read again when its figures are built, not as each play
+    // arrives.
+    const teller = makeBoxNews(askBox)
+    boxTeller.current = teller
+    const stop = listen(socket, gameId, event => {
+      teller.heard(event)
       if (
         event.type === 'resync' ||
         (event.type === 'change' &&
           (event.kind === 'playEdits' || event.kind === 'game'))
       )
-        refreshBox()
+        askGame()
       if (
         event.type === 'resync' ||
         (event.type === 'change' &&
@@ -836,24 +847,30 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       )
         rereadPlan().catch(() => undefined)
     })
-  }, [socket, gameId, teamId, refreshBox, rereadPlan])
+    return () => {
+      teller.stop()
+      boxTeller.current = null
+      stop()
+    }
+  }, [socket, gameId, teamId, askGame, askBox, rereadPlan])
   useGameReplaced(socket, gameId, opened?.game, readSides, reopenSwapped)
   // What the phone answered from its copies, as the scoring screen's own
   // reads, the client reads again from the server once it can, and says
-  // when the answer differs (`onStoredChanged`): then the lineups, the plan
-  // and the box score are read again from it. A plan or lineup being edited
-  // is kept.
+  // when the answer differs (`onStoredChanged`): then the lineups, the plan,
+  // the game and the box score are read again from it. A plan or lineup being
+  // edited is kept.
   useEffect(() => {
     if (opened == null) return
     return client.onStoredChanged(gameId, () => {
-      refreshBox()
+      askGame()
+      askBox()
       rereadPlan().catch(() => undefined)
       reload(
         false,
         () => !dirtyNow.current && openedNow.current === opened
       ).catch(() => undefined)
     })
-  }, [client, gameId, opened, refreshBox, rereadPlan, reload])
+  }, [client, gameId, opened, askGame, askBox, rereadPlan, reload])
 
   // The dictation model the coach chose in the scoring screen's Settings.
   const [model, setModel] = useState<RosterDictationOptions['model']>()
