@@ -381,10 +381,11 @@ describe('the test pattern sent live', function () {
       { size: '1280x720' },
       { fps: 30 },
       { codec: 'h264' },
+      { pixels: 'yuv420p' },
       { flv: 'classic' }
     ]) {
       expect(await refused(encodes)).match(
-        /codec, size, fps and flv are an encode’s/
+        /codec, size, fps, pixels and flv are an encode’s/
       )
     }
     expect(await refused({ mode: 'encode', codec: 'vp9' })).match(
@@ -401,6 +402,9 @@ describe('the test pattern sent live', function () {
     )
     expect(await refused({ mode: 'encode', fps: 61 })).match(
       /fps is a whole number, 1 to 60/
+    )
+    expect(await refused({ mode: 'encode', pixels: 'rgb24' })).match(
+      /pixels is one of yuv420p, /
     )
   })
 
@@ -437,6 +441,22 @@ describe('the test pattern sent live', function () {
         fps: 30
       }).slice(0, 4)
     ).deep.equals(['-progress', 'pipe:1', '-stats_period', '2'])
+    const drawn = (pixels?: 'yuv422p10le'): string | undefined =>
+      encodeArgs({
+        label: 'Home',
+        startMs: 0,
+        seconds: 5,
+        out: 'rtmp://127.0.0.1:1935/a/b',
+        codec: 'h264',
+        size: '1280x720',
+        fps: 30,
+        pixels
+      })
+        .find(arg => arg.includes('format=yuv'))
+        ?.split('format=')
+        .at(-1)
+    expect(drawn()).equals('yuv420p')
+    expect(drawn('yuv422p10le')).equals('yuv422p10le')
   })
 })
 

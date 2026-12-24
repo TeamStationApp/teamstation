@@ -86704,7 +86704,7 @@
     },
     {
       "id": "streaming/resolution/range#refused",
-      "title": "Pictures outside 720p to 1080p are refused in either codec with the size on the camera, and 720p at 60 fps is taken",
+      "title": "Pictures outside 720p to 1080p are refused in either codec with the size on the camera, H.264 in 10-bit 4:2:2 with its color format, and 720p at 60 fps is taken",
       "kind": "e2e",
       "covers": [
         "e2e/faults/testPatternLive.ts",

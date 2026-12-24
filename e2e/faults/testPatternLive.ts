@@ -9,7 +9,11 @@ import {
   parseRtmpUrl,
   RtmpPublisher
 } from '../publisher/rtmpPublish'
-import { patternArgs } from '../rigs/playback/testPattern'
+import {
+  PATTERN_PIXELS,
+  patternArgs,
+  type PatternPixels
+} from '../rigs/playback/testPattern'
 import type { BroadcastChild } from './broadcast'
 import { belowTheStack, CAMERA_URL, RemuxError } from './remux'
 import {
@@ -23,7 +27,8 @@ import {
  * The test pattern sent live from the stack into its own ingest, as a
  * phone sends a camera: an action of the fault server's `remux` route.
  *
- *   test-pattern-live { url, label, seconds, mode?, codec?, size?, fps?, flv? }
+ *   test-pattern-live { url, label, seconds, mode?, codec?, size?, fps?,
+ *                     pixels?, flv? }
  *                     sends the angle to the camera's app and key on the
  *                     stack's own RTMP port for `seconds`, and answers once
  *                     FFmpeg has sent its first pictures
@@ -51,6 +56,8 @@ import {
  *           as that HEVC at 720p30, 3.5 times at 720p60 and 3.4 times at
  *           1080p30. One encoded angle at a time per 4-vCPU stack;
  *           four live angles only by copy (measured: 1.5% CPU each).
+ *           `pixels` (`yuv420p` unless asked) is its pixel format, for an
+ *           H.264 the ingest should refuse.
  *           `flv: 'enhanced'` sends its H.264 as Enhanced RTMP (`avc1`),
  *           which FFmpeg's FLV muxer cannot write: its FLV comes back here
  *           and `rtmpPublish.ts` sends it on.
@@ -141,6 +148,7 @@ export function encodeArgs(options: {
   codec: 'h264' | 'hevc'
   size: string
   fps: number
+  pixels?: PatternPixels
 }): string[] {
   return [
     ...['-progress', 'pipe:1', '-stats_period', String(PROGRESS_SECONDS)],
@@ -152,6 +160,7 @@ export function encodeArgs(options: {
       encoder: options.codec === 'h264' ? 'libx264' : 'libx265',
       size: options.size,
       fps: options.fps,
+      pixels: options.pixels,
       threads: 3
     })
   ]
@@ -296,10 +305,12 @@ export function testPatternLiveActions(
       }
       if (
         mode === 'copy' &&
-        [body.codec, body.size, body.fps, body.flv].some(one => one != null)
+        [body.codec, body.size, body.fps, body.pixels, body.flv].some(
+          one => one != null
+        )
       ) {
         bad(
-          'codec, size, fps and flv are an encode’s: a copy is sent as the catalogue has it'
+          'codec, size, fps, pixels and flv are an encode’s: a copy is sent as the catalogue has it'
         )
       }
       const codec = body.codec ?? 'h264'
@@ -324,6 +335,10 @@ export function testPatternLiveActions(
       ) {
         bad('fps is a whole number, 1 to 60')
       }
+      const pixels = PATTERN_PIXELS.find(
+        one => one === (body.pixels ?? 'yuv420p')
+      )
+      if (pixels == null) bad(`pixels is one of ${PATTERN_PIXELS.join(', ')}`)
       const t0 = deps.now()
       const args =
         mode === 'copy'
@@ -335,7 +350,16 @@ export function testPatternLiveActions(
               seconds,
               out
             )
-          : encodeArgs({ label, startMs: t0, seconds, out, codec, size, fps })
+          : encodeArgs({
+              label,
+              startMs: t0,
+              seconds,
+              out,
+              codec,
+              size,
+              fps,
+              pixels
+            })
       const id = deps.makeId()
       const enhanced = flv === 'enhanced'
       const child = deps.spawn(

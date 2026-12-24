@@ -63,7 +63,8 @@ describe('a camera’s refusal', function () {
       refused,
       'What happened? This stream has already been started with H.264 and therefore must be streamed with the same codec. End the stream and start a new stream to switch codecs.',
       'TeamStation takes 720p to 1080p. This stream is 960 × 540 — change the resolution and start it again.',
-      'TeamStation cannot read this stream. Restart the camera or the encoder and try again.'
+      'TeamStation cannot read this stream. Restart the camera or the encoder and try again.',
+      'TeamStation takes H.264 in 8-bit 4:2:0 color. This stream is 10-bit 4:2:2 — change the encoder’s color format and start it again.'
     ]
     for (const prefix of STREAM_REFUSAL_PREFIXES) {
       expect(

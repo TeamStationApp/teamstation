@@ -1,5 +1,6 @@
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, StackControl } from '../../core/spec'
+import type { PatternPixels } from '../playback/testPattern'
 
 /**
  * The media work a recording scenario needs done on the stack itself, where
@@ -213,6 +214,8 @@ export interface TestPatternLiveOptions {
   /** An encode's `<width>x<height>` and rate: 1280x720 at 30 unless given; the ingest refuses less than 720p. */
   size?: string
   fps?: number
+  /** An encode's pixel format: `yuv420p` unless given; the ingest refuses H.264 in any other. */
+  pixels?: PatternPixels
   /** An H.264 encode's form on the wire: FFmpeg's `classic` FLV, or `enhanced` RTMP (`avc1`). */
   flv?: 'classic' | 'enhanced'
 }

@@ -58,6 +58,7 @@ const START_MS = 1_790_000_000_000
 /** SPS units libx264 and libx265 wrote, at the size each names. */
 const SPS = {
   avc1080: '67640028acd940780227e5c044000003000400000300f03c60c658',
+  avc422: '677a0028b6cb403c0113f1380880000003008000001e078c1950',
   avc540: '6764001facd940f0117ef0110000030001000003003c0f183196',
   avc720: '6764001facd9405005bb0110000003001000000303c0f1831960',
   hevc720:
@@ -67,6 +68,9 @@ const SPS = {
   hevc1440:
     '420101016000000300900000030000030096a001402005a16595952930bc05a020000003002000000303c1'
 }
+/** What a camera sending `SPS.avc422` is told. */
+const COLOR_REFUSAL =
+  'TeamStation takes H.264 in 8-bit 4:2:0 color. This stream is 10-bit 4:2:2 — change the encoder’s color format and start it again.'
 const AVC_PPS = Buffer.from('68ebe3cb22c0', 'hex')
 
 interface Packet {
@@ -843,6 +847,30 @@ describe('a publish on a key that already holds a recording', function () {
     })
   })
 
+  describe('H.264 in a color format few devices play', function () {
+    it('is refused on its sequence header, before anything is written', async function () {
+      live()
+      const made = session('camera')
+      publishArrivedForTest(made)
+      send(made, { flags: 5, dts: 0, metadataCodec: 7 })
+      showSound(made)
+      expect(refusals(), 'the codec alone is fine').length(0)
+      showHeader(made, 'h264', SPS.avc422, 0)
+      const refused = refusals()
+      expect(refused).length(1)
+      expect(refused[0].type === 'publishEnded' && refused[0].reason).equals(
+        COLOR_REFUSAL
+      )
+      expect(statusFor(KEY)?.ingress.publishing).equals(false)
+      expect(heard(), 'never on the air').deep.equals([])
+      await sleep(100)
+      tickSamplerForTest()
+      expect(refusals(), 'refused once').length(1)
+      expect(spawned(), 'no writer').length(0)
+      expect(readdirSync(DIR), 'nothing written').deep.equals([])
+    })
+  })
+
   describe('judged by its sequence header', function () {
     const SWITCHED = (codec: string): string =>
       `What happened? This stream has already been started with ${codec} and therefore must be streamed with the same codec. End the stream and start a new stream to switch codecs.`
@@ -1047,6 +1075,18 @@ describe('a publish on a key that already holds a recording', function () {
       await until(() => spawned().length === 2)
       expect(heard()).length(2)
       expect(refusals()).length(0)
+    })
+
+    it('refuses an H.264 camera on the air that changes to 10-bit 4:2:2', async function () {
+      fakeWriter(false)
+      live()
+      const made = await onAir('h264', SPS.avc1080)
+      kept = []
+      showHeader(made, 'h264', SPS.avc422)
+      expect(refusedFor()).deep.equals([COLOR_REFUSAL])
+      expect(kept, 'its header reaches nobody').length(0)
+      expect(statusFor(KEY)?.ingress.publishing).equals(false)
+      await until(() => writerForTest(KEY) == null)
     })
 
     for (const [change, sps, reason] of [

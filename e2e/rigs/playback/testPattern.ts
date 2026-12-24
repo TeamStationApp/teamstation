@@ -81,6 +81,16 @@ export const DURATION_SEC = 5630.3
 /** A keyframe every 2 s at 60 fps, as the uploads have. */
 export const GOP_FRAMES = 2 * PATTERN_FPS
 
+/** The pixel formats the pattern is encoded in: the uploads', and what the ingest refuses of H.264. */
+export const PATTERN_PIXELS = [
+  'yuv420p',
+  'yuv420p10le',
+  'yuv422p',
+  'yuv422p10le',
+  'yuv444p'
+] as const
+export type PatternPixels = (typeof PATTERN_PIXELS)[number]
+
 export interface EncodeOptions {
   label: string
   /** When the recording began: the wall clock burned into it counts from here. */
@@ -103,6 +113,8 @@ export interface EncodeOptions {
   size?: string
   /** Pictures a second: `PATTERN_FPS` unless asked; the keyframes stay 2 s apart. */
   fps?: number
+  /** The encoder's pixel format: `yuv420p` unless asked. */
+  pixels?: PatternPixels
   /** The software encoder's and the filters' threads, to hold an encode to a share of a machine. */
   threads?: number
 }
@@ -143,7 +155,7 @@ export function patternArgs(options: EncodeOptions): string[] {
       `x=w*${label.x}:y=h*${label.y}:box=1:boxcolor=black@0.6`,
     `drawtext=${font}:text='%{pts\\:hms}   %{pts\\:gmtime\\:${epochSec}\\:%H\\\\\\:%M\\\\\\:%S} Z':` +
       `fontsize=h*${clock.size}:x=w*${clock.x}:y=h*${clock.y}:box=1:boxcolor=black@0.6`,
-    'format=yuv420p'
+    `format=${options.pixels ?? 'yuv420p'}`
   ].join(',')
   const encoder = options.encoder ?? 'hevc_videotoolbox'
   const encoding = {

@@ -5,7 +5,10 @@ import { STREAM_REFUSAL_PREFIXES } from '../../common/api'
 import { avcCRecord, hvcCRecord, parameterSetNals } from './frameWallFixture'
 import { BitWriter, toPayload } from './nalBits'
 import {
+  avcFormat,
+  avcFormatOf,
   avcPictureSize,
+  formatRefusal,
   hevcPictureSize,
   type PictureSize,
   pictureSizeOf,
@@ -32,7 +35,13 @@ const AVC_SPS = {
   /** Interlaced: two fields of 544 rows. */
   '1920x1080 fields': '67640028acd94078044fde0220000003002000000783e2c5b2c0',
   /** Constrained Baseline: no chroma format or bit depths. */
-  '1920x1080 baseline': '6742c028da01e0089f970110000003001000000303c0f1832a'
+  '1920x1080 baseline': '6742c028da01e0089f970110000003001000000303c0f1832a',
+  '1920x1080 10-bit': '676e0028a6cb403c0113f2e022000003000200000300781e306540',
+  '1920x1080 4:2:2': '677a0028bcb403c0113f138088000003000800000301e078c195',
+  '1920x1080 10-bit 4:2:2':
+    '677a0028b6cb403c0113f1380880000003008000001e078c1950',
+  '1920x1080 10-bit 4:4:4':
+    '67f4002890d9680780227e270110000003001000000303c0f1832a'
 }
 
 const HEVC_SPS = {
@@ -243,6 +252,56 @@ describe('the picture sizes TeamStation takes', function () {
     )
     expect(sizeRefusal(hevcPictureSize(hex(HEVC_SPS['1280x720@60'])))).equals(
       null
+    )
+  })
+})
+
+describe('the H.264 colour formats TeamStation takes', function () {
+  const TAKES = 'TeamStation takes H.264 in 8-bit 4:2:0 color.'
+
+  it('takes 8-bit 4:2:0, whatever its profile, and grey', function () {
+    for (const [name, chromaFormat] of [
+      ['1920x1080', 1],
+      ['1920x1080 baseline', 1],
+      ['1920x1080 fields', 1],
+      ['1920x1080 gray', 0]
+    ] as const) {
+      const format = avcFormat(hex(AVC_SPS[name]))
+      expect(format, name).deep.equals({ chromaFormat, bitDepth: 8 })
+      expect(formatRefusal(format), name).equals(null)
+    }
+    expect(formatRefusal(avcFormat(handMadeSps()))).equals(null)
+  })
+
+  it('refuses 4:2:2, 4:4:4 and 10-bit, naming what was sent', function () {
+    expect(STREAM_REFUSAL_PREFIXES[4]).equals(TAKES)
+    for (const [name, said] of [
+      ['1920x1080 10-bit', '10-bit 4:2:0'],
+      ['1920x1080 4:2:2', '8-bit 4:2:2'],
+      ['1920x1080 10-bit 4:2:2', '10-bit 4:2:2'],
+      ['1920x1080 4:4:4', '8-bit 4:4:4'],
+      ['1920x1080 10-bit 4:4:4', '10-bit 4:4:4']
+    ] as const) {
+      const sps = hex(AVC_SPS[name])
+      expect(avcPictureSize(sps), name).deep.equals(size(1920, 1080))
+      expect(formatRefusal(avcFormat(sps)), name).equals(
+        `${TAKES} This stream is ${said} — change the encoder’s color format and start it again.`
+      )
+    }
+    expect(formatRefusal({ chromaFormat: 7, bitDepth: 8 })).equals(
+      `${TAKES} This stream is 8-bit color — change the encoder’s color format and start it again.`
+    )
+  })
+
+  it('reads it from a decoder configuration record, or not at all', function () {
+    const sps = hex(AVC_SPS['1920x1080 10-bit 4:2:2'])
+    expect(
+      avcFormatOf(avcCRecord([sps, Buffer.from([0x68, 0xce])]))
+    ).deep.equals({ chromaFormat: 2, bitDepth: 10 })
+    expect(avcFormatOf(avcCRecord([Buffer.from([0x68, 1])]))).equals(undefined)
+    expect(avcFormatOf(Buffer.from([1, 0x64]))).equals(undefined)
+    expect(() => avcFormat(Buffer.from([0x68, 0xce]))).to.throw(
+      'not an H.264 SPS'
     )
   })
 })

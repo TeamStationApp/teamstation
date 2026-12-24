@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { isStreamRefusal } from '../../../../src/common/api'
 import { defineHarness } from '../../../core/spec'
 import { pause } from '../../../rigs/media/liveCamera'
 import { openCodecWorld, type Send } from '../../../rigs/streaming/codecCamera'
@@ -8,31 +9,46 @@ import { openCodecWorld, type Send } from '../../../rigs/streaming/codecCamera'
  * The ingest takes pictures from 720p to 1080p, in either codec: 960×540
  * H.264 and 2560×1440 HEVC are refused within moments, with the size in the
  * camera's message and nothing written; 1280×720 H.264 at 60 frames a second
- * is taken, since the frame rate is never checked. FFmpeg sends each stream's
+ * is taken, since the frame rate is never checked. H.264 in 10-bit 4:2:2,
+ * which few devices play, is refused at 1080p, naming its color format. FFmpeg sends each stream's
  * metadata (`videocodecid`) ahead of its sequence header, as cameras do.
  */
 
 const LABEL = 'Home'
 const PREFIX = 'TeamStation takes 720p to 1080p.'
+const COLOR = 'TeamStation takes H.264 in 8-bit 4:2:0 color.'
 
 /** From the ask for the publish; the stack's FFmpeg start and the RTMP handshake come first. */
 const REFUSED_WITHIN_MS = 3000
 
-const OUTSIDE: Array<{ size: string; send: Send }> = [
+const OUTSIDE: Array<{ size: string; prefix: string; send: Send }> = [
   {
+    prefix: PREFIX,
     size: '960 × 540',
     send: { mode: 'encode', codec: 'h264', size: '960x540', seconds: 10 }
   },
   {
+    prefix: PREFIX,
     size: '2560 × 1440',
     send: { mode: 'encode', codec: 'hevc', size: '2560x1440', seconds: 10 }
+  },
+  {
+    prefix: COLOR,
+    size: '10-bit 4:2:2',
+    send: {
+      mode: 'encode',
+      codec: 'h264',
+      size: '1920x1080',
+      pixels: 'yuv422p10le',
+      seconds: 10
+    }
   }
 ]
 
 export default defineHarness({
   id: 'streaming/resolution/range',
   title:
-    'Pictures outside 720p to 1080p are refused in either codec with the size on the camera, and 720p at 60 fps is taken',
+    'Pictures outside 720p to 1080p are refused in either codec with the size on the camera, H.264 in 10-bit 4:2:2 with its color format, and 720p at 60 fps is taken',
   kind: 'e2e',
   covers: [
     'e2e/faults/testPatternLive.ts',
@@ -59,9 +75,9 @@ export default defineHarness({
   scenarios: {
     refused: async ctx => {
       const { cameras } = await openCodecWorld(ctx, [LABEL])
-      for (const { size, send } of OUTSIDE) {
+      for (const { size, prefix, send } of OUTSIDE) {
         const says = (text: string | null): boolean =>
-          text?.startsWith(PREFIX) === true && text.includes(size)
+          text?.startsWith(prefix) === true && text.includes(size)
         const refusal = await cameras.refused(
           LABEL,
           send,
@@ -104,9 +120,9 @@ export default defineHarness({
       await pause(2000)
       const after = await cameras.cameraRow(LABEL)
       expect(
-        after.lastError?.startsWith(PREFIX) !== true,
-        `720p60 is not refused: ${JSON.stringify(after)}`
-      ).equals(true)
+        isStreamRefusal(after.lastError),
+        `720p60 is taken, and the last refusal is gone: ${JSON.stringify(after)}`
+      ).equals(false)
     }
   }
 })

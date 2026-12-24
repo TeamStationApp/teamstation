@@ -2694,14 +2694,15 @@ export type UserMatch = Omit<
 /**
  * How each of the ingest's refusals begins, as its `lastError` reads: a codec
  * it cannot store, a codec other than the one the recording began with, a
- * picture outside 720p–1080p, and pictures with no sequence header to decode
- * them by.
+ * picture outside 720p–1080p, pictures with no sequence header to decode them
+ * by, and H.264 in a color format few devices play.
  */
 export const STREAM_REFUSAL_PREFIXES = [
   'TeamStation takes H.264 and HEVC.',
   'What happened? This stream has already been started with',
   'TeamStation takes 720p to 1080p.',
-  'TeamStation cannot read this stream.'
+  'TeamStation cannot read this stream.',
+  'TeamStation takes H.264 in 8-bit 4:2:0 color.'
 ] as const
 
 /** Whether a `lastError` is one of the ingest's refusals. */

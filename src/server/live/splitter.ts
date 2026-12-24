@@ -32,6 +32,9 @@ import {
   soundHeaderOf
 } from './decoderConfig'
 import {
+  type AvcFormat,
+  avcFormatOf,
+  formatRefusal,
   type PictureSize,
   pictureSizeOf,
   sizeName,
@@ -1824,11 +1827,12 @@ function firstSilence(entry: LiveEntry): SilentSound | undefined {
  * Judges the publish on a key: refuses it, accepts it, or leaves it undecided.
  * Whether it refused.
  *
- * A publish is judged by the codec and the picture size its latest video
- * sequence header carries, against the codec of the recording it would join
- * (`streamRefusal`), and only a header gets it accepted. Its metadata is no more
- * than an early word: naming a codec known to be another (`OTHER_CODECS`) it is
- * refused without waiting, and anything else is left for the header to say.
+ * A publish is judged by the codec, the picture size and the colour format its
+ * latest video sequence header carries, against the codec of the recording it
+ * would join (`streamRefusal`), and only a header gets it accepted. Its metadata
+ * is no more than an early word: naming a codec known to be another
+ * (`OTHER_CODECS`) it is refused without waiting, and anything else is left for
+ * the header to say.
  *
  * It is asked whenever one of those can have changed: at a packet of a publish
  * still undecided, at every sequence header unlike the last one, accepted or
@@ -1957,12 +1961,13 @@ function publishFamily(entry: LiveEntry): CodecFamily | undefined {
 
 /**
  * Why the publish on a key may not be recorded, or `null`: its codec, against
- * the recording's (`refusalOf`), then its picture size (`sizeRefusal`), both by
- * its packets. A header whose SPS cannot be read is not refused for it: FFmpeg
- * decides what it can record. Until its packets name a codec there is only its
- * metadata's word, which is not held against the recording: an encoder that
- * misnames its own codec there would be shut out of the recording it began. Nor
- * is a word not known here, which may be another spelling of either codec.
+ * the recording's (`refusalOf`), then its picture size (`sizeRefusal`), then an
+ * H.264 one's colour format (`formatRefusal`), all by its packets. A header
+ * whose SPS cannot be read is not refused for it: FFmpeg decides what it can
+ * record. Until its packets name a codec there is only its metadata's word,
+ * which is not held against the recording: an encoder that misnames its own
+ * codec there would be shut out of the recording it began. Nor is a word not
+ * known here, which may be another spelling of either codec.
  *
  * Last, pictures that have gone on for `HEADER_WAIT_MS` with no header at all.
  * It is measured from picture to picture, so a publish that has stopped sending
@@ -1978,7 +1983,10 @@ function streamRefusal(entry: LiveEntry): string | null {
         : null
       : refusalOf(heard?.codec ?? said, entry.ingress.recording)
   if (refusal != null || heard == null) return refusal
-  if (heard.size != null) return sizeRefusal(heard.size)
+  const pictures =
+    (heard.size == null ? null : sizeRefusal(heard.size)) ??
+    (heard.format == null ? null : formatRefusal(heard.format))
+  if (pictures != null) return pictures
   if ((heard.headerlessMs ?? 0) < HEADER_WAIT_MS || showsItself(entry)) {
     return null
   }
@@ -2113,10 +2121,10 @@ function hearPublish(watch: JumpWatch, packet: NmsPacket): boolean {
 }
 
 /**
- * Keeps a video sequence header: its codec, its parameter sets and its picture
- * size. One that repeats the last is known by its bytes and costs nothing more.
- * One too short to configure anything still names its codec, and takes the
- * place of a header in the other.
+ * Keeps a video sequence header: its codec, its parameter sets, its picture size
+ * and an H.264 one's colour format. One that repeats the last is known by its
+ * bytes and costs nothing more. One too short to configure anything still names
+ * its codec, and takes the place of a header in the other.
  */
 function hearVideoHeader(
   told: PublishHeard,
@@ -2132,6 +2140,7 @@ function hearVideoHeader(
     if (codec === told.codec) return false
     told.codec = codec
     told.size = undefined
+    told.format = undefined
     heard.hevcHeader = undefined
     heard.avcHeader = undefined
     return true
@@ -2141,6 +2150,7 @@ function hearVideoHeader(
   const kept = Buffer.from(record)
   told.codec = hevc == null ? 'avc1' : 'hvc1'
   told.size = pictureSizeOf(hevc == null ? 'h264' : 'hevc', kept)
+  told.format = hevc == null ? avcFormatOf(kept) : undefined
   heard.hevcHeader = hevc == null ? undefined : kept
   heard.avcHeader = hevc == null ? kept : undefined
   told.configuration = headerConfiguration(heard) ?? told.configuration
@@ -3307,6 +3317,8 @@ interface PublishHeard {
   codec?: string
   /** The picture size in its latest sequence header, where it can be read. */
   size?: PictureSize
+  /** The colour format in it, for H.264, where it can be read. */
+  format?: AvcFormat
   /** The parameter sets of its latest sequence header that had any to read. */
   configuration?: string
   /** When its first keyframe arrived: its picture's headers are all in. */
