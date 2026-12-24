@@ -1,0 +1,484 @@
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
+import {
+  ActivityIndicator,
+  FlatList,
+  Platform,
+  Text,
+  useWindowDimensions,
+  View
+} from 'react-native'
+
+import type { HomeTeam, TeamStationClient } from '../../common/api'
+import { asPublicGroup } from '../../common/publicGroups'
+import { Button } from '../components'
+import { Expanding, useBulkChanges, useKept } from '../components/Expanding'
+import { GroupSearchCard } from '../components/GroupSearchCard'
+import { Modal } from '../components/Modal'
+import { SEARCH_FIELD_HEIGHT, SearchField } from '../components/SearchField'
+import { StateCrossFade } from '../components/StateCrossFade'
+import { ENTER_MS } from '../components/stateMotion'
+import { useMotionPreference } from '../components/useMotionPreference'
+import { lstrings, sprintf } from '../locales/strings'
+import { useInsets } from '../platform/safeArea'
+import { affiliationLine } from '../screens/affiliationLine'
+import { dismissKeyboard } from '../screens/SearchDock'
+import {
+  SEARCH_FIELD_GAP,
+  SearchFieldClearance,
+  SearchFieldDock,
+  searchFieldOnTop
+} from '../screens/SearchFieldDock'
+import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import type { PracticeTeam } from './practiceGame'
+
+/** The content's widest, as the game form's team selector has it. */
+const COLUMN_REM = 36
+
+/** A team the person is a member of, directly or through its season or league. */
+export type MemberTeam = Extract<HomeTeam, { source: 'member' }>
+
+/** The person's own teams, as far as they have been read. */
+export interface MemberTeams {
+  status: 'loading' | 'ready' | 'failed'
+  /** Absent until something has been read, from the phone or the server. */
+  list?: MemberTeam[]
+}
+
+interface PracticeTeamSceneProps {
+  client: TeamStationClient
+  title: string
+  /** Kept drawn and closed by this, so it slides back down. */
+  visible: boolean
+  /** Counts the openings: each starts with an empty search. */
+  opening: number
+  teams: MemberTeams
+  /** The team on the other side, which is not offered. */
+  otherId?: string
+  onRetry: () => void
+  onPick: (team: PracticeTeam) => void
+  onClose: () => void
+}
+
+/**
+ * Practice Scoring's team search: the teams the person is a member of, in a
+ * scene that slides up over the setup screen, laid out as the game form's
+ * `TeamSelectorScene`. Typing filters by name on the device. A picked team
+ * is read whole, its roster with it, before the scene closes; Cancel changes
+ * nothing.
+ */
+export function PracticeTeamScene(
+  props: PracticeTeamSceneProps
+): React.ReactElement {
+  const reduced = useMotionPreference(true)
+  return (
+    <Modal
+      visible={props.visible}
+      animationType={reduced ? 'fade' : 'slide'}
+      presentationStyle="fullScreen"
+      onRequestClose={props.onClose}
+    >
+      <TeamSearch key={props.opening} {...props} />
+    </Modal>
+  )
+}
+
+function TeamSearch({
+  client,
+  title,
+  visible,
+  teams,
+  otherId,
+  onRetry,
+  onPick,
+  onClose
+}: PracticeTeamSceneProps): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const insets = useInsets()
+  const window = useWindowDimensions()
+  const [query, setQuery] = useState('')
+  const [dockHeight, setDockHeight] = useState(SEARCH_FIELD_HEIGHT)
+  /** The picked team, while it is read. */
+  const [busyId, setBusyId] = useState<string>()
+  /** The picked team that could not be read. */
+  const [failed, setFailed] = useState<MemberTeam>()
+  const picking = useRef(false)
+  // Closed, it is still drawn while it slides away: it takes no pick then,
+  // and a team that answers after that was not chosen.
+  const open = useRef(visible)
+  open.current = visible
+  useEffect(
+    () => () => {
+      open.current = false
+    },
+    []
+  )
+
+  const picked = useRef(onPick)
+  picked.current = onPick
+  const pick = useCallback(
+    async (team: MemberTeam): Promise<void> => {
+      if (picking.current || !open.current) return
+      picking.current = true
+      setFailed(undefined)
+      setBusyId(team.id)
+      try {
+        const [detail, roster] = await Promise.all([
+          client.group({ kind: 'team', id: team.id }),
+          client.roster(team.id)
+        ])
+        if (!open.current) return
+        const seasons = detail.participatingSeasons
+        picked.current({
+          id: team.id,
+          name: detail.group.name,
+          logoUrl: detail.group.imageUrl,
+          affiliations: affiliationLine([
+            ...seasons.map(season => season.name),
+            ...detail.group.parentNames,
+            ...seasons.flatMap(season => season.parentNames)
+          ]),
+          placeholder: false,
+          roster
+        })
+      } catch {
+        if (!open.current) return
+        picking.current = false
+        setBusyId(undefined)
+        setFailed(team)
+      }
+    },
+    [client]
+  )
+  const handlePick = useCallback(
+    (team: MemberTeam): void => {
+      pick(team).catch(() => undefined)
+    },
+    [pick]
+  )
+
+  const { list, status } = teams
+  const words = query.trim()
+  const shown = useMemo(() => {
+    const typed = words.toLowerCase()
+    return (list ?? []).filter(
+      team => team.id !== otherId && team.name.toLowerCase().includes(typed)
+    )
+  }, [list, otherId, words])
+  const bulk = useBulkChanges(shown.map(team => team.id))
+
+  const top = searchFieldOnTop()
+  const clearance = top ? undefined : (
+    <SearchFieldClearance dockHeight={dockHeight} under={insets.bottom} />
+  )
+  const message = (words: string): React.ReactElement => (
+    <Text style={styles.message}>{words}</Text>
+  )
+  let state: string
+  let body: React.ReactElement
+  if (list == null && status === 'failed') {
+    state = 'failed'
+    body = (
+      <Failure message={lstrings.practice_teams_failed} onRetry={onRetry} />
+    )
+  } else if (list == null) {
+    state = 'loading'
+    body = (
+      <ActivityIndicator
+        testID="Practice teams loading"
+        color={theme.activeColor}
+        style={styles.spinner}
+      />
+    )
+  } else if (shown.length > 0) {
+    state = `list:${bulk}`
+    body = (
+      <TeamList
+        teams={shown}
+        busyId={busyId}
+        footer={clearance}
+        onPick={handlePick}
+      />
+    )
+  } else if (words !== '') {
+    state = 'noMatch'
+    body = message(sprintf(lstrings.practice_no_match, words))
+  } else if (list.length > 0) {
+    state = 'noOthers'
+    body = message(lstrings.practice_no_other_teams)
+  } else {
+    state = 'noTeams'
+    body = message(lstrings.practice_no_teams)
+  }
+
+  // Over a list that shows, a failure is a line above it.
+  const problem =
+    list == null
+      ? undefined
+      : failed != null
+        ? {
+            message: sprintf(lstrings.practice_team_failed, failed.name),
+            onRetry: () => {
+              handlePick(failed)
+            }
+          }
+        : status === 'failed'
+          ? { message: lstrings.practice_teams_failed, onRetry }
+          : undefined
+
+  const field = (
+    <SearchField
+      testID="Practice team search"
+      placeholder={lstrings.practice_search_label}
+      value={query}
+      onChangeText={setQuery}
+      autoCapitalize="words"
+    />
+  )
+  // The dock centres a column of its own, wider than this one: its margins
+  // end the field where the cards end.
+  const dockSide =
+    (Math.min(window.width, theme.rem(theme.maxContentWidthRem)) -
+      Math.min(window.width, theme.rem(COLUMN_REM))) /
+      2 +
+    theme.rem(1)
+
+  return (
+    <View
+      style={[styles.scene, { paddingTop: insets.top }]}
+      testID="practice-team-search"
+    >
+      <View style={styles.header}>
+        <Text style={styles.title} accessibilityRole="header">
+          {title}
+        </Text>
+        <Button
+          label={lstrings.practice_search_cancel}
+          kind="text"
+          textColor={theme.dangerColor}
+          style={styles.cancel}
+          onPress={onClose}
+        />
+      </View>
+      {top && <View style={styles.column}>{field}</View>}
+      <Expanding open={problem != null} appear resize>
+        {problem != null && (
+          <StateCrossFade id={problem.message}>
+            <View style={styles.column}>
+              <Failure {...problem} />
+            </View>
+          </StateCrossFade>
+        )}
+      </Expanding>
+      <StateCrossFade id={state} fill>
+        {state.startsWith('list:') ? (
+          body
+        ) : (
+          <View style={styles.column}>{body}</View>
+        )}
+      </StateCrossFade>
+      {!top && (
+        <SearchFieldDock
+          bottom={insets.bottom + SEARCH_FIELD_GAP}
+          active={visible}
+          side={{ left: dockSide, right: dockSide }}
+          field={field}
+          onHeight={setDockHeight}
+        />
+      )}
+    </View>
+  )
+}
+
+/** What could not be read, and Retry. */
+function Failure({
+  message,
+  onRetry
+}: {
+  message: string
+  onRetry: () => void
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  return (
+    <View style={styles.failure}>
+      <Text accessibilityRole="alert" style={styles.error}>
+        {message}
+      </Text>
+      <Button
+        label={lstrings.practice_retry}
+        kind="secondary"
+        onPress={onRetry}
+      />
+    </View>
+  )
+}
+
+/**
+ * The teams, a card each. A `FlatList` keeps each row its own view rather
+ * than recycling it, so one that a search filters out can collapse in place.
+ */
+function TeamList({
+  teams,
+  busyId,
+  footer,
+  onPick
+}: {
+  teams: MemberTeam[]
+  busyId?: string
+  footer?: React.ReactElement
+  onPick: (team: MemberTeam) => void
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const rows = useKept(teams, team => team.id)
+  // A row that came back grows in once, then: one first drawn as the list
+  // scrolls to it, or drawn again after it was far away, stands at once.
+  const arrived = useRef(new Set<string>())
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      arrived.current = new Set(teams.map(team => team.id))
+    }, ENTER_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [teams])
+  const renderItem = useCallback(
+    ({ item: row }: { item: (typeof rows)[number] }) => (
+      <TeamRow
+        team={row.item}
+        open={row.open}
+        appear={row.appear && !arrived.current.has(row.key)}
+        busy={busyId === row.key}
+        onPick={onPick}
+      />
+    ),
+    [busyId, onPick]
+  )
+  return (
+    <FlatList
+      testID="practice-team-list"
+      style={styles.list}
+      contentContainerStyle={styles.listColumn}
+      data={rows}
+      extraData={busyId}
+      keyExtractor={row => row.key}
+      renderItem={renderItem}
+      ListFooterComponent={footer}
+      keyboardShouldPersistTaps="handled"
+      {...(Platform.OS === 'web'
+        ? {}
+        : {
+            onScrollBeginDrag: dismissKeyboard,
+            automaticallyAdjustKeyboardInsets: true
+          })}
+    />
+  )
+}
+
+const TeamRow = memo(function TeamRow({
+  team,
+  open,
+  appear,
+  busy,
+  onPick
+}: {
+  team: MemberTeam
+  open: boolean
+  appear: boolean
+  busy: boolean
+  onPick: (team: MemberTeam) => void
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  return (
+    // Outside the `Expanding`, which draws what it holds as it last was: a
+    // card that collapses takes no press.
+    <View
+      style={{ pointerEvents: open ? 'auto' : 'none' }}
+      aria-hidden={!open}
+      accessibilityElementsHidden={!open}
+      importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
+    >
+      <Expanding open={open} appear={appear}>
+        <View style={styles.row}>
+          <GroupSearchCard
+            group={asPublicGroup({
+              kind: 'team',
+              id: team.id,
+              name: team.name,
+              imageUrl: team.logoUrl,
+              locality: null
+            })}
+            detail={team.record?.seasonName ?? undefined}
+            accessibilityLabel={team.name}
+            busy={busy}
+            onPress={() => {
+              onPick(team)
+            }}
+          />
+        </View>
+      </Expanding>
+    </View>
+  )
+})
+
+const getStyles = cacheStyles((theme: Theme) => ({
+  scene: { flex: 1, backgroundColor: theme.backgroundColor },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: theme.rem(1),
+    paddingVertical: theme.rem(0.5),
+    borderBottomWidth: 1,
+    borderBottomColor: theme.defaultBorderColor
+  },
+  title: {
+    flex: 1,
+    fontSize: theme.rem(1.25),
+    color: theme.primaryTextColor,
+    fontFamily: theme.semiBoldTextFont
+  },
+  cancel: {
+    paddingRight: 0,
+    paddingLeft: theme.rem(1),
+    minWidth: theme.rem(3),
+    justifyContent: 'flex-end'
+  },
+  column: {
+    width: '100%',
+    maxWidth: theme.rem(COLUMN_REM),
+    alignSelf: 'center',
+    paddingHorizontal: theme.rem(1),
+    paddingTop: theme.rem(1)
+  },
+  list: { flex: 1 },
+  listColumn: {
+    width: '100%',
+    maxWidth: theme.rem(COLUMN_REM),
+    alignSelf: 'center',
+    padding: theme.rem(1)
+  },
+  row: { paddingBottom: theme.rem(theme.spaceSmRem) },
+  spinner: { paddingVertical: theme.rem(1.5) },
+  message: {
+    paddingVertical: theme.rem(1.5),
+    textAlign: 'center',
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.875),
+    lineHeight: theme.rem(1.35),
+    color: theme.secondaryTextColor
+  },
+  failure: { alignItems: 'center', gap: theme.rem(theme.spaceSmRem) },
+  error: {
+    textAlign: 'center',
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.875),
+    color: theme.dangerColor
+  }
+}))
