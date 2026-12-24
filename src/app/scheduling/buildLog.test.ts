@@ -113,20 +113,112 @@ describe('the schedule build log', () => {
 
   it('words the limit by the solve time so far', () => {
     expect(
-      limitText({ solvedMs: 120000, bestGames: 330, boundGames: 338 })
+      limitText({
+        stage: 'targets',
+        solvedMs: 120000,
+        bestGames: 330,
+        boundGames: 338
+      })
     ).equals(
       'After 2:00 the solver hasn’t proven this is the best schedule. Best found: 330 games; at most 338 possible.'
     )
     expect(
-      limitText({ solvedMs: 240500, bestGames: 1336, boundGames: 1338 })
+      limitText({
+        stage: 'targets',
+        solvedMs: 240500,
+        bestGames: 1336,
+        boundGames: 1338
+      })
     ).equals(
       'After 4:00 the solver hasn’t proven this is the best schedule. Best found: 1,336 games; at most 1,338 possible.'
     )
     expect(
-      limitText({ solvedMs: 3200, bestGames: null, boundGames: 338 })
+      limitText({
+        stage: 'targets',
+        solvedMs: 3200,
+        bestGames: null,
+        boundGames: 338
+      })
     ).equals(
       'After 0:03 the solver hasn’t found a schedule yet; at most 338 games possible.'
     )
+  })
+
+  it('says every game is placed at a limit in a pass that only betters them', () => {
+    const limit = {
+      kind: 'limit' as const,
+      bestGames: 1192,
+      boundGames: 1192,
+      solvedMs: 150_000
+    }
+    const priority = { ...limit, stage: 'fieldPriority' as const }
+    expect(reachedAt(priority)).deep.equals({
+      stage: 'fieldPriority',
+      bestGames: 1192,
+      boundGames: 1192,
+      solvedMs: 150_000
+    })
+    expect(limitText(reachedAt(priority))).equals(
+      'After 2:30 all 1,192 possible games are placed, but the solver hasn’t finished giving fields to the divisions with the higher numbers.'
+    )
+    expect(limitText(reachedAt({ ...priority, bestGames: 1 }))).equals(
+      'After 2:30 the 1 possible game is placed, but the solver hasn’t finished giving fields to the divisions with the higher numbers.'
+    )
+    expect(eventText(priority)).equals(
+      'Time limit reached: 1,192 games placed; still giving fields to the higher numbers'
+    )
+    const over = { ...limit, stage: 'bookedOver' as const }
+    expect(limitText(reachedAt(over))).equals(
+      'After 2:30 all 1,192 possible games are placed, but the solver hasn’t finished keeping them off other leagues’ time.'
+    )
+    // Using the schedule there skips the field priorities too.
+    expect(limitText(reachedAt({ ...over, prioritiesWait: true }))).equals(
+      'After 2:30 all 1,192 possible games are placed, but the solver hasn’t finished keeping them off other leagues’ time, or started giving fields to the divisions with the higher numbers.'
+    )
+    expect(eventText(over)).equals(
+      'Time limit reached: 1,192 games placed; still keeping them off other leagues’ time'
+    )
+  })
+
+  it('never says a pass that ended before its solve did was applied', () => {
+    expect(
+      (['bookedOver', 'fieldPriority'] as const).map(phase =>
+        eventText({
+          kind: 'phase',
+          phase,
+          ms: 1200,
+          detail: { unfinished: true }
+        })
+      )
+    ).deep.equals([
+      'Booking over other leagues’ time not finished (1.2 s)',
+      'Field priorities not finished (1.2 s)'
+    ])
+    // The line of the pass the admin used, in place, the one before it done.
+    const log = logAfter(
+      event(0, { kind: 'phase-start', phase: 'fieldPriority' }),
+      event(2000, { kind: 'phase', phase: 'fieldPriority', ms: 2000 }),
+      event(2000, { kind: 'phase-start', phase: 'fieldPriority' }),
+      event(9000, {
+        kind: 'limit',
+        stage: 'fieldPriority',
+        bestGames: 192,
+        boundGames: 192,
+        solvedMs: 9000
+      }),
+      { type: 'resume', at: T0 + 20_000 },
+      event(20_000, {
+        kind: 'phase',
+        phase: 'fieldPriority',
+        ms: 7000,
+        detail: { unfinished: true }
+      })
+    )
+    expect(shown(log)).deep.equals([
+      '0:02  Field priorities applied (2.0 s)',
+      '0:09  Field priorities not finished (7.0 s)',
+      '0:09  Time limit reached: 192 games placed; still giving fields to the higher numbers'
+    ])
   })
 
   it('words each step while it runs', () => {

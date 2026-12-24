@@ -198,13 +198,12 @@ namespace {
 
 // HiGHS under a session of 40 s on a clock that stands still, settling on
 // the earliest slots: games on an early soft booking stay there unless the
-// solve for the fewest takes them off. That solve is the cause-stage one
-// whose model has a start.
+// solve for the fewest takes them off.
 struct Booked {
   double clock = 0;
   Session session{nullptr, 40'000, [this] { return clock; }};
   // Each solve in turn: `s` a settling one, `f` the fewest, `c` a cause's,
-  // and its time limit in seconds.
+  // and its time limit in seconds, none for one that pauses.
   std::string solves;
   std::vector<double> seconds;
   // Answers the solve for the fewest in HiGHS's place.
@@ -214,14 +213,13 @@ struct Booked {
 
   Solver solver() {
     return [this](const Model& model, const Limits& limits) {
-      const bool second = !model.start.empty();
-      solves += limits.stage != Stage::Cause ? 's' : second ? 'f' : 'c';
+      const bool second = limits.stage == Stage::BookedOver;
+      solves += second ? 'f' : limits.stage == Stage::Cause ? 'c' : 's';
       seconds.push_back(limits.seconds);
-      if (limits.stage == Stage::Cause) {
-        if (second && fewest)
-          if (const auto answer = fewest(model)) return *answer;
+      if (second && fewest)
+        if (const auto answer = fewest(model)) return *answer;
+      if (second || limits.stage == Stage::Cause)
         return highsSolver(7, &session)(model, limits);
-      }
       Model early = model;
       for (int col = 0; col < limits.gameColumns; ++col)
         early.colCost[col] += 1e-2 * (limits.gameColumns - col) / limits.gameColumns;
@@ -344,48 +342,38 @@ TEST_CASE("soft time: the second solve stopped by its limit keeps its best answe
   CHECK(improved.settlement.provenOptimal);
 }
 
-TEST_CASE("soft time: the second solve takes an even share beside the causes, which keep theirs") {
-  // No cause after it: all of the 40 s left, up to the deadline.
-  Booked alone;
-  alone.settle(oneSaturday("13:00", 1));
-  REQUIRE(alone.solves == "sf");
-  CHECK(alone.seconds[1] == 40);
-
-  // Three slots for four teams asked two games each: one game each, short
-  // by field time, with the first slot soft. The second solve may take half
-  // of the 40 s left, and the cause what is left.
+TEST_CASE("soft time: the second solve has no limit of its own, and the causes what was left before it") {
+  // Three slots for four teams asked two games each: one game each, short by
+  // field time, with the first slot soft. The second solve takes 38 of the 40 s
+  // left, and the cause still has them all.
   Booked run;
+  run.fewest = [&run](const Model&) -> std::optional<SolveResult> {
+    run.clock += 38'000;
+    return std::nullopt;
+  };
   const Settled shared = run.settle(oneSaturday("13:00", 1, 2));
   CHECK(shared.settlement.targets[0].regular == 1);
   CHECK(overOf(shared) == 0);
   CHECK(cause(shared.settlement) == "fieldTime");
   REQUIRE(run.solves.rfind("sfc", 0) == 0);
-  CHECK(run.seconds[1] == 20);
+  CHECK(std::isinf(run.seconds[1]));
   CHECK(run.seconds[2] == 40);
 
-  // 6 s left: half of it, and the cause the rest.
+  // 6 s left before it: the cause has those.
   Booked near;
   near.settled = [&near](SolveResult&) { near.clock += 34'000; };
   near.settle(oneSaturday("13:00", 1, 2));
   REQUIRE(near.solves.rfind("sfc", 0) == 0);
-  CHECK(near.seconds[1] == 3);
+  CHECK(std::isinf(near.seconds[1]));
   CHECK(near.seconds[2] == 6);
 
-  // No cause after it and 2 s left: those 2 s, never the cause's least, so
-  // it ends by the deadline.
-  Booked last;
-  last.settled = [&last](SolveResult&) { last.clock += 38'000; };
-  last.settle(oneSaturday("13:00", 1));
-  REQUIRE(last.solves == "sf");
-  CHECK(last.seconds[1] == 2);
-
-  // No time left: no second solve, and the cause still has its least.
+  // No time left: the cause still has its least.
   Booked late;
   late.settled = [&late](SolveResult&) { late.clock += 50'000; };
   const Settled spent = late.settle(oneSaturday("13:00", 1, 2));
-  CHECK(overOf(spent) == 1);
-  CHECK(late.solves.find('f') == std::string::npos);
+  CHECK(placedOf(spent) == 2);
   CHECK(cause(spent.settlement) == "fieldTime");
+  REQUIRE(late.solves.rfind("sfc", 0) == 0);
   CHECK(late.seconds.back() == kCauseMinimumMs / 1000);
 
   // A placement taken at the time limit stands as it is.
@@ -398,7 +386,7 @@ TEST_CASE("soft time: the second solve takes an even share beside the causes, wh
 }
 
 TEST_CASE("soft time: the second solve is a phase of its own, told only when it runs") {
-  const auto phases = [](const Run& run, double before = 0) {
+  const auto phases = [](const Run& run) {
     std::vector<std::string> out;
     Reporter reporter;
     reporter.emit = [&out](const std::string& text) {
@@ -409,7 +397,6 @@ TEST_CASE("soft time: the second solve is a phase of its own, told only when it 
     };
     Booked booked;
     booked.session = Session(&reporter, 40'000, [&booked] { return booked.clock; });
-    booked.settled = [&booked, before](SolveResult&) { booked.clock += before; };
     booked.settle(run);
     return out;
   };
@@ -423,10 +410,9 @@ TEST_CASE("soft time: the second solve is a phase of its own, told only when it 
   REQUIRE(over != shorter.end());
   REQUIRE(over + 1 != shorter.end());
   CHECK(*(over + 1) == "+cause");
-  // No game on soft time, or no time left: the placement's phase alone.
+  // No game on soft time: the placement's phase alone.
   const Steps placed{"+model", "-model", "+targets", "-targets", "+placement", "-placement"};
   CHECK(phases(oneSaturday("13:00", 0)) == placed);
-  CHECK(phases(oneSaturday("13:00", 1), 50'000) == placed);
   // A recalculation's too.
   Run again = oneSaturday("13:00", 1);
   again.required = true;
@@ -520,7 +506,7 @@ TEST_CASE("soft time: a recalculation and the floors take the fewest too") {
   CHECK(overOf(two) == 1);
   CHECK(cause(two.settlement, 0, GameKind::Required) == "requiredUnplaced");
   REQUIRE(shorter.solves.rfind("sfc", 0) == 0);
-  CHECK(shorter.seconds[1] == 20);
+  CHECK(std::isinf(shorter.seconds[1]));
   CHECK(shorter.seconds[2] == 40);
 
   // The most games at the floors: the fixed games set them past the field's
@@ -1255,8 +1241,8 @@ std::map<std::string, int> fieldsOf(const Settled& settled) {
 }
 
 // A 10U and a 12U of `teams` teams each, on Oak North and Oak South, each
-// field open for `slots` games on one Saturday; one game a team.
-Run oakFields(int teams, int slots) {
+// field open for `slots` games on each of `weeks` Saturdays; `games` a team.
+Run oakFields(int teams, int slots, int weeks = 1, int games = 1) {
   Run run;
   run.divisions.clear();
   run.fields.clear();
@@ -1270,9 +1256,12 @@ Run oakFields(int teams, int slots) {
     for (int team = 0; team < teams; ++team)
       division.participants.push_back(std::string("tem_") + id + "_" + std::to_string(team));
     division.fieldIds = {"north", "south"};
-    division.regularGames = 1;
-    division.startsOn = division.endsOn = "2027-03-06";
-    division.windows = {{"2027-03-06", "2027-03-06", {{{6}, "08:00", until}}}};
+    division.regularGames = games;
+    division.startsOn = "2027-03-06";
+    division.endsOn = isoString(fixtures::at("2027-03-06T12:00:00Z") +
+                                (weeks - 1) * 7 * int64_t{86'400'000})
+                          .substr(0, 10);
+    division.windows = {{"2027-03-06", division.endsOn, {{{6}, "08:00", until}}}};
     run.divisions.push_back(division);
   }
   for (const char* id : {"north", "south"}) {
@@ -1288,39 +1277,102 @@ void rank(Run& run, size_t division, int north, int south) {
   run.divisions[division].fieldRanks = {{"north", north}, {"south", south}};
 }
 
+// The name a phase of a stage's solves has.
+std::string phaseOf(Stage stage) {
+  switch (stage) {
+    case Stage::Targets:
+      return "targets";
+    case Stage::Placement:
+      return "placement";
+    case Stage::BookedOver:
+      return "bookedOver";
+    case Stage::FieldPriority:
+      return "fieldPriority";
+    default:
+      return "cause";
+  }
+}
+
 // Settles a run, counting the solves of each phase.
 struct Ranked {
+  double limitMs = 40'000;
   double clock = 0;
+  // How far the clock moves each time it is read.
+  double tick = 0;
+  // Each phase as it starts, `limit` for each question, and `!` before a phase
+  // that ended unfinished.
   std::vector<std::string> steps;
+  // The answers in turn, the last for every question after it.
   std::vector<Decision> answers;
   size_t asked = 0;
+  std::vector<json::Value> limits;
   std::map<std::string, int> solves;
-  // The time limit each priority solve was given, in seconds.
-  std::vector<double> seconds;
+  // The time limit each solve was given, in seconds, by phase.
+  std::map<std::string, std::vector<double>> seconds;
+  // The most times HiGHS ran for one solve.
+  int runs = 1;
   // Stands in for the priority solves, by their turn.
   std::function<std::optional<SolveResult>(int, const Model&)> pass;
+  // How many seconds of work a solve of each phase is, and those done: a
+  // stand-in for a slow machine, which pauses as HiGHS does, or stops at the
+  // limit it is given with the schedule it started from.
+  std::map<std::string, int> work;
+  std::map<std::string, int> worked;
 
   Settled settle(const Run& run) {
     Reporter reporter;
     reporter.emit = [this](const std::string& text) {
       const json::Value event = json::parse(text);
-      if (fixtures::text(event.find("kind")) == "phase-start")
-        steps.push_back(fixtures::text(event.find("phase")));
-      if (fixtures::text(event.find("kind")) == "limit") steps.push_back("limit");
+      const std::string kind = fixtures::text(event.find("kind"));
+      if (kind == "phase-start") steps.push_back(fixtures::text(event.find("phase")));
+      if (kind == "limit") {
+        steps.push_back("limit");
+        limits.push_back(event);
+      }
+      const json::Value* detail = event.find("detail");
+      if (kind == "phase" && detail != nullptr && detail->find("unfinished") != nullptr)
+        steps.push_back("!" + fixtures::text(event.find("phase")));
     };
-    reporter.decide = [this] { return answers.at(asked++); };
-    Session session(&reporter, 40'000, [this] { return clock; });
+    reporter.decide = [this] {
+      const Decision answer = answers.at(std::min(asked, answers.size() - 1));
+      ++asked;
+      return answer;
+    };
+    Session session(&reporter, limitMs, [this] { return clock += tick; });
     ExactOptions options;
     options.session = &session;
-    const Solver solver = [&](const Model& model, const Limits& limits) {
-      const std::string step = steps.back() == "limit" ? "fieldPriority" : steps.back();
-      const int turn = solves[step]++;
-      if (step == "fieldPriority") {
-        seconds.push_back(limits.seconds);
-        if (pass)
-          if (const auto answer = pass(turn, model)) return *answer;
+    const Solver solver = [&](const Model& model, const Limits& given) -> SolveResult {
+      const std::string phase = phaseOf(given.stage);
+      const int turn = solves[phase]++;
+      seconds[phase].push_back(given.seconds);
+      if (given.stage == Stage::FieldPriority && pass)
+        if (const auto answer = pass(turn, model)) return *answer;
+      const auto needs = work.find(phase);
+      if (needs != work.end() && needs->second > 0) {
+        session.startSolve();
+        const double until = clock + given.seconds * 1000;
+        const auto placed = std::count_if(model.start.begin(), model.start.end(),
+                                          [](double value) { return value > 0.5; });
+        for (int step = 0; step < needs->second; ++step) {
+          SolveResult stopped{SolveStatus::Optimal, 0, model.start};
+          stopped.proven = false;
+          if (clock >= until) return stopped;
+          if (given.stage != Stage::Cause && session.due()) {
+            const int games = placed > 0 ? given.boundGames(0) : 0;
+            const Decision decision =
+                session.pause(given.stage, games, games, given.prioritiesWait);
+            if (decision == Decision::Use) return stopped;
+            if (decision == Decision::Cancel) return {SolveStatus::Error, 0, {}};
+          }
+          clock += 1000;
+          worked[phase]++;
+        }
+        // The answer, on a clock that stands still.
+        return highsSolver(7)(model, 60);
       }
-      return highsSolver(7, &session)(model, limits);
+      const SolveResult result = highsSolver(7, &session)(model, given);
+      runs = std::max(runs, result.runs);
+      return result;
     };
     Settled out;
     out.context = fixtures::context(run);
@@ -1503,67 +1555,231 @@ TEST_CASE("field priorities: twenty numbers are six levels after the count and t
                              {"targets", 1}, {"bookedOver", 1}, {"fieldPriority", 5}});
   CHECK(std::count(ranked.steps.begin(), ranked.steps.end(), "fieldPriority") == 6);
   CHECK(settled.settlement.provenOptimal);
-  // The levels share what is left of the one limit; every game is on the
-  // last already, which so is not solved.
-  REQUIRE(ranked.seconds.size() == 5);
-  for (size_t i = 0; i < 5; ++i)
-    CHECK(ranked.seconds[i] == doctest::Approx(40.0 / static_cast<double>(6 - i)));
+  // None has a limit of its own but the build's; every game is on the last
+  // level already, which so is not solved.
+  REQUIRE(ranked.seconds["fieldPriority"].size() == 5);
+  for (const double seconds : ranked.seconds["fieldPriority"]) CHECK(std::isinf(seconds));
+  CHECK(std::isinf(ranked.seconds["bookedOver"].front()));
 }
 
-TEST_CASE("field priorities: at the limit, going on, using the levels so far, and canceling") {
-  Run run = oakFields(8, 4);
-  run.divisions.resize(1);
-  // The higher number is on a field the count's solve does not fill.
-  Ranked equal;
-  const bool north = fieldsOf(equal.settle(run))["10u@north"] < 4;
-  rank(run, 0, north ? 50 : 10, north ? 10 : 50);
-  // A level stopped at its limit with the start it was given.
-  const auto late = [](Ranked& ranked) {
-    ranked.pass = [&ranked](int turn, const Model& model) -> std::optional<SolveResult> {
-      if (turn > 0) return std::nullopt;
-      ranked.clock += 40'000;
-      SolveResult result{SolveStatus::Optimal, 0, model.start};
-      result.proven = false;
-      return result;
-    };
-  };
-  Ranked going;
-  late(going);
-  going.answers = {Decision::Continue};
-  CHECK(fieldsOf(going.settle(run)) == Fields{{north ? "10u@north" : "10u@south", 4}});
-  CHECK(going.asked == 1);
-  CHECK(going.solves["fieldPriority"] == 2);
-  // The level goes on with half of a new limit, one more being after it.
-  CHECK(going.seconds == std::vector<double>{20, 20});
+namespace {
 
-  Ranked using_;
-  late(using_);
-  using_.answers = {Decision::Use};
-  const Settled used = using_.settle(run);
-  CHECK(placedOf(used) == 4);
-  CHECK(using_.solves["fieldPriority"] == 1);
+// Two divisions of eight on Oak North and Oak South, three Saturdays, three
+// games a team: 24 games, 12 on each field. The 10U wants the north, then the
+// 12U: four numbers, and so three levels to solve, the 10U's games on the
+// north, the 12U's in what is left there, and the lower ones.
+Run slowLeague() {
+  Run run = oakFields(8, 6, 3, 3);
+  rank(run, 0, 50, 10);
+  rank(run, 1, 40, 30);
+  return run;
+}
+
+// The count's solve takes 20 s and each level's 17, more than its share of a
+// 75 s limit would be.
+Ranked slowly(double limitMs) {
+  Ranked ranked;
+  ranked.limitMs = limitMs;
+  ranked.work = {{"targets", 20}, {"fieldPriority", 17}};
+  return ranked;
+}
+
+}  // namespace
+
+TEST_CASE("field priorities: a slow level has all the time left, not a share of it") {
+  const Settled equal = Ranked{}.settle(oakFields(8, 6, 3, 3));
+  Ranked fast;
+  const Settled wanted = fast.settle(slowLeague());
+  REQUIRE(fieldsOf(wanted)["10u@north"] == 12);
+  CHECK(placedOf(wanted) == placedOf(equal));
+  const int levels = fast.solves["fieldPriority"];
+  REQUIRE(levels >= 2);
+
+  Ranked slow = slowly(20'000 + 17'000 * levels);
+  const Settled settled = slow.settle(slowLeague());
+  CHECK(fieldsOf(settled) == fieldsOf(wanted));
+  // Each level's work done once, up to the last second of the limit, with no
+  // question and nothing unfinished.
+  CHECK(slow.asked == 0);
+  CHECK(slow.solves["fieldPriority"] == levels);
+  CHECK(slow.worked["fieldPriority"] == 17 * levels);
+  CHECK(std::count(slow.steps.begin(), slow.steps.end(), "!fieldPriority") == 0);
+}
+
+TEST_CASE("field priorities: under a limit shorter than a level, going on loses none of its work") {
+  Ranked fast;
+  const Settled wanted = fast.settle(slowLeague());
+  const int levels = fast.solves["fieldPriority"];
+  for (const double limitMs : {10'000.0, 1'000.0}) {
+    CAPTURE(limitMs);
+    Ranked slow = slowly(limitMs);
+    slow.answers = {Decision::Continue};
+    const Settled settled = slow.settle(slowLeague());
+    CHECK(fieldsOf(settled) == fieldsOf(wanted));
+    CHECK(placedOf(settled) == placedOf(wanted));
+    CHECK(settled.settlement.provenOptimal);
+    // The steps of a build with no limit, a question after each limit of them.
+    CHECK(slow.solves == fast.solves);
+    CHECK(slow.worked["targets"] == 20);
+    CHECK(slow.worked["fieldPriority"] == 17 * levels);
+    CHECK(slow.asked == static_cast<size_t>((20 + 17 * levels - 1) / (limitMs / 1000)));
+    CHECK(fixtures::text(slow.limits.back().find("stage")) == "fieldPriority");
+    CHECK(fixtures::number(slow.limits.back().find("bestGames")) == placedOf(wanted));
+    CHECK(fixtures::number(slow.limits.back().find("boundGames")) == placedOf(wanted));
+    CHECK(slow.limits.back().find("prioritiesWait") == nullptr);
+  }
+}
+
+TEST_CASE("field priorities: HiGHS paused at every check of a level goes on to the same answer, in one run") {
+  Ranked free;
+  const Settled wanted = free.settle(slowLeague());
+  // The clock moves past the limit between any two checks.
+  Ranked checked;
+  checked.limitMs = 0.5;
+  checked.tick = 1;
+  checked.answers = {Decision::Continue};
+  const Settled settled = checked.settle(slowLeague());
+  CHECK(fieldsOf(settled) == fieldsOf(wanted));
+  CHECK(placedOf(settled) == placedOf(wanted));
+  CHECK(checked.solves == free.solves);
+  CHECK(checked.runs == 1);
+  int asked = 0;
+  for (const json::Value& limit : checked.limits)
+    if (fixtures::text(limit.find("stage")) == "fieldPriority") {
+      ++asked;
+      CHECK(fixtures::number(limit.find("bestGames")) == placedOf(wanted));
+      CHECK(fixtures::number(limit.find("boundGames")) == placedOf(wanted));
+    }
+  CHECK(asked > 0);
+}
+
+TEST_CASE("field priorities: using the schedule is asked once, and says what was not finished") {
+  Ranked fast;
+  const Settled wanted = fast.settle(slowLeague());
+  // The first level takes 17 s of the 25 left, and the second meets the limit.
+  Ranked slow = slowly(45'000);
+  slow.answers = {Decision::Use, Decision::Cancel};
+  const Settled used = slow.settle(slowLeague());
+  CHECK(slow.asked == 1);
+  CHECK(slow.solves["fieldPriority"] == 2);
+  CHECK(placedOf(used) == placedOf(wanted));
+  // The level before it stands.
+  CHECK(fieldsOf(used)["10u@north"] == fieldsOf(wanted)["10u@north"]);
   // The counts were proven before.
   CHECK(used.settlement.provenOptimal);
+  const std::vector<std::string> last(slow.steps.end() - 4, slow.steps.end());
+  CHECK(last == std::vector<std::string>{"fieldPriority", "fieldPriority", "limit",
+                                         "!fieldPriority"});
 
-  Ranked stopped;
-  late(stopped);
-  stopped.answers = {Decision::Cancel};
-  CHECK_THROWS_WITH_AS(stopped.settle(run), "The build was canceled", Failure);
+  // HiGHS's own answer, stopped at its first check of a level: every question
+  // before it is answered to go on.
+  Ranked going;
+  going.limitMs = 0.5;
+  going.tick = 1;
+  Ranked stopped = going;
+  going.answers = {Decision::Continue};
+  going.settle(slowLeague());
+  const auto before = std::count_if(
+      going.limits.begin(), going.limits.end(), [](const json::Value& limit) {
+        return fixtures::text(limit.find("stage")) != "fieldPriority";
+      });
+  stopped.answers.assign(static_cast<size_t>(before), Decision::Continue);
+  stopped.answers.push_back(Decision::Use);
+  stopped.answers.push_back(Decision::Cancel);
+  const Settled kept = stopped.settle(slowLeague());
+  CHECK(stopped.asked == static_cast<size_t>(before) + 1);
+  CHECK(placedOf(kept) == placedOf(wanted));
+  CHECK(stopped.steps.back() == "!fieldPriority");
 
-  // A level that stops at its share, with time left, gives way to the next;
-  // one that fails leaves the schedule as it was.
-  Ranked share;
-  share.pass = [](int, const Model& model) -> std::optional<SolveResult> {
-    SolveResult result{SolveStatus::Optimal, 0, model.start};
-    result.proven = false;
-    return result;
-  };
-  CHECK(placedOf(share.settle(run)) == 4);
-  CHECK(share.solves["fieldPriority"] == 1);
-  CHECK(share.asked == 0);
+  Ranked canceled = slowly(45'000);
+  canceled.answers = {Decision::Cancel};
+  CHECK_THROWS_WITH_AS(canceled.settle(slowLeague()), "The build was canceled", Failure);
+
+  // A level whose solve fails leaves the schedule as it was, says so, and the
+  // next goes on.
   Ranked failing;
-  failing.pass = [](int, const Model&) { return SolveResult{}; };
-  CHECK(placedOf(failing.settle(run)) == 4);
+  failing.pass = [](int turn, const Model&) -> std::optional<SolveResult> {
+    if (turn > 0) return std::nullopt;
+    return SolveResult{};
+  };
+  CHECK(placedOf(failing.settle(slowLeague())) == placedOf(wanted));
+  CHECK(failing.asked == 0);
+  CHECK(failing.solves["fieldPriority"] >= 2);
+  CHECK(std::count(failing.steps.begin(), failing.steps.end(), "!fieldPriority") == 1);
+}
+
+TEST_CASE("field priorities: using the schedule in the booked-over solve skips them, and says so") {
+  Run run = slowLeague();
+  // Another league has the north's first Saturday, so 6 of its 12 games there.
+  fixtures::Booking taken = fixtures::softly(saturday(14, 0), saturday(24, 0));
+  taken.field = "north";
+  run.bookings = {taken};
+  Ranked slow = slowly(30'000);
+  slow.work["bookedOver"] = 17;
+  slow.answers = {Decision::Use, Decision::Cancel};
+  const Settled used = slow.settle(run);
+  CHECK(placedOf(used) == 24);
+  CHECK(slow.asked == 1);
+  CHECK(slow.solves.count("fieldPriority") == 0);
+  REQUIRE(slow.limits.size() == 1);
+  CHECK(fixtures::text(slow.limits[0].find("stage")) == "bookedOver");
+  CHECK(slow.limits[0].find("prioritiesWait")->boolean);
+  CHECK(fixtures::number(slow.limits[0].find("bestGames")) == 24);
+  const std::vector<std::string> last(slow.steps.end() - 5, slow.steps.end());
+  CHECK(last == std::vector<std::string>{"bookedOver", "limit", "!bookedOver", "fieldPriority",
+                                         "!fieldPriority"});
+  // Going on, it is finished, then each level.
+  Ranked going = slowly(30'000);
+  going.work["bookedOver"] = 17;
+  going.answers = {Decision::Continue};
+  CHECK(placedOf(going.settle(run)) == 24);
+  CHECK(going.worked["bookedOver"] == 17);
+  CHECK(std::count(going.steps.begin(), going.steps.end(), "!bookedOver") == 0);
+  CHECK(std::count(going.steps.begin(), going.steps.end(), "!fieldPriority") == 0);
+  // With no numbers there are none to skip.
+  run.divisions[0].fieldRanks.clear();
+  run.divisions[1].fieldRanks.clear();
+  Ranked alone = slowly(30'000);
+  alone.work["bookedOver"] = 17;
+  alone.answers = {Decision::Use};
+  alone.settle(run);
+  REQUIRE(alone.limits.size() == 1);
+  CHECK(alone.limits[0].find("prioritiesWait") == nullptr);
+  CHECK(alone.steps.back() == "!bookedOver");
+}
+
+TEST_CASE("field priorities: a shortfall is explained in the time it had before them") {
+  // Ten games a team is 40 games each, and the fields hold 36: both are short.
+  Run run = oakFields(8, 6, 3, 10);
+  rank(run, 0, 50, 10);
+  rank(run, 1, 40, 30);
+  Ranked fast;
+  const Settled wanted = fast.settle(run);
+  REQUIRE(cause(wanted.settlement, 0) != "none");
+  REQUIRE(cause(wanted.settlement, 1) != "none");
+  const int levels = fast.solves["fieldPriority"];
+  REQUIRE(levels >= 1);
+  const auto check = [&](Ranked& slow, double left) {
+    // The causes need 9 s each, more than their least.
+    slow.work["cause"] = 9;
+    const Settled settled = slow.settle(run);
+    CHECK(placedOf(settled) == placedOf(wanted));
+    for (const int division : {0, 1})
+      CHECK(cause(settled.settlement, division) == cause(wanted.settlement, division));
+    CHECK(slow.seconds["cause"].front() == doctest::Approx(left / 2));
+  };
+  // The levels take all but a second of the 60 s the count left.
+  Ranked all = slowly(0);
+  all.work["fieldPriority"] = 59 / levels;
+  all.limitMs = 80'000;
+  check(all, 60);
+  CHECK(all.asked == 0);
+  // The schedule used at the limit, with nothing left.
+  Ranked used = slowly(80'000);
+  used.work["fieldPriority"] = 100;
+  used.answers = {Decision::Use, Decision::Cancel};
+  check(used, 60);
+  CHECK(used.asked == 1);
 }
 
 TEST_CASE("field priorities: a recalculation and the floors have them too") {
