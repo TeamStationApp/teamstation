@@ -293,6 +293,178 @@ describe('what moves with a page', () => {
     )
   })
 
+  describe('a view its move has out of sight', () => {
+    /** A move as the browser plays it, for as long as `progress` says. */
+    interface Move {
+      animationName: string
+      progress: number | null
+    }
+    let moves: Move[]
+    let pressed: string[]
+    let frames: Map<number, FrameRequestCallback>
+
+    async function open(): Promise<void> {
+      moves = []
+      pressed = []
+      frames = new Map()
+      const proto = HTMLElement.prototype as unknown as {
+        getAnimations?: () => unknown[]
+      }
+      proto.getAnimations = () =>
+        moves.map(move => ({
+          animationName: move.animationName,
+          effect: { getComputedTiming: () => ({ progress: move.progress }) }
+        }))
+      undo.push(() => {
+        delete proto.getAnimations
+      })
+      undo.push(preferMotion(true))
+      await mount(
+        <MoveScope arrangement="">
+          <View testID="heading">
+            <Pressable
+              testID="button"
+              style={{ pointerEvents: 'auto' }}
+              onPress={() => {
+                pressed.push('heading')
+              }}
+            />
+          </View>
+        </MoveScope>
+      )
+      // Frames come when asked for, as in a tab that is not looked at.
+      const { requestAnimationFrame: ask } = globalThis
+      let id = 0
+      const hold = (callback: FrameRequestCallback): number => {
+        frames.set(++id, callback)
+        return id
+      }
+      globalThis.requestAnimationFrame = hold
+      undo.push(() => {
+        globalThis.requestAnimationFrame = ask
+      })
+    }
+    const frame = (): void => {
+      const due = [...frames.values()]
+      frames.clear()
+      for (const draw of due) draw(0)
+    }
+    /** The view shows `opacity` of itself, `progress` of its move played. */
+    const plays = (
+      move: Move,
+      progress: number | null,
+      opacity: string
+    ): void => {
+      move.progress = progress
+      find('heading').style.opacity = opacity
+    }
+    const starts = (animationName: string): Move => {
+      const move: Move = { animationName, progress: 0 }
+      moves.push(move)
+      find('heading').style.animationName = animationName
+      find('heading').dispatchEvent(
+        new window.Event('animationstart', { bubbles: true })
+      )
+      return move
+    }
+    /** Whether the view, and what it holds, takes a press. */
+    const takes = (): boolean => {
+      const [view, button] = ['heading', 'button'].map(
+        id => getComputedStyle(find(id)).pointerEvents !== 'none'
+      )
+      expect(button).equals(view)
+      return view
+    }
+
+    it('takes no presses, and takes them again as it is seen', async () => {
+      await open()
+      expect(takes()).equals(true)
+      const move = starts('REA-LAYOUT-1')
+      expect(takes()).equals(true)
+      for (const [progress, opacity, pressable] of [
+        [0.1, '0.5', true],
+        [0.2, '0', false],
+        [0.5, '0', false],
+        [0.7, '0.25', true]
+      ] as const) {
+        plays(move, progress, opacity)
+        frame()
+        expect(takes(), String(progress)).equals(pressable)
+      }
+      plays(move, null, '')
+      frame()
+      expect(takes()).equals(true)
+      expect(frames.size).equals(0)
+    })
+
+    it('takes them again when its move is cut short', async () => {
+      await open()
+      const move = starts('REA-LAYOUT-1')
+      plays(move, 0.3, '0')
+      frame()
+      expect(takes()).equals(false)
+      plays(move, null, '')
+      find('heading').style.animationName = ''
+      frame()
+      expect(takes()).equals(true)
+      expect(frames.size).equals(0)
+    })
+
+    it('takes none while a second move has it out of sight, and takes them after it', async () => {
+      await open()
+      const first = starts('REA-LAYOUT-1')
+      plays(first, 0.3, '0')
+      frame()
+      // The browser drops the first, and tells of the second before a frame.
+      first.progress = null
+      const second = starts('REA-LAYOUT-2')
+      expect(takes()).equals(false)
+      frame()
+      expect(takes()).equals(false)
+      plays(second, 0.8, '0.5')
+      frame()
+      expect(takes()).equals(true)
+      plays(second, null, '')
+      frame()
+      expect(frames.size).equals(0)
+    })
+
+    it('takes them again in the first frame of a tab that was hidden meanwhile', async () => {
+      await open()
+      const move = starts('REA-LAYOUT-1')
+      plays(move, 0.3, '0')
+      frame()
+      // No frame comes, and the move ends unseen.
+      plays(move, null, '')
+      await settle(20)
+      frame()
+      expect(takes()).equals(true)
+    })
+
+    it('is let be when it fades in, or moves with motion on', async () => {
+      await open()
+      const fade = starts('FadeIn')
+      plays(fade, 0.01, '0')
+      expect(frames.size).equals(0)
+      expect(takes()).equals(true)
+      const slide = starts('REA-LAYOUT-1')
+      plays(slide, 0.5, '1')
+      frame()
+      expect(takes()).equals(true)
+    })
+
+    it('leaves nothing behind with its page', async () => {
+      const rules = (): number =>
+        [...document.querySelectorAll('style')].filter(
+          node => node.textContent?.includes('data-out-of-sight') === true
+        ).length
+      await open()
+      expect(rules()).equals(1)
+      await unmount()
+      expect(rules()).equals(0)
+    })
+  })
+
   it('keeps old words in what holds them, however the same change moves it', async () => {
     undo.push(preferMotion(false))
     for (const [view, before, now] of [
