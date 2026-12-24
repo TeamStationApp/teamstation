@@ -23,7 +23,7 @@ import type {
   AssessmentState,
   AssessmentSummary
 } from './leagueAssessments'
-import { asSeasonRef } from './seasons'
+import { asSeasonRef, type SeasonPlayerChoice } from './seasons'
 
 type Request = <T>(
   method: string,
@@ -250,6 +250,18 @@ export function leagueAssessmentClient(request: Request) {
         remove ? 'DELETE' : 'PUT',
         record(league, id) + '/' + kind + '/' + enc(userId),
         version,
+        data
+      ),
+    /** Adds players of the season: those named, or everybody but some. */
+    addFromSeason: async (
+      league: string,
+      id: string,
+      data: { version: number } & SeasonPlayerChoice
+    ) =>
+      await request(
+        'POST',
+        record(league, id) + '/season-players',
+        asObject({ version: asNumber, added: asNumber }),
         data
       ),
     number: async (league: string, id: string, expected: number) =>

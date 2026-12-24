@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
@@ -11,6 +11,7 @@ import {
   type ResultQuery
 } from '../../common/leagueAssessments'
 import { Button } from '../components/Button'
+import { ChangingText } from '../components/ChangingText'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { Expanding } from '../components/Expanding'
 import { ListCard } from '../components/ListCard'
@@ -27,7 +28,11 @@ import {
 } from '../components/stateMotion'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireCell, UmpireHeading, useUmpireStyles } from '../umpires/shared'
-import { AssessmentTable, fourDigitsWidth } from './AssessmentTable'
+import {
+  AssessmentTable,
+  fourDigitsWidth,
+  useTableWindow
+} from './AssessmentTable'
 import { AssessorSheet, type AssessorSheetProps } from './AssessorSheet'
 import { useLeagueSearchField } from './useLeagueSearchField'
 
@@ -73,6 +78,9 @@ function LateLine({
     </Expanding>
   )
 }
+
+/** A row's height, the same for all, so those off the screen are left blank. */
+const ROW_HEIGHT = 54
 
 interface Column {
   id: string
@@ -122,7 +130,10 @@ export function AssessmentResultsView({
       descending: q.sort === id && q.descending !== true
     }))
   }
-  const { rows, counts } = assessmentResultsView(data, query)
+  const { rows, counts } = useMemo(
+    () => assessmentResultsView(data, query),
+    [data, query]
+  )
   const selectedPlayer = data.players.find(p => p.userId === selected)
   const columns: Column[] = [
     {
@@ -239,7 +250,6 @@ export function AssessmentResultsView({
       setExporting(false)
     }
   }
-  const height = 54
   // Four digits, or "#" and its sort arrow, on one line in a compact cell
   // and its rule.
   const numberWidth =
@@ -250,8 +260,8 @@ export function AssessmentResultsView({
     String(data.players.length) +
     (data.players.length === 1 ? ' player' : ' players') +
     ` · ${counts.complete} complete · ${counts.partial} partial · ${counts.unrated} unrated`
-  /** Everything the table shows: a change of any cross-fades its body. */
-  const bodyKey = JSON.stringify([
+  /** What was chosen to show: a change of any cross-fades the whole table. */
+  const headingsKey = JSON.stringify([
     visible.map(c => c.id),
     query.sort,
     query.descending === true,
@@ -260,6 +270,16 @@ export function AssessmentResultsView({
     // As the filter reads it, so a space or a capital alone fades nothing.
     (query.search ?? '').trim().toLowerCase()
   ])
+  // Which rows show and in what order: a read that changes it, as a rating
+  // changes a sort by it, cross-fades the rows as a sort does.
+  const order = useMemo(() => rows.map(row => row.userId).join(' '), [rows])
+  // One string while neither changes: every cell compares it.
+  const bodyKey = useMemo(() => headingsKey + order, [headingsKey, order])
+  const near = useTableWindow(rows.length, ROW_HEIGHT)
+  const drawn = rows.slice(near.from, near.to)
+  /** The room of the rows above or below those drawn. */
+  const room = (height: number): React.ReactNode =>
+    height > 0 && <View style={{ height }} />
   return (
     <View style={{ flex: 1, gap }}>
       <View style={s.row}>
@@ -350,55 +370,76 @@ export function AssessmentResultsView({
       </LateLine>
       <AssessmentTable
         bodyKey={bodyKey}
+        headingsKey={headingsKey}
+        onScroll={near.handleScroll}
         onScrollBeginDrag={search.handleScrollBeginDrag}
         fixedHeading={
-          <View style={[s.tableRow, { height }]}>
+          <View style={[s.tableRow, { height: ROW_HEIGHT }]}>
             {header('number', '#', numberWidth, true, 'Player number')}
           </View>
         }
-        fixedRows={rows.map(row => (
-          <Pressable
-            key={row.userId}
-            ref={el => {
-              if (el == null) buttons.current.delete(row.userId)
-              else buttons.current.set(row.userId, el)
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={'Assessor ratings for ' + row.name}
-            onPress={() => {
-              setSelected(row.userId)
-            }}
-            style={[s.tableRow, { height }]}
-          >
-            <UmpireCell compact divided width={numberWidth}>
-              {String(row.number ?? '—')}
-            </UmpireCell>
-          </Pressable>
-        ))}
+        fixedRows={
+          <>
+            {room(near.above)}
+            {drawn.map(row => (
+              <Pressable
+                key={row.userId}
+                ref={el => {
+                  if (el == null) buttons.current.delete(row.userId)
+                  else buttons.current.set(row.userId, el)
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={'Assessor ratings for ' + row.name}
+                onPress={() => {
+                  setSelected(row.userId)
+                }}
+                style={[s.tableRow, { height: ROW_HEIGHT }]}
+              >
+                <UmpireCell compact divided width={numberWidth}>
+                  <ChangingText
+                    text={String(row.number ?? '—')}
+                    scope={bodyKey}
+                    style={s.tableText}
+                  />
+                </UmpireCell>
+              </Pressable>
+            ))}
+            {room(near.below)}
+          </>
+        }
         headings={
-          <View style={[s.tableRow, { height }]}>
+          <View style={[s.tableRow, { height: ROW_HEIGHT }]}>
             {visible.map(c => header(c.id, c.label, c.width, c.sort))}
           </View>
         }
-        rows={rows.map(row => (
-          <Pressable
-            key={row.userId}
-            accessibilityRole="button"
-            accessibilityLabel={'View ' + row.name}
-            onPress={() => {
-              setSelected(row.userId)
-            }}
-            style={[s.tableRow, { height }]}
-          >
-            {visible.map(c => (
-              <UmpireCell compact divided width={c.width} key={c.id}>
-                <Text numberOfLines={2} style={s.tableText}>
-                  {c.read(row)}
-                </Text>
-              </UmpireCell>
+        rows={
+          <>
+            {room(near.above)}
+            {drawn.map(row => (
+              <Pressable
+                key={row.userId}
+                accessibilityRole="button"
+                accessibilityLabel={'View ' + row.name}
+                onPress={() => {
+                  setSelected(row.userId)
+                }}
+                style={[s.tableRow, { height: ROW_HEIGHT }]}
+              >
+                {visible.map(c => (
+                  <UmpireCell compact divided width={c.width} key={c.id}>
+                    <ChangingText
+                      text={c.read(row)}
+                      scope={bodyKey}
+                      numberOfLines={2}
+                      style={s.tableText}
+                    />
+                  </UmpireCell>
+                ))}
+              </Pressable>
             ))}
-          </Pressable>
-        ))}
+            {room(near.below)}
+          </>
+        }
       >
         {/* It shuts at once, with the empty body, before the rows return. */}
         <LateLine

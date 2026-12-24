@@ -35,6 +35,14 @@ describe('league assessment client', () => {
     })
     response = { version: 2, numbered: 3 }
     expect(await api.number(league, record, 1)).deep.eq(response)
+    response = { version: 2, added: 11 }
+    expect(
+      await api.addFromSeason(league, record, {
+        version: 1,
+        all: true,
+        exceptIds: ['p']
+      })
+    ).deep.eq(response)
     response = { version: 2 }
     await api.entry(league, record, 'p', 'A', 0, 1, 'c')
     await api.include(league, record, 'p', 'c', false, 1)
@@ -45,11 +53,17 @@ describe('league assessment client', () => {
       ['PUT', '/players/a%2Fb'],
       ['DELETE', '/assessors/c'],
       ['POST', '/numbering'],
+      ['POST', '/season-players'],
       ['PUT', '/entries/p/A'],
       ['PUT', '/inclusions/p/c'],
       ['POST', '/enrollment/commit']
     ])
     expect(captured[5].body).deep.eq({
+      version: 1,
+      all: true,
+      exceptIds: ['p']
+    })
+    expect(captured[6].body).deep.eq({
       version: 1,
       value: 0,
       expectedAssessorId: 'c'
