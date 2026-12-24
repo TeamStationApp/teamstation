@@ -471,6 +471,26 @@ describe("a run's use of its caller's leases", () => {
     }
   })
 
+  it('says a taken lease is no longer live in one wording, whether it ran out or was released, with the end it had when it was taken', async () => {
+    const { held, leases, said } = heldPhone()
+    // One no role has taken yet is not asked about.
+    assert.equal(await held.ended(), undefined)
+    await held.take('phone')
+    assert.equal(await held.ended(), undefined)
+    const over = `the caller's lease L42 on ${PHONE} (role phone) is no longer live (when the run took it, it was to end at 2099-01-01T00:00:00Z)`
+    const [lease] = leases
+    // Renewed or shortened by the caller since: live until its new end, and named by the end the run knew.
+    leases[0] = { ...lease, expiresAt: '2099-01-02T00:00:00Z' }
+    assert.equal(await held.ended(), undefined)
+    leases[0] = { ...lease, expiresAt: '2026-12-24T11:59:00Z' }
+    assert.equal(await held.ended(), over)
+    leases[0] = { ...lease, state: 'released' }
+    assert.equal(await held.ended(), over)
+    leases.length = 0
+    assert.equal(await held.ended(), over)
+    assert.deepEqual(said, [])
+  })
+
   it("takes a lease Mason calls active for live while its end is under a minute past by this machine's clock", async () => {
     const { held, devices, leases, maestro, said, named } = heldPhone({
       lease: { expiresAt: '2026-12-24T11:59:01Z' }
@@ -478,6 +498,7 @@ describe("a run's use of its caller's leases", () => {
     await held.check(ROLES, devices)
     const taken = await held.take('phone')
     await maestro.attach({ device: PHONE })
+    assert.equal(await held.ended(), undefined)
     await taken.release()
     assert.equal(named('detach').length, 2)
     assert.deepEqual(said, [
@@ -485,7 +506,20 @@ describe("a run's use of its caller's leases", () => {
     ])
     // Mason's own word that it has ended counts at once.
     leases.length = 0
-    await assert.rejects(held.take('phone'), blocked(/no longer live/))
+    assert.match(await held.ended(), /is no longer live/)
+  })
+
+  it('takes a lease it cannot read for live, saying one line', async () => {
+    const failures = { claim: [] }
+    const { held, said } = heldPhone({ failures })
+    await held.take('phone')
+    failures.claim.push(hubAway())
+    assert.equal(await held.ended(), undefined)
+    assert.equal(said.length, 1)
+    assert.match(
+      said[0],
+      /^could not check whether the caller's lease L42 on IPHONE1@node-m is still live: .*DAEMON_UNAVAILABLE/
+    )
   })
 })
 

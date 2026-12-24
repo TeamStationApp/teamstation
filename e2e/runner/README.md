@@ -590,6 +590,16 @@ caller's lease <id> is left as it is` when no session is open any more (the
 harness closes its own as the scenario ends), or `detached <device>; the
 caller's lease <id> is left as it is` when the runner closed one.
 
+When a setup step or the scenario does not pass, the run reads each lease
+again. One that has ended since, by running out or by being released, makes
+the run `blocked`, exit 2, with the reason `the caller's lease <id> on
+<device> (role <role>) is no longer live (when the run took it, it was to end
+at <time>); the scenario: <its own reason>`, or `; the setup step <phase>:
+<its error>` (the phases of `runner.setupFailed`) when the run had not
+reached the scenario. No golden is accepted, no fault row is written and
+`runner.setupFailed` is absent. A scenario that passed stays `passed`. A hub
+outage or a signal that stopped the run keeps its own reason.
+
 ## Device capabilities
 
 Mason keeps each device's `capabilities` JSON as its node's device

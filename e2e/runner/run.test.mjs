@@ -5218,6 +5218,293 @@ describe('the runner', () => {
       assert.match(result.reason, /^mason-gap:webcam-crops: /)
       assert.deepEqual(of(maestro, 'detach', 'attach'), [])
     })
+
+    /** Why a run whose lease L42 ended under it is blocked: `own` is what stopped `what`. */
+    const endedBecause = (own, what = 'the scenario') =>
+      `the caller's lease L42 on ${HELD} (role app) is no longer live (when the run took it, it was to end at 2099-01-01T00:00:00Z); ${what}: ${own}`
+    const written = (name = 'run') =>
+      JSON.parse(readFileSync(join(dir, name, 'result.json'), 'utf8'))
+    /** The calls made once the lease had ended: `end` marks the place among them. */
+    const afterEnd = maestro =>
+      names(maestro).slice(names(maestro).indexOf('lease ended') + 1)
+    /** A mesh whose lease `end` ends. */
+    const endingMesh = (extra = {}) => {
+      const leases = [callerLease('L42', HELD)]
+      const maestro = heldMesh({ leases, ...extra })
+      const end = () => {
+        leases.length = 0
+        maestro.calls.push(['lease ended'])
+      }
+      return { maestro, end }
+    }
+    /** `harness`, its scenario calling `first(live)` before it answers, with `reason` in what it answers and writes. */
+    const scenarioThat = (first, harness = harnessOf(), reason) => ({
+      ...harness,
+      runScenario: async (spec, scenario, handoff, live) => {
+        await first(live, handoff)
+        const result = await harness.runScenario(spec, scenario, handoff, live)
+        if (reason == null) return result
+        const told = { ...result, reason }
+        writeFileSync(join(handoff.runDir, 'result.json'), JSON.stringify(told))
+        return told
+      }
+    })
+
+    it('is blocked naming the lease, not the scenario, when it ended under a scenario that did not pass, accepting no golden and writing no fault row', async () => {
+      const goldenKey = 'app-shell/splash/phone-launch#frames/first/ios-phone@x'
+      for (const status of ['failed', 'quarantined', 'harness-error']) {
+        const { maestro, end } = endingMesh()
+        const harness = scenarioThat(
+          (live, handoff) => {
+            const out = join(handoff.runDir, 'goldens-out', `${goldenKey}.png`)
+            mkdirSync(dirname(out), { recursive: true })
+            writeFileSync(out, 'PNG candidate')
+            end()
+          },
+          harnessOf({
+            status,
+            detect: { caught: true },
+            goldens: { differs: [], missing: [goldenKey] }
+          }),
+          'the tap missed'
+        )
+        const { code, result } = await runOne(
+          options({
+            leases: parseLeases([`L42:${HELD}`]),
+            runDir: join(dir, status),
+            fault: 'api-hang',
+            acceptGoldens: ['first']
+          }),
+          depsOf({ maestro, harness })
+        )
+        const reason = endedBecause('the tap missed')
+        assert.deepEqual(
+          [code, result.status, result.reason],
+          [2, 'blocked', reason]
+        )
+        assert.deepEqual(
+          [written(status).status, written(status).reason],
+          ['blocked', reason]
+        )
+        assert.equal(result.runner.setupFailed, undefined)
+        assert.equal(existsSync(pinFile(checkout, SUITE, goldenKey)), false)
+        assert.equal(existsSync(config.ledger), false)
+        // The check, then the end of the run: each reads the lease, and nothing is sent to the device.
+        assert.deepEqual(afterEnd(maestro), ['claim', 'claim', 'close'])
+      }
+    })
+
+    it('is blocked naming the lease when it ended under a scenario that threw', async () => {
+      const { maestro, end } = endingMesh()
+      const { code, result } = await runOne(
+        options({ leases: parseLeases([`L42:${HELD}`]) }),
+        depsOf({
+          maestro,
+          harness: scenarioThat(() => {
+            end()
+            throw new Error('the tap missed')
+          })
+        })
+      )
+      const reason = endedBecause('the tap missed')
+      assert.deepEqual(
+        [code, result.status, result.reason],
+        [2, 'blocked', reason]
+      )
+      assert.deepEqual(
+        [written().status, written().reason],
+        ['blocked', reason]
+      )
+      assert.deepEqual(afterEnd(maestro), ['claim', 'claim', 'close'])
+    })
+
+    /** The pool stack `--stack pool-06` names, up. */
+    const standingStack = () => {
+      const id = 'e2e-stack-new-feature-20261126-195000'
+      writePrivate(join(env.TS_E2E_LEDGERS, `${id}.json`), {
+        id,
+        stamp: '20261126-195000',
+        state: 'up',
+        version: 3,
+        resources: { machine: { pool: 'pool-06' } }
+      })
+      writePrivate(join(env.TS_E2E_STACKS, `${id}.json`), {
+        id,
+        name: 'pool-06',
+        origin: 'https://pool-06.stacks.example.test',
+        machine: 'tm-77',
+        services: []
+      })
+    }
+
+    it('is blocked naming the lease and the setup step, with no setupFailed, when it ended under an install or a launch that failed', async () => {
+      standingStack()
+      for (const [step, phase] of [
+        ['installApp', 'installApp'],
+        ['launchApp', 'launch']
+      ]) {
+        let ended = false
+        const { maestro, end } = endingMesh({
+          failures: {
+            // Every try fails, the first as the lease ends.
+            [step]: {
+              shift: () => {
+                if (!ended) end()
+                ended = true
+                return `${step}: the lease has ended`
+              }
+            }
+          }
+        })
+        const { code, result } = await runOne(
+          options({
+            stack: 'pool-06',
+            runDir: join(dir, step),
+            leases: parseLeases([`L42:${HELD}`])
+          }),
+          depsOf({ maestro })
+        )
+        assert.deepEqual([code, result.status], [2, 'blocked'], step)
+        assert.ok(
+          result.reason.startsWith(
+            endedBecause('', `the setup step ${phase}`)
+          ) && result.reason.includes(`${step}: the lease has ended`),
+          result.reason
+        )
+        assert.equal(result.runner.setupFailed, undefined)
+        assert.deepEqual(
+          [
+            written(step).status,
+            written(step).reason,
+            written(step).runner.setupFailed
+          ],
+          ['blocked', result.reason, undefined]
+        )
+        // A launch is tried again only on a device still under the lease.
+        assert.deepEqual(
+          afterEnd(maestro).filter(name => ['attach', 'detach'].includes(name)),
+          []
+        )
+      }
+      assert.equal(runs.length, 0)
+    })
+
+    it('tries a failed launch once more on the device re-attached under a lease still live', async () => {
+      standingStack()
+      const maestro = heldMesh({ failures: { launchApp: ['no session'] } })
+      const { code } = await runOne(
+        options({ stack: 'pool-06', leases: parseLeases([`L42:${HELD}`]) }),
+        depsOf({ maestro })
+      )
+      assert.equal(code, 0, said.join('\n'))
+      const calls = names(maestro)
+      const failed = calls.indexOf('launchApp')
+      assert.deepEqual(calls.slice(failed, failed + 5), [
+        'launchApp',
+        'claim',
+        'detach',
+        'attach',
+        'launchApp'
+      ])
+    })
+
+    it('keeps a failure under a live lease as it is, with its fault row', async () => {
+      const { code, result } = await runOne(
+        options({ leases: parseLeases([`L42:${HELD}`]), fault: 'api-hang' }),
+        depsOf({
+          maestro: heldMesh(),
+          harness: scenarioThat(
+            () => {},
+            harnessOf({ status: 'failed', detect: { caught: true } }),
+            'the tap missed'
+          )
+        })
+      )
+      assert.deepEqual(
+        [code, result.status, result.reason],
+        [0, 'failed', 'the tap missed']
+      )
+      assert.deepEqual(
+        [written().status, written().reason],
+        ['failed', 'the tap missed']
+      )
+      assert.equal(existsSync(config.ledger), true)
+    })
+
+    it('keeps a pass whose lease has since ended, sending the device nothing', async () => {
+      const { maestro, end } = endingMesh()
+      const { code, result } = await runOne(
+        options({ leases: parseLeases([`L42:${HELD}`]) }),
+        depsOf({ maestro, harness: scenarioThat(end) })
+      )
+      assert.deepEqual([code, result.status], [0, 'passed'])
+      assert.equal(written().status, 'passed')
+      // Only the end of the run reads the lease.
+      assert.deepEqual(afterEnd(maestro), ['claim', 'close'])
+      const log = runLog()
+      assert.ok(
+        log.includes(
+          `the caller's lease L42 is no longer live; ${HELD} is left as it is
+`
+        ),
+        log
+      )
+      assert.doesNotMatch(log, /release failed/)
+    })
+
+    it("keeps a hub outage's own reason though the lease has ended too, in setup and in the scenario", async () => {
+      const inScenario = endingMesh({ failures: { run: [hubAway()] } })
+      const during = await runOne(
+        options({
+          leases: parseLeases([`L42:${HELD}`]),
+          runDir: join(dir, 'scenario')
+        }),
+        depsOf({
+          maestro: inScenario.maestro,
+          harness: scenarioThat(async live => {
+            const device = await live.maestro.attach({ device: HELD })
+            inScenario.end()
+            await device.run([])
+          })
+        })
+      )
+      const inSetup = endingMesh({
+        failures: {
+          installApp: {
+            shift: () => {
+              inSetup.end()
+              return hubAway()
+            }
+          }
+        }
+      })
+      const before = await runOne(
+        options({
+          leases: parseLeases([`L42:${HELD}`]),
+          runDir: join(dir, 'setup')
+        }),
+        depsOf({ maestro: inSetup.maestro })
+      )
+      for (const [{ code, result }, phase] of [
+        [during, 'scenario'],
+        [before, 'setup']
+      ]) {
+        assert.deepEqual([code, result.status], [3, 'harness-error'], phase)
+        assert.match(result.reason, /DAEMON_UNAVAILABLE/)
+        assert.doesNotMatch(result.reason, /caller's lease/)
+        assert.equal(result.runner.hubOutage.during, phase)
+      }
+    })
+
+    it('asks for no lease in a run without --lease that fails', async () => {
+      const maestro = fakeMaestro({ devices: [meshDevice('IPHONE1')] })
+      const { result } = await runOne(
+        options(),
+        depsOf({ maestro, harness: harnessOf({ status: 'failed' }) })
+      )
+      assert.equal(result.status, 'failed')
+      assert.ok(!names(maestro).includes('claim'))
+    })
   })
 
   it('names the run, what it is for and the machine in the lease it takes', async () => {

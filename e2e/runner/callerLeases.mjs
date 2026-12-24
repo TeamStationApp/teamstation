@@ -140,6 +140,8 @@ export class CallerLeases {
     this.openingEnds = undefined
     // Each checked role's device as the run's one listing had it.
     this.records = new Map()
+    // Each taken role's lease as Mason gave it when the run took it.
+    this.taken = new Map()
     this.claims = new Set()
     // Aborted, by role, once the run has let go of the role's device: it cuts every call of the device's handles.
     this.gone = new Map(
@@ -407,12 +409,37 @@ export class CallerLeases {
     const handle = await this.claimLive(role)
     this.requireReady(role, handle.info)
     if (handle.info?.attached === true) await this.closeSession(role, handle)
+    this.taken.set(role, handle.lease)
     return {
       handle,
       device: this.records.get(role),
       callerLease: handle.lease,
       release: async () => await this.letGo(role)
     }
+  }
+
+  /**
+   * Why a run that did not pass may have stopped: the first taken lease that
+   * is no longer live, in words, else undefined. The caller may have renewed
+   * its lease since, so the end it had when it was taken is given as that,
+   * whether it ran out or was released early. A lease that cannot be read is
+   * said, and taken for live.
+   */
+  async ended() {
+    for (const [role, { expiresAt }] of this.taken) {
+      const { lease, device } = this.byRole.get(role)
+      const over = `the caller's lease ${lease} on ${device} (role ${role}) is no longer live (when the run took it, it was to end at ${expiresAt})`
+      try {
+        const handle = await this.claim(lease)
+        if (!this.isLive(handle.lease)) return over
+      } catch (error) {
+        if (error?.code === 'LEASE_EXPIRED') return over
+        this.say(
+          `could not check whether the caller's lease ${lease} on ${device} is still live: ${messageOf(error)}`
+        )
+      }
+    }
+    return undefined
   }
 
   /**

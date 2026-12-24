@@ -64,7 +64,10 @@
 //                awaited or a throw from a timer, anywhere in the run, is
 //                the run's harness-error, at once, and never ends the
 //                process; its stack calls go through a fetch a sweep cuts
-//                off when it abandons the run at its ceiling (abandonable)
+//                off when it abandons the run at its ceiling (abandonable).
+//                When it, or a setup step, does not pass and a caller's
+//                lease has ended since the run took it, the run is Blocked
+//                naming that lease
 //  10 release    a cloud phone as soon as the scenario ends, its device
 //                minutes and the trial minutes left in run.log and
 //                result.json's runner.cloud; then leases (a device under its
@@ -867,6 +870,17 @@ async function runScoped(options, deps, containment) {
   let hubOutage
   // Whether the scenario ended on a host's refusal of the installed mason's version.
   let refusedVersion = false
+  // The leases the caller holds, once the run has a client to read them with, and which of them ended under the run, in words.
+  let callerLeases
+  let leaseEnded
+  // Asked after a scenario or a setup step that did not pass, unless a hub outage, a stop or the sweep's ceiling already says why.
+  const endedLease = async () =>
+    watch?.escaped != null || stopped() || abandoned()
+      ? undefined
+      : await callerLeases?.ended()
+  // What stopped is the scenario, or the setup step the run was at.
+  const endedReason = reason =>
+    `${leaseEnded}${reason == null ? '' : `; ${phase === 'setup' ? `the setup step ${step.phase}` : 'the scenario'}: ${reason}`}`
   let phase = 'setup'
   // The setup step under way, and the device (with its role) it is on: what a setup harness-error names (runner.setupFailed).
   let step = { phase: 'prepare' }
@@ -1203,7 +1217,6 @@ async function runScoped(options, deps, containment) {
     let maestro
     // The devices this run never uses: the settings' excludeDevices with the command line's (or the sweep's) added.
     const excluded = excludedSet(config.excludeDevices, options.excludeDevices)
-    let callerLeases
     if (target == null)
       say(
         `Mason client ${MASON_CLIENT} ${version} from ${root}; the surface has no device role, so no Mason target is connected`
@@ -1742,8 +1755,11 @@ async function runScoped(options, deps, containment) {
                 variant
               })
         step = { phase: 'installApp', ...on }
-        const reattach = async () =>
-          await reattachLeased(maestro, attached, attach)
+        // Under a caller's lease that has ended since, nothing is sent: the device may be another holder's by then.
+        const reattach = async () => {
+          if (byCaller != null) await callerLeases.claimLive(role.role)
+          return await reattachLeased(maestro, attached, attach)
+        }
         await installBuild(attached, build, {
           key: (buildKey ?? requireBuildKey(env)).key,
           appId,
@@ -1992,6 +2008,16 @@ async function runScoped(options, deps, containment) {
       refusedVersion = true
       result = { ...result, status: 'blocked' }
     }
+    // Nor did one whose caller's lease ended under it.
+    if (['failed', 'quarantined', 'harness-error'].includes(result.status)) {
+      leaseEnded = await endedLease()
+      if (leaseEnded != null)
+        result = {
+          ...result,
+          status: 'blocked',
+          reason: endedReason(result.reason)
+        }
+    }
     say(
       `${scenarioId}: ${result.status}${result.reason == null ? '' : `: ${result.reason}`}`
     )
@@ -2042,22 +2068,24 @@ async function runScoped(options, deps, containment) {
       !late && (error instanceof Blocked || error?.name === 'Blocked')
     const fault =
       late || error instanceof HarnessFault || error?.name === 'HarnessFault'
-    const status = blocked ? 'blocked' : 'harness-error'
     const outage = !late && !blocked && watch?.escaped != null
     if (outage) hubOutage = watch.midStep(phase)
+    // Setup, or a scenario that threw: a caller's lease that ended is the reason. Once the scenario has settled, only one already found ended is.
+    if (!blocked && result == null) leaseEnded = await endedLease()
+    const lost = !late && !blocked && leaseEnded != null
+    const status = blocked || lost ? 'blocked' : 'harness-error'
     // A setup step's own harness-error, not the hub's: the step, and the device it was on when it was a device's.
     if (status === 'harness-error' && phase === 'setup' && !outage && !late)
       setupFailed = step
+    const message = error instanceof Error ? error.message : String(error)
     const reason = late
       ? ABANDONED_LATE
       : redact(
-          outage && phase === 'scenario'
-            ? watch.reason(
-                error instanceof Error ? error.message : String(error)
-              )
-            : error instanceof Error
-              ? error.message
-              : String(error)
+          lost
+            ? endedReason(message)
+            : outage && phase === 'scenario'
+              ? watch.reason(message)
+              : message
         )
     say(`${status}: ${reason}`)
     if (!blocked && !fault && error?.stack != null)
@@ -2086,9 +2114,10 @@ async function runScoped(options, deps, containment) {
   if (existsSync(resultFile)) {
     const written = readFileSync(resultFile, 'utf8')
     let text = written
-    // A hub outage's status and reason, or a refused mason's, replace the harness's, which blamed the scenario.
+    // A hub outage's status and reason, a refused mason's or an ended caller's lease's, replace the harness's, which blamed the scenario.
     const outage =
       refusedVersion ||
+      leaseEnded != null ||
       (watch?.escaped != null && result.status === 'harness-error')
         ? { status: result.status, reason: result.reason }
         : {}
