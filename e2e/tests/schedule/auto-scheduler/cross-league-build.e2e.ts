@@ -685,6 +685,55 @@ const checkedSwitch = async (s: Session, label: string): Promise<string> =>
     label
   )
 
+/**
+ * With Reduce Motion on, what was in the run fades out where it was as the
+ * leagues found come in over it, and in below them. This stops its heading
+ * where it can't be seen and still lies over the first league found.
+ */
+const HOLD_UNSEEN = `(() => {
+  window.__heldMoves = []
+  const look = () => {
+    if (window.__heldMoves === undefined) return
+    for (const move of document.getAnimations()) {
+      const node = move.effect.target
+      if (
+        window.__heldMoves.includes(move) ||
+        !String(move.animationName).startsWith('REA-LAYOUT') ||
+        !String(node.textContent).startsWith('In this schedule') ||
+        getComputedStyle(node).opacity !== '0'
+      )
+        continue
+      move.pause()
+      const { duration, delay } = move.effect.getComputedTiming()
+      move.currentTime = delay + duration * 0.21
+      window.__heldMoves.push(move)
+    }
+    requestAnimationFrame(look)
+  }
+  look()
+})()`
+
+/** Whether the heading held lies over the middle of what `css` names. */
+const UNDER_HELD = (css: string): string => `(() => {
+  const { left, top, width, height } = document
+    .querySelector(${JSON.stringify(css)})
+    .getBoundingClientRect()
+  return window.__heldMoves.some(move => {
+    const over = move.effect.target.getBoundingClientRect()
+    const x = left + width / 2, y = top + height / 2
+    return (
+      getComputedStyle(move.effect.target).opacity === '0' &&
+      over.left < x && x < over.right && over.top < y && y < over.bottom
+    )
+  })
+})()`
+
+const LET_GO = `(() => {
+  const held = window.__heldMoves
+  window.__heldMoves = undefined
+  for (const move of held) move.play()
+})()`
+
 async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
   const world: World = await ctx.fixture(WORLD)
   const keys: LeagueKey[] = ['westside', 'eastside', 'northside']
@@ -708,10 +757,16 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       // Found on the search screen, it is in every step on the way back.
       await tapUncovered(web.m, '[data-testid="search-leagues"]')
       await at(web.page, /\/scheduler\/leagues$/)
+      if (reduced) await web.page.evaluate(HOLD_UNSEEN)
       await web.m.inputText({ text: `Northside ${world.nonce}` })
+      const add = labelCss(`Add Northside ${world.nonce}`)
       await labelled(web, `Add Northside ${world.nonce}`)
-      await tapUncovered(web.m, labelCss(`Add Northside ${world.nonce}`))
+      if (reduced)
+        await web.page.waitForFunction(UNDER_HELD(add), { timeout: 5000 })
+      // What can't be seen over it takes no tap from it.
+      await tapUncovered(web.m, add)
       await labelled(web, `Remove Northside ${world.nonce}`)
+      if (reduced) await web.page.evaluate(LET_GO)
       await web.page.goBack()
       await at(web.page, /\/scheduler$/)
       await labelled(web, `Northside ${world.nonce} divisions`)
