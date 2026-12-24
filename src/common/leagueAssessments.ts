@@ -1,4 +1,5 @@
 import type { RatingDefinition } from './assessmentRubric'
+import type { SeasonRef } from './seasons'
 
 export type AssessmentState = 'setup' | 'open' | 'closed'
 /** Every state, in order: the values the list's `state` filter takes. */
@@ -11,6 +12,7 @@ export const assessmentStates: readonly AssessmentState[] = [
 export interface AssessmentSummary {
   id: string
   leagueId: string
+  season: SeasonRef
   name: string
   state: AssessmentState
   version: number

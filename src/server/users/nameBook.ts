@@ -752,12 +752,18 @@ export async function userNames(
  * Each user's public name, merged accounts read as their survivor: the name
  * a notice gives the player it is about, who is shown with no single team.
  * Those `options.reader` may read in full are named in full: with
- * `readsFull`, those of them the caller found already (`fullNamesFor`).
+ * `readsFull`, those of them the caller found already (`fullNamesFor`), or a
+ * rule asked about their open accounts, which leaves it to the reader's own
+ * grants by answering undefined.
  */
 export async function shortNamesOf(
   db: Db,
   userIds: Iterable<string>,
-  options: { reader?: Reader; readsFull?: Iterable<string> } = {}
+  options: {
+    reader?: Reader
+    readsFull?:
+      Iterable<string> | ((userIds: string[]) => Iterable<string> | undefined)
+  } = {}
 ): Promise<Map<string, string>> {
   const wanted = [...new Set(userIds)]
   if (wanted.length === 0) return new Map()
@@ -776,11 +782,16 @@ export async function shortNamesOf(
     db,
     rows.map(row => row.id)
   )
+  const ids = rows.map(row => row.id)
+  const known =
+    typeof options.readsFull === 'function'
+      ? options.readsFull(ids)
+      : options.readsFull
   const full = await fullNamesFor(
     db,
     options.reader,
-    rows.map(row => row.id),
-    options.readsFull == null ? {} : { known: options.readsFull }
+    ids,
+    known == null ? {} : { known }
   )
   const names = formatForReader(
     rows.map(person => ({

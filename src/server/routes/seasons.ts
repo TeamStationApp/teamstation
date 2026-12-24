@@ -28,6 +28,8 @@ import {
   enrollInSeason,
   inSeason,
   removeFromSeason,
+  requireInSeason,
+  seasonOfferOf,
   seasonPlayer,
   seasonPlayerPage
 } from '../seasons/players'
@@ -256,9 +258,13 @@ export function seasonRoutes(
     withAsync(async (req, res) => {
       const actor = actorOf(req)
       const seasonId = String(req.params.seasonId)
-      const ask = nameAskOf(req.query, 'cursor')
+      const ask = nameAskOf(req.query, 'cursor', ['forAssessment', 'forDraft'])
+      const offer = seasonOfferOf(req.query)
       await requireSeasonAdmin(db, actor, seasonId)
-      res.json(await seasonPlayerPage(db, actor, media.space, seasonId, ask))
+      if (offer != null) await requireInSeason(db, seasonId, offer)
+      res.json(
+        await seasonPlayerPage(db, actor, media.space, seasonId, ask, offer)
+      )
     })
   )
 

@@ -8,8 +8,10 @@ import type { SearchGroupResult } from '../../common/search/types'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
+  DEMO_SEASON,
   type GroupFixture,
-  groupFixture
+  groupFixture,
+  seasonOfLeagueA
 } from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { recordStatements } from '../../test/pgStatements'
@@ -34,11 +36,12 @@ describe('current assessment results in a separate draft pool', function () {
   let version: number
   beforeEach(async () => {
     f = await groupFixture()
+    await seasonOfLeagueA(f)
     version = 0
     await createDraft(f.h.db, admin, f.leagueA, {
       id,
       name: 'Spring draft',
-      divisionId: f.divisionA
+      seasonId: DEMO_SEASON
     })
     await f.h.db
       .insertInto('division_teams')
@@ -67,6 +70,7 @@ describe('current assessment results in a separate draft pool', function () {
         .values({
           id: source,
           league_id: f.leagueA,
+          season_id: DEMO_SEASON,
           name: source,
           state: 'open',
           rubric: JSON.stringify([
@@ -171,7 +175,7 @@ describe('current assessment results in a separate draft pool', function () {
       '2024-02-28'
     )
     const updated = await coach.drafts.board(f.leagueA, id)
-    expect(updated.divisionYear).eq(division.year)
+    expect(updated.seasonYear).eq(division.year)
     expect(updated.leagueAgeCutoff).eq('2024-02-28')
     expect(updated.players.find(row => row.userId === p)?.leagueAge).eq(9)
     expect(updated.players.find(row => row.userId === assessor)?.leagueAge).eq(
@@ -405,7 +409,11 @@ describe('current assessment results in a separate draft pool', function () {
       minimum: 0,
       maximum: 5
     }
-    await client.assessments.create(league, { id: first, name: 'First' })
+    await client.assessments.create(league, {
+      id: first,
+      seasonId: DEMO_SEASON,
+      name: 'First'
+    })
     await client.assessments.rubric(league, first, {
       version: 0,
       ratings: [field]
@@ -422,6 +430,7 @@ describe('current assessment results in a separate draft pool', function () {
     expect(original.origin).a('string')
     await client.assessments.create(league, {
       id: independent,
+      seasonId: DEMO_SEASON,
       name: 'Independent'
     })
     await client.assessments.rubric(league, independent, {
@@ -432,6 +441,7 @@ describe('current assessment results in a separate draft pool', function () {
     expect(separate.origin).a('string').and.not.eq(original.origin)
     await client.assessments.create(league, {
       id: copy,
+      seasonId: DEMO_SEASON,
       name: 'Copy',
       copyFrom: first
     })
@@ -643,7 +653,7 @@ describe('current assessment results in a separate draft pool', function () {
       await f.h.request(
         'POST',
         path,
-        { id: draftId, name: 'Order', divisionId: f.divisionA, ...extra },
+        { id: draftId, name: 'Order', seasonId: DEMO_SEASON, ...extra },
         101
       )
     const order = async (draftId: string): Promise<unknown> =>
@@ -660,7 +670,7 @@ describe('current assessment results in a separate draft pool', function () {
       {
         id: 'fixed',
         leagueId: f.leagueA,
-        divisionId: f.divisionA,
+        season: { id: DEMO_SEASON, name: 'Demo Spring' },
         name: 'Order',
         state: 'setup',
         version: 0,
@@ -698,7 +708,7 @@ describe('current assessment results in a separate draft pool', function () {
     const others = Array.from({ length: 16 }, (_, i) => ({
       id: 'older-draft-' + i,
       league_id: f.leagueA,
-      division_id: f.divisionA,
+      season_id: DEMO_SEASON,
       name: 'Autumn draft',
       state: 'published' as const
     }))
@@ -776,21 +786,27 @@ describe('current assessment results in a separate draft pool', function () {
       .execute()
     await f.h.db
       .updateTable('divisions')
-      .set({ league_id: f.leagueB })
+      .set({ league_id: f.leagueB, season_id: null })
       .where('id', '=', f.divisionA)
       .execute()
-    expect(await board(admin).catch((e: unknown) => e)).property(
+    // The draft is its season's still, and its team no longer plays in it.
+    const left = await board(admin)
+    expect(left.teams[0]).include({ name: 'Unavailable team', managerId: null })
+    expect(left.nextTeamId).eq(null)
+    expect(await board(manager).catch((e: unknown) => e)).property(
       'code',
       'notFound'
     )
-    expect((await listDrafts(f.h.db, admin, f.leagueA)).drafts).deep.eq([])
+    expect(
+      (await listDrafts(f.h.db, admin, f.leagueA)).drafts.map(d => d.season)
+    ).deep.eq([{ id: DEMO_SEASON, name: 'Demo Spring' }])
   })
   it('lists only the drafts in the states asked for, with no transaction or lock, and keeps the lock without a filter', async () => {
     for (const state of ['live', 'paused', 'finished', 'published'] as const) {
       await createDraft(f.h.db, admin, f.leagueA, {
         id: 'draft-' + state,
         name: state + ' draft',
-        divisionId: f.divisionA
+        seasonId: DEMO_SEASON
       })
       await f.h.db
         .updateTable('league_drafts')
@@ -957,7 +973,7 @@ describe('current assessment results in a separate draft pool', function () {
         .execute()
     ).deep.eq([])
   })
-  it('lists only the division’s eligible teams to add, each with the picture, city and associations Search shows', async () => {
+  it('lists only the season’s eligible teams to add, each with the picture, city and associations Search shows', async () => {
     const { db } = f.h
     const logo = 'images/team/' + '0123456789abcdef'.repeat(2)
     await db
@@ -965,12 +981,12 @@ describe('current assessment results in a separate draft pool', function () {
       .set({ logo_path: logo })
       .where('id', '=', f.teamA)
       .execute()
-    // Playing in the division makes a team neither the league's nor eligible.
+    // Playing in a division makes a team neither the league's nor eligible.
     await db
       .insertInto('division_teams')
       .values({ team_id: f.standaloneTeam, division_id: f.divisionA })
       .execute()
-    const query = { draftLeague: f.leagueA, division: f.divisionA }
+    const query = { draftLeague: f.leagueA, season: DEMO_SEASON }
     const page = await draftTeamSearch(db, admin, f.h.space, query)
     expect(page.items.map(t => t.id)).deep.eq([f.teamA])
     expect(page.nextCursor).eq(null)
@@ -1025,7 +1041,7 @@ describe('current assessment results in a separate draft pool', function () {
       createDraft(f.h.db, admin, f.leagueA, {
         id: 'other',
         name: 'Other',
-        divisionId: f.divisionB
+        seasonId: 'szn_other_league'
       }),
       'notFound'
     )
@@ -1064,7 +1080,7 @@ describe('current assessment results in a separate draft pool', function () {
     const [hawks] = (
       await draftTeamSearch(db, admin, f.h.space, {
         draftLeague: f.leagueA,
-        division: f.divisionA
+        season: DEMO_SEASON
       })
     ).items
     await edit({ action: 'teams', teamIds: [f.teamA] })

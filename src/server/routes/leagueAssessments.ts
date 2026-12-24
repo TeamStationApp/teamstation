@@ -33,7 +33,7 @@ import { withRolesRead } from '../db/readOnce'
 import type { SpaceSettings } from '../media/spacesHls'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
-import { valuesAmong } from './divisions'
+import { seasonAsked, valuesAmong } from './divisions'
 
 const ctx = (req: Request): { actor: Actor; leagueId: string; id: string } => {
   if (req.actor == null) throw unauthorized()
@@ -145,6 +145,7 @@ export function registerLeagueAssessmentRoutes(
     withAsync(async (req, res) => {
       const { actor, leagueId } = ctx(req)
       const states = valuesAmong(req.query.state, 'state', assessmentStates)
+      const season = seasonAsked(req.query.season)
       // One short transaction, so the access check's roles are read once
       // (`withRolesRead` holds only on a transaction, never the shared pool).
       res.json(
@@ -153,7 +154,8 @@ export function registerLeagueAssessmentRoutes(
           async trx =>
             await withRolesRead(
               trx,
-              async () => await listAssessments(trx, actor, leagueId, states)
+              async () =>
+                await listAssessments(trx, actor, leagueId, states, season)
             )
         )
       )

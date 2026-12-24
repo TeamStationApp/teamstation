@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { TeamStationClient } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
-import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import {
+  DEMO_SEASON,
+  type GroupFixture,
+  groupFixture,
+  seasonOfLeagueA
+} from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { closeInto } from '../admin/people'
 
@@ -20,6 +25,7 @@ describe('private dated league registrations', function () {
     })
   beforeEach(async () => {
     f = await groupFixture()
+    await seasonOfLeagueA(f)
     await insertFixtureUsers(
       f.h.db,
       [110, 111, 112].map(id => ({
@@ -31,8 +37,24 @@ describe('private dated league registrations', function () {
     // The same synthetic player is independently enrolled in both leagues.
     for (const league of [f.leagueA, f.leagueB]) {
       await f.h.db
+        .insertInto('seasons')
+        .values({
+          id: 'szn_of_' + league,
+          league_id: league,
+          name: 'Demo Fall',
+          starts_on: '2027-09-01',
+          ends_on: '2027-11-30',
+          timezone: 'UTC'
+        })
+        .execute()
+      await f.h.db
         .insertInto('league_assessments')
-        .values({ id: league, league_id: league, name: 'Registration' })
+        .values({
+          id: league,
+          league_id: league,
+          season_id: 'szn_of_' + league,
+          name: 'Registration'
+        })
         .execute()
       await f.h.db
         .insertInto('assessment_players')
@@ -79,7 +101,7 @@ describe('private dated league registrations', function () {
           {
             id: 'registration-pool',
             name: 'Spring draft',
-            divisionId: f.divisionA
+            seasonId: DEMO_SEASON
           },
           101
         )
@@ -133,7 +155,7 @@ describe('private dated league registrations', function () {
         await f.h.request(
           'POST',
           root,
-          { id, name: 'Spring review', divisionId: f.divisionA },
+          { id, name: 'Spring review', seasonId: DEMO_SEASON },
           101
         )
       ).status
@@ -284,7 +306,7 @@ describe('private dated league registrations', function () {
           await f.h.request(
             'POST',
             root,
-            { id, name: id, divisionId: f.divisionA },
+            { id, name: id, seasonId: DEMO_SEASON },
             101
           )
         ).status

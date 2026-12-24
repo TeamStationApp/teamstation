@@ -14,7 +14,7 @@ import { changeDraftState, confirmPick } from '../drafts/turns'
 import type { SpaceSettings } from '../media/spacesHls'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
-import { valuesAmong } from './divisions'
+import { seasonAsked, valuesAmong } from './divisions'
 
 export function registerLeagueDraftRoutes(
   router: Router,
@@ -39,7 +39,8 @@ export function registerLeagueDraftRoutes(
     withAsync(async (req, res) => {
       const { actor, leagueId } = ctx(req)
       const states = valuesAmong(req.query.state, 'state', draftStates)
-      res.json(await listDrafts(db, actor, leagueId, states))
+      const season = seasonAsked(req.query.season)
+      res.json(await listDrafts(db, actor, leagueId, states, season))
     })
   )
   router.post(

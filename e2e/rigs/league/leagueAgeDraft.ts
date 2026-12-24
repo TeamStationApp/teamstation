@@ -5,6 +5,7 @@ import { hierarchyReady } from '../eventWeb'
 import { insert, newId, stackSql } from '../umpires/seed'
 import { assessmentDay } from './assessmentDay'
 import { seedRoom } from './draftRoom'
+import { inProgramSeason } from './programSeason'
 
 export async function seedAgeRoom(
   ctx: HarnessContext,
@@ -146,5 +147,6 @@ export async function seedAgeRoom(
     })
     players.push({ id, name, age, throwing })
   }
+  await inProgramSeason(ctx, world, ids)
   return { draft, path, source, year, secondTeamId, players }
 }

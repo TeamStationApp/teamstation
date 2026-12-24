@@ -1,6 +1,7 @@
 import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
 import { insert, newId, stackSql } from '../umpires/seed'
+import { programSeason } from './programSeason'
 
 /** Seed an open tryout using the existing league, assessor and family
  * identities of the runner's isolated umpire world. */
@@ -14,6 +15,7 @@ export async function assessmentDay(
   await insert(sql, 'league_assessments', {
     id,
     league_id: world.ids.league,
+    season_id: await programSeason(ctx, world),
     name,
     state: 'open',
     rubric: JSON.stringify([

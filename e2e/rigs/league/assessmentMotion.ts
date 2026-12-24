@@ -6,6 +6,7 @@ import { pageFor, REQUEST_HOLD_GAP } from '../../core/masonGap'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import { insert, newId, stackSql } from '../umpires/seed'
 import { until } from '../umpires/web'
+import { programSeason } from './programSeason'
 
 /**
  * An open tryout for the assessment motion specs, on the `umpire-league`
@@ -70,6 +71,7 @@ export async function motionRoster(
   await insert(sql, 'league_assessments', {
     id,
     league_id: world.ids.league,
+    season_id: await programSeason(ctx, world),
     name,
     state: 'open',
     rubric: JSON.stringify(
