@@ -1,5 +1,6 @@
 import {
   asArray,
+  asBoolean,
   asEither,
   asNumber,
   asObject,
@@ -24,7 +25,8 @@ import type { Database } from '../db/database'
 export const GAME_CHANGES_CHANNEL = 'game_changes'
 
 /** What a game's own writes announce. */
-export type GameNotifyKind = 'playEdits' | 'game' | 'lineups' | 'plans'
+export type GameNotifyKind =
+  'playEdits' | 'game' | 'lineups' | 'plans' | 'boxScore'
 
 /**
  * A change to a game's stored plays. A live post that leaves stored plays
@@ -36,7 +38,10 @@ export type GameNotifyKind = 'playEdits' | 'game' | 'lineups' | 'plans'
  * left, so its own sender, who holds that, reads nothing. A post names the
  * `namesDigest` of the book it named its plays from (`NameBook.digest`)
  * either way: a lapsed hold can rename a player with nothing written, and a
- * viewer holding another book's names reads again.
+ * viewer holding another book's names reads again. A radar's correction of
+ * stored pitches is sent as `speedsOnly`, which says that no box score figure
+ * comes from what changed: a figure that does is asked for of the stats
+ * builder, whose `boxScore` announces it.
  */
 export interface PlayEditsNotice {
   game: string
@@ -47,6 +52,7 @@ export interface PlayEditsNotice {
   namesDigest?: string
   indexes?: number[]
   removed?: number[]
+  speedsOnly?: boolean
 }
 
 /**
@@ -54,11 +60,13 @@ export interface PlayEditsNotice {
  * plan's save names its team as `teamId`, never `team`, which is the song's:
  * the plan is the game's own change, and only its viewers hear it. It is
  * sent only for a save that changed the inning in play, which it names as
- * `inning`, so a scoring screen reads that inning's column again.
+ * `inning`, so a scoring screen reads that inning's column again. `boxScore`
+ * is the stats builder's: it has built the game's figures again.
  */
 export type GameChangePayload =
   | { game: string; kind: 'game' }
   | { game: string; kind: 'lineups' }
+  | { game: string; kind: 'boxScore' }
   | { game: string; kind: 'plans'; teamId: string; inning: number }
   | PlayEditsNotice
   | { team: string; kind: 'walkUpSong'; userId: string }
@@ -92,11 +100,12 @@ export const asGameChangePayload = asEither(
     digest: asOptional(asString),
     namesDigest: asOptional(asString),
     indexes: asOptional(asArray(asNumber)),
-    removed: asOptional(asArray(asNumber))
+    removed: asOptional(asArray(asNumber)),
+    speedsOnly: asOptional(asBoolean)
   }),
   asObject({
     game: asString,
-    kind: asLiteral('game', 'lineups')
+    kind: asLiteral('game', 'lineups', 'boxScore')
   }),
   asObject({
     game: asString,
@@ -168,16 +177,20 @@ export async function notifyGameChanges(
 /**
  * Announces that a game's plays changed and are to be read again, with the
  * game's play generation as the transaction leaves it, in one statement.
+ * `speedsOnly` marks a radar's correction, which changes no box score figure
+ * by itself (`PlayEditsNotice`).
  */
 export async function notifyPlaysChanged(
   db: Kysely<Database>,
-  gameId: string
+  gameId: string,
+  options: { speedsOnly?: boolean } = {}
 ): Promise<void> {
+  const mark = options.speedsOnly === true ? sql`, 'speedsOnly', true` : sql``
   await sql`
     select pg_notify(
       ${GAME_CHANGES_CHANNEL},
       json_build_object(
-        'game', id, 'kind', 'playEdits', 'generation', play_generation
+        'game', id, 'kind', 'playEdits', 'generation', play_generation${mark}
       )::text
     )
     from games where id = ${gameId}

@@ -166,6 +166,7 @@ export type GameChangeKind =
   | 'plans'
   | 'roster'
   | 'defaultLineup'
+  | 'boxScore'
 
 /**
  * How a game's stored plays changed, as a `playEdits` change carries it: the
@@ -196,6 +197,12 @@ export interface PlayEditsData {
   edits: PlayEdit[] | null
   /** The at-bat in progress, named, when `edits` is not null. */
   currentPlay?: unknown
+  /**
+   * With `edits` null: only a radar's measurements changed. A box score is
+   * the same, or its new build sends a `boxScore` of its own. An older server
+   * never sends it.
+   */
+  speedsOnly?: boolean
 }
 
 /** The `data` of each kind of change. */
@@ -225,6 +232,12 @@ export interface GameChangeData {
   roster: { teamId: string }
   /** One side's default lineup changed: read it again. */
   defaultLineup: { teamId: string }
+  /**
+   * The server has built this game's figures again: read its box score. The
+   * figures stay behind `GET /games/:gameId/box-score`, which checks who may
+   * read them.
+   */
+  boxScore: Record<string, never>
   game: {
     status: 'scheduled' | 'inProgress' | 'final' | 'cancelled'
     awayScore: number | null
@@ -636,7 +649,8 @@ const asChangeHead = asObject({
     'game',
     'plans',
     'roster',
-    'defaultLineup'
+    'defaultLineup',
+    'boxScore'
   ) as Cleaner<GameChangeKind>,
   at: asString
 })

@@ -15,9 +15,9 @@ export async function playsReadAgainDuring<T>(
   >
   const real = module.notifyPlaysChanged
   const games: string[] = []
-  module.notifyPlaysChanged = async (db, gameId) => {
+  module.notifyPlaysChanged = async (db, gameId, options) => {
     games.push(gameId)
-    await real(db, gameId)
+    await real(db, gameId, options)
   }
   try {
     return { result: await act(), games }

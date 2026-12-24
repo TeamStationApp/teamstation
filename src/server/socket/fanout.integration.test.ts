@@ -1117,13 +1117,16 @@ describe('the game socket fan-out (U15)', function () {
       /** A notice of each kind for game `id`, the edits' frame lost. */
       const notices = async (
         id: string
-      ): Promise<Record<'playEdits' | 'lineups' | 'game', unknown>> => {
+      ): Promise<
+        Record<'playEdits' | 'lineups' | 'game' | 'boxScore', unknown>
+      > => {
         const cache = memoryCache()
         const { notice } = await postAnother(id, { answer: 'edits', cache })
         return {
           playEdits: notice,
           lineups: { game: id, kind: 'lineups' },
-          game: { game: id, kind: 'game' }
+          game: { game: id, kind: 'game' },
+          boxScore: { game: id, kind: 'boxScore' }
         }
       }
 
@@ -1147,7 +1150,7 @@ describe('the game socket fan-out (U15)', function () {
           .execute()
       })
 
-      for (const kind of ['playEdits', 'lineups', 'game'] as const)
+      for (const kind of ['playEdits', 'lineups', 'game', 'boxScore'] as const)
         it(`read only the game row and authorize in the transaction (${kind})`, async function () {
           const id = await posted()
           const notice = (await notices(id))[kind]
@@ -1187,13 +1190,21 @@ describe('the game socket fan-out (U15)', function () {
             expect(after.some(sql => sql.includes('from "events"'))).equals(
               kind === 'playEdits'
             )
+            if (kind === 'boxScore') {
+              expect(after).deep.equals([])
+              // A game nobody here watches is not asked about at all.
+              worker.unwatch(id, heard)
+              statements.length = 0
+              await worker.deliver(JSON.stringify(notice))
+              expect(statements).deep.equals([])
+            }
           } finally {
             await worker.close()
             await loggedDb.destroy()
           }
         })
 
-      for (const kind of ['playEdits', 'lineups', 'game'] as const)
+      for (const kind of ['playEdits', 'lineups', 'game', 'boxScore'] as const)
         it(`name and build nothing while the transaction is open (${kind})`, async function () {
           const id = await posted()
           const notice = (await notices(id))[kind]
@@ -1577,6 +1588,64 @@ describe('the game socket fan-out (U15)', function () {
     // Only the game named hears it, though the team plays in another.
     expect(away.sent).lengthOf(0)
     expect(songsRead).deep.equals([])
+    await one.close()
+  })
+
+  it('sends a box score’s build once to the game’s viewers, naming no figure', async function () {
+    expect(asGameChangePayload({ game: today, kind: 'boxScore' })).deep.equals({
+      game: today,
+      kind: 'boxScore'
+    })
+    const one = fanout()
+    await one.listening
+    const heard = subscriber()
+    const blind = subscriber(false)
+    const away = subscriber()
+    one.watch(today, scopeOf(team, rival), heard)
+    one.watch(today, scopeOf(team, rival), blind)
+    one.watch(later, scopeOf(rival, team), away)
+    await notify({ game: today, kind: 'boxScore' })
+    await notify({ game: today, kind: 'boxScore' })
+    await until(() => heard.sent.length > 0, 'the build')
+    await wait(250)
+    expect(heard.sent).lengthOf(1)
+    const { at, ...frame } = heard.sent[0]
+    expect(frame).deep.equals({
+      type: 'change',
+      gameId: today,
+      kind: 'boxScore',
+      data: {}
+    })
+    expect(new Date(at).getTime()).above(0)
+    expect(blind.sent).lengthOf(0)
+    expect(away.sent).lengthOf(0)
+    await one.close()
+  })
+
+  it('marks a radar’s correction, apart from a rename’s read again in the same 100 ms', async function () {
+    const rename = { game: today, kind: 'playEdits', generation: 0 }
+    const correction = { ...rename, speedsOnly: true }
+    const one = fanout()
+    await one.listening
+    const heard = subscriber()
+    one.watch(today, scopeOf(team, rival), heard)
+    await notify(correction)
+    await notify(rename)
+    await until(() => heard.sent.length === 2, 'both')
+    const again = {
+      generation: 0,
+      fromDigest: null,
+      digest: null,
+      namesDigest: null,
+      edits: null
+    }
+    expect(heard.sent.map(message => message.data)).deep.equals([
+      { ...again, speedsOnly: true },
+      again
+    ])
+    // The game was reset since: everything is read again.
+    await one.deliver(JSON.stringify({ ...correction, generation: 7 }))
+    expect(heard.sent[2].data).deep.equals(again)
     await one.close()
   })
 
