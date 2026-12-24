@@ -200,6 +200,11 @@ export default defineHarness({
         await web.gone(CHAT)
         await pause(800)
         expect(await page.evaluate(() => location.href)).equals(address)
+        // Captured at the window's own size, as every checkpoint is: resized,
+        // the masks would fall beside what they cover.
+        await web.session.resize({ width: 1536, height: 900 })
+        await web.shown('No game has a video attached yet')
+        expect(await page.$(CHAT)).equals(null)
         await ctx.checkpoint('team-after-back', {
           expect: [{ text: 'Demo Hawks' }],
           golden: TESS_GOLDEN
