@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- fixed: Team, League and Season management in settings have a line between their rows, and the rows keep their chevrons while a change on the page is being saved
 - fixed: A badge in a list row, such as League admin in a season's People, sits on the middle of its row instead of at the top
 - fixed: Tests: the Valkey enqueue tests that hold the work to its budget turn their timers by hand, instead of failing on a busy test machine
 - added: Test infrastructure: `npm run e2e -- run --lease [<role>=]<lease id>:<device id>@<node>` runs a test on a device its caller already holds a lease on, and never renews or releases that lease, so tests run one after another on one phone without freeing it between them

@@ -276,3 +276,26 @@ export function fieldSearchStep(
 export function boundsOf(tree: Node, text: string): Bounds | undefined {
   return flatten(tree).find(n => named(n, text))?.bounds
 }
+
+/**
+ * The button drawn around the text `text`, and that text, as boxes: a row and
+ * the badge in it. Undefined where the tree has no node of its own for the
+ * text, as on iOS, which reads a row as one button.
+ */
+export function buttonAround(
+  tree: Node,
+  text: string
+): { button: Bounds; text: Bounds } | undefined {
+  const inner = flatten(tree).find(n => labelled(n, text))?.bounds
+  if (inner == null) return undefined
+  const holds = (outer: Bounds): boolean =>
+    outer.x <= inner.x &&
+    outer.y <= inner.y &&
+    outer.x + outer.width >= inner.x + inner.width &&
+    outer.y + outer.height >= inner.y + inner.height
+  const around = flatten(tree)
+    .filter(n => isButton(n) && !labelled(n, text))
+    .flatMap(n => (n.bounds != null && holds(n.bounds) ? [n.bounds] : []))
+    .sort((a, b) => a.width * a.height - b.width * b.height)
+  return around.length === 0 ? undefined : { button: around[0], text: inner }
+}
