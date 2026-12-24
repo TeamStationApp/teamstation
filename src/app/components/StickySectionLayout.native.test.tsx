@@ -474,6 +474,9 @@ describe('the native season layout', () => {
         const pinned: Array<{ by: number; page: number }> = []
         const watch = setInterval(() => {
           const { transform } = byId('sticky-season-sections').style
+          // The phone puts the page at its end as it lays the room out.
+          const end = 1000 + parseFloat(room.style.height) - 800
+          view.scrollTop = Math.min(view.scrollTop, end)
           pinned.push({
             by: parseFloat(transform.replace(/^.*translateY\(/, '')),
             page: Math.max(0, view.scrollTop - PIN_AT)
@@ -494,16 +497,18 @@ describe('the native season layout', () => {
         clearInterval(watch)
         window.removeEventListener('scroll', unheard, true)
         expect(view.scrollTop).equals(200)
-        // Told of each place before the page goes there, never after.
+        // In every frame the section stands where that room puts the page.
         const closing = pinned.filter(({ page }) => page > 0)
-        expect(closing.filter(({ by, page }) => by > page + 0.5)).deep.equals(
-          []
-        )
+        expect(
+          closing.filter(({ by, page }) => Math.abs(by - page) > 0.5)
+        ).deep.equals([])
         expect(
           closing.filter(({ by }) => by > 0 && by < 500 - PIN_AT)
         ).length.greaterThan(1)
         expect(Math.min(...pinned.map(({ by }) => by))).equals(0)
-        // And goes by the scroll again once the room has closed.
+        // And goes by the scroll again, the room's last place never heard of:
+        // that is waited for a few frames, no more.
+        for (let turn = 0; turn < 5; turn++) await frames()
         await scroll(PIN_AT + 200)
         expect(byId('sticky-season-sections').style.transform).equals(
           'translateY(200px)'

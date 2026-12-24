@@ -17,7 +17,6 @@ import {
 import Animated, {
   type AnimatedRef,
   ReduceMotion,
-  scrollTo,
   type SharedValue,
   useAnimatedRef,
   useAnimatedStyle,
@@ -70,6 +69,8 @@ const timing = (
 })
 const OPEN = timing(220)
 const CLOSE_MS = 180
+/** Frames a pinned head is given to hear the closing room's last scroll. */
+const HEAR_FRAMES = 10
 // `presenceMotion`'s FADE_OUT and FADE_IN times.
 const LEAVE = timing(120)
 const RETURN = timing(160)
@@ -268,7 +269,6 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
   const [keys] = useState(() =>
     pageKeys({
       page,
-      animated,
       opacity,
       height,
       top,
@@ -306,7 +306,6 @@ interface Now extends PageKeyboardOptions {
 
 interface Parts {
   page: Page
-  animated: AnimatedRef<Animated.ScrollView>
   opacity: SharedValue<number>
   height: SharedValue<number>
   /** The room's top in the scroll content, as last laid out. */
@@ -339,7 +338,6 @@ function pageKeys(parts: Parts): {
 } {
   const {
     page,
-    animated,
     opacity,
     height,
     top,
@@ -450,14 +448,11 @@ function pageKeys(parts: Parts): {
     })
   }
   /**
-   * Eases the room down to `to`, the page going to its new end with it. Left
-   * to Android, the page would be put back at its end as the room is laid
-   * out, and a pinned head, which goes by the scrolls it hears of, would be
-   * drawn where the page was for a frame each time.
-   *
-   * A head's transform, like the room's height, is drawn a frame after it is
-   * set, and a scroll at once: so each place is told to the head, as `lead`,
-   * a frame before the page and the room go there.
+   * Eases the room down to `to`, and Android puts the page back at its new end
+   * as it lays each height out. A pinned head goes by the scrolls it hears of,
+   * and would hear of that one a frame late, so it is told the place as `lead`
+   * with the height: one commit then mounts the room, the page's place and the
+   * head's. A `scrollTo` here would move the page on a frame of its own.
    */
   const lower = (
     to: number,
@@ -467,27 +462,21 @@ function pageKeys(parts: Parts): {
     const from = height.value
     const mine = turn.value
     let start: number | undefined
-    let next: number | undefined
+    let heard = 0
     // Plain: the worklet's own, and it asks for itself again.
     const step = (now: number): void => {
       if (turn.value !== mine) return
-      if (next != null) {
-        const end = Math.max(0, top.value + next - viewport.value)
-        if (offset.value > end) scrollTo(animated, 0, end, false)
-        height.value = next
-        if (next === to) {
-          requestAnimationFrame(() => {
-            if (turn.value === mine && lead != null) lead.value = undefined
-          })
-          return
-        }
-      }
       start ??= now
       const done = Math.min(1, (now - start) / CLOSE_MS)
-      next = done < 1 ? from + (to - from) * EASE_OUT(done) : to
+      const next = done < 1 ? from + (to - from) * EASE_OUT(done) : to
       const end = Math.max(0, top.value + next - viewport.value)
-      if (lead != null) lead.value = offset.value > end ? end : undefined
-      requestAnimationFrame(step)
+      const past = offset.value - end
+      height.value = next
+      if (lead != null) lead.value = past > 0 ? end : undefined
+      // The head goes by the page's scrolls again once it has heard the last.
+      if (done < 1 || (past > 1 && ++heard < HEAR_FRAMES))
+        requestAnimationFrame(step)
+      else if (lead != null) lead.value = undefined
     }
     requestAnimationFrame(step)
   }
