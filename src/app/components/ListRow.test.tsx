@@ -236,4 +236,48 @@ describe('ListRow', () => {
     const row = byLabel('Credits for teams')
     expect(row.hasAttribute('aria-describedby')).equals(false)
   })
+
+  /** The row drawing `props`, and its badge. */
+  const drawn = async (
+    props: Partial<ListRowProps>
+  ): Promise<{ row: Element; badge: Element | null }> => {
+    await render(<ListRow title="Mookie Betts" {...props} />)
+    const title = [...document.querySelectorAll('*')].find(
+      node =>
+        node.childElementCount === 0 && node.textContent === 'Mookie Betts'
+    )
+    // The title's column sits straight in the row.
+    const row = title?.parentElement?.parentElement
+    if (row == null) throw new Error('no row')
+    return {
+      row,
+      badge: row.querySelector('[data-testid="settings-pill-badge"]')
+    }
+  }
+
+  for (const [kind, onPress] of [
+    ['a row that opens something', () => undefined],
+    ['a row that opens nothing', undefined]
+  ] as const)
+    it(`centres a badge in ${kind}`, async () => {
+      const { row, badge } = await drawn({
+        badgeLabel: 'League admin',
+        onPress
+      })
+      expect(getComputedStyle(row).alignItems).equals('center')
+      expect(badge?.textContent).equals('League admin')
+      // The badge keeps to the top of whatever holds it, so it is held in a
+      // box of its own, which the row centres.
+      const box = badge!.parentElement!
+      expect(box, 'the badge is not straight in the row').not.equals(row)
+      expect(box.parentElement).equals(row)
+      expect(box.childElementCount).equals(1)
+      expect(['', 'auto']).includes(getComputedStyle(box).alignSelf)
+    })
+
+  it('holds no box for a badge it does not have', async () => {
+    const { row, badge } = await drawn({})
+    expect(badge).equals(null)
+    expect(row.childElementCount).equals(1)
+  })
 })
