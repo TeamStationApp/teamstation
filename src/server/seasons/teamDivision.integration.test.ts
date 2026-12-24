@@ -71,7 +71,7 @@ describe('a team’s division for a game', function () {
           name: 'Demo Minors',
           ...dates
         },
-        // Its own season, which the default-season trigger makes.
+        // In the league, in no season.
         { id: 'sea_td_fall', league_id: 'lea_td', name: 'Demo Fall', ...dates },
         { id: 'sea_td_open', league_id: null, name: 'Demo Open', ...dates }
       ])

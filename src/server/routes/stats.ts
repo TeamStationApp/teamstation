@@ -3,6 +3,7 @@ import { type Kysely, sql, type SqlBool } from 'kysely'
 
 import { divisionStandings } from '../../common/divisionStandings'
 import { badRequest, notFound, unauthorized } from '../../common/errors'
+import { compareNames } from '../../common/nameOrder'
 import { inningsPitched } from '../../common/statExtras'
 import { asUserId } from '../../common/userId'
 import { guardsPerson, openablePeople, visibleScopes } from '../access'
@@ -179,7 +180,7 @@ export function statsRoutes(
             }))
             .sort((a, b) => {
               const byYear = (b.year ?? 0) - (a.year ?? 0)
-              return byYear === 0 ? a.name.localeCompare(b.name) : byYear
+              return byYear === 0 ? compareNames(a.name, b.name) : byYear
             }),
           teams: [...teams]
             .map(([id, name]) => ({ teamId: id, name }))

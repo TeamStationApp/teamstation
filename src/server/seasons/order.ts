@@ -1,5 +1,7 @@
 import type { Transaction } from 'kysely'
 
+import { calendarDateText } from '../../common/groupCreation'
+import { compareNames } from '../../common/nameOrder'
 import type { Database } from '../db/database'
 
 /**
@@ -9,16 +11,32 @@ import type { Database } from '../db/database'
  * it, and the Season screen's Sort writes it as the umpire screen's save does.
  */
 
-/** A division as the order reads it: its position, or null for none. */
+/**
+ * A division as the order reads it: its position, null for none or left out
+ * by a list positions do not order, and its start date, which orders those
+ * with none.
+ */
 export interface OrderedDivision {
   id: string
   name: string
-  position: number | null
+  position?: number | null
+  starts_on?: Date | string | null
 }
 
 /**
- * The league's division order: by position, then those with none by name,
- * then by id. A new array; `rows` is left as it was.
+ * A start date as `YYYY-MM-DD`, a `Date` and a string alike; empty for none,
+ * which sorts after every date when the newest comes first.
+ */
+function startKey(value: Date | string | null | undefined): string {
+  return calendarDateText(value) ?? ''
+}
+
+/**
+ * The league's division order: divisions with a position (a manual sort's)
+ * first, by position; then the rest by start date, newest first, one with no
+ * start date last; then by name (`compareNames`, as the umpire schedule's
+ * Division priority sort breaks the same tie), then id. A new array; `rows`
+ * is left as it was.
  */
 export function orderDivisions<T extends OrderedDivision>(rows: T[]): T[] {
   return [...rows].sort((a, b) => {
@@ -26,7 +44,10 @@ export function orderDivisions<T extends OrderedDivision>(rows: T[]): T[] {
       return a.position - b.position
     if (a.position == null && b.position != null) return 1
     if (a.position != null && b.position == null) return -1
-    const name = a.name.localeCompare(b.name)
+    const aStart = startKey(a.starts_on)
+    const bStart = startKey(b.starts_on)
+    if (aStart !== bStart) return aStart < bStart ? 1 : -1
+    const name = compareNames(a.name, b.name)
     if (name !== 0) return name
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   })

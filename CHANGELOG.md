@@ -86,6 +86,8 @@
 - added: Scoring: Double Play in Swing in Play and Bunt in Play lists 1-2-3 with the bases loaded, and 5-4 with runners on first and second: the third baseman tags third, throws to second, and the batter is safe at first
 - added: Dictation: "5-4 double play" and "1-2-3 double play" score the plays the Double Play menu does, a 5-4 with the batter safe at first
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
+- changed: Umpire requirements and the umpire schedule put divisions with no set order by start date, the newest first
+- changed: Lists of divisions read a number in a name as a number, so 8U comes before 10U everywhere, not only on the umpire schedule
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
 - changed: Test infrastructure: the real-model evals (dictation's interpreter cases and Tess's) are `*.models.ts` files that `npm run test.models` runs, no longer parked legacy suite files; each reports its pass rate and the tokens and dollars it spent

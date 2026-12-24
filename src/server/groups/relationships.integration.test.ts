@@ -509,19 +509,31 @@ describe('a division joining a season of its new league', function () {
   })
 
   it("refuses another league's season in the preview", async () => {
-    const other = (
-      await f.h.db
-        .selectFrom('divisions')
-        .select('season_id')
-        .where('id', '=', f.divisionB)
-        .executeTakeFirstOrThrow()
-    ).season_id!
-    const refused = await previewParents(f.h.db, joinFall(other)).then(
-      () => null,
-      (error: unknown) => error
-    )
-    expect(refused).property('code', 'conflict')
-    expect(refused).property('message', 'That season belongs to another league')
+    const other = 'szn_relationships_other'
+    await f.h.db
+      .insertInto('seasons')
+      .values({
+        id: other,
+        league_id: f.leagueB,
+        name: 'Tournament 2027',
+        starts_on: '2027-03-01',
+        ends_on: '2027-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
+    try {
+      const refused = await previewParents(f.h.db, joinFall(other)).then(
+        () => null,
+        (error: unknown) => error
+      )
+      expect(refused).property('code', 'conflict')
+      expect(refused).property(
+        'message',
+        'That season belongs to another league'
+      )
+    } finally {
+      await f.h.db.deleteFrom('seasons').where('id', '=', other).execute()
+    }
   })
 
   it('refuses a season on a team, on a detach, and anything but a season id', () => {

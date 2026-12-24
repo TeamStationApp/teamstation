@@ -271,11 +271,36 @@ describe('what the signed-in person may do', function () {
   })
 
   it('lists a division on Home with its season and the end that applies to it, as the app reads them', async function () {
-    const { season_id: season } = await db!
-      .selectFrom('divisions')
-      .select('season_id')
+    // Made in no season, as every league division is.
+    const read = async (): Promise<ReturnType<typeof asHomeLists>> => {
+      const answer = await fetch(`${base}/me/home`, {
+        headers: { authorization: `Bearer ${token('assistant')}` }
+      })
+      expect(answer.status).equals(200)
+      return asHomeLists(await answer.json())
+    }
+    expect((await read()).divisions[0]).deep.include({
+      id: 'sea_me',
+      season: null
+    })
+    // Its league's administrators put it in a season, named S as it is.
+    const season = 'szn_me'
+    await db!
+      .insertInto('seasons')
+      .values({
+        id: season,
+        league_id: 'lea_me',
+        name: 'S',
+        starts_on: '2026-03-01',
+        ends_on: '2026-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
+    await db!
+      .updateTable('divisions')
+      .set({ season_id: season })
       .where('id', '=', 'sea_me')
-      .executeTakeFirstOrThrow()
+      .execute()
     const response = await fetch(`${base}/me/home`, {
       headers: { authorization: `Bearer ${token('assistant')}` }
     })

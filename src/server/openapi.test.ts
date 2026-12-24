@@ -831,7 +831,31 @@ describe('the API document', function () {
     // A division's edit moves it to another season, or drops its override.
     const edit = paths['/groups/{kind}/{id}'].put
     const fields = schemaOf(edit).properties
-    expect(fields.seasonId).deep.include({ type: 'string', pattern: '^szn_' })
+    // Null takes it out of its season, back to its league.
+    expect(fields.seasonId).deep.include({
+      type: ['string', 'null'],
+      pattern: '^szn_'
+    })
+    expect(fields.seasonId.description).includes('null')
+    expect(fields.seasonId.description).includes('403')
+    expect(fields.seasonId.description).includes('naming the team')
+    // No division renames a season of its own any more.
+    expect(edit.description).not.includes('season of its own')
+    // The group read says who may move a division between seasons.
+    const groupRead = paths['/divisions/{id}'].get
+    expect(groupRead.description).includes('`canChangeSeason`')
+    expect(groupRead.description).includes('null for a division in no season')
+    // Every division of a league, for Add existing division.
+    const league = paths['/divisions'].get.parameters.find(
+      (one: { name: string }) => one.name === 'league'
+    )
+    expect(league).deep.include({
+      in: 'query',
+      schema: { type: 'string', maxLength: 100 }
+    })
+    expect(league.description).includes('view=public')
+    expect(league.description).includes('404')
+    expect(Object.keys(paths)).not.includes('/league-divisions')
     expect(fields.datesOverridden.type).equals('boolean')
     expect(fields.datesOverridden.description).includes('`false`')
     expect(edit.description).includes('override')
