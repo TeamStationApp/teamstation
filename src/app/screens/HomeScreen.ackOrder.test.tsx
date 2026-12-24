@@ -278,6 +278,8 @@ describe('S3: Home waits for the home scope before it reads', function () {
     expect(homeCalls(log), 'client.home before subscribed').equals(0)
     expect(log).includes('cached home.lists')
     expect(document.body.textContent).includes('Stored Hawks')
+    // The loading words fade out over the page, and are then gone.
+    await settle(300)
     expect(document.body.textContent).not.includes('Loading…')
     expect(loaded).equals(0)
 
@@ -316,6 +318,8 @@ describe('S3: Home waits for the home scope before it reads', function () {
     expect(homeCalls(log), 'client.home with no ack').equals(1)
     expect(log).not.includes('subscribed')
     expect(document.body.textContent).includes('Alta Hawks')
+    // The loading words fade out over the page, and are then gone.
+    await settle(300)
     expect(document.body.textContent).not.includes('Loading…')
     expect(timers.pending(), 'nothing waits').equals(0)
     trace('offline: read with no ack', log)

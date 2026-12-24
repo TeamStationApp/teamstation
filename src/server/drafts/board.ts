@@ -9,6 +9,7 @@ import { badRequest, notFound } from '../../common/errors'
 import { leagueAgeOn } from '../../common/leagueAge'
 import {
   type DraftBoard,
+  type DraftList,
   type DraftState,
   type DraftSummary,
   type DraftTeamPage,
@@ -90,7 +91,7 @@ export async function listDrafts(
   leagueId: string,
   states?: readonly DraftState[],
   seasonId?: string
-): Promise<{ canAdmin: boolean; drafts: DraftSummary[] }> {
+): Promise<DraftList> {
   if (states != null && states.length > 0)
     return await draftSummaries(db, actor, leagueId, states, seasonId)
   return await atomic(db, async trx => {
@@ -105,12 +106,13 @@ async function draftSummaries(
   leagueId: string,
   states?: readonly DraftState[],
   seasonId?: string
-): Promise<{ canAdmin: boolean; drafts: DraftSummary[] }> {
+): Promise<DraftList> {
   const canAdmin = await canAdminister(db, actor, {
     kind: 'league',
     id: leagueId
   })
-  if (seasonId != null) await leagueSeason(db, leagueId, seasonId)
+  const season =
+    seasonId == null ? undefined : await leagueSeason(db, leagueId, seasonId)
   let selection = db
     .selectFrom('league_drafts')
     .innerJoin('seasons', 'seasons.id', 'league_drafts.season_id')
@@ -163,7 +165,7 @@ async function draftSummaries(
     (states == null || (await selection.limit(1).execute()).length === 0)
   )
     throw notFound()
-  return { canAdmin, drafts }
+  return { canAdmin, ...(season == null ? {} : { season }), drafts }
 }
 
 export function draftFieldKeys(pool: DraftRatings): Set<string> {

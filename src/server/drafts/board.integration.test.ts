@@ -803,6 +803,12 @@ describe('current assessment results in a separate draft pool', function () {
     expect(
       (await listDrafts(f.h.db, admin, f.leagueA)).drafts.map(d => d.season)
     ).deep.eq([{ id: DEMO_SEASON, name: 'Demo Spring' }])
+    // One season's list names the season; every season's names none.
+    expect(
+      (await listDrafts(f.h.db, admin, f.leagueA, undefined, DEMO_SEASON))
+        .season
+    ).deep.eq({ id: DEMO_SEASON, name: 'Demo Spring' })
+    expect(await listDrafts(f.h.db, admin, f.leagueA)).not.any.keys('season')
   })
   it('lists only the drafts in the states asked for, with no transaction or lock, and keeps the lock without a filter', async () => {
     for (const state of ['live', 'paused', 'finished', 'published'] as const) {
