@@ -1,11 +1,13 @@
 import React from 'react'
-import { View } from 'react-native'
+import { ActivityIndicator, View } from 'react-native'
 
 import { localityLabel } from '../../common/locality'
 import type { PublicGroup } from '../../common/publicGroups'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { ButtonIcon } from './ButtonIcon'
 import { Card } from './Card'
+import { CrossFade } from './CrossFade'
 import { ListRow } from './ListRow'
 
 /** Home's group row, in its own card for an unbounded search result list. */
@@ -14,15 +16,22 @@ export function GroupSearchCard({
   accessibilityLabel,
   disabled,
   onPress,
-  action
+  action,
+  detail,
+  busy
 }: {
   group: PublicGroup
   accessibilityLabel: string
   disabled?: boolean
   onPress: () => void
   action?: React.ReactNode
+  /** Drawn in place of the card's own detail lines. */
+  detail?: string
+  /** Set, the chevron cross-fades to a spinner while true, and back. */
+  busy?: boolean
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const details = [
     ...(group.parentNames.length === 0
       ? []
@@ -46,10 +55,32 @@ export function GroupSearchCard({
             uri: group.imageUrl,
             leagueUri: group.leaguePictureUrl
           }}
-          subtitle={details.length === 0 ? undefined : details.join('\n')}
+          subtitle={
+            detail ?? (details.length === 0 ? undefined : details.join('\n'))
+          }
           subtitleNumberOfLines={0}
           accessibilityLabel={accessibilityLabel}
           disabled={disabled}
+          chevron={busy == null}
+          end={
+            busy != null && (
+              <View style={styles.mark}>
+                <CrossFade of={busy ? 'busy' : 'chevron'} style={styles.mark}>
+                  {busy ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={theme.secondaryTextColor}
+                    />
+                  ) : (
+                    <ButtonIcon
+                      name="chevron_right"
+                      color={theme.secondaryTextColor}
+                    />
+                  )}
+                </CrossFade>
+              </View>
+            )
+          }
           onPress={onPress}
         />
       </View>
@@ -60,6 +91,13 @@ export function GroupSearchCard({
 
 const getStyles = cacheStyles((theme: Theme) => ({
   card: { flexDirection: 'row', alignItems: 'center' },
+  /** The chevron's box, which the spinner takes too. */
+  mark: {
+    width: theme.rem(1.5),
+    height: theme.rem(1.5),
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
   identity: { flex: 1, minWidth: 0 },
   action: { paddingRight: theme.rem(theme.cardContentInsetRem) }
 }))
