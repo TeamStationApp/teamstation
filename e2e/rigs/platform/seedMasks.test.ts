@@ -34,6 +34,32 @@ describe('seed masks', function () {
     ])
   })
 
+  it('asks for no mask for a node the tree lists off the screen', function () {
+    // Player Settings on an iPhone: the scroll view still lists the team's
+    // name above the header, out of the 393 by 852 screen.
+    const tree = {
+      bounds: { x: 0, y: 0, width: 393, height: 852 },
+      children: [
+        {
+          text: 'Falcons 9099db8b',
+          bounds: { x: 16, y: -420, width: 300, height: 24 }
+        },
+        {
+          text: 'Herons 9099db8b',
+          bounds: { x: 16, y: 600, width: 300, height: 24 }
+        },
+        {
+          text: 'Owls 9099db8b',
+          bounds: { x: 16, y: 900, width: 300, height: 24 }
+        },
+        { text: 'Hawks 9099db8b' }
+      ]
+    }
+    expect(phoneMasks(tree, { nonce: '9099db8b' })).deep.equals([
+      { text: '.*9099db8b.*', index: '0' }
+    ])
+  })
+
   it('asks for no mask where nothing varying is drawn, and escapes what it matches', function () {
     expect(phoneMasks({ text: 'Add Player' }, { nonce: 'a1b2' })).deep.equals(
       []

@@ -33,11 +33,37 @@ export interface Varying {
   patterns?: RegExp[]
 }
 
+interface Bounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 interface Node {
   text?: string
   accessibilityText?: string
   id?: string
+  bounds?: Bounds
   children?: Node[]
+}
+
+/**
+ * Whether `node` is drawn on `screen`: its centre inside it. With no screen
+ * known (a root without bounds) every node counts, as before.
+ */
+const drawnOn = (node: Node, screen: Bounds | undefined): boolean => {
+  if (screen == null || screen.width <= 0 || screen.height <= 0) return true
+  const box = node.bounds
+  if (box == null || box.width <= 0 || box.height <= 0) return false
+  const cx = box.x + box.width / 2
+  const cy = box.y + box.height / 2
+  return (
+    cx >= screen.x &&
+    cx <= screen.x + screen.width &&
+    cy >= screen.y &&
+    cy <= screen.y + screen.height
+  )
 }
 
 const flat = (node: Node): Node[] => [
@@ -52,13 +78,16 @@ const escaped = (text: string): string =>
  * A phone's masks, from its hierarchy: one selector for each node that
  * names the nonce, reads one of `texts`, matches one of `patterns` or has
  * one of `ids`, by index, so every place it shows is covered and none is
- * asked for that is not drawn.
+ * asked for that is not drawn. A node off the screen is not drawn: the
+ * tree also lists what a scroll view holds above or below it (Player
+ * Settings on an iPhone listed a team name carrying the nonce above the
+ * header, and its mask was not found).
  */
 export function phoneMasks(
   root: Node,
   varying: Varying
 ): Array<Record<string, string>> {
-  const nodes = flat(root)
+  const nodes = flat(root).filter(node => drawnOn(node, root.bounds))
   const masks: Array<Record<string, string>> = []
   const byText = (pattern: string): void => {
     const whole = new RegExp(`^(?:${pattern})$`, 's')
