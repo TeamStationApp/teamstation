@@ -5,30 +5,39 @@ export const HOME_LIST_EXPANDED_KEY = 'home.listExpanded'
 
 export interface HomeListExpanded {
   teams: boolean
+  /**
+   * The Seasons section. Its own name: a 1.x app stored the Divisions
+   * section's flag as `seasons`.
+   */
+  seasonList: boolean
   divisions: boolean
   leagues: boolean
 }
 
-const collapsed = (): HomeListExpanded => ({
+/** Every section at its preview. */
+export const collapsedHomeLists = (): HomeListExpanded => ({
   teams: false,
+  seasonList: false,
   divisions: false,
   leagues: false
 })
 
 function flagsOf(raw: string | null): HomeListExpanded {
-  if (raw == null) return collapsed()
+  if (raw == null) return collapsedHomeLists()
   try {
     const parsed: unknown = JSON.parse(raw)
-    if (parsed == null || typeof parsed !== 'object') return collapsed()
+    if (parsed == null || typeof parsed !== 'object')
+      return collapsedHomeLists()
     const record = parsed as Partial<HomeListExpanded> & { seasons?: unknown }
     return {
       teams: record.teams === true,
+      seasonList: record.seasonList === true,
       // A 1.x app stored the Divisions section's flag under its old name.
       divisions: record.divisions === true || record.seasons === true,
       leagues: record.leagues === true
     }
   } catch {
-    return collapsed()
+    return collapsedHomeLists()
   }
 }
 
@@ -37,7 +46,7 @@ export async function readHomeListExpanded(): Promise<HomeListExpanded> {
   try {
     return flagsOf(await deviceStorage.getItem(HOME_LIST_EXPANDED_KEY))
   } catch {
-    return collapsed()
+    return collapsedHomeLists()
   }
 }
 
