@@ -170,7 +170,8 @@ async function dockedSearch(
       await m.hideKeyboard()
       await lowered(run, rest)
     },
-    async (): Promise<Box> => fieldBox(await settled(m)) ?? rest
+    async (): Promise<Box> => fieldBox(await settled(m)) ?? rest,
+    true
   )
   if (ride != null) {
     check(run, ride.up, 'the field rises over frames, never in one')
