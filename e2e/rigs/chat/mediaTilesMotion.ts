@@ -311,20 +311,22 @@ async function motionSteps(
       await chat.stagedCount(0)
     })
   await audit.step('05-picture-decrypts', async () => {
+    // Opened first: a phone is slow to, and the app gives a held request up
+    // after ten seconds.
+    await chat.open(s.main)
     const clear = await rule({
       class: 'attachment',
       action: 'hold-then-release',
       person: me,
-      // A phone is slow to open the chat: `clear` lets it go.
-      holdMs: phone ? 30000 : 6000
+      holdMs: 9000
     })
     try {
       const sent = await (
         await theirs()
       ).attach(s.main, [photo('field.jpg', 800, 600, 200)], 'The far field')
       assert(sent != null)
-      await chat.open(s.main)
       await chat.shown(bubble(sent.id))
+      await delay(800)
       await audit.change('picture-over-placeholder', 2, async () => {
         await clear()
         await delay(1200)
@@ -664,7 +666,7 @@ async function motionSteps(
         person: me,
         conversation: s.unread,
         beforeAtMost: 60,
-        holdMs: phone ? 20000 : 4000
+        holdMs: phone ? 9000 : 4000
       })
       await audit.change(
         'retry-to-loading-strip',
