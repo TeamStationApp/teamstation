@@ -745,8 +745,13 @@ a Mason that makes the Space without it (before 2.3.0) blocks `up` as
 ufw: a stack's 80 and 443 from anywhere, SSH from Mason's relay alone, and
 RTMP from the bench only with `--bench-ip` (Postgres listens on localhost
 alone, reached through `mason ssh --forward`); a publisher's SSH
-from the relay, and 9400 from the stack's public address. The stack's Caddy
-proxies `/__e2e/publishers` to the publisher's public address. A stack's
+from the relay, and 9400 from the stack's address as Mason answers it (the
+machine's `address`). The stack's Caddy proxies `/__e2e/publishers` to the
+publisher's address as Mason answers it (the machine's `address`). Both come
+from the ready machine's record (`mason machine show <id> --json`), not from
+the machine itself: on DigitalOcean that is the droplet's own IP, which it
+sends from, and on a VM host the IP on its `eth0`. A ready machine with
+no address blocks `up` as `mason-gap:machine-address`. A stack's
 `services` are what the
 ref's fault server names, and `dictation-model` when the ref's stand-ins
 (`e2e/faults/standIns.ts`, run by the fault server) are there and
@@ -829,7 +834,8 @@ then named in the services line, which is printed after them; `up` fails
 when the line leaves out a service it was brought up with.
 
 `stream-publisher` makes the publisher machine beside the stack: its
-init script, its ufw rule (9400 from the stack's public address), the
+init script, its ufw rule (9400 from the stack's address as Mason answers
+it, the machine's `address`), the
 stack's Caddy route `/__e2e/publishers` and the handle's `publisher` (`{
 machine, ip, url, token }`). It fetches `e2e/publisher/replayServer.ts` and
 `rtmpPublish.ts` at the stack's commit, else (a commit from before they
@@ -881,6 +887,12 @@ no stack.
 
 A size is a DigitalOcean slug or `<cores>x<GB>` (`4x8`), read as Mason's
 minimum cores and memory; Mason picks the cheapest size that meets them.
+A pool stack also asks for a 100 GB disk (`STACK_DISK_GB` in
+`stacks/pool.mjs`): `npm ci`, the build and the images fill the 10 GB a
+VM host gives its VM by default, while DigitalOcean's 4-core sizes
+already carry 160 GB. A VM host offers disks only up to what it has free, so
+one with less refuses the create (`No size has 100 GB of disk …`), and `up`
+leaves that place for the next one rather than asking for less.
 A Mason request names no CPU class, so a slug's `-amd` is dropped: every
 machine is a Regular droplet (`lscpu`: DO-Regular), slower than the Premium AMD
 droplets these sizes named before Mason. Wall-clock tests on these machines

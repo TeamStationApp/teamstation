@@ -25,7 +25,7 @@ import {
 } from '../images/image.mjs'
 import { masonHomesOf } from '../mason.mjs'
 import { FAKE_KEY, fakeRemoteFor, startFakeMason } from '../mason/fakeMason.mjs'
-import { masonMachines, PUBLIC_ADDRESS_COMMAND } from '../mason/machines.mjs'
+import { masonMachines } from '../mason/machines.mjs'
 import { execFile, relayOnlySsh } from '../mason/remote.mjs'
 import { Blocked, redact } from '../secrets.mjs'
 import { stackPool } from '../site.mjs'
@@ -109,6 +109,7 @@ import {
   spaceCorsOf,
   spaceRegionOf,
   STACK_BUILDS,
+  STACK_DISK_GB,
   STACK_TTL_MINUTES,
   stackIdOf,
   stackServices,
@@ -190,22 +191,15 @@ function fakeExec({
   faults = true,
   publisher = 'yes',
   services = ['mail-capture'],
-  logsBack = 'scp',
-  addresses = new Map()
+  logsBack = 'scp'
 } = {}) {
   const calls = []
-  const ipOf = id => {
-    if (!addresses.has(id))
-      addresses.set(id, `198.51.100.${addresses.size + 10}`)
-    return addresses.get(id)
-  }
   const exec = async (file, args, options = {}) => {
     calls.push({ file, args, input: options.input })
     const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
     if (file === 'git') return ok(`${SHA}\trefs/heads/${args[2]}\n`)
     if (file === 'ssh') {
-      const [id, command] = args
-      if (command === PUBLIC_ADDRESS_COMMAND) return ok(`${ipOf(id)}\n`)
+      const [, command] = args
       if (String(command).includes('e2e-deploy.sh')) {
         return deployCode === 0
           ? ok(
@@ -258,7 +252,7 @@ function fakeExec({
     }
     return ok()
   }
-  return { exec, calls, ipOf }
+  return { exec, calls }
 }
 
 /** What the machine prints for keepCertificate: sha256sum's line for the archive, then its base64. */
@@ -273,8 +267,8 @@ describe('an e2e stack', () => {
   let home
   let env
 
-  beforeEach(() => {
-    // Every pool name a pair in sfo3, and the streamtest image there.
+  // Every pool name a pair in sfo3, and the streamtest image there; `extra` adds to the fake's options (its addressOf).
+  const useMason = (extra = {}) => {
     mason = startFakeMason({
       pairs: POOL.map((name, i) => ({
         name: `${name}.stacks.example.test`,
@@ -286,7 +280,8 @@ describe('an e2e stack', () => {
           name: `${variantName(STREAMTEST_IMAGE)}-sfo3`,
           regions: ['sfo3']
         }
-      ]
+      ],
+      ...extra
     })
     machines = masonMachines({
       url: mason.url,
@@ -295,6 +290,10 @@ describe('an e2e stack', () => {
       sleep: async () => {},
       pollMs: 0
     })
+  }
+
+  beforeEach(() => {
+    useMason()
     home = mkdtempSync(join(tmpdir(), 'e2e-stack-'))
     env = {
       HOME: home,
@@ -373,6 +372,8 @@ describe('an e2e stack', () => {
       .filter(space => !['deleting', 'deleted'].includes(space.state))
       .map(space => `Space ${space.name}`)
   ]
+  /** The address Mason answered for a machine: the one its `up` must use. */
+  const addressAt = id => mason.state.machines.get(id).address
   const pair = name =>
     mason.state.pairs.find(row => row.name === `${name}.stacks.example.test`)
   // Another run on the same frozen clock takes the same id only where no ledger or handle has it and its Space name is gone:
@@ -391,62 +392,168 @@ describe('an e2e stack', () => {
         call.file === 'ssh' && String(call.args[1]).includes('e2e-deploy.sh')
     )
 
-  it('waits for each machine to answer through the relay before reading its public address', async () => {
-    const { exec } = fakeExec()
-    const order = []
-    const remoteFor = id => {
-      const host = fakeRemoteFor(exec)(id)
-      return {
-        ...host,
-        waitForSsh: async () => {
-          order.push(`wait ${id}`)
-        },
-        ssh: async (command, input) => {
-          if (command === PUBLIC_ADDRESS_COMMAND) order.push(`address ${id}`)
-          return await host.ssh(command, input)
-        }
+  /** remoteFor whose waitForSsh, ssh and copies are recorded in `order`, as `wait <id>`, `ssh <id> <command>` and `scp <from> <to>`. */
+  const orderedRemoteFor = (exec, order) => id => {
+    const host = fakeRemoteFor(exec)(id)
+    return {
+      ...host,
+      waitForSsh: async () => {
+        order.push(`wait ${id}`)
+      },
+      ssh: async (command, input) => {
+        order.push(`ssh ${id} ${command}`)
+        return await host.ssh(command, input)
+      },
+      copyTo: async (from, to) => {
+        order.push(`scp ${from} ${id}:${to}`)
+        return await host.copyTo(from, to)
+      },
+      copyBack: async (from, to) => {
+        order.push(`scp ${id}:${from} ${to}`)
+        return await host.copyBack(from, to)
       }
     }
-    await up(contextOf(deps({ exec, remoteFor, say: () => {} })), {
-      devSpace: DEV_SPACE,
-      ref: 'develop',
-      ...PUB
-    })
+  }
+
+  it('waits for each machine to answer through the relay before its first ssh', async () => {
+    const { exec } = fakeExec()
+    const order = []
+    await up(
+      contextOf(
+        deps({ exec, remoteFor: orderedRemoteFor(exec, order), say: () => {} })
+      ),
+      { devSpace: DEV_SPACE, ref: 'develop', ...PUB }
+    )
     const { machine, publisher } = ledgerOf(ID).resources
     for (const id of [machine.id, publisher.id]) {
-      assert.ok(order.includes(`address ${id}`), id)
+      const first = order.findIndex(line => line.startsWith(`ssh ${id} `))
+      assert.ok(first >= 0, id)
       assert.ok(
-        order.includes(`wait ${id}`) &&
-          order.indexOf(`wait ${id}`) < order.indexOf(`address ${id}`),
+        order.includes(`wait ${id}`) && order.indexOf(`wait ${id}`) < first,
         order.join(', ')
       )
     }
   })
 
-  it("takes the publisher's public address from Mason's record when it gives one, without reading it on the machine", async () => {
-    const { exec } = fakeExec()
-    mason.state.publicAddressOf = () => '203.0.113.50'
-    const read = []
-    const remoteFor = id => {
-      const host = fakeRemoteFor(exec)(id)
-      return {
-        ...host,
-        ssh: async (command, input) => {
-          if (command === PUBLIC_ADDRESS_COMMAND) read.push(id)
-          return await host.ssh(command, input)
-        }
-      }
-    }
-    await up(contextOf(deps({ exec, remoteFor, say: () => {} })), {
+  it("takes both machines' addresses from Mason's record and runs no metadata call on any machine", async () => {
+    const { exec, calls } = fakeExec()
+    await up(contextOf(deps({ exec, say: () => {} })), {
       devSpace: DEV_SPACE,
       ref: 'develop',
       ...PUB
     })
     const { machine, publisher } = ledgerOf(ID).resources
-    assert.equal(publisher.ip, '203.0.113.50')
-    assert.ok(!read.includes(publisher.id), read.join(', '))
-    // The stack's machine, made with a pair and no publicIp, has no address in its record: it is read on the machine.
-    assert.ok(read.includes(machine.id), read.join(', '))
+    assert.equal(machine.ip, addressAt(machine.id))
+    assert.notEqual(machine.ip, pair('pool-01').ip)
+    assert.equal(publisher.ip, addressAt(publisher.id))
+    assert.ok(
+      calls.every(
+        call => !JSON.stringify(call.args).includes('169.254.169.254')
+      ),
+      'a metadata call ran'
+    )
+  })
+
+  it("blocks up when Mason answers the stack's machine ready with no address, before any relay wait or deploy, and ends what it made", async () => {
+    useMason({
+      addressOf: machine =>
+        machine.request.addressPairName != null ? undefined : '198.51.100.60'
+    })
+    const { exec } = fakeExec()
+    const order = []
+    const said = []
+    const failed = await up(
+      contextOf(
+        deps({
+          exec,
+          remoteFor: orderedRemoteFor(exec, order),
+          say: line => {
+            said.push(line)
+            order.push(`say ${line}`)
+          }
+        })
+      ),
+      { devSpace: DEV_SPACE, ref: 'develop', ...PUB }
+    ).catch(caught => caught)
+    const stackId = [...mason.state.machines.values()].find(
+      row => row.request.addressPairName != null
+    ).id
+    assert.ok(failed instanceof Blocked, String(failed))
+    assert.equal(
+      failed.message,
+      `mason-gap:machine-address: Mason answered ${stackId} ready with no public address`
+    )
+    assert.ok(!order.includes(`wait ${stackId}`), order.join(', '))
+    const failedAt = order.findIndex(line => line.startsWith('say up failed'))
+    assert.ok(failedAt >= 0, said.join('\n'))
+    const toStack = order
+      .map((line, at) => ({ line, at }))
+      .filter(
+        ({ line }) =>
+          line.startsWith(`ssh ${stackId} `) ||
+          (line.startsWith('scp ') && line.includes(stackId))
+      )
+    for (const { line, at } of toStack) {
+      assert.ok(at > failedAt, line)
+      assert.ok(!line.includes('e2e-deploy.sh'), line)
+      assert.ok(!line.includes('base64 -d > /root/caddy-certs.tgz'), line)
+    }
+    assert.deepEqual(left(), [])
+    assert.equal(pair('pool-01').state, 'free')
+  })
+
+  it('blocks up when Mason answers the publisher ready with no address, before its relay wait or setup, and ends both machines', async () => {
+    useMason({
+      addressOf: machine =>
+        machine.request.addressPairName == null ? undefined : '198.51.100.61'
+    })
+    const { exec } = fakeExec()
+    const order = []
+    const failed = await up(
+      contextOf(
+        deps({ exec, remoteFor: orderedRemoteFor(exec, order), say: () => {} })
+      ),
+      { devSpace: DEV_SPACE, ref: 'develop', ...PUB }
+    ).catch(caught => caught)
+    const publisherId = [...mason.state.machines.values()].find(
+      row => row.request.addressPairName == null
+    ).id
+    assert.ok(failed instanceof Blocked, String(failed))
+    assert.equal(
+      failed.message,
+      `mason-gap:machine-address: Mason answered ${publisherId} ready with no public address`
+    )
+    assert.ok(!order.includes(`wait ${publisherId}`), order.join(', '))
+    assert.ok(
+      !order.some(line => line === `ssh ${publisherId} bash -s`),
+      'the publisher was set up'
+    )
+    assert.deepEqual(left(), [])
+    assert.equal(pair('pool-01').state, 'free')
+  })
+
+  it("uses a pair's IP as the stack's address where Mason answers that (a VM host's pair)", async () => {
+    useMason({ addressOf: (machine, held) => held?.ip ?? '198.51.100.77' })
+    const { exec, calls } = fakeExec()
+    await up(contextOf(deps({ exec, say: () => {} })), {
+      devSpace: DEV_SPACE,
+      ref: 'develop',
+      ...PUB
+    })
+    const { machine, publisher } = ledgerOf(ID).resources
+    assert.equal(machine.ip, pair('pool-01').ip)
+    assert.equal(publisher.ip, '198.51.100.77')
+    const setup = calls.find(
+      call =>
+        call.file === 'ssh' &&
+        call.args[0] === publisher.id &&
+        call.args[1] === 'bash -s'
+    )
+    assert.ok(
+      String(setup.input).includes(
+        `ufw allow proto tcp from ${pair('pool-01').ip} to any port 9400\n`
+      )
+    )
   })
 
   it("asks the relay with the key and URL the pool's machines are made with", async t => {
@@ -520,7 +627,7 @@ describe('an e2e stack', () => {
   })
 
   it('comes up on a testing name by its address pair, with a publisher on public addresses, and down ends everything its ledger names', async () => {
-    const { exec, calls, ipOf } = fakeExec()
+    const { exec, calls } = fakeExec()
     const said = []
     const files = filesOf(dirs(), ID)
     assert.equal(
@@ -542,6 +649,7 @@ describe('an e2e stack', () => {
         stackBody.addressPairName,
         stackBody.minCores,
         stackBody.minMemoryGb,
+        stackBody.minDiskGb,
         stackBody.ttlMinutes,
         stackBody.labels
       ],
@@ -550,6 +658,7 @@ describe('an e2e stack', () => {
         'pool-01.stacks.example.test',
         4,
         8,
+        STACK_DISK_GB,
         STACK_TTL_MINUTES,
         [TAG, ID, 'name:pool-01']
       ]
@@ -567,6 +676,7 @@ describe('an e2e stack', () => {
         publisherBody.platform,
         publisherBody.minCores,
         publisherBody.minMemoryGb,
+        publisherBody.minDiskGb,
         publisherBody.publicIp,
         publisherBody.labels,
         publisherBody.addressPairName
@@ -575,6 +685,7 @@ describe('an e2e stack', () => {
         { os: 'ubuntu', version: '24.04' },
         1,
         2,
+        undefined,
         true,
         [TAG, ID, 'publisher'],
         undefined
@@ -622,7 +733,7 @@ describe('an e2e stack', () => {
     )
     assert.ok(
       setUp.input.includes(
-        `ufw allow proto tcp from ${ipOf(stackId)} to any port 9400\n`
+        `ufw allow proto tcp from ${addressAt(stackId)} to any port 9400\n`
       )
     )
     // The deploy: on stdin, the ref's commit, the Space's key, Caddy proxying the publisher's public address, RTMP admitted from it.
@@ -632,12 +743,12 @@ describe('an e2e stack', () => {
     assert.ok(deploy.input.includes(`fake-space-secret-${ID}`))
     assert.ok(
       deploy.input.includes(
-        `reverse_proxy ${ipOf(publisherId)}:${PUBLISHER_PORT}`
+        `reverse_proxy ${addressAt(publisherId)}:${PUBLISHER_PORT}`
       )
     )
     assert.ok(
       deploy.input.includes(
-        `ufw allow proto tcp from ${ipOf(publisherId)} to any port 1936\n`
+        `ufw allow proto tcp from ${addressAt(publisherId)} to any port 1936\n`
       )
     )
     // No bench address: no hostssl line.
@@ -699,7 +810,7 @@ describe('an e2e stack', () => {
   })
 
   it('writes the handle at mode 0600 with every field the suite reads, and the bench rules only with --bench-ip', async () => {
-    const { exec, calls, ipOf } = fakeExec()
+    const { exec, calls } = fakeExec()
     await up(contextOf(deps({ exec, say: () => {} })), {
       devSpace: DEV_SPACE,
       ref: SHA,
@@ -727,7 +838,7 @@ describe('an e2e stack', () => {
         'https://pool-01.stacks.example.test',
         'https://pool-01.stacks.example.test/api/v1',
         machine.id,
-        ipOf(machine.id)
+        addressAt(machine.id)
       ]
     )
     assert.deepEqual(handle.address, {
@@ -741,7 +852,7 @@ describe('an e2e stack', () => {
     assert.match(handle.faults.token, /^[0-9a-f]{64}$/)
     assert.deepEqual(handle.publisher, {
       machine: publisher.id,
-      ip: ipOf(publisher.id),
+      ip: addressAt(publisher.id),
       url: 'https://pool-01.stacks.example.test/__e2e/publishers',
       token: handle.faults.token
     })
@@ -1302,6 +1413,72 @@ describe('an e2e stack', () => {
       )
     })
 
+    it("goes on to another region when Mason offers no size with the stack's disk in the first, asking each for the same disk", async () => {
+      mason.refuse(
+        'POST',
+        /test-machines$/,
+        422,
+        `No size has ${STACK_DISK_GB} GB of disk for ubuntu 24.04 in local-west`,
+        undefined,
+        body => body.addressPairName != null && body.region === 'west'
+      )
+      const handle = await bring()
+      assert.equal(handle.name, 'pool-01', handle.message)
+      const stacks = posted().filter(body => body.addressPairName != null)
+      assert.deepEqual(
+        stacks.map(body => [body.region, body.minDiskGb]),
+        [
+          ['west', STACK_DISK_GB],
+          ['east', STACK_DISK_GB]
+        ]
+      )
+      assert.deepEqual(
+        builders().map(body => body.region),
+        ['west', 'east']
+      )
+    })
+
+    it("blocks on Mason's disk refusal when the refused place held the stack's only name: one it was given, or the last free one", async () => {
+      const noDisk = new RegExp(
+        `^mason-gap:machine-region: Mason POST \\S+ answered 422: No size has ${STACK_DISK_GB} GB of disk for ubuntu 24\\.04 in local-far`
+      )
+      const refuseFar = () =>
+        mason.refuse(
+          'POST',
+          /test-machines$/,
+          422,
+          `No size has ${STACK_DISK_GB} GB of disk for ubuntu 24.04 in local-far`,
+          undefined,
+          body => body.addressPairName != null && body.region === 'far'
+        )
+      refuseFar()
+      const named = await bring({ name: 'pool-06' })
+      assert.equal(named.name, 'Blocked', named.message)
+      assert.match(named.message, noDisk)
+      fresh()
+      span()
+      hold('pool-01', 'pool-02', 'pool-03', 'pool-04', 'pool-05')
+      refuseFar()
+      const last = await bring()
+      assert.equal(last.name, 'Blocked', last.message)
+      assert.match(
+        last.message,
+        new RegExp(
+          `${noDisk.source}; east-acct-a has no free address pair; west-acct-a has no free address pair$`
+        )
+      )
+      // One ask in far for each run, with the stack's disk, and none after the refusal.
+      assert.deepEqual(
+        posted()
+          .filter(body => body.addressPairName != null)
+          .map(body => [body.region, body.minDiskGb]),
+        [
+          ['far', STACK_DISK_GB],
+          ['far', STACK_DISK_GB]
+        ]
+      )
+    })
+
     it("goes on to another region when other runs take the first one's pairs, its publisher made once", async () => {
       imageIn('far')
       imageIn('east')
@@ -1642,7 +1819,7 @@ describe('an e2e stack', () => {
   })
 
   it('brings a stack up with stream-publisher: the publisher machine, its ufw rule, the Caddy route and the handle publisher', async () => {
-    const { exec, calls, ipOf } = fakeExec()
+    const { exec, calls } = fakeExec()
     const handle = JSON.parse(
       readFileSync(
         await up(contextOf(deps({ exec, say: () => {} })), {
@@ -1662,17 +1839,17 @@ describe('an e2e stack', () => {
       calls
         .find(call => call.file === 'ssh' && call.args[1] === 'bash -s')
         .input.includes(
-          `ufw allow proto tcp from ${ipOf(machine.id)} to any port 9400\n`
+          `ufw allow proto tcp from ${addressAt(machine.id)} to any port 9400\n`
         )
     )
     assert.ok(
       deployOf(calls).input.includes(
-        `handle /__e2e/publishers* {\n\t\treverse_proxy ${ipOf(publisher.id)}:${PUBLISHER_PORT}`
+        `handle /__e2e/publishers* {\n\t\treverse_proxy ${addressAt(publisher.id)}:${PUBLISHER_PORT}`
       )
     )
     assert.deepEqual(handle.publisher, {
       machine: publisher.id,
-      ip: ipOf(publisher.id),
+      ip: addressAt(publisher.id),
       url: 'https://pool-01.stacks.example.test/__e2e/publishers',
       token: handle.faults.token
     })

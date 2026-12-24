@@ -160,6 +160,75 @@ describe('request classes', function () {
   })
 })
 
+describe('the live-streams class', function () {
+  const LIVE = '/api/v1/games/g1/live-streams'
+
+  it("U9 takes a GET of a game's cameras, with the game as its conversation, and nothing near it", function () {
+    expect(requestClass('GET', LIVE)).deep.equals({
+      class: 'live-streams',
+      method: 'GET',
+      path: LIVE,
+      conversation: 'g1',
+      query: {}
+    })
+    expect(requestClass('GET', `${LIVE}?after=2`)?.class).equals('live-streams')
+    expect(requestClass('POST', LIVE)).equals(null)
+    expect(requestClass('GET', `${LIVE}/s1`)).equals(null)
+    expect(requestClass('GET', '/api/v1/games/g1/x/live-streams')).equals(null)
+    // A chat request keeps its own class.
+    expect(requestClass('GET', `${C}/messages`)?.class).equals('history')
+    expect(
+      ruleProblem({
+        class: 'live-streams',
+        action: 'hold-then-release',
+        conversation: 'g1',
+        times: 1,
+        holdMs: 180_000
+      })
+    ).equals(null)
+  })
+
+  it('U9 holds the first read of the game with times 1, forwards the next at once, and forwards the held one on release', function () {
+    const { rules, events } = rulesWith()
+    const view = rules.install({
+      class: 'live-streams',
+      action: 'hold-then-release',
+      conversation: 'g1',
+      times: 1,
+      holdMs: 180_000
+    })
+    const read = classed('GET', LIVE)
+    // Another game's read is not the rule's.
+    expect(
+      run(
+        rules,
+        classed('GET', '/api/v1/games/g2/live-streams'),
+        null,
+        exchange()
+      )
+    ).equals(false)
+    const first = exchange()
+    expect(run(rules, read, null, first)).equals(true)
+    const second = exchange()
+    expect(run(rules, read, null, second)).equals(false)
+    expect(first.forwarded()).equals(0)
+    expect(rules.list()[0]).includes({ matched: 1, held: 1 })
+    expect(rules.release(view.id)).equals(1)
+    expect(first.forwarded()).equals(1)
+    expect(rules.list()[0]).includes({ matched: 1, held: 0 })
+    expect(
+      events.map(event =>
+        event.type === 'rule-matched'
+          ? [event.type, event.class, event.conversation]
+          : [event.type, event.by, event.outcome]
+      )
+    ).deep.equals([
+      ['rule-matched', 'live-streams', 'g1'],
+      ['rule-settled', 'release', 'forwarded']
+    ])
+  })
+})
+
 describe('a rule', function () {
   const ok = { class: 'history', action: 'fail' }
 

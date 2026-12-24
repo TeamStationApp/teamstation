@@ -6,6 +6,7 @@
 - added: Test infrastructure: `npm run e2e -- run --lease [<role>=]<lease id>:<device id>@<node>` runs a test on a device its caller already holds a lease on, and never renews or releases that lease, so tests run one after another on one phone without freeing it between them
 - changed: Scoring in a phone's browser: the "Rotate to portrait to continue scoring." cover fades in when the phone is turned sideways and out when it is turned back, instead of appearing and vanishing at once; with Reduce Motion on, its card no longer grows and shrinks as it fades
 - fixed: Scoring in a phone's browser: typing with the phone upright no longer brings up "Rotate to portrait to continue scoring."; turning the phone sideways still does, and puts the keyboard away with the typed text kept
+- changed: Test infrastructure: the owner's camera panel streaming test runs on the shared Mason browsers: the streaming tests read Chrome's page through Mason, and the panel's held read is held by the test server's fault proxy instead of the browser's DevTools; a streaming test that samples Chrome's memory on a shared browser waits on a Mason gap
 - changed: Test infrastructure: a test server nobody has used for two hours is shut down at the next cleanup, every 15 minutes, freeing its testing address instead of holding it for a day; a sweep starts one server by default instead of two (`--stacks` asks for more) and says when a scenario that needs a server to itself would make the others wait
 - fixed: A search left without an answer for 10 seconds, on a connection that went dead without closing, says it needs a connection and asks again on a new one, instead of staying blank
 - fixed: In Safari on an iPhone, a live game in full screen no longer pauses every two seconds while another tab has a game in full screen
@@ -115,6 +116,7 @@
 - fixed: Tests: the web sponsor reel test waits for the game's own clock to pass the reel's five seconds, opens each play well before the reel and holds the game while it checks the screen, so a slow page or a stalled picture no longer fails it
 - fixed: Scoring: when another scorer taps Undo, your scoring log no longer credits them with a roster update the game made by itself
 - fixed: Scoring screen: Undo no longer offers a team roster change nobody made; it reads "No plays yet", or takes back the last pitch
+- fixed: Test infrastructure: an end-to-end stack with synthetic cameras comes up wherever Mason places its machines, a VM host included: the stack and its camera machine take their public addresses from Mason's record of each machine
 - fixed: Test infrastructure: the search-queries test counts the database round trips a search waits on, not the time it takes, so a busy test machine no longer fails its round-trip budget
 - fixed: Test infrastructure: the walk-up song picker's search tests wait for the music store's answer, so a busy test machine no longer fails "No songs match… Retry"
 - fixed: Test infrastructure: the page-scroll tests wait for the page to come to rest, and check that a pending rest has not fired without letting a late timer run first, so a busy test machine no longer fails them
@@ -132,7 +134,6 @@
 - fixed: Searching for people by name no longer waits about two seconds on each search
 - fixed: Test infrastructure: phone playback's rate check times each screenshot by when it was asked for and when it came back, so a screenshot that takes seconds no longer reads as slow play, while slow play and a picture standing still between slow screenshots still fail
 - fixed: Test infrastructure: a tool's output too long to hold in memory (a long recording's frame list, loudness or picture comparison) is read line by line from its file on disk, so a long soak no longer fails reading it and no line is lost
-- fixed: Test infrastructure: the runner waits a bounded time for the stream publisher machine's public address and gets it, instead of failing the row now and then
 - fixed: Test infrastructure: the server start, roster cache, location pill and people-by-external-id integration tests no longer fail now and then on a busy machine, and `e2e validate` reports each fault-catalogue problem once
 - fixed: Test infrastructure: the unit test of a machine forward's drops in a row drops each forward once the forward has taken it, so it no longer fails now and then on a busy machine
 - fixed: Test infrastructure: the notification tab page tests hold each page to the database round trips and rows it costs, not the time it takes, so a busy test machine no longer fails their budget, and they run beside the other integration files again
