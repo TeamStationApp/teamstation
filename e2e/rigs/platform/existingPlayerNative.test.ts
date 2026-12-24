@@ -8,6 +8,7 @@ import {
   bottomOf,
   caretField,
   caretSeen,
+  fadesOver,
   headerBottom,
   keyboardShown,
   keyboardShownIn,
@@ -15,6 +16,7 @@ import {
   openRosters,
   PIN_DRAGS,
   pinUnderHeader,
+  SCORING_CARET,
   tapUnderHeader
 } from './existingPlayerNative'
 
@@ -431,6 +433,29 @@ describe('the existing-player rig', function () {
         screenshot: async () => shot
       }
       expect(await caretSeen(m, [[52, 211, 153]])).equals(90)
+    })
+
+    it('blends a colour over the field at each step of its fade', function () {
+      expect(fadesOver([52, 211, 153], [36, 59, 48])).deep.equals([
+        [40, 97, 74],
+        [44, 135, 101],
+        [48, 173, 127],
+        [52, 211, 153]
+      ])
+    })
+
+    it('counts a scoring caret caught a quarter of the way into its fade', async function () {
+      // The iPhone's screenshot: the input #243b30, the caret (39, 97, 73).
+      const shot = png(400, 800, (x, y) =>
+        x >= 25 && x < 28 && y >= 95 && y < 125 ? [39, 97, 73] : [36, 59, 48]
+      )
+      const m = {
+        hierarchy: async () => root([PLACEHOLDER, INPUT]),
+        waitForAnimationToEnd: async () => {},
+        screenshot: async () => shot
+      }
+      expect(await caretSeen(m, SCORING_CARET)).equals(90)
+      expect(await caretSeen(m, [[52, 211, 153]])).equals(0)
     })
 
     it('finds no caret without a field', async function () {
