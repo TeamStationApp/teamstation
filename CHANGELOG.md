@@ -53,6 +53,8 @@
 - changed: A chat's pinned messages band, Go to latest, its mention badge and strips, and the notice over the messages ease in and out. A pinned band that comes no longer moves the messages being read, and a message it covers eases clear of it
 - changed: The pinned messages list, the block and report confirmation, and the Drop to attach overlay ease in and out, and Account's Blocked people eases between its states and slides away when closed
 - fixed: A chat covered by its information or another screen keeps its pinned band, open attachment panel, notice and loading files as they were, so nothing drops or closes as it slides away or comes back
+- changed: In a chat, a message sent or received grows in at the end while the ones above rise with it, and a message edited, deleted or unlocked eases to its new size as its words change; pictures, videos, quotes, link previews, names, read marks, the message actions, a jumped-to message's highlight and the lines above the messages fade or ease in and out, and with Reduce Motion on they fade in place
+- changed: In a chat on a phone, a message swiped to reply eases back when it is let go
 - fixed: Tests: the live scoreboard's tests of a database short of connections wait for each check, instead of failing on a busy test machine
 - fixed: Tests: the rating wheel's tests turn its frames by hand, instead of failing on a busy test machine
 - fixed: Tests: the test of how long the change feed's calls wait for Valkey moves its own clock, instead of failing when the connection opens slowly
