@@ -394,6 +394,11 @@ export function assessmentPaths(
         'player',
         { type: 'array', items: string },
         'Repeat to narrow the JSON answer to these players (at most 500). Not with CSV formats.'
+      ),
+      query(
+        'assessor',
+        { type: 'string', enum: ['me'] },
+        'Narrow the JSON answer to the caller’s own readings, notes and averages. Not with CSV formats.'
       )
     ],
     true

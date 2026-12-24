@@ -1077,4 +1077,66 @@ describe('league player assessment HTTP lifecycle', function () {
     for (const answer of unchanged)
       expect(JSON.stringify(answer)).not.match(/avatarUrl|associations/)
   })
+  it('narrows the results to one assessor: every player, and nobody else’s readings', async () => {
+    const { db } = f.h
+    const admin = actor(101)
+    const [keeper, other] = [103, 104].map(userIdOfGumbo)
+    await db
+      .updateTable('league_assessments')
+      .set({ state: 'open', rubric: JSON.stringify(ratings) })
+      .where('id', '=', 'day-one')
+      .execute()
+    await db
+      .insertInto('assessment_players')
+      .values(
+        [player, second].map((userId, number) => ({
+          assessment_id: 'day-one',
+          user_id: userId,
+          number
+        }))
+      )
+      .execute()
+    await db
+      .insertInto('assessment_assessors')
+      .values(
+        [keeper, other].map(userId => ({
+          assessment_id: 'day-one',
+          user_id: userId
+        }))
+      )
+      .execute()
+    await db
+      .insertInto('assessment_entries')
+      .values(
+        [keeper, other].map((userId, i) => ({
+          assessment_id: 'day-one',
+          player_id: player,
+          assessor_id: userId,
+          rating_id: 'infield',
+          reading: 2 + i,
+          version: 1
+        }))
+      )
+      .execute()
+    const whole = await readAssessmentResults(db, admin, f.leagueA, 'day-one')
+    for (const { userId } of whole.assessment.assessors) {
+      const mine = await readAssessmentResults(
+        db,
+        admin,
+        f.leagueA,
+        'day-one',
+        undefined,
+        userId
+      )
+      expect(mine.assessment).deep.eq(whole.assessment)
+      expect(mine.players.map(row => row.userId)).deep.eq(
+        whole.players.map(row => row.userId)
+      )
+      for (const [i, row] of mine.players.entries())
+        expect(row.observations).deep.eq(
+          whole.players[i].observations.filter(o => o.assessorId === userId)
+        )
+    }
+    expect(whole.assessment.assessors).length(2)
+  })
 })
