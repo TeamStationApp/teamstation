@@ -241,7 +241,30 @@ The following table groups the published API contract by path and method. A cell
 | `/leagues/{id}` | — | GET | — |
 | `/leagues/{id}/people` | — | GET | — |
 | `/leagues/{id}/people/{userId}` | — | GET | — |
+| `/leagues/{leagueId}/assessments` | GET, POST | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}` | GET, PATCH | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/assessors/{userId}` | PUT, DELETE | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/enrollment/commit` | POST | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/enrollment/preview` | POST | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/entries/{playerId}/{ratingId}` | PUT | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/inclusions/{playerId}/{assessorId}` | PUT | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/numbering` | POST | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/people` | GET | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/players/{userId}` | PUT, DELETE | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/results` | GET | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/rubric` | PUT | — | — |
+| `/leagues/{leagueId}/drafts` | GET, POST | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}` | GET, PATCH | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}/announcements/preview` | POST | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}/announcements/send` | POST | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}/choices` | GET | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}/import-preview` | POST | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}/picks` | POST | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}/publication/commit` | POST | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}/publication/preview` | POST | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}/state` | POST | — | — |
 | `/leagues/{leagueId}/fields/{fieldId}/league-hours` | GET, PUT, POST | — | — |
+| `/leagues/{leagueId}/player-registrations/{userId}` | GET, PUT | — | — |
 | `/leagues/{leagueId}/games-to-reschedule` | — | GET | — |
 | `/leagues/{leagueId}/me/umpire-availability` | GET, PUT | — | — |
 | `/leagues/{leagueId}/schedule-clearings` | — | — | POST |
@@ -428,4 +451,4 @@ The following table groups the published API contract by path and method. A cell
 | `/videos/{videoId}/highlights` | — | GET | — |
 | `/videos/{videoId}/wall-timeline` | GET | — | — |
 
-The published document contains 364 method/path operations on 303 paths. The messaging reach and proxy reads resolve affiliations and share the aggregate tier. Saving umpire season priority can process 500 seasons and rebuild the requirements response, so it uses the expensive tier. The two raw sponsor uploads, a league's sponsor media and the node's sample video of up to 120 MB, store and probe their files, so they use the expensive tier too. The node's sample video upload also has a per-account limiter of its own in its route: 20 uploads in 15 minutes for each server process, which counts on its own, past which it answers 429 `rateLimited` before the body is read. An allowed upload carries no rate headers. These classifications come from the handlers. The source scan also found ordinary GETs for playback, stills, HLS files and a joined download, and an aggregate GET for the API document itself. OAuth interaction and provider requests use the ordinary budget in addition to their dedicated limits. The scoreboard dashboard supports both an ordinary HTTP read and an aggregate WebSocket upgrade.
+The published document contains 395 method/path operations on 327 paths. The messaging reach and proxy reads resolve affiliations and share the aggregate tier. Saving umpire season priority can process 500 seasons and rebuild the requirements response, so it uses the expensive tier. The two raw sponsor uploads, a league's sponsor media and the node's sample video of up to 120 MB, store and probe their files, so they use the expensive tier too. The node's sample video upload also has a per-account limiter of its own in its route: 20 uploads in 15 minutes for each server process, which counts on its own, past which it answers 429 `rateLimited` before the body is read. An allowed upload carries no rate headers. These classifications come from the handlers. The source scan also found ordinary GETs for playback, stills, HLS files and a joined download, and an aggregate GET for the API document itself. OAuth interaction and provider requests use the ordinary budget in addition to their dedicated limits. The scoreboard dashboard supports both an ordinary HTTP read and an aggregate WebSocket upgrade.

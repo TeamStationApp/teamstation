@@ -269,22 +269,58 @@ export async function personAffiliations(
         : (formats.get(person.id) ?? DEFAULT_PLAYER_NAME_PRIVACY)
     }))
   )
+  // Each person's memberships and links, grouped once: the line for each
+  // person asked reads only their own rows, so a long list stays linear.
+  const membershipsOf = new Map<string, number[]>()
+  memberships.forEach((m, index) => {
+    const id = canon(m.user_id)
+    const list = membershipsOf.get(id)
+    if (list == null) membershipsOf.set(id, [index])
+    else list.push(index)
+  })
+  const heldBy = (personId: string): typeof memberships =>
+    (membershipsOf.get(personId) ?? []).map(index => memberships[index])
+  // The memberships of several people, in the order read (by team name).
+  const heldByAll = (family: Set<string>): typeof memberships =>
+    [...family]
+      .flatMap(person => membershipsOf.get(person) ?? [])
+      .sort((a, b) => a - b)
+      .map(index => memberships[index])
+  const linksFrom = new Map<string, typeof links>()
+  const linksTo = new Map<string, typeof links>()
+  const group = (
+    map: Map<string, typeof links>,
+    key: string,
+    link: (typeof links)[number]
+  ): void => {
+    const list = map.get(key)
+    if (list == null) map.set(key, [link])
+    else list.push(link)
+  }
+  for (const l of links) {
+    group(linksFrom, l.kind + ' ' + canon(l.user_id), l)
+    group(linksTo, l.kind + ' ' + canon(l.related_user_id), l)
+  }
   // Whether the reader may see this player: themselves, a player they
   // guard, or one on a team they can see.
+  const seen = new Map<string, boolean>()
   const visible = (personId: string): boolean => {
+    const known = seen.get(personId)
+    if (known != null) return known
     const rows = rowsOf.get(personId) ?? [personId]
-    return (
+    const answer =
       canSeePerson(
         scopes,
         reader != null && rows.includes(reader.userId),
-        memberships
-          .filter(m => m.is_player && canon(m.user_id) === personId)
+        heldBy(personId)
+          .filter(m => m.is_player)
           .map(m => ({ teamId: m.team_id, seasonId: null }))
       ) || rows.some(row => scopes.guardedIds?.has(row) === true)
-    )
+    seen.set(personId, answer)
+    return answer
   }
   const onThatTeam = (personId: string): boolean =>
-    memberships.some(m => m.team_id === onTeam && canon(m.user_id) === personId)
+    heldBy(personId).some(m => m.team_id === onTeam)
   const named = (values: string[]): string[] =>
     [...new Set(values)].flatMap(value => {
       const name = names.get(value)
@@ -292,17 +328,14 @@ export async function personAffiliations(
     })
   // The players a person is linked to by `kind`, as the reader may see them.
   const playersOf = (id: string, kind: 'guardian' | 'family'): string[] =>
-    links
-      .filter(l => l.kind === kind && canon(l.user_id) === id)
+    (linksFrom.get(kind + ' ' + id) ?? [])
       .map(l => canon(l.related_user_id))
       .filter(child => visible(child))
       .filter(child => onTeam == null || onThatTeam(child))
   // The people linked to a player by `kind`, when the reader may see them.
   const adultsOf = (id: string, kind: 'guardian' | 'family'): string[] =>
     visible(id) && (onTeam == null || onThatTeam(id))
-      ? links
-          .filter(l => l.kind === kind && canon(l.related_user_id) === id)
-          .map(l => canon(l.user_id))
+      ? (linksTo.get(kind + ' ' + id) ?? []).map(l => canon(l.user_id))
       : []
   return new Map(
     ids.map(asked => {
@@ -313,9 +346,8 @@ export async function personAffiliations(
       const listed =
         onTeam != null
           ? []
-          : memberships.filter(
+          : heldByAll(family).filter(
               m =>
-                family.has(canon(m.user_id)) &&
                 canSeeTeam(scopes, m.team_id) &&
                 (teams == null || teams.has(m.team_id))
             )

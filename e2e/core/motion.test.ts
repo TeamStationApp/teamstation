@@ -70,6 +70,13 @@ describe('analyzeMotion', () => {
     expect(flags[0].times).to.deep.equal([0, 16])
   })
 
+  it('passes a move made in the frame it is faded out to nothing', () => {
+    const flags = analyzeMotion(
+      samples({ rows: [at(600, 0.5), at(600, 0.2), at(100, 0), at(100, 0)] })
+    )
+    expect(flags.filter(flag => flag.kind === 'snap')).to.have.length(0)
+  })
+
   it('passes an eased move, however large its first step', () => {
     expect(
       analyzeMotion(

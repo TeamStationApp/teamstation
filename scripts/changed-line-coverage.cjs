@@ -24,8 +24,9 @@ function changedLines(diff) {
 function istanbulCounts(entry) {
   const lines = {}
   for (const [id, statement] of Object.entries(entry.statementMap)) {
+    if (!Number.isFinite(entry.s[id]) || entry.s[id] < 0) continue
     for (let n = statement.start.line; n <= statement.end.line; n++)
-      lines[n] = Math.max(lines[n] ?? 0, entry.s[id] ?? 0)
+      lines[n] = Math.max(lines[n] ?? 0, entry.s[id])
   }
   return lines
 }
@@ -56,6 +57,15 @@ function nonExecutingToken(ts, node, keepBindings = false) {
     node.parent.name === node &&
     node.parent.initializer == null &&
     node.parent.dotDotDotToken == null
+  )
+    return true
+  // Closing an opening JSX tag supplies no operation of its own. A comparison
+  // or division on its own source line still carries its normal runtime token.
+  if (
+    (node.kind === ts.SyntaxKind.GreaterThanToken ||
+      node.kind === ts.SyntaxKind.SlashToken) &&
+    (ts.isJsxOpeningElement(node.parent) ||
+      ts.isJsxSelfClosingElement(node.parent))
   )
     return true
   if (node.kind === ts.SyntaxKind.OpenBraceToken)
@@ -389,7 +399,13 @@ function lineReportFromCounts(
   changes,
   counts,
   executable,
-  { newFiles = [], newFileMin = 90, min = 90, perFileMin } = {}
+  {
+    newFiles = [],
+    newFileMin = 90,
+    min = 90,
+    perFileMin,
+    requireAllLines = false
+  } = {}
 ) {
   const added = new Set(newFiles)
   const files = {}
@@ -407,7 +423,10 @@ function lineReportFromCounts(
     }
     files[path] = { covered: [], uncovered: [] }
     for (const line of changed) {
-      if (!(line in lines)) continue
+      if (!(line in lines)) {
+        if (requireAllLines) missing.push(path + ':' + line)
+        continue
+      }
       total++
       if (lines[line] > 0) {
         covered++

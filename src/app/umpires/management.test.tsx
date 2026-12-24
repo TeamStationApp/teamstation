@@ -19,6 +19,7 @@ import {
   fixtureTypes
 } from '../../test/umpireTypes'
 import { Checkbox } from '../components/Checkbox'
+import { EXIT_MS } from '../components/stateMotion'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   LeagueUmpiresScreen,
@@ -877,9 +878,19 @@ describe('management.test.tsx', () => {
         '[data-testid="season-priority-sort"]'
       )!
     }
+    /**
+     * Sort or Cancel, and the moment the rows take to be drawn the other
+     * way: the checkboxes fade out, or the grips slide away, first.
+     */
     async function sort(): Promise<void> {
       await act(async () => {
         sortButton().click()
+      })
+      await settle()
+    }
+    async function settle(): Promise<void> {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, EXIT_MS + 40))
       })
     }
     async function key(node: HTMLElement, name: string): Promise<void> {
@@ -987,7 +998,7 @@ describe('management.test.tsx', () => {
       )
       expect(document.body.textContent).contains('Next')
     })
-    it('slides the grips in when motion is not reduced', async () => {
+    it('slides the grips in when motion is not reduced, and out on Cancel', async () => {
       await threeSeasons('full')
       await sort()
       expect(document.querySelectorAll('[data-roster-grip]')).length(3)
@@ -995,6 +1006,16 @@ describe('management.test.tsx', () => {
         await new Promise(resolve => setTimeout(resolve, 300))
       })
       expect(target('Drag Spring').textContent).equals('≡')
+      // Cancel slides them back out before the rows are drawn plain, and the
+      // checkboxes fade in after.
+      await act(async () => {
+        sortButton().click()
+      })
+      expect(document.querySelectorAll('[data-roster-grip]')).length(3)
+      expect(document.querySelector('[aria-label^="Select "]')).equals(null)
+      await settle()
+      expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+      expect(document.querySelectorAll('[aria-label^="Select "]')).length(3)
     })
     it('moves a season with the keyboard: Space, an arrow, Enter', async () => {
       const { saves } = await threeSeasons()
@@ -1091,6 +1112,149 @@ describe('management.test.tsx', () => {
       await press('Save the season order')
       expect(saves).deep.equals([['spring', 'summer', 'fall']])
     })
+    // After a touch a browser sends the emulated mouse events, whose mouseup
+    // ends React Native Web's wait for them: without it, the next suite's
+    // mouse presses are taken for them and ignored.
+    afterEach(async () => {
+      await act(async () => {
+        document.body.dispatchEvent(
+          new window.MouseEvent('mouseup', { bubbles: true })
+        )
+      })
+    })
+    /** A one-finger touch event of `type` at `y`, dispatched on `node`. */
+    async function touch(
+      node: Element,
+      type: string,
+      y: number
+    ): Promise<Event> {
+      const e = new window.Event(type, { bubbles: true, cancelable: true })
+      const point = { identifier: 1, clientX: 20, clientY: y }
+      const lifted = type === 'touchend' || type === 'touchcancel'
+      Object.defineProperties(e, {
+        touches: { value: lifted ? [] : [point] },
+        changedTouches: { value: [point] }
+      })
+      await act(async () => {
+        node.dispatchEvent(e)
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      return e
+    }
+    async function pause(ms: number): Promise<void> {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, ms))
+      })
+    }
+    /** The Screen's own scroll view, the page the season list is on. */
+    function screenScroll(): HTMLElement {
+      let node = document.querySelector<HTMLElement>(
+        '[data-testid="season-priority-list"]'
+      )
+      while (node != null && getComputedStyle(node).overflowY !== 'auto')
+        node = node.parentElement
+      if (node == null) throw Error('Missing the screen’s scroll view')
+      return node
+    }
+    const scrolls = (page: HTMLElement): boolean =>
+      getComputedStyle(page).overflowY !== 'hidden'
+    it('U1: in reorder mode, leaves a touch on a season row to the page and lifts from the grip at once', async () => {
+      await threeSeasons()
+      await sort()
+      const page = screenScroll()
+      for (let i = 0; i < 3; i++)
+        expect(row(i).style.touchAction).equals('auto')
+      // A swipe on a row's name scrolls the page and lifts nothing.
+      const name = row(0).querySelector(
+        '[data-testid^="season-requirements-"]'
+      )!.parentElement!.firstElementChild!
+      await touch(name, 'touchstart', 20)
+      const swipe = await touch(name, 'touchmove', 60)
+      expect(swipe.defaultPrevented).equals(false)
+      await pause(600)
+      expect(scrolls(page)).equals(true)
+      await touch(name, 'touchend', 60)
+      // The grip lifts the row as the touch lands, and the page stops.
+      const grip = row(1).querySelector('[data-roster-grip]')!
+      await touch(grip, 'touchstart', 80)
+      expect(scrolls(page)).equals(false)
+      await touch(grip, 'touchcancel', 80)
+      expect(scrolls(page)).equals(true)
+    })
+    it('U2: holds the Screen still while a season is held, and saves a drop as before', async () => {
+      const { saves } = await threeSeasons()
+      await sort()
+      const page = screenScroll()
+      const box = (index: number): DOMRect => {
+        const rect = { x: 0, y: index * 60, width: 300, height: 56 }
+        return {
+          ...rect,
+          top: rect.y,
+          left: rect.x,
+          right: rect.x + rect.width,
+          bottom: rect.y + rect.height,
+          toJSON: () => rect
+        }
+      }
+      for (let i = 0; i < 3; i++) row(i).getBoundingClientRect = () => box(i)
+      // Fall, the last, held, then dropped on the top of the first row.
+      const fall = row(2)
+      await touch(fall, 'touchstart', 148)
+      await pause(600)
+      expect(scrolls(page)).equals(false)
+      const drag = await touch(fall, 'touchmove', 100)
+      expect(drag.defaultPrevented).equals(true)
+      await touch(fall, 'touchmove', 4)
+      await pause(200)
+      expect(scrolls(page)).equals(false)
+      await touch(fall, 'touchend', 4)
+      await pause(200)
+      expect(scrolls(page)).equals(true)
+      expect(names()).deep.equals(['Fall', 'Spring', 'Summer'])
+      await press('Save the season order')
+      expect(saves).deep.equals([['fall', 'spring', 'summer']])
+    })
+    it('U3: glides on from where the page was scrolled to, while a season is held at its foot', async () => {
+      await threeSeasons()
+      await sort()
+      const page = screenScroll()
+      const rect = (
+        x: number,
+        y: number,
+        width: number,
+        height: number
+      ): DOMRect => ({
+        x,
+        y,
+        width,
+        height,
+        top: y,
+        left: x,
+        right: x + width,
+        bottom: y + height,
+        toJSON: () => ({ x, y, width, height })
+      })
+      page.getBoundingClientRect = () => rect(0, 0, 300, 400)
+      Object.defineProperty(page, 'scrollHeight', { value: 2000 })
+      Object.defineProperty(page, 'clientHeight', { value: 400 })
+      for (let i = 0; i < 3; i++)
+        row(i).getBoundingClientRect = () => rect(0, 100 + i * 60, 300, 56)
+      // Scrolled by the person, as a swipe leaves it.
+      await act(async () => {
+        page.scrollTop = 600
+        page.dispatchEvent(new window.Event('scroll'))
+        await new Promise(resolve => setTimeout(resolve, 50))
+      })
+      const fall = row(2)
+      await touch(fall, 'touchstart', 220)
+      await pause(600)
+      await touch(fall, 'touchmove', 300)
+      await touch(fall, 'touchmove', 430)
+      await pause(400)
+      const glided = page.scrollTop
+      await touch(fall, 'touchend', 430)
+      expect(glided).greaterThan(600)
+    })
     it('saves the working order and shows the order the server answers', async () => {
       const { f, saves } = await threeSeasons()
       f.client.setUmpireSeasonPriority = async (_league, ids) => {
@@ -1104,6 +1268,10 @@ describe('management.test.tsx', () => {
       await key(row(2), 'Enter')
       await press('Save the season order')
       expect(saves).deep.equals([['spring', 'fall', 'summer']])
+      expect(names()).deep.equals(['Fall', 'Spring'])
+      // The grips slide away, then the rows are drawn plain.
+      expect(document.querySelectorAll('[data-roster-grip]')).length(2)
+      await settle()
       expect(names()).deep.equals(['Fall', 'Spring'])
       expect(document.querySelectorAll('[data-roster-grip]')).length(0)
       expect(sortButton().textContent).equals('Sort')
@@ -1139,6 +1307,7 @@ describe('management.test.tsx', () => {
       await sort()
       expect(document.querySelectorAll('[data-roster-grip]')).length(3)
       await coverAndReveal()
+      await settle()
       expect(document.querySelectorAll('[data-roster-grip]')).length(0)
       expect(sortButton().textContent).equals('Sort')
       expect(names()).deep.equals(['Spring', 'Summer', 'Fall'])

@@ -1682,7 +1682,7 @@ export const enUs = {
   tess_drop_here: 'Drop files here',
   tess_choose_files: 'Choose files',
   tess_attach_unsupported:
-    'Tess reads images, CSV, plain text, Markdown and JSON files.',
+    'Tess reads images, CSV, TSV, JSON, plain text and Markdown files.',
   tess_attach_too_large: '%s is too large to attach.',
   tess_attach_too_many:
     'A message to Tess takes at most %s files. Send these first, or remove one.',

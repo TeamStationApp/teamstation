@@ -2,14 +2,16 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { AccessibilityInfo, Switch } from 'react-native'
 
 import type {
   SearchGroupResult,
   SearchPersonResult
 } from '../../common/search/types'
 import { userIdOfGumbo } from '../../common/userId'
-import { ThemeProvider } from '../theme/ThemeContext'
+import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import {
+  clearOf,
   FOLLOW_HEIGHT_REM,
   FOLLOW_SLOP,
   kindLabel,
@@ -18,6 +20,8 @@ import {
   resultLines,
   SearchResultRow
 } from './SearchResultRow'
+import { REDUCED_MS } from './stateMotion'
+import { resetMotionPreference } from './useMotionPreference'
 
 let root: Root | undefined
 afterEach(async () => {
@@ -251,7 +255,8 @@ describe('a search result row', function () {
       expect(getComputedStyle(name.parentElement!).minWidth).equals('0px')
       expect(getComputedStyle(pills).flexShrink).equals('0')
       // The city and association lines are beneath the name's line, outside
-      // the pills' container, and wrap rather than truncate.
+      // the pills' container, one line each: the city cut off, the
+      // associations a ticker.
       const lines = [
         ...row.querySelectorAll<HTMLElement>(
           '[data-testid="search-result-lines"] > *'
@@ -267,7 +272,11 @@ describe('a search result row', function () {
       for (const line of lines) {
         expect(top.contains(line)).equals(false)
         expect(line.parentElement!.parentElement).equals(top.parentElement)
-        expect(getComputedStyle(line).whiteSpace).not.equals('nowrap')
+        const text =
+          line.querySelector<HTMLElement>(
+            '[data-testid="search-result-associations"]'
+          ) ?? line
+        expect(getComputedStyle(text).whiteSpace).equals('nowrap')
       }
       // The open target covers the card beneath the content, and neither
       // holds the other's controls; what it draws is read through its label.
@@ -279,6 +288,335 @@ describe('a search result row', function () {
       root = undefined
       document.body.replaceChildren()
     }
+  })
+
+  it('SR1: draws no kind pill when told not to, and gives the name the pills’ width', async function () {
+    await mount(
+      <SearchResultRow
+        result={person}
+        accessibilityLabel="Mike Trout, Demo Hawks"
+        kindPill={false}
+        onAdd={() => undefined}
+      />
+    )
+    const top = document.querySelector('[data-testid="search-result-top"]')!
+    expect(top.textContent).equals('Mike Trout')
+    expect(
+      document.querySelector('[data-testid="search-result-pills"]')
+    ).equals(null)
+    // The name is the line's only box, so it takes the line's whole width.
+    expect(top.children).length(1)
+    expect(
+      getComputedStyle(
+        document.querySelector<HTMLElement>(
+          '[data-testid="search-result-name"]'
+        )!
+      ).flexGrow
+    ).equals('1')
+    expect(document.body.textContent).not.includes('Person')
+    await act(async () => root?.unmount())
+    document.body.replaceChildren()
+    // A group the reader may follow keeps Follow without its kind pill.
+    await mount(
+      <SearchResultRow
+        result={team}
+        accessibilityLabel="Open Demo Hawks"
+        onPress={() => undefined}
+        follow="follow"
+        kindPill={false}
+      />
+    )
+    expect(
+      document.querySelector('[data-testid="search-result-pills"]')!.textContent
+    ).equals('Follow')
+    await act(async () => root?.unmount())
+    document.body.replaceChildren()
+    // By default it is drawn.
+    await mount(<SearchResultRow result={person} accessibilityLabel="Open" />)
+    expect(
+      document.querySelector('[data-testid="search-result-pills"]')!.textContent
+    ).equals('Person')
+  })
+
+  it('keeps endSpace clear at the row’s right, beyond its inset, and none by default', async function () {
+    const inset = getTheme().rem(getTheme().cardContentInsetRem)
+    /** The row of emblem and text, by its left inset, and its right one. */
+    const insets = (): Array<[number, number]> =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="search-result-row"] *'
+        )
+      ]
+        .filter(
+          node =>
+            node.contains(
+              document.querySelector('[data-testid="search-result-name"]')
+            ) && parseFloat(getComputedStyle(node).paddingLeft) === inset
+        )
+        .map(node => [
+          parseFloat(getComputedStyle(node).paddingLeft),
+          parseFloat(getComputedStyle(node).paddingRight)
+        ])
+    await mount(
+      <SearchResultRow
+        result={person}
+        accessibilityLabel="Mike Trout, Demo Hawks"
+        kindPill={false}
+        onAdd={() => undefined}
+      />
+    )
+    expect(insets()).deep.equals([[inset, inset]])
+    await act(async () => root?.unmount())
+    document.body.replaceChildren()
+    await mount(
+      <SearchResultRow
+        result={person}
+        accessibilityLabel="Mike Trout, Demo Hawks"
+        kindPill={false}
+        endSpace={40}
+        onAdd={() => undefined}
+      />
+    )
+    expect(insets()).deep.equals([[inset, inset + 40]])
+  })
+
+  it('draws its corner control last inside the card, whose press is the control’s alone', async function () {
+    const heard: string[] = []
+    await mount(
+      <SearchResultRow
+        result={person}
+        accessibilityLabel="Mike Trout, Demo Hawks"
+        onAdd={() => {
+          heard.push('row')
+        }}
+        corner={
+          <Switch
+            testID="corner"
+            value={false}
+            onValueChange={on => {
+              heard.push('switch ' + on)
+            }}
+          />
+        }
+      />
+    )
+    const corner = document.querySelector('[data-testid="corner"]')!
+    const card = document.querySelector('[data-testid="search-result-row"]')!
+    expect(card.lastElementChild!.contains(corner)).equals(true)
+    await act(async () => {
+      corner.querySelector('input')!.click()
+    })
+    expect(heard).deep.equals(['switch true'])
+    await act(async () => {
+      control('Mike Trout, Demo Hawks')!.click()
+    })
+    expect(heard).deep.equals(['switch true', 'row'])
+  })
+
+  it('SR2: draws long associations as one panning line, and a group’s city on one line', async function () {
+    const long = Array.from(
+      { length: 12 },
+      (_, index) => `Guardian of Player ${index} · Demo Team ${index}`
+    ).join(' · ')
+    const lineShapes: string[][] = []
+    for (const result of [
+      { ...team, associations: long },
+      team,
+      { ...person, associations: long }
+    ]) {
+      await mount(
+        <SearchResultRow
+          result={result}
+          accessibilityLabel="Open"
+          onPress={() => undefined}
+        />
+      )
+      const lines = [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="search-result-lines"] > *'
+        )
+      ]
+      const ticker = document.querySelector<HTMLElement>(
+        '[data-testid="search-result-associations"]'
+      )!
+      // The ticker: its clip, its moving view and one line of text.
+      expect(
+        document.querySelector(
+          '[data-testid="search-result-associations-viewport"]'
+        )
+      ).equals(lines[lines.length - 1])
+      expect(
+        document.querySelector(
+          '[data-testid="search-result-associations-motion"]'
+        )
+      ).not.equals(null)
+      expect(ticker.textContent).equals(result.associations)
+      expect(getComputedStyle(ticker).whiteSpace).equals('nowrap')
+      if (result.kind !== 'person') {
+        expect(lines[0].textContent).equals('Demo City, Demo Region')
+        expect(getComputedStyle(lines[0]).whiteSpace).equals('nowrap')
+        expect(getComputedStyle(lines[0]).textOverflow).equals('ellipsis')
+      }
+      // However long the line, the row holds the same one-line boxes.
+      lineShapes.push(lines.map(line => line.tagName))
+      await act(async () => root?.unmount())
+      root = undefined
+      document.body.replaceChildren()
+    }
+    expect(lineShapes[0]).deep.equals(lineShapes[1])
+    expect(lineShapes[0]).length(2)
+    expect(lineShapes[2]).length(1)
+  })
+
+  it('SR3: adds on a press and removes only through its red X, in the chevron’s place', async function () {
+    const calls: string[] = []
+    const draw = async (
+      removable: boolean,
+      disabled = false
+    ): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <SearchResultRow
+              result={person}
+              accessibilityLabel="Mike Trout, Demo Hawks"
+              kindPill={false}
+              onAdd={() => calls.push('add')}
+              remove={
+                removable
+                  ? {
+                      accessibilityLabel: 'Remove Mike Trout',
+                      disabled,
+                      onPress: () => calls.push('remove')
+                    }
+                  : undefined
+              }
+            />
+          </ThemeProvider>
+        )
+      })
+    }
+    await mount(
+      <SearchResultRow
+        result={person}
+        accessibilityLabel="Open"
+        kindPill={false}
+      />
+    )
+    // An opening row's text, its chevron's glyph included.
+    const withChevron = document.querySelector(
+      '[data-testid="search-result-row"]'
+    )!.textContent!
+    await draw(false)
+    const row = document.querySelector('[data-testid="search-result-row"]')!
+    // A result not chosen: no X, no chevron, no switch.
+    expect(control('Remove Mike Trout')).equals(undefined)
+    expect(row.querySelector('input[type="checkbox"]')).equals(null)
+    expect(withChevron.startsWith(row.textContent!)).equals(true)
+    expect(row.textContent!.length).lessThan(withChevron.length)
+    await act(async () => {
+      control('Mike Trout, Demo Hawks')!.click()
+    })
+    expect(calls).deep.equals(['add'])
+    await draw(true)
+    const badge = control('Remove Mike Trout')!
+    const target = control('Mike Trout, Demo Hawks')!
+    expect(target.contains(badge)).equals(false)
+    expect(row.querySelector('input[type="checkbox"]')).equals(null)
+    // The body still adds (one already chosen stays chosen); the X removes.
+    await act(async () => {
+      target.click()
+    })
+    await act(async () => {
+      badge.click()
+    })
+    expect(calls).deep.equals(['add', 'add', 'remove'])
+    expect(target.getAttribute('role')).equals('button')
+    // The X's 44-point target reaches past the padding: the row is as tall.
+    const wrapper = badge.parentElement!
+    const style = getComputedStyle(wrapper)
+    expect(style.marginTop).equals('-10px')
+    expect(style.marginBottom).equals('-10px')
+    expect(style.marginRight).equals('-10px')
+    expect(getComputedStyle(badge).height).equals('44px')
+    expect(44 - 10 - 10).lessThanOrEqual(24)
+    // Disabled, the X does nothing.
+    await draw(true, true)
+    await act(async () => {
+      control('Remove Mike Trout')!.click()
+    })
+    expect(calls).deep.equals(['add', 'add', 'remove'])
+  })
+
+  it('SR4: draws a keyboard pick in the pressed fill, fading in and out, marked selected', async function () {
+    const draw = async (selected: boolean): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <SearchResultRow
+              result={person}
+              accessibilityLabel="Mike Trout, Demo Hawks"
+              onAdd={() => undefined}
+              selected={selected}
+            />
+          </ThemeProvider>
+        )
+      })
+    }
+    await mount(<SearchResultRow result={person} accessibilityLabel="Open" />)
+    await draw(false)
+    const target = (): HTMLElement => control('Mike Trout, Demo Hawks')!
+    expect(target().getAttribute('aria-selected')).equals(null)
+    const fill = (): string => getComputedStyle(target()).backgroundColor
+    const lit = getTheme().highlightRowActiveBackground
+    const wait = async (ms: number): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, ms))
+      })
+    }
+    // At rest the fill is the pick's colour with no alpha, so it fades in
+    // as its own hue.
+    expect(fill()).equals('rgba(237, 242, 231, 0)')
+    expect(lit).equals('#EDF2E7')
+    await draw(true)
+    expect(target().getAttribute('aria-selected')).equals('true')
+    // A few frames in it is part way, not swapped at once.
+    await wait(40)
+    expect(fill()).matches(/^rgba\(237, 242, 231, 0\.\d+\)$/)
+    await wait(REDUCED_MS + 80)
+    expect(fill()).equals('rgb(237, 242, 231)')
+    // And it fades out again when the pick moves on.
+    await draw(false)
+    await wait(REDUCED_MS + 80)
+    expect(fill()).equals('rgba(237, 242, 231, 0)')
+  })
+
+  it('reads a colour with no alpha for the fill to fade from', function () {
+    expect(clearOf('#EDF2E7')).equals('rgba(237, 242, 231, 0)')
+    expect(clearOf('#abc')).equals('rgba(170, 187, 204, 0)')
+    expect(clearOf('#11223344')).equals('rgba(17, 34, 51, 0)')
+    expect(clearOf('rgb(1, 2, 3)')).equals('rgba(1, 2, 3, 0)')
+    expect(clearOf('rgba(1,2,3,0.5)')).equals('rgba(1, 2, 3, 0)')
+    expect(clearOf('cream')).equals('transparent')
+  })
+
+  it('opens the result through its chevron row, with no X, when not choosing', async function () {
+    let opened = 0
+    await mount(
+      <SearchResultRow
+        result={person}
+        accessibilityLabel="Open Mike Trout"
+        onPress={() => {
+          opened++
+        }}
+      />
+    )
+    const open = control('Open Mike Trout')!
+    expect(document.querySelector('input[type="checkbox"]')).equals(null)
+    await act(async () => {
+      open.click()
+    })
+    expect(opened).equals(1)
   })
 
   it('breaks a name between words: what fits beside the pills, and the rest on the full-width line', function () {
@@ -357,5 +695,84 @@ describe('a search result row', function () {
     expect(
       document.querySelector('[data-testid="search-result-name-rest"]')
     ).equals(null)
+  })
+
+  it('presses a row that only opens without animating it, and asks nothing of the motion preference', async function () {
+    /* eslint-disable @typescript-eslint/unbound-method -- restored below */
+    const query = AccessibilityInfo.isReduceMotionEnabled
+    const subscribe = AccessibilityInfo.addEventListener
+    /* eslint-enable @typescript-eslint/unbound-method */
+    let asked = 0
+    AccessibilityInfo.isReduceMotionEnabled = async () => {
+      asked++
+      return false
+    }
+    AccessibilityInfo.addEventListener = () => {
+      asked++
+      return { remove: () => undefined }
+    }
+    resetMotionPreference()
+    try {
+      const opened: string[] = []
+      await mount(
+        <SearchResultRow
+          result={{ ...team, associations: '' }}
+          accessibilityLabel="Open Demo Hawks"
+          onPress={result => opened.push(result.name)}
+        />
+      )
+      const open = control('Open Demo Hawks')!
+      expect(asked).equals(0)
+      expect(open.getAttribute('aria-selected')).equals(null)
+      // At rest it draws no fill at all, not a clear one waiting to fade.
+      expect(getComputedStyle(open).backgroundColor).not.equals(
+        'rgba(237, 242, 231, 0)'
+      )
+      await act(async () => {
+        open.click()
+      })
+      // The handler is given the row's result, so a list passes one for all.
+      expect(opened).deep.equals(['Demo Hawks'])
+    } finally {
+      AccessibilityInfo.isReduceMotionEnabled = query
+      AccessibilityInfo.addEventListener = subscribe
+      resetMotionPreference()
+    }
+  })
+
+  it('draws again only when what it shows changes', async function () {
+    let reads = 0
+    const watched = new Proxy(team, {
+      get(target, key, receiver) {
+        if (key === 'name') reads++
+        return Reflect.get(target, key, receiver) as unknown
+      }
+    })
+    const open = (): void => undefined
+    const toggle = (): void => undefined
+    const draw = async (follow: 'follow' | 'following'): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <SearchResultRow
+              result={watched}
+              accessibilityLabel="Open Demo Hawks"
+              onPress={open}
+              follow={follow}
+              onToggleFollow={toggle}
+            />
+          </ThemeProvider>
+        )
+      })
+    }
+    await mount(<></>)
+    await draw('follow')
+    expect(reads).greaterThan(0)
+    // The same props, as a keystroke elsewhere on the screen gives it.
+    reads = 0
+    await draw('follow')
+    expect(reads).equals(0)
+    await draw('following')
+    expect(reads).greaterThan(0)
   })
 })

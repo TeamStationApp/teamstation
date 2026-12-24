@@ -857,6 +857,39 @@ describe('the Search tab', () => {
     expect(text()).includes('Demo Hawks could not be followed. Retry.')
   })
 
+  it('SS1: draws each result’s kind pill, and its associations as one panning line', async () => {
+    const server = new FakeSearchServer(() => ({ results: [hawks, person] }))
+    await openSearch(server)
+    await type('demo')
+    const rows = [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-testid="search-result-row"]'
+      )
+    ]
+    for (const [name, kind, associations] of [
+      ['Demo Hawks', 'Team', hawks.associations],
+      ['Mike Trout', 'Person', person.associations]
+    ] as const) {
+      const row = rows.find(node => node.textContent!.includes(name))!
+      expect(
+        row.querySelector('[data-testid="search-result-pills"]')!.textContent,
+        name
+      ).includes(kind)
+      // `PersonAffiliationLine`'s ticker: its clip, its moving view, and the
+      // line itself, which never wraps.
+      const line = row.querySelector<HTMLElement>(
+        '[data-testid="search-result-associations"]'
+      )!
+      expect(line.textContent).equals(associations)
+      expect(getComputedStyle(line).whiteSpace).equals('nowrap')
+      expect(
+        row.querySelector(
+          '[data-testid="search-result-associations-viewport"] [data-testid="search-result-associations-motion"]'
+        )
+      ).not.equals(null)
+    }
+  })
+
   it('opens each kind on its own page', async () => {
     const server = new FakeSearchServer(() => ({
       results: [league, season, hawks, person]

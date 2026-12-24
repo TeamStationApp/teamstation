@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { View, type ViewStyle } from 'react-native'
 import Animated, {
   ReduceMotion,
@@ -11,6 +11,14 @@ import { useMotionPreference } from '../components/useMotionPreference'
 import { useRosterGesture } from './RosterDragContext'
 import type { RosterPreview } from './rosterGesture'
 import { ROSTER_CARD_GAP } from './rosterLayout'
+
+/**
+ * Targets the card under the pointer opens room beside, pushing the cards
+ * past it out of the way: a lineup's, and the draft's team order.
+ */
+const opensRoom = (target?: string): boolean =>
+  target?.startsWith('lineup') === true ||
+  target?.startsWith('draft-team-') === true
 
 /**
  * Whether the card for `source` is lifted out of its list by a drag. The list
@@ -57,6 +65,51 @@ export interface RosterSlotLayout {
 }
 
 /**
+ * What a slot reads of a drag: whether one is live, whether this slot's card
+ * is the one lifted, and the room it opens for the card under the pointer.
+ * A slot re-renders only when this changes, not on every move of the drag.
+ */
+export interface RosterSlotDrag {
+  live: boolean
+  collapsed: boolean
+  /** The space opened before or after a lineup target; 0 for any other. */
+  extent: number
+  /** Which side the space opens, only where there is one. */
+  edge?: 'before' | 'after'
+}
+
+export function rosterSlotDrag(
+  preview: RosterPreview | null,
+  source: string,
+  target?: string
+): RosterSlotDrag {
+  const lineup = opensRoom(target)
+  const collapsed = preview?.source === source && preview.cardRect != null
+  const extent =
+    preview?.target === target &&
+    preview?.cardRect != null &&
+    lineup &&
+    !collapsed
+      ? preview.cardRect.height + ROSTER_CARD_GAP
+      : 0
+  return {
+    live: preview != null,
+    collapsed,
+    extent,
+    ...(extent > 0 && { edge: preview?.edge })
+  }
+}
+
+export const sameRosterSlotDrag = (
+  a: RosterSlotDrag,
+  b: RosterSlotDrag
+): boolean =>
+  a.live === b.live &&
+  a.collapsed === b.collapsed &&
+  a.extent === b.extent &&
+  a.edge === b.edge
+
+/**
  * Where a card's slot is headed. A lifted card's slot closes; the lineup card
  * under the pointer opens one card and one gap before or after itself. While
  * a drag is live the slots move over 160 ms. With no drag, at rest, after a
@@ -67,9 +120,7 @@ export function rosterSlotLayout({
   preview,
   source,
   target,
-  player,
-  height,
-  reduced
+  ...slot
 }: {
   preview: RosterPreview | null
   source: string
@@ -78,22 +129,29 @@ export function rosterSlotLayout({
   height: number
   reduced: boolean
 }): RosterSlotLayout {
-  const lineup = target?.startsWith('lineup') === true
-  const collapsed = preview?.source === source && preview.cardRect != null
-  const extent =
-    preview?.target === target &&
-    preview?.cardRect != null &&
-    lineup &&
-    !collapsed
-      ? preview.cardRect.height + ROSTER_CARD_GAP
-      : 0
+  return rosterSlotLayoutFor(rosterSlotDrag(preview, source, target), {
+    target,
+    ...slot
+  })
+}
+
+export function rosterSlotLayoutFor(
+  drag: RosterSlotDrag,
+  {
+    target,
+    player,
+    height,
+    reduced
+  }: { target?: string; player?: number; height: number; reduced: boolean }
+): RosterSlotLayout {
+  const lineup = opensRoom(target)
   return {
     animated: player != null || lineup,
-    height: collapsed ? 0 : height,
-    marginTop: preview?.edge !== 'after' ? extent : 0,
-    marginBottom: preview?.edge === 'after' ? extent : 0,
-    opacity: collapsed ? 0 : 1,
-    duration: preview == null || reduced ? 0 : 160
+    height: drag.collapsed ? 0 : height,
+    marginTop: drag.edge !== 'after' ? drag.extent : 0,
+    marginBottom: drag.edge === 'after' ? drag.extent : 0,
+    opacity: drag.collapsed ? 0 : 1,
+    duration: !drag.live || reduced ? 0 : 160
   }
 }
 
@@ -110,26 +168,31 @@ export function RosterCardSlot({
   children: React.ReactNode
 }): React.ReactElement {
   const engine = useRosterGesture()
-  const [preview, setPreview] = useState<RosterPreview | null>(engine.preview)
+  const [drag, setDrag] = useState(() =>
+    rosterSlotDrag(engine.preview, source, target)
+  )
+  const shown = useRef(drag)
   const [height, setHeight] = useState(48)
   const reduced = useMotionPreference()
-  const layout = rosterSlotLayout({
-    preview,
-    source,
-    target,
-    player,
-    height,
-    reduced
-  })
+  const layout = rosterSlotLayoutFor(drag, { target, player, height, reduced })
   const slotHeight = useSharedValue(layout.height)
   const top = useSharedValue(0)
   const bottom = useSharedValue(0)
+  // Every move of a drag publishes a preview: only what this slot draws from
+  // it is kept, so a move re-renders the source and target slots alone.
   useEffect(() => {
-    engine.listeners.add(setPreview)
-    return () => {
-      engine.listeners.delete(setPreview)
+    const listen = (preview: RosterPreview | null): void => {
+      const next = rosterSlotDrag(preview, source, target)
+      if (sameRosterSlotDrag(next, shown.current)) return
+      shown.current = next
+      setDrag(next)
     }
-  }, [engine])
+    listen(engine.preview)
+    engine.listeners.add(listen)
+    return () => {
+      engine.listeners.delete(listen)
+    }
+  }, [engine, source, target])
   // Before the commit is shown, so a dropped card's new place and its slot's
   // height arrive in the same frame.
   useLayoutEffect(() => {

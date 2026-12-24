@@ -29,6 +29,40 @@ const event = (x: number, y: number): GestureResponderEvent =>
 const flush = async (): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, 0))
 }
+/** Tells the engine's listeners of a preview, as a drag's move does. */
+const publish = (
+  engine: RosterGesture,
+  preview: RosterGesture['preview']
+): void => {
+  engine.preview = preview
+  for (const listener of engine.listeners) listener(preview)
+}
+/** The intervals started and not yet cleared while it watches, by delay. */
+function watchIntervals(): { live: (ms: number) => number; stop: () => void } {
+  const timers = globalThis as unknown as {
+    setInterval: typeof setInterval
+    clearInterval: typeof clearInterval
+  }
+  const set = timers.setInterval
+  const clear = timers.clearInterval
+  const live = new Map<unknown, number>()
+  timers.setInterval = ((handler: () => void, ms?: number) => {
+    const id = set(handler, ms)
+    live.set(id, ms ?? 0)
+    return id
+  }) as unknown as typeof setInterval
+  timers.clearInterval = ((id: Parameters<typeof clearInterval>[0]) => {
+    live.delete(id)
+    clear(id)
+  }) as unknown as typeof clearInterval
+  return {
+    live: ms => [...live.values()].filter(delay => delay === ms).length,
+    stop: () => {
+      timers.setInterval = set
+      timers.clearInterval = clear
+    }
+  }
+}
 let root: Root | undefined
 afterEach(async () => {
   await act(async () => {
@@ -555,9 +589,8 @@ describe('native roster responder', function () {
       [4, 'P']
     ])
     const hover = async (preview: RosterGesture['preview']): Promise<void> => {
-      engine.preview = preview
       await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 60))
+        publish(engine, preview)
       })
     }
     await hover({
@@ -616,20 +649,80 @@ describe('native roster responder', function () {
         </ThemeProvider>
       )
     })
-    engine.preview = {
-      x: 0,
-      y: 0,
-      label: 'Spring',
-      target: 'season-0',
-      edge: 'before'
-    }
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 60))
+      publish(engine, {
+        x: 0,
+        y: 0,
+        label: 'Spring',
+        target: 'season-0',
+        edge: 'before'
+      })
     })
     expect(
       [...host.querySelectorAll('[aria-label$="insertion point"]')].map(n =>
         n.getAttribute('aria-label')
       )
     ).deep.equals(['Season insertion point'])
+  })
+  it('shows its hover from the engine’s previews with no timer, and keeps its target through a new drop callback', async function () {
+    const intervals = watchIntervals()
+    try {
+      const engine = new RosterGesture(() => undefined)
+      const drops: string[] = []
+      const host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+      const draw = async (name: string): Promise<void> => {
+        await act(async () => {
+          root!.render(
+            <ThemeProvider>
+              <RosterContext.Provider value={engine}>
+                <RosterDrag
+                  playerId={7}
+                  label="Reorder Seven"
+                  targetId="lineup-0"
+                  insertion="row"
+                  onDropPlayer={id => drops.push(name + ' ' + id)}
+                  onReorder={() => undefined}
+                >
+                  <span>Seven</span>
+                </RosterDrag>
+              </RosterContext.Provider>
+            </ThemeProvider>
+          )
+        })
+      }
+      await draw('first')
+      // Nothing held: the card polls nothing.
+      expect(intervals.live(40)).equals(0)
+      const target = engine.targets.get('lineup-0')
+      // A parent's render hands a new arrow: the same target stays, and a
+      // drop reaches the latest arrow.
+      await draw('second')
+      expect(engine.targets.get('lineup-0')).equals(target)
+      target!.drop(3)
+      expect(drops).deep.equals(['second 3'])
+      const lines = (): number =>
+        host.querySelectorAll('[aria-label="Lineup insertion point"]').length
+      // The line appears as the preview reaches the card, at once.
+      await act(async () => {
+        publish(engine, {
+          x: 0,
+          y: 0,
+          label: 'Three',
+          target: 'lineup-0',
+          edge: 'after'
+        })
+      })
+      expect(lines()).equals(1)
+      // And leaves with the engine's own clear at a cancel or drop.
+      await act(async () => {
+        engine.cancel()
+      })
+      expect(lines()).equals(0)
+      expect(intervals.live(40)).equals(0)
+    } finally {
+      intervals.stop()
+    }
   })
 })

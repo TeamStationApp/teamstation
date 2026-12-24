@@ -58,7 +58,8 @@ async function render(
 async function renderMany<Id extends string | number>(
   options: ReadonlyArray<{ id: Id; label: string }>,
   initial: Id,
-  fit?: 'fill' | 'content'
+  fit?: 'fill' | 'content',
+  size?: 'small' | 'button'
 ): Promise<Id[]> {
   const selected: Id[] = []
   function Harness(): React.ReactElement {
@@ -69,6 +70,7 @@ async function renderMany<Id extends string | number>(
         selected={value}
         accessibilityLabel="Choices"
         fit={fit}
+        size={size}
         onSelect={next => {
           selected.push(next)
           setValue(next)
@@ -388,6 +390,36 @@ describe('one sliding standings capsule', () => {
     expect(selected).deep.equals([4, 'none'])
     await finishAnimation()
     expect(fill().style.width).equals('90px')
+  })
+  it('draws size="button" at a compact button’s 36 points with 14-point labels, and leaves the default as it was', async () => {
+    const look = (): Array<[string, string]> =>
+      [...host.querySelectorAll<HTMLElement>('[role="tab"]')].map(tab => [
+        getComputedStyle(tab).height,
+        getComputedStyle(tab.querySelector('[dir="auto"]')!).fontSize
+      ])
+    const options = [
+      { id: 'available', label: 'Show available' },
+      { id: 'picked', label: 'Show picked' }
+    ]
+    await renderMany(options, 'available', 'content', 'button')
+    expect(look()).deep.equals([
+      ['36px', '14px'],
+      ['36px', '14px']
+    ])
+    for (const tab of host.querySelectorAll<HTMLElement>('[role="tab"]')) {
+      // Still clear of the round ends at the taller height.
+      expect(parseFloat(getComputedStyle(tab).paddingLeft)).greaterThanOrEqual(
+        18
+      )
+    }
+    await act(async () => root?.unmount())
+    document.body.replaceChildren()
+    // Unset, a content-width pill is the small one: 26 points, 12-point type.
+    await renderMany(options, 'available', 'content')
+    expect(look()).deep.equals([
+      ['26px', '12px'],
+      ['26px', '12px']
+    ])
   })
   it('reads a fill edge between unequal choices as a fraction of the way', () => {
     const offsets = [0, 40, 80, 120]

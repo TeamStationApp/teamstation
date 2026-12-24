@@ -10,6 +10,10 @@ import {
   visibleScopes
 } from '../access'
 import { onePerson, survivorsOf } from '../admin/people'
+import {
+  assessmentCandidates,
+  reviewRegistrationMatches
+} from '../assessments/candidates'
 import type { Database } from '../db/database'
 import {
   accessibleVideoGames,
@@ -75,6 +79,24 @@ export function userRoutes(
     withAsync(async (req, res) => {
       const actor = req.actor
       if (actor == null) throw unauthorized()
+      if (
+        req.query.registrationFirstName !== undefined ||
+        req.query.registrationLastName !== undefined
+      ) {
+        res.set('Cache-Control', 'private, no-store')
+        res.json(await reviewRegistrationMatches(db, actor, req.query))
+        return
+      }
+      if (
+        req.query.poolLeague !== undefined ||
+        req.query.poolRole !== undefined ||
+        Object.keys(req.query).some(key =>
+          ['sourceTeam', 'sourceSeason'].includes(key)
+        )
+      ) {
+        res.json(await assessmentCandidates(db, actor, req.query))
+        return
+      }
       if (
         req.query.forGroupKind !== undefined ||
         req.query.forGroupId !== undefined

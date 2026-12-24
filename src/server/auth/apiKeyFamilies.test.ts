@@ -175,6 +175,8 @@ describe('what an API key may call', function () {
       ['DELETE', '/me/api-keys/uak_1'],
       ['PUT', '/me/account/age'],
       ['PUT', '/people/usr_1/age'],
+      ['GET', '/leagues/lea_1/player-registrations/usr_1'],
+      ['PUT', '/leagues/lea_1/player-registrations/usr_1'],
       ['PUT', '/manage/league/lea_1/safesport'],
       ['POST', '/teams/tem_1/players/usr_1/guardians'],
       ['DELETE', '/teams/tem_1/players/usr_1/guardians/usr_2'],
@@ -287,6 +289,16 @@ describe('what an API key may call', function () {
       'schedule:write'
     )
     expect(keyNeeds('GET', '/leagues/lea_1/venues/ven_1/use')).equals(null)
+    // The assessment's people and a draft's choices are league reads.
+    expect(keyNeeds('GET', '/leagues/lea_1/assessments/asm_1/people')).equals(
+      'league:read'
+    )
+    expect(keyNeeds('GET', '/leagues/lea_1/drafts/drf_1/choices')).equals(
+      'league:read'
+    )
+    expect(keyNeeds('POST', '/leagues/lea_1/assessments/asm_1/people')).equals(
+      null
+    )
   })
 
   it('matches as Express does: any case, one trailing slash, one segment a parameter', function () {

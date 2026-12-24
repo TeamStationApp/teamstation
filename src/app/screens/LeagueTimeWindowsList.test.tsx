@@ -26,6 +26,7 @@ import {
 } from '../../test/sectionHeadersDom'
 import { hasLabel } from '../../test/venueDom'
 import { SceneShownProvider } from '../components/sceneShown'
+import { EXIT_MS } from '../components/stateMotion'
 import { handedLeagueTimes, takeHandedLeagueTimes } from './leagueTimesHandoff'
 import { LeagueTimeWindowsList } from './LeagueTimeWindowsList'
 
@@ -181,19 +182,6 @@ function heldClient(): {
   }
 }
 
-/**
- * A hidden sheet slides down before it goes, and jsdom runs no CSS
- * animation: its end is announced by hand.
- */
-async function animationsEnd(): Promise<void> {
-  await act(async () => {
-    for (const node of document.body.querySelectorAll('div'))
-      for (const name of ['animationend', 'webkitAnimationEnd'])
-        node.dispatchEvent(new window.Event(name, { bubbles: true }))
-    await settle(0)
-  })
-}
-
 describe('the league time windows list', () => {
   afterEach(unmount)
 
@@ -347,9 +335,10 @@ describe('the league time windows list', () => {
     expect(opened).deep.equals([])
     await press('Demo League West')
     expect(opened).deep.equals(['lea_west'])
-    // Hidden, it is still drawn while it slides back down, then gone.
-    expect(showsLine(`${ADD} for`)).equals(true)
-    await animationsEnd()
+    // Hidden, it slides back down on the UI thread, then is gone.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, EXIT_MS + 30))
+    })
     expect(showsLine(`${ADD} for`)).equals(false)
     await unmount()
 

@@ -9,8 +9,11 @@ import {
 
 import type { TessChange, TessChatChange } from '../../common/api'
 import { badRequest, conflict, HttpError, notFound } from '../../common/errors'
+import { isRecord } from '../../common/groupCreation'
+import { adminScopes } from '../access'
 import { skipWhileRunning } from '../backgroundJobs'
 import type { Database, TessChangesTable } from '../db/database'
+import { canAdminister, currentActor } from '../groups/rights'
 import { CONFIRM_REFILL_SECONDS } from '../middleware/apiRateLimits'
 import { isUuid, playsText } from './attachments'
 import {
@@ -336,6 +339,94 @@ function storedDetails(value: unknown): ChangeDetail[] | undefined {
   return details.length === 0 ? undefined : details
 }
 
+const registrationTitle = 'Review player registration'
+
+/**
+ * The league whose registration details this stored request may reveal. A
+ * request whose body is no longer kept is known by its summary, which every
+ * proposed registration has: its details still name the birth date.
+ */
+function registrationLeague(row: ChangeRow): string | undefined {
+  const path = row.path.split('?')[0]
+  const match =
+    /^\/leagues\/([^/]+)\/(player-registrations\/[^/]+|assessments\/[^/]+\/enrollment\/commit|drafts\/[^/]+)\/?$/i.exec(
+      path
+    )
+  if (match == null) return
+  if (row.body == null && row.summary === registrationTitle)
+    return decodeURIComponent(match[1])
+  if (
+    match[2].toLowerCase().startsWith('assessments/') &&
+    !(
+      isRecord(row.body) &&
+      Array.isArray(row.body.rows) &&
+      row.body.rows.some(
+        entry => isRecord(entry) && Object.hasOwn(entry, 'birthDate')
+      )
+    )
+  )
+    return
+  if (
+    match[2].toLowerCase().startsWith('drafts/') &&
+    !(
+      isRecord(row.body) &&
+      row.body.action === 'addPlayer' &&
+      isRecord(row.body.name) &&
+      Object.hasOwn(row.body.name, 'birthDate')
+    )
+  )
+    return
+  return decodeURIComponent(match[1])
+}
+
+async function currentView(
+  db: Kysely<Database>,
+  row: ChangeRow,
+  now = new Date(),
+  permissions = new Map<string, Promise<boolean>>()
+): Promise<TessChange> {
+  const league = registrationLeague(row)
+  if (league === undefined) return changeView(row, now, true)
+  const allowed =
+    permissions.get(league) ??
+    canAdminister(
+      db,
+      { userId: row.user_id, isAdmin: false, scopes: [] },
+      { kind: 'league', id: league }
+    )
+  permissions.set(league, allowed)
+  return changeView(row, now, await allowed)
+}
+
+/**
+ * Which of `leagues` the person administers now, and so may read the private
+ * registration dates of: `canAdminister`'s answer for each, from one read of
+ * the account and one of its scopes however many leagues there are, and no
+ * read for none. An account that may no longer act administers none.
+ */
+export async function administeredLeagues(
+  db: Kysely<Database>,
+  userId: string,
+  leagues: ReadonlySet<string>
+): Promise<Set<string>> {
+  if (leagues.size === 0) return new Set()
+  let scopes: Awaited<ReturnType<typeof adminScopes>>
+  try {
+    const fresh = await currentActor(db, {
+      userId,
+      isAdmin: false,
+      scopes: []
+    })
+    scopes = await adminScopes(db, fresh.userId, fresh.isAdmin)
+  } catch (error) {
+    if (error instanceof HttpError) return new Set()
+    throw error
+  }
+  return new Set(
+    [...leagues].filter(id => scopes.isAdmin || scopes.leagueIds.has(id))
+  )
+}
+
 /**
  * A change as the app shows it at `now`: one lost mid-run is unknown. Its
  * details, when Tess gave any, are its row of the table. A pending one says
@@ -347,17 +438,23 @@ function storedDetails(value: unknown): ChangeDetail[] | undefined {
  * body, never in it, and only while the row has it. One proposed after a chat
  * was read says so once its body is gone (`notKept`).
  */
-export function changeView(row: ChangeRow, now = new Date()): TessChange {
-  const details = storedDetails(row.details)
+export function changeView(
+  row: ChangeRow,
+  now = new Date(),
+  allowed = false
+): TessChange {
+  const redacted = !allowed && registrationLeague(row) !== undefined
+  const details = redacted ? undefined : storedDetails(row.details)
   const retryAt = (row.result as { retryAt?: number } | null)?.retryAt
   const status = lost(row, now) ? 'unknown' : row.status
   return {
     id: row.id,
-    summary: row.summary,
+    summary: redacted ? registrationTitle : row.summary,
     method: row.method,
-    path: row.path,
-    body:
-      row.plays == null
+    path: redacted ? row.path.split('?')[0] : row.path,
+    body: redacted
+      ? null
+      : row.plays == null
         ? (hideFields(row.kind === 'chat' ? untold(row.body) : row.body) ??
           null)
         : { plays: playsText(row.plays) },
@@ -414,7 +511,15 @@ export async function changesById(
     .where('user_id', '=', userId)
     .where('id', 'in', [...ids])
     .execute()
-  return new Map(rows.map(row => [row.id, changeView(row, now)]))
+  const permissions = new Map<string, Promise<boolean>>()
+  return new Map(
+    await Promise.all(
+      rows.map(
+        async row =>
+          [row.id, await currentView(db, row, now, permissions)] as const
+      )
+    )
+  )
 }
 
 export interface ConfirmDeps {
@@ -435,9 +540,12 @@ export const STOPPED_BEFORE_SENT =
 /**
  * How a change is named in a note for the model. One proposed after a chat
  * was read is named by its summary alone, since its path may hold a few words
- * of a message.
+ * of a message, and a registration by neither, since both may name a player
+ * whose private birth date it sets.
  */
 function named(row: ChangeRow): string {
+  if (registrationLeague(row) !== undefined)
+    return `the change ${registrationTitle}`
   return row.after_chat
     ? `the change "${row.summary}"`
     : `the change "${row.summary}" (${row.method} ${row.path})`
@@ -548,28 +656,33 @@ export async function runChange(
       .where('status', '=', 'running')
       .returning(SHOWN)
       .executeTakeFirstOrThrow()
+    const change = await currentView(deps.db, saved, at)
     return {
-      change: changeView(saved, at),
+      change,
       note: expiresBeforeRetry
-        ? `The change "${running.summary}" did not run. Its confirmation expires before the allowance refills. Ask Tess for a fresh proposal.`
-        : `The change "${running.summary}" did not run. It can be confirmed again after ${retryAfterSec} seconds.`
+        ? `The change "${change.summary}" did not run. Its confirmation expires before the allowance refills. Ask Tess for a fresh proposal.`
+        : `The change "${change.summary}" did not run. It can be confirmed again after ${retryAfterSec} seconds.`
     }
   }
   const unanswered = answer.status === 0
   const superseded = answer.superseded === true
   const succeeded = answer.status >= 200 && answer.status < 300 && !superseded
-  // The answer to a change that may quote a chat may repeat it.
+  // The answer to a change that may quote a chat may repeat it, and the
+  // answer to a registration its private birth date: neither is kept, nor
+  // told to the model.
   const result = running.after_chat
     ? null
     : superseded
       ? { superseded }
-      : resultOf(
-          safeAnswer(
-            running.path,
-            answer.body,
-            new Secrets(running.plays == null ? secretsOf(running.body) : [])
+      : registrationLeague(running) !== undefined
+        ? undefined
+        : resultOf(
+            safeAnswer(
+              running.path,
+              answer.body,
+              new Secrets(running.plays == null ? secretsOf(running.body) : [])
+            )
           )
-        )
   const ended = await deps.db
     .updateTable('tess_changes')
     .set({
@@ -585,12 +698,12 @@ export async function runChange(
   const text = typeof result === 'string' ? result : JSON.stringify(result)
   const confirmed = `The user confirmed ${named(running)}`
   return {
-    change: changeView(ended),
+    change: await currentView(deps.db, ended),
     note: unanswered
       ? `${confirmed}; the server gave no answer, so it may or may not have happened. Tell them to check whether it did before asking for it again.`
       : superseded
         ? `${confirmed}; ${SUPERSEDED}`
-        : running.after_chat
+        : running.after_chat || text === undefined
           ? `${confirmed}; the server answered ${answer.status}.`
           : `${confirmed}; the server answered ${answer.status}: ${text}`
   }

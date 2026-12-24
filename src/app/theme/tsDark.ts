@@ -35,12 +35,17 @@ const palette = {
   emeraldGreen: '#22c55e',
   coralRed: '#ef4444',
   crimson: '#BA1A1A',
+  /** The draft's your-turn card: white on it reads at 5.2:1. */
+  turnOrange: '#C2410C',
   deepGreen: '#24713D',
   /** A scoring play's side that scored: a green that reads apart from the ink. */
   scoredGreen: '#15803D',
   amber: '#ffa500',
   gold: '#DAA520',
   scoreBlue: '#1D4ED8',
+  actionGreen: '#2E7D32',
+  // An action with nothing to do yet, such as Save with no change.
+  idleGray: '#9E9E9E',
   djPurple: '#5B21B6',
 
   blackOp30: 'rgba(0, 0, 0, .3)',
@@ -104,6 +109,8 @@ export const tsDark: Theme = {
   darkButtonPressedColor: palette.whitePressed,
   darkButtonTextColor: palette.black,
   scoreActionColor: palette.scoreBlue,
+  addActionColor: palette.actionGreen,
+  idleActionColor: palette.idleGray,
   streamActionColor: palette.scoreBlue,
   streamActionTextColor: palette.white,
   dayOffTextColor: palette.white,
@@ -144,6 +151,8 @@ export const tsDark: Theme = {
   // Coral is too light for a white label (3.8:1); crimson reads at 6.5:1.
   liveActionColor: palette.crimson,
   replayActionColor: palette.deepGreen,
+  turnCallColor: palette.turnOrange,
+  turnCallTextColor: palette.white,
   scheduledColor: palette.tsMediumOlive,
 
   winBadgeBackground: palette.tsDarkOlive,

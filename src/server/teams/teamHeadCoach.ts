@@ -7,7 +7,8 @@ import type { Database } from '../db/database'
 /** The designated coach's grant and current account, which differ after an account merge. */
 export async function teamHeadCoach(
   db: Kysely<Database>,
-  teamId: string
+  teamId: string,
+  options: { requireActiveAccount?: boolean } = {}
 ): Promise<{ grantUserId: string; userId: string; name: string } | undefined> {
   const row = await db
     .selectFrom('scope_roles')
@@ -20,11 +21,18 @@ export async function teamHeadCoach(
   const user = await db
     .selectFrom('users')
     .select([
+      'disabled_at as disabledAt',
+      'login_enabled as loginEnabled',
       'display_name as displayName',
       'first_name as firstName',
       'last_name as lastName'
     ])
     .where('id', '=', userId)
     .executeTakeFirstOrThrow()
+  if (
+    options.requireActiveAccount === true &&
+    (user.disabledAt != null || !user.loginEnabled)
+  )
+    return undefined
   return { grantUserId: row.user_id, userId, name: publicStaffName(user) }
 }

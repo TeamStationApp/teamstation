@@ -1,5 +1,5 @@
 import { asArray, asMaybe, asString, type Cleaner } from 'cleaners'
-import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import {
   asRosterCandidate,
@@ -14,10 +14,7 @@ import type {
   SearchSocketStatus
 } from '../../common/searchSocket'
 import { candidatesKey, foundWords, searchWords } from '../sync/documentKeys'
-import {
-  makeSearchSocket,
-  SearchSocketFactoryContext
-} from './searchSocketFactory'
+import { useSearchSocket } from './searchSocketFactory'
 import { useDebouncedValue } from './useDebouncedValue'
 
 /**
@@ -533,29 +530,8 @@ export function useRosterCandidates({
   cacheFirst?: boolean
   excluded?: ReadonlySet<string>
 }): RosterCandidates {
-  const factory = useContext(SearchSocketFactoryContext)
   // The socket, once made; null where none can be: the route is asked.
-  const [socket, setSocket] = useState<SearchSocket | null | undefined>(
-    factory == null ? null : undefined
-  )
-  useEffect(() => {
-    if (factory == null) {
-      setSocket(null)
-      return
-    }
-    let made: SearchSocket
-    try {
-      made = makeSearchSocket(factory, client, true)
-    } catch {
-      // No address or no WebSocket here.
-      setSocket(null)
-      return
-    }
-    setSocket(made)
-    return () => {
-      made.close()
-    }
-  }, [factory, client])
+  const socket = useSearchSocket(client)
 
   // The people found before for the team: this session's at once, then
   // those the phone keeps.

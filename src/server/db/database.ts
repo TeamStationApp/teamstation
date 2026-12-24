@@ -7,7 +7,10 @@ import {
 } from 'kysely'
 import { Pool, type PoolClient, type PoolConfig } from 'pg'
 
+import type { RatingDefinition } from '../../common/assessmentRubric'
+import type { AssessmentState } from '../../common/leagueAssessments'
 import type { Role } from '../../common/roles'
+import type { DraftTables } from '../drafts/tables'
 import type * as Config from '../serverConfig'
 import { attachInt8Parser } from './int8'
 
@@ -96,6 +99,11 @@ export interface UserLinksTable {
 }
 
 export interface LeaguesTable {
+  league_age_cutoff: ColumnType<
+    Date | string | null,
+    string | null | undefined,
+    string | null
+  >
   player_name_privacy: Generated<string | null>
   umpire_management: Generated<boolean>
   umpire_credits: Generated<boolean>
@@ -1464,6 +1472,8 @@ export interface TessMessagesTable {
 
 /** A file given to Tess. Compaction sets `description` and clears `data`. */
 export interface TessAttachmentsTable {
+  registration_next_offset: number | null
+  registration_read_at: Date | null
   id: string
   user_id: string
   name: string
@@ -1913,7 +1923,7 @@ export interface SponsorRowsTable {
   deleted_at: Timestamp | null
 }
 
-export interface Database {
+export interface Database extends DraftTables {
   umpire_note_types: UmpireLevelsTable
   game_umpire_notes: { game_id: string; note_type_id: string; value: string }
   league_umpires: LeagueUmpiresTable
@@ -2012,6 +2022,46 @@ export interface Database {
   game_field_warnings: GameFieldWarningsTable
   game_plans: GamePlansTable
   league_field_windows: LeagueFieldWindowsTable
+  league_assessments: {
+    id: string
+    league_id: string
+    name: string
+    state: Generated<AssessmentState>
+    rubric: ColumnType<RatingDefinition[], string | undefined, string>
+    version: Generated<number>
+    first_entry_at: Timestamp | null
+    created_at: Generated<Date>
+    closed_at: Timestamp | null
+    closed_by: string | null
+  }
+  assessment_players: {
+    assessment_id: string
+    user_id: string
+    number: number | null
+  }
+  assessment_assessors: {
+    assessment_id: string
+    user_id: string
+    started: Generated<boolean>
+    last_player_id: string | null
+    last_rating_id: string | null
+  }
+  assessment_entries: {
+    assessment_id: string
+    player_id: string
+    assessor_id: string
+    rating_id: string
+    reading: number | null
+    note: string | null
+    version: number
+  }
+  assessment_inclusions: {
+    assessment_id: string
+    player_id: string
+    assessor_id: string
+    included: boolean
+    version: number
+  }
   league_schedule_setups: LeagueScheduleSetupsTable
   pending_schedule_summary_teams: { season_id: string; team_id: string }
   season_schedule_sends: {

@@ -1,10 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { CancelAction } from './CancelAction'
+import { Expanding } from './Expanding'
 import { Modal } from './Modal'
+import { RisingSheet, useSheetPresence } from './RisingSheet'
+import { useLastDefined, useStateMotion } from './stateMotion'
 
 export interface ConfirmedAction {
   title: string
@@ -17,10 +24,21 @@ export interface ConfirmedAction {
   accessibilityLabel?: string
   run: (current: () => boolean) => Promise<void>
 }
+export interface ConfirmedActionOptions {
+  /**
+   * Keeps the sheet drawn while it leaves: it slides up and back down while
+   * its backdrop fades, on the UI thread, and goes on showing what it asked
+   * until it has gone (`ui-state-animation`). Left out, the sheet is drawn
+   * while the action is open and the `Modal` slides it in and out itself.
+   */
+  keepDrawn?: boolean
+}
+
 /** One owner/visit, one confirmed write; obsolete responses cannot affect a new visit. */
 export function useConfirmedAction(
   owner: unknown,
-  identity: string
+  identity: string,
+  options: ConfirmedActionOptions = {}
 ): {
   open: (action: ConfirmedAction) => void
   busy: boolean
@@ -86,6 +104,18 @@ export function useConfirmedAction(
       }
     }
   }
+  const open = action?.visit === visit.current
+  const shown = useLastDefined(open ? action : undefined)
+  // Kept drawn, the sheet leaves with the error or the spinner it showed.
+  const last = useRef({ error, busy })
+  if (open) last.current = { error, busy }
+  const motion = useStateMotion()
+  const present = useSheetPresence(open)
+  const dim = useSharedValue(0)
+  useEffect(() => {
+    dim.value = motion.timing(open ? 1 : 0)
+  }, [open, dim, motion])
+  const dimmed = useAnimatedStyle(() => ({ opacity: dim.value }))
   return {
     busy,
     open: next => {
@@ -95,7 +125,66 @@ export function useConfirmedAction(
       setAction({ ...next, visit: visit.current })
     },
     sheet:
-      action?.visit !== visit.current ? null : (
+      options.keepDrawn === true ? (
+        // The backdrop fades while the sheet slides up, and both go back the
+        // same way when it closes (`ui-state-animation`).
+        shown == null || !present ? null : (
+          <Modal
+            visible
+            transparent
+            animationType="none"
+            onRequestClose={close}
+          >
+            <View style={styles.scrim}>
+              <Animated.View style={[styles.behind, dimmed]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    shown.dismissLabel ?? 'Cancel confirmation'
+                  }
+                  disabled={busy}
+                  style={styles.fill}
+                  onPress={close}
+                />
+              </Animated.View>
+              <RisingSheet
+                up={open}
+                testID="confirmed-action-sheet"
+                style={styles.sheet}
+                accessibilityLabel={shown.sheetLabel ?? 'Confirm change'}
+              >
+                <Text style={styles.title}>{shown.title}</Text>
+                <Text style={styles.detail}>{shown.detail}</Text>
+                <Expanding
+                  testID="confirmed-action-error"
+                  open={last.current.error !== ''}
+                  gap={theme.rem(SHEET_GAP_REM)}
+                >
+                  <Text accessibilityRole="alert" style={styles.error}>
+                    {last.current.error}
+                  </Text>
+                </Expanding>
+                <Button
+                  testID={shown.testID}
+                  label={shown.label}
+                  accessibilityLabel={shown.accessibilityLabel}
+                  color={theme.dangerColor}
+                  busy={last.current.busy}
+                  onPress={() => {
+                    confirm().catch(() => undefined)
+                  }}
+                />
+                <CancelAction
+                  destructivePrimary
+                  label="Cancel"
+                  disabled={last.current.busy}
+                  onPress={close}
+                />
+              </RisingSheet>
+            </View>
+          </Modal>
+        )
+      ) : action?.visit !== visit.current ? null : (
         <Modal visible transparent animationType="slide" onRequestClose={close}>
           <View style={styles.scrim}>
             <Pressable
@@ -138,6 +227,9 @@ export function useConfirmedAction(
       )
   }
 }
+/** The space between the sheet's lines and buttons, in rem. */
+const SHEET_GAP_REM = 0.75
+
 const getStyles = cacheStyles((theme: Theme) => ({
   scrim: { flex: 1, justifyContent: 'flex-end' },
   behind: {
@@ -148,6 +240,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     left: 0,
     backgroundColor: theme.overlayBackgroundColor
   },
+  fill: { flex: 1 },
   sheet: {
     width: '100%',
     maxWidth: theme.rem(36),
@@ -155,7 +248,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     backgroundColor: theme.cardBackgroundColor,
     padding: theme.rem(1.25),
     paddingBottom: theme.rem(2),
-    gap: theme.rem(0.75),
+    gap: theme.rem(SHEET_GAP_REM),
     borderTopLeftRadius: theme.rem(1),
     borderTopRightRadius: theme.rem(1)
   },

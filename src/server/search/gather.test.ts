@@ -1,7 +1,10 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
 import { type RawBuilder, sql } from 'kysely'
 import { describe, it } from 'mocha'
 
+import { forbidden } from '../../common/errors'
 import {
   assignedScore,
   compareMatches,
@@ -10,9 +13,13 @@ import {
   ownWords,
   wordsOf
 } from '../../common/search/match'
+import type { SearchAsk } from '../../common/search/types'
 import { withQueryReplies } from '../../test/queryReplies'
+import * as access from '../access'
+import * as rights from '../groups/rights'
 import { shownMatchWords } from '../users/rosterCandidates'
 import {
+  gather,
   keepsPerson,
   nameWords,
   personScore,
@@ -318,5 +325,127 @@ describe('personScore', function () {
     ).deep.equals(
       matchScore(typed, { name: wordsOf('Manny Machado Manny Machado') })
     )
+  })
+})
+
+describe('people search reach', () => {
+  it('uses managing and active participant teams to resolve people within the caller’s reachable league', async () => {
+    const wards = mock.method(access, 'guardedRows', async () => [])
+    try {
+      await withQueryReplies(
+        [
+          ['own_teams', [{ kind: 'league', id: 'own-league' }]],
+          [
+            'inside_teams',
+            [],
+            query => {
+              expect(query.parameters).to.deep.include(['own-league'])
+              expect(query.sql).includes('from season_team_parents')
+              expect(query.sql).includes('where active and season_id')
+            }
+          ]
+        ],
+        async db => {
+          const result = await gather(
+            db,
+            { userId: 'organizer', scopes: [], isAdmin: false },
+            { mode: 'people', text: 'Runner', location: null }
+          )
+          expect(result.candidates).deep.equals([])
+        }
+      )
+    } finally {
+      wards.mock.restore()
+    }
+  })
+})
+
+describe('league people search', () => {
+  const organizer = { userId: 'organizer', scopes: [], isAdmin: false }
+  const ask = (more: Partial<SearchAsk> = {}): SearchAsk => ({
+    mode: 'people',
+    text: 'Runner',
+    location: null,
+    forLeague: 'league',
+    ...more
+  })
+  const reach: [string, unknown[]] = ['own_teams', []]
+
+  it("finds the league's players or sign-in assessors in place of the reach and wards", async () => {
+    const admin = mock.method(rights, 'canAdminister', async () => true)
+    const wards = mock.method(access, 'guardedRows', async () => [])
+    try {
+      for (const [role, account] of [
+        ['player', false],
+        ['assessor', true]
+      ] as const)
+        await withQueryReplies(
+          [
+            reach,
+            [
+              'shown as',
+              [],
+              query => {
+                expect(query.sql).includes('league_pool_identities')
+                expect(query.sql).not.includes('inside_teams')
+                expect(query.sql.includes('user_emails')).equals(account)
+                expect(query.parameters).includes('league')
+              }
+            ]
+          ],
+          async db => {
+            const found = await gather(db, organizer, ask({ leagueRole: role }))
+            expect(found.candidates).deep.equals([])
+          }
+        )
+      expect(wards.mock.callCount()).equals(0)
+      expect(admin.mock.calls[0].arguments[2]).deep.equals({
+        kind: 'league',
+        id: 'league'
+      })
+    } finally {
+      mock.restoreAll()
+    }
+  })
+
+  it('finds nobody for a reader who may not administer the league', async () => {
+    for (const refusal of [
+      async () => false,
+      async () => {
+        throw forbidden('Sign in to manage organizations')
+      }
+    ]) {
+      mock.method(rights, 'canAdminister', refusal)
+      try {
+        await withQueryReplies([reach], async db => {
+          expect((await gather(db, organizer, ask())).candidates).deep.equals(
+            []
+          )
+        })
+      } finally {
+        mock.restoreAll()
+      }
+    }
+  })
+
+  it('fails the search when the administrator check itself fails', async () => {
+    mock.method(rights, 'canAdminister', async () => {
+      throw new Error('the database is gone')
+    })
+    try {
+      // The search fails whether or not the reach was read by then.
+      await withQueryReplies(
+        () => [],
+        async db => {
+          let failed: unknown
+          await gather(db, organizer, ask()).catch((error: unknown) => {
+            failed = error
+          })
+          expect(String(failed)).includes('the database is gone')
+        }
+      )
+    } finally {
+      mock.restoreAll()
+    }
   })
 })

@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { act } from 'react'
 
 import { asSessionUser, TeamStationClient } from '../common/api'
 import { userIdOfGumbo } from '../common/userId'
@@ -156,4 +156,156 @@ describe('the home list window on this device', () => {
     expect(window.localStorage.getItem(HOME_LIST_EXPANDED_KEY)).equals(null)
     console.log('switch-account home.listExpanded removed')
   })
+
+  it('opens a started assessment at its entry page and a draft from Home, and a team from the draft', async () => {
+    const league = {
+      id: 'lea_alta',
+      kind: 'league',
+      name: 'Alta League',
+      imageUrl: null,
+      locality: null,
+      direct: true,
+      source: 'member'
+    }
+    const home = { teams: [], seasons: [], leagues: [league] }
+    TeamStationClient.prototype.home = async () =>
+      home as unknown as Awaited<ReturnType<TeamStationClient['home']>>
+    const answers: Record<string, unknown> = {
+      '/me/home': home,
+      '/leagues/lea_alta/assessments': {
+        canAdmin: false,
+        assessments: [{ ...assessment, assigned: true }]
+      },
+      '/leagues/lea_alta/assessments/sat': {
+        ...assessment,
+        rubric: [],
+        rubricLocked: false,
+        canAdmin: false,
+        assigned: true,
+        started: false,
+        lastPlayerId: null,
+        lastRatingId: null,
+        players: [],
+        assessors: []
+      },
+      '/leagues/lea_alta/drafts': {
+        canAdmin: false,
+        drafts: [{ ...draft, state: 'live' }]
+      },
+      '/leagues/lea_alta/drafts/d_live': {
+        ...draft,
+        state: 'live',
+        canAdmin: false,
+        seasonName: 'Spring',
+        nextTeamId: 'comets',
+        teams: [
+          { ...draftTeam, teamId: 'comets', name: 'Comets' },
+          { ...draftTeam, teamId: 'foxes', name: 'Foxes' }
+        ],
+        picks: [],
+        mappings: [],
+        metrics: [],
+        players: [],
+        editableSources: []
+      }
+    }
+    const read: string[] = []
+    const fallback = globalThis.fetch
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url,
+        'http://x'
+      )
+      const path = url.pathname.replace(/^.*\/api\/v1/, '')
+      if (path.startsWith('/leagues/')) read.push(path + url.search)
+      return path in answers
+        ? Response.json(answers[path])
+        : await fallback(input, init)
+    }
+    const sockets = fakeSockets()
+    globalThis.WebSocket = sockets.Impl as unknown as typeof WebSocket
+    showRoute({ name: 'home' }, true)
+    await mount(
+      <App
+        initialToken="token-one"
+        initialUser={ALEX}
+        documentCache={memoryCaches()}
+      />
+    )
+    await settle(100)
+    // Home reads its lists once the server takes its scope.
+    const socket = sockets.latest()
+    await act(async () => {
+      socket.open()
+    })
+    const asked = (socket.messages() as Array<Record<string, unknown>>).find(
+      frame => frame.type === 'subscribe' && frame.scope === 'home'
+    )
+    expect(asked, 'the home scope').not.equals(undefined)
+    await act(async () => {
+      socket.receive({ type: 'subscribed', scope: 'home', id: asked!.id })
+    })
+    await settle(100)
+    // Home's two lists, asking only for what it shows, and no detail read.
+    expect(read).deep.equals([
+      '/leagues/lea_alta/assessments?state=open',
+      '/leagues/lea_alta/drafts?state=live&state=paused'
+    ])
+    await press('Run Assessment, Saturday tryouts')
+    await settle(100)
+    expect(window.location.pathname).equals(
+      '/groups/league/lea_alta/assessments/sat/entry'
+    )
+    await press('Back')
+    await settle(100)
+    await press('Run Draft, Spring draft')
+    await settle(100)
+    expect(window.location.pathname).equals(
+      '/groups/league/lea_alta/drafts/d_live'
+    )
+    const foxes = document.querySelector<HTMLElement>(
+      '[aria-label="Open Foxes"]'
+    )
+    expect(foxes, 'Open Foxes').not.equals(null)
+    await act(async () => {
+      foxes!.click()
+    })
+    await settle(100)
+    expect(window.location.pathname).equals('/teams/foxes')
+  })
 })
+
+/** An open assessment as a league's list carries it. */
+const assessment = {
+  id: 'sat',
+  leagueId: 'lea_alta',
+  name: 'Saturday tryouts',
+  state: 'open',
+  version: 1,
+  createdAt: '2026-05-01T00:00:00.000Z',
+  closedAt: null,
+  closedBy: null,
+  playerCount: 0,
+  assessorCount: 1
+}
+
+/** A draft as a league's list carries it. */
+const draft = {
+  id: 'd_live',
+  name: 'Spring draft',
+  leagueId: 'lea_alta',
+  seasonId: 'sea_spring',
+  version: 1,
+  pickOrder: 'snake'
+}
+
+/** A team in a draft's order, with its manager. */
+const draftTeam = {
+  managerId: 'usr_manager',
+  managerName: 'Randy Johnson',
+  allowProxy: false
+}

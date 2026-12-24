@@ -135,6 +135,28 @@ describe('migrations', function () {
 
   it('rolls back the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
     await migrateUp(pool, migrations)
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '155leaguePoolIdentitiesLeague'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '154leagueAssessmentStates'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '153draftPickOrder'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '152leaguePlayerRegistrations'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '151leagueAgeCutoff'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '150tessRegistrationPages'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals(['149leagueDrafts'])
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '148leagueAssessments'
+    ])
     expect(
       await migrateDown(pool, migrations, practiceMigrations.length)
     ).deep.equals([...practiceMigrations].reverse())
@@ -230,6 +252,47 @@ describe('migrations', function () {
       'scoring_authorship',
       'scoring_mutation'
     ])
+  })
+
+  it('keeps existing drafts round robin with 153, and makes new drafts snake', async () => {
+    await migrateUp(pool, migrations)
+    const names = migrations.map(m => m.name)
+    const after153 = names.slice(names.indexOf('153draftPickOrder')).reverse()
+    expect(await migrateDown(pool, migrations, after153.length)).deep.equals(
+      after153
+    )
+    const league = 'migration-153-league'
+    const season = 'migration-153-season'
+    await pool.query(
+      "insert into leagues (id, name) values ($1, 'Migration League')",
+      [league]
+    )
+    await pool.query(
+      `insert into seasons (id, league_id, name, year, starts_on, ends_on)
+      values ($1, $2, 'Spring', 2027, '2027-03-01', '2027-06-30')`,
+      [season, league]
+    )
+    const insert = async (id: string): Promise<void> => {
+      await pool.query(
+        `insert into league_drafts (id, league_id, season_id, name)
+        values ($1, $2, $3, 'Draft')`,
+        [id, league, season]
+      )
+    }
+    await insert('migration-153-before')
+    await migrateUp(pool, migrations)
+    await insert('migration-153-after')
+    const { rows } = await pool.query<{ id: string; pick_order: string }>(
+      'select id, pick_order from league_drafts where league_id = $1 order by id',
+      [league]
+    )
+    expect(rows).deep.equals([
+      { id: 'migration-153-after', pick_order: 'snake' },
+      { id: 'migration-153-before', pick_order: 'round_robin' }
+    ])
+    await pool.query('delete from league_drafts where league_id = $1', [league])
+    await pool.query('delete from seasons where id = $1', [season])
+    await pool.query('delete from leagues where id = $1', [league])
   })
 
   it('upgrades and rolls back the two coach migrations without touching master’s camera data', async () => {
@@ -380,6 +443,49 @@ describe('migrations', function () {
     expect(await migrateDown(pool, migrations, left.length)).deep.equals(left)
     expect(await schemaSnapshot(pool)).deep.equals(before)
     await migrateUp(pool, migrations)
+  })
+
+  it('moves a completed assessment to open with 154, and refuses completed after it', async () => {
+    await migrateUp(pool, migrations)
+    expect(await migrateDown(pool, migrations, 2)).deep.equals([
+      '155leaguePoolIdentitiesLeague',
+      '154leagueAssessmentStates'
+    ])
+    const league = 'migration-154-league'
+    await pool.query(
+      "insert into leagues (id, name) values ($1, 'Migration League')",
+      [league]
+    )
+    const insert = async (id: string, state: string): Promise<void> => {
+      await pool.query(
+        `insert into league_assessments (id, league_id, name, state)
+        values ($1, $2, 'Tryouts', $3)`,
+        [id, league, state]
+      )
+    }
+    await insert('migration-154-completed', 'completed')
+    await insert('migration-154-setup', 'setup')
+    expect((await migrateUp(pool, migrations)).applied).deep.equals([
+      '154leagueAssessmentStates',
+      '155leaguePoolIdentitiesLeague'
+    ])
+    const { rows } = await pool.query<{ id: string; state: string }>(
+      'select id, state from league_assessments where league_id = $1 order by id',
+      [league]
+    )
+    expect(rows).deep.equals([
+      { id: 'migration-154-completed', state: 'open' },
+      { id: 'migration-154-setup', state: 'setup' }
+    ])
+    let refused = false
+    await insert('migration-154-again', 'completed').catch(() => {
+      refused = true
+    })
+    expect(refused).equals(true)
+    await pool.query('delete from league_assessments where league_id = $1', [
+      league
+    ])
+    await pool.query('delete from leagues where id = $1', [league])
   })
 
   it('creates the tables the app expects', async function () {
@@ -759,7 +865,15 @@ for (const history of ['oauth', 'chat', 'deployed'] as const) {
           '131sponsorFeatures',
           '132notificationInboxIndexes',
           '133badgeNoticesHold',
-          ...practiceMigrations
+          ...practiceMigrations,
+          '148leagueAssessments',
+          '149leagueDrafts',
+          '150tessRegistrationPages',
+          '151leagueAgeCutoff',
+          '152leaguePlayerRegistrations',
+          '153draftPickOrder',
+          '154leagueAssessmentStates',
+          '155leaguePoolIdentitiesLeague'
         ])
       expect(result.alreadyApplied).deep.equals(priorNames)
       const { rows } = await pool.query(

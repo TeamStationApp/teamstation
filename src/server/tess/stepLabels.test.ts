@@ -6,8 +6,11 @@ import {
   LISTING_CHATS,
   NO_SUCH_TOOL,
   PREPARING_CHANGE,
+  PREVIEWING_REGISTRATIONS,
   READING_API,
   READING_CHAT,
+  READING_FILE,
+  READING_REGISTRATIONS,
   stepLabel
 } from './stepLabels'
 
@@ -26,6 +29,18 @@ describe("Tess's step labels", function () {
       expect(
         stepLabel({ name, input: { path: 'untrusted', text: 'untrusted' } })
       ).equals(label)
+  })
+  it('names the registration tools without a cell, a name or an id', () => {
+    for (const [name, label] of [
+      ['read_text_attachment', READING_FILE],
+      ['read_registration_rows', READING_REGISTRATIONS],
+      ['preview_assessment_enrollment', PREVIEWING_REGISTRATIONS]
+    ])
+      for (const input of [
+        { attachmentId: 'untrusted', text: 'untrusted', leagueId: 'untrusted' },
+        {}
+      ])
+        expect(stepLabel({ name, input })).equals(label)
   })
   it('names the chat tools without a word of the chat, its search or a message', () => {
     for (const [name, label] of [

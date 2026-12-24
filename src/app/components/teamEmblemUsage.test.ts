@@ -40,6 +40,11 @@ describe('group identity composition boundaries', () => {
       'screens/HomeScreen.tsx',
       "kind: 'league',\n                  id: row.id,"
     ],
+    // A started assessment's or draft's row, under its league's emblem.
+    [
+      'screens/HomeScreen.tsx',
+      "kind: 'league',\n                id: run.leagueId,"
+    ],
     ['screens/HomeScreen.tsx', 'id: game.homeTeamId,'],
     ['screens/HomeScreen.tsx', 'leagueUri: group.leaguePictureUrl'],
     ['screens/PlayerTeamsTab.tsx', 'id: team.teamId,'],

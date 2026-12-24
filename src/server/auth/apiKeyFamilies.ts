@@ -38,7 +38,35 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'PUT /groups/league/{id}',
     'PUT /parent-links',
     'POST /parent-previews',
-    'PUT /manage/{scopeType}/{scopeId}/field'
+    'PUT /manage/{scopeType}/{scopeId}/field',
+    'GET /leagues/{leagueId}/assessments',
+    'POST /leagues/{leagueId}/assessments',
+    'GET /leagues/{leagueId}/assessments/{assessmentId}',
+    'PATCH /leagues/{leagueId}/assessments/{assessmentId}',
+    'PUT /leagues/{leagueId}/assessments/{assessmentId}/rubric',
+    'POST /leagues/{leagueId}/assessments/{assessmentId}/numbering',
+    'PUT /leagues/{leagueId}/assessments/{assessmentId}/players/{userId}',
+    'DELETE /leagues/{leagueId}/assessments/{assessmentId}/players/{userId}',
+    'PUT /leagues/{leagueId}/assessments/{assessmentId}/assessors/{userId}',
+    'DELETE /leagues/{leagueId}/assessments/{assessmentId}/assessors/{userId}',
+    'PUT /leagues/{leagueId}/assessments/{assessmentId}/entries/{playerId}/{ratingId}',
+    'PUT /leagues/{leagueId}/assessments/{assessmentId}/inclusions/{playerId}/{assessorId}',
+    'POST /leagues/{leagueId}/assessments/{assessmentId}/enrollment/preview',
+    'POST /leagues/{leagueId}/assessments/{assessmentId}/enrollment/commit',
+    'GET /leagues/{leagueId}/assessments/{assessmentId}/results',
+    'GET /leagues/{leagueId}/assessments/{assessmentId}/people',
+    'GET /leagues/{leagueId}/drafts',
+    'POST /leagues/{leagueId}/drafts',
+    'GET /leagues/{leagueId}/drafts/{draftId}',
+    'GET /leagues/{leagueId}/drafts/{draftId}/choices',
+    'PATCH /leagues/{leagueId}/drafts/{draftId}',
+    'POST /leagues/{leagueId}/drafts/{draftId}/announcements/preview',
+    'POST /leagues/{leagueId}/drafts/{draftId}/announcements/send',
+    'POST /leagues/{leagueId}/drafts/{draftId}/import-preview',
+    'POST /leagues/{leagueId}/drafts/{draftId}/picks',
+    'POST /leagues/{leagueId}/drafts/{draftId}/publication/commit',
+    'POST /leagues/{leagueId}/drafts/{draftId}/publication/preview',
+    'POST /leagues/{leagueId}/drafts/{draftId}/state'
   ],
   season: [
     'GET /seasons',
@@ -292,8 +320,9 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
  * What no key may call, whatever it holds. `*` is any method, and a path
  * ending `/**` is that path and everything below it. These belong to the
  * signed-in person, or to the node: who they are and how they sign in, their
- * age and SafeSport settings, whom a child is linked to, chat, which only
- * their own devices can read, and the node's administration.
+ * age and SafeSport settings, a player's private birth date in a league, whom
+ * a child is linked to, chat, which only their own devices can read, and the
+ * node's administration.
  */
 export const KEPT_REFUSED: readonly string[] = [
   // Signing in and out, TV pairing, OAuth approvals and join codes.
@@ -307,6 +336,7 @@ export const KEPT_REFUSED: readonly string[] = [
   // Age and SafeSport.
   '* /me/account/age',
   'PUT /people/{userId}/age',
+  '* /leagues/{leagueId}/player-registrations/{userId}',
   'PUT /manage/league/{leagueId}/safesport',
   // Linking a guardian, or anybody to anybody.
   'POST /teams/{teamId}/players/{userId}/guardians',

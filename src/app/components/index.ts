@@ -18,6 +18,7 @@ export {
 export { AppHeader, type AppHeaderProps } from './AppHeader'
 export { AppNav, FLOATING_BOTTOM_REM, NAV_TABS, type NavTabId } from './AppNav'
 export { Badge, type BadgeTone } from './Badge'
+export { ActionButton } from './ActionButton'
 export { Button, type ButtonKind } from './Button'
 export { ButtonIcon, type ButtonIconProps } from './ButtonIcon'
 export { Card, CardContent, CardDivider } from './Card'

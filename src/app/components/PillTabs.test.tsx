@@ -13,7 +13,18 @@ import { Screen } from './Screen'
 let root: Root | undefined
 let host: HTMLElement | undefined
 
+async function unmount(): Promise<void> {
+  await act(async () => {
+    root?.unmount()
+  })
+  root = undefined
+  host?.remove()
+  host = undefined
+}
+
+/** Mounts `element` alone: a tree this file mounted before it is unmounted. */
 async function render(element: React.ReactElement): Promise<HTMLElement> {
+  await unmount()
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -23,14 +34,7 @@ async function render(element: React.ReactElement): Promise<HTMLElement> {
   return host
 }
 
-afterEach(async function () {
-  await act(async () => {
-    root?.unmount()
-  })
-  root = undefined
-  host?.remove()
-  host = undefined
-})
+afterEach(unmount)
 
 /** A `#rrggbb` color as the DOM writes it back. */
 function hexToRgb(hex: string): string {

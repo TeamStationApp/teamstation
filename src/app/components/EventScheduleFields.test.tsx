@@ -289,7 +289,7 @@ describe('shared calendar, five-minute wheels and timezone autocomplete', () => 
     expect(april.textContent).equals('Apr')
     await pressSchedule('June')
     expect(
-      document.querySelector('[aria-label^="Choose month:"]')?.textContent
+      document.querySelector('[aria-label="Choose month: June"]')?.textContent
     ).equals('June')
     await pressSchedule('Cancel date picker')
   })

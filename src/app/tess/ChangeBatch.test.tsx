@@ -113,6 +113,45 @@ describe('ChangeBatch', function () {
     expect(toggle().getAttribute('aria-expanded')).equals('false')
   })
 
+  it('identifies two player registrations, the requested action and a clear before the organizer holds Confirm', async () => {
+    const changes: TessChange[] = [
+      ['one', 'Tim R', 'Set registration birth date', '2014-08-16'],
+      [
+        'two',
+        'Ichiro',
+        'Clear registration birth date',
+        'Clear saved birth date'
+      ]
+    ].map(([id, name, action, date]) => ({
+      id,
+      summary: 'Review player registration',
+      method: 'PUT',
+      path: '/leagues/spring/player-registrations/' + id,
+      body: {},
+      status: 'pending',
+      details: [
+        { label: 'Player', value: name },
+        { label: 'Action', value: action },
+        { label: 'Birth date', value: date }
+      ]
+    }))
+    await render(
+      <ChangeBatch
+        changes={changes}
+        onConfirmAll={() => undefined}
+        onNavigate={() => undefined}
+      />
+    )
+    expect(texts('Tess change table')).length(1)
+    expect(texts('Tess change table')[0]).match(/^PlayerActionBirth dateTim R/)
+    expect(texts('Tess change')).deep.eq([
+      'Tim RSet registration birth date2014-08-16',
+      'IchiroClear registration birth dateClear saved birth date'
+    ])
+    expect(texts('Tess change request')).deep.eq([])
+    expect(byLabel('Hold to confirm')).not.eq(undefined)
+  })
+
   it('opens the request of each change, method, path and body, and folds it again', async function () {
     await render(
       <ChangeBatch
@@ -1077,10 +1116,22 @@ describe('the card of a change to a chat, as its words arrive', function () {
       const engine = new FakeChatEngine().add(chatItem(CHAT, TITLE), [
         chatMessage('msg_1', LONG)
       ])
+      // The second try is held until the card has been seen without the words:
+      // on a busy machine it would otherwise come before that is looked at.
       let tries = 0
+      let connect!: () => void
+      const connected = new Promise<void>(resolve => {
+        connect = resolve
+      })
+      let retry!: () => void
+      const retried = new Promise<void>(resolve => {
+        retry = resolve
+      })
       engine.instead.open = async () => {
         tries += 1
         if (tries === 1) throw new Error('No connection')
+        retry()
+        await connected
       }
       const { chats } = fakeTessChats(engine, { cardRetryMs: 40 })
       await render(card(chats.cards(), [remove()]))
@@ -1090,8 +1141,10 @@ describe('the card of a change to a chat, as its words arrive', function () {
       expect(leaf(LONG)).equals(undefined)
       const before = standing()
       await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 80))
+        await retried
+        connect()
       })
+      await settle()
       await stage.advance(16)
       expect(tries).equals(2)
       fadesInAnew(LONG, before)
@@ -1111,10 +1164,21 @@ describe('the card of a change to a chat, as its words arrive', function () {
       ])
       engine.status = 'idle'
       engine.listed = false
+      // Held for the same reason as above.
       let tries = 0
+      let connect!: () => void
+      const connected = new Promise<void>(resolve => {
+        connect = resolve
+      })
+      let retry!: () => void
+      const retried = new Promise<void>(resolve => {
+        retry = resolve
+      })
       engine.instead.start = async () => {
         tries += 1
         if (tries === 1) throw new Error('No connection')
+        retry()
+        await connected
       }
       const { chats } = fakeTessChats(engine, { cardRetryMs: 40 })
       await render(card(chats.cards(), [remove()]))
@@ -1124,8 +1188,10 @@ describe('the card of a change to a chat, as its words arrive', function () {
       const before = shares()
       const stood = standing()
       await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 80))
+        await retried
+        connect()
       })
+      await settle()
       await stage.advance(16)
       fadesInAnew(TITLE, stood)
       fadesInAnew(LONG, stood)

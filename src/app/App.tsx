@@ -35,6 +35,7 @@ import { isUmpireNotice } from '../common/notifications'
 import { managesRoster } from '../common/roles'
 import type { UmpireLeague } from '../common/umpireSchedule'
 import type { WalkUpSong } from '../common/walkUpSong'
+import { LeagueAssessmentsScreen } from './assessments/LeagueAssessmentsScreen'
 import { tsLogoSource } from './assets'
 import {
   ChatAgeContext,
@@ -100,6 +101,7 @@ import { useSidebarWidth } from './components/sidebarLayout'
 import { ChannelToast, noticeChannel } from './components/SuccessToast'
 import { UpdateRequiredNotice } from './components/UpdateRequiredNotice'
 import { ChatBench } from './dev/chatBench'
+import { LeagueDraftScreen } from './drafts/LeagueDraftScreen'
 import { StandaloneField } from './field/StandaloneField'
 import { usePullContained } from './field/useFieldSurface'
 import {
@@ -2946,6 +2948,17 @@ function Shell(props: AppProps): React.ReactElement {
                   push({ name: 'umpireSchedule', id: umpireLeagues[0].id })
                 }
           }
+          onOpenAssessment={(leagueId, recordId) => {
+            push({
+              name: 'leagueAssessments',
+              leagueId,
+              recordId,
+              page: 'entry'
+            })
+          }}
+          onOpenDraft={(leagueId, recordId) => {
+            push({ name: 'leagueDrafts', leagueId, recordId })
+          }}
         />
       ) : tab === 'search' ? (
         <SearchScreen
@@ -3037,6 +3050,43 @@ function Shell(props: AppProps): React.ReactElement {
           pop()
         }}
         onCancel={pop}
+      />
+    ) : top.name === 'leagueAssessments' ? (
+      <LeagueAssessmentsScreen
+        key={JSON.stringify([top.leagueId, top.recordId, top.page])}
+        client={client}
+        userId={signedInAs ?? ''}
+        leagueId={top.leagueId}
+        recordId={top.recordId}
+        page={top.page ?? 'overview'}
+        onOpen={(recordId, page) => {
+          push({
+            name: 'leagueAssessments',
+            leagueId: top.leagueId,
+            recordId,
+            ...(page === 'overview' ? {} : { page })
+          })
+        }}
+        onBack={pop}
+      />
+    ) : top.name === 'leagueDrafts' ? (
+      <LeagueDraftScreen
+        client={client}
+        leagueId={top.leagueId}
+        recordId={top.recordId}
+        onOpen={recordId => {
+          push({ name: 'leagueDrafts', leagueId: top.leagueId, recordId })
+        }}
+        onBack={pop}
+        userId={signedInAs ?? ''}
+        onAssessment={recordId => {
+          push({ name: 'leagueAssessments', leagueId: top.leagueId, recordId })
+        }}
+        onOpenTeam={(teamId, name) => {
+          openTeam(
+            asTeamSummary({ id: teamId, name, shortName: null, logoPath: null })
+          )
+        }}
       />
     ) : top.name === 'autoScheduler' ? (
       <AutoSchedulerScreen
@@ -3293,6 +3343,12 @@ function Shell(props: AppProps): React.ReactElement {
         }}
         onCreateExternal={custodian => {
           push({ name: 'createGroup', kind: 'team', custodian })
+        }}
+        onAssessments={league => {
+          push({ name: 'leagueAssessments', leagueId: league.id })
+        }}
+        onDrafts={league => {
+          push({ name: 'leagueDrafts', leagueId: league.id })
         }}
         onAutoScheduler={league => {
           push({ name: 'autoScheduler', leagueId: league.id })
@@ -4825,6 +4881,47 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
     }
   if (route.name === 'gameSettings')
     return { [tab]: [gameUnder(route.gameId), route] }
+  if (route.name === 'leagueAssessments' || route.name === 'leagueDrafts') {
+    const root = {
+      name: 'group' as const,
+      kind: 'league' as const,
+      id: route.leagueId
+    }
+    const list = { name: route.name, leagueId: route.leagueId }
+    return {
+      [tab]: [
+        root,
+        ...(route.recordId == null ? [] : [list]),
+        ...(route.name === 'leagueAssessments' &&
+        route.recordId != null &&
+        route.page != null &&
+        route.page !== 'overview'
+          ? [
+              {
+                name: 'leagueAssessments' as const,
+                leagueId: route.leagueId,
+                recordId: route.recordId
+              },
+              // An Add screen opens from its list.
+              ...(route.page === 'playersAdd' || route.page === 'assessorsAdd'
+                ? [
+                    {
+                      name: 'leagueAssessments' as const,
+                      leagueId: route.leagueId,
+                      recordId: route.recordId,
+                      page:
+                        route.page === 'playersAdd'
+                          ? ('players' as const)
+                          : ('assessors' as const)
+                    }
+                  ]
+                : [])
+            ]
+          : []),
+        route
+      ]
+    }
+  }
   if (
     route.name === 'autoScheduler' ||
     route.name === 'fieldManager' ||

@@ -18,7 +18,8 @@ import {
   SEARCH_RESULTS_MAX,
   SEARCH_SOCKET_PATH,
   SEARCH_TEXT_MAX,
-  searchServerFrameOf
+  searchServerFrameOf,
+  searchShowsKinds
 } from './types'
 
 const city: Location = {
@@ -51,6 +52,13 @@ describe('search socket constants', function () {
     expect(SEARCH_SOCKET_PATH).equals('/api/v1/search')
     expect(SEARCH_FRAME_MAX_BYTES).equals(4096)
     expect(SEARCH_TEXT_MAX).equals(200)
+  })
+})
+
+describe('searchShowsKinds', function () {
+  it('draws kind pills for the general search only', function () {
+    expect(searchShowsKinds('all')).equals(true)
+    expect(searchShowsKinds('people')).equals(false)
   })
 })
 
@@ -274,6 +282,30 @@ describe('asSearchFrame', function () {
       asSearchFrame({ ...frame, mode: 'people', forGame: 'gam_demo' })
     ).throws(/with forTeam/)
   })
+
+  it('reads a league search for players or assessors, in mode people alone', function () {
+    const league = {
+      ...frame,
+      mode: 'people',
+      forLeague: 'lea_demo',
+      leagueRole: 'assessor'
+    }
+    expect(asSearchFrame(league)).deep.equals(league)
+    const players = { ...frame, mode: 'people', forLeague: 'lea_demo' }
+    expect(asSearchFrame(players)).deep.equals(players)
+    expect(() => asSearchFrame({ ...league, leagueRole: 'coach' })).throws(
+      TypeError
+    )
+    expect(() => asSearchFrame({ ...league, mode: 'all' })).throws(
+      /forLeague only in mode people/
+    )
+    expect(() => asSearchFrame({ ...league, forTeam: 'tem_demo' })).throws(
+      /not both/
+    )
+    expect(() =>
+      asSearchFrame({ ...frame, mode: 'people', leagueRole: 'player' })
+    ).throws(/with forLeague/)
+  })
 })
 
 describe('askOfFrame', function () {
@@ -303,6 +335,23 @@ describe('askOfFrame', function () {
       mode: 'people',
       forTeam: 'tem_demo',
       forGame: 'gam_demo'
+    })
+    expect(
+      askOfFrame({
+        type: 'search',
+        seq: 3,
+        text: 'mookie',
+        location: null,
+        mode: 'people',
+        forLeague: 'lea_demo',
+        leagueRole: 'player'
+      })
+    ).deep.equals({
+      text: 'mookie',
+      location: null,
+      mode: 'people',
+      forLeague: 'lea_demo',
+      leagueRole: 'player'
     })
   })
 })

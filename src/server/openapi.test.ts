@@ -192,6 +192,49 @@ describe('the API document', function () {
       'integer'
     )
   })
+  it('lets an assessment move only to open or closed, with no reviewed definitions', () => {
+    const document = openApiDocument('0.0.0')
+    const one = (document.paths as Record<string, any>)[
+      '/leagues/{leagueId}/assessments/{assessmentId}'
+    ]
+    expect(
+      one.patch.requestBody.content['application/json'].schema.properties.state
+        .enum
+    ).deep.equals(['open', 'closed'])
+    const text = JSON.stringify(document)
+    expect(text).not.includes('reviewedDefinition')
+    expect(text).not.includes('requiresReviewedDefinition')
+  })
+
+  it('OA2: documents the added people of an assessment and the choices of a draft, with their kinds and answers', () => {
+    const paths = openApiDocument('0.0.0').paths as Record<string, any>
+    const people =
+      paths['/leagues/{leagueId}/assessments/{assessmentId}/people'].get
+    const choices = paths['/leagues/{leagueId}/drafts/{draftId}/choices'].get
+    const query = (operation: any, name: string): any =>
+      operation.parameters.find((p: any) => p.in === 'query' && p.name === name)
+    expect(query(people, 'role')).deep.include({ required: true })
+    expect(query(people, 'role').schema.enum).deep.eq(['player', 'assessor'])
+    expect(query(choices, 'kind')).deep.include({ required: true })
+    expect(query(choices, 'kind').schema.enum).deep.eq(['team', 'player'])
+    const answer = (operation: any): any =>
+      operation.responses[200].content['application/json'].schema
+    const person = {
+      userId: { type: 'string' },
+      avatarUrl: { type: ['string', 'null'] },
+      associations: { type: 'string' }
+    }
+    expect(answer(people).properties.people.items.properties).deep.eq(person)
+    const [teams, players] = answer(choices).oneOf
+    expect(teams.properties.teams.items.properties).deep.eq({
+      teamId: { type: 'string' },
+      imageUrl: { type: ['string', 'null'] },
+      cityLine: { type: ['string', 'null'] },
+      associations: { type: 'string' }
+    })
+    expect(players.properties.players.items.properties).deep.eq(person)
+  })
+
   it('publishes the optional retry interval for Tess confirmations and history', () => {
     const paths = openApiDocument('0.0.0').paths as Record<string, any>
     const schemaOf = (operation: any): any =>
@@ -596,6 +639,41 @@ describe('the API document', function () {
         }
       }
     expect(twice).deep.equals([])
+  })
+
+  it('filters the league assessment and draft lists by state, repeated, and lists whether each assessment is the reader’s to rate', function () {
+    const paths = openApiDocument('0.0.0').paths as Record<string, any>
+    for (const [route, states] of [
+      ['/leagues/{leagueId}/assessments', ['setup', 'open', 'closed']],
+      [
+        '/leagues/{leagueId}/drafts',
+        ['setup', 'live', 'paused', 'finished', 'published']
+      ]
+    ] as const) {
+      const state = paths[route].get.parameters.filter(
+        (parameter: { name: string }) => parameter.name === 'state'
+      )
+      expect(state, route).has.lengthOf(1)
+      expect(state[0], route).deep.include({
+        in: 'query',
+        required: false,
+        style: 'form',
+        explode: true
+      })
+      expect(state[0].schema, route).deep.eq({
+        type: 'array',
+        items: { type: 'string', enum: states }
+      })
+    }
+    const listed =
+      paths['/leagues/{leagueId}/assessments'].get.responses[200].content[
+        'application/json'
+      ].schema
+    expect(listed.required).deep.eq(['canAdmin', 'assessments'])
+    expect(listed.properties.assessments.items.required).includes('assigned')
+    expect(
+      listed.properties.assessments.items.properties.assigned
+    ).deep.include({ type: 'boolean' })
   })
 
   it('says who may read public games, and what a public list takes', function () {

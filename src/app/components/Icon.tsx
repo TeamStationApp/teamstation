@@ -66,6 +66,9 @@ export type IconName =
   | 'key'
   | 'group'
   | 'swap_horiz'
+  | 'share_windows'
+  | 'undo'
+  | 'sports_score'
 
 export interface IconProps {
   name: IconName

@@ -314,7 +314,9 @@ other account is theirs too, with exactly one of:
   whether or not an account has the address.
 
 It answers `{ userId, mergedUserId }`. The closed account's teams, roles,
-history and follows become the caller's, its sessions and keys end, and signing
+history and follows become the caller's, and so do its places as an assessor
+with the ratings entered in them (where both accounts assessed, the closed one's
+ratings stay under its own name); its sessions and keys end, and signing
 in with its address opens the caller's account. The audit log gets a row for
 each. Nothing undoes it. When a node administrator has turned account mail on,
 the verified address of each of the two accounts is told of the merge, once it is
@@ -568,3 +570,54 @@ After fresh segments exist, retain the upgraded server when rolling back a
 feature flag. Older clients retaining keys continue verifying and reading
 messages; cross-segment recovery requires upgraded granting and receiving
 clients. Recoverability depends on an authorized device retaining old keys.
+
+### Assessment rating definitions
+
+An assessment is in `setup`, `open` or `closed`. Its ratings are saved with
+`PUT …/rubric` only in setup; once it starts (`PATCH` with `state: "open"`) the
+rubric is locked and a save answers HTTP 409. To revise the ratings, duplicate
+the setup.
+
+A rating ID belongs to one assessment. Creating a rating assigns a server-owned
+origin. Copy a setup with `copyFrom` to retain its ratings’ origins. An edit keeps
+the origin of each retained rating ID. A removed rating added again gets a new
+origin. Independently created fields, including older fields with no recorded
+common origin, stay separate in a draft until an administrator maps them.
+
+Each field on the draft board supplies a `definitionKey`. When saving an
+explicit metric mapping, send the keys for both selected fields as `sourceDefinition`
+and `targetDefinition`. A changed key requires another review. A saved mapping with
+a changed or missing key leaves the readings in their original columns.
+
+### Draft pick order
+
+`POST /leagues/{leagueId}/drafts` accepts an optional `pickOrder`: `snake` (the
+default) or `round_robin`. With teams in their saved order, round robin starts
+every round with the first team; snake runs every other round from the last team
+back to the first, so four teams pick 1, 2, 3, 4, 4, 3, 2, 1, 1, 2, …. During
+setup, `PATCH` with `action: "pickOrder"`, the current `version` and a new
+`pickOrder` changes it; once the draft starts it is fixed. Draft summaries and the
+board return `pickOrder`, and `nextTeamId` follows it.
+
+### Private league player registration
+
+A league administrator can read an eligible player’s registration with
+`GET /leagues/{leagueId}/player-registrations/{userId}`. The response contains
+`birthDate` (a civil date or null) and `version` (zero before the first write).
+Request `?include=player` to also receive the caller-visible `playerName` for confirmation.
+Use `PUT` on the same resource with the last read version and a birth date in
+`YYYY-MM-DD` form, or null to clear it. A conflicting edit returns 409.
+The draft board supplies coaches with the calculated `leagueAge`. No API key may
+call either, whatever it holds.
+
+During draft setup, an administrator can check an entered name using both
+`registrationFirstName` and `registrationLastName` on `GET /users`, together
+with `poolLeague` and `poolRole=player`. Each match supplies its `userId`,
+reader-visible `name` and `registrationVersion`. When a name matches several players,
+the draft and assessment registration previews also supply `sources` with team and
+season labels from that league. A named `addPlayer` with an
+eligible match returns HTTP 409 with the same list in `details.matches`.
+Resubmit the name and operation ID with `matchUserId` to select an existing
+player, or with `createDistinct: true` to register another player. Include the
+reviewed `registrationVersion` when setting or clearing the selected player's
+`name.birthDate`. Omitting the date preserves the registration.

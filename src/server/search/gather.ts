@@ -1,5 +1,6 @@
 import { type Kysely, type RawBuilder, sql } from 'kysely'
 
+import { HttpError } from '../../common/errors'
 import type { NamedPerson } from '../../common/names'
 import {
   assignedScore,
@@ -14,9 +15,11 @@ import {
 } from '../../common/search/match'
 import type { SearchAsk, SearchGroupKind } from '../../common/search/types'
 import { type FullNameGrants, guardedRows } from '../access'
+import { eligibleAssessor, eligiblePoolPlayer } from '../assessments/access'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { type ReaderNaming, readerNaming } from '../groups/playerNamePrivacy'
+import { canAdminister } from '../groups/rights'
 import { readerOf } from '../users/readerNames'
 import {
   type CandidateTarget,
@@ -25,7 +28,7 @@ import {
   shownMatchWords
 } from '../users/rosterCandidates'
 import { cityCoordinates, countrySpellings, regionSpellings } from './locations'
-import { type SearchReach, searchReach } from './reach'
+import { reachTeamsSql, type SearchReach, searchReach } from './reach'
 import type { ReaderReads } from './readerCache'
 
 /**
@@ -48,7 +51,11 @@ import type { ReaderReads } from './readerCache'
  * last names typed whole (`shownMatchWords`). Mode `people` with `forTeam`
  * (Add Existing Player) finds only somebody every typed word finds, each in
  * a name word of its own (`keepsPerson`, `ownWords`), and lists them with
- * nothing typed too, nearest first by `tier`.
+ * nothing typed too, nearest first by `tier`. Mode `people` with `forLeague`
+ * (a league's player or assessor search) finds people only among the
+ * league's players (`eligiblePoolPlayer`) or assessors (`eligibleAssessor`)
+ * instead of the reach, and nobody for a reader who may not administer the
+ * league.
  */
 export const PER_KIND = 20
 /** The most people mode `people` gathers: as many as mode `all`'s four kinds. */
@@ -486,7 +493,8 @@ export function storedHits(
  * wards. For a target (Add Existing Player) only players are found: a
  * player membership on a team inside the reach, or one of `guarded`. A
  * person found under an account merged since is found as the account it was
- * merged into.
+ * merged into. With `league` (`leaguePeople`), whom it holds of `u` are
+ * found in place of the reach and `guarded`.
  */
 async function peopleRows(
   db: Kysely<Database>,
@@ -495,12 +503,16 @@ async function peopleRows(
   guarded: string[],
   typed: string[],
   target: CandidateTarget | null,
+  league: RawBuilder<boolean> | null,
   offset: number
 ): Promise<PersonRow[]> {
   const teams = [...reach.teamIds]
   const seasons = [...reach.seasonIds]
   const leagues = [...reach.leagueIds]
-  if (teams.length + seasons.length + leagues.length + guarded.length === 0)
+  if (
+    league == null &&
+    teams.length + seasons.length + leagues.length + guarded.length === 0
+  )
     return []
   const hits = storedHits(typed, target != null)
   const tiers =
@@ -551,26 +563,8 @@ async function peopleRows(
   // team in reach, and the reader’s own guarded players, even on no team. Its
   // coaches, staff, spectators, guardians and scope holders are not.
   const players = target == null ? sql`` : sql`and m.is_player`
-  const { rows } = await sql<PersonRow>`
-    with recursive
-    reach_teams as (select unnest(${teams}::text[]) as id),
-    reach_seasons as (select unnest(${seasons}::text[]) as id),
-    reach_leagues as (select unnest(${leagues}::text[]) as id),
-    inside_teams as (
-      select id from reach_teams
-      union
-      select team_id from season_team_parents
-        where season_id in (select id from reach_seasons)
-      union
-      select team_id from season_teams
-        where active and season_id in (select id from reach_seasons)
-      union
-      select id from teams where league_id in (select id from reach_leagues)
-      union
-      select st.team_id from season_team_parents st
-        join seasons s on s.id = st.season_id
-        where s.league_id in (select id from reach_leagues)
-    ),
+  const reached = sql`
+    ${reachTeamsSql(reach)},
     found as (
       select m.user_id from memberships m
         join teams t on t.id = m.team_id and t.merged_into is null
@@ -613,13 +607,16 @@ async function peopleRows(
         where u.merged_into is not null
     )
     ${tiers}
-    ${target == null ? sql`` : sql`, held as (${heldSql(target)})`},
+    ${target == null ? sql`` : sql`, held as (${heldSql(target)})`},`
+  const { rows } = await sql<PersonRow>`
+    with recursive
+    ${league == null ? reached : sql``}
     shown as (
       select u.id, u.first_name, u.last_name, u.display_name, u.avatar_path,
         u.bats, u.throws, g.gumbo_id, ${tier} as tier, ${hits} as hits
       from users u
       left join gumbo_ids g on g.user_id = u.id
-      where u.id in (select id from resolved)
+      where ${league ?? sql`u.id in (select id from resolved)`}
         and u.merged_into is null and u.disabled_at is null
         and u.deleted_at is null
         and ${storedNamesFound(typed, target != null)}
@@ -747,6 +744,7 @@ async function gatherPeople(
   guarded: string[],
   typed: string[],
   target: CandidateTarget | null,
+  league: RawBuilder<boolean> | null,
   max: number,
   grants: Promise<FullNameGrants> | undefined,
   onPeople?: GatherOptions['onPeople']
@@ -770,6 +768,7 @@ async function gatherPeople(
       guarded,
       typed,
       target,
+      league,
       offset
     )
     if (rows.length === 0) break
@@ -892,13 +891,48 @@ export function listsEveryone(ask: SearchAsk): boolean {
   return ask.mode === 'people' && ask.forTeam != null && ask.text.trim() === ''
 }
 
+/** The league a search looks in: mode `people` with `forLeague`, not `forTeam`. */
+function leagueOf(ask: SearchAsk): string | null {
+  return ask.mode === 'people' && ask.forTeam == null
+    ? (ask.forLeague ?? null)
+    : null
+}
+
+/**
+ * Whom a league search may find, as a test on `u`: the league's players
+ * (`eligiblePoolPlayer`) or, with `leagueRole` `assessor`, its assessors
+ * (`eligibleAssessor`), the same tests the writes that add them make. Null
+ * when the reader may not administer the league.
+ */
+async function leaguePeople(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  role: SearchAsk['leagueRole']
+): Promise<RawBuilder<boolean> | null> {
+  try {
+    if (!(await canAdminister(db, actor, { kind: 'league', id: leagueId })))
+      return null
+  } catch (error) {
+    // A reader who may manage nothing (`currentActor` refuses) finds nobody.
+    if (error instanceof HttpError) return null
+    throw error
+  }
+  return role === 'assessor'
+    ? eligibleAssessor(leagueId, 'u')
+    : eligiblePoolPlayer(leagueId, 'u')
+}
+
 /**
  * Up to `PER_KIND` candidates of each kind for this search (in mode
  * `people`, up to `PEOPLE_ONLY_MAX` people). Organizations
  * in mode `all` only; people only with no pill and typed text (or, in mode
  * `people` with `forTeam`, an empty field: `listsEveryone`), and in mode
  * `people` with `forTeam` only where `candidateTarget` lets the reader add
- * players, leaving out who is on the team or in the game already.
+ * players, leaving out who is on the team or in the game already. In mode
+ * `people` with `forLeague`, people only among the league's players or
+ * assessors (`leaguePeople`), and none for a reader who may not administer
+ * it.
  */
 export async function gather(
   db: Kysely<Database>,
@@ -936,30 +970,39 @@ export async function gather(
       actor != null &&
       ask.location == null &&
       (typed.length > 0 || (target != null && listsEveryone(ask)))
+    const leagueId = leagueOf(ask)
     const kept = options.reader
     // The reader's grants are read beside the reach, for the naming after.
     const grants = findsPeople ? kept?.grants() : undefined
     grants?.catch(() => undefined)
-    const [reach, guarded] = await Promise.all([
+    // A league search finds the league's people, not the reader's wards.
+    const [reach, guarded, league] = await Promise.all([
       kept?.reach(target?.teamId, target?.gameSeasonId) ??
         searchReach(db, actor, target?.teamId, target?.gameSeasonId),
-      findsPeople ? (kept?.guarded() ?? guardedRows(db, actor.userId)) : []
+      findsPeople && leagueId == null
+        ? (kept?.guarded() ?? guardedRows(db, actor.userId))
+        : [],
+      findsPeople && leagueId != null
+        ? leaguePeople(db, actor, leagueId, ask.leagueRole)
+        : null
     ])
-    const { people, naming } = findsPeople
-      ? await gatherPeople(
-          db,
-          actor,
-          reach,
-          guarded,
-          typed,
-          target,
-          ask.mode === 'people'
-            ? (options.peopleMax ?? PEOPLE_ONLY_MAX)
-            : PER_KIND,
-          grants,
-          options.onPeople
-        )
-      : { people: [], naming: null }
+    const { people, naming } =
+      findsPeople && (leagueId == null || league != null)
+        ? await gatherPeople(
+            db,
+            actor,
+            reach,
+            guarded,
+            typed,
+            target,
+            league,
+            ask.mode === 'people'
+              ? (options.peopleMax ?? PEOPLE_ONLY_MAX)
+              : PER_KIND,
+            grants,
+            options.onPeople
+          )
+        : { people: [], naming: null }
     return { reach, people, naming, target }
   }
   const [organizations, found] = await Promise.all([groups(), reader()])
