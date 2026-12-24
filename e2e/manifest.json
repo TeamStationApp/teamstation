@@ -46308,7 +46308,9 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "viewport-probe"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
@@ -46372,7 +46374,9 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "viewport-probe"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
@@ -69053,7 +69057,9 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "viewport-probe"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android"
@@ -69147,7 +69153,9 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "viewport-probe"
+      ],
       "apps": [
         "teamstation-ios"
       ],

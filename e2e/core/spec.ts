@@ -70,6 +70,8 @@ export const SERVICES = [
   // Other web and API builds made and served on the stack (`ctx.stack.builds`);
   // only an `exclusive` spec may declare it.
   'stack-builds',
+  // The viewport probe pages in the stack's web build, which a phone browser's layout is read through.
+  'viewport-probe',
   // Apple push from the stack, with the caller's `apns` key.
   'real-push',
   // The stack's publisher machine and its synthetic cameras.

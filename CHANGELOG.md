@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: Test infrastructure: `npm run e2e -- stack up --services viewport-probe` puts the viewport probe pages in the stack's web build, for the tests that read a phone browser's layout through them
 - changed: Test infrastructure: the preflight doctor checks a leased shared mesh browser, never one on its own machine, and says it skipped the check when none is free
 - changed: Test infrastructure: a test that asks for touch runs on the shared mesh browsers through Mason's own emulation, and is blocked naming that Mason gap where the mesh's Mason cannot set it
 - fixed: Tests: the Valkey enqueue tests that hold the work to its budget turn their timers by hand, instead of failing on a busy test machine

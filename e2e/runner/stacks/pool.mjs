@@ -73,10 +73,11 @@
 // brought up with `google-maps` (with the caller's `googleMaps` key) has
 // `googleMaps: { webApiKey }`, so the app draws Google's map rather than
 // Leaflet's, and reports `google-maps`. A stack may be brought up with both. Each key lives
-// only in that machine's serverConfig.json, and is gone with it. Two more
-// need no secret: `stream-publisher` (the publisher below, and its cameras)
-// and `rtmp-bench` (the stack's RTMP ingest open to the bench's address,
-// for a phone that publishes; see below).
+// only in that machine's serverConfig.json, and is gone with it. Three more
+// need no secret: `stream-publisher` (the publisher below, and its cameras),
+// `rtmp-bench` (the stack's RTMP ingest open to the bench's address,
+// for a phone that publishes; see below) and `viewport-probe` (the viewport
+// probe pages, staged in the stack's web build).
 // Caddy's certificates for the name and its pages site are kept together,
 // one archive per name, between stacks, in the testing Space
 // (`stack-certificates/<name>.tgz`; certStore.mjs, which alone reads and
@@ -280,6 +281,8 @@ export const REAL_MODEL = 'real-model'
 export const STACK_BUILDS = 'stack-builds'
 /** A service a stack is brought up with: TeamStation's real log collector, in front of the ref's OpenSearch stand-in, and the stack's own DSN in its web build. */
 export const LOG_COLLECTOR = 'log-collector'
+/** A service a stack is brought up with: the viewport probe pages (e2e/fixtures/viewportProbe) in the stack's own web build, which a phone browser's layout is read through. */
+export const VIEWPORT_PROBE = 'viewport-probe'
 /** A service a stack is brought up with: push sent to Apple's APNs with the caller's `apns` key, beside the push capture. */
 export const REAL_PUSH = 'real-push'
 /** The fields of the `apns` testing secret's JSON text, each a non-empty string: TeamStation's push.apns. */
@@ -356,7 +359,8 @@ export const COLLECTOR = {
  *   - `prepare`: deploy text run after `npm run build.web`, before the API starts;
  *   - `start`: deploy text run, with the fault server, after the restarter:
  *     it starts the entry's unit, waits on its health, and only then adds
- *     its name to E2E_RUNNING, which the services line reads;
+ *     its name to E2E_RUNNING, which the services line reads (viewport-probe
+ *     has no unit: it looks for its pages instead);
  *   - `webEnv`: variables on the deploy's own `npm run build.web` line;
  *   - `check(keys)`: run on the caller's keys before anything is made.
  */
@@ -423,6 +427,12 @@ export const BROUGHT_UP = {
       }),
     webEnv: ({ site }) => ({ TS_SENTRY_DSN: dsnOf(site) })
   },
+  // The probe pages beside the web build Caddy serves; no unit, no route.
+  [VIEWPORT_PROBE]: {
+    secrets: [],
+    prepare: () => VIEWPORT_PROBE_PREPARE,
+    start: () => VIEWPORT_PROBE_START
+  },
   // The publisher machine and its synthetic cameras; no secret, no section; a sweep's stack of its own (ownStack).
   [STREAM_PUBLISHER]: { secrets: [], ownStack: true, sections: () => ({}) },
   // RTMP from the bench's address (--bench-ip, else the caller's as the stack sees it); no secret, no section; a sweep's stack of its own.
@@ -445,8 +455,8 @@ export const broughtUpWith = services =>
  * real-model, real-push) and those that make a stack of their own
  * (`ownStack`: stream-publisher's publisher machine, rtmp-bench's RTMP rule).
  * A sweep brings one stack more up for each set of them. The rest
- * (stack-builds, log-collector) go on every stack of a sweep that declares
- * them.
+ * (stack-builds, log-collector, viewport-probe) go on every stack of a sweep
+ * that declares them.
  */
 export const keyedServices = services =>
   broughtUpWith(services).filter(
@@ -1234,6 +1244,16 @@ export const startText = ({ title, unit, health, name }) => `  step "${title}"
   E2E_RUNNING="\${E2E_RUNNING:-} ${name}"
 `
 
+/** viewport-probe's prepare: the probe pages written into the web build just made, before the deploy gives the checkout to the service user. */
+export const VIEWPORT_PROBE_PREPARE = `step "viewport-probe: the probe pages in the web build"
+node e2e/fixtures/viewportProbe/stage.mjs dist
+`
+/** viewport-probe's start: its scoring page must name the recorder, which the app's own index.html does not; only then is the service reported. */
+export const VIEWPORT_PROBE_START = `  step "the viewport probe pages"
+  grep -qs '/viewportProbe/surface\\.js' dist/viewportProbe/scoring.html || { echo "viewport-probe: dist/viewportProbe/scoring.html is not the probe's page" >&2; exit 1; }
+  E2E_RUNNING="\${E2E_RUNNING:-} ${VIEWPORT_PROBE}"
+`
+
 /** stack-builds' prepare: the served web root (the ref's dist until a serve moves it), the builds' directory, the builder and its unit. */
 export const stackBuildsPrepare = ({
   sha,
@@ -1386,7 +1406,7 @@ export function deployScript({
     .map(([name, value]) => ` ${name}=${shellQuote(value)}`)
     .join('')
   // The services the stack supplies: what the ref's fault server names (mail capture, push capture, …), dictation-model when its
-  // stand-ins answer dictation, each service the stack is brought up with, and each brought-up unit a start step saw healthy.
+  // stand-ins answer dictation, each service the stack is brought up with, and each service whose start step saw it ready.
   const servicesLine = `  # The services the stack supplies: what the ref's fault server names (mail capture, push capture, …), dictation-model when its stand-ins answer dictation, and each service the stack is brought up with.
   echo "services: $(curl -fsS --max-time 5 http://127.0.0.1:${FAULT_PORT}/__e2e/health | E2E_RUNNING="\${E2E_RUNNING:-}" node -e ${shellQuote(servicesProgram)})"
 `
@@ -2694,9 +2714,10 @@ export async function seedBaseline(ctx, handle) {
  * `googleMaps.webApiKey` is a key: a stack brought up with each.
  * `real-model` when Tess has a key and its URL is not the loopback's.
  * `real-push` when `push.apns` has a key and `push.logOnly` is false.
- * `stack-builds` and `log-collector` when `running` (the names the deploy's
- * start steps added to E2E_RUNNING, each once its unit was healthy) holds
- * them. It runs on the machine, inside the deploy script, so it stands alone.
+ * `stack-builds`, `log-collector` and `viewport-probe` when `running` (the
+ * names the deploy's start steps added to E2E_RUNNING, each once its unit was
+ * healthy or its pages were there) holds them. It runs on the machine, inside
+ * the deploy script, so it stands alone.
  */
 export function stackServices(health, config, hasStandIns, running) {
   const named = Array.isArray(health?.services)
@@ -2723,8 +2744,8 @@ export function stackServices(health, config, hasStandIns, running) {
     !loopback(config.tess.baseUrl)
   const push = keyed(config?.push?.apns?.p8Key) && config.push.logOnly === false
   const ran = String(running ?? '').split(/\s+/)
-  const units = ['stack-builds', 'log-collector'].filter(name =>
-    ran.includes(name)
+  const started = ['stack-builds', 'log-collector', 'viewport-probe'].filter(
+    name => ran.includes(name)
   )
   return [
     ...new Set([
@@ -2734,12 +2755,12 @@ export function stackServices(health, config, hasStandIns, running) {
       ...(maps ? ['google-maps'] : []),
       ...(model ? ['real-model'] : []),
       ...(push ? ['real-push'] : []),
-      ...units
+      ...started
     ])
   ]
 }
 
-/** The deploy script's program for the services line: the health answer on stdin, the ref's serverConfig.json and stand-ins beside it, the started units in E2E_RUNNING. */
+/** The deploy script's program for the services line: the health answer on stdin, the ref's serverConfig.json and stand-ins beside it, the started services in E2E_RUNNING. */
 export const servicesProgram = `let t="";process.stdin.on("data",d=>t+=d).on("end",()=>{const fs=require("fs");let h={};try{h=JSON.parse(t)}catch{};let c={};try{c=JSON.parse(fs.readFileSync("serverConfig.json","utf8"))}catch{};process.stdout.write(JSON.stringify((${stackServices.toString()})(h,c,fs.existsSync("e2e/faults/standIns.ts"),process.env.E2E_RUNNING)))})`
 
 /** The services a deploy's log names (`services: [...]`), or none. */

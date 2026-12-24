@@ -568,7 +568,7 @@ export default defineHarness({
     'web-safari-ios': phone('ios-phone'),
     'web-chrome-android': phone('android-phone')
   },
-  services: [],
+  services: ['viewport-probe'],
   apps: [],
   secrets: [],
   costUsd: 0,
