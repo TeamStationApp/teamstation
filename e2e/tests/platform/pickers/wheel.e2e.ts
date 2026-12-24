@@ -13,6 +13,7 @@ import {
   type WebSession
 } from '../../../core/spec'
 import type { GoldenOptions } from '../../../core/visual'
+import { exists } from '../../../core/webReads'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import {
   pickerWheels,
@@ -83,14 +84,24 @@ interface Picker {
   show: (text: string, timeout?: number) => Promise<void>
 }
 
-async function signedIn(ctx: HarnessContext): Promise<Picker> {
+/**
+ * `timeZone` is the zone a browser runs the page in: the create-game page
+ * draws it under Time zone, so a golden holds it.
+ */
+async function signedIn(
+  ctx: HarnessContext,
+  timeZone?: string
+): Promise<Picker> {
   const world = await ctx.fixture('team-with-roster')
   const origin = ctx.stack.origin
   let m: any
   let web: WebSession | undefined
   let open: (path: string) => Promise<void>
   if (ctx.surface === 'web-chromium') {
-    web = await ctx.browser({ width: 1280, height: 900 })
+    web = await ctx.browser(
+      { width: 1280, height: 900 },
+      timeZone == null ? undefined : { timeZone }
+    )
     m = web.m
     open = async path => {
       await m.openLink({ link: `${origin}/${path}` })
@@ -382,7 +393,8 @@ export default defineHarness({
     },
 
     'time-picker': async ctx => {
-      const p = await signedIn(ctx)
+      // The goldens' zone: a mesh browser's host may run in another.
+      const p = await signedIn(ctx, 'UTC')
       await p.open(`groups/team/${p.teamId}/create-game`, 'TIME')
       await p.clearOfSeed({ id: 'event-schedule-time' })
       if (ctx.surface === 'web-safari-ios') await p.tap('^Start time: .*$')
@@ -459,9 +471,7 @@ export default defineHarness({
       expect(pickerWheels(await p.nodes()), 'no native wheel').deep.equals([])
       if (p.web != null)
         expect(
-          await p.web.page.evaluate(
-            () => document.querySelector('input[type="time"]') == null
-          ),
+          !(await exists(p.web, 'input[type="time"]')),
           'no time field'
         ).equals(true)
       // From 6:00 PM, one row at a time: only the rows beside the band are
