@@ -28,7 +28,7 @@ export function DraftImports({
   onCancel: () => void
 }): React.ReactElement {
   const s = useUmpireStyles()
-  /** The league's assessments to import from; `null` until they load. */
+  /** The season's assessments to import from; `null` until they load. */
   const [sources, setSources] = useState<AssessmentSummary[] | null>(null)
   const [days, setDays] = useState<string[]>([])
   const [review, setReview] = useState<ImportPreview | null>(null)
@@ -38,10 +38,11 @@ export function DraftImports({
   const fail = (e: unknown): void => {
     setError(e instanceof Error ? e.message : 'Could not complete this import.')
   }
+  const { id: seasonId } = board.season
   useEffect(() => {
     let live = true
     client.assessments
-      .list(board.leagueId)
+      .list(board.leagueId, { season: seasonId })
       .then(r => {
         if (live) setSources(r.assessments.filter(a => a.state !== 'setup'))
       })
@@ -51,7 +52,7 @@ export function DraftImports({
     return () => {
       live = false
     }
-  }, [client, board.leagueId])
+  }, [client, board.leagueId, seasonId])
   const run = (fn: () => Promise<void>): void => {
     if (busy) return
     setBusy(true)
@@ -148,7 +149,9 @@ export function DraftImports({
                 </ListCard>
               </Expanding>
               <Expanding open={sources?.length === 0} gap={10}>
-                <Text style={s.hint}>No open or closed assessments.</Text>
+                <Text style={s.hint}>
+                  No open or closed assessments in this season.
+                </Text>
               </Expanding>
               <Button
                 label="Preview players"

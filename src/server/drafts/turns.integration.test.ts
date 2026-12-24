@@ -127,6 +127,10 @@ describe('fixed turn league draft reservations', function () {
         .insertInto('draft_players')
         .values({ draft_id: 'draft-test', user_id: p })
         .execute()
+    await f.h.db
+      .insertInto('season_players')
+      .values(people.map(p => ({ season_id: DEMO_SEASON, user_id: p })))
+      .execute()
   })
   afterEach(async () => {
     await f?.h.close()
