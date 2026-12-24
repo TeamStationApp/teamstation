@@ -74,6 +74,20 @@ export function unexpectedWrite(method: string, path: string): boolean {
   )
 }
 
+/**
+ * A page expression: `css` is on the page and no animation or transition runs
+ * on it or on anything it is in, so its box is where it settles. Two equal
+ * reads would not do: a busy page can go that long without drawing a frame.
+ */
+export function settledScript(css: string): string {
+  return `(() => {
+    const node = document.querySelector(${scriptLiteral(css)})
+    return node != null && !document.getAnimations().some(
+      animation => animation.playState === 'running' && animation.effect?.target?.contains(node)
+    )
+  })()`
+}
+
 /** The selector for a control whose label is exactly `label`. */
 export function labelled(label: string): string {
   return `[aria-label=${JSON.stringify(label)}]`
@@ -269,8 +283,9 @@ export class ScoringField {
     )) as Rect
   }
 
-  /** The centre of the control labelled `label`. */
+  /** The centre of `label` once nothing moves it: a menu's rows grow into place. */
   async centre(label: string): Promise<Point> {
+    await this.until(settledScript(labelled(label)))
     const r = await this.rect(labelled(label))
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
   }

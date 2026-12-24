@@ -11,12 +11,15 @@ const PLACES = [
   { left: 15, top: 3 },
   { left: 3, top: 17 }
 ] as const
+/** Home, below the others: drawn only for a play with an out there. */
+const HOME = { left: 15, top: 31 } as const
 
 /**
  * The three bases as a small diamond: a square turned on its corner for
  * each, outlined, and filled for each base in `filled` (0 first, 1 second,
- * 2 third). `square` is each base's side; the diamond is four squares wide
- * and three tall. The lineup rows show where a runner stands; the Double
+ * 2 third). A fourth, home, is drawn only when `filled` has it (3). `square`
+ * is each base's side; the diamond is four squares wide and three tall, or
+ * 4.4 with home. The lineup rows show where a runner stands; the Double
  * Play rows show the bases the play tags. Plain views, so it draws the same
  * on the web and on a phone.
  */
@@ -35,6 +38,7 @@ export function BaseDiamond({
   square?: number
   accessibilityLabel?: string
 }): React.ReactElement {
+  const home = filled.includes(3)
   return (
     <View
       testID="base-diamond"
@@ -43,9 +47,9 @@ export function BaseDiamond({
       importantForAccessibility={
         accessibilityLabel == null ? 'no-hide-descendants' : 'auto'
       }
-      style={{ width: square * 4, height: square * 3 }}
+      style={{ width: square * 4, height: square * (home ? 4.4 : 3) }}
     >
-      {PLACES.map((place, base) => {
+      {(home ? [...PLACES, HOME] : PLACES).map((place, base) => {
         const on = filled.includes(base)
         return (
           <View

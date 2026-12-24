@@ -34,6 +34,7 @@
 - changed: Test infrastructure: browser end-to-end rows read the page through Mason's own steps, so the API keys and migrated-account ids tests run on the shared mesh browsers; a sweep hands each browser row the browser it set aside for it, which the row tries first
 - changed: Test infrastructure: browser end-to-end rows run on browsers leased from the shared Mason device mesh by what the page needs (a GPU, video decoding), never on the machine running the tests; a test that still reads the page through the old browser connection, resizes the page, or needs an emulation the mesh browsers lack is recorded as blocked, naming what it waits for
 - added: Every Android build of TeamStation and TS Cameraman, production included, reports its crashes and app errors to Sentry, where Mason's uploaded R8 mapping turns their Java frames back into readable source
+- added: Scoring: Double Play in Swing in Play and Bunt in Play lists 1-2-3 with the bases loaded, and 5-4 with runners on first and second: the third baseman tags third, throws to second, and the batter is safe at first
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
@@ -56,6 +57,8 @@
 - changed: A venue or field with no date windows is open all day, every day, and each date windows section says what an empty list means for it.
 - changed: A notice at the bottom of the screen rises into place and sinks away when it is done, or fades in and out with Reduce Motion on, rather than appearing all at once.
 - changed: On a phone, a tile held on a game's angle grid follows the finger and the tiles it passes slide aside, the tile let go settles into its place, and the angle sheet pulls, closes and returns without bouncing
+- changed: Scoring: the play menus and the Safe, Out and Back buttons grow from what they belong to and shrink back when they close; with Reduce Motion on they only fade
+- changed: Scoring: after a double play, or an Undo of one, the fielders and runners run back to their places
 - fixed: On an Android phone, switching a game's camera or opening its angle grid starts each camera at the moment being watched instead of showing its first frame before jumping there
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - changed: Scoring: an app older than this release must update to save or replay a scored game, and an older TV app shows no game statistics; until then score on the web
@@ -66,6 +69,10 @@
 - fixed: Test infrastructure: the search-queries test counts the database round trips a search waits on, not the time it takes, so a busy test machine no longer fails its round-trip budget
 - fixed: Test infrastructure: the walk-up song picker's search tests wait for the music store's answer, so a busy test machine no longer fails "No songs match… Retry"
 - fixed: Test infrastructure: the page-scroll tests wait for the page to come to rest, and check that a pending rest has not fired without letting a late timer run first, so a busy test machine no longer fails them
+- fixed: Scoring: a runner called Out or sent Back after a double play or a steal runs there instead of jumping
+- fixed: Scoring: at a large text size on a phone, every row of the outcome menus and More can be reached: the menu stays above its button and scrolls, by a swipe or by holding a drag near its top or bottom
+- fixed: Scoring: on an iPhone at a large text size, one more swipe in an outcome menu or in More that is already at its end no longer scores the row under the finger
+- fixed: Scoring: in a browser window too short for a play menu or More, every row can be reached: the menu scrolls by a swipe or by holding a drag near its top or bottom
 - fixed: Scoring: a fielder's choice that makes the third out records the batter reaching base, so the game's player stats build
 - fixed: Imported games: a half ended after a steal of home keeps the steal and its run on the play
 - fixed: Test infrastructure: the watch playback test lines each camera's recording up at its own at-bat, and the correction window test reads each countdown edge on its own frame

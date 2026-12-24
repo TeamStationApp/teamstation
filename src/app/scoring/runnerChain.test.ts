@@ -71,6 +71,10 @@ function decide(
 }
 /** The Caught Stealing steps after Out: catcher to the fielder at the base. */
 function caughtStealing(state: ScoringState, to: number): ScoringState {
+  return completeMotions(walkingOff(state, to))
+}
+/** The same, the runner put out still on his walk to the dugout. */
+function walkingOff(state: ScoringState, to: number): ScoringState {
   state = run(state, { type: 'RUNNER_REASON', reason: 'Caught Stealing' })
   state = run(state, {
     type: 'THROWER',
@@ -89,8 +93,8 @@ function caughtStealing(state: ScoringState, to: number): ScoringState {
     generation: state.generation
   })
   state = finishThrow(state)
-  return completeMotions(
-    finishThrow(run(state, { type: 'DEFENDER', generation: state.generation }))
+  return finishThrow(
+    run(state, { type: 'DEFENDER', generation: state.generation })
   )
 }
 function finishThrow(state: ScoringState): ScoringState {
@@ -1216,8 +1220,9 @@ describe('runner chain', function () {
       type: 'RUNNER_REASON',
       reason: 'Steal'
     })
+    // His walk to the dugout goes on through the chain, and he is then gone.
     expect(
-      scoringFieldPlayers(advanced).some(
+      scoringFieldPlayers(completeMotions(advanced)).some(
         p => p.team === 'runner' && p.playerId === 2
       )
     ).equals(false)
@@ -1260,4 +1265,78 @@ describe('runner chain', function () {
     expect(undone.phase).equals('chainDecision')
     expect(bases(undone)).deep.equals([batter, 3, null])
   })
+
+  const drafts: Array<{
+    phase: ScoringState['phase']
+    reason: string
+    open?: (state: ScoringState) => ScoringEvent
+    finish: (state: ScoringState) => ScoringEvent
+  }> = [
+    {
+      phase: 'runnerError',
+      reason: 'Throwing Error',
+      finish: state => ({
+        type: 'RUNNER_ERROR',
+        id: state.session.liveData.linescore.defense['3B']!.id,
+        generation: state.generation
+      })
+    },
+    {
+      phase: 'runnerErrorReuse',
+      reason: 'Throwing Error',
+      open: state => ({
+        type: 'RUNNER_ERROR',
+        id: state.session.liveData.linescore.defense.SS!.id,
+        generation: state.generation
+      }),
+      finish: () => ({ type: 'RUNNER_ERROR_REUSE', reuse: true })
+    },
+    {
+      phase: 'runnerPitch',
+      reason: 'Wild Pitch',
+      finish: () => ({ type: 'RUNNER_PITCH', addBall: true })
+    },
+    {
+      phase: 'runnerPitchType',
+      reason: 'Passed Ball',
+      open: () => ({ type: 'RUNNER_PITCH_NEW' }),
+      finish: () => ({ type: 'RUNNER_PITCH_KIND', kind: 'ball' })
+    }
+  ]
+  for (const { phase, reason, open, finish } of drafts)
+    it(`leaves the next runner’s ${phase} as it is when the first one’s walk off ends (U13)`, function () {
+      // An error by the shortstop earlier in the at-bat, to be offered again.
+      const before = charge(drop(onBases([1, 2, 3]), 4, 4, 'safe'), 'SS')
+      const waiting = walkingOff(drop(before, 2, 2, 'out'), 2)
+      expect(waiting.phase).equals('chainDecision')
+      const walk = waiting.motions.find(motion => motion.playerId === 2)!
+      expect(walk.complete).equals(false)
+      let draft = run(decide(waiting, 3, 'safe'), {
+        type: 'RUNNER_REASON',
+        reason
+      })
+      // Only the passed ball's own pitch is asked for by its kind.
+      if (open != null && draft.phase !== phase) draft = run(draft, open(draft))
+      expect(draft.phase).equals(phase)
+      const ended = run(draft, {
+        type: 'MOTION_DONE',
+        id: walk.id,
+        generation: walk.generation
+      })
+      expect(
+        ended.motions.find(motion => motion.playerId === 2)?.complete
+      ).equals(true)
+      const { motions: _was, ...was } = draft
+      const { motions: _is, ...is } = ended
+      expect(is).deep.equals(was)
+      const cancelled = run(ended, { type: 'RUNNER_CANCEL' })
+      expect(cancelled.phase).equals('chainDecision')
+      expect(cancelled.log).deep.equals(waiting.log)
+      expect(cancelled.past).deep.equals(waiting.past)
+      expect(cancelled.motions.every(motion => motion.complete)).equals(true)
+      const done = completeMotions(run(ended, finish(ended)))
+      expect(done.phase).equals('ready')
+      expect(outs(done)).equals(1)
+      expect(bases(done)).deep.equals([null, null, 3])
+    })
 })

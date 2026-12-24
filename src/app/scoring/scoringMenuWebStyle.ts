@@ -10,6 +10,7 @@ export const scoringMenuPanel: CSSProperties = {
   borderRadius: 12,
   boxShadow: '0 12px 24px rgba(0, 0, 0, 0.4)',
   overflow: 'hidden',
+  touchAction: 'none',
   boxSizing: 'border-box'
 }
 export const scoringMenuRow = (active: boolean): CSSProperties => ({
@@ -31,7 +32,8 @@ export const scoringMenuRow = (active: boolean): CSSProperties => ({
   fontWeight: 700,
   textAlign: 'left',
   cursor: 'pointer',
-  touchAction: 'none',
+  // Its list's, which a finger swipes once it is too tall (`useListTouch`).
+  touchAction: 'inherit',
   userSelect: 'none',
   WebkitUserSelect: 'none',
   WebkitTouchCallout: 'none'

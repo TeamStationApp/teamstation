@@ -7,7 +7,7 @@ import type { GameState } from '../../../../src/common/scoring/state'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { eventually } from '../../../core/readback'
 import type { HarnessContext } from '../../../core/spec'
-import { installSceneProbe } from '../../../rigs/fieldPointer'
+import type { Page } from '../../../core/web'
 import { THREE_STATE } from '../../../rigs/fieldScene.cjs'
 import {
   nativeRunnerGeometry,
@@ -20,6 +20,7 @@ import {
   openScorer,
   type Scorer
 } from '../../../rigs/scoring/scorerSheets'
+import { pageFor } from '../../../rigs/scoring/scoringPage'
 import { enabled, pressControl } from '../../../rigs/scoring/webScorer'
 
 export const PHONE_PORTRAIT = { width: 412, height: 915 }
@@ -36,6 +37,8 @@ export interface ScoringField {
   readOffense: () => Promise<GameState['liveData']['linescore']['offense']>
   m: any
   web: boolean
+  /** The page, to read, on the web alone. */
+  page?: Page
   /** Taps the control the screen labels `label`, once it is enabled. */
   tap: (label: string) => Promise<void>
   /** Waits until something on screen reads or is labelled `label`. */
@@ -64,11 +67,13 @@ export interface ScoringField {
 
 /**
  * Seeds the game with `seed` (walks and outs, through the scorer's API
- * session), signs the scorekeeper in and opens the game's Score screen.
+ * session), signs the scorekeeper in and opens the game's Score screen, in a
+ * browser in a window of `size`.
  */
 export async function openScoringField(
   ctx: HarnessContext,
-  seed: ScoringAction[]
+  seed: ScoringAction[],
+  size = PHONE_PORTRAIT
 ): Promise<ScoringField> {
   const world = await ctx.fixture('coach-game')
   const { TeamStationClient } = await import('../../../../src/common/api')
@@ -94,18 +99,20 @@ export async function openScoringField(
   }
   if (seed.length > 0) await scoreSeed(seed)
 
-  const app = await openScorer(ctx, 'scorekeeper', PHONE_PORTRAIT)
+  const app = await openScorer(ctx, 'scorekeeper', size)
   const { m, web } = app
-  if (web != null) await installSceneProbe(web.page)
+  const page = web == null ? undefined : pageFor(web)
   const labels = async (pattern: RegExp): Promise<string[]> => {
-    if (web != null)
-      return await web.page.evaluate((source: string) => {
+    if (page != null)
+      return await page.evaluate((source: string) => {
         const re = new RegExp(source)
         return Array.from(document.querySelectorAll('[aria-label]'))
           .filter(
             n =>
               n.getClientRects().length > 0 &&
-              getComputedStyle(n).visibility !== 'hidden'
+              getComputedStyle(n).visibility !== 'hidden' &&
+              // A menu or a pop-up on its way out is on show no longer.
+              n.closest('[aria-hidden="true"]') == null
           )
           .map(n => n.getAttribute('aria-label')!)
           .filter(s => re.test(s))
@@ -118,8 +125,8 @@ export async function openScoringField(
   const showing: ScoringField['showing'] = async label => {
     const pattern =
       typeof label === 'string' ? new RegExp('^' + literal(label) + '$') : label
-    if (web == null) return (await labels(pattern)).length > 0
-    return await web.page.evaluate((source: string) => {
+    if (page == null) return (await labels(pattern)).length > 0
+    return await page.evaluate((source: string) => {
       const re = new RegExp(source)
       return [
         ...document.querySelectorAll(
@@ -156,8 +163,8 @@ export async function openScoringField(
     }, timeout)
   }
   const countdown: ScoringField['countdown'] = async () => {
-    if (web != null)
-      return await web.page.evaluate(() => {
+    if (page != null)
+      return await page.evaluate(() => {
         const n = document.querySelector('[aria-label="Time to edit play"]')
         return n == null
           ? null
@@ -182,12 +189,12 @@ export async function openScoringField(
     return { now: digit == null ? null : Number(digit[1]), max: null }
   }
   const field = async (): Promise<RunnerGeometry> => {
-    if (web == null)
+    if (page == null)
       return nativeRunnerGeometry(
         await app.nodes(),
         ctx.surface === 'ios-app' ? 'ios' : 'android'
       )
-    const camera = (await web.page.evaluate(`(() => {
+    const camera = (await page.evaluate(`(() => {
       ${THREE_STATE}
       if (three == null) throw new Error('No scoring camera')
       const rect = three.gl.domElement.getBoundingClientRect().toJSON()
@@ -251,12 +258,13 @@ export async function openScoringField(
     readBook,
     readOffense,
     m,
-    web: web != null,
+    web: page != null,
+    page,
     tap:
-      web == null
+      page == null
         ? app.tap
         : async label => {
-            await pressControl(m, web.page, enabled(label), label)
+            await pressControl(m, page, enabled(label), label)
           },
     shown,
     showing,
@@ -276,8 +284,8 @@ export async function disabled(
   field: ScoringField,
   label: string
 ): Promise<boolean> {
-  if (field.app.web != null) {
-    return await field.app.web.page.evaluate((name: string) => {
+  if (field.page != null) {
+    return await field.page.evaluate((name: string) => {
       const button = [...document.querySelectorAll('[aria-label]')].find(
         e =>
           e.getAttribute('aria-label') === name && e.getClientRects().length > 0

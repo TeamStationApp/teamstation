@@ -30,7 +30,15 @@ export interface FieldPlayer {
     waypoints: GroundPoint[]
     index: number
     reported: boolean
+    /** An answer's or an Undo's (`MotionCommand.purpose`): pictures wait for it. */
+    answer?: boolean
   }
+  /**
+   * In a throw's picture, the id of the motion this runner is still on. He
+   * runs it through the picture, which has no motions of its own, and the
+   * field takes it up from where the picture left him.
+   */
+  motionId?: string
   id: string
   label: string
   name: string
@@ -47,9 +55,15 @@ export interface FieldPlayer {
   position: GroundPoint
   target: GroundPoint
   heading: number
+  /** How a fielder on the way to his place stands there (`drawnAs`). */
+  facing?: number
   speed: number
   stride: number
   dragging?: boolean
+  /** The field has drawn him: `Player` moves this very object. */
+  drawn?: boolean
+  /** Taken from where he was drawn, to go on from there (`takeUp`). */
+  goesOn?: boolean
   batting?: boolean
   droppedBat?: { x: number; z: number; heading: number }
   runnerBase?: number
@@ -193,7 +207,66 @@ export function locomotionSpeed(
     SCORING_SPEED
   )
 }
+/**
+ * `player` where `old` was last drawn, facing and striding as he was. A
+ * fielder turns back to the way he stands as he reaches his place.
+ */
+export function drawnAs(player: FieldPlayer, old: FieldPlayer): FieldPlayer {
+  return {
+    ...player,
+    ...(player.team === 'defense'
+      ? { facing: player.facing ?? player.heading }
+      : {}),
+    position: { ...old.position },
+    heading: old.heading,
+    speed: old.speed,
+    stride: old.stride,
+    ...(old.drawn === true || old.goesOn === true ? { goesOn: true } : {})
+  }
+}
+
+/**
+ * The field starts to draw `player` in place of `last`. `last` ran on for as
+ * long as the new picture took to reach the field, so whoever goes on from
+ * where he was drawn starts from where `last` is by now.
+ */
+export function takeUp(player: FieldPlayer, last?: FieldPlayer): void {
+  player.drawn = true
+  const goesOn = player.goesOn === true
+  delete player.goesOn
+  if (!goesOn || last == null || last === player || last.id !== player.id)
+    return
+  player.position = { ...last.position }
+  player.heading = last.heading
+  player.speed = last.speed
+  player.stride = last.stride
+  if (player.motion != null && player.motion === last.motion)
+    player.target = { ...last.target }
+}
+
 const MAX_STEP_SECONDS = 0.05
+
+/** How near his target a player counts as there. */
+const ARRIVED = 0.035
+
+/** How far from his place, in metres, a fielder turns to stand there. */
+const TURNS_TO_STAND = 4
+
+/**
+ * Whether a player is still running to his place on his own: a runner an
+ * answer or an Undo sent, or a fielder going back after a double play.
+ */
+export function onHisWay(player: FieldPlayer): boolean {
+  if (player.dragging === true) return false
+  if (player.team === 'runner')
+    return player.motion?.answer === true && !player.motion.reported
+  return (
+    Math.hypot(
+      player.target.x - player.position.x,
+      player.target.z - player.position.z
+    ) >= ARRIVED
+  )
+}
 
 /**
  * One locomotion step of at most MAX_STEP_SECONDS. A longer elapsed time,
@@ -208,9 +281,13 @@ export function advancePlayer(player: FieldPlayer, elapsed: number): void {
   const dx = player.target.x - player.position.x
   const dz = player.target.z - player.position.z
   const distance = Math.hypot(dx, dz)
-  if (distance < 0.035) {
+  if (distance < ARRIVED) {
     player.position = { ...player.target }
     player.speed = 0
+    if (player.facing != null) {
+      player.heading = player.facing
+      delete player.facing
+    }
     if (player.team === 'runner') {
       const base = BASES.findIndex(
         b => Math.hypot(b.x - player.position.x, b.z - player.position.z) < 0.1
@@ -219,7 +296,10 @@ export function advancePlayer(player: FieldPlayer, elapsed: number): void {
     }
     return
   }
-  const desired = Math.atan2(dx, dz)
+  const desired =
+    player.facing != null && distance < TURNS_TO_STAND
+      ? player.facing
+      : Math.atan2(dx, dz)
   const turn = Math.atan2(
     Math.sin(desired - player.heading),
     Math.cos(desired - player.heading)

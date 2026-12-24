@@ -3,6 +3,8 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { installFrameClock } from '../../test/frameClock'
+import { onShow } from '../../test/onShow'
 import { scoringSession } from '../../test/scoringSession'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -17,7 +19,7 @@ import type { ScoringState } from './scoringTypes'
 let root: Root | undefined
 const inputs: MoreInput[] = []
 function button(label: string): HTMLElement {
-  const element = document.querySelector<HTMLElement>(`[aria-label="${label}"]`)
+  const element = onShow(`[aria-label="${label}"]`)
   expect(element, label).not.equals(null)
   return element!
 }
@@ -78,7 +80,7 @@ describe('More scoring menu', function () {
       const panel = button('More scoring actions')
       for (const group of MORE_GROUPS)
         expect(panel.textContent).not.includes(group.label)
-      expect(document.querySelector('[aria-label="Balk"]')).equals(null)
+      expect(onShow('[aria-label="Balk"]')).equals(null)
       expect(button('More').style.fontSize).equals('16px')
       expect(button('More').style.fontWeight).equals('400')
     }
@@ -141,8 +143,8 @@ describe('More scoring menu', function () {
       expect(document.body.textContent).not.includes('This pitch')
       expect(document.body.textContent).not.includes('Between pitches')
       expect(document.body.textContent).not.includes("Didn't see it")
-      expect(document.querySelector('[aria-label="Wild Pitch"]')).equals(null)
-      expect(document.querySelector('[aria-label="Passed Ball"]')).equals(null)
+      expect(onShow('[aria-label="Wild Pitch"]')).equals(null)
+      expect(onShow('[aria-label="Passed Ball"]')).equals(null)
       await click('Hit by Pitch')
       expect(inputs.pop()?.action).equals('Hit by Pitch')
       await click('More')
@@ -152,17 +154,13 @@ describe('More scoring menu', function () {
         action: 'Put Batter on Base',
         base: 3
       })
-      expect(
-        document.querySelector('[aria-label="Confirm Placements"]')
-      ).equals(null)
+      expect(onShow('[aria-label="Confirm Placements"]')).equals(null)
       await click('More')
       await click('Place a Runner (Tiebreaker)')
       expect(inputs.pop()).deep.equals({
         action: 'Place a Runner (Tiebreaker)'
       })
-      expect(document.querySelector('[aria-label="Placed runner"]')).equals(
-        null
-      )
+      expect(onShow('[aria-label="Placed runner"]')).equals(null)
       await click('More')
       await click('Put Batter on Base')
       await click('First')
@@ -185,9 +183,7 @@ describe('More scoring menu', function () {
       ).equals(true)
       await click('Place a Runner (Tiebreaker)')
       expect(inputs).has.length(0)
-      expect(document.querySelector('[aria-label="Placed runner"]')).equals(
-        null
-      )
+      expect(onShow('[aria-label="Placed runner"]')).equals(null)
       await click('Dismiss More')
     })
   for (const native of [false, true])
@@ -195,9 +191,7 @@ describe('More scoring menu', function () {
       await mount(native, true)
       await click('More')
       expect(button('Balk')).not.equals(null)
-      expect(
-        document.querySelector('[aria-label="Put Batter on Base"]')
-      ).equals(null)
+      expect(onShow('[aria-label="Put Batter on Base"]')).equals(null)
       await click('Dismiss More')
     })
   it('supports captured release and rightward escape without scoring an opened menu', async function () {
@@ -242,20 +236,20 @@ describe('More scoring menu', function () {
       await pointer('pointermove', 500, 600)
       await pointer('pointerup', 500, 600)
       expect(inputs).has.length(0)
-      expect(document.querySelector('[aria-label="Hit by Pitch"]')).equals(null)
+      expect(onShow('[aria-label="Hit by Pitch"]')).equals(null)
       await click('More') // compatibility click is ignored
-      expect(document.querySelector('[role="menu"]')).equals(null)
+      expect(onShow('[role="menu"]')).equals(null)
       await pointer('pointerdown', 50, 800)
       await pointer('pointermove', 50, 700)
       await pointer('pointercancel', 50, 700)
-      expect(document.querySelector('[aria-label="Hit by Pitch"]')).equals(null)
+      expect(onShow('[aria-label="Hit by Pitch"]')).equals(null)
       await click('More')
       await act(async () => {
         document.dispatchEvent(
           new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
         )
       })
-      expect(document.querySelector('[aria-label="Hit by Pitch"]')).equals(null)
+      expect(onShow('[aria-label="Hit by Pitch"]')).equals(null)
     } finally {
       document.elementsFromPoint = saved
     }
@@ -323,7 +317,7 @@ describe('More without Double Play', () => {
     it(`leaves Double Play to Swing and Bunt, with a runner on 1st, on ${surface}`, async () => {
       await mount(native, true)
       await click('More')
-      expect(document.querySelector('[aria-label="Double Play"]')).equals(null)
+      expect(onShow('[aria-label="Double Play"]')).equals(null)
       await click('Dismiss More')
       await act(async () => {
         root?.unmount()
@@ -337,6 +331,66 @@ describe('More without Double Play', () => {
       expect(inputs).has.length(0)
     })
   }
+})
+
+describe('More on a window too short for it', () => {
+  it('scrolls by a swipe, and under a drag held near its end, which chooses the row brought there', async () => {
+    await mount(false, false, true)
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const saved = document.elementsFromPoint
+    let list: HTMLElement | undefined
+    // The second row comes under the pointer once the list has scrolled 10.
+    document.elementsFromPoint = () =>
+      list == null
+        ? []
+        : [button(list.scrollTop < 10 ? 'Hit by Pitch' : 'Put Batter on Base')]
+    const clock = installFrameClock()
+    const pointer = async (type: string, y: number): Promise<void> => {
+      await act(async () => {
+        const event = new window.MouseEvent(type, {
+          bubbles: true,
+          button: 0,
+          clientX: 50,
+          clientY: y
+        })
+        Object.defineProperty(event, 'pointerId', { value: 1 })
+        button('More').dispatchEvent(event)
+      })
+    }
+    const frame = async (ms: number): Promise<void> => {
+      await act(async () => {
+        clock.frame(ms)
+      })
+    }
+    try {
+      await pointer('pointerdown', 340)
+      await pointer('pointermove', 320)
+      const panel = button('More scoring actions')
+      panel.getBoundingClientRect = () => new window.DOMRect(8, 12, 176, 200)
+      list = panel.firstElementChild as HTMLElement
+      expect(list.style.touchAction).equals('none')
+      Object.defineProperty(list, 'clientHeight', { value: 200 })
+      Object.defineProperty(list, 'scrollHeight', { value: 260 })
+      await pointer('pointermove', 205)
+      expect(onShow('[aria-label="Batter base"]')).equals(null)
+      await frame(16)
+      await frame(16)
+      expect(list.scrollTop).closeTo(5, 1e-9)
+      await frame(32)
+      expect(list.scrollTop).closeTo(15, 1e-9)
+      // Its submenu opens under the still pointer, as a move there opens it.
+      expect(onShow('[aria-label="Batter base"]')).not.equals(null)
+      expect(list.style.touchAction).equals('pan-y')
+      for (let count = 0; count < 20; count++) await frame(16)
+      expect(list.scrollTop).equals(60)
+      await pointer('pointercancel', 205)
+      expect(onShow('[role="menu"]')).equals(null)
+      expect(inputs).has.length(0)
+    } finally {
+      clock.restore()
+      document.elementsFromPoint = saved
+    }
+  })
 })
 
 describe('More drag boundary', () => {
@@ -385,11 +439,11 @@ describe('More drag boundary', () => {
         }
         hit = []
         await pointer('pointermove', 500, 150)
-        expect(document.querySelector('[role="menu"]')).equals(null)
+        expect(onShow('[role="menu"]')).equals(null)
         await pointer('pointermove', 50, 300)
         await pointer('pointerup', 50, 300)
         await click('More')
-        expect(document.querySelector('[role="menu"]')).equals(null)
+        expect(onShow('[role="menu"]')).equals(null)
         expect(inputs).has.length(0)
         await pointer('pointerdown', 50, 800)
         await pointer('pointerup', 50, 800)

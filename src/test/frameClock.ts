@@ -10,6 +10,8 @@
 export interface FrameClock {
   /** Steps `ms` in 16 ms frames, running what each frame has queued. */
   advance: (ms: number) => void
+  /** Runs one frame, `ms` after the last: a late one, past 16. */
+  frame: (ms: number) => void
   now: () => number
   /** The timestamps of every frame run so far. */
   frames: number[]
@@ -47,18 +49,20 @@ export function installFrameClock(start = 1000): FrameClock {
   windowScope.requestAnimationFrame = request
   windowScope.cancelAnimationFrame = cancel
   performance.now = () => time
+  const frame = (ms: number): void => {
+    time += ms
+    frames.push(time)
+    const due = queue
+    queue = new Map()
+    for (const callback of due.values()) callback(time)
+  }
   return {
     frames,
     now: () => time,
+    frame,
     advance(ms: number): void {
       const steps = Math.round(ms / FRAME_MS)
-      for (let step = 0; step < steps; step++) {
-        time += FRAME_MS
-        frames.push(time)
-        const due = queue
-        queue = new Map()
-        for (const callback of due.values()) callback(time)
-      }
+      for (let step = 0; step < steps; step++) frame(FRAME_MS)
     },
     restore(): void {
       scope.requestAnimationFrame = saved.request

@@ -1,15 +1,24 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, Profiler, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
+import { Platform } from 'react-native'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
-import type { DoublePlayKind, DoublePlayRow } from './doublePlay'
+import { installFrameClock } from '../../test/frameClock'
+import { allOnShow, onShow } from '../../test/onShow'
+import {
+  createModalPresence,
+  ModalPresenceProvider
+} from '../components/modalPresence'
+import type { DoublePlayRow } from './doublePlay'
 import { OutcomeControls } from './OutcomeControls'
 import { OutcomePicker, PRIMARY_OUTCOMES } from './OutcomePicker'
 import { OutcomePicker as NativePicker } from './OutcomePicker.native'
 let root: Root | undefined
 function button(label: string): HTMLElement {
-  const node = document.querySelector<HTMLElement>(`[aria-label="${label}"]`)
+  const node = onShow(`[aria-label="${label}"]`)
   expect(node, label).not.equals(null)
   return node!
 }
@@ -38,6 +47,89 @@ afterEach(async function () {
   })
   root = undefined
 })
+
+interface Drag {
+  /** One pointer event on `trigger`, at a point or over a row's centre. */
+  pointer: (
+    type: string,
+    at: [x: number, y: number] | string,
+    trigger?: string
+  ) => Promise<void>
+  restore: () => void
+}
+const ROW = 44
+/**
+ * Lays the open menu out as a browser would settle it: 44-point rows, the
+ * main panel at x 700 to 1000 with its last row ending at y 700, above a
+ * button at y 800, and a submenu at x 400 to 600, y 600 to 960. The panels
+ * read as that from their first frame, whatever their look is scaled to.
+ */
+function layOutMenu(): Drag {
+  // On HTMLElement's own prototype: another file's stub may have left a
+  // getBoundingClientRect there, which would hide one put on Element's.
+  const html = window.HTMLElement.prototype
+  const saved = (
+    ['getBoundingClientRect', 'offsetTop', 'offsetHeight'] as const
+  ).map(key => [key, Object.getOwnPropertyDescriptor(html, key)] as const)
+  const rows = (panel: Element): Element[] => [
+    ...panel.querySelectorAll('[data-outcome]')
+  ]
+  Object.defineProperty(html, 'getBoundingClientRect', {
+    configurable: true,
+    value(this: Element) {
+      if (this.getAttribute('role') !== 'menu') return new window.DOMRect()
+      const height = rows(this).length * ROW
+      return this.getAttribute('aria-label')!.endsWith(' outcomes')
+        ? new window.DOMRect(700, 700 - height, 300, height)
+        : new window.DOMRect(400, 600, 200, 360)
+    }
+  })
+  Object.defineProperty(html, 'offsetTop', {
+    configurable: true,
+    get(this: HTMLElement) {
+      const panel = this.closest('[role="menu"]')
+      return panel == null ? 0 : Math.max(0, rows(panel).indexOf(this)) * ROW
+    }
+  })
+  Object.defineProperty(html, 'offsetHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.dataset.outcome == null ? 0 : ROW
+    }
+  })
+  return {
+    pointer: async (type, at, trigger = 'Swing in Play') => {
+      let [x, y] = typeof at === 'string' ? [0, 0] : at
+      if (typeof at === 'string') {
+        const row = button(at)
+        const panel = row.closest('[role="menu"]')!.getBoundingClientRect()
+        x = panel.left + panel.width / 2
+        y = panel.top + row.offsetTop + ROW / 2
+      }
+      await act(async () => {
+        const event = new window.MouseEvent(type, {
+          bubbles: true,
+          button: 0,
+          clientX: x,
+          clientY: y
+        })
+        Object.defineProperty(event, 'pointerId', { value: 1 })
+        button(trigger).dispatchEvent(event)
+      })
+    },
+    restore: () => {
+      for (const [key, descriptor] of saved)
+        if (descriptor == null) Reflect.deleteProperty(html, key)
+        else Object.defineProperty(html, key, descriptor)
+    }
+  }
+}
+async function wait(ms: number): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  })
+}
+
 describe('ball-in-play outcome menu', function () {
   it('keeps tap priority, toggles the left submenu and accepts only leaves', async function () {
     const chosen: string[] = []
@@ -46,13 +138,9 @@ describe('ball-in-play outcome menu', function () {
     })
     await click('Swing in Play')
     expect(
-      Array.from(document.querySelectorAll('[data-outcome]')).map(node =>
-        node.getAttribute('aria-label')
-      )
+      allOnShow('[data-outcome]').map(node => node.getAttribute('aria-label'))
     ).deep.equals([...PRIMARY_OUTCOMES])
-    expect(document.querySelector('[aria-label="Batter Interference"]')).equals(
-      null
-    )
+    expect(onShow('[aria-label="Batter Interference"]')).equals(null)
     await click('Batter Out')
     expect(
       Array.from(
@@ -67,7 +155,7 @@ describe('ball-in-play outcome menu', function () {
     expect(button('Ground Out')).not.equals(null)
     expect(chosen).has.length(0)
     await click('Batter Out')
-    expect(document.querySelector('[aria-label="Ground Out"]')).equals(null)
+    expect(onShow('[aria-label="Ground Out"]')).equals(null)
     await click('Batter Out')
     await click('Ground Out')
     expect(chosen).deep.equals(['Ground Out'])
@@ -90,76 +178,48 @@ describe('ball-in-play outcome menu', function () {
     expect(chosen.at(-2)).equals('Out at First')
     await click('Swing in Play')
     await click('Swing in Play')
-    expect(document.querySelector('[role="menu"]')).equals(null)
+    expect(onShow('[role="menu"]')).equals(null)
     await click('Swing in Play')
     await act(async () => {
       button('Swing in Play').dispatchEvent(
         new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
       )
     })
-    expect(document.querySelector('[role="menu"]')).equals(null)
+    expect(onShow('[role="menu"]')).equals(null)
   })
   it('reverses drag priority, keeps the gap open and cancels interrupted releases without an action', async function () {
     const chosen: string[] = []
     await mount(outcome => {
       chosen.push(outcome)
     })
-    // Save the host method solely for restoration.
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const hitTest = document.elementsFromPoint
-    let hit: Element[] = []
-    document.elementsFromPoint = () => hit
-    const pointer = async (
-      type: string,
-      x: number,
-      y: number
-    ): Promise<void> => {
-      await act(async () => {
-        const event = new window.MouseEvent(type, {
-          bubbles: true,
-          button: 0,
-          clientX: x,
-          clientY: y
-        })
-        Object.defineProperty(event, 'pointerId', { value: 1 })
-        button('Swing in Play').dispatchEvent(event)
-      })
-    }
+    const { pointer, restore } = layOutMenu()
     try {
-      await pointer('pointerdown', 900, 800)
-      await pointer('pointermove', 900, 700)
+      await pointer('pointerdown', [900, 800])
+      await pointer('pointermove', [900, 700])
       expect(
-        Array.from(document.querySelectorAll('[data-outcome]')).map(node =>
-          node.getAttribute('aria-label')
-        )
+        allOnShow('[data-outcome]').map(node => node.getAttribute('aria-label'))
       ).deep.equals([...PRIMARY_OUTCOMES].reverse())
-      hit = [button('Batter Out')]
-      await pointer('pointermove', 900, 680)
+      await pointer('pointermove', 'Batter Out')
       expect(button('Ball Caught')).not.equals(null)
-      hit = []
-      await pointer('pointermove', 700, 680)
+      await pointer('pointermove', [650, 680])
       expect(button('Ball Caught')).not.equals(null)
-      hit = [button('Single')]
-      await pointer('pointermove', 900, 640)
-      expect(document.querySelector('[aria-label="Ball Caught"]')).equals(null)
-      hit = [button('Batter Out')]
-      await pointer('pointermove', 900, 680)
-      hit = [button('Batter Interference')]
-      await pointer('pointermove', 200, 680)
-      await pointer('pointerup', 200, 680)
+      await pointer('pointermove', 'Single')
+      expect(onShow('[aria-label="Ball Caught"]')).equals(null)
+      await pointer('pointermove', 'Batter Out')
+      await pointer('pointermove', 'Batter Interference')
+      await pointer('pointerup', 'Batter Interference')
       expect(chosen).deep.equals(['Batter Interference'])
       // Consume the browser's post-drag click; it must not reopen the menu.
       await click('Swing in Play')
-      expect(document.querySelector('[role="menu"]')).equals(null)
-      hit = []
-      await pointer('pointerdown', 900, 800)
-      await pointer('pointermove', 900, 700)
-      await pointer('pointercancel', 900, 700)
+      expect(onShow('[role="menu"]')).equals(null)
+      await pointer('pointerdown', [900, 800])
+      await pointer('pointermove', [900, 700])
+      await pointer('pointercancel', [900, 700])
       expect(chosen).has.length(1)
-      await pointer('pointerdown', 900, 800)
-      await pointer('pointermove', 900, 700)
-      await pointer('lostpointercapture', 900, 700)
-      expect(document.querySelector('[role="menu"]')).equals(null)
+      await pointer('pointerdown', [900, 800])
+      await pointer('pointermove', [900, 700])
+      await pointer('lostpointercapture', [900, 700])
+      expect(onShow('[role="menu"]')).equals(null)
       await act(async () => {
         root!.render(
           <NativePicker
@@ -186,7 +246,7 @@ describe('ball-in-play outcome menu', function () {
         'true'
       )
     } finally {
-      document.elementsFromPoint = hitTest
+      restore()
     }
   })
   it('keeps the submenu open across a row a diagonal crosses on its way, and closes it once the pointer rests there', async function () {
@@ -194,115 +254,68 @@ describe('ball-in-play outcome menu', function () {
     await mount(outcome => {
       chosen.push(outcome)
     })
-    // Save the host method solely for restoration.
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const hitTest = document.elementsFromPoint
-    let hit: Element[] = []
-    document.elementsFromPoint = () => hit
-    const pointer = async (
-      type: string,
-      x: number,
-      y: number
-    ): Promise<void> => {
-      await act(async () => {
-        const event = new window.MouseEvent(type, {
-          bubbles: true,
-          button: 0,
-          clientX: x,
-          clientY: y
-        })
-        Object.defineProperty(event, 'pointerId', { value: 1 })
-        button('Swing in Play').dispatchEvent(event)
-      })
-    }
-    const outPanelAt = (): void => {
-      // The submenu to the main panel's left: its near edge at x 600.
-      const panel = new window.DOMRect(400, 600, 200, 260)
-      button('Batter Out options').getBoundingClientRect = () => panel
-    }
+    const { pointer, restore } = layOutMenu()
     try {
-      await pointer('pointerdown', 900, 800)
-      await pointer('pointermove', 900, 700)
-      hit = [button('Batter Out')]
-      await pointer('pointermove', 900, 680)
-      outPanelAt()
+      await pointer('pointerdown', [900, 800])
+      await pointer('pointermove', [900, 700])
+      await pointer('pointermove', 'Batter Out')
       // Down and left towards Ground Out, across Single.
-      hit = [button('Single')]
-      await pointer('pointermove', 850, 700)
+      await pointer('pointermove', [760, 652])
       expect(button('Ball Caught')).not.equals(null)
-      hit = [button('Ground Out')]
-      await pointer('pointermove', 580, 700)
-      await pointer('pointerup', 580, 700)
+      await pointer('pointermove', 'Ground Out')
+      await pointer('pointerup', 'Ground Out')
       expect(chosen).deep.equals(['Ground Out'])
 
       // Resting on a crossed row: once the grace runs out, the submenu goes.
       await click('Swing in Play')
-      hit = []
-      await pointer('pointerdown', 900, 800)
-      await pointer('pointermove', 900, 700)
-      hit = [button('Batter Out')]
-      await pointer('pointermove', 900, 680)
-      outPanelAt()
-      hit = [button('Single')]
-      await pointer('pointermove', 850, 700)
+      await pointer('pointerdown', [900, 800])
+      await pointer('pointermove', [900, 700])
+      await pointer('pointermove', 'Batter Out')
+      await pointer('pointermove', [760, 652])
       expect(button('Ball Caught')).not.equals(null)
       const until = Date.now() + 2000
-      while (document.querySelector('[aria-label="Ball Caught"]') != null) {
+      while (onShow('[aria-label="Ball Caught"]') != null) {
         expect(Date.now(), 'the submenu outlived its grace').lessThan(until)
         await act(async () => {
           await new Promise(resolve => setTimeout(resolve, 20))
         })
       }
-      await pointer('pointerup', 850, 700)
+      await pointer('pointerup', [760, 652])
       expect(chosen).deep.equals(['Ground Out', 'Single'])
 
       // A row reached heading away from the submenu closes it at once.
       await click('Swing in Play')
-      hit = []
-      await pointer('pointerdown', 900, 800)
-      await pointer('pointermove', 900, 700)
-      hit = [button('Batter Out')]
-      await pointer('pointermove', 900, 680)
-      outPanelAt()
-      hit = [button('Single')]
-      await pointer('pointermove', 900, 640)
-      expect(document.querySelector('[aria-label="Ball Caught"]')).equals(null)
-      await pointer('pointercancel', 900, 640)
+      await pointer('pointerdown', [900, 800])
+      await pointer('pointermove', [900, 700])
+      await pointer('pointermove', 'Batter Out')
+      await pointer('pointermove', 'Single')
+      expect(onShow('[aria-label="Ball Caught"]')).equals(null)
+      await pointer('pointercancel', [900, 640])
 
       // Once the pointer has reached the submenu, the aim has arrived: coming
       // back onto a main row, even inside the old aim, closes it at once.
       await click('Swing in Play')
-      hit = []
-      await pointer('pointerdown', 900, 800)
-      await pointer('pointermove', 900, 700)
-      hit = [button('Batter Out')]
-      await pointer('pointermove', 900, 680)
-      outPanelAt()
-      hit = [button('Ground Out')]
-      await pointer('pointermove', 580, 700)
-      hit = [button('Single')]
-      await pointer('pointermove', 700, 720)
-      expect(document.querySelector('[aria-label="Ball Caught"]')).equals(null)
-      await pointer('pointerup', 700, 720)
+      await pointer('pointerdown', [900, 800])
+      await pointer('pointermove', [900, 700])
+      await pointer('pointermove', 'Batter Out')
+      await pointer('pointermove', 'Ground Out')
+      await pointer('pointermove', [720, 645])
+      expect(onShow('[aria-label="Ball Caught"]')).equals(null)
+      await pointer('pointerup', [720, 645])
       expect(chosen).deep.equals(['Ground Out', 'Single', 'Single'])
 
-      // The submenu's header, level with Batter Out, is on the submenu too,
+      // The submenu below its last row is on the submenu too,
       // though no out type lies under it.
       await click('Swing in Play')
-      hit = []
-      await pointer('pointerdown', 900, 800)
-      await pointer('pointermove', 900, 700)
-      hit = [button('Batter Out')]
-      await pointer('pointermove', 900, 680)
-      outPanelAt()
-      hit = []
-      await pointer('pointermove', 560, 610)
-      hit = [button('Single')]
-      await pointer('pointermove', 700, 720)
-      expect(document.querySelector('[aria-label="Ball Caught"]')).equals(null)
-      await pointer('pointercancel', 700, 720)
+      await pointer('pointerdown', [900, 800])
+      await pointer('pointermove', [900, 700])
+      await pointer('pointermove', 'Batter Out')
+      await pointer('pointermove', [560, 950])
+      await pointer('pointermove', [720, 645])
+      expect(onShow('[aria-label="Ball Caught"]')).equals(null)
+      await pointer('pointercancel', [700, 720])
     } finally {
-      document.elementsFromPoint = hitTest
+      restore()
     }
   })
 })
@@ -435,23 +448,23 @@ describe('the phone in-play control', () => {
     const chosen: string[] = []
     const active: boolean[] = []
     await mountNative({}, chosen, active)
-    expect(document.querySelector('[aria-label="Single"]')).equals(null)
+    expect(onShow('[aria-label="Single"]')).equals(null)
     await click('Swing in Play')
     expect(active).deep.equals([true])
     for (const value of PRIMARY_OUTCOMES) expect(button(value)).not.equals(null)
     await click('Double')
     expect(chosen).deep.equals(['Double'])
     expect(active).deep.equals([true, false])
-    expect(document.querySelector('[aria-label="Single"]')).equals(null)
+    expect(onShow('[aria-label="Single"]')).equals(null)
   })
   it('opens how the batter was put out beside Batter Out', async () => {
     const chosen: string[] = []
     await mountNative({}, chosen, [])
     await click('Swing in Play')
-    expect(document.querySelector('[aria-label="Ball Caught"]')).equals(null)
+    expect(onShow('[aria-label="Ball Caught"]')).equals(null)
     await click('Batter Out')
     await click('Batter Out')
-    expect(document.querySelector('[aria-label="Ball Caught"]')).equals(null)
+    expect(onShow('[aria-label="Ball Caught"]')).equals(null)
     await click('Batter Out')
     await click('Ball Caught')
     expect(chosen).deep.equals(['Ball Caught'])
@@ -481,10 +494,8 @@ describe('the phone in-play control', () => {
   it("offers a bunt no home run, and no fielder's choice with the bases empty", async () => {
     await mountNative({ contactKind: 'bunt', hasRunners: false }, [], [])
     await click('Bunt in Play')
-    expect(document.querySelector('[aria-label="Home Run"]')).equals(null)
-    expect(document.querySelector(`[aria-label="Fielder's Choice"]`)).equals(
-      null
-    )
+    expect(onShow('[aria-label="Home Run"]')).equals(null)
+    expect(onShow(`[aria-label="Fielder's Choice"]`)).equals(null)
     expect(button('Single')).not.equals(null)
     await click('Dismiss outcomes')
   })
@@ -494,7 +505,7 @@ describe('the phone in-play control', () => {
     await mountNative({}, chosen, active)
     await click('Swing in Play')
     await click('Dismiss outcomes')
-    expect(document.querySelector('[aria-label="Single"]')).equals(null)
+    expect(onShow('[aria-label="Single"]')).equals(null)
     await click('Swing in Play')
     await act(async () => {
       root!.render(
@@ -505,9 +516,9 @@ describe('the phone in-play control', () => {
         />
       )
     })
-    expect(document.querySelector('[aria-label="Single"]')).equals(null)
+    expect(onShow('[aria-label="Single"]')).equals(null)
     await click('Swing in Play')
-    expect(document.querySelector('[aria-label="Single"]')).equals(null)
+    expect(onShow('[aria-label="Single"]')).equals(null)
     expect(chosen).deep.equals([])
     expect(active.at(-1)).equals(false)
   })
@@ -550,12 +561,8 @@ describe('swing and bunt paired controls', () => {
           ) as HTMLButtonElement
         ).disabled
       ).equals(true)
-      expect(document.querySelector('[aria-label="Home Run"]') != null).equals(
-        kind === 'Swing'
-      )
-      expect(document.querySelector('[aria-label="Fielder\'s Choice"]')).equals(
-        null
-      )
+      expect(onShow('[aria-label="Home Run"]') != null).equals(kind === 'Swing')
+      expect(onShow('[aria-label="Fielder\'s Choice"]')).equals(null)
       await click('Single')
       expect(active.at(-1)).equals(false)
     }
@@ -585,7 +592,7 @@ describe('swing and bunt paired controls', () => {
     expect(choices.at(-1)).equals('swing:Out at First')
     await click('Bunt in Play')
     await render(true)
-    expect(document.querySelector('[role="menu"]')).equals(null)
+    expect(onShow('[role="menu"]')).equals(null)
     expect(active.at(-1)).equals(false)
     expect((button('Bunt in Play') as HTMLButtonElement).disabled).equals(true)
     await render(false)
@@ -596,13 +603,21 @@ describe('swing and bunt paired controls', () => {
 })
 
 describe('Double Play in Swing in Play and Bunt in Play', () => {
-  const GROUND = ['6-4-3', '4-6-3', '5-4-3', '3-6-3', '1-6-3', '1-4-3']
+  const GROUND = [
+    '6-4-3',
+    '4-6-3',
+    '5-4-3',
+    '3-6-3',
+    '1-6-3',
+    '1-4-3',
+    '1-2-3',
+    '5-4'
+  ] as const
+  /** The bases each row's diamond fills: first is 0, home 3. */
+  const filled = (kind: string): number[] =>
+    kind === '1-2-3' ? [0, 3] : kind === '5-4' ? [1, 2] : [0, 1]
   const ROWS: DoublePlayRow[] = [
-    ...GROUND.map(key => ({
-      key: key as DoublePlayKind,
-      label: key,
-      bases: [0, 1]
-    })),
+    ...GROUND.map(key => ({ key, label: key, bases: filled(key) })),
     { key: 'caught', label: 'Caught out', subtext: 'Did not tag' }
   ]
   async function mountWith(
@@ -649,20 +664,24 @@ describe('Double Play in Swing in Play and Bunt in Play', () => {
       expect(row.querySelector('[data-testid="base-diamond"]')).equals(null)
       await click('Double Play')
       expect(rowsOf('Double play')).deep.equals([...GROUND, 'Caught out'])
-      // Each ground row tags second and first; Caught out has no diamond.
+      // Each ground row fills the bases of its outs; Caught out has no diamond.
       for (const kind of GROUND) {
         const diamond = button(kind).querySelector(
           '[data-testid="base-diamond"]'
         )
         expect(diamond, kind).not.equals(null)
+        const home = kind === '1-2-3'
+        const drawn = [...diamond!.children]
+        expect(drawn, kind).has.length(home ? 4 : 3)
         expect(
-          diamond!.querySelectorAll('[data-testid="base-filled"]'),
+          drawn.flatMap((base, index) =>
+            base.getAttribute('data-testid') === 'base-filled' ? [index] : []
+          ),
           kind
-        ).has.length(2)
-        expect(
-          diamond!.querySelectorAll('[data-testid="base-empty"]'),
-          kind
-        ).has.length(1)
+        ).deep.equals(filled(kind))
+        // Home's taller diamond takes the layout the others take.
+        const margin = getComputedStyle(diamond!.parentElement!).marginTop
+        expect(parseFloat(margin), kind).closeTo(home ? -4.9 : 0, 1e-9)
       }
       expect(
         button('Caught out').querySelector('[data-testid="base-diamond"]')
@@ -670,29 +689,35 @@ describe('Double Play in Swing in Play and Bunt in Play', () => {
       expect(button('Caught out').textContent).includes('Did not tag')
       // One submenu at a time: Batter Out's takes the Double Play's place.
       await click('Batter Out')
-      expect(document.querySelector('[aria-label="Double play"]')).equals(null)
+      expect(onShow('[aria-label="Double play"]')).equals(null)
       expect(button('Ground Out')).not.equals(null)
       await click('Double Play')
-      expect(document.querySelector('[aria-label="Ground Out"]')).equals(null)
+      expect(onShow('[aria-label="Ground Out"]')).equals(null)
       // A second tap on the row closes its submenu.
       await click('Double Play')
-      expect(document.querySelector('[aria-label="Double play"]')).equals(null)
+      expect(onShow('[aria-label="Double play"]')).equals(null)
       await click('Double Play')
       await click('6-4-3')
       expect(played).deep.equals(['6-4-3'])
       expect(chosen).deep.equals([])
-      expect(document.querySelector('[aria-label="Single"]')).equals(null)
+      expect(onShow('[aria-label="Single"]')).equals(null)
       await click('Swing in Play')
       await click('Double Play')
       await click('Caught out')
       expect(played).deep.equals(['6-4-3', 'caught'])
+      for (const kind of ['1-2-3', '5-4']) {
+        await click('Swing in Play')
+        await click('Double Play')
+        await click(kind)
+        expect(played.at(-1)).equals(kind)
+      }
     })
     it(`hides Double Play, not dims it, when the bases allow none on ${surface}`, async () => {
       const played: string[] = []
       await mountWith(native, [], played)
       await click('Swing in Play')
       expect(rowsOf('Swing in Play outcomes').at(-1)).equals('Error')
-      expect(document.querySelector('[aria-label="Double Play"]')).equals(null)
+      expect(onShow('[aria-label="Double Play"]')).equals(null)
       await act(async () => {
         root?.unmount()
       })
@@ -707,50 +732,117 @@ describe('Double Play in Swing in Play and Bunt in Play', () => {
   it('lists Double Play first when the web menu is dragged open, and chooses a double play on release', async () => {
     const played: string[] = []
     await mountWith(false, ROWS, played)
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const hitTest = document.elementsFromPoint
-    let hit: Element[] = []
-    document.elementsFromPoint = () => hit
-    const pointer = async (
-      type: string,
-      x: number,
-      y: number
-    ): Promise<void> => {
-      await act(async () => {
-        const event = new window.MouseEvent(type, {
-          bubbles: true,
-          button: 0,
-          clientX: x,
-          clientY: y
-        })
-        Object.defineProperty(event, 'pointerId', { value: 1 })
-        button('Swing in Play').dispatchEvent(event)
-      })
-    }
+    const { pointer, restore } = layOutMenu()
     try {
-      await pointer('pointerdown', 900, 800)
-      await pointer('pointermove', 900, 700)
+      await pointer('pointerdown', [900, 800])
+      await pointer('pointermove', [900, 700])
       const rows = rowsOf('Swing in Play outcomes')
       expect(rows[0]).equals('Double Play')
       expect(rows.at(-1)).equals('Batter Out')
-      hit = [button('Double Play')]
-      await pointer('pointermove', 900, 300)
-      expect(rowsOf('Double play')).has.length(7)
+      await pointer('pointermove', 'Double Play')
+      expect(rowsOf('Double play')).has.length(9)
       // Released on its own row, nothing is chosen.
-      await pointer('pointerup', 900, 300)
+      await pointer('pointerup', 'Double Play')
       expect(played).deep.equals([])
-      await pointer('pointerdown', 900, 800)
-      await pointer('pointermove', 900, 700)
-      hit = [button('Double Play')]
-      await pointer('pointermove', 900, 300)
-      hit = [button('4-6-3')]
-      await pointer('pointermove', 700, 320)
-      await pointer('pointerup', 700, 320)
+      await pointer('pointerdown', [900, 800])
+      await pointer('pointermove', [900, 700])
+      await pointer('pointermove', 'Double Play')
+      await pointer('pointermove', '4-6-3')
+      await pointer('pointerup', '4-6-3')
       expect(played).deep.equals(['4-6-3'])
-      expect(document.querySelector('[aria-label="Double play"]')).equals(null)
+      expect(onShow('[aria-label="Double play"]')).equals(null)
     } finally {
-      document.elementsFromPoint = hitTest
+      restore()
     }
+  })
+  /** Gives a panel's list the heights a browser would lay it out at. */
+  const sized = (panel: string, height: number, content: number): Element => {
+    const list = button(panel).firstElementChild!
+    Object.defineProperty(list, 'clientHeight', {
+      configurable: true,
+      value: height
+    })
+    Object.defineProperty(list, 'scrollHeight', {
+      configurable: true,
+      value: content
+    })
+    return list
+  }
+  it('scrolls a web submenu too tall for the window under a drag held near its end, and chooses the row brought there', async () => {
+    const played: string[] = []
+    await mountWith(false, ROWS, played)
+    const { pointer, restore } = layOutMenu()
+    const clock = installFrameClock()
+    const frame = async (ms: number): Promise<void> => {
+      await act(async () => {
+        clock.frame(ms)
+      })
+    }
+    const lit = (label: string): boolean =>
+      button(label).style.backgroundImage.includes('linear-gradient')
+    try {
+      await pointer('pointerdown', [900, 800])
+      await pointer('pointermove', [900, 700])
+      await pointer('pointermove', 'Double Play')
+      // Nine rows of 44 in 360 points.
+      const list = sized('Double play', 360, 396)
+      await pointer('pointermove', [500, 945])
+      expect(lit('5-4')).equals(true)
+      await frame(16)
+      expect(list.scrollTop).equals(0)
+      await frame(16)
+      expect(list.scrollTop).closeTo(5, 1e-9)
+      await frame(48)
+      expect(list.scrollTop).closeTo(20, 1e-9)
+      expect(lit('Caught out')).equals(true)
+      expect(lit('5-4')).equals(false)
+      // Away from the end it stays where it is.
+      await pointer('pointermove', [500, 780])
+      for (let count = 0; count < 5; count++) await frame(16)
+      expect(list.scrollTop).closeTo(20, 1e-9)
+      await pointer('pointermove', [500, 945])
+      for (let count = 0; count < 10; count++) await frame(16)
+      expect(list.scrollTop).equals(36)
+      await pointer('pointermove', [500, 605])
+      for (let count = 0; count < 12; count++) await frame(16)
+      expect(list.scrollTop).equals(0)
+      expect(lit('6-4-3')).equals(true)
+      await pointer('pointermove', [500, 945])
+      for (let count = 0; count < 12; count++) await frame(16)
+      await pointer('pointerup', [500, 945])
+      expect(played).deep.equals(['caught'])
+      // Let go, it scrolls no more.
+      const left = list.scrollTop
+      for (let count = 0; count < 5; count++) await frame(16)
+      expect(list.scrollTop).equals(left)
+    } finally {
+      clock.restore()
+      restore()
+    }
+  })
+  it('lets a finger swipe a web panel only when its rows do not fit', async () => {
+    await mountWith(false, ROWS, [])
+    await click('Swing in Play')
+    await click('Double Play')
+    const touch = (): string[] => [
+      (button('Double play').firstElementChild as HTMLElement).style
+        .touchAction,
+      (button('Swing in Play outcomes').firstElementChild as HTMLElement).style
+        .touchAction
+    ]
+    expect(touch()).deep.equals(['none', 'none'])
+    // The rows take their list's.
+    expect(button('Caught out').style.touchAction).equals('inherit')
+    sized('Double play', 363, 407)
+    await act(async () => {
+      button('Caught out').focus()
+    })
+    expect(touch()).deep.equals(['pan-y', 'none'])
+    sized('Double play', 407, 407)
+    await act(async () => {
+      button('5-4').focus()
+    })
+    expect(touch()).deep.equals(['none', 'none'])
   })
   it('hands the contact on with the double play: a bunt from Bunt in Play', async () => {
     const played: Array<[string, string]> = []
@@ -778,5 +870,353 @@ describe('Double Play in Swing in Play and Bunt in Play', () => {
       ['4-6-3', 'bunt'],
       ['caught', 'swing']
     ])
+  })
+})
+
+describe('Double Play in Swing in Play and Bunt in Play comes and goes', () => {
+  const look = (panel: HTMLElement): CSSStyleDeclaration =>
+    (panel.firstElementChild as HTMLElement).style
+  /** Every panel drawn: one on its way out is no menu, on the web or a phone. */
+  const menus = (): HTMLElement[] => [
+    ...document.querySelectorAll<HTMLElement>(
+      '[role="menu"], [inert], [aria-hidden="true"][aria-label]'
+    )
+  ]
+  /**
+   * The blur behind a panel is not on the text's layer, and is there only
+   * while the panel stands still.
+   */
+  const blurs = (panel: HTMLElement, still: boolean): void => {
+    expect(look(panel).getPropertyValue('backdrop-filter')).equals('')
+    expect(panel.childElementCount).equals(still ? 2 : 1)
+    if (!still) return
+    const blur = (panel.lastElementChild as HTMLElement).style
+    expect(blur.zIndex).equals('-1')
+    expect(blur.transform).equals('')
+    expect(blur.transition).equals('')
+  }
+  it('grows each web panel from what opened it, and keeps it until it has shrunk back', async () => {
+    const panels: boolean[] = []
+    const chosen: string[] = []
+    const node = document.createElement('div')
+    document.body.appendChild(node)
+    root = createRoot(node)
+    const { restore } = layOutMenu()
+    try {
+      await act(async () => {
+        root!.render(
+          <OutcomeControls
+            disabled={false}
+            onChoose={value => chosen.push(value)}
+            onActive={() => undefined}
+            onPanels={drawn => panels.push(drawn)}
+          />
+        )
+      })
+      await click('Swing in Play')
+      expect(panels).deep.equals([true])
+      const main = button('Swing in Play outcomes')
+      expect(look(main).transform).equals('none')
+      expect(look(main).opacity).equals('1')
+      expect(look(main).transition).includes('160ms')
+      expect(look(main).transformOrigin).includes('100%')
+      blurs(main, false)
+      await wait(250)
+      blurs(main, true)
+      await click('Batter Out')
+      const out = button('Batter Out options')
+      // Its row starts at 392 and it settles at 264, so the row's middle is 150.
+      expect(look(out).transformOrigin).equals('100% 150px')
+      await wait(250)
+      blurs(out, true)
+      // The choice is made at once; the panels go after it, taking nothing.
+      await click('Ground Out')
+      expect(chosen).deep.equals(['Ground Out'])
+      expect(menus()).has.length(2)
+      for (const panel of menus()) {
+        expect(panel.style.pointerEvents).equals('none')
+        expect(panel.getAttribute('aria-hidden')).equals('true')
+        expect(look(panel).opacity).equals('0')
+        expect(look(panel).transition).includes('120ms')
+        blurs(panel, false)
+      }
+      expect(panels).deep.equals([true])
+      await wait(200)
+      expect(menus()).has.length(0)
+      expect(panels).deep.equals([true, false])
+    } finally {
+      restore()
+    }
+  })
+  it('turns back a web menu opened again while it leaves', async () => {
+    await mount(() => undefined)
+    await click('Swing in Play')
+    const main = button('Swing in Play outcomes')
+    await click('Swing in Play')
+    expect(onShow('[role="menu"]')).equals(null)
+    await click('Swing in Play')
+    expect(button('Swing in Play outcomes')).equals(main)
+    // Growing back, it is not still until it has grown.
+    blurs(main, false)
+    await wait(250)
+    expect(button('Swing in Play outcomes')).equals(main)
+    expect(look(main).opacity).equals('1')
+    blurs(main, true)
+  })
+  it('tells the screen of the menu and its panels in one update as it opens', async () => {
+    const seen: string[] = []
+    function Screen(): React.ReactElement {
+      const [menu, setMenu] = useState(false)
+      const [panels, setPanels] = useState(false)
+      seen.push(`${menu ? 'menu' : ''}${panels ? ' panels' : ''}`)
+      return (
+        <OutcomeControls
+          disabled={false}
+          onChoose={() => undefined}
+          onActive={setMenu}
+          onPanels={setPanels}
+        />
+      )
+    }
+    const node = document.createElement('div')
+    document.body.appendChild(node)
+    root = createRoot(node)
+    await act(async () => {
+      root!.render(<Screen />)
+    })
+    for (const label of ['Swing in Play', 'Bunt in Play']) {
+      seen.length = 0
+      await click(label)
+      expect(seen, label).deep.equals(['menu panels'])
+      await click(label)
+      expect(seen, label).deep.equals(['menu panels', ' panels'])
+      await wait(200)
+      expect(seen, label).deep.equals(['menu panels', ' panels', ''])
+    }
+    // Opened again while it leaves, it reports its panels gone once.
+    await click('Swing in Play')
+    await click('Swing in Play')
+    await click('Swing in Play')
+    expect(seen.at(-1)).equals('menu panels')
+    await click('Swing in Play')
+    await wait(200)
+    expect(seen.at(-1)).equals('')
+  })
+  it('takes back its report when it closes before a panel was drawn', async () => {
+    let active = false
+    let panels = false
+    const node = document.createElement('div')
+    document.body.appendChild(node)
+    root = createRoot(node)
+    let block: (on: boolean) => void = () => undefined
+    let remove: () => void = () => undefined
+    function Screen(): React.ReactElement | null {
+      const [disabled, setDisabled] = useState(false)
+      const [there, setThere] = useState(true)
+      const [menu, setMenu] = useState(false)
+      const [drawn, setDrawn] = useState(false)
+      block = setDisabled
+      remove = () => {
+        setThere(false)
+      }
+      active = menu
+      panels = drawn
+      return there ? (
+        <OutcomePicker
+          disabled={disabled}
+          onChoose={() => undefined}
+          onActive={setMenu}
+          onPanels={setDrawn}
+        />
+      ) : null
+    }
+    await act(async () => {
+      root!.render(<Screen />)
+    })
+    const send = (type: string, y: number): void => {
+      const event = new window.MouseEvent(type, {
+        bubbles: true,
+        button: 0,
+        clientX: 900,
+        clientY: y
+      })
+      Object.defineProperty(event, 'pointerId', { value: 1 })
+      button('Swing in Play').dispatchEvent(event)
+    }
+    const flick = async (then: () => void): Promise<void> => {
+      await act(async () => {
+        send('pointerdown', 800)
+        send('pointermove', 700)
+        then()
+      })
+    }
+    const ways: Record<string, () => void> = {
+      release: () => {
+        send('pointerup', 700)
+      },
+      cancel: () => {
+        send('pointercancel', 700)
+      },
+      'lost capture': () => {
+        send('lostpointercapture', 700)
+      },
+      disabled: () => {
+        flushSync(() => {
+          block(true)
+        })
+      }
+    }
+    for (const [way, then] of Object.entries(ways)) {
+      await flick(then)
+      await wait(200)
+      expect([active, panels], way).deep.equals([false, false])
+      expect(menus(), way).has.length(0)
+      await act(async () => {
+        block(false)
+      })
+    }
+    // It opens and reports as before after each of them.
+    await click('Swing in Play')
+    expect([active, panels]).deep.equals([true, true])
+    await click('Swing in Play')
+    await wait(200)
+    expect([active, panels]).deep.equals([false, false])
+    await flick(() => {
+      flushSync(remove)
+    })
+    expect(panels).equals(false)
+  })
+  it('draws nothing again while a drag moves along the row whose submenu is open', async () => {
+    let commits = 0
+    const node = document.createElement('div')
+    document.body.appendChild(node)
+    root = createRoot(node)
+    const { pointer, restore } = layOutMenu()
+    try {
+      await act(async () => {
+        root!.render(
+          <Profiler
+            id="menu"
+            onRender={() => {
+              commits++
+            }}
+          >
+            <OutcomePicker
+              disabled={false}
+              onChoose={() => undefined}
+              onActive={() => undefined}
+            />
+          </Profiler>
+        )
+      })
+      await pointer('pointerdown', [900, 800])
+      await pointer('pointermove', [900, 700])
+      await pointer('pointermove', 'Batter Out')
+      const placed = button('Batter Out options').style.top
+      const { top } = button('Swing in Play outcomes').getBoundingClientRect()
+      const middle = top + button('Batter Out').offsetTop + ROW / 2
+      await wait(250)
+      commits = 0
+      for (const [x, y] of [
+        [845, middle - 6],
+        [840, middle + 6],
+        [835, middle],
+        [830, middle + 3]
+      ])
+        await pointer('pointermove', [x, y])
+      expect(commits).equals(0)
+      expect(button('Batter Out options').style.top).equals(placed)
+      // Off the row and back on it, the submenu opens beside it again.
+      await pointer('pointermove', 'Single')
+      expect(onShow('[aria-label="Batter Out options"]')).equals(null)
+      await pointer('pointermove', 'Batter Out')
+      expect(button('Batter Out options').style.top).equals(placed)
+      await pointer('pointercancel', [900, 700])
+    } finally {
+      restore()
+    }
+  })
+  it('stops reporting its panels when it is taken off mid-exit', async () => {
+    const panels: boolean[] = []
+    const node = document.createElement('div')
+    document.body.appendChild(node)
+    root = createRoot(node)
+    await act(async () => {
+      root!.render(
+        <OutcomePicker
+          disabled={false}
+          onChoose={() => undefined}
+          onActive={() => undefined}
+          onPanels={drawn => panels.push(drawn)}
+        />
+      )
+    })
+    await click('Swing in Play')
+    await click('Swing in Play')
+    await act(async () => {
+      root!.unmount()
+    })
+    root = undefined
+    expect(panels).deep.equals([true, false])
+  })
+  it('keeps the phone menu’s modal up until its panels have left', async () => {
+    const chosen: string[] = []
+    const node = document.createElement('div')
+    document.body.appendChild(node)
+    root = createRoot(node)
+    await act(async () => {
+      root!.render(
+        <NativePicker
+          disabled={false}
+          onChoose={value => chosen.push(value)}
+          onActive={() => undefined}
+        />
+      )
+    })
+    await click('Swing in Play')
+    await click('Batter Out')
+    await click('Ground Out')
+    expect(chosen).deep.equals(['Ground Out'])
+    expect(onShow('[role="menu"]')).equals(null)
+    expect(menus()).has.length(2)
+    for (const panel of menus())
+      expect(getComputedStyle(panel).pointerEvents).equals('none')
+    await wait(400)
+    expect(menus()).has.length(0)
+    expect(document.querySelector('[aria-label="Dismiss outcomes"]')).equals(
+      null
+    )
+  })
+  it('on iOS holds back a sheet until the menu’s modal has been dismissed', async () => {
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
+    const presence = createModalPresence(0)
+    const node = document.createElement('div')
+    document.body.appendChild(node)
+    root = createRoot(node)
+    try {
+      await act(async () => {
+        root!.render(
+          <ModalPresenceProvider presence={presence}>
+            <GestureHandlerRootView>
+              <NativePicker
+                disabled={false}
+                onChoose={() => undefined}
+                onActive={() => undefined}
+              />
+            </GestureHandlerRootView>
+          </ModalPresenceProvider>
+        )
+      })
+      await click('Swing in Play')
+      expect(presence.claimed()).equals(true)
+      await click('Single')
+      expect(presence.claimed()).equals(true)
+      await wait(400)
+      expect(presence.claimed()).equals(false)
+      expect(menus()).has.length(0)
+    } finally {
+      Object.defineProperty(Platform, 'OS', os)
+    }
   })
 })

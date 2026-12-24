@@ -6,6 +6,7 @@ import { PerspectiveCamera } from 'three'
 
 import { applyAction } from '../../common/scoring/session'
 import { asGameState } from '../../common/scoring/state'
+import { allOnShow, onShow } from '../../test/onShow'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
 import { projectBases } from '../field/baseProjection'
@@ -22,7 +23,8 @@ let received: ScoringEvent[] = []
 async function render(
   state: ScoringState,
   anchor: { x: number; y: number } | null = null,
-  projection?: BaseProjection
+  projection?: BaseProjection,
+  shown = true
 ): Promise<void> {
   if (root == null) {
     const host = document.createElement('div')
@@ -32,9 +34,11 @@ async function render(
   await act(async () => {
     root!.render(
       <RunnerControls
-        state={state}
+        // A new state each time, as the reducer makes: tests change theirs in place.
+        state={{ ...state }}
         anchor={anchor}
         projection={projection}
+        shown={shown}
         dispatch={event => {
           received.push(event)
         }}
@@ -43,7 +47,7 @@ async function render(
   })
 }
 async function click(label: string): Promise<void> {
-  const node = document.querySelector<HTMLElement>(`[aria-label="${label}"]`)
+  const node = onShow(`[aria-label="${label}"]`)
   expect(node, label).not.equals(null)
   await act(async () => {
     node!.click()
@@ -109,11 +113,7 @@ describe('runner decisions', function () {
         bottomExtension: 112
       })
       await render(state, null, projectBases(camera, width, height))
-      const groups = Array.from(
-        document.querySelectorAll<HTMLElement>(
-          '[aria-label^="Fielder\'s choice decision for"]'
-        )
-      )
+      const groups = allOnShow('[aria-label^="Fielder\'s choice decision for"]')
       expect(groups).length(3)
       expect(groups.every(group => group.style.flexDirection === 'row')).equals(
         true
@@ -153,11 +153,7 @@ describe('runner decisions', function () {
       height: 900,
       bases: [0, 1, 2, 3].map(() => ({ x: 600, y: 750 }))
     })
-    const cards = Array.from(
-      document.querySelectorAll<HTMLElement>(
-        '[aria-label^="Fielder\'s choice decision for"]'
-      )
-    )
+    const cards = allOnShow('[aria-label^="Fielder\'s choice decision for"]')
     expect(cards).length(2)
     expect(cards.every(card => card.style.position === 'absolute')).equals(true)
     expect(
@@ -213,11 +209,7 @@ describe('runner decisions', function () {
     })
     const projection = projectBases(camera, width, height)
     await render(state, null, projection)
-    const cards = Array.from(
-      document.querySelectorAll<HTMLElement>(
-        '[aria-label^="Fielder\'s choice decision for"]'
-      )
-    )
+    const cards = allOnShow('[aria-label^="Fielder\'s choice decision for"]')
     expect(cards).length(3)
     expect(cards.every(card => card.style.position === 'absolute')).equals(true)
     expect(parseFloat(cards[0].style.top) + 44).lessThan(projection.heads![2].y)
@@ -250,12 +242,12 @@ describe('runner decisions', function () {
     const receiver = state.session.gameData.players[13].fullName
     await render(state)
     expect(document.body.textContent).contains('Who put out Player 6?')
-    const title = Array.from(document.querySelectorAll<HTMLElement>('*')).find(
+    const title = allOnShow('*').find(
       node =>
         node.childNodes.length === 1 &&
         node.textContent === 'Who put out Player 6?'
     )!
-    const optionText = document.querySelector<HTMLElement>(
+    const optionText = onShow(
       `[aria-label="Putout by ${fielder}, fielded ball"]`
     )!.firstElementChild!
     expect(getComputedStyle(optionText).color).equals(
@@ -290,11 +282,9 @@ describe('runner decisions', function () {
       putout: 1
     }
     await render(state)
-    expect(
-      document.querySelector(
-        `[aria-label="Putout by ${fielder}, fielded ball"]`
-      )
-    ).equals(null)
+    expect(onShow(`[aria-label="Putout by ${fielder}, fielded ball"]`)).equals(
+      null
+    )
     await click(`Putout by ${receiver}, catch 1`)
     expect(received.at(-1)).deep.equals({
       type: 'CHOICE_DECIDE',
@@ -333,11 +323,9 @@ describe('runner decisions', function () {
     await render(state, null, projection)
     const name = (id: number): string =>
       state.session.gameData.players[id].fullName
-    expect(
-      document.querySelectorAll(
-        '[aria-label^="Fielder\'s choice decision for"]'
-      )
-    ).length(3)
+    expect(allOnShow('[aria-label^="Fielder\'s choice decision for"]')).length(
+      3
+    )
     for (const id of [6, 7, 8]) {
       await click(`Safe ${name(id)}`)
       expect(received.at(-1)).deep.equals({
@@ -354,7 +342,7 @@ describe('runner decisions', function () {
         generation: 0
       })
     }
-    expect(document.querySelector(`[aria-label="Out ${name(1)}"]`)).equals(null)
+    expect(onShow(`[aria-label="Out ${name(1)}"]`)).equals(null)
     await render(state, null, {
       width: 1200,
       height: 900,
@@ -365,7 +353,7 @@ describe('runner decisions', function () {
         { x: 300, y: 550 }
       ]
     })
-    const home = document.querySelector<HTMLElement>(
+    const home = onShow(
       `[aria-label="Fielder's choice decision for ${name(8)}"]`
     )!
     expect(parseFloat(home.style.top)).lessThan(700)
@@ -375,11 +363,9 @@ describe('runner decisions', function () {
       height: 292,
       bases: [0, 1, 2, 3].map(() => ({ x: 284, y: 146 }))
     })
-    expect(
-      document.querySelectorAll(
-        '[aria-label^="Fielder\'s choice decision for"]'
-      )
-    ).length(3)
+    expect(allOnShow('[aria-label^="Fielder\'s choice decision for"]')).length(
+      3
+    )
     await click(`Safe ${name(8)}`)
     expect(received.at(-1)).deep.equals({
       type: 'CHOICE_DECIDE',
@@ -389,18 +375,14 @@ describe('runner decisions', function () {
     })
     state.pendingPlay.fieldersChoice!.runners[0].decision = 'safe'
     await render(state, null, projection)
-    expect(
-      document.querySelectorAll(
-        '[aria-label^="Fielder\'s choice decision for"]'
-      )
-    ).length(2)
+    expect(allOnShow('[aria-label^="Fielder\'s choice decision for"]')).length(
+      2
+    )
     state.phase = 'runnerMovement'
     await render(state)
-    expect(
-      document.querySelectorAll(
-        '[aria-label^="Fielder\'s choice decision for"]'
-      )
-    ).length(0)
+    expect(allOnShow('[aria-label^="Fielder\'s choice decision for"]')).length(
+      0
+    )
   })
   it('offers previous or separate error attribution and cancellation', async () => {
     const state = initial()
@@ -485,9 +467,9 @@ describe('runner decisions', function () {
     )
     state.runnerAction!.reason = 'Passed Ball'
     await render(state)
-    expect(
-      document.querySelector('[aria-label="NO"]')?.getAttribute('aria-disabled')
-    ).equals('true')
+    expect(onShow('[aria-label="NO"]')?.getAttribute('aria-disabled')).equals(
+      'true'
+    )
     expect(document.body.textContent).includes(
       'Finish the current play before adding another pitch.'
     )
@@ -514,7 +496,7 @@ describe('runner decisions', function () {
     )
     await render(state)
     for (const label of ['Safe', 'Out']) {
-      const button = document.querySelector(`[aria-label="${label}"]`)!
+      const button = onShow(`[aria-label="${label}"]`)!
       expect(button.textContent).equals(label)
     }
     await click('Safe')
@@ -528,7 +510,7 @@ describe('runner decisions', function () {
     state.session.pending!.movements.find(move => move.playerId === 4)!.force =
       true
     await render(state)
-    expect(document.querySelector('[aria-label="Back"]')).equals(null)
+    expect(onShow('[aria-label="Back"]')).equals(null)
   })
   it('shares transparent home placement with FC while keeping dragged-runner placement unchanged', async function () {
     const projection: BaseProjection = {
@@ -545,9 +527,7 @@ describe('runner decisions', function () {
     state.phase = 'homeDecision'
     state.session.homeQueue = [8]
     await render(state, null, projection)
-    const home = document.querySelector<HTMLElement>(
-      '[aria-label="Home plate decision for Player 8"]'
-    )!
+    const home = onShow('[aria-label="Home plate decision for Player 8"]')!
     const frame = homeDecisionFrame(projection, null, false)!
     expect(home.style.left).equals(`${frame.left}px`)
     expect(home.style.top).equals(`${frame.top}px`)
@@ -566,7 +546,7 @@ describe('runner decisions', function () {
       }
     }
     await render(state, null, projection)
-    const choice = document.querySelector<HTMLElement>(
+    const choice = onShow(
       '[aria-label="Fielder\'s choice decision for Player 8"]'
     )!
     expect(choice.style.left).equals(homeLeft)
@@ -581,16 +561,12 @@ describe('runner decisions', function () {
       returnPhase: 'ready'
     }
     await render(state, null, projection)
-    const drag = document.querySelector<HTMLElement>(
-      '[aria-label="Runner decision for Player 8"]'
-    )!
+    const drag = onShow('[aria-label="Runner decision for Player 8"]')!
     expect(drag.style.width).equals('130px')
     expect(drag.style.left).equals('217px')
     expect(drag.style.top).equals('247px')
     expect(drag.textContent).contains('Player 8')
-    expect(document.querySelector('[aria-label="Safe"]')!.textContent).equals(
-      'SafeAt Home'
-    )
+    expect(onShow('[aria-label="Safe"]')!.textContent).equals('SafeAt Home')
   })
   it('waits for the first field projection rather than displaying floating FC cards', async function () {
     const state = initial()
@@ -605,9 +581,9 @@ describe('runner decisions', function () {
       }
     }
     await render(state)
-    expect(
-      document.querySelector('[aria-label^="Fielder\'s choice decision for"]')
-    ).equals(null)
+    expect(onShow('[aria-label^="Fielder\'s choice decision for"]')).equals(
+      null
+    )
   })
   it('identifies each automatic destination below Safe and Out', async () => {
     for (const [base, subtitle] of [
@@ -627,7 +603,7 @@ describe('runner decisions', function () {
       }
       await render(state)
       for (const label of ['Safe', 'Out']) {
-        const button = document.querySelector(`[aria-label="${label}"]`)!
+        const button = onShow(`[aria-label="${label}"]`)!
         expect(button.textContent).equals(label + subtitle)
         expect(getComputedStyle(button.lastElementChild!).fontSize).equals(
           '10.5px'
@@ -694,9 +670,7 @@ describe('runner decisions', function () {
     state = scoringReducer(state, { type: 'RUNNER_PROPOSE', id: 2, to: 1 })
     state.runnerAction!.origin = 'current'
     await render(state)
-    expect(document.querySelector('[aria-label="Safe from Pickoff"]')).equals(
-      null
-    )
+    expect(onShow('[aria-label="Safe from Pickoff"]')).equals(null)
     await click('Out')
     state = scoringReducer(state, { type: 'RUNNER_DECIDE', decision: 'out' })
     state = scoringReducer(state, {
@@ -706,9 +680,9 @@ describe('runner decisions', function () {
       generation: 0
     })
     await render(state)
-    expect(document.querySelector('[aria-label="Done"]')).equals(null)
+    expect(onShow('[aria-label="Done"]')).equals(null)
     await render(initial())
-    expect(document.querySelector('[aria-label="Done"]')).equals(null)
+    expect(onShow('[aria-label="Done"]')).equals(null)
   })
   for (const homeFirst of [false, true])
     it(`keeps Safe at home available on a ground double play, home answered ${homeFirst ? 'first' : 'last'}`, async function () {
@@ -742,7 +716,7 @@ describe('runner decisions', function () {
           height: 720,
           bases: [0, 1, 2, 3].map(() => ({ x: 200, y: 400 }))
         })
-        const node = document.querySelector(`[aria-label="${choice}"]`)
+        const node = onShow(`[aria-label="${choice}"]`)
         expect(node, choice).not.equals(null)
         expect(node!.getAttribute('aria-disabled'), choice).not.equals('true')
         received = []
@@ -790,15 +764,9 @@ describe('runner decisions', function () {
     const projection = projectBases(camera, width, height)
     // Nothing floats before the field is measured.
     await render(state)
-    expect(
-      document.querySelector('[aria-label^="Pushed runner decision for"]')
-    ).equals(null)
+    expect(onShow('[aria-label^="Pushed runner decision for"]')).equals(null)
     await render(state, null, projection)
-    const cards = Array.from(
-      document.querySelectorAll<HTMLElement>(
-        '[aria-label^="Pushed runner decision for"]'
-      )
-    )
+    const cards = allOnShow('[aria-label^="Pushed runner decision for"]')
     expect(cards).length(2)
     expect(cards.map(card => card.textContent)).deep.equals([
       'SafeOutBack',
@@ -811,7 +779,7 @@ describe('runner decisions', function () {
       )
     }
     const back = (id: number): HTMLElement =>
-      document.querySelector<HTMLElement>(`[aria-label="Back Player ${id}"]`)!
+      onShow(`[aria-label="Back Player ${id}"]`)!
     // The runner behind the runner pushed to 3rd was safe: no Back.
     expect(back(3).getAttribute('aria-disabled')).equals('true')
     expect(back(4).getAttribute('aria-disabled')).equals('true')
@@ -834,9 +802,7 @@ describe('runner decisions', function () {
     // Once the runner behind him is out, Back is open to the lead runner.
     state.runnerChain!.pushed[0].decision = 'out'
     await render(state, null, projection)
-    expect(
-      document.querySelectorAll('[aria-label^="Pushed runner decision for"]')
-    ).length(1)
+    expect(allOnShow('[aria-label^="Pushed runner decision for"]')).length(1)
     expect(back(4).getAttribute('aria-disabled')).not.equals('true')
     received = []
     await click('Back Player 4')
@@ -848,5 +814,209 @@ describe('runner decisions', function () {
         generation: state.generation
       }
     ])
+  })
+
+  const field: BaseProjection = {
+    width: 800,
+    height: 700,
+    bases: [
+      { x: 400, y: 500 },
+      { x: 600, y: 350 },
+      { x: 400, y: 200 },
+      { x: 200, y: 350 }
+    ]
+  }
+  /** Every pop-up drawn, on show or leaving. */
+  const drawn = (): HTMLElement[] => [
+    ...document.querySelectorAll<HTMLElement>('[aria-label*=" decision for "]')
+  ]
+  it("keeps third's pop-up clear of second's on a phone, and still once second is answered", async function () {
+    const state = relay()
+    const phone: BaseProjection = {
+      width: 375,
+      height: 553,
+      bases: [
+        { x: 187.5, y: 320 },
+        { x: 300, y: 286 },
+        { x: 187.5, y: 240 },
+        { x: 132, y: 286 }
+      ]
+    }
+    await render(state, null, phone)
+    const place = (id: number): number[] => {
+      const { left, top, width } = onShow(
+        `[aria-label="Pushed runner decision for Player ${id}"]`
+      )!.style
+      return [left, top, width].map(parseFloat)
+    }
+    const second = place(2)
+    const third = place(3)
+    expect(second).deep.equals([77.5, 188, 220])
+    expect(third).deep.equals([32, 240, 68])
+    state.runnerChain!.pushed.find(runner => runner.to === 2)!.decision = 'safe'
+    await render(state, null, phone)
+    expect(place(3)).deep.equals(third)
+  })
+  const leaving = (): HTMLElement[] =>
+    drawn().filter(node => node.getAttribute('aria-hidden') === 'true')
+  /** Where a pop-up grows from, on the field. */
+  const origin = (node: HTMLElement): { x: number; y: number } => {
+    const [x, y] = (
+      node.firstElementChild as HTMLElement
+    ).style.transformOrigin.split(' ')
+    return {
+      x: parseFloat(node.style.left) + parseFloat(x),
+      y: parseFloat(node.style.top) + parseFloat(y)
+    }
+  }
+  const wait = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+  /** Both runners of a 1-2-3 waiting to be answered, at 2nd and 3rd. */
+  const relay = (): ScoringState => {
+    let state = initial()
+    for (const [index, base] of (
+      ['first', 'second', 'third'] as const
+    ).entries())
+      state.session.liveData.linescore.offense[base] = playerRef(
+        state.session,
+        index + 2
+      )
+    state = scoringReducer(state, {
+      type: 'DOUBLE_PLAY',
+      kind: '1-2-3',
+      contactKind: 'swing'
+    })
+    state = completeMotions(
+      scoringReducer(state, {
+        type: 'TRAJECTORY',
+        angle: 5,
+        generation: state.generation,
+        dragged: true
+      })
+    )
+    expect(state.phase).equals('chainDecision')
+    return state
+  }
+  const answer = (
+    state: ScoringState,
+    id: number,
+    decision: 'safe' | 'out' | 'back'
+  ): ScoringState =>
+    completeMotions(
+      scoringReducer(state, {
+        type: 'CHAIN_DECIDE',
+        id,
+        decision,
+        generation: state.generation
+      })
+    )
+
+  it('grows each pop-up from its runner’s base, and lets an answered one leave alone', async function () {
+    let state = relay()
+    await render(state, null, field)
+    expect(allOnShow('[aria-label*=" decision for "]').map(origin)).deep.equals(
+      [field.bases[2], field.bases[3]]
+    )
+    // One answered before its first frame was never seen, and just goes.
+    await wait(200)
+    state = answer(state, 2, 'back')
+    await render(state, null, field)
+    expect(leaving().map(origin)).deep.equals([field.bases[2]])
+    expect(getComputedStyle(leaving()[0]).pointerEvents).equals('none')
+    // The other answers while it goes.
+    received = []
+    await click('Safe Player 3')
+    state = answer(state, 3, 'safe')
+    expect(state.phase).equals('correctionWindow')
+    // The last one leaves after its chain has closed.
+    await render(state, null, field)
+    expect(allOnShow('[aria-label*=" decision for "]')).length(0)
+    expect(leaving().map(origin)).deep.include(field.bases[3])
+    await wait(400)
+    expect(drawn()).length(0)
+  })
+
+  it('shrinks a choice still waiting at home away and grows it in its new place, never jumping', async function () {
+    const waiting = initial()
+    waiting.phase = 'fieldersChoice'
+    waiting.pendingPlay = {
+      outcome: "Fielder's Choice",
+      trajectoryAccepted: true,
+      fieldersChoice: {
+        route: [{ id: 15, point: { x: 0, z: -25 } }],
+        runners: [
+          { playerId: 7, from: 2, to: 4 },
+          { playerId: 8, from: 3, to: 4 }
+        ],
+        calls: []
+      }
+    }
+    const lead = (nodes: HTMLElement[]): HTMLElement[] =>
+      nodes.filter(node => node.getAttribute('aria-label')!.endsWith('8'))
+    await render(waiting, null, field)
+    await wait(200)
+    const [before] = lead(drawn())
+    const place = { top: before.style.top, width: before.style.width }
+    const answered = structuredClone(waiting)
+    answered.pendingPlay!.fieldersChoice!.runners[0].decision = 'safe'
+    await render(answered, null, field)
+    // The one drawn stays where it was as it goes, and another comes.
+    expect(leaving()).length(2)
+    expect(before.getAttribute('aria-hidden')).equals('true')
+    expect({ top: before.style.top, width: before.style.width }).deep.equals(
+      place
+    )
+    const [after, ...others] = lead(allOnShow('[aria-label*=" decision for "]'))
+    expect(others).length(0)
+    expect(after.style.width).not.equals(place.width)
+    expect(origin(after)).deep.equals(field.bases[0])
+    await wait(400)
+    expect(drawn()).deep.equals([after])
+  })
+
+  it('takes every pop-up away for an Out, and Undo brings the unanswered back', async function () {
+    const state = relay()
+    await render(state, null, field)
+    await wait(200)
+    const out = answer(answer(state, 3, 'safe'), 2, 'out')
+    await render(out, null, field)
+    expect(allOnShow('[aria-label*=" decision for "]')).length(0)
+    expect(leaving()).length(2)
+    const undone = scoringReducer(out, { type: 'UNDO' })
+    await render(undone, null, field)
+    expect(allOnShow('[aria-label*=" decision for "]')).length(1)
+    expect(onShow('[aria-label="Safe Player 2"]')).not.equals(null)
+  })
+
+  it('hides its pop-ups, taking no touch, while something takes over, and returns them', async function () {
+    const state = relay()
+    await render(state, null, field)
+    await wait(200)
+    await render(state, null, field, false)
+    expect(leaving()).length(2)
+    await wait(400)
+    expect(drawn()).length(0)
+    await render(state, null, field)
+    expect(allOnShow('[aria-label*=" decision for "]')).length(2)
+  })
+
+  it('grows the floating Cancel from its own centre and lets it leave there', async function () {
+    const state = { ...initial(), phase: 'runnerError' as const }
+    await render(state)
+    const cancel = onShow('[aria-label="Cancel"]')!
+    await click('Cancel')
+    expect(received.at(-1)).deep.equals({ type: 'RUNNER_CANCEL' })
+    await render(initial())
+    expect(onShow('[aria-label="Cancel"]')).equals(null)
+    const group = cancel.closest<HTMLElement>('[aria-hidden="true"]')!
+    expect(getComputedStyle(group).pointerEvents).equals('none')
+    expect(
+      (group.firstElementChild as HTMLElement).style.transformOrigin
+    ).includes('50% 50%')
+    await wait(400)
+    expect(document.querySelector('[aria-label="Cancel"]')).equals(null)
   })
 })

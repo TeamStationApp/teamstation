@@ -123,12 +123,22 @@ export interface PendingPlay {
   trajectoryAccepted: boolean
 }
 export interface MotionCommand {
-  purpose?: 'approachFirst'
+  /**
+   * `answer` is a runner called Out or sent Back by his answer, or coming
+   * back when an Undo takes that or a double play back. The answer is already
+   * stored, so the screen asks its next question while he moves.
+   */
+  purpose?: 'approachFirst' | 'answer'
   /**
    * A runner waiting for a later beat of a dictated sentence: drawn at his
    * first point, not moved, until his beat starts and replaces this.
    */
   held?: boolean
+  /**
+   * A runner the game has no place for any more (an override took him off),
+   * on his way to the dugout: no step waits for him.
+   */
+  leaving?: boolean
   id: string
   generation: number
   playerId: number
@@ -188,6 +198,12 @@ export interface ScoringSnapshot {
   runnerChain?: RunnerChain
 
   motions: MotionCommand[]
+  /**
+   * The fielders a double play moved run to their places in this state from
+   * where they are drawn: it has just closed, or an Undo reopened it or took
+   * its relay back. The next accepted step drops it.
+   */
+  fieldersReturn?: boolean
   runnerAction: RunnerAction | null
   correctionWindow: CorrectionWindow | null
   session: ScoringSessionState

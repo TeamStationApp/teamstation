@@ -9,10 +9,12 @@ import {
   catcherSpot,
   clampToField,
   createPlayers,
+  drawnAs,
   type FieldPlayer,
   locomotionSpeed,
   nextBase,
-  setDestination
+  setDestination,
+  takeUp
 } from './fieldModel'
 import { PLAYER_SCALE } from './playerPresentation'
 import { SCORING_SPEED } from './scoringSpeed'
@@ -202,6 +204,72 @@ describe('field locomotion', function () {
   })
 })
 
+describe('a fielder going back to his place', function () {
+  /** `id` in his place, going on from (`x`, `z`), where he faced `heading`. */
+  const goingBack = (
+    id: string,
+    x: number,
+    z: number,
+    heading: number
+  ): FieldPlayer => {
+    const player = createPlayers().find(item => item.id === id)!
+    const old = { ...player, position: { x, z }, heading, drawn: true }
+    const back = drawnAs(player, old)
+    takeUp(back, old)
+    return back
+  }
+  /** The angle between two headings. */
+  const apart = (a: number, b: number): number =>
+    Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)))
+  /** Runs him there at 60 Hz, and lists the headings he was drawn with. */
+  const run = (player: FieldPlayer): number[] => {
+    const headings = [player.heading]
+    for (let frame = 0; frame < 600; frame++) {
+      advancePlayer(player, 1 / 60)
+      headings.push(player.heading)
+      if (player.speed === 0) break
+    }
+    return headings
+  }
+
+  it('runs facing the way he goes, and stands there as he always does', function () {
+    const first = goingBack('1B', BASES[1].x, BASES[1].z, -2)
+    const { target } = first
+    const way = Math.atan2(target.x - BASES[1].x, target.z - BASES[1].z)
+    const headings = run(first)
+    expect(headings[0], 'where he was drawn').equals(-2)
+    expect(
+      Math.min(...headings.map(heading => apart(heading, way))),
+      'the way he runs'
+    ).lessThan(0.05)
+    expect(first.position).deep.equals(target)
+    expect(first.heading).equals(0)
+    expect(first).not.have.property('facing')
+  })
+  it('turns over his last strides, not at once when he is there', function () {
+    const headings = run(goingBack('SS', 0, BASES[2].z, 3))
+    expect(apart(headings.at(-2)!, 0)).lessThan(0.1)
+  })
+  it('turns the catcher back toward the field', function () {
+    const catcher = goingBack('C', BASES[1].x, BASES[1].z, 0.5)
+    run(catcher)
+    expect(catcher.heading).equals(Math.PI)
+  })
+  it('keeps how he stands when he is drawn again on the way', function () {
+    const once = goingBack('3B', BASES[3].x, BASES[3].z, 1)
+    advancePlayer(once, 1 / 60)
+    const again = drawnAs({ ...once }, once)
+    expect(again.heading).equals(once.heading)
+    run(again)
+    expect(again.heading).equals(0)
+  })
+  it('leaves a runner facing the way he ran', function () {
+    const runner = goingBack('R1', BASES[2].x, BASES[2].z, 1)
+    expect(runner).not.have.property('facing')
+    run(runner)
+    expect(runner.heading).not.equals(0)
+  })
+})
 describe('where the catcher is', function () {
   it('is the catcher’s own spot, or behind the plate when nobody is there', function () {
     const players = createPlayers()

@@ -18,6 +18,7 @@ import { setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { stubFieldInsets } from '../../test/fieldInsetsStub'
 import { mintedRosterEntry } from '../../test/mintedRosterEntry'
+import { onShow } from '../../test/onShow'
 import {
   priorRunnerFixture,
   priorRunnerRoster
@@ -327,6 +328,86 @@ describe('scoring screen field wiring', function () {
       })
       node.remove()
     }
+  })
+
+  it('keeps the outcome menu above the field until its panels have left, the field taking input at once', async function () {
+    await mount()
+    const press = async (label: string): Promise<void> => {
+      await step(() => {
+        onShow(`[aria-label="${label}"]`)!.click()
+      })
+    }
+    expect(props().controlsAbove).equals(false)
+    await press('Swing in Play')
+    expect(props().controlsAbove).equals(true)
+    const panel = onShow('[aria-label="Swing in Play outcomes"]')!
+    const { right, bottom } = panel.style
+    await press('Single')
+    // The choice is in and the field asks for the fielder, while the panel
+    // shrinks where it stood.
+    expect(props().summary).includes('Tap or drag a player to where the ball')
+    expect(field().interaction?.selectableIds).not.deep.equals([])
+    expect(props().controlsAbove).equals(true)
+    expect(panel.isConnected).equals(true)
+    expect([panel.style.right, panel.style.bottom]).deep.equals([right, bottom])
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
+    expect(panel.isConnected).equals(false)
+    expect(props().controlsAbove).equals(false)
+  })
+
+  it('hides a runner’s pop-up behind a menu and brings it back', async function () {
+    const live = ScoringSession.start(
+      memoryStore(),
+      'g1',
+      scoringSession(gameFixture)
+    )
+    live.apply({ type: 'gameFlow', kind: 'placeRunner', runner: 2, base: '1B' })
+    live.apply({ type: 'gameFlow', kind: 'placeRunner', runner: 3, base: '2B' })
+    await mount({ open: async () => live })
+    const press = async (label: string): Promise<void> => {
+      await step(() => {
+        onShow(`[aria-label="${label}"]`)!.click()
+      })
+    }
+    await step(() =>
+      field().onBaseProjection?.({
+        width: 390,
+        height: 844,
+        bases: [
+          { x: 195, y: 580 },
+          { x: 280, y: 450 },
+          { x: 195, y: 360 },
+          { x: 110, y: 450 }
+        ]
+      })
+    )
+    await press('Swing in Play')
+    await press('Double Play')
+    await press('6-4-3')
+    await step(() =>
+      field().onTrajectoryAccepted?.(5, field().interaction!.generation, true)
+    )
+    await settle()
+    const popUp = '[aria-label^="Pushed runner decision for"]'
+    expect(onShow(popUp)).not.equals(null)
+    await step(() => {
+      props().onMenu()
+    })
+    expect(onShow(popUp)).equals(null)
+    // Still leaving, unless the menu took longer than that to draw.
+    for (const leaving of document.querySelectorAll(popUp))
+      expect(getComputedStyle(leaving).pointerEvents).equals('none')
+    await step(() => {
+      props().onMenu()
+    })
+    expect(onShow(popUp)).not.equals(null)
+    // Answered, it goes for good.
+    await press('Back Player 3')
+    expect(onShow(popUp)).equals(null)
+    await settle()
+    expect(baseIds(live.state)).deep.equals([null, 3, null])
   })
 
   it('labels the bases a Caught out may tag, only while it waits for the drop', async function () {

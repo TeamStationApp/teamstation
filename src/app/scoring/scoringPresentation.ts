@@ -12,7 +12,7 @@ import {
 import { SCORING_SPEED } from '../field/scoringSpeed'
 import { fieldPlayersFor, withStandIns } from './fieldAdapter'
 import type { ContactKind } from './scoringContract'
-import { scoringFieldPlayers } from './scoringMotion'
+import { answersDone, scoringFieldPlayers } from './scoringMotion'
 import type { FielderRef, ScoringState } from './scoringTypes'
 export type PitchKind = 'ball' | 'called' | 'swing' | 'foul'
 export interface Point3 extends GroundPoint {
@@ -176,6 +176,13 @@ export interface ThrowSequence {
   from: Point3
   to: Point3
   unassisted: boolean
+  /** The runner runs to the base during the throw, though it is no tag. */
+  runs?: true
+  /**
+   * Where the receiver is drawn as the throw starts: he runs from here to the
+   * base and arrives with the ball. Without it he is on the base at once.
+   */
+  receiverFrom?: GroundPoint
   holderOrigin: GroundPoint
   runnerFrom: GroundPoint
   throwSide: 'R' | 'L'
@@ -254,6 +261,10 @@ export interface ThrowParts {
   final: boolean
   /** A late defensive relay may continue after its carrier has scored. */
   safe?: boolean
+  /** The runner runs to the base during the throw (`ThrowSequence.runs`). */
+  runs?: boolean
+  /** The receiver runs to the base from where he stands (`receiverFrom`). */
+  receiverRuns?: boolean
 }
 export function throwSequence(
   state: ScoringState,
@@ -266,13 +277,15 @@ export function throwSequence(
     runner.target = { ...runnerPoint }
     runner.batting = false
   }
+  let receiverFrom: GroundPoint | undefined
   for (const player of players) {
     if (fielderKey(player) === thrower) {
       player.position = { ...from }
       player.target = { ...from }
     } else if (fielderKey(player) === receiver) {
-      player.position = { ...to }
-      player.target = { ...to }
+      if (parts.receiverRuns === true) receiverFrom = { ...player.position }
+      player.position = { ...(receiverFrom ?? to) }
+      player.target = { ...player.position }
     }
   }
   const unassisted = final
@@ -293,6 +306,8 @@ export function throwSequence(
     receiver,
     runner: parts.runner,
     ...(parts.safe === true ? { safe: true } : {}),
+    ...(parts.runs === true ? { runs: true as const } : {}),
+    ...(receiverFrom == null ? {} : { receiverFrom }),
     holderOrigin: { ...from },
     runnerFrom: { ...runnerPoint },
     throwSide,
@@ -307,14 +322,18 @@ export function throwPresentation(
   state: ScoringState,
   receiver: FielderRef,
   point?: GroundPoint,
-  final = false
+  final = false,
+  running: Pick<ThrowParts, 'runs' | 'receiverRuns'> = {}
 ): ThrowSequence {
   const action = state.runnerAction!
-  const field = scoringFieldPlayers(state)
+  // Everyone where he ends up: a runner still on an answer's motion goes on
+  // with it through the picture (`scoringFieldPlayers`).
+  const field = scoringFieldPlayers(answersDone(state))
   const players = withStandIns(field, state.session, [receiver]).map(
     player => ({
       ...player,
       motion: undefined,
+      ...(player.motion == null ? {} : { motionId: player.motion.id }),
       suppressed: false,
       hasBall: false
     })
@@ -345,7 +364,8 @@ export function throwPresentation(
     from,
     to,
     runnerPoint,
-    final
+    final,
+    ...running
   })
 }
 /** How long a ball off the wall takes to drop and come back. */

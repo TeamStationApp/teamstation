@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { View } from 'react-native'
 
 import type { DoublePlayKind } from './doublePlay'
@@ -12,6 +12,7 @@ export function OutcomeControls({
   onActive,
   onChoose,
   onDoublePlay,
+  onPanels,
   ...props
 }: Omit<OutcomePickerProps, 'onChoose' | 'onDoublePlay' | 'contactKind'> & {
   onChoose: (outcome: Outcome, contactKind: ContactKind) => void
@@ -22,6 +23,25 @@ export function OutcomeControls({
   useEffect(() => {
     onActive(active != null)
   }, [active, onActive])
+  // One menu's panels may still be leaving as the other's come.
+  const [drawn, setDrawn] = useState<readonly ContactKind[]>([])
+  const report = useCallback((kind: ContactKind, on: boolean) => {
+    setDrawn(kinds =>
+      on === kinds.includes(kind)
+        ? kinds
+        : on
+          ? [...kinds, kind]
+          : kinds.filter(other => other !== kind)
+    )
+  }, [])
+  const panels = drawn.length > 0
+  useEffect(() => {
+    if (!panels) return
+    onPanels?.(true)
+    return () => {
+      onPanels?.(false)
+    }
+  }, [panels, onPanels])
   return (
     <View style={{ gap: CONTROL_GAP, height: CONTROL_DECK_HEIGHT }}>
       {(['bunt', 'swing'] as const).map(kind => (
@@ -34,6 +54,9 @@ export function OutcomeControls({
             setActive(current =>
               value ? kind : current === kind ? undefined : current
             )
+          }}
+          onPanels={on => {
+            report(kind, on)
           }}
           onChoose={outcome => {
             onChoose(outcome, kind)

@@ -3,7 +3,6 @@ import { expect } from 'chai'
 import { runnerTargets } from '../../../../src/app/scoring/runnerDrag'
 import { tapPoint } from '../../../rigs/tapPoint'
 import type { ScoringField } from './runnerField'
-import { plateOf } from './runnerObservations'
 
 /**
  * A runner dragged one base toward a base another runner holds pushes that
@@ -28,6 +27,33 @@ interface Stroke {
 }
 
 /**
+ * The page script that keeps where `position`'s nameplate is on every frame,
+ * and when the pointer went down, until `window.__plateSamples` is called.
+ */
+const plateSampler = (position: string): string => `(() => {
+  const seen = []
+  let pressed = null
+  let on = true
+  const press = () => {
+    if (pressed == null) pressed = performance.now()
+  }
+  window.addEventListener('pointerdown', press, true)
+  const frame = () => {
+    if (!on) return
+    const node = document.querySelector('[data-nameplate][data-position="${position}"]')
+    const r = node == null ? null : node.getBoundingClientRect()
+    seen.push({ t: performance.now(), plate: r == null ? null : { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
+    requestAnimationFrame(frame)
+  }
+  window.__plateSamples = () => {
+    on = false
+    window.removeEventListener('pointerdown', press, true)
+    return { pressed, seen }
+  }
+  frame()
+})()`
+
+/**
  * One slow stroke through `points` with nothing else pressed, recorded from
  * `recordingStart` (Date.now() when the recording began): when it reached
  * each point, by the rule `dragPath` shares its duration by, and on the
@@ -47,25 +73,12 @@ export async function stroke(
       Math.hypot(at.x - points[index].x, at.y - points[index].y)
     )
   const total = legs.reduce((sum, leg) => sum + leg, 0)
-  const samples: Stroke['samples'] = []
-  const running = { done: false }
-  const sampling = (async () => {
-    if (!field.web || watch == null) return
-    while (!running.done) {
-      samples.push({
-        t: (Date.now() - recordingStart) / 1000,
-        plate: await plateOf(field, watch)
-      })
-      await field.app.web!.page.evaluate(async () => {
-        await new Promise<void>(resolve =>
-          requestAnimationFrame(() => {
-            resolve()
-          })
-        )
-      })
-    }
-  })()
+  // Sampled in the page: Mason runs one step at a time, so nothing can be read
+  // through it while the stroke is under way.
+  const sampled = field.web && watch != null
+  if (sampled) await field.page!.evaluate(plateSampler(watch))
   const start = (Date.now() - recordingStart) / 1000
+  let samples: Stroke['samples'] = []
   try {
     await field.m.dragPath({
       points: points.map(point),
@@ -73,8 +86,17 @@ export async function stroke(
       duration
     })
   } finally {
-    running.done = true
-    await sampling
+    if (sampled) {
+      const { pressed, seen } = (await field.page!.evaluate(
+        'window.__plateSamples()'
+      )) as { pressed: number | null; seen: Stroke['samples'] }
+      // The page's clock is another machine's: both start at the press.
+      if (pressed != null)
+        samples = seen.map(({ t, plate }) => ({
+          t: start + (t - pressed) / 1000,
+          plate
+        }))
+    }
   }
   let along = 0
   const at = [start + holdDuration / 1000]
