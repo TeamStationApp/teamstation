@@ -277,14 +277,24 @@ async function pointOf(
 
 /** Taps the pill whose words start with `name`, and waits for its page. */
 async function tab(screen: Screen, name: string): Promise<Layout> {
-  const point = await pointOf(
-    screen,
-    `Array.prototype.find.call(
+  const pill = `Array.prototype.find.call(
       document.querySelectorAll('[role="tab"]'),
       function (node) { return (node.textContent || '').indexOf(label) === 0 }
-    )`,
-    name
+    )`
+  // On a phone the strip is wider than the screen: a pill off its edge is
+  // brought on first.
+  await expression<boolean>(
+    screen.session,
+    `(function (label) {
+    var found = ${pill}
+    if (found == null) return false
+    var rect = found.getBoundingClientRect()
+    if (rect.left < 0 || rect.right > window.innerWidth)
+      found.scrollIntoView({ block: 'nearest', inline: 'center' })
+    return true
+  })(${scriptLiteral(name)})`
   )
+  const point = await pointOf(screen, pill, name)
   if (point == null) expect.fail(`${screen.at}: no ${name} pill`)
   await screen.session.m.tapOnPoint({ point })
   // A page slides in before it is drawn: the layout holds still meanwhile.
