@@ -31,6 +31,9 @@ collection that already exists**, never a new path:
   season or in none, one bounded read
   ([`src/server/routes/groups.ts`](../src/server/routes/groups.ts)).
 
+- `GET /users?forSeason=…` lists the people a league's administrator may add to a
+  season, by name ([`src/server/users/seasonCandidates.ts`](../src/server/users/seasonCandidates.ts)).
+
 So does asking for less of one thing: `GET /divisions/:id?view=brief` answers
 `{ group, parents, canSeePeople }`, each as the whole answer has it, in a
 number of queries that does not grow with the division's teams or games. A
@@ -105,6 +108,12 @@ interface Page<T> {
 - **`counts`** are `{ total, upcoming, withVideo, videos, newestDivisionId }`,
   counted for the list's whole filter ignoring `when`, so a hero or a note is
   right with one page loaded. They come on a first page only.
+- **`GET /seasons/:seasonId/players`** and **`GET /users?forSeason=…`** are lists of
+  people by name ([`src/server/users/namePages.ts`](../src/server/users/namePages.ts)).
+  They page always, without `paged`, forward only. The first answers a `Page<T>`
+  with `total`, everybody in the season, on the first page when nothing is typed;
+  the second answers `{ items, nextCursor }` and takes the cursor as `after`. A
+  search may answer an empty page with a `nextCursor`, and goes on from it.
 - **`scoreboard=open`** does not take `paged`, since that filter runs per row
   after the query.
 

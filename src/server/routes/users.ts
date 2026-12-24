@@ -22,6 +22,7 @@ import {
 } from '../events/videoCollections'
 import { videoSearchDetails } from '../events/videoSearchDetails'
 import { publicNames } from '../groups/playerNamePrivacy'
+import { requireSeasonAdmin } from '../groups/rights'
 import { imageUrl } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
 import { requireActor } from '../middleware/withAuth'
@@ -29,6 +30,10 @@ import { withAsync } from '../middleware/withErrors'
 import { peopleCandidates, peopleQueryOf } from '../users/peopleCandidates'
 import { type Reader, readerOf } from '../users/readerNames'
 import { candidateQueryOf, rosterCandidates } from '../users/rosterCandidates'
+import {
+  seasonCandidateQueryOf,
+  seasonCandidates
+} from '../users/seasonCandidates'
 import { externalIdsAsked } from './divisions'
 import { teamsOf } from './players'
 
@@ -66,6 +71,10 @@ export interface UserMatch {
  * `limit` is read only beside `capped=1`, which the current client sends.
  * Installed builds still ask here; the current app asks the search socket
  * in mode `people`, which carries the same card on each person row.
+ *
+ * `forSeason=<seasonId>`, with `q`, `after` and `limit`, asks for the league's
+ * people an administrator of it may add to that season (`seasonCandidates`),
+ * by name, a page at a time.
  */
 export function userRoutes(
   db: Kysely<Database>,
@@ -110,6 +119,12 @@ export function userRoutes(
             await visibleScopes(db, actor.userId, actor.isAdmin)
           )
         )
+        return
+      }
+      if (req.query.forSeason !== undefined) {
+        const ask = seasonCandidateQueryOf(req.query)
+        const leagueId = await requireSeasonAdmin(db, actor, ask.seasonId)
+        res.json(await seasonCandidates(db, actor, leagueId, ask, space))
         return
       }
       if (hasVideoFilter(req.query)) {
