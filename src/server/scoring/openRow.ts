@@ -242,6 +242,8 @@ interface GameNamer<T extends StoredGame> {
   projected: T
   names: NameBook
   scope: GameScope
+  /** `scope` with merged accounts read as their survivors: what `names` is over. */
+  resolvedScope: GameScope
   /** For `options.listFullNamesFor`, whom it reads in full; absent for nobody. */
   readerNames?: ReaderNames
   /**
@@ -329,6 +331,7 @@ async function gameNamer<T extends StoredGame>(
     projected,
     names,
     scope: scopeOf(stored, players),
+    resolvedScope: scope,
     readerNames: await readerNamesOf(db, scope, names, options),
     name
   }
@@ -376,14 +379,48 @@ async function readerNamesOf(
   return Object.keys(names).length === 0 ? undefined : names
 }
 
+/** What a game's names are to one reader now, over a scope it was named over. */
+export interface ReaderNaming {
+  /** The digest of the public book (`NameBook.digest`), withdrawn players in it. */
+  digest: string
+  /** Whom the reader reads in full (`namedScoringGame`); absent for nobody. */
+  readerNames?: ReaderNames
+}
+
 /**
- * A game as its reader is answered, the book it was named from, and the
- * scope of ids as stored the book was made over (`scopeOf`): merged
- * accounts read as their survivors (as `resolveScoringGame`), every play
- * and the at-bat in progress named from `users` (`withNames`) by short
- * names over the game's players, and first and last names only for the
- * players of `options.halves`, and the players `options.listFullNamesFor` reads
- * in full besides (`readerNames`). The documents given are left as they are.
+ * The names of a game already read, for `reader`: the public book over
+ * `scope`, the `resolvedScope` it was named over, read again from the
+ * accounts, and by his access as it is now. It reads no play.
+ */
+export async function readerNaming(
+  db: Kysely<Database>,
+  gameId: string,
+  scope: GameScope,
+  reader: Reader | undefined
+): Promise<ReaderNaming> {
+  const book = await withWithdrawn(
+    db,
+    gameId,
+    (await booksOver(db, new Map([[0, scope]]))).get(0)!
+  )
+  const readerNames = await readerNamesOf(db, scope, book, {
+    listFullNamesFor: reader
+  })
+  return {
+    digest: book.digest,
+    ...(readerNames == null ? {} : { readerNames })
+  }
+}
+
+/**
+ * A game as its reader is answered, the book it was named from, the scope
+ * the book is over (`resolvedScope`) and the scope of ids as stored
+ * (`scopeOf`): merged accounts read as their survivors (as
+ * `resolveScoringGame`), every play and the at-bat in progress named from
+ * `users` (`withNames`) by short names over the game's players, and first
+ * and last names only for the players of `options.halves`, and the players
+ * `options.listFullNamesFor` reads in full besides (`readerNames`). The
+ * documents given are left as they are.
  */
 export async function namedScoringGame<T extends StoredGame>(
   db: Kysely<Database>,
@@ -393,13 +430,11 @@ export async function namedScoringGame<T extends StoredGame>(
   game: T
   names: NameBook
   scope: GameScope
+  resolvedScope: GameScope
   readerNames?: ReaderNames
 }> {
-  const { projected, names, scope, readerNames, name } = await gameNamer(
-    db,
-    stored,
-    options
-  )
+  const { projected, names, scope, resolvedScope, readerNames, name } =
+    await gameNamer(db, stored, options)
   return {
     game: {
       ...projected,
@@ -408,6 +443,7 @@ export async function namedScoringGame<T extends StoredGame>(
     },
     names,
     scope,
+    resolvedScope,
     ...(readerNames == null ? {} : { readerNames })
   }
 }
