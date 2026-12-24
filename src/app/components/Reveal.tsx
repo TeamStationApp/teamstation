@@ -41,6 +41,7 @@ import {
   standStill
 } from './pacedMotion'
 import {
+  afterDrawn,
   EASE_OUT,
   FADE_EASE,
   FADE_IN,
@@ -56,8 +57,36 @@ import { easeInOutCubic, steadyTiming } from './stateMotion'
 import { useMotionPreference } from './useMotionPreference'
 import { withLeaving } from './withLeaving'
 
+/**
+ * Whether what changes in this render is out of sight, so every `Reveal` under
+ * it takes its new place, height or absence at once, playing nothing.
+ */
+export const RevealAtRest = createContext(false)
+
+/** The same for a motion made without a `Reveal`. */
+export function useRevealAtRest(): boolean {
+  return useContext(RevealAtRest)
+}
+
+/**
+ * Whether what is drawn under it has yet to change (`still`), so that every
+ * view that eases is a plain one there, laid out the same: a phone draws a
+ * row's dozen of those slowly while a list is flung. It is `woken` for its
+ * first change, drawn as it stands by the views that then ease it.
+ */
+export type RowLife = 'still' | 'woken' | undefined
+export const RevealLife = createContext<RowLife>(undefined)
+
+export function useStill(): boolean {
+  return useContext(RevealLife) === 'still'
+}
+
 /** The height of a view that stands at its children's own. */
 export const AUTO = -1
+
+/** What a `Reveal` is on its way to when that is no height: out, or nothing. */
+const LEAVES = -2
+const NOWHERE = -3
 
 /**
  * On the phones, the room a box that stands at its children's height leaves
@@ -103,6 +132,17 @@ const HIDE = {
 
 /** `brisk`'s own, the times and the curve of what a chat moves beside it. */
 const BRISK_SIZE = { ...SIZE_MOTION, easing: EASE_OUT }
+/**
+ * The same, sent further on its way: an ease begun anew stands still for its
+ * first frame, while what moves beside it goes on, so it begins a frame in.
+ */
+const FURTHER = {
+  ...BRISK_SIZE,
+  easing: (progress: number): number => {
+    'worklet'
+    return EASE_OUT(progress + 1 / 13)
+  }
+}
 const BRISK_SHOW = { ...BRISK_SIZE, duration: 160 }
 const BRISK_HIDE = { ...BRISK_SIZE, duration: 120 }
 
@@ -286,6 +326,33 @@ function release(view: React.ComponentRef<typeof View> | null): void {
   box.style.opacity = ''
 }
 
+/**
+ * On the web, has each fade in part way in a view on its way out stay as faint
+ * as it is, once `settleFades` has ended it. `brighten` takes that back.
+ */
+function dim(view: React.ComponentRef<typeof View> | null): void {
+  if (Platform.OS !== 'web') return
+  const node = view as unknown as HTMLElement | null
+  for (const held of node?.querySelectorAll<HTMLElement>('[style]') ?? []) {
+    if (held.style.animationName === '') continue
+    const seen = getComputedStyle(held).opacity
+    if (Number(seen) >= 1) continue
+    held.dataset.faint = ''
+    held.style.opacity = seen
+  }
+}
+
+/** On the web, takes back what `dim` left faint: it stays after all. */
+function brighten(view: React.ComponentRef<typeof View> | null): void {
+  if (Platform.OS !== 'web') return
+  const node = view as unknown as HTMLElement | null
+  for (const held of node?.querySelectorAll<HTMLElement>('[data-faint]') ??
+    []) {
+    delete held.dataset.faint
+    held.style.opacity = ''
+  }
+}
+
 /** What hears each view's height, as the browser lays it out. */
 const watched = new Map<Element, (height: number) => void>()
 let watcher: ResizeObserver | undefined
@@ -409,7 +476,8 @@ export interface RevealProps {
   /**
    * For a chat's history and composer, where the scroll offset, the bubbles
    * and the band move by timings of their own beside it (`chatMotion.ts`): it
-   * keeps their curve and their clock, so that they go as one.
+   * keeps their curve and their clock, so that they go as one. On Android it
+   * begins once the render that asks for it is drawn (`afterDrawn`).
    */
   brisk?: boolean
   /**
@@ -461,6 +529,8 @@ export interface RevealProps {
   drawn?: SharedValue<number>
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
+  /** Once a `brisk` one has grown to its whole height, not only faded in. */
+  onShown?: () => void
   /** Given a function that answers how much of its height it has still to lose. */
   toLose?: React.Ref<ToLose>
   /** The children's own look: padding and gaps. */
@@ -494,10 +564,12 @@ export interface RevealProps {
  * (`ContentEase`), as one with any `Reveal`s inside it.
  *
  * One that has never been shown is nothing at all: what moves it is made as
- * it first comes.
+ * it first comes. Under a `RevealLife` that is `still` it is a plain view, and
+ * under `RevealAtRest` it plays nothing.
  */
 export function Reveal(props: RevealProps): React.ReactElement | null {
   const { shown = true, appear = false, onGone } = props
+  const plain = useStill()
   const [stood] = useState(shown)
   const [come, setCome] = useState(shown)
   if (shown && !come) setCome(true)
@@ -509,7 +581,49 @@ export function Reveal(props: RevealProps): React.ReactElement | null {
     if (!stood) ended.current?.()
   }, [stood])
   if (!shown && !come) return null
+  if (plain) return <PlainReveal {...props} />
   return <MovingReveal {...props} appear={appear || !stood} />
+}
+
+/** A `Reveal` in what has yet to change. */
+function PlainReveal({
+  shown = true,
+  gapBefore = 0,
+  gapAfter = 0,
+  style,
+  boxStyle,
+  testID,
+  children
+}: Pick<
+  RevealProps,
+  | 'shown'
+  | 'gapBefore'
+  | 'gapAfter'
+  | 'style'
+  | 'boxStyle'
+  | 'testID'
+  | 'children'
+>): React.ReactElement | null {
+  if (!shown) return null
+  // Nothing of its own to lay out or be found by: no view at all.
+  if (
+    gapBefore === 0 &&
+    gapAfter === 0 &&
+    style == null &&
+    boxStyle == null &&
+    testID == null
+  )
+    return <>{children}</>
+  return (
+    <View
+      testID={testID}
+      style={[boxStyle, { marginTop: -gapBefore, marginBottom: -gapAfter }]}
+    >
+      <View style={[{ paddingTop: gapBefore, paddingBottom: gapAfter }, style]}>
+        {children}
+      </View>
+    </View>
+  )
 }
 
 /** A `Reveal` from when it is first shown. */
@@ -535,6 +649,7 @@ function MovingReveal({
   under = false,
   drawn: told,
   onGone,
+  onShown,
   toLose,
   style,
   boxStyle,
@@ -543,6 +658,7 @@ function MovingReveal({
   children
 }: RevealProps): React.ReactElement | null {
   const reduced = useMotionPreference(true)
+  const rest = useRevealAtRest()
   const moving = (!reduced || eases) && !still
   // On the web. Its callbacks say 'worklet' themselves: the worklets plugin
   // prepares only those given to `withTiming` by name, and the phones run them
@@ -572,7 +688,7 @@ function MovingReveal({
   // reads where a view is only as it is drawn); elsewhere it goes at once.
   // With `leavesAtOnce` it goes at once everywhere, drawn no more.
   const atOnce = leavesAtOnce || (!moving && Platform.OS !== 'web')
-  const drawn = shown || (!out && !atOnce)
+  const drawn = shown || (!out && !atOnce && !rest)
   // What it draws while it goes: its children as they last were on show.
   const kept = useRef(children)
   if (shown) kept.current = children
@@ -584,8 +700,9 @@ function MovingReveal({
   const last = useRef<{ drawn: boolean; shown: boolean } | null>(null)
   // Whether the view it draws now comes in, rather than standing there:
   // drawn again after it went, or first drawn to appear.
-  const coming =
+  const comes =
     drawn && last.current?.drawn !== true && (last.current != null || appear)
+  const coming = comes && !rest
   // On the web Reanimated hides a view that fades in only in its first draw:
   // drawn again before the fade starts, it would show whole for a frame. It
   // stays hidden here till then; the frame that starts the fade shows it
@@ -610,7 +727,7 @@ function MovingReveal({
   // On the phones, whether a box of a height in pixels (`resizes`) is known to
   // stand at its children's, no ease of its own under way.
   const standing = useRef(false)
-  const own = useSharedValue(appear && moving ? least : AUTO)
+  const own = useSharedValue(appear && moving && !rest ? least : AUTO)
   const height = told ?? own
   useImperativeHandle(
     toLose,
@@ -624,7 +741,7 @@ function MovingReveal({
   // How it is drawn as it comes, before any fade in.
   const whole = standsAtOnce(glass)
   const faint = whole ? 1 : 0
-  const opacity = useSharedValue(appear && moving ? faint : 1)
+  const opacity = useSharedValue(appear && moving && !rest ? faint : 1)
   // On the phones its style stays on while it only fades, as tall as its
   // children: Reanimated keeps drawing what it last gave a view it no longer
   // styles. Its height and opacity are put back first, and a frame later the
@@ -713,15 +830,48 @@ function MovingReveal({
     },
     [height, tell]
   )
-  // A `brisk` one's ease.
+  const grown = useRef(onShown)
+  grown.current = onShown
+  const tellShown = useCallback(() => {
+    if (showing.current) grown.current?.()
+  }, [])
+  // The height a `brisk` one was last sent to, where its motions run.
+  const aim = useSharedValue(NOWHERE)
+  // A `brisk` one's ease. Made in the render that draws it (`drawing`), it
+  // begins with what goes in that render, so that neither stands whole beside
+  // the other.
   const easeBriskly = useCallback(
-    (to: number, shows: boolean) => {
-      height.value = withTiming(to, BRISK_SIZE, done => {
-        if (done === true && autoAtRest) height.value = AUTO
-      })
-      if (shows) opacity.value = withTiming(1, BRISK_SHOW)
+    (to: number, shows: boolean, further: boolean, drawing: boolean) => {
+      aim.value = to
+      const size = (): void => {
+        'worklet'
+        height.value = withTiming(to, further ? FURTHER : BRISK_SIZE, done => {
+          if (done === true && autoAtRest) height.value = AUTO
+          if (done === true && shows) scheduleOnRN(tellShown)
+        })
+      }
+      const show = (): void => {
+        'worklet'
+        opacity.value = withTiming(1, BRISK_SHOW)
+      }
+      if (!drawing) {
+        size()
+        if (shows) show()
+        return
+      }
+      afterDrawn(() => {
+        'worklet'
+        return aim.value === to
+      }, size)
+      // Whatever height it is sent to by then, for that may be corrected before
+      // this render is drawn: only going, or standing at rest, overtakes it.
+      if (shows)
+        afterDrawn(() => {
+          'worklet'
+          return aim.value >= 0
+        }, show)
     },
-    [height, opacity, autoAtRest]
+    [height, opacity, aim, autoAtRest, tellShown]
   )
   // Eases to a height: from `from` as a change of its own starts, or else from
   // where it is, to one its children took. Coming, or back again, it fades in
@@ -732,13 +882,25 @@ function MovingReveal({
   // with `waitsForSwap`, for it to grow from.
   const fadedAt = useRef(0)
   const ease = useCallback(
-    (to: number, from?: number, shows = false, following = false) => {
+    (
+      to: number,
+      from?: number,
+      shows = false,
+      following = false,
+      drawing = false
+    ) => {
       target.current = to
       standing.current = false
       if (brisk) {
         if (from != null || Date.now() >= followsUntil.current)
           tell?.(to - (from ?? height.value), SIZE_MOTION.duration)
-        easeBriskly(to, shows)
+        easeBriskly(
+          to,
+          shows,
+          // One that eased a render's change has just been moved along.
+          following && !sizing.current && Platform.OS === 'web',
+          drawing
+        )
         return
       }
       // A move that still waits goes to the last height asked for.
@@ -864,12 +1026,12 @@ function MovingReveal({
     [around, ease, height, autoAtRest, brisk, cut]
   )
   const grow = useCallback(
-    (to: number) => {
+    (to: number, drawing = false) => {
       growing.current = false
       sizing.current = false
       natural.current = to
       if (waitsForSwap) fadedAt.current = Date.now() + HIDE.duration
-      ease(to, least, true)
+      ease(to, least, true, false, drawing)
     },
     [ease, least, waitsForSwap]
   )
@@ -955,10 +1117,37 @@ function MovingReveal({
       return
     }
     owed.current = false
+    if (brisk && shown && was?.shown === false) brighten(inner.current)
     const now = heightNow(inner.current)
     // Measured: as tall as its children again, unless it eases from there.
     if (heldBox.current != null) heldBox.current.style.height = 'auto'
     heldBox.current = null
+    if (shown && rest && moving) {
+      // Out of sight: whatever it was on its way to, it is there.
+      const same =
+        !comes &&
+        !growing.current &&
+        was?.shown === true &&
+        now === natural.current &&
+        (Platform.OS !== 'web' || height.value === AUTO)
+      if (same) return
+      start.drop()
+      waiting.current = false
+      growing.current = false
+      sizing.current = false
+      aim.value = NOWHERE
+      if (now != null) natural.current = now
+      opacity.value = 1
+      if (autoAtRest) {
+        target.current = undefined
+        height.value = AUTO
+        release(inner.current)
+      } else if (now != null) {
+        target.current = now
+        height.value = now
+      }
+      return
+    }
     if (shown && coming) {
       // With Reduce Motion on, or still, it fades in (`FADE_IN`, `Inside`).
       if (!moving) {
@@ -970,7 +1159,7 @@ function MovingReveal({
       pin(inner.current, 0, cut, 0)
       height.value = least
       opacity.value = faint
-      if (now != null) grow(now)
+      if (now != null) grow(now, true)
       return
     }
     if (shown) {
@@ -981,6 +1170,7 @@ function MovingReveal({
         // was last drawn, perhaps part way.
         if (target.current != null) {
           target.current = undefined
+          aim.value = NOWHERE
           height.value = AUTO
           release(inner.current)
         }
@@ -988,7 +1178,7 @@ function MovingReveal({
       }
       // Still waiting to grow: its height may have come with this render.
       if (growing.current) {
-        if (now != null) grow(now)
+        if (now != null) grow(now, true)
         return
       }
       if (was?.shown === false) {
@@ -1014,7 +1204,7 @@ function MovingReveal({
         // it stood at their height: it eases to their new one.
         if (Math.abs((target.current ?? now) - now) >= 1) {
           if (!autoAtRest) sizing.current = true
-          ease(now)
+          ease(now, undefined, false, false, true)
         }
         return
       }
@@ -1049,6 +1239,7 @@ function MovingReveal({
     // from.
     const full = now ?? natural.current
     if (!moving || full == null) {
+      if (brisk) dim(inner.current)
       settleFades(
         (inner.current as unknown as HTMLElement | null)?.parentElement
       )
@@ -1088,8 +1279,18 @@ function MovingReveal({
       if (letPageGo != null) scheduleOnRN(letPageGo)
     }
     if (brisk) {
-      height.value = withTiming(least, BRISK_SIZE, done)
-      opacity.value = withTiming(0, BRISK_HIDE)
+      aim.value = LEAVES
+      afterDrawn(
+        () => {
+          'worklet'
+          return aim.value === LEAVES
+        },
+        () => {
+          'worklet'
+          height.value = withTiming(least, BRISK_SIZE, done)
+          opacity.value = withTiming(0, BRISK_HIDE)
+        }
+      )
       return
     }
     const sized = steady
@@ -1144,8 +1345,13 @@ function MovingReveal({
   // copy over the page once that has shrunk away.
   // One that leaves at once has none anywhere: the fade would keep what it
   // drew on the screen after it was removed.
+  // Nor has one out of sight.
   const exits =
-    !moving && fadesOut && !leavesAtOnce && (Platform.OS !== 'web' || !shown)
+    !moving &&
+    fadesOut &&
+    !leavesAtOnce &&
+    !rest &&
+    (Platform.OS !== 'web' || !shown)
   const fadesIn = !moving && coming && !whole
   return (
     <Animated.View
