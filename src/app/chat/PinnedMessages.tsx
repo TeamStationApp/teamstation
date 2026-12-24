@@ -7,9 +7,11 @@ import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { ChatActionOverlay } from './ChatActionOverlay'
 import { ChatCrossfade } from './ChatCrossfade'
+import type { ChatHold } from './chatHold'
 import { orderedPins, pinPreview } from './chatPinsModel'
 import { ChatRow } from './ChatRow'
 import type { MessageView } from './engine/apply'
+import { HeldContent } from './HeldContent'
 
 const keyOf = (pin: ChatPin): string => pin.messageId
 
@@ -20,15 +22,20 @@ const keyOf = (pin: ChatPin): string => pin.messageId
 export function PinnedMessages(props: {
   pins: ChatPin[]
   messages: MessageView[]
+  hold: ChatHold
+  /** The number of the view its pins and messages are from. */
+  from: number | undefined
   onJump: (id: string) => void
   onClose: () => void
   closing?: boolean
   onClosed?: () => void
 }): React.ReactElement {
   const theme = useTheme()
-  const held = useRef(props.pins)
-  if (props.pins.length > 0) held.current = props.pins
-  const pins = held.current
+  // The view its last pins were in goes with them: hidden, they stay hidden.
+  const { messages, from } = props
+  const kept = useRef({ pins: props.pins, messages, from })
+  if (props.pins.length > 0) kept.current = { pins: props.pins, messages, from }
+  const { pins } = kept.current
   // The rows are told apart by identity: a new order only with new pins.
   const ordered = useMemo(() => orderedPins(pins), [pins])
   const rows = useLeaving(ordered, keyOf)
@@ -54,7 +61,7 @@ export function PinnedMessages(props: {
         style={{ maxHeight: theme.rem(24) }}
       >
         {rows.entries.map(({ key, item: pin, shown, fresh }) => {
-          const preview = pinPreview(pin, props.messages)
+          const preview = pinPreview(pin, kept.current.messages)
           return (
             <ChatRow
               key={key}
@@ -65,44 +72,46 @@ export function PinnedMessages(props: {
                 rows.gone(key)
               }}
             >
-              <Pressable
-                testID={`chat-pin-${pin.messageId}`}
-                accessibilityRole="button"
-                accessibilityLabel={preview.excerpt}
-                onPress={() => {
-                  props.onJump(pin.messageId)
-                }}
-                style={{
-                  minHeight: 48,
-                  padding: theme.rem(0.75),
-                  borderBottomWidth: 1,
-                  borderColor: theme.defaultBorderColor
-                }}
-              >
-                <ChatCrossfade
-                  id={JSON.stringify([preview.sender, preview.excerpt])}
+              <HeldContent hold={props.hold} from={kept.current.from}>
+                <Pressable
+                  testID={`chat-pin-${pin.messageId}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={preview.excerpt}
+                  onPress={() => {
+                    props.onJump(pin.messageId)
+                  }}
+                  style={{
+                    minHeight: 48,
+                    padding: theme.rem(0.75),
+                    borderBottomWidth: 1,
+                    borderColor: theme.defaultBorderColor
+                  }}
                 >
-                  {preview.sender != null && (
+                  <ChatCrossfade
+                    id={JSON.stringify([preview.sender, preview.excerpt])}
+                  >
+                    {preview.sender != null && (
+                      <Text
+                        style={{
+                          fontFamily: theme.semiBoldTextFont,
+                          color: theme.activeColor
+                        }}
+                      >
+                        {preview.sender}
+                      </Text>
+                    )}
                     <Text
+                      numberOfLines={3}
                       style={{
-                        fontFamily: theme.semiBoldTextFont,
-                        color: theme.activeColor
+                        fontFamily: theme.regularTextFont,
+                        color: theme.primaryTextColor
                       }}
                     >
-                      {preview.sender}
+                      {preview.excerpt}
                     </Text>
-                  )}
-                  <Text
-                    numberOfLines={3}
-                    style={{
-                      fontFamily: theme.regularTextFont,
-                      color: theme.primaryTextColor
-                    }}
-                  >
-                    {preview.excerpt}
-                  </Text>
-                </ChatCrossfade>
-              </Pressable>
+                  </ChatCrossfade>
+                </Pressable>
+              </HeldContent>
             </ChatRow>
           )
         })}
