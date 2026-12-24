@@ -582,6 +582,116 @@ describe('analyzeMotion', () => {
     ).to.deep.equal([])
   })
 
+  describe('an entry for a name alone', () => {
+    const NAME = 'Northside'
+    const only = { ignore: [{ name: NAME }], reducedMotion: true }
+    /** A card called `NAME`, which draws it as its title, and what is under it. */
+    const card = (
+      called: Array<Box | null>,
+      title: Array<Box | null>,
+      more: MotionSamples['tracks'] = {},
+      boxes: Record<string, Array<Box | null>> = {}
+    ): MotionSamples => ({
+      ...samples({ called, title, ...boxes }),
+      tracks: {
+        called: { label: NAME, text: false },
+        title: { label: NAME, text: true },
+        ...more
+      }
+    })
+    const still = [at(110), at(110), at(110)]
+    const kinds = (
+      s: MotionSamples,
+      opts: Parameters<typeof analyzeMotion>[1] = only
+    ): string[] => analyzeMotion(s, opts).map(f => f.kind)
+
+    it('drops the name changing at once over words that stay', () => {
+      const left = card([at(100, 1, 70), null, null], still)
+      expect(kinds(left, {})).to.deep.equal(['pop-out'])
+      expect(kinds(left)).to.deep.equal([])
+      const came = card([null, at(100, 1, 70), at(100, 1, 70)], still)
+      expect(kinds(came, {})).to.deep.equal(['pop-in'])
+      expect(kinds(came)).to.deep.equal([])
+    })
+
+    it('drops one name that became another only when both are accepted', () => {
+      const swapped = card(
+        [at(100, 1, 70), null, null],
+        still,
+        { next: { label: `${NAME}, 2 fields`, text: false, swapOf: 'called' } },
+        { next: [null, at(100, 1, 70), at(100, 1, 70)] }
+      )
+      expect(kinds(swapped)).to.deep.equal(['swap'])
+      const both = [{ name: NAME }, { name: `${NAME}, 2 fields` }]
+      expect(kinds(swapped, { ignore: both })).to.deep.equal([])
+      expect(
+        kinds(swapped, { ignore: [{ name: NAME }, /2 fields$/] })
+      ).to.deep.equal([])
+    })
+
+    it('keeps the same words, drawn, that vanish, appear or move at full strength', () => {
+      const stays = [at(100, 1, 70), at(100, 1, 70), at(100, 1, 70)]
+      const goes = [at(100, 1, 70), null, null]
+      for (const [title, kind] of [
+        [[at(110), null, null], 'pop-out'],
+        [[null, at(110), at(110)], 'pop-in'],
+        [[at(110), at(100.9), at(100.9)], 'snap']
+      ] as const)
+        for (const called of [stays, goes]) {
+          const s = card(called, [...title])
+          expect(kinds(s)).to.deep.equal([kind])
+          // The plain form drops them, as it always has.
+          expect(kinds(s, { ignore: [NAME] })).to.deep.equal([])
+        }
+    })
+
+    it('keeps words that jump together with a name spelled alike', () => {
+      const s = card(
+        [at(100, 1, 70), at(80, 1, 70), at(80, 1, 70)],
+        [at(110), at(90), at(90)]
+      )
+      const flags = analyzeMotion(s, only)
+      expect(flags).to.have.length(1)
+      expect(flags[0]).to.include({ kind: 'snap', from: 110, to: 90 })
+    })
+
+    it('keeps words a test id or a name is given to', () => {
+      const s = card(
+        still,
+        still,
+        {
+          saved: { label: NAME, text: true, content: 'Saved' },
+          failed: {
+            label: NAME,
+            text: true,
+            content: 'Failed',
+            swapOf: 'saved'
+          }
+        },
+        { saved: [at(300), null, null], failed: [null, at(300), at(300)] }
+      )
+      expect(kinds(s)).to.deep.equal(['swap'])
+    })
+
+    it('keeps the words a name’s track goes on as, once they show', () => {
+      const goesOn = (opacity: number): MotionSamples => {
+        const s = card([at(100), at(600, opacity), at(600, opacity)], still)
+        s.frames[1].drawn = { called: true }
+        return s
+      }
+      expect(kinds(goesOn(0))).to.deep.equal([])
+      expect(kinds(goesOn(1))).to.deep.equal(['snap'])
+      // And a slide of them, whichever of its frames the name was in.
+      const slides = card(
+        [at(100), at(130), at(160), at(190), at(220)],
+        [...still, at(110), at(110)]
+      )
+      expect(kinds(slides)).to.deep.equal([])
+      slides.frames[2].drawn = { called: true }
+      expect(kinds(slides)).to.deep.equal(['reduced-slide'])
+    })
+  })
+
   it('ignores what is never on the page, and moves off the viewport', () => {
     const s = samples({ a: [null, null] })
     expect(analyzeMotion(s)).to.deep.equal([])
@@ -1190,6 +1300,53 @@ describe('SAMPLER', () => {
     expect(
       analyzeMotion(s).map(f => `${f.kind}: ${f.elements.join(' → ')}`)
     ).to.deep.equal(['swap: Saved → Failed', 'pop-in: Network down'])
+  })
+
+  it('says when a name’s track goes on as words drawn elsewhere, and back', () => {
+    const { window, install } = samplerDom(
+      '<div id="card" aria-label="Northside" data-rect="10,100,100,70"></div><div id="page"></div>'
+    )
+    const { document } = window
+    const card = document.getElementById('card')!
+    const page = document.getElementById('page')!
+    const motion = install()
+    motion.sample()
+    card.setAttribute('aria-label', 'Northside, 2 fields')
+    page.innerHTML = '<h2 data-rect="10,600,100,70">Northside</h2>'
+    motion.sample()
+    motion.sample()
+    page.innerHTML = ''
+    card.setAttribute('aria-label', 'Northside')
+    motion.sample()
+    const s = motion.stop()
+    expect(s.tracks['0']).to.deep.equal({ label: 'Northside', text: false })
+    expect(s.frames.map(f => f.drawn)).to.deep.equal([
+      undefined,
+      { '0': true },
+      undefined,
+      { '0': false },
+      undefined
+    ])
+    // Put there at full strength in one frame, they are flagged; the card's
+    // new name is not.
+    const names = ['Northside', 'Northside, 2 fields'].map(name => ({ name }))
+    const flags = analyzeMotion(s, { ignore: names })
+    expect(flags.map(f => f.elements)).to.deep.equal([
+      ['Northside'],
+      ['Northside']
+    ])
+    expect(flags.map(f => f.kind)).to.deep.equal(['snap', 'snap'])
+  })
+
+  it('says so of words beside other elements, from the first frame', () => {
+    const { install } = samplerDom(
+      '<p data-rect="10,100,100,20">Northside <b data-rect="60,100,20,20">2</b></p>'
+    )
+    const motion = install()
+    motion.sample()
+    const s = motion.stop()
+    expect(s.tracks['0']).to.deep.equal({ label: 'Northside', text: false })
+    expect(s.frames.map(f => f.drawn)).to.deep.equal([{ '0': true }, undefined])
   })
 
   it('flags the text of a test id changing in one frame, keeping its name', () => {

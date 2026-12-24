@@ -29,6 +29,12 @@ export interface MotionFrame {
   boxes?: Record<string, Box>
   /** In samples marked `delta`: the tracks that left the page since the frame before. */
   gone?: string[]
+  /**
+   * Whether a track draws its label or own text from this frame on, where its
+   * track alone does not say so: a track goes on as the nearest element with
+   * the same words, so a card's name can go on as a heading drawn elsewhere.
+   */
+  drawn?: Record<string, boolean>
 }
 
 export interface MotionTrack {
@@ -75,14 +81,21 @@ export interface MotionFlag {
   detail: string
 }
 
+/**
+ * What an accepted flag names: a label or a pattern, whatever bears it, or
+ * with `name` exactly this accessible name (or test id) and no words drawn:
+ * the same words on the page are still judged.
+ */
+export type Accepted = string | RegExp | { name: string }
+
 export interface AnalyzeOptions {
   reducedMotion?: boolean
   /** A move between two frames larger than this is a jump unless the frames around it move the same way. */
   jumpPx?: number
   /** Labels whose enter had frames, from earlier checks of the same session. */
   entered?: Set<string>
-  /** Elements whose flags are known and accepted elsewhere (a label, or a pattern): a flag naming only these is dropped. */
-  ignore?: Array<string | RegExp>
+  /** Elements whose flags are known and accepted elsewhere: a flag naming only these is dropped. */
+  ignore?: Accepted[]
 }
 
 const OPAQUE = 0.95
@@ -177,6 +190,23 @@ export function seriesOf(
   return out
 }
 
+/** The flags of what changed between two frames. */
+const BETWEEN: readonly FlagKind[] = [
+  'snap',
+  'pop-in',
+  'pop-out',
+  'exit-snap',
+  'swap'
+]
+
+/** Whether a track draws words, its label or its own text, in frame `i`. */
+function drawsWords(s: MotionSamples, id: string, i: number): boolean {
+  const { text, content } = s.tracks[id]
+  let drawn = text || content !== undefined
+  for (const f of s.frames.slice(0, i + 1)) drawn = f.drawn?.[id] ?? drawn
+  return drawn
+}
+
 /** Every flag in one action's samples. */
 export function analyzeMotion(
   s: MotionSamples,
@@ -187,6 +217,8 @@ export function analyzeMotion(
   const flags: MotionFlag[] = []
   const ts = s.frames.map(f => Math.round(f.t))
   const all = seriesOf(s)
+  // The tracks each flag names.
+  const ids = new Map<MotionFlag, string[]>()
   // A track whose element changed its text or name at full strength in one
   // frame, by the track it replaced: the frame it was replaced in.
   const swaps = new Map<string, number>()
@@ -212,6 +244,7 @@ export function analyzeMotion(
     const first = box(present[0])
     const last = box(present[present.length - 1])
     const name = track.label
+    const before = flags.length
 
     // Appearing or leaving whole, at full strength, between two frames.
     let fadedIn = 0
@@ -477,12 +510,41 @@ export function analyzeMotion(
         if (!flagged) slid()
       }
     }
+    for (const f of flags.slice(before))
+      ids.set(f, f.kind === 'swap' ? [track.swapOf!, id] : [id])
   }
+  const accepted = opts.ignore ?? []
   const ignored = (label: string): boolean =>
-    (opts.ignore ?? []).some(p =>
-      typeof p === 'string' ? p === label : p.test(label)
+    accepted.some(p =>
+      typeof p === 'string' ? p === label : p instanceof RegExp && p.test(label)
     )
-  return groupFlags(flags).filter(f => !f.elements.every(ignored))
+  // Where a flag looks at a track, nothing of it that shows is drawn words.
+  const bare = (f: MotionFlag, id: string): boolean =>
+    all
+      .get(id)!
+      .every(
+        (b, i) =>
+          (BETWEEN.includes(f.kind) && !f.frames.includes(i)) ||
+          !seen(b, v) ||
+          !drawsWords(s, id, i)
+      )
+  // Judged before the grouping, which lists a name and words spelled alike
+  // once.
+  const onlyNamed = (f: MotionFlag): boolean => {
+    const named = f.elements.map(
+      (label, k) =>
+        accepted.some(
+          p => typeof p === 'object' && 'name' in p && p.name === label
+        ) && bare(f, ids.get(f)![k])
+    )
+    return (
+      named.includes(true) &&
+      f.elements.every((label, k) => named[k] || ignored(label))
+    )
+  }
+  return groupFlags(flags.filter(f => !onlyNamed(f))).filter(
+    f => !f.elements.every(ignored)
+  )
 }
 
 /** One flag for elements that jumped the same way in the same frame (a scroll or a section's jump). */
@@ -531,16 +593,19 @@ export const SAMPLER = `(() => {
   let next = 0, running = true, lastChange = performance.now()
   // Every track's box in the last frame; the next frame is whole when fresh is set.
   let prev = {}, fresh = true
-  // [label, a text leaf, a named element's own text]: the label keeps a
-  // track's identity, and a change of either text replaces the track.
+  // The tracks whose element draws words where its track says not, or the other way.
+  let odd = new Set()
+  // [label, a text leaf, a named element's own text, whether it draws either]:
+  // the label keeps a track's identity, and a change of either text replaces
+  // the track.
   const labelOf = el => {
     const own = Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').replace(/\\s+/g, ' ').trim().slice(0, 80)
     const leaf = own !== '' && el.children.length === 0
     const named = el.getAttribute('data-testid') || el.getAttribute('aria-label')
     const role = el.getAttribute('role')
-    if (named) return [named.slice(0, 80), leaf, own]
-    if (own) return [own, leaf, '']
-    if (role && ROLES.has(role)) return ['[' + role + ']', false, '']
+    if (named) return [named.slice(0, 80), leaf, own, own !== '']
+    if (own) return [own, leaf, '', true]
+    if (role && ROLES.has(role)) return ['[' + role + ']', false, '', false]
     return null
   }
   const keyOf = (label, content) => label + '\\n' + (content || '')
@@ -599,6 +664,8 @@ export const SAMPLER = `(() => {
     const boxes = {}
     const seen = new Set()
     const unmatched = []
+    const oddNow = new Set()
+    const judge = (id, named) => { if (named[3] !== (tracks[id].text || Boolean(tracks[id].content))) oddNow.add(id) }
     for (const el of document.body.querySelectorAll('*')) {
       let named = labels.get(el)
       if (named === undefined) { named = labelOf(el); labels.set(el, named) }
@@ -616,6 +683,7 @@ export const SAMPLER = `(() => {
       if (tracks[id].label !== named[0] || (tracks[id].content || '') !== named[2]) { ids.delete(el); unmatched.push([el, named, box, id]); continue }
       seen.add(id)
       boxes[id] = box
+      judge(id, named)
     }
     if (unmatched.length) {
       // The last frame's tracks that are not on the page now, by label and
@@ -648,6 +716,7 @@ export const SAMPLER = `(() => {
         ids.set(el, id)
         seen.add(id)
         boxes[id] = box
+        judge(id, named)
       }
     }
     // Only what changed since the last frame.
@@ -658,13 +727,17 @@ export const SAMPLER = `(() => {
       if (a === undefined || a.some((n, i) => n !== b[i])) { changed[id] = b; moved = true }
     }
     if (!fresh) for (const id in prev) if (!(id in boxes)) { gone.push(id); moved = true }
+    const drawn = {}
+    for (const id in boxes) if (oddNow.has(id) !== (!fresh && odd.has(id))) drawn[id] = oddNow.has(id) !== (tracks[id].text || Boolean(tracks[id].content))
     prev = boxes
+    odd = oddNow
     fresh = false
     const now = performance.now()
     if (moved) lastChange = now
     const frame = { t: now, cost: Math.round(now - began) }
     if (Object.keys(changed).length) frame.boxes = changed
     if (gone.length) frame.gone = gone
+    if (Object.keys(drawn).length) frame.drawn = drawn
     frames.push(frame)
     // The viewport is read last so a resize during the frame still counts.
     window.__motion.viewport = { width: vw, height: vh }
