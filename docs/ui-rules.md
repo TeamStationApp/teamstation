@@ -82,7 +82,8 @@ the thumb and right above the keyboard it opens.
   `useKeyboardControllerHeld()` and render the `Modal` only once it is held.
   On Android the controller attaches to a modal's window only if it is on as
   the modal shows; otherwise the dock never rides the keyboard there.
-  `AddPlayerScene` is the example.
+  `PersonSearchScene` is the example, and the frame of a scene that finds
+  somebody to add.
 - It has a leading `search` icon, placeholder text naming what it searches
   ("Search players"), and a clear button while it holds text.
 - The scene's title and red Cancel stay at the top.
@@ -93,9 +94,9 @@ the thumb and right above the keyboard it opens.
   browser has no keyboard to rise over and a pointer is not a thumb. The
   Search tab is the example.
 
-Search (`SearchScreen`), Add Player (`AddPlayerScene`) and the screen that finds
-a group to link (`GroupLinkScreen`: Add existing division, Join a division and
-every management relationship) are the examples.
+Search (`SearchScreen`), Add Player (`AddPlayerScene`, `AddSeasonPlayerScene`)
+and the screen that finds a group to link (`GroupLinkScreen`: Add existing
+division, Join a division and every management relationship) are the examples.
 `ScoringPlayerSearchField` (scoring colours, in `ExistingPlayerSheet`) is an
 older one, still raised by a `KeyboardAvoidingView`, to move to these the next
 time it is changed, as is a screen with a search field at the top.
