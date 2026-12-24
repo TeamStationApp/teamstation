@@ -933,6 +933,16 @@ const PROOF_SIZE = { width: 1280, height: 900 }
 const LIMIT_MS = 1500
 
 /**
+ * How often a build may stop before one stops in a later week. A stage that
+ * stops again has twice the time at each continue, and a week has at most ten,
+ * so every stage of a week may stop six times over, the last with 16 limits:
+ * enough on a machine many times slower than any this runs on. A build that
+ * began each stage over in the same time would stop at one week for ever, and
+ * fail here.
+ */
+const MOST_STOPS = 60
+
+/**
  * Keeps what each practice build's worker says of its weeks: the solves of
  * each and what each time limit had. With a limit, the page's builds have it
  * in place of the server's, which a stack without `testSettings` sizes to the
@@ -1210,7 +1220,8 @@ async function pauseAndUse(world: NpllWorld): Promise<{
   )
   while (reached.length < 2 || reached.at(-1)!.week === reached[0].week) {
     // A week may stop more than once; each time it goes on from its best.
-    if (reached.length > 8) throw new Error('No later week was reached')
+    if (reached.length > MOST_STOPS)
+      throw new Error('No later week was reached')
     const go = async (): Promise<void> => {
       await web.m.tapOn({ text: 'Continue processing' })
       await web.m.assertVisible({ text: BUILDING, timeout: 10_000 })
@@ -1249,6 +1260,11 @@ async function limitPause(ctx: HarnessContext): Promise<void> {
         const last = reached.at(-1)!
         expect(last.week).greaterThan(reached[0].week)
         expect(last.placed).greaterThan(reached[0].placed)
+        // Each continue goes on from the best before it.
+        for (const [i, { week, placed }] of reached.slice(1).entries()) {
+          expect(week).at.least(reached[i].week)
+          expect(placed).at.least(reached[i].placed)
+        }
         expect(preview.practices).length(last.placed)
         const late = preview.shortfalls.filter(line => line.timeLimit === true)
         expect(late.every(line => line.cause === 'noFieldTime')).equals(true)
@@ -1259,16 +1275,20 @@ async function limitPause(ctx: HarnessContext): Promise<void> {
           (12 - last.week) * 40
         )
         const solved = await solvedWeeks(web)
-        expect(Math.max(...solved.map(({ solves }) => solves))).at.most(10)
         const limits = await web.page.evaluate(
           () =>
             (
               window as unknown as {
-                __practiceLimits: Array<{ solvedMs: number }>
+                __practiceLimits: Array<{ week: number; solvedMs: number }>
               }
             ).__practiceLimits
         )
         expect(limits).length(reached.length)
+        // At most ten a week, and one more for each time it stopped.
+        for (const { week, solves } of solved)
+          expect(solves).at.most(
+            10 + limits.filter(limit => limit.week === week).length
+          )
         writeFileSync(
           ctx.artifact(
             reduced ? 'practice-limit-reduced.log' : 'practice-limit.log'
@@ -1281,11 +1301,8 @@ async function limitPause(ctx: HarnessContext): Promise<void> {
             ''
           ].join('\n')
         )
-        // Each limit's own solving, within it but for the solver's last step.
-        for (const [i, limit] of limits.entries())
-          expect(limit.solvedMs - (limits[i - 1]?.solvedMs ?? 0)).at.most(
-            LIMIT_MS + 500
-          )
+        // It asks once its limit is up, not before.
+        expect(limits[0].solvedMs).at.least(LIMIT_MS)
       }
     })
   }

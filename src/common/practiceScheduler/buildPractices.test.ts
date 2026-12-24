@@ -14,7 +14,7 @@ import type {
   TeamPreference,
   WindowPractice
 } from '../practiceSettings'
-import { EngineFailureError } from '../scheduler/wire'
+import { type EngineDecision, EngineFailureError } from '../scheduler/wire'
 import { wallInstant, type WeekdayHours } from '../weeklyHours'
 import {
   type PlannedPractice,
@@ -23,6 +23,7 @@ import {
   type PracticeInput,
   runPracticeBuild
 } from './buildPractices'
+import type { PracticeResult } from './types'
 import type { PracticeWeekRequest } from './wire'
 
 const monday = '2027-03-01'
@@ -1447,6 +1448,136 @@ describe('a practice build on its device', () => {
     expect(asked).length(4)
     expect(asked[1].start).equals(undefined)
     expect(asked[2]).deep.include({ stage: 0, start: [[0]], limitMs: 9000 })
+  })
+
+  /**
+   * A build on a clock its solver moves: `work` is how long each stage of each
+   * week takes, a stage stopped before that starting over. `choose` answers
+   * each limit, by how many came before it.
+   */
+  async function worked(
+    work: number[][],
+    choose: (asked: number) => EngineDecision = () => 'continue'
+  ): Promise<{
+    result: PracticeResult
+    /** Each solve: its week, the stage it went on with and its time. */
+    tries: Array<[week: number, stage: number, limitMs: number]>
+    limits: number
+  }> {
+    let at = 0
+    let week = 0
+    let limits = 0
+    const tries: Array<[number, number, number]> = []
+    const result = await runPracticeBuild(
+      { ...threeWeeks(), solverLimitMs: 1000 },
+      request => {
+        const { limitMs, stage: first = 0 } = JSON.parse(
+          request
+        ) as PracticeWeekRequest
+        tries.push([week, first, limitMs])
+        const answer = JSON.parse(solvePracticeWeek(request))
+        let left = limitMs
+        for (let stage = first; stage < work[week - 1].length; stage++) {
+          const needs = work[week - 1][stage]
+          at += Math.min(left, needs)
+          if (needs > left)
+            return JSON.stringify({ ...answer, limited: true, stage })
+          left -= needs
+        }
+        return JSON.stringify(answer)
+      },
+      {
+        now: () => at,
+        onProgress: event => {
+          if (event.kind === 'phase-start' && event.phase === 'practices')
+            week = event.detail!.week
+        },
+        // A build that never gets past a stage ends here.
+        onLimit: async () => (limits < 20 ? choose(limits++) : 'cancel')
+      }
+    )
+    return { result, tries, limits }
+  }
+
+  it('a stage that needs more than the limit has twice the time at each continue after its first', async () => {
+    const { result, tries, limits } = await worked([[3000], [0], [0]])
+    expect(tries).deep.equals([
+      [1, 0, 1000],
+      [1, 0, 1000],
+      [1, 0, 2000],
+      [1, 0, 4000],
+      // The 1000 ms it did not use, and never more than the one limit.
+      [2, 0, 1000],
+      [3, 0, 1000]
+    ])
+    expect(limits).equals(3)
+    expect(result).deep.equals(buildPractices(threeWeeks()))
+  })
+
+  it('a week that began with what was left of the limit goes on with one whole limit', async () => {
+    const { tries } = await worked([[900], [800], [0]])
+    expect(tries).deep.equals([
+      [1, 0, 1000],
+      [2, 0, 100],
+      [2, 0, 1000],
+      [3, 0, 200]
+    ])
+  })
+
+  it('the next stage and the next week go back to one limit', async () => {
+    const { tries } = await worked([[1500, 1500], [1500], [0]])
+    expect(tries).deep.equals([
+      [1, 0, 1000],
+      [1, 0, 1000],
+      // Settles the first stage, and stops in the second.
+      [1, 0, 2000],
+      [1, 1, 1000],
+      [1, 1, 2000],
+      [2, 0, 500],
+      [2, 0, 1000],
+      [2, 0, 2000],
+      [3, 0, 500]
+    ])
+  })
+
+  it('what is left of a longer try is not the next week’s', async () => {
+    const { tries } = await worked([[1100], [900], [0]])
+    expect(tries).deep.equals([
+      [1, 0, 1000],
+      [1, 0, 1000],
+      // Leaves 900 ms, under the limit: the next week has it.
+      [1, 0, 2000],
+      [2, 0, 900],
+      [3, 0, 0]
+    ])
+    const capped = await worked([[2100], [900], [0]])
+    // Leaves 1900 ms, of which the next week has the one limit.
+    expect(capped.tries.slice(3)).deep.equals([
+      [1, 0, 4000],
+      [2, 0, 1000],
+      [3, 0, 100]
+    ])
+  })
+
+  it('use and cancel answer a limit after a longer try as any other', async () => {
+    const used = await worked([[9000], [0], [0]], asked =>
+      asked < 2 ? 'continue' : 'use'
+    )
+    expect(used.tries.map(([, , limitMs]) => limitMs)).deep.equals([
+      1000, 1000, 2000
+    ])
+    expect(used.result.practices).length(1)
+    expect(used.result.shortfalls.map(line => line.timeLimit)).deep.equals([
+      true,
+      true
+    ])
+    let failure: unknown
+    await worked([[9000], [0], [0]], asked =>
+      asked < 2 ? 'continue' : 'cancel'
+    ).catch((error: unknown) => {
+      failure = error
+    })
+    expect((failure as EngineFailureError).failure).equals('canceled')
   })
 
   it('use keeps what it has and solves no later week, which are short for want of time', async () => {

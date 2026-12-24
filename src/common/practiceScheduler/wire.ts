@@ -60,7 +60,10 @@ export interface PracticeWeekAnswer {
   stage: number
   /** Stopped at its time limit with the best it had. */
   limited: boolean
-  /** How many models it solved: at most ten, over all of a week's answers. */
+  /**
+   * How many models it solved: at most ten, one for each stage. A week
+   * carried on past its limit solves the stage it stopped in again.
+   */
   solves: number
 }
 
