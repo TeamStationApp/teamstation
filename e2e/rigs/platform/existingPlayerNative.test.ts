@@ -3,7 +3,12 @@ import { describe, it } from 'mocha'
 
 import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
-import { headerBottom, openFalcons, openRosters } from './existingPlayerNative'
+import {
+  headerBottom,
+  openFalcons,
+  openRosters,
+  phoneScreen
+} from './existingPlayerNative'
 
 const SCREEN = { width: 1080, height: 2340 }
 interface Bounds {
@@ -20,6 +25,29 @@ const at = (y: number, height: number): Bounds => ({
 })
 
 describe('the existing-player rig', function () {
+  describe('phoneScreen', function () {
+    const page = { bounds: at(-900, 9000) }
+
+    it("is the root's bounds, whatever is scrolled on it", function () {
+      const bounds = at(0, 2340)
+      expect(phoneScreen({ bounds, children: [page] })).equals(bounds)
+    })
+
+    it('is the largest window where the root has no bounds', function () {
+      const bounds = at(0, 2340)
+      const windows = [{ bounds: at(0, 80) }, { bounds, children: [page] }]
+      expect(phoneScreen({ children: windows })).equals(bounds)
+      expect(phoneScreen({ bounds: at(0, 0), children: windows })).equals(
+        bounds
+      )
+    })
+
+    it('is unknown in a tree without bounds', function () {
+      expect(phoneScreen({ children: [{ text: 'Back' }] })).equals(undefined)
+      expect(phoneScreen({})).equals(undefined)
+    })
+  })
+
   describe('headerBottom', function () {
     it("finds the app's Back under a system navigation bar's own Back", function () {
       // A phone with three-button navigation lists its bar's Back first.

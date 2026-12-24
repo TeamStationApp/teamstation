@@ -73,6 +73,89 @@ describe('seed masks', function () {
     ])
   })
 
+  describe('on a scrolled page', function () {
+    const bounds = { x: 0, y: 0, width: 393, height: 852 }
+    const at = (y: number, height = 20, x = 16, width = 200): object => ({
+      bounds: { x, y, width, height }
+    })
+    const team = { text: 'Team · Falcons a1b2' }
+    const masksOf = (...children: object[]): unknown[] =>
+      phoneMasks(
+        { bounds, children },
+        {
+          nonce: 'a1b2',
+          texts: ['RF'],
+          ids: ['emblem'],
+          patterns: [/Dec \d+/]
+        }
+      )
+
+    it('asks for no mask for what is out of sight, above, below or beside', function () {
+      expect(
+        masksOf(
+          { ...team, ...at(-300) },
+          { ...team, ...at(852) },
+          { ...team, ...at(100, 20, 393) },
+          { text: 'RF', ...at(-300) },
+          { text: 'Dec 3', ...at(900) },
+          { id: 'emblem', ...at(-300) }
+        )
+      ).deep.equals([])
+    })
+
+    it('counts the index from the first node on the screen, as Mason does', function () {
+      expect(
+        masksOf(
+          { ...team, ...at(-300) },
+          { ...team, ...at(300) },
+          { id: 'emblem', ...at(-300) },
+          { id: 'emblem', ...at(200) }
+        )
+      ).deep.equals([
+        { text: '.*a1b2.*', index: '0' },
+        { id: 'emblem', index: '0' }
+      ])
+    })
+
+    it("takes an Android tree's largest window for the screen", function () {
+      const children = [
+        { bounds: { x: 0, y: 0, width: 393, height: 24 } },
+        {
+          bounds,
+          children: [
+            { ...team, ...at(-300) },
+            { ...team, ...at(300) }
+          ]
+        }
+      ]
+      expect(phoneMasks({ children }, { nonce: 'a1b2' })).to.have.length(1)
+    })
+
+    it('measures to the far edges of a window that begins under the status bar', function () {
+      const window = { x: 0, y: 63, width: 1080, height: 2277 }
+      const masks = (y: number): unknown[] =>
+        phoneMasks(
+          {
+            children: [
+              { bounds: window, children: [{ ...team, ...at(y, 40) }] }
+            ]
+          },
+          { nonce: 'a1b2' }
+        )
+      expect(masks(2290)).to.have.length(1)
+      expect(masks(2340)).to.have.length(0)
+    })
+
+    it('masks from a tenth of a node on the screen, and never one without area', function () {
+      expect(masksOf({ ...team, ...at(-90, 100) })).to.have.length(1)
+      expect(masksOf({ ...team, ...at(-91, 100) })).to.have.length(0)
+      expect(masksOf({ ...team, ...at(300, 0) })).to.have.length(0)
+      expect(masksOf({ ...team, ...at(-9000, 99999, 0, 393) })).to.have.length(
+        1
+      )
+    })
+  })
+
   it('reads a phone from its hierarchy, and marks a browser page for one CSS mask', async function () {
     const phone = { hierarchy: async () => screen }
     expect(

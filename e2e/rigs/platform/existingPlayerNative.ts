@@ -81,6 +81,18 @@ export function screenOf(root: Node): { width: number; height: number } {
   return { width, height }
 }
 
+/**
+ * The phone's own screen, however tall a page scrolled on it is: the root's
+ * bounds, or where the root is only a list of windows, as an Android tree's
+ * is, those of its largest window. Undefined for a tree without bounds.
+ */
+export function phoneScreen(root: Node): Node['bounds'] {
+  if (root.bounds != null && root.bounds.height > 0) return root.bounds
+  const area = ({ bounds }: Node): number =>
+    bounds == null ? 0 : bounds.width * bounds.height
+  return [...(root.children ?? [])].sort((a, b) => area(b) - area(a))[0]?.bounds
+}
+
 export async function labels(m: any): Promise<Label[]> {
   return labelsOf((await m.hierarchy()) as Node)
 }

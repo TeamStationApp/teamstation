@@ -1,6 +1,7 @@
 import type { WebSession } from '../../core/spec'
 import type { GoldenOptions } from '../../core/visual'
 import { scriptLiteral } from '../pageScript'
+import { phoneScreen } from './existingPlayerNative'
 
 /**
  * Golden masks for what differs between two seeds of the same world: every
@@ -37,6 +38,7 @@ interface Node {
   text?: string
   accessibilityText?: string
   id?: string
+  bounds?: { x: number; y: number; width: number; height: number }
   children?: Node[]
 }
 
@@ -48,17 +50,45 @@ const flat = (node: Node): Node[] => [
 const escaped = (text: string): string =>
   text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+/** How much of a node has to be on the screen for Mason to find it. */
+const FOUND_FROM = 0.1
+
 /**
- * A phone's masks, from its hierarchy: one selector for each node that
- * names the nonce, reads one of `texts`, matches one of `patterns` or has
- * one of `ids`, by index, so every place it shows is covered and none is
- * asked for that is not drawn.
+ * Whether Mason finds `node` on `screen`: it drops a node with less than a
+ * tenth of its area on the screen, or with none, before it counts what a
+ * selector matches (its `VisiblePercentage`). A tree without bounds says
+ * nothing of where a node is, so the node is taken as found.
+ */
+function found(node: Node, screen: Node['bounds']): boolean {
+  if (node.bounds == null || screen == null) return true
+  const { x, y, width, height } = node.bounds
+  if (width === 0 || height === 0) return false
+  // An Android window may begin under the status bar; the phone's screen, which
+  // Mason measures by, begins at 0 and reaches to the window's far edges.
+  const right = screen.x + screen.width
+  const bottom = screen.y + screen.height
+  if (x <= 0 && y <= 0 && x + width >= right && y + height >= bottom)
+    return true
+  const across = Math.min(x + width, right) - Math.max(x, 0)
+  const down = Math.min(y + height, bottom) - Math.max(y, 0)
+  return (
+    (Math.max(0, across) * Math.max(0, down)) / (width * height) >= FOUND_FROM
+  )
+}
+
+/**
+ * A phone's masks, from its hierarchy: one selector for each node on the
+ * screen that names the nonce, reads one of `texts`, matches one of
+ * `patterns` or has one of `ids`, by its index among those Mason finds, so
+ * every place it shows is covered and none is asked for that is scrolled out
+ * of sight.
  */
 export function phoneMasks(
   root: Node,
   varying: Varying
 ): Array<Record<string, string>> {
-  const nodes = flat(root)
+  const screen = phoneScreen(root)
+  const nodes = flat(root).filter(node => found(node, screen))
   const masks: Array<Record<string, string>> = []
   const byText = (pattern: string): void => {
     const whole = new RegExp(`^(?:${pattern})$`, 's')
