@@ -78,6 +78,7 @@ export function MoveScope({
   )
   const page = useRef<React.ComponentRef<typeof View>>(null)
   useFadesGoOn(page, scope.arrangement)
+  usePressedThrough(page)
   // On the web Reanimated leaves the name of a fade that has ended on its
   // view, and the browser plays it again when the view is put elsewhere on
   // the page, as in Reanimated's copy of a card that fades out.
@@ -132,6 +133,57 @@ function useFadesGoOn(
       style.animationDelay = `${-(1 - opacity) * MOVE_OUT_MS}ms`
     }
   })
+}
+
+/** Marks a view that its move has out of sight. */
+const OUT_OF_SIGHT = 'data-out-of-sight'
+
+/** Whatever is inside it too, which may take presses by a rule of its own. */
+const PRESSED_THROUGH = `[${OUT_OF_SIGHT}], [${OUT_OF_SIGHT}] * { pointer-events: none !important; }`
+
+/**
+ * On the web, a view that moves takes no presses while it can't be seen. For
+ * two fifths of its way (`MOVE_FADE`) it is on its way across the page at no
+ * opacity, over views that can be seen, and pressed.
+ */
+function usePressedThrough(
+  page: React.RefObject<React.ComponentRef<typeof View> | null>
+): void {
+  useEffect(() => {
+    if (Platform.OS !== 'web') return
+    const node = page.current as unknown as HTMLElement
+    const rule = document.createElement('style')
+    rule.textContent = PRESSED_THROUGH
+    document.head.append(rule)
+    const started = ({ target }: Event): void => {
+      const view = target as HTMLElement
+      if (isMove(view.style.animationName)) letPressesThrough(view)
+    }
+    node.addEventListener('animationstart', started)
+    return () => {
+      node.removeEventListener('animationstart', started)
+      rule.remove()
+    }
+  }, [page])
+}
+
+/** Marks a view out of sight for as long as the move it started has it so. */
+function letPressesThrough(view: HTMLElement): void {
+  const name = view.style.animationName
+  const move = view
+    .getAnimations()
+    .find(animation => (animation as CSSAnimation).animationName === name)
+  const look = (): void => {
+    // None once it has ended, or was cut short: by another move, which marks
+    // the view for itself, or as the view left the page.
+    const playing = move?.effect?.getComputedTiming().progress != null
+    view.toggleAttribute(
+      OUT_OF_SIGHT,
+      playing && Number(getComputedStyle(view).opacity) === 0
+    )
+    if (playing) requestAnimationFrame(look)
+  }
+  look()
 }
 
 /**
