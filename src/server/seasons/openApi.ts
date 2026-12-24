@@ -65,6 +65,16 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
       canManage: {
         type: 'boolean',
         description: 'Whether the reader administers its league'
+      },
+      canOpenAssessments: {
+        type: 'boolean',
+        description:
+          'Whether the reader may open an assessment of the season: an administrator of the league, or an assessor assigned to one'
+      },
+      canOpenDrafts: {
+        type: 'boolean',
+        description:
+          'Whether the reader may open a draft of the season: an administrator of the league, or the head coach of a team in one'
       }
     }
   }
@@ -294,6 +304,20 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
             name: 'limit',
             in: 'query',
             schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 }
+          },
+          {
+            name: 'forAssessment',
+            in: 'query',
+            schema: { type: 'string' },
+            description:
+              'Only whom this assessment of the season may add: everybody not in it. Not with `forDraft`; 404 for an assessment of another season'
+          },
+          {
+            name: 'forDraft',
+            in: 'query',
+            schema: { type: 'string' },
+            description:
+              'Only whom this draft of the season may add: those on none of the season’s teams, not in the draft, and picked in no draft of the season. Not with `forAssessment`; 404 for a draft of another season'
           }
         ],
         responses: {

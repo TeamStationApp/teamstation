@@ -20,6 +20,7 @@ export function fieldExample(): AssessmentResults {
   const assessment: AssessmentResults['assessment'] = {
     id: 'sat',
     leagueId: 'league',
+    season: { id: 'season', name: 'Spring' },
     name: 'Saturday tryouts',
     state: 'open',
     version: 3,

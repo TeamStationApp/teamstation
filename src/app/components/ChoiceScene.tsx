@@ -11,12 +11,14 @@ import { RadioMark } from './RadioMark'
 
 export interface ChoicePageProps {
   title: string
-  choices: Array<{
+  /** Its rows, or `children` for a page that draws its own. */
+  choices?: Array<{
     id: string
     label: string
     selected: boolean
     onPress: () => void
   }>
+  children?: React.ReactNode
   onClose: () => void
   /** The card's, and with `-cancel` after it the Cancel action's. */
   testID?: string
@@ -50,6 +52,7 @@ export function ChoiceScene({
 export function ChoicePage({
   title,
   choices,
+  children,
   onClose,
   testID
 }: ChoicePageProps): React.ReactElement {
@@ -92,21 +95,24 @@ export function ChoicePage({
         style={{ flex: 1 }}
         contentContainerStyle={{ padding: theme.rem(1) }}
       >
-        <ListCard testID={testID}>
-          {choices.map(c => (
-            <ListRow
-              key={c.id}
-              title={c.label}
-              accessibilityLabel={c.label}
-              selected={c.selected}
-              end={<RadioMark on={c.selected} />}
-              onPress={() => {
-                onClose()
-                c.onPress()
-              }}
-            />
-          ))}
-        </ListCard>
+        {children}
+        {choices != null && (
+          <ListCard testID={testID}>
+            {choices.map(c => (
+              <ListRow
+                key={c.id}
+                title={c.label}
+                accessibilityLabel={c.label}
+                selected={c.selected}
+                end={<RadioMark on={c.selected} />}
+                onPress={() => {
+                  onClose()
+                  c.onPress()
+                }}
+              />
+            ))}
+          </ListCard>
+        )}
       </ScrollView>
     </View>
   )

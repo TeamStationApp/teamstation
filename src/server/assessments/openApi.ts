@@ -135,7 +135,7 @@ export function assessmentPaths(
   operation(
     root,
     'get',
-    'List the league assessments visible to the signed-in person',
+    'List the assessments of the league: every one to its administrators, their own to an assessor, and 404 to anybody else, coaches included',
     undefined,
     [
       {
@@ -150,7 +150,12 @@ export function assessmentPaths(
         explode: true,
         description:
           'Only assessments in these states; repeat it for several. Left out, every state.'
-      }
+      },
+      query(
+        'season',
+        string,
+        'Only assessments of this season of the league. Left out, every season’s.'
+      )
     ]
   )
   const listed = paths[root].get as { responses: Record<number, unknown> }
@@ -170,6 +175,7 @@ export function assessmentPaths(
                 required: [
                   'id',
                   'leagueId',
+                  'season',
                   'name',
                   'state',
                   'version',
@@ -183,6 +189,11 @@ export function assessmentPaths(
                 properties: {
                   id: string,
                   leagueId: string,
+                  season: {
+                    type: 'object',
+                    required: ['id', 'name'],
+                    properties: { id: string, name: string }
+                  },
                   name: string,
                   state: { type: 'string', enum: [...assessmentStates] },
                   version: { type: 'integer', minimum: 0 },
@@ -207,14 +218,15 @@ export function assessmentPaths(
   operation(
     root,
     'post',
-    'Create a named league assessment, optionally copying a rubric with empty readings',
+    'Create a named assessment in one of the league’s seasons, optionally copying a rubric with empty readings',
     body(
       {
         id: { type: 'string', pattern: '^[a-zA-Z0-9_-]{1,90}$' },
+        seasonId: string,
         name: string,
         copyFrom: string
       },
-      ['id', 'name']
+      ['id', 'seasonId', 'name']
     )
   )
   operation(

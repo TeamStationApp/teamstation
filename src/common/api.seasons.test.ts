@@ -45,7 +45,9 @@ const summary = {
 const detail = {
   ...summary,
   league: { id: 'lea_metro', name: 'Metro', logoUrl: null },
-  canManage: true
+  canManage: true,
+  canOpenAssessments: true,
+  canOpenDrafts: false
 }
 
 describe('api client seasons', () => {

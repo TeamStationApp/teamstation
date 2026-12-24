@@ -15271,8 +15271,8 @@
       "file": "e2e/tests/league/assessments/rubric.e2e.ts"
     },
     {
-      "id": "league/draft/dialogs#many-divisions",
-      "title": "The draft takes touches after a sort is chosen and a publication confirmed, a long division list scrolls to its end, and a team opens from its name",
+      "id": "league/draft/dialogs#many-seasons",
+      "title": "The draft takes touches after a sort is chosen and a publication confirmed, a long season list scrolls to its end, and a team opens from its name",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/DraftSort.tsx",
@@ -15313,7 +15313,7 @@
     },
     {
       "id": "league/draft/dialogs#takes-touches",
-      "title": "The draft takes touches after a sort is chosen and a publication confirmed, a long division list scrolls to its end, and a team opens from its name",
+      "title": "The draft takes touches after a sort is chosen and a publication confirmed, a long season list scrolls to its end, and a team opens from its name",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/DraftSort.tsx",
@@ -15369,7 +15369,7 @@
     },
     {
       "id": "league/draft/dialogs#team-name",
-      "title": "The draft takes touches after a sort is chosen and a publication confirmed, a long division list scrolls to its end, and a team opens from its name",
+      "title": "The draft takes touches after a sort is chosen and a publication confirmed, a long season list scrolls to its end, and a team opens from its name",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/DraftSort.tsx",

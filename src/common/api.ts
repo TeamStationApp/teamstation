@@ -7329,6 +7329,10 @@ export class TeamStationClient {
       q?: string
       cursor?: string
       limit?: number
+      /** Only those this assessment may add from the season. */
+      forAssessment?: string
+      /** Only those this draft may add from the season. */
+      forDraft?: string
       signal?: AbortSignal
     } = {}
   ): Promise<SeasonPlayerPage> {
@@ -7336,6 +7340,9 @@ export class TeamStationClient {
     if (ask.q != null && ask.q !== '') params.set('q', ask.q)
     if (ask.cursor != null) params.set('cursor', ask.cursor)
     if (ask.limit != null) params.set('limit', String(ask.limit))
+    if (ask.forAssessment != null)
+      params.set('forAssessment', ask.forAssessment)
+    if (ask.forDraft != null) params.set('forDraft', ask.forDraft)
     const query = params.toString()
     return await this.request(
       'GET',

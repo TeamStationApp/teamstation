@@ -175,6 +175,7 @@ import { migration155LeaguePoolIdentitiesLeague } from './155leaguePoolIdentitie
 import { migration156SeasonsToDivisions } from './156seasonsToDivisions'
 import { migration157ThinSeasons } from './157thinSeasons'
 import { migration158SeasonPlayers } from './158seasonPlayers'
+import { migration159SeasonDraftsAssessments } from './159seasonDraftsAssessments'
 
 /** Every migration, in the order they were written. */
 export const migrations: Migration[] = [
@@ -353,5 +354,6 @@ export const migrations: Migration[] = [
   migration155LeaguePoolIdentitiesLeague,
   migration156SeasonsToDivisions,
   migration157ThinSeasons,
-  migration158SeasonPlayers
+  migration158SeasonPlayers,
+  migration159SeasonDraftsAssessments
 ]

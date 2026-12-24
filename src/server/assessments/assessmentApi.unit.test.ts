@@ -53,6 +53,7 @@ const migratedRubric = ratings.map(field => ({
 const record = {
   id: 'spring',
   league_id: 'league1',
+  season_id: 'season',
   name: 'Spring',
   state: 'open',
   version: 5,
@@ -62,6 +63,10 @@ const record = {
   closed_by: null,
   first_entry_at: null
 }
+const season: QueryStep = [
+  'from "seasons"',
+  [{ id: 'season', name: 'Spring 2027' }]
+]
 const lock: QueryStep = ['pg_advisory_xact_lock_shared', []]
 const row: QueryStep = ['for update', [record]]
 const setupRow: QueryStep = ['for update', [{ ...record, state: 'setup' }]]
@@ -137,14 +142,17 @@ describe('assessment API decisions with independent database replies', () => {
     await withQueryReplies(
       [
         lock,
+        season,
         ['pg_advisory_xact_lock(', []],
         ['from "league_assessments"', []],
         ['for share', [record]],
         [
           'insert into "league_assessments"',
           [],
-          q =>
-            expect(JSON.parse(String(q.parameters[3]))).deep.eq(migratedRubric)
+          q => {
+            expect(q.parameters).includes('season')
+            expect(JSON.parse(String(q.parameters[4]))).deep.eq(migratedRubric)
+          }
         ],
         [
           'insert into "assessment_assessors"',
@@ -156,6 +164,7 @@ describe('assessment API decisions with independent database replies', () => {
         expect(
           await request(db, 'POST', collection, {
             id: 'copy',
+            seasonId: 'season',
             name: 'Sunday',
             copyFrom: 'spring'
           })
@@ -528,7 +537,8 @@ describe('assessment API decisions with independent database replies', () => {
         [
           ['for share', [{ ...flagged, state }]],
           ['from "assessment_players" as "p"', []],
-          ['from "assessment_assessors" as "s"', []]
+          ['from "assessment_assessors" as "s"', []],
+          season
         ],
         async db => {
           const detail = (await request(db, 'GET', url)) as {
@@ -620,7 +630,8 @@ describe('assessment API decisions with independent database replies', () => {
           expect(q.sql).includes('"reading" is not null')
           expect(q.parameters).deep.equals(['spring', 'assessor'])
         }
-      ]
+      ],
+      season
     ]
     const scores: QueryStep[] = [
       [

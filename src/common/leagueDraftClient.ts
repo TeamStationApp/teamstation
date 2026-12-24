@@ -12,7 +12,7 @@ import {
 
 import { asLiteral } from './asLiteral'
 import { asLeagueAgeCutoff } from './leagueAge'
-import { stateQuery } from './leagueAssessmentClient'
+import { type ProgramFilter, programQuery } from './leagueAssessmentClient'
 import type {
   DraftBoard,
   DraftChoices,
@@ -21,6 +21,7 @@ import type {
   DraftTeamPage,
   ImportPreview
 } from './leagueDrafts'
+import { asSeasonRef } from './seasons'
 
 type Request = <T>(
   method: string,
@@ -33,7 +34,7 @@ const summary = {
   id: asString,
   name: asString,
   leagueId: asString,
-  divisionId: asString,
+  season: asSeasonRef,
   state,
   version: asNumber,
   // A server from before pick orders ran every draft round robin.
@@ -67,8 +68,7 @@ const board: Cleaner<DraftBoard> = asObject({
   canAdmin: asBoolean,
   unavailablePlayerIds: asOptional(asArray(asString), () => []),
   mappingWarnings: asOptional(asArray(asString), () => []),
-  divisionName: asString,
-  divisionYear: asOptional(asNumber),
+  seasonYear: asOptional(asNumber),
   leagueAgeCutoff: asEither(asNull, asOptional(asLeagueAgeCutoff)),
   nextTeamId: nullableText,
   teams: asArray(
@@ -251,23 +251,23 @@ interface VersionedDraft {
   version: number
 }
 interface LeagueDraftClient {
-  /** The league's drafts; with `state`, only those in these states. */
+  /** The league's drafts, or those of them `filter` keeps. */
   list: (
     leagueId: string,
-    filter?: { state?: ReadonlyArray<DraftSummary['state']> }
+    filter?: ProgramFilter<DraftSummary['state']>
   ) => Promise<{ canAdmin: boolean; drafts: DraftSummary[] }>
   create: (
     leagueId: string,
     id: string,
     name: string,
-    divisionId: string,
+    seasonId: string,
     pickOrder?: DraftPickOrder
   ) => Promise<{ id: string }>
   board: (leagueId: string, id: string) => Promise<DraftBoard>
-  /** The division's teams a draft may add, as Search draws them. */
+  /** The season's teams a draft may add, as Search draws them. */
   teams: (
     leagueId: string,
-    divisionId: string,
+    seasonId: string,
     query: URLSearchParams
   ) => Promise<DraftTeamPage>
   /**
@@ -321,24 +321,24 @@ export function leagueDraftClient(request: Request): LeagueDraftClient {
     list: async (leagueId, filter = {}) =>
       await request(
         'GET',
-        root(leagueId) + stateQuery(filter.state),
+        root(leagueId) + programQuery(filter),
         asObject({ canAdmin: asBoolean, drafts: asArray(asObject(summary)) })
       ),
-    create: async (leagueId, id, name, divisionId, pickOrder) =>
+    create: async (leagueId, id, name, seasonId, pickOrder) =>
       await request('POST', root(leagueId), asObject({ id: asString }), {
         id,
         name,
-        divisionId,
+        seasonId,
         ...(pickOrder != null && { pickOrder })
       }),
     board: async (leagueId, id) =>
       await request('GET', one(leagueId, id), board),
-    teams: async (leagueId, divisionId, query) => {
+    teams: async (leagueId, seasonId, query) => {
       // By its string: React Native's URLSearchParams copies another
       // instance's own fields, which adds a stray key the server refuses.
       const q = new URLSearchParams(query.toString())
       q.set('draftLeague', leagueId)
-      q.set('division', divisionId)
+      q.set('season', seasonId)
       return await request('GET', '/teams?' + q.toString(), teamPage)
     },
     choices: async (leagueId, draftId, kind) =>

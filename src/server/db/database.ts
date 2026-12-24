@@ -2059,6 +2059,7 @@ export interface Database extends DraftTables {
   league_assessments: {
     id: string
     league_id: string
+    season_id: string
     name: string
     state: Generated<AssessmentState>
     rubric: ColumnType<RatingDefinition[], string | undefined, string>
