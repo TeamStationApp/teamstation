@@ -106,7 +106,7 @@ describe('roster selector', function () {
     }
   })
 
-  it('draws no thumb and selects no tab for a value of -1, and a tap or a drag still chooses', async function () {
+  it('fades its thumb out and selects no tab for a value of -1, and a tap or a drag still chooses', async function () {
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
@@ -132,6 +132,8 @@ describe('roster selector', function () {
     })
     const thumb = (): HTMLElement | null =>
       host.querySelector<HTMLElement>('[data-testid="Roster selector thumb"]')
+    /** The thumb is always drawn: with no segment chosen, faded out. */
+    const thumbOpacity = (): string => getComputedStyle(thumb()!).opacity
     const tabs = (): HTMLElement[] => [
       ...host.querySelectorAll<HTMLElement>('[role="tab"]')
     ]
@@ -139,7 +141,7 @@ describe('roster selector', function () {
       tabs().map(tab => tab.getAttribute('aria-selected'))
     const colors = (): string[] =>
       tabs().map(tab => getComputedStyle(tab.firstElementChild!).color)
-    expect(thumb()).equals(null)
+    expect(thumbOpacity()).equals('0')
     expect(selected()).deep.equals(['false', 'false', 'false'])
     // Every label in the idle colour: none is drawn as chosen.
     expect(new Set(colors()).size).equals(1)
@@ -148,13 +150,17 @@ describe('roster selector', function () {
     })
     expect(chosen).deep.equals([1])
     expect(selected()).deep.equals(['false', 'true', 'false'])
-    expect(thumb()).not.equals(null)
+    // It fades in where it was as it slides to the tab chosen.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 160 + 80))
+    })
+    expect(thumbOpacity()).equals('1')
     expect(new Set(colors()).size).equals(2)
     // From none, a drag across the pill chooses where it is let go.
     await act(async () => {
       root!.render(<Chooser key="again" />)
     })
-    expect(thumb()).equals(null)
+    expect(thumbOpacity()).equals('0')
     const wrapper = host.firstElementChild!.firstElementChild as HTMLElement
     wrapper.getBoundingClientRect = () => ({
       x: 0,

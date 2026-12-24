@@ -118,7 +118,14 @@ describe('scoring UI polish', () => {
       node('Unavailable').click()
     })
     expect(taps).equals(1)
-    expect(css(node('Unavailable')).opacity).equals('0.4')
+    // The dim is on the card's wrapper, which eases it there from the card
+    // drawn before it; the card has none.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
+    const card = node('Unavailable')
+    expect(css(card.parentElement!).opacity).equals('0.4')
+    expect(card.style.opacity).equals('')
   })
 
   it('uses equal position targets in overhead field order and a lower centered DH/EH pair', async () => {

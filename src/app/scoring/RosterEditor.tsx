@@ -9,11 +9,16 @@ import React, {
 } from 'react'
 import {
   Pressable,
-  ScrollView,
   Text,
   useWindowDimensions,
-  View
+  View,
+  type ViewStyle
 } from 'react-native'
+import Animated, {
+  type SharedValue,
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import type {
   ExistingPlayerAnswer,
@@ -48,7 +53,20 @@ import type { Unrostered } from '../../common/unroster'
 import { userIdOfGumbo } from '../../common/userId'
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { Expanding } from '../components/Expanding'
 import { useSharedFit } from '../components/fittedText'
+import { FADE_OUT_MS, useEasedOpacity } from '../components/presenceMotion'
+import { StateCrossFade } from '../components/StateCrossFade'
+import {
+  easeOutCubic,
+  ENTER_MS,
+  REDUCED_MS,
+  steadyTiming,
+  useLagged,
+  useLastDefined,
+  usePresence,
+  useStateMotion
+} from '../components/stateMotion'
 import { forgetFound } from '../hooks/useRosterCandidates'
 import { lstrings, plural, sprintf } from '../locales/strings'
 import type { Insets } from '../platform/insets'
@@ -222,6 +240,65 @@ export function defenseRosterMinimum(
         preferred,
         Math.max(0, areaHeight - 60 - DEFENSE_CONTROL_ROW - (dense ? 2 : 8))
       )
+}
+/**
+ * The panel height at and above which `defenseRosterMinimum` gives its
+ * preferred value at either density: the editor keeps no taller height, so
+ * a panel that grows or shrinks above it on every frame of an ease renders
+ * nothing new.
+ */
+export const AREA_SETTLED = 88 + 60 + DEFENSE_CONTROL_ROW + 8
+/**
+ * A number that eases to each new `target` from where it is, on the UI
+ * thread, for a size that a tab change changes: it starts at its target, so
+ * a settled frame is drawn as it was, and only the frames between move.
+ */
+function useEasedNumber(target: number): SharedValue<number> {
+  const motion = useStateMotion()
+  const value = useSharedValue(target)
+  const last = useRef(target)
+  useEffect(() => {
+    if (last.current === target) return
+    last.current = target
+    value.value = steadyTiming(target, {
+      duration: motion.reducedMotion ? REDUCED_MS : ENTER_MS,
+      easing: easeOutCubic
+    })
+  }, [target, value, motion.reducedMotion])
+  return value
+}
+/**
+ * A tab's view in the panel area: in the flow while it shows; for
+ * `FADE_OUT_MS` after, laid over the one that shows, fading out, and
+ * untouchable; then not drawn.
+ */
+function paneStyle(shown: boolean, present: boolean): ViewStyle {
+  return shown
+    ? { flex: 1, minHeight: 0 }
+    : present
+      ? LEAVING_PANE
+      : { flex: 1, minHeight: 0, display: 'none' }
+}
+const LEAVING_PANE: ViewStyle = {
+  position: 'absolute',
+  top: 0,
+  left: 0,
+  right: 0,
+  bottom: 0,
+  zIndex: 1,
+  pointerEvents: 'none'
+}
+/** A leaving pane is hidden from assistive technology as it fades. */
+function paneHidden(leaving: boolean): {
+  'aria-hidden': boolean
+  accessibilityElementsHidden: boolean
+  importantForAccessibility: 'no-hide-descendants' | 'auto'
+} {
+  return {
+    'aria-hidden': leaving,
+    accessibilityElementsHidden: leaving,
+    importantForAccessibility: leaving ? 'no-hide-descendants' : 'auto'
+  }
 }
 export function RosterEditor({
   state,
@@ -460,9 +537,38 @@ export function RosterEditor({
   // The phone's plan picker's close while it is open: a tap on the tabs or
   // the bar around the sheet closes it rather than acting.
   const [closePlanPicker, setClosePlanPicker] = useState<() => void>()
-  /** The footer's height, which the dictation chat's overlay stays above. */
-  const [footerHeight, setFooterHeight] = useState(0)
-  const rosterMinimum = defense ? defenseRosterMinimum(areaHeight, dense) : 0
+  /**
+   * The footer's height, which the dictation chat's overlay stays above: a
+   * shared value, as it changes on every frame of a footer line's ease.
+   */
+  const footerHeight = useSharedValue(0)
+  // Each tab's view stays drawn for its fade out after another is chosen.
+  const rosterShown = mode === 'editRoster'
+  const lineupShown = mode === 'lineup' || mode === 'defense'
+  const rosterPresent = usePresence(rosterShown, FADE_OUT_MS)
+  const lineupPresent = usePresence(lineupShown, FADE_OUT_MS)
+  const boxPresent = usePresence(boxScore, FADE_OUT_MS)
+  const planPresent = usePresence(planning, FADE_OUT_MS)
+  const rosterOpacity = useEasedOpacity(rosterShown ? 1 : 0)
+  const lineupOpacity = useEasedOpacity(lineupShown ? 1 : 0)
+  const boxOpacity = useEasedOpacity(boxScore ? 1 : 0)
+  const planOpacity = useEasedOpacity(planning ? 1 : 0)
+  /**
+   * The tab the Lineup/Defense panel draws: the one chosen, held while the
+   * panel fades out after another tab is chosen.
+   */
+  const lineupMode = useLastDefined(lineupShown ? mode : null) ?? 'lineup'
+  const panelDefense = lineupMode === 'defense'
+  /** How many times the Lineup/Defense panel has been shown. */
+  const [lineupShows, setLineupShows] = useState(0)
+  const [lineupWasShown, setLineupWasShown] = useState(lineupShown)
+  if (lineupWasShown !== lineupShown) {
+    setLineupWasShown(lineupShown)
+    if (lineupShown) setLineupShows(shows => shows + 1)
+  }
+  const rosterMinimum = panelDefense
+    ? defenseRosterMinimum(areaHeight, dense)
+    : 0
   const [adding, setAdding] = useState(false)
   const [searching, setSearching] = useState(false)
   const [chosen, setChosen] = useState<RosterCandidate>()
@@ -791,7 +897,9 @@ export function RosterEditor({
   )
   const fieldName = (id: number): string =>
     fieldNames.get(id) ?? names[id].fullName
-  const assigned = defense ? Object.values(team.defense) : team.battingOrder
+  const assigned = panelDefense
+    ? Object.values(team.defense)
+    : team.battingOrder
   // The plan's rows: his side's batting order, each batter by who he is.
   const planBatters = useMemo(() => {
     const players = planLineup(draft, side)
@@ -888,12 +996,27 @@ export function RosterEditor({
     onHeldChange?.(holding)
   }, [holding, onHeldChange])
   const sizes = rosterFooterSizes(dense, defense)
-  /** Cancel's and Save Rosters' shell, which a crowded Defense tab shrinks. */
+  // The footer's sizes ease as a crowded Defense tab comes and goes, so the
+  // panels above it move and resize on every frame, never in one.
+  const footerGapValue = useEasedNumber(dense && defense ? 2 : 6)
+  const saveShell = useEasedNumber(sizes.save)
+  const micDiameter = useEasedNumber(sizes.mic)
+  const footerStyle = useAnimatedStyle(() => ({ gap: footerGapValue.value }))
+  /** Cancel's and Save Rosters' boxes, which a crowded Defense tab shrinks. */
+  const shellStyle = useAnimatedStyle(() => ({ height: saveShell.value }))
+  const micStyle = useAnimatedStyle(() => ({
+    width: micDiameter.value,
+    height: micDiameter.value,
+    borderRadius: micDiameter.value / 2
+  }))
+  /** Each button fills its box, `compact`'s 36-point shell overridden. */
   const footerButton = {
-    height: sizes.save,
-    minHeight: sizes.save,
-    borderRadius: sizes.save / 2
-  }
+    height: '100%',
+    minHeight: 0,
+    borderRadius: theme.radiusPill
+  } as const
+  /** Above the bar, a line comes and goes with the footer's gap. */
+  const lineGap = dense && defense ? 2 : 6
   // Cancel's label is drawn at Save Rosters' size, not left larger.
   const footerFit = useSharedFit(ROSTER_SAVE_FIT, ROSTER_FOOTER_INSET)
   const footerLabel = { fontSize: 14 * footerFit.scale }
@@ -908,6 +1031,7 @@ export function RosterEditor({
     runners,
     nextBatter,
     size: sizes.mic,
+    diameter: micDiameter,
     chat: initialDraft?.chat,
     question: initialDraft?.question,
     pending: initialDraft?.pending,
@@ -981,83 +1105,129 @@ export function RosterEditor({
       ? importNote.text
       : undefined
   const gap = dense && defense ? 2 : dense ? 4 : 8
+  // The header's crowded-sheet sizes and the column's gap ease with the tab,
+  // so the panels' box below moves on every frame, never in one.
+  const headerMax = useEasedNumber(
+    dense ? (defense ? 28 : 48) : height < 500 ? 113 : 230
+  )
+  const headerTop = useEasedNumber(dense && defense ? -6 : 0)
+  const columnGap = useEasedNumber(gap)
+  const columnStyle = useAnimatedStyle(() => ({ gap: columnGap.value }))
+  const headerStyle = useAnimatedStyle(() => ({ maxHeight: headerMax.value }))
+  const headerContentStyle = useAnimatedStyle(() => ({
+    marginTop: headerTop.value
+  }))
+  const chatStyle = useAnimatedStyle(() => ({
+    bottom: footerHeight.value + columnGap.value
+  }))
+  /**
+   * The selectors' arrangement: a row on a crowded sheet, with the mode pill
+   * compact on a narrow crowded Defense tab. It changes only while the block
+   * has faded out, on the same two pills, so each thumb travels from where
+   * it is.
+   */
+  const arrangement = `${dense ? 'row' : 'column'}:${narrowDefense ? 'narrow' : 'fit'}`
+  const arranged = useLagged(arrangement, FADE_OUT_MS)
+  const arrangedRow = arranged.startsWith('row')
+  const arrangedNarrow = arranged.endsWith('narrow')
+  const selectorsStyle = useEasedOpacity(arranged === arrangement ? 1 : 0)
+  /** The line under the selectors: the Roster's, the Lineup's, or none. */
+  const line =
+    mode === 'editRoster'
+      ? 'editRoster'
+      : mode === 'lineup'
+        ? 'lineup'
+        : undefined
+  const lineShown = useLastDefined(line) ?? 'editRoster'
   return (
-    <View
+    <Animated.View
       pointerEvents={spoken.busy ? 'none' : 'auto'}
-      style={{ flex: 1, minHeight: 0, gap }}
+      style={[{ flex: 1, minHeight: 0 }, columnStyle]}
     >
       {conflict && dirty && <RosterConflictBanner />}
-      <ScrollView
+      <Animated.ScrollView
         testID="Roster editor top"
         // Browser chrome can leave much less room than the screen height.
         // Instructions remain reachable by scrolling this compact header.
-        style={{
-          flexGrow: 0,
-          maxHeight: dense ? (defense ? 28 : 48) : height < 500 ? 113 : 230
-        }}
-        contentContainerStyle={{ gap: 4, marginTop: dense && defense ? -6 : 0 }}
+        style={[{ flexGrow: 0 }, headerStyle]}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={{ flexDirection: dense ? 'row' : 'column', gap: 4 }}>
-          {fixedSide == null && (
-            <View style={{ flex: dense ? 1 : undefined, minWidth: 0 }}>
-              <RosterSelector
-                labels={[
-                  draft.gameData.teams.away.name,
-                  draft.gameData.teams.home.name
-                ]}
-                captions={dense ? undefined : ['Away', 'Home']}
-                compact={height < 500}
-                accessibilityLabels={['Away Team', 'Home Team']}
-                value={side === 'away' ? 0 : 1}
-                onChange={index => {
-                  sideChosen.current = true
-                  setSide(index === 0 ? 'away' : 'home')
-                  setImportNote(undefined)
-                }}
-              />
-            </View>
-          )}
-          <View style={{ flex: dense ? 1 : undefined, minWidth: 0 }}>
-            {modes.includes('boxScore') && (
-              <BoxScorePill
-                selected={boxScore}
-                compact={narrowDefense}
-                onPress={() => {
-                  setMode('boxScore')
-                }}
-              />
-            )}
-            <RosterSelector
-              fitContent={!narrowDefense}
-              compact={narrowDefense}
-              labels={pillModes.map(each => ROSTER_MODE_LABELS[each])}
-              // On the box score no tab is chosen.
-              value={pillModes.indexOf(mode)}
-              onChange={index => {
-                setMode(pillModes[index])
-              }}
-            />
-          </View>
-        </View>
-        {mode === 'editRoster' ? (
-          <GameRosterHeader information={coach} />
-        ) : (
-          // Defense has a Help button on its field instead, and Plan one
-          // above its sheet.
-          !boxScore &&
-          !defense &&
-          !planning && (
-            <Text style={text}>
-              Tap to add to lineup. Hold briefly, then drag to reorder.
-            </Text>
-          )
-        )}
-        {state.phase === 'awaitingBatter' && !boxScore && !planning && (
-          <View style={{ gap: 6 }}>
-            <Text style={text}>Choose Next Batter</Text>
-            {draft.liveData.boxscore.teams[battingSide(draft)].battingOrder.map(
-              id => (
+        <Animated.View style={[{ gap: 4 }, headerContentStyle]}>
+          <Expanding open resize>
+            <Animated.View
+              testID="Roster selectors"
+              style={[
+                { flexDirection: arrangedRow ? 'row' : 'column', gap: 4 },
+                selectorsStyle
+              ]}
+            >
+              {fixedSide == null && (
+                <View
+                  key="team"
+                  style={{ flex: arrangedRow ? 1 : undefined, minWidth: 0 }}
+                >
+                  <RosterSelector
+                    labels={[
+                      draft.gameData.teams.away.name,
+                      draft.gameData.teams.home.name
+                    ]}
+                    captions={arrangedRow ? undefined : ['Away', 'Home']}
+                    compact={height < 500}
+                    accessibilityLabels={['Away Team', 'Home Team']}
+                    value={side === 'away' ? 0 : 1}
+                    onChange={index => {
+                      sideChosen.current = true
+                      setSide(index === 0 ? 'away' : 'home')
+                      setImportNote(undefined)
+                    }}
+                  />
+                </View>
+              )}
+              <View
+                key="mode"
+                style={{ flex: arrangedRow ? 1 : undefined, minWidth: 0 }}
+              >
+                {modes.includes('boxScore') && (
+                  <BoxScorePill
+                    selected={boxScore}
+                    compact={arrangedNarrow}
+                    onPress={() => {
+                      setMode('boxScore')
+                    }}
+                  />
+                )}
+                <RosterSelector
+                  fitContent={!arrangedNarrow}
+                  compact={arrangedNarrow}
+                  labels={pillModes.map(each => ROSTER_MODE_LABELS[each])}
+                  // On the box score no tab is chosen.
+                  value={pillModes.indexOf(mode)}
+                  onChange={index => {
+                    setMode(pillModes[index])
+                  }}
+                />
+              </View>
+            </Animated.View>
+          </Expanding>
+          {/* Defense has a Help button on its field instead, and Plan one
+              above its sheet. */}
+          <Expanding open={line != null} resize gap={4}>
+            <StateCrossFade id={lineShown}>
+              {lineShown === 'editRoster' ? (
+                <GameRosterHeader information={coach} />
+              ) : (
+                <Text style={text}>
+                  Tap to add to lineup. Hold briefly, then drag to reorder.
+                </Text>
+              )}
+            </StateCrossFade>
+          </Expanding>
+          {state.phase === 'awaitingBatter' && !boxScore && !planning && (
+            <View style={{ gap: 6 }}>
+              <Text style={text}>Choose Next Batter</Text>
+              {draft.liveData.boxscore.teams[
+                battingSide(draft)
+              ].battingOrder.map(id => (
                 <ScoringPlayerCard
                   key={id}
                   label={`Next batter ${names[id].fullName}`}
@@ -1068,51 +1238,431 @@ export function RosterEditor({
                     setNextBatter(id)
                   }}
                 />
-              )
-            )}
-          </View>
-        )}
-      </ScrollView>
-      {boxScore && (
-        <View testID="Roster box score" style={{ flex: 1, minHeight: 0 }}>
-          {renderBoxScore?.()}
-        </View>
-      )}
-      {planning && (
-        <View
-          style={{
-            flex: 1,
-            minHeight: 0,
-            zIndex: closePlanPicker == null ? undefined : 2
-          }}
-        >
-          {plan == null || planContext == null ? (
-            <ScoringError
-              message={planMessage ?? lstrings.coach_plan_load_failed}
-            />
-          ) : (
-            <PlanTab
-              plan={plan}
-              batters={planBatters}
-              context={planContext}
-              onChange={next => {
-                onPlanChange?.(next)
-              }}
-              onDrop={(player, index, edge) => {
-                if (locked) replace(player, index)
-                else place(player, index + (edge === 'after' ? 1 : 0), true)
-              }}
-              onReorder={(id, delta) => {
-                place(id, team.battingOrder.indexOf(id) + delta)
-              }}
-              locked={locked}
-              onPicker={close => {
-                setClosePlanPicker(() => close)
-              }}
-            />
+              ))}
+            </View>
           )}
-        </View>
-      )}
+        </Animated.View>
+      </Animated.ScrollView>
+      {/* Each tab's view, one in the flow at a time; the one left fades out
+          laid over the one chosen, which fades in. */}
+      <View
+        testID="Roster panels"
+        style={{
+          flex: 1,
+          minHeight: 0,
+          // Above the plan picker's backdrop, as the open picker must be.
+          zIndex: planning && closePlanPicker != null ? 2 : undefined
+        }}
+      >
+        {modes.includes('boxScore') && (
+          <Animated.View
+            testID="Roster box score"
+            {...paneHidden(!boxScore && boxPresent)}
+            style={[paneStyle(boxScore, boxPresent), boxOpacity]}
+          >
+            {boxPresent && renderBoxScore?.()}
+          </Animated.View>
+        )}
+        {modes.includes('plan') && (
+          <Animated.View
+            testID="Roster plan"
+            {...paneHidden(!planning && planPresent)}
+            style={[paneStyle(planning, planPresent), planOpacity]}
+          >
+            {planPresent &&
+              (plan == null || planContext == null ? (
+                <ScoringError
+                  message={planMessage ?? lstrings.coach_plan_load_failed}
+                />
+              ) : (
+                <PlanTab
+                  plan={plan}
+                  batters={planBatters}
+                  context={planContext}
+                  onChange={next => {
+                    onPlanChange?.(next)
+                  }}
+                  onDrop={(player, index, edge) => {
+                    if (locked) replace(player, index)
+                    else place(player, index + (edge === 'after' ? 1 : 0), true)
+                  }}
+                  onReorder={(id, delta) => {
+                    place(id, team.battingOrder.indexOf(id) + delta)
+                  }}
+                  locked={locked}
+                  onPicker={close => {
+                    setClosePlanPicker(() => close)
+                  }}
+                />
+              ))}
+          </Animated.View>
+        )}
+        <Animated.View
+          testID="Roster panel"
+          {...paneHidden(!rosterShown && rosterPresent)}
+          style={[paneStyle(rosterShown, rosterPresent), rosterOpacity]}
+        >
+          <StateCrossFade id={side} fill>
+            <EditRosterList
+              key={side}
+              visible={mode === 'editRoster'}
+              initialScrollOffset={scrollOffsets[side]}
+              onScrollOffset={offset => {
+                setScrollOffsets(held =>
+                  held[side] === offset ? held : { ...held, [side]: offset }
+                )
+              }}
+              rows={rosterRows}
+              loading={rosterLoading}
+              error={rosterProblem ?? editError}
+              unrostered={exclusions[side]}
+              onRosteredChange={
+                coach && onRosteredChange != null
+                  ? (userId, rostered) => {
+                      toggleRostered(userId, rostered).catch(() => undefined)
+                    }
+                  : undefined
+              }
+              onRetry={onRetryRoster}
+              adding={
+                state.readOnly === true || rosterLoading === true
+                  ? 'disabled'
+                  : 'enabled'
+              }
+              onCreatePlayer={() => {
+                setAdding(true)
+              }}
+              {...(client == null || onAddExistingGuest == null
+                ? {}
+                : {
+                    onAddExisting: () => {
+                      setSearching(true)
+                    }
+                  })}
+              {...(coach
+                ? {}
+                : {
+                    lineupOffer: lineupQrOffer(scorekeeperSide, side),
+                    onShareLineup: () => {
+                      setSharing(true)
+                    }
+                  })}
+              onEditLocal={
+                canEditLocal
+                  ? id => {
+                      const opened = draftOfLocalPlayer(
+                        readable.gameData.players[id]
+                      )
+                      setEditingLocal({
+                        id,
+                        opened,
+                        // Drawn by his public label: left so, his name stays his.
+                        ...(readable.gameData.players[id] ===
+                        draft.gameData.players[id]
+                          ? {}
+                          : { shownAs: opened })
+                      })
+                    }
+                  : undefined
+              }
+              onEdit={
+                onEditPlayer == null ||
+                (canEditTeams != null &&
+                  !canEditTeams[draft.gameData.teams[side].id]) ||
+                rosterLoading === true
+                  ? undefined
+                  : (userId, name) => {
+                      onEditPlayer(userId, name, draft.gameData.teams[side].id)
+                    }
+              }
+            />
+          </StateCrossFade>
+        </Animated.View>
+        <Animated.View
+          testID="Lineup panel"
+          {...paneHidden(!lineupShown && lineupPresent)}
+          style={[paneStyle(lineupShown, lineupPresent), lineupOpacity]}
+        >
+          <RosterDragGroup key={`${side}:${lineupMode}:${lineupShows}`}>
+            <View
+              testID="Roster lineup area"
+              onLayout={event => {
+                // Above this height the Defense grid's minimum is the same,
+                // so a panel easing with the header renders nothing new.
+                setAreaHeight(
+                  Math.min(event.nativeEvent.layout.height, AREA_SETTLED)
+                )
+              }}
+              style={{
+                flex: 1,
+                minHeight: 0,
+                flexDirection: panelDefense ? 'column' : 'row',
+                // Side by side, the Roster and Lineup columns are a rem apart.
+                gap: panelDefense ? (dense ? 2 : 8) : ROSTER_COLUMN_GAP
+              }}
+            >
+              {panelDefense && (
+                <DefensiveField
+                  defense={team.defense}
+                  compact={height < 500}
+                  display={fieldName}
+                  // Short on the card, in full to a screen reader.
+                  spoken={id =>
+                    `${names[id].jersey === '' ? '' : `#${names[id].jersey} `}${names[id].fullName}`
+                  }
+                  onPlace={(player, position) => {
+                    if (!team.players.includes(player)) return
+                    edit(next => {
+                      const field = next.liveData.boxscore.teams[side].defense
+                      const from = POSITIONS.find(p => field[p] === player)
+                      if (from === position) return
+                      // A fielder dropped on another position swaps with the
+                      // man there; a roster card replaces him.
+                      if (from != null) field[from] = field[position] ?? null
+                      field[position] = player
+                    })
+                  }}
+                  onClear={(position: Position) => {
+                    edit(next => {
+                      next.liveData.boxscore.teams[side].defense[position] =
+                        null
+                    })
+                  }}
+                  onHelp={() => {
+                    setHelping(true)
+                  }}
+                  onClearAll={clearDefense}
+                />
+              )}
+              <View
+                style={{
+                  flex: 1,
+                  minHeight: rosterMinimum,
+                  gap: 6
+                }}
+              >
+                {/* Defense's list needs no title: its Clear is on the field. */}
+                {!panelDefense && (
+                  <Text
+                    style={{
+                      ...text,
+                      fontWeight: '700',
+                      // Level with the Lineup header beside it.
+                      lineHeight: dense ? 20 : 28
+                    }}
+                  >
+                    Roster
+                  </Text>
+                )}
+                <RosterScrollArea
+                  name="Roster players"
+                  // The cards run from the margin, under their header, on
+                  // Lineup as on Defense.
+                  inset={0}
+                >
+                  <RosterDrag
+                    targetId="roster"
+                    onDropPlayer={panelDefense || locked ? undefined : remove}
+                  >
+                    <View
+                      testID={panelDefense ? 'Defense roster grid' : undefined}
+                      onLayout={
+                        panelDefense
+                          ? event => {
+                              setGridWidth(event.nativeEvent.layout.width)
+                            }
+                          : undefined
+                      }
+                      style={
+                        panelDefense
+                          ? {
+                              flexDirection: 'row',
+                              flexWrap: 'wrap',
+                              columnGap: ROSTER_CARD_GAP,
+                              rowGap: 16
+                            }
+                          : { gap: 16 }
+                      }
+                    >
+                      {byJersey(team.players, names)
+                        .filter(id => !assigned.includes(id))
+                        .map(id => {
+                          const card = (
+                            <RosterDrag
+                              key={id}
+                              playerId={id}
+                              label={
+                                panelDefense
+                                  ? names[id].fullName
+                                  : `Add ${names[id].fullName} to Lineup`
+                              }
+                              onTap={
+                                panelDefense
+                                  ? undefined
+                                  : () => {
+                                      place(id, team.battingOrder.length)
+                                    }
+                              }
+                            >
+                              <View style={row}>
+                                <RosterGrip
+                                  label={`Drag ${names[id].fullName}`}
+                                  color={text.color}
+                                />
+                                <RosterName player={names[id]} style={text} />
+                              </View>
+                            </RosterDrag>
+                          )
+                          return panelDefense ? (
+                            <View
+                              key={id}
+                              style={{
+                                // Two columns of the grid's measured width;
+                                // nearly half until it is measured.
+                                width:
+                                  gridWidth > 0
+                                    ? rosterGridColumns(
+                                        gridWidth,
+                                        0,
+                                        ROSTER_CARD_GAP
+                                      )[0].width
+                                    : '47%'
+                              }}
+                            >
+                              {card}
+                            </View>
+                          ) : (
+                            card
+                          )
+                        })}
+                    </View>
+                    {!panelDefense && !locked && (
+                      <Text
+                        style={{
+                          ...text,
+                          color: theme.secondaryTextColor,
+                          padding: 12
+                        }}
+                      >
+                        Drop here to remove
+                      </Text>
+                    )}
+                  </RosterDrag>
+                </RosterScrollArea>
+              </View>
+              {!panelDefense && (
+                <View style={{ flex: 1, minHeight: 0, gap: 6 }}>
+                  <View
+                    testID="Lineup header"
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      height: dense ? 20 : 28
+                    }}
+                  >
+                    <Text style={{ ...text, fontWeight: '700', flexShrink: 0 }}>
+                      Lineup
+                    </Text>
+                    {!locked && (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Clear Lineup"
+                        hitSlop={8}
+                        onPress={clearLineup}
+                      >
+                        <Text
+                          selectable={false}
+                          style={{
+                            ...text,
+                            fontWeight: '700',
+                            flexShrink: 0,
+                            // The sheet's red, as the Plan and Defense tabs' Clear.
+                            color: theme.scoringSurface.danger
+                          }}
+                        >
+                          Clear
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                  {/* The cards end at the margin, under Clear and Save Rosters. */}
+                  <RosterScrollArea name="Batting lineup" inset={0}>
+                    <>
+                      {team.battingOrder.map((id, index) => (
+                        <RosterDrag
+                          key={id}
+                          playerId={id}
+                          label={`Reorder ${names[id].fullName}`}
+                          targetId={`lineup-${index}`}
+                          insertion={locked ? undefined : 'row'}
+                          onDropPlayer={(player, edge) => {
+                            if (locked) replace(player, index)
+                            else
+                              place(
+                                player,
+                                index + (edge === 'after' ? 1 : 0),
+                                true
+                              )
+                          }}
+                          onReorder={delta => {
+                            place(id, index + delta)
+                          }}
+                        >
+                          <View style={row}>
+                            <RosterGrip
+                              label={`Drag ${names[id].fullName}`}
+                              color={text.color}
+                            />
+                            <RosterName
+                              player={names[id]}
+                              prefix={`${index + 1}.`}
+                              style={text}
+                            />
+                            {!locked ? (
+                              <RosterRemoveButton
+                                label={`Remove ${names[id].fullName}`}
+                                onPress={() => {
+                                  remove(id)
+                                }}
+                              />
+                            ) : index === team.battingIndex ? (
+                              <BatIcon
+                                label={`${names[id].fullName} bats`}
+                                color={theme.primaryTextColor}
+                              />
+                            ) : (
+                              <View style={{ width: 32, height: 32 }} />
+                            )}
+                          </View>
+                        </RosterDrag>
+                      ))}
+                      <RosterDrag
+                        targetId="lineup-end"
+                        insertion="end"
+                        onDropPlayer={id => {
+                          place(id, team.battingOrder.length, true)
+                        }}
+                      >
+                        <Text
+                          style={{
+                            ...text,
+                            color: theme.secondaryTextColor,
+                            padding: 18
+                          }}
+                        >
+                          Drop at end of lineup
+                        </Text>
+                      </RosterDrag>
+                    </>
+                  </RosterScrollArea>
+                </View>
+              )}
+            </View>
+          </RosterDragGroup>
+        </Animated.View>
+      </View>
       {planning && closePlanPicker != null && (
         <Pressable
           testID="Plan picker screen backdrop"
@@ -1128,367 +1678,6 @@ export function RosterEditor({
           }}
         />
       )}
-      <View
-        style={{
-          flex: 1,
-          minHeight: 0,
-          display: mode === 'editRoster' ? 'flex' : 'none'
-        }}
-      >
-        <EditRosterList
-          key={side}
-          visible={mode === 'editRoster'}
-          initialScrollOffset={scrollOffsets[side]}
-          onScrollOffset={offset => {
-            setScrollOffsets(held =>
-              held[side] === offset ? held : { ...held, [side]: offset }
-            )
-          }}
-          rows={rosterRows}
-          loading={rosterLoading}
-          error={rosterProblem ?? editError}
-          unrostered={exclusions[side]}
-          onRosteredChange={
-            coach && onRosteredChange != null
-              ? (userId, rostered) => {
-                  toggleRostered(userId, rostered).catch(() => undefined)
-                }
-              : undefined
-          }
-          onRetry={onRetryRoster}
-          adding={
-            state.readOnly === true || rosterLoading === true
-              ? 'disabled'
-              : 'enabled'
-          }
-          onCreatePlayer={() => {
-            setAdding(true)
-          }}
-          {...(client == null || onAddExistingGuest == null
-            ? {}
-            : {
-                onAddExisting: () => {
-                  setSearching(true)
-                }
-              })}
-          {...(coach
-            ? {}
-            : {
-                lineupOffer: lineupQrOffer(scorekeeperSide, side),
-                onShareLineup: () => {
-                  setSharing(true)
-                }
-              })}
-          onEditLocal={
-            canEditLocal
-              ? id => {
-                  const opened = draftOfLocalPlayer(
-                    readable.gameData.players[id]
-                  )
-                  setEditingLocal({
-                    id,
-                    opened,
-                    // Drawn by his public label: left so, his name stays his.
-                    ...(readable.gameData.players[id] ===
-                    draft.gameData.players[id]
-                      ? {}
-                      : { shownAs: opened })
-                  })
-                }
-              : undefined
-          }
-          onEdit={
-            onEditPlayer == null ||
-            (canEditTeams != null &&
-              !canEditTeams[draft.gameData.teams[side].id]) ||
-            rosterLoading === true
-              ? undefined
-              : (userId, name) => {
-                  onEditPlayer(userId, name, draft.gameData.teams[side].id)
-                }
-          }
-        />
-      </View>
-      <View
-        style={{
-          flex: 1,
-          minHeight: 0,
-          display: mode === 'lineup' || defense ? 'flex' : 'none'
-        }}
-      >
-        <RosterDragGroup key={`${side}:${mode}`}>
-          <View
-            onLayout={event => {
-              setAreaHeight(event.nativeEvent.layout.height)
-            }}
-            style={{
-              flex: 1,
-              minHeight: 0,
-              flexDirection: defense ? 'column' : 'row',
-              // Side by side, the Roster and Lineup columns are a rem apart.
-              gap: defense ? (dense ? 2 : 8) : ROSTER_COLUMN_GAP
-            }}
-          >
-            {defense && (
-              <DefensiveField
-                defense={team.defense}
-                compact={height < 500}
-                display={fieldName}
-                // Short on the card, in full to a screen reader.
-                spoken={id =>
-                  `${names[id].jersey === '' ? '' : `#${names[id].jersey} `}${names[id].fullName}`
-                }
-                onPlace={(player, position) => {
-                  if (!team.players.includes(player)) return
-                  edit(next => {
-                    const field = next.liveData.boxscore.teams[side].defense
-                    const from = POSITIONS.find(p => field[p] === player)
-                    if (from === position) return
-                    // A fielder dropped on another position swaps with the
-                    // man there; a roster card replaces him.
-                    if (from != null) field[from] = field[position] ?? null
-                    field[position] = player
-                  })
-                }}
-                onClear={(position: Position) => {
-                  edit(next => {
-                    next.liveData.boxscore.teams[side].defense[position] = null
-                  })
-                }}
-                onHelp={() => {
-                  setHelping(true)
-                }}
-                onClearAll={clearDefense}
-              />
-            )}
-            <View
-              style={{
-                flex: 1,
-                minHeight: rosterMinimum,
-                gap: 6
-              }}
-            >
-              {/* Defense's list needs no title: its Clear is on the field. */}
-              {!defense && (
-                <Text
-                  style={{
-                    ...text,
-                    fontWeight: '700',
-                    // Level with the Lineup header beside it.
-                    lineHeight: dense ? 20 : 28
-                  }}
-                >
-                  Roster
-                </Text>
-              )}
-              <RosterScrollArea
-                name="Roster players"
-                // The cards run from the margin, under their header, on
-                // Lineup as on Defense.
-                inset={0}
-              >
-                <RosterDrag
-                  targetId="roster"
-                  onDropPlayer={defense || locked ? undefined : remove}
-                >
-                  <View
-                    testID={defense ? 'Defense roster grid' : undefined}
-                    onLayout={
-                      defense
-                        ? event => {
-                            setGridWidth(event.nativeEvent.layout.width)
-                          }
-                        : undefined
-                    }
-                    style={
-                      defense
-                        ? {
-                            flexDirection: 'row',
-                            flexWrap: 'wrap',
-                            columnGap: ROSTER_CARD_GAP,
-                            rowGap: 16
-                          }
-                        : { gap: 16 }
-                    }
-                  >
-                    {byJersey(team.players, names)
-                      .filter(id => !assigned.includes(id))
-                      .map(id => {
-                        const card = (
-                          <RosterDrag
-                            key={id}
-                            playerId={id}
-                            label={
-                              defense
-                                ? names[id].fullName
-                                : `Add ${names[id].fullName} to Lineup`
-                            }
-                            onTap={
-                              defense
-                                ? undefined
-                                : () => {
-                                    place(id, team.battingOrder.length)
-                                  }
-                            }
-                          >
-                            <View style={row}>
-                              <RosterGrip
-                                label={`Drag ${names[id].fullName}`}
-                                color={text.color}
-                              />
-                              <RosterName player={names[id]} style={text} />
-                            </View>
-                          </RosterDrag>
-                        )
-                        return defense ? (
-                          <View
-                            key={id}
-                            style={{
-                              // Two columns of the grid's measured width;
-                              // nearly half until it is measured.
-                              width:
-                                gridWidth > 0
-                                  ? rosterGridColumns(
-                                      gridWidth,
-                                      0,
-                                      ROSTER_CARD_GAP
-                                    )[0].width
-                                  : '47%'
-                            }}
-                          >
-                            {card}
-                          </View>
-                        ) : (
-                          card
-                        )
-                      })}
-                  </View>
-                  {!defense && !locked && (
-                    <Text
-                      style={{
-                        ...text,
-                        color: theme.secondaryTextColor,
-                        padding: 12
-                      }}
-                    >
-                      Drop here to remove
-                    </Text>
-                  )}
-                </RosterDrag>
-              </RosterScrollArea>
-            </View>
-            {!defense && (
-              <View style={{ flex: 1, minHeight: 0, gap: 6 }}>
-                <View
-                  testID="Lineup header"
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    height: dense ? 20 : 28
-                  }}
-                >
-                  <Text style={{ ...text, fontWeight: '700', flexShrink: 0 }}>
-                    Lineup
-                  </Text>
-                  {!locked && (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Clear Lineup"
-                      hitSlop={8}
-                      onPress={clearLineup}
-                    >
-                      <Text
-                        selectable={false}
-                        style={{
-                          ...text,
-                          fontWeight: '700',
-                          flexShrink: 0,
-                          // The sheet's red, as the Plan and Defense tabs' Clear.
-                          color: theme.scoringSurface.danger
-                        }}
-                      >
-                        Clear
-                      </Text>
-                    </Pressable>
-                  )}
-                </View>
-                {/* The cards end at the margin, under Clear and Save Rosters. */}
-                <RosterScrollArea name="Batting lineup" inset={0}>
-                  <>
-                    {team.battingOrder.map((id, index) => (
-                      <RosterDrag
-                        key={id}
-                        playerId={id}
-                        label={`Reorder ${names[id].fullName}`}
-                        targetId={`lineup-${index}`}
-                        insertion={locked ? undefined : 'row'}
-                        onDropPlayer={(player, edge) => {
-                          if (locked) replace(player, index)
-                          else
-                            place(
-                              player,
-                              index + (edge === 'after' ? 1 : 0),
-                              true
-                            )
-                        }}
-                        onReorder={delta => {
-                          place(id, index + delta)
-                        }}
-                      >
-                        <View style={row}>
-                          <RosterGrip
-                            label={`Drag ${names[id].fullName}`}
-                            color={text.color}
-                          />
-                          <RosterName
-                            player={names[id]}
-                            prefix={`${index + 1}.`}
-                            style={text}
-                          />
-                          {!locked ? (
-                            <RosterRemoveButton
-                              label={`Remove ${names[id].fullName}`}
-                              onPress={() => {
-                                remove(id)
-                              }}
-                            />
-                          ) : index === team.battingIndex ? (
-                            <BatIcon
-                              label={`${names[id].fullName} bats`}
-                              color={theme.primaryTextColor}
-                            />
-                          ) : (
-                            <View style={{ width: 32, height: 32 }} />
-                          )}
-                        </View>
-                      </RosterDrag>
-                    ))}
-                    <RosterDrag
-                      targetId="lineup-end"
-                      insertion="end"
-                      onDropPlayer={id => {
-                        place(id, team.battingOrder.length, true)
-                      }}
-                    >
-                      <Text
-                        style={{
-                          ...text,
-                          color: theme.secondaryTextColor,
-                          padding: 18
-                        }}
-                      >
-                        Drop at end of lineup
-                      </Text>
-                    </RosterDrag>
-                  </>
-                </RosterScrollArea>
-              </View>
-            )}
-          </View>
-        </RosterDragGroup>
-      </View>
       {searching && client != null && onAddExistingGuest != null && (
         <ExistingPlayerSheet
           client={client}
@@ -1625,15 +1814,19 @@ export function RosterEditor({
           }}
         />
       )}
-      <View
+      <Animated.View
         testID="Roster footer"
         onLayout={event => {
-          setFooterHeight(event.nativeEvent.layout.height)
+          footerHeight.value = event.nativeEvent.layout.height
         }}
-        style={{ gap: dense && defense ? 2 : 6 }}
+        style={footerStyle}
       >
-        {!inlineValidation && <ScoringError message={validation} />}
-        {note != null && (
+        {/* Each line above the bar grows open and collapses on its own, so
+            the bar stands still and nothing clips it. */}
+        <Expanding open={!inlineValidation && validation != null} gap={lineGap}>
+          <ScoringError message={validation} />
+        </Expanding>
+        <Expanding open={note != null} gap={lineGap}>
           <Text
             accessibilityRole="text"
             numberOfLines={1}
@@ -1645,10 +1838,10 @@ export function RosterEditor({
           >
             {note}
           </Text>
-        )}
+        </Expanding>
         {/* A crowded Defense tab's problem, on one line of its own: the bar
             has no room for it beside two buttons and the microphone. */}
-        {inlineValidation && validation != null && (
+        <Expanding open={inlineValidation && validation != null} gap={lineGap}>
           <Text
             testID="Roster footer problem"
             accessibilityRole="alert"
@@ -1659,7 +1852,7 @@ export function RosterEditor({
           >
             {validation}
           </Text>
-        )}
+        </Expanding>
         <View
           testID="Roster footer bar"
           style={{
@@ -1672,9 +1865,9 @@ export function RosterEditor({
         >
           {/* Cancel and Save Rosters, red and green, as wide as each other
               either side of the microphone. */}
-          <View
+          <Animated.View
             testID="Roster cancel box"
-            style={{ flex: 1, minWidth: 0 }}
+            style={[{ flex: 1, minWidth: 0 }, shellStyle]}
             onLayout={footerFit.handleRoom}
           >
             <Button
@@ -1703,24 +1896,26 @@ export function RosterEditor({
                 onReload?.()
               }}
             />
-          </View>
+          </Animated.View>
           {shown != null ? (
-            <View
+            <Animated.View
               testID="Roster mic"
-              style={{
-                width: sizes.mic,
-                height: sizes.mic,
-                borderRadius: sizes.mic / 2,
-                alignItems: 'center',
-                justifyContent: 'center'
-              }}
+              style={[
+                { alignItems: 'center', justifyContent: 'center' },
+                micStyle
+              ]}
             >
               {shown.control}
-            </View>
+            </Animated.View>
           ) : (
-            dictationAvailable && <RosterMicGlyph size={sizes.mic} />
+            dictationAvailable && (
+              <RosterMicGlyph size={sizes.mic} diameter={micDiameter} />
+            )
           )}
-          <View style={{ flex: 1, minWidth: 0 }}>
+          <Animated.View
+            testID="Roster save box"
+            style={[{ flex: 1, minWidth: 0 }, shellStyle]}
+          >
             <Button
               color={theme.scoringMenuActiveBackground}
               textColor={theme.scoringMenuActiveText}
@@ -1756,26 +1951,28 @@ export function RosterEditor({
                 } else spoken.clear()
               }}
             />
-          </View>
+          </Animated.View>
         </View>
-      </View>
+      </Animated.View>
       {/* The dictation chat, over the top of the screen rather than pushing
           it down, and never over the footer. */}
       {shown?.chat != null && (
-        <View
+        <Animated.View
           testID="Roster chat overlay"
           pointerEvents="box-none"
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: footerHeight + gap,
-            zIndex: 1
-          }}
+          style={[
+            {
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              zIndex: 1
+            },
+            chatStyle
+          ]}
         >
           {shown.chat}
-        </View>
+        </Animated.View>
       )}
       {/* Cancel's and Save Rosters' labels at full size, unseen and
           unbounded, for the size the footer draws both at. */}
@@ -1816,7 +2013,7 @@ export function RosterEditor({
           ))}
         </View>
       </View>
-    </View>
+    </Animated.View>
   )
 }
 
@@ -1835,6 +2032,13 @@ function BoxScorePill({
 }): React.ReactElement {
   const theme = useTheme()
   const height = compact ? 40 : 36
+  // Its selected look is a layer over it, which fades in as Box Score is
+  // chosen and out as a tab is, while the tabs' thumb fades the other way.
+  const fill = useEasedOpacity(selected ? 1 : 0)
+  const label = {
+    fontFamily: theme.semiBoldTextFont,
+    color: theme.primaryTextColor
+  }
   return (
     // Straight under the screen's header, whose gap above it is seven
     // points: half the fourteen it had.
@@ -1856,9 +2060,7 @@ function BoxScorePill({
           borderRadius: theme.radiusPill,
           borderWidth: theme.scoringSheet === true ? 1 : 0,
           borderColor: theme.scoringSurface.badges.green.border,
-          backgroundColor: selected
-            ? theme.scoringMenuActiveBackground
-            : theme.scoringSelectorIdle,
+          backgroundColor: theme.scoringSelectorIdle,
           shadowColor: theme.buttonShadowColor,
           shadowOpacity: 1,
           shadowRadius: 8,
@@ -1866,18 +2068,38 @@ function BoxScorePill({
           elevation: 3
         }}
       >
-        <Text
-          selectable={false}
-          numberOfLines={1}
-          style={{
-            fontFamily: theme.semiBoldTextFont,
-            color: selected
-              ? theme.scoringMenuActiveText
-              : theme.primaryTextColor
-          }}
-        >
+        <Text selectable={false} numberOfLines={1} style={label}>
           {lstrings.coach_box_score}
         </Text>
+        <Animated.View
+          testID="Box Score pill fill"
+          pointerEvents="none"
+          aria-hidden
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={[
+            {
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              borderRadius: theme.radiusPill,
+              backgroundColor: theme.scoringMenuActiveBackground,
+              alignItems: 'center',
+              justifyContent: 'center'
+            },
+            fill
+          ]}
+        >
+          <Text
+            selectable={false}
+            numberOfLines={1}
+            style={{ ...label, color: theme.scoringMenuActiveText }}
+          >
+            {lstrings.coach_box_score}
+          </Text>
+        </Animated.View>
       </Pressable>
     </View>
   )
@@ -1887,28 +2109,47 @@ function BoxScorePill({
  * The scoring microphone's glyph, round, for a screen whose dictation is not
  * wired to the bar: it shows that the server dictates, and presses nothing.
  */
-function RosterMicGlyph({ size }: { size: number }): React.ReactElement {
+function RosterMicGlyph({
+  size,
+  diameter
+}: {
+  size: number
+  /** Its diameter as it eases, in place of `size`. */
+  diameter?: SharedValue<number>
+}): React.ReactElement {
+  const eased = useAnimatedStyle(() =>
+    diameter == null
+      ? {}
+      : {
+          width: diameter.value,
+          height: diameter.value,
+          borderRadius: diameter.value / 2
+        }
+  )
   return (
-    <View
+    <Animated.View
       testID="Roster mic"
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        borderWidth: 1,
-        borderColor: CONTROL_COLORS.micOff.border,
-        backgroundColor: CONTROL_COLORS.micOff.bottom,
-        alignItems: 'center',
-        justifyContent: 'center'
-      }}
+      style={[
+        {
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          borderWidth: 1,
+          borderColor: CONTROL_COLORS.micOff.border,
+          backgroundColor: CONTROL_COLORS.micOff.bottom,
+          alignItems: 'center',
+          justifyContent: 'center'
+        },
+        diameter != null && eased
+      ]}
     >
       <ButtonIcon
         name="mic_off"
         size={1.5}
         color={CONTROL_COLORS.micOff.text}
       />
-    </View>
+    </Animated.View>
   )
 }

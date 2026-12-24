@@ -40,7 +40,10 @@ async function adding(
     })
     return JSON.parse((await browser.vars()).probe) as T
   }
-  const label = (name: string): string => `[aria-label="${name}"]`
+  // Outside what is leaving: a team switch keeps the old team's list drawn,
+  // hidden, while it fades out over the new one.
+  const label = (name: string): string =>
+    `[aria-label="${name}"]:not([aria-hidden="true"] *)`
   const tap = async (name: string): Promise<void> => {
     await browser.tapOn({ css: label(name), timeout: 15000 })
   }
@@ -120,7 +123,7 @@ async function adding(
   /** The accessible names of the Roster tab's cards, in order. */
   const rosterCards = async (): Promise<string[]> =>
     await probe<string[]>(
-      `[...document.querySelectorAll('[data-testid="Edit roster players"] [role="button"]')].map(n => n.getAttribute('aria-label'))`
+      `[...document.querySelectorAll('[data-testid="Edit roster players"]:not([aria-hidden="true"] *) [role="button"]')].map(n => n.getAttribute('aria-label'))`
     )
 
   let coachToken = await openAs('coach', `/games/${world.ids.game}/score`)

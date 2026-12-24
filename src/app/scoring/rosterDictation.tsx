@@ -1,4 +1,5 @@
 import React, { type ReactNode, useEffect, useRef, useState } from 'react'
+import type { SharedValue } from 'react-native-reanimated'
 
 import type { DictationModel, Health, RosterEntry } from '../../common/api'
 import { promptContext, type ScoringAction } from '../../common/scoring/actions'
@@ -112,6 +113,7 @@ export function useRosterDictation({
   runners,
   nextBatter,
   size,
+  diameter,
   chat,
   question: asked,
   pending,
@@ -128,6 +130,8 @@ export function useRosterDictation({
   runners: readonly StagedRunner[]
   nextBatter?: number
   size: number
+  /** The round button's diameter as it eases, in place of `size`. */
+  diameter?: SharedValue<number>
   /** The turns the chat opens with: a substitution said on the scoring screen. */
   chat?: readonly ChatTurn[]
   /** What the chat opens asking, about the last of those turns. */
@@ -278,6 +282,7 @@ export function useRosterDictation({
   const controls = useDictationControls({
     shape: 'round',
     size,
+    diameter,
     startEnabled: options?.startEnabled,
     suspended: options == null,
     health: options?.health ?? NO_DICTATION,
