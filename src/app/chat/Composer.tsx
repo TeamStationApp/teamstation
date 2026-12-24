@@ -311,18 +311,25 @@ function SendSlotBody(props: {
   useLayoutEffect(() => {
     if (wasShown.current === shown) return
     wasShown.current = shown
-    if (!reduced) {
-      width.value = withTiming(shown ? full : 0, eased(220), done => {
-        if (done === true && !shown) scheduleOnRN(onGone)
-      })
-    }
-    opacity.value = withTiming(
-      shown ? 1 : 0,
-      eased(shown ? 160 : 120),
-      done => {
-        if (done === true && !shown && reduced) scheduleOnRN(onGone)
+    const go = (): void => {
+      if (wasShown.current !== shown) return
+      if (!reduced) {
+        width.value = withTiming(shown ? full : 0, eased(220), done => {
+          if (done === true && !shown) scheduleOnRN(onGone)
+        })
       }
-    )
+      opacity.value = withTiming(
+        shown ? 1 : 0,
+        eased(shown ? 160 : 120),
+        done => {
+          if (done === true && !shown && reduced) scheduleOnRN(onGone)
+        }
+      )
+    }
+    // A phone is busy for some frames with the field's change that brought
+    // this, and would first draw it most of the way there: it goes after that.
+    if (Platform.OS === 'web') go()
+    else requestAnimationFrame(() => requestAnimationFrame(go))
   }, [shown, reduced, full, width, opacity, onGone])
   return (
     <Reanimated.View
