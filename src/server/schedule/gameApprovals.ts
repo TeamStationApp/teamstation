@@ -437,7 +437,8 @@ export function noteProposalScheduleScopes(
     ...(terms.game.divisionId == null ? [] : [terms.game.divisionId]),
     ...(terms.hostDivisionIds ?? [])
   ])
-  for (const divisionId of divisions) noteScopeChange(db, { divisionId })
+  for (const divisionId of divisions)
+    noteScopeChange(db, { divisionId, ofGames: true })
 }
 /**
  * The field a proposal leaves the game on. Left out of the proposal, the
@@ -1752,7 +1753,10 @@ async function sendAll(
       noteScopeChange(trx, { teamId: terms.game.homeTeamId })
       noteScopeChange(trx, { teamId: terms.game.awayTeamId })
       if (terms.game.divisionId != null)
-        noteScopeChange(trx, { divisionId: terms.game.divisionId })
+        noteScopeChange(trx, {
+          divisionId: terms.game.divisionId,
+          ofGames: true
+        })
     }
     told.push({ game: terms.proposedGameId!, kind: 'game' })
     noteScopeChange(trx, { gameId: terms.proposedGameId! })

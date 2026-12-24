@@ -55,6 +55,34 @@ describe('a league page lists its divisions, its teams and where they play', fun
       detail.teamDivisions.some(row => row.teamId === 'tem_kept_demo')
     ).equals(false)
   })
+  it('says the day each team it lists was made, placeholders too', async () => {
+    await f.h.db
+      .updateTable('teams')
+      .set({ created_at: '2026-02-03T23:30:00Z' })
+      .where('id', '=', f.teamA)
+      .execute()
+    await f.h.db
+      .updateTable('teams')
+      .set({ created_at: '2025-12-31T00:10:00Z' })
+      .where('id', '=', 'tem_kept_demo')
+      .execute()
+    const detail = asGroupDetail(
+      await (
+        await f.h.request('GET', `/leagues/${f.leagueA}`, undefined, null)
+      ).json()
+    )
+    const days = new Map(
+      detail.teamsCreated.map(row => [row.teamId, row.createdOn])
+    )
+    expect(days.get(f.teamA)).equals('2026-02-03')
+    expect(days.get('tem_kept_demo')).equals('2025-12-31')
+    expect([...days.keys()].sort()).deep.equals(
+      [...detail.children, ...detail.keptTeams]
+        .filter(one => one.kind === 'team')
+        .map(one => one.id)
+        .sort()
+    )
+  })
   it('counts every team that plays in each of its divisions, another league’s too', async () => {
     const counts = async (): Promise<Record<string, number>> =>
       Object.fromEntries(
@@ -134,6 +162,7 @@ describe('a league page lists its divisions, its teams and where they play', fun
       )
       expect(detail.keptTeams, path).deep.equals([])
       expect(detail.teamDivisions, path).deep.equals([])
+      expect(detail.teamsCreated, path).deep.equals([])
     }
   })
 })

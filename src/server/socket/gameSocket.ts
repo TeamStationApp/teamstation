@@ -1058,7 +1058,11 @@ export function attachGameSocket(
         ...(screen.teamId == null ? {} : { teamId: screen.teamId }),
         ...(screen.groupId == null ? {} : { groupId: screen.groupId }),
         // A post's own: its play frames already read the game's screen.
-        ...(payload.byPost === true ? { byPost: true } : {})
+        ...(payload.byPost === true ? { byPost: true } : {}),
+        // Only a group's page can let its games' news pass.
+        ...(screen.scope === 'group' && payload.ofGames === true
+          ? { ofGames: true }
+          : {})
       }
       spread(
         'screen notice',

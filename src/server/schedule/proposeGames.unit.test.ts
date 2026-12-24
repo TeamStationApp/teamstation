@@ -693,7 +693,7 @@ describe('cancelling and telling a publication’s teams', () => {
       { gameId: 'gam_1' },
       { teamId: 'tem_a' },
       { teamId: 'tem_b' },
-      { divisionId: 'sea_a' },
+      { divisionId: 'sea_a', ofGames: true },
       { gameId: 'gam_2' },
       { teamId: 'tem_nobody' }
     ])
