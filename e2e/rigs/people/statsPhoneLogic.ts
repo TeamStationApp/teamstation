@@ -295,6 +295,14 @@ export function downPage(
 }
 
 /**
+ * How much of the way a swipe itself goes: Safari's page runs on after so
+ * quick a swipe, for a little over twice its length in all, so a swipe of
+ * the whole way would pass the middle by more than it was off, back and
+ * forth without end.
+ */
+const SWIPED = 0.45
+
+/**
  * A swipe that brings a node at `box` toward the middle of what is clear of
  * the bars, starting and ending inside it, at `x` (a share of the width).
  */
@@ -310,7 +318,8 @@ export function towardMiddle(
   const most = (foot - clear.top) * 0.7
   const away = middleOf(box) - middle
   // Less than this is a tap, not a scroll.
-  const by = Math.sign(away) * Math.min(most, Math.max(40, Math.abs(away)))
+  const by =
+    Math.sign(away) * Math.min(most, Math.max(40, Math.abs(away) * SWIPED))
   return {
     startX: Math.round(screen.width * x),
     startY: Math.round(middle + by / 2),

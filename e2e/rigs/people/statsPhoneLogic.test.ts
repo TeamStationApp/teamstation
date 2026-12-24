@@ -149,9 +149,9 @@ describe('the stats tables on a phone, as values', function () {
       const box = (y: number): Bounds => ({ x: 28, y, width: 93, height: 44 })
       expect(towardMiddle(box(705), PHONE, clear, 0.1)).deep.equals({
         startX: 39,
-        startY: 558,
+        startY: 465,
         endX: 39,
-        endY: 220,
+        endY: 313,
         duration: 400
       })
       // Far off, no farther than fits between the bars, down the page or up.
@@ -162,6 +162,28 @@ describe('the stats tables on a phone, as values', function () {
       // Near the middle, still far enough to be a scroll.
       const near = towardMiddle(box(372), PHONE, clear, 0.1)
       expect([near.startY, near.endY]).deep.equals([409, 369])
+    })
+
+    it('settles between the bars, however far the page runs on after a swipe', function () {
+      const clear = { top: 107, bottom: 181 }
+      for (const run of [1, 1.6, 2.3, 2.6])
+        for (const from of [-900, 60, 627, 705, 1700]) {
+          let y = from
+          let swipes = 0
+          const shown = (): boolean =>
+            onScreen(at('Total', 28, y, 93, 44), PHONE, clear)
+          for (; swipes < 16 && !shown(); swipes++) {
+            const swipe = towardMiddle(
+              { x: 28, y, width: 93, height: 44 },
+              PHONE,
+              clear,
+              0.1
+            )
+            y -= (swipe.startY - swipe.endY) * run
+          }
+          expect(shown(), `from ${from}, running on ${run}`).equals(true)
+          expect(swipes, `from ${from}, running on ${run}`).lessThan(8)
+        }
     })
   })
 

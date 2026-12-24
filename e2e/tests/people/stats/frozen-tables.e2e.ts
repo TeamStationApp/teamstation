@@ -220,11 +220,8 @@ export default defineHarness({
     'player-career': async ctx => {
       const { world, phone } = await statsReader(ctx)
       await phone.open(`/players/${world.ids.playerId}?tab=stats`, '.*Career.*')
-      // The rows either side of it are read where it stands.
-      const total = await phone.reach('Total', false, {
-        above: 140,
-        below: 140
-      })
+      // The rows above it are read where it stands.
+      const total = await phone.reach('Total', false, { above: 140 })
       const rows = await Promise.all(
         ['Hawks · Spring 2026', 'Ravens', 'Hawks · Fall 2025'].map(
           async label => await phone.find(label)
