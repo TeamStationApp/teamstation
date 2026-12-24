@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo } from 'react-native'
 
 import { asRosterEntry, TeamStationClient } from '../../common/api'
+import { HttpError } from '../../common/errors'
 import type { GroupRef } from '../../common/groupCreation'
 import type { ParentAction, ParentPreview } from '../../common/groupLinks'
 import {
@@ -1696,6 +1697,153 @@ describe('the league page', () => {
       division('division_stored', 'Demo Stored', '2026-01-01', '2026-02-01')
     ]
   }
+  describe('with the signal gone once every season was read', () => {
+    const offline = new HttpError('offline', 'Cannot reach TeamStation.')
+    /** The phone keeps the Seasons tab's first page, as last read. */
+    const leagueWithPhone = (
+      read: (page: Paging) => Promise<SeasonPage>,
+      asked: Paging[] = []
+    ): TeamStationClient => {
+      let first: SeasonPage | undefined
+      const api = leagueClient(async one => {
+        const answer = await read(one)
+        if (one.limit === 20) first = answer
+        return answer
+      }, asked)
+      api.cached = async <T,>(
+        key: string,
+        cleaner: (raw: unknown) => T
+      ): Promise<T | undefined> =>
+        first != null && key.endsWith('&limit=20&offset=0')
+          ? cleaner(JSON.parse(JSON.stringify(first)))
+          : undefined
+      return api
+    }
+    /** Hands the page the league read again, as on coming back to it. */
+    const comeBack = async (
+      api: TeamStationClient,
+      found: typeof detail,
+      props: Partial<LeaguePageProps> = {}
+    ): Promise<void> => {
+      await act(async () => {
+        root!.render(<ThemeProvider>{page(api, found, props)}</ThemeProvider>)
+      })
+      await settle(600)
+    }
+    const opens = (): string[] => labels(label => label.startsWith('Open '))
+
+    it('keeps the seasons it shows on both tabs, with no error, past the first page too', async () => {
+      let gone = false
+      const asked: Paging[] = []
+      const all = numbered(1, 30)
+      const serve = paged(all)
+      const league30 = asGroupDetail({
+        ...detail,
+        children: all.flatMap(({ id, name, divisions }) =>
+          divisions.map(one =>
+            division(one.id, one.name, '2026-03-01', '2026-05-31', { id, name })
+          )
+        )
+      })
+      const api = leagueWithPhone(async one => {
+        if (gone) throw offline
+        return await serve(one)
+      }, asked)
+      await mount(page(api, league30))
+      await settle()
+      const shown = (): number =>
+        labels(label => label.startsWith('Season ')).length
+      await press('See more seasons')
+      await settle(600)
+      expect(shown()).equals(30)
+      await press('Divisions')
+      await settle(600)
+      const before = opens()
+      gone = true
+      await comeBack(api, { ...league30 })
+      // As many as the Divisions tab wants, which the phone never stored.
+      expect(asked.at(-1)?.limit).equals(50)
+      expect(alerts()).deep.equals([])
+      expect(opens()).deep.equals(before)
+      await press('Seasons')
+      await settle(600)
+      expect(alerts()).deep.equals([])
+      expect(shown()).equals(30)
+    })
+    for (const [how, answers] of [
+      ['fails', false],
+      ['is answered with the phone’s copy', true]
+    ] as const) {
+      it(`lists each division once, where the league now has it, when the seasons’ read ${how}`, async () => {
+        let gone = false
+        const api = leagueWithPhone(async () => {
+          if (gone && !answers) throw offline
+          return {
+            seasons: [
+              season('szn_2027', 'Spring 2027', '2027-03-08', '2027-06-30', [
+                seasonDivision('division_12u', '12U')
+              ])
+            ],
+            more: false
+          }
+        })
+        const spring = { id: 'szn_2027', name: 'Spring 2027' }
+        const holding = (
+          twelve: typeof spring | null,
+          majors: typeof twelve
+        ): typeof detail =>
+          asGroupDetail({
+            ...detail,
+            children: [
+              ['division_12u', '12U', twelve] as const,
+              ['division_majors', 'Majors', majors] as const
+            ].map(([id, name, into]) =>
+              division(id, name, '2027-03-08', '2027-06-30', into)
+            )
+          })
+        await mount(page(api, holding(spring, null)))
+        await settle()
+        await press('Divisions')
+        await settle(600)
+        const all = ['Open season Spring 2027', 'Open 12U', 'Open Majors']
+        expect(opens()).deep.equals(all)
+        // They change places: the league's read answers, and the seasons' not.
+        gone = true
+        api.offline = true
+        await comeBack(api, holding(null, spring))
+        expect(alerts()).deep.equals([])
+        expect(opens()).deep.equals(all)
+      })
+      it(`has the picker read the seasons again, not offer those from before, when their read ${how}`, async () => {
+        let gone = false
+        let held = seasons.filter(one => one.id === 'szn_fall')
+        const api = leagueWithPhone(async () => {
+          if (gone && !answers) throw offline
+          return { seasons: held, more: false }
+        })
+        const made: Array<string | undefined> = []
+        const props: Partial<LeaguePageProps> = {
+          onCreate: (_kind, _parent, _locality, seasonId) => made.push(seasonId)
+        }
+        await mount(page(api, detail, props))
+        await settle()
+        await press('Divisions')
+        await settle(600)
+        gone = true
+        api.offline = true
+        await comeBack(api, { ...detail }, props)
+        expect(alerts()).deep.equals([])
+        // The signal is back, and somebody has made more seasons since.
+        gone = false
+        api.offline = false
+        held = seasons
+        await press('Create division')
+        await settle()
+        await press('Demo Classic')
+        expect(made).deep.equals(['szn_classic'])
+      })
+    }
+  })
   it('paints what the phone stored for the league while its read is out, then the answer', async () => {
     const api = leagueClient()
     const asked: string[] = []
@@ -1715,7 +1863,12 @@ describe('the league page', () => {
         answer = resolve
       })
     await mount(render(api, opened(), 'divisions'))
-    expect(asked).deep.equals([`/leagues/${league.id}`])
+    // The league once, then its seasons: all of them, or the first page.
+    expect(asked).deep.equals([
+      `/leagues/${league.id}`,
+      `/seasons?league=${league.id}&limit=50&offset=0`,
+      `/seasons?league=${league.id}&limit=20&offset=0`
+    ])
     const words = text()
     expect(words).not.includes('Loading…')
     expect(words).includes('Demo League')
