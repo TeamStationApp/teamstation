@@ -66,6 +66,16 @@ function rect(top: number, height: number): DOMRect {
   }
 }
 
+/** The history, kept once found: every rectangle read asks for it again. */
+function historyNode(): () => HTMLElement | null {
+  let found: HTMLElement | null = null
+  return () => {
+    if (found?.isConnected !== true)
+      found = document.querySelector('[data-testid="chat-message-history"]')
+    return found
+  }
+}
+
 /**
  * Lay out the history as a browser would: each row at its place in the
  * current message order, the content and the viewport around it. Rows the
@@ -77,8 +87,7 @@ function browserLayout(order: () => string[]): {
   header: { height: number }
 } {
   const header = { height: 0 }
-  const history = (): HTMLElement | null =>
-    document.querySelector('[data-testid="chat-message-history"]')
+  const history = historyNode()
   const scrollTop = (): number => history()?.scrollTop ?? 0
   // The content's top padding clears the measured header and pin band.
   const top = (): number => {
@@ -338,7 +347,7 @@ async function userScroll(offset: number): Promise<void> {
 /** Each act scope commits what the screen scheduled, as a browser would. */
 async function settle(done: () => boolean): Promise<void> {
   // Bounded generously: a loaded machine delays layout and measurement work.
-  for (let tick = 0; tick < 150 && !done(); tick += 1)
+  for (let tick = 0; tick < 600 && !done(); tick += 1)
     await act(async () => {
       await wait(20)
     })
@@ -513,6 +522,40 @@ describe('virtualized chat message history', function () {
     const landed = layout.rowTop('msg_170') - scroller().scrollTop
     expect(landed, 'The target sits below the header and pins').greaterThan(48)
     expect(landed).lessThan(VIEWPORT / 2)
+    expect(
+      host!.querySelector('[data-testid="chat-history-jump-retry"]')
+    ).equals(null)
+  })
+
+  it('jumps to a message however long the app is busy drawing it', async function () {
+    const state = fixture(
+      view({
+        messages: history(80),
+        pins: [{ messageId: 'msg_170', pinnedAt: '2027-04-01T17:00:00.000Z' }]
+      })
+    )
+    const order = (): string[] => state.shown.messages.map(item => item.id)
+    browserLayout(order)
+    await render(state.engine, topZero())
+    const moves = scrollExtent(order)
+    await userScroll(0)
+    expect(mounted()).not.includes('msg_170')
+    // Every look at the clock finds the time it had for the row gone by.
+    const clock = Date.now
+    let late = 0
+    Date.now = () => clock() + (late += 2500)
+    try {
+      await act(async () => {
+        host!
+          .querySelector<HTMLElement>('[data-testid="chat-pinned-summary"]')!
+          .click()
+        await wait()
+      })
+      await settle(() => moves.length > 0)
+    } finally {
+      Date.now = clock
+    }
+    expect(moves.length, 'it goes there').greaterThan(0)
     expect(
       host!.querySelector('[data-testid="chat-history-jump-retry"]')
     ).equals(null)
@@ -706,8 +749,7 @@ describe('virtualized chat message history', function () {
 function listLayout(heights: Map<string, number>): {
   readerTop: (id: string) => number | undefined
 } {
-  const history = (): HTMLElement | null =>
-    document.querySelector('[data-testid="chat-message-history"]')
+  const history = historyNode()
   const scrollTop = (): number => history()?.scrollTop ?? 0
   /** The row within its container, below the gap it carries above it. */
   const rowIn = (container: Element): HTMLElement | null =>
@@ -1656,6 +1698,7 @@ async function jumpSequence(): Promise<void> {
   passing = layout.rowTop('msg_185') - VIEWPORT / 2
   await press('[data-testid="chat-pinned-summary"]')
   await settle(() => landings === 3 && seen('msg_200'))
+  expect(landings, 'The unheld pin jump ended').equals(3)
   expect(seen('msg_200'), 'The unheld pin jump landed').equals(true)
   expect(seen('msg_185'), 'The unheld pin jump only flew past it').equals(false)
 }
@@ -1881,8 +1924,9 @@ describe('virtualized jump past unread targets', function () {
   })
 
   it('counts only where the reader lands or drags through held, late and plain jumps', async function () {
-    // Every kind of jump one after another, each past whole screens of rows.
-    this.timeout(60000)
+    // Every kind of jump one after another, each past whole screens of rows:
+    // half a minute, and over a whole one while its coverage is measured.
+    this.timeout(180000)
     await jumpSequence()
   })
 })
