@@ -1116,10 +1116,22 @@ describe('the card of a change to a chat, as its words arrive', function () {
       const engine = new FakeChatEngine().add(chatItem(CHAT, TITLE), [
         chatMessage('msg_1', LONG)
       ])
+      // The second try is held until the card has been seen without the words:
+      // on a busy machine it would otherwise come before that is looked at.
       let tries = 0
+      let connect!: () => void
+      const connected = new Promise<void>(resolve => {
+        connect = resolve
+      })
+      let retry!: () => void
+      const retried = new Promise<void>(resolve => {
+        retry = resolve
+      })
       engine.instead.open = async () => {
         tries += 1
         if (tries === 1) throw new Error('No connection')
+        retry()
+        await connected
       }
       const { chats } = fakeTessChats(engine, { cardRetryMs: 40 })
       await render(card(chats.cards(), [remove()]))
@@ -1129,8 +1141,10 @@ describe('the card of a change to a chat, as its words arrive', function () {
       expect(leaf(LONG)).equals(undefined)
       const before = standing()
       await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 80))
+        await retried
+        connect()
       })
+      await settle()
       await stage.advance(16)
       expect(tries).equals(2)
       fadesInAnew(LONG, before)
@@ -1150,10 +1164,21 @@ describe('the card of a change to a chat, as its words arrive', function () {
       ])
       engine.status = 'idle'
       engine.listed = false
+      // Held for the same reason as above.
       let tries = 0
+      let connect!: () => void
+      const connected = new Promise<void>(resolve => {
+        connect = resolve
+      })
+      let retry!: () => void
+      const retried = new Promise<void>(resolve => {
+        retry = resolve
+      })
       engine.instead.start = async () => {
         tries += 1
         if (tries === 1) throw new Error('No connection')
+        retry()
+        await connected
       }
       const { chats } = fakeTessChats(engine, { cardRetryMs: 40 })
       await render(card(chats.cards(), [remove()]))
@@ -1163,8 +1188,10 @@ describe('the card of a change to a chat, as its words arrive', function () {
       const before = shares()
       const stood = standing()
       await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 80))
+        await retried
+        connect()
       })
+      await settle()
       await stage.advance(16)
       fadesInAnew(TITLE, stood)
       fadesInAnew(LONG, stood)
