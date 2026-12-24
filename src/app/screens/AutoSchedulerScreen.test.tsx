@@ -41,7 +41,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { movedViews, movingEverything } from '../../test/movedViews'
+import { movedViews, movingEverything, standStill } from '../../test/movedViews'
 import {
   hasLabel,
   tapLabel,
@@ -49,6 +49,7 @@ import {
   venueDetail,
   venueField
 } from '../../test/venueDom'
+import { MoveScope } from '../components/Moved'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { markLeagueChanged } from '../scheduling/schedulerRun'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
@@ -2747,6 +2748,112 @@ describe('the Auto-Scheduler setup', () => {
     await change([none])
     expect(card()).equals(`Must fix: ${none.message}`)
     expect(text()).not.includes('No early warnings.')
+  })
+
+  it('moves its buttons with Reduce Motion on as an early warning or the previous preview comes or goes above them', async () => {
+    const fake = fakeClient(setupOf())
+    await showCoverable(fake.client)
+    const back = movingEverything()
+    const shownAgain = async (
+      answers: Partial<TeamStationClient>
+    ): Promise<string[]> => {
+      standStill()
+      await coverAndReveal(() => {
+        Object.assign(fake.client, answers)
+      })
+      return movedViews()
+    }
+    const setup = (regularGames: number): Partial<TeamStationClient> => ({
+      scheduleSetup: async () =>
+        setupOf({
+          divisions: [
+            division({
+              settings: { ...SETTINGS, regularGames, exhibitionGames: 0 }
+            })
+          ]
+        })
+    })
+    try {
+      await shownAgain(setup(4))
+      expect(await shownAgain(setup(0))).includes(BUTTONS)
+      expect(text()).includes(
+        'Must fix: Demo Regular has no games to schedule.'
+      )
+      expect(await shownAgain(setup(4))).includes(BUTTONS)
+      expect(text()).includes('No early warnings.')
+      const latest: LatestPreview = {
+        id: 'spv_last',
+        status: 'open',
+        createdAt: '2027-03-02T20:15:00.000Z',
+        divisionIds: ['sea_a'],
+        publishedAt: null
+      }
+      expect(
+        await shownAgain({ latestSchedulePreview: async () => latest })
+      ).includes(BUTTONS)
+      expect(text()).includes('Show previous schedule preview')
+      expect(
+        await shownAgain({ latestSchedulePreview: async () => null })
+      ).includes(BUTTONS)
+    } finally {
+      back()
+    }
+  })
+
+  it('moves the early warnings under one that goes with Reduce Motion on, and never with their card', async () => {
+    const check = (message: string): SchedulingCheck => ({
+      kind: 'oddTotal',
+      divisionId: 'sea_a',
+      message,
+      blocking: false
+    })
+    let draw: (state: {
+      checks: SchedulingCheck[]
+      above: string
+    }) => void = () => undefined
+    function Host(): React.ReactElement {
+      const [state, setState] = React.useState({
+        checks: [check('One.'), check('Two.')],
+        above: ''
+      })
+      draw = setState
+      return (
+        <MoveScope
+          arrangement={[
+            state.above,
+            ...state.checks.map(({ message }) => message)
+          ].join(' ')}
+        >
+          <EarlyWarnings checks={state.checks} gap={16} />
+        </MoveScope>
+      )
+    }
+    const change = async (
+      messages: string[],
+      above = ''
+    ): Promise<string[]> => {
+      standStill()
+      await act(async () => {
+        draw({ checks: messages.map(check), above })
+      })
+      await settle(50)
+      return movedViews()
+    }
+    await mount(<Host />)
+    const back = movingEverything()
+    try {
+      expect(await change(['Two.'])).deep.equals(['Two.'])
+      // The card is as tall as it was: it moves whole.
+      expect(await change(['Two.'], 'An alert')).deep.equals(['Two.'])
+      expect(
+        document.querySelector<HTMLElement>('[data-testid="early-warnings"]')!
+          .style.animationName
+      ).equals('')
+      expect(await change(['Two.', 'Three.'], 'An alert')).deep.equals(['Two.'])
+      expect(await change([], 'An alert')).deep.equals([])
+    } finally {
+      back()
+    }
   })
 
   it('says when the previous preview was built or published', () => {

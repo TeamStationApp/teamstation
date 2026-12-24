@@ -1057,7 +1057,10 @@ export function AutoSchedulerScreen({
           stale || unread,
           rows.map(row => row.setup?.divisions.map(({ id }) => id)).join(' '),
           groups.map(group => group.id).join(' '),
-          groups.flatMap(group => balanceLines(group, members)).join(' ')
+          groups.flatMap(group => balanceLines(group, members)).join(' '),
+          checks.map(check => check.message).join(' '),
+          latest != null,
+          sentForLeague === leagueId
         ].join('\n')}
       >
         <View style={narrow}>

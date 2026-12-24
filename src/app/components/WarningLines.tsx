@@ -2,6 +2,7 @@ import React, { useMemo, useRef } from 'react'
 import { Text, View } from 'react-native'
 
 import { useTheme } from '../theme/ThemeContext'
+import { useMovedAround } from './Moved'
 import { MovedReveal } from './MovedReveal'
 import { Reveal, useLeaving } from './Reveal'
 import { warningCardStyles } from './warningCard'
@@ -12,6 +13,7 @@ export interface WarningLine {
   text: string
 }
 
+const CARD = 'card'
 const keyOf = (line: WarningLine): string => line.key
 
 /**
@@ -40,6 +42,9 @@ export function WarningLines({
   if (steady.length > 0) kept.current = steady
   const { entries, gone } = useLeaving(kept.current, keyOf)
   const first = entries.findIndex(entry => entry.shown)
+  // With Reduce Motion on the card moves whole, unless the change resized it:
+  // then the lines in it do.
+  const { moved, resized } = useMovedAround(new Map([[CARD, said]]))
   return (
     <MovedReveal shown={steady.length > 0} size={said} gapBefore={gap}>
       <View style={styles.card} testID={testID}>
@@ -48,6 +53,7 @@ export function WarningLines({
             key={key}
             shown={shown}
             appear={fresh}
+            layout={shown && resized.has(CARD) ? moved : undefined}
             gapBefore={index > first ? theme.rem(0.5) : 0}
             gapAfter={index < first ? theme.rem(0.5) : 0}
             onGone={() => {
