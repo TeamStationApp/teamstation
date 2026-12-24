@@ -104,6 +104,8 @@ export interface KeyboardRoom {
   shrinking: SharedValue<boolean>
   /** The height of the pills the head pins under the header. */
   pinned: SharedValue<number>
+  /** As `PageKeyboardOptions`' own, for a head that watches the page's end. */
+  lead: SharedValue<number | undefined>
 }
 
 export interface PageKeyboardOptions {
@@ -222,7 +224,7 @@ export function usePageKeyboard<T>(
         opacity={opacity}
         centredUnder={options.centredUnder}
         keyboardRoom={options.keyboardRoom}
-        lead={options.lead}
+        lead={options.lead ?? options.keyboardRoom?.lead}
       />
     )
   }

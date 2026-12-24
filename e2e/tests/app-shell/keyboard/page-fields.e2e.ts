@@ -731,6 +731,21 @@ async function pinnedSettings(ctx: HarnessContext): Promise<void> {
     expect(wentBack(down, -1), 'the page only comes down').lessThanOrEqual(
       Math.ceil(2 * dp)
     )
+    // The pills stay pinned in every frame of it: their rows never change.
+    const pill = named(after, 'Videos')!
+    const pills = {
+      top: Math.round(pill.y * recording.scale),
+      bottom: Math.round((pill.y + pill.height) * recording.scale)
+    }
+    const closing = framesOf(recording, 'closing', 'after')
+    const off = closing.map(picture =>
+      Number(unlike(closing[0], picture, pills).toFixed(1))
+    )
+    stage.log.push(`the pills: ${off.join(' ')}`)
+    expect(
+      Math.max(...off),
+      'the pills at one place in every frame'
+    ).lessThanOrEqual(2)
     await ctx.checkpoint('settings-at-end', {
       expect: [{ text: 'Invite a guardian' }]
     })

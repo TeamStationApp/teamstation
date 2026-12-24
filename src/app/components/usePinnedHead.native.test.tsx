@@ -381,7 +381,7 @@ describe('native pinned schedule anchoring', () => {
     /** Android's keyboard room: its height on the page, and what the head is told. */
     keyboard: (
       height: number,
-      told: { held: number; shrinking: boolean }
+      told: { held: number; shrinking: boolean; lead?: number }
     ) => Promise<void>
     cleanup: () => Promise<void>
   }> {
@@ -514,10 +514,11 @@ describe('native pinned schedule anchoring', () => {
       wait,
       keyboard: async (next, told) => {
         keys = next
-        const { held, shrinking } = head.screen.keyboardRoom!
+        const { held, shrinking, lead } = head.screen.keyboardRoom!
         await act(async () => {
           held.value = told.held
           shrinking.value = told.shrinking
+          lead.value = told.lead
         })
         await wait(40)
       },
@@ -662,6 +663,24 @@ describe('native pinned schedule anchoring', () => {
         await page.wait(400)
         expect(page.sent.at(-1)!.y).equals(end + 300)
         expect(page.pills()).equals(end + 300 - PIN)
+      } finally {
+        await page.cleanup()
+      }
+    })
+
+    it('stands where that room takes the page next, before its scroll is heard', async () => {
+      const page = await landAtTop({ followEnd: false })
+      try {
+        const end = page.end()
+        await page.keyboard(300, { held: 300, shrinking: false })
+        await page.scroll(end + 300)
+        const told = { held: 300, shrinking: true }
+        await page.keyboard(200, { ...told, lead: end + 200 })
+        expect(page.pills()).equals(end + 200 - PIN)
+        await page.scroll(end + 200)
+        expect(page.pills()).equals(end + 200 - PIN)
+        await page.keyboard(200, told)
+        expect(page.pills()).equals(end + 200 - PIN)
       } finally {
         await page.cleanup()
       }
