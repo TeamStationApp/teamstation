@@ -8,9 +8,14 @@ import {
   contactSheet,
   frames,
   recordScreen,
+  STRIP,
   videoSize
 } from '../../../core/video'
-import { fieldTopPerFrame, restRow } from '../../../rigs/app/keyboardMotion'
+import {
+  patchOf,
+  patchTopPerFrame,
+  restRow
+} from '../../../rigs/app/keyboardMotion'
 import {
   type Bounds,
   flatten,
@@ -164,16 +169,15 @@ function boxStarting(
 }
 
 /**
- * The places an edge passed through strictly between `from` and `to` (rows
- * of the picture, `from` above `to`), read back from the last frame, where
- * it rests at `to`, until it reaches `from`: the row's own move down, so
- * read back each place is no lower than the one after it. An edge that
- * never reaches `from`, or that goes back down on the way (the page sliding
- * in, or another edge the follower caught), is not that move: none.
- * `tolerance` absorbs the picture's own shimmer.
+ * The places a row passed through strictly between `from` and `to` (rows of
+ * the picture, `from` above `to`), read back from the last frame, where it
+ * rests at `to`, until it is at `from` or out of the picture: its own move
+ * down, so read back each place is no lower than the one after it. One that
+ * goes back down on the way is not that move: none. `tolerance` absorbs the
+ * picture's own shimmer.
  */
 function placesBetween(
-  positions: number[],
+  positions: Array<number | undefined>,
   from: number,
   to: number,
   tolerance = 2
@@ -181,12 +185,12 @@ function placesBetween(
   const places = new Set<number>()
   let below = to + tolerance
   for (const y of [...positions].reverse()) {
-    if (y <= from + tolerance) return [...places]
+    if (y == null || y <= from + tolerance) break
     if (y > below + tolerance) return []
     below = Math.min(below, y)
     if (y < to - tolerance) places.add(y)
   }
-  return []
+  return [...places]
 }
 
 export default defineHarness({
@@ -512,21 +516,33 @@ export default defineHarness({
           screen,
           size.height
         )
-        // A row's height crosses in a fifth of a second: a few dozen rows of
-        // the picture a frame at most, so the edge is followed that close.
-        const positions = fieldTopPerFrame(
-          [...(await frames(file, { ...size, x: 0, y: 0 }))].reverse(),
+        // Found by its look, down the middle of its emblem, which stands as
+        // far in as it does down: the page may still be sliding in, and a
+        // phone filmed at 10 to 20 frames a second moves it a long way
+        // from one frame to the next.
+        const scale = size.height / screen
+        const film = await frames(file, {
+          x: Math.round((auto!.x + auto!.height / 2) * scale) - STRIP / 2,
+          y: 0,
+          width: STRIP,
+          height: size.height
+        })
+        const positions = patchTopPerFrame(
+          film,
+          patchOf(film.at(-1)!, rest, Math.round(auto!.height * scale)),
+          stood,
           rest,
-          Math.max(12, Math.round(size.height / 40))
-        ).reverse()
+          12
+        )
         const between = placesBetween(positions, stood, rest)
         phone.lines.push(
-          `Auto-Scheduler top per frame: ${positions.join(' ')}`,
+          `Auto-Scheduler top per frame: ${positions.map(y => y ?? '-').join(' ')}`,
           `stood ${stood}, rests ${rest}: ${between.length} places between`
         )
         check(
           phone,
-          between.length >= 3,
+          // A film of 10 to 20 frames a second has two or three of the move.
+          between.length >= (ios ? 3 : 2),
           'the Auto-Scheduler row moves down over frames, never in one'
         )
       } finally {
