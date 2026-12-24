@@ -4,12 +4,14 @@ import { describe, it } from 'mocha'
 import { fakeWeb, meshSession } from '../rigs/umpires/web.test'
 import {
   ACCESSIBILITY_GAP,
+  COVERAGE_GAP,
   FRAME_SCRIPT_GAP,
   masonCommand,
   masonGap,
   MEDIA_FEATURES_GAP,
   NETWORK_LOG_GAP,
   pageFor,
+  PUSH_DELIVERY_GAP,
   REQUEST_HOLD_GAP,
   TAB_LOG_GAP
 } from './masonGap'
@@ -90,7 +92,12 @@ describe('pageFor: the page for a read Mason cannot serve yet', function () {
 
   it('blocks a mesh session on the gap given, not on its missing page', function () {
     const session = meshSession(fakeWeb(''))
-    for (const gap of [NETWORK_LOG_GAP, FRAME_SCRIPT_GAP]) {
+    for (const gap of [
+      NETWORK_LOG_GAP,
+      FRAME_SCRIPT_GAP,
+      PUSH_DELIVERY_GAP,
+      COVERAGE_GAP
+    ]) {
       let said: unknown
       try {
         pageFor(session, gap)
@@ -119,7 +126,9 @@ describe('pageFor: the page for a read Mason cannot serve yet', function () {
       [REQUEST_HOLD_GAP, 'browser-request-hold', 'mason#78'],
       [ACCESSIBILITY_GAP, 'browser-accessibility', 'mason#78'],
       [MEDIA_FEATURES_GAP, 'browser-emulation', 'mason#79'],
-      [FRAME_SCRIPT_GAP, 'browser-frame-script', 'mason#118']
+      [FRAME_SCRIPT_GAP, 'browser-frame-script', 'mason#118'],
+      [PUSH_DELIVERY_GAP, 'browser-push', 'mason#81'],
+      [COVERAGE_GAP, 'browser-coverage', 'mason#83']
     ]
     for (const [gap, capability, issue] of gaps)
       expect(gap.startsWith(`mason-gap:${capability}: ${issue}: `), gap).equals(
