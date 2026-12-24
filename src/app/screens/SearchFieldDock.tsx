@@ -20,9 +20,10 @@ export function searchFieldOnTop(): boolean {
 /**
  * A search field floating at the bottom of a phone's or tablet's screen,
  * with what it suggests (Search's location pills) right above it, both
- * riding the keyboard up and back down (`SearchDock`). Search and Add
- * Player both put their field in it. Its parent is the screen's full area,
- * the dock absolutely placed over the foot of what scrolls.
+ * riding the keyboard up and back down (`SearchDock`). Search, Add Player
+ * and the group link screen put their field in it. Its parent is the
+ * screen's full area, the dock absolutely placed over the foot of what
+ * scrolls.
  */
 export function SearchFieldDock({
   bottom,
