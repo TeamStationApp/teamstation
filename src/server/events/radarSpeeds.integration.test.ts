@@ -13,6 +13,7 @@ import { NO_OVERRIDES } from '../../common/scoreboard'
 import type { ScoringAction } from '../../common/scoring/actions'
 import { asScoringMutation } from '../../common/scoring/scoringMutation'
 import { type EventStore, ScoringSession } from '../../common/scoring/session'
+import { type GameNotices, listenToGames } from '../../test/gameNotices'
 import { playsReadAgainDuring } from '../../test/playNotices'
 import {
   addGame,
@@ -36,10 +37,14 @@ import {
 describe('persisted radar speeds', function () {
   this.timeout(60000)
   let db: Kysely<Database>, drop: () => Promise<void>
+  let notices: GameNotices
   before(async () => {
-    ;({ db, drop } = await scratchDatabase('radar_speeds'))
+    const scratch = await scratchDatabase('radar_speeds')
+    ;({ db, drop } = scratch)
+    notices = await listenToGames(scratch.url)
   })
   after(async () => {
+    await notices?.close()
     await drop?.()
   })
   async function fixture(): Promise<{
@@ -526,6 +531,15 @@ describe('persisted radar speeds', function () {
     const built = await asked()
     // A fly ball with no reading is not hard hit.
     expect(await hardHit()).equals(0)
+    // A correction is announced marked: no box score reads a pitch's speed,
+    // and the build an exit velocity asks for announces itself.
+    const marked = {
+      game: f.id,
+      kind: 'playEdits',
+      generation: 0,
+      speedsOnly: true
+    }
+    await notices.take(f.id)
 
     await f.packet({ pitchSpeed: 61, exitVelocity: 72 }, -500)
     await refreshRadarSpeeds(db, f.id)
@@ -533,14 +547,23 @@ describe('persisted radar speeds', function () {
       pitches((await f.load()).plays[0]).at(-1).hitData.launchSpeed
     ).equals(72)
     expect(await asked()).equals(built + 1)
+    expect(await notices.take(f.id)).deep.equals([marked])
     await build()
     expect(await hardHit()).equals(1)
+    expect(await notices.take(f.id)).deep.equals([
+      { game: f.id, kind: 'boxScore' }
+    ])
 
     // Nothing new, then the pitch's own speed alone.
     await refreshRadarSpeeds(db, f.id)
     expect(await asked()).equals(built + 1)
+    expect(await notices.take(f.id)).deep.equals([])
     await f.packet({ pitchSpeed: 64 }, -300)
-    await refreshRadarSpeeds(db, f.id)
+    const { games } = await playsReadAgainDuring(async () => {
+      await refreshRadarSpeeds(db, f.id)
+    })
+    expect(games).deep.equals([f.id])
+    expect(await notices.take(f.id)).deep.equals([marked])
     expect(
       pitches((await f.load()).plays[0]).at(-1).pitchData.startSpeed
     ).equals(64)
