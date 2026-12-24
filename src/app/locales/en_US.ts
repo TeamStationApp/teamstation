@@ -1316,6 +1316,29 @@ export const enUs = {
   join_for_another_email:
     'This invitation was sent to another e-mail address. Sign in with that address to accept it.',
 
+  // Practice Scoring: a game that is never saved, between any two teams
+  practice_title: 'Practice Scoring',
+  practice_subtitle: 'Practice using the scoring interface',
+  practice_home_header: 'Select Home Team',
+  practice_away_header: 'Select Away Team',
+  practice_home_empty: 'Tap to select team',
+  practice_away_empty: 'Tap to select away team',
+  practice_placeholders: 'Use placeholder teams',
+  practice_placeholders_hint:
+    'Fill empty home or away with mock placeholder teams',
+  practice_placeholder_team: 'Placeholder team',
+  practice_start: 'Start Practice Game',
+  practice_search_cancel: 'Cancel',
+  practice_search_label: 'Search teams',
+  practice_no_teams:
+    'You are not a member of any teams yet. Use placeholder teams to practice.',
+  practice_no_match: 'No teams match "%s".',
+  practice_teams_failed: 'Could not load your teams.',
+  practice_team_failed: 'Could not load %s.',
+  practice_retry: 'Retry',
+  practice_exit:
+    'This is a practice game. Its plays are not saved and will be discarded.',
+
   // Scoring control presentation (engine action identifiers stay stable)
   scoring_control_more: 'MORE',
   scoring_control_song: 'SONG',
