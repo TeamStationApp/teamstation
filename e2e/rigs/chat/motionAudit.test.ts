@@ -148,6 +148,42 @@ describe('the motion audit of a web page', () => {
     ).to.deep.equal(['pop-out chat-attachment-chip'])
   })
 
+  it('lets a history frame take up what moves its rows together, never apart', () => {
+    const frame = (apart: number): string[] =>
+      judge(
+        trace({
+          'chat-composer-band': band,
+          'chat-message-history': i => [0, i < 5 ? 0 : -34, 390, 844, 1, 1],
+          'chat-message-row-1': i => [0, i < 5 ? 100 : 96, 390, 60, 1, 1],
+          'chat-message-row-2': i => [
+            0,
+            i < 5 ? 170 : 166 + apart,
+            390,
+            60,
+            1,
+            1
+          ]
+        })
+      )
+    expect(frame(0)).to.deep.equal([])
+    expect(frame(7)).to.include('snap chat-message-history')
+  })
+
+  it('finds a photo laid out again as it shows, not in the first of its fade', () => {
+    const photo = (opacity: number): string[] =>
+      judge(
+        trace({
+          ...page,
+          'field.jpg': i =>
+            i < 5
+              ? [120, 300, 250, 166, 0, 1]
+              : [120, 300, 224, 149, Math.min(1, opacity + 0.1 * (i - 5)), 1]
+        })
+      )
+    expect(photo(0.05)).to.deep.equal([])
+    expect(photo(0.5)).to.not.deep.equal([])
+  })
+
   it('finds a jump whose last part eases, and passes the app’s own curve at any frame rate', () => {
     const moves = (to: (frame: number) => number): string[] =>
       judge(

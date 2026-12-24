@@ -304,8 +304,8 @@ function stepsOf(
 
 /**
  * Whether the history's frame, which paints nothing, only takes up a scroll
- * made in the same commit, so that its rows go on with the band's edge or stay
- * where they were. Rows that move further are drawn off their place.
+ * made in the same commit: its rows go on together, and answer for how they do
+ * by themselves. Rows that move apart are drawn off their place.
  */
 export function carriesItsRows(
   flag: MotionFlag,
@@ -319,17 +319,18 @@ export function carriesItsRows(
   )
     return false
   const at = flag.frames.at(-1)!
-  const [band] = stepsOf(/^chat-composer-band$/, at, samples)
   const rows = stepsOf(/^chat-message-row/, at, samples)
-  if (band == null || rows.length === 0) return false
-  const by = band[1][1] - band[0][1]
+  if (rows.length === 0) return false
   const ways = rows.map(([from, to]) => to[1] - from[1])
-  return [by, 0].some(way => ways.every(one => Math.abs(one - way) <= 2))
+  return ways.every(one => Math.abs(one - ways[0]) <= 2)
 }
 
 /** How far, and for how many frames, a row may go down with the band. */
 const TURN_PX = 24
 const TURN_FRAMES = 3
+
+/** Less of a thing than this, by its opacity and how much of it shows, is not seen to jump. */
+const HARDLY = 0.1
 
 /** What stands in the composer band itself, over the rows beneath it. */
 const IN_THE_BAND =
@@ -589,7 +590,14 @@ export function outOfSight(flag: MotionFlag, samples: MotionSamples): boolean {
     const sides = [boxes[at - 1], boxes[at]].flatMap(box =>
       box == null ? [] : [box]
     )
-    return sides.length > 0 && sides.every(hidden)
+    return (
+      sides.length > 0 &&
+      (sides.every(hidden) ||
+        // Laid out again in the first of its fade, or of its room.
+        (flag.kind === 'snap' &&
+          sides.length === 2 &&
+          sides.every(box => box[4] * box[5] < HARDLY)))
+    )
   })
 }
 
