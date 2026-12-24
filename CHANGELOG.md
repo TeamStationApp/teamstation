@@ -109,6 +109,7 @@
 - changed: Test infrastructure: the sponsors TV test is manual, a person at the TV confirms the logo, the highlight reel and the volume
 - changed: Test infrastructure: the screen goldens approved or accepted on evidence are pinned for the branch's rows
 - fixed: Tests: the web sponsor reel test waits for the game's own clock to pass the reel's five seconds, opens each play well before the reel and holds the game while it checks the screen, so a slow page or a stalled picture no longer fails it
+- fixed: Scoring: when another scorer taps Undo, your scoring log no longer credits them with a roster update the game made by itself
 - fixed: Scoring screen: Undo no longer offers a team roster change nobody made; it reads "No plays yet", or takes back the last pitch
 - fixed: Test infrastructure: the search-queries test counts the database round trips a search waits on, not the time it takes, so a busy test machine no longer fails its round-trip budget
 - fixed: Test infrastructure: the walk-up song picker's search tests wait for the music store's answer, so a busy test machine no longer fails "No songs match… Retry"

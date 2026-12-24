@@ -13,11 +13,46 @@ import {
   type StoredAuthorship,
   storedAuthorship
 } from './authorship'
+import { newSetup } from './lineup'
+import type { GameSetup } from './state'
 
 const ball: ScoringAction = { type: 'pitch', call: 'B' }
 const strike: ScoringAction = { type: 'pitch', call: 'C' }
 const single: ScoringAction = { type: 'result', eventType: 'single' }
 const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
+/** Two teams of nine whose visitors bat in order, or with the last two swapped. */
+const setup = (swapped = false): GameSetup => {
+  const nine = (first: number): Array<{ gumboId: number; shortName: string }> =>
+    Array.from({ length: 9 }, (_, i) => ({
+      gumboId: first + i,
+      shortName: `Player ${first + i}`
+    }))
+  const made = newSetup(
+    {
+      away: { id: 'team-away', name: 'Visitors' },
+      home: { id: 'team-home', name: 'Hosts' }
+    },
+    { away: nine(101), home: nine(201) }
+  )
+  const order = made.sides.away.battingOrder
+  if (swapped) order.push(...order.splice(-2).reverse())
+  return made
+}
+/** Rosters a read or the server reconciled, which nobody scored. */
+const roster: ScoringAction = { type: 'lineup', kind: 'roster', setup: setup() }
+const otherRoster: ScoringAction = {
+  type: 'lineup',
+  kind: 'roster',
+  setup: setup(true)
+}
+/** The roster of a scorer who changed the visitors' lineup. */
+const marked: ScoringAction = {
+  type: 'lineup',
+  kind: 'roster',
+  side: 'away',
+  setup: setup(true),
+  keepSlot: true
+}
 
 let ids = 0
 const newId = (): string => `r${++ids}`
@@ -152,6 +187,135 @@ describe('scoring authorship', () => {
     expect(authors(coach)).deep.equals({ 0: ['ann', null] })
     expect(coach.removals).deep.equals([])
   })
+  it('leaves a roster nobody scored to nobody when an Undo puts it back', () => {
+    for (const back of [otherRoster, roster]) {
+      const undone = stampAuthorship(
+        { users: ['ann'], plays: { 0: [0, null] }, removals: [] },
+        at([0, [ball, roster]]),
+        at([0, [back]]),
+        'bob',
+        newId
+      )
+      expect(authors(undone)).deep.equals({ 0: [null] })
+      expect(undone.removals).lengthOf(1)
+      expect(undone.users[undone.removals[0].user]).equals('bob')
+      expect(undone.removals[0].actions).deep.equals([ball])
+    }
+  })
+  it('leaves a read’s roster saved with a scorer’s pitch to nobody', () => {
+    const saved = stampAuthorship(
+      { users: ['ann'], plays: { 0: [0] }, removals: [] },
+      at([0, [ball]]),
+      at([0, [ball, roster, strike]]),
+      'bob',
+      newId
+    )
+    expect(authors(saved)).deep.equals({ 0: ['ann', null, 'bob'] })
+    expect(saved.removals).deep.equals([])
+  })
+  it('credits a roster a scorer changed, and keeps it in removals', () => {
+    const changed = stampAuthorship(
+      { users: ['ann'], plays: { 0: [0] }, removals: [] },
+      at([0, [ball]]),
+      at([0, [ball, marked]]),
+      'bob',
+      newId
+    )
+    expect(authors(changed)).deep.equals({ 0: ['ann', 'bob'] })
+    const undone = stampAuthorship(
+      changed,
+      at([0, [ball, marked]]),
+      at([0, [ball]]),
+      'ann',
+      newId
+    )
+    expect(authors(undone)).deep.equals({ 0: ['ann'] })
+    expect(undone.removals).lengthOf(1)
+    expect(undone.users[undone.removals[0].user]).equals('ann')
+    expect(undone.removals[0].actions).deep.equals([marked])
+  })
+  it('takes the credit an older write gave a roster nobody scored', () => {
+    for (const writer of ['bob', undefined]) {
+      const next = stampAuthorship(
+        { users: ['ann'], plays: { 0: [0, 0] }, removals: [] },
+        at([0, [roster, ball]]),
+        at([0, [roster, ball, strike]]),
+        writer,
+        newId
+      )
+      expect(authors(next)).deep.equals({ 0: [null, 'ann', writer ?? null] })
+      // With nothing else of hers, Ann is no longer named at all.
+      const alone = stampAuthorship(
+        { users: ['ann'], plays: { 0: [0] }, removals: [] },
+        at([0, [roster]]),
+        at([0, [roster, ball]]),
+        writer,
+        newId
+      )
+      expect(authors(alone)).deep.equals({ 0: [null, writer ?? null] })
+      expect(alone.users).deep.equals(writer == null ? [] : [writer])
+    }
+  })
+  it('records no removal when only such a roster goes', () => {
+    const first = stampAuthorship(
+      { users: ['ann'], plays: { 0: [0, 0] }, removals: [] },
+      at([0, [ball, strike]]),
+      at([0, [ball]], [1, [roster]]),
+      'bob',
+      newId
+    )
+    expect(first.removals.map(removal => removal.sequence)).deep.equals([1])
+    const gone = stampAuthorship(
+      first,
+      at([0, [ball]], [1, [roster]]),
+      at([0, [ball]]),
+      'bob',
+      newId
+    )
+    expect(gone.removals.map(removal => removal.sequence)).deep.equals([1])
+    const next = stampAuthorship(
+      gone,
+      at([0, [ball]]),
+      at([0, []]),
+      'bob',
+      newId
+    )
+    expect(next.removals.map(removal => removal.sequence)).deep.equals([1, 2])
+    expect(next.removals[1].actions).deep.equals([ball])
+  })
+  // As the server stamps them: without the fields that tell the two apart.
+  const personal: ScoringAction = { type: 'lineup', kind: 'roster' }
+  const automatic: ScoringAction = { type: 'lineup', kind: 'roster' }
+  const putBack: ScoringAction = { type: 'lineup', kind: 'roster' }
+  const isUnscored = (action: ScoringAction): boolean =>
+    action === automatic || action === putBack
+  it('records the removal of a scorer’s roster that one nobody scored replaces', () => {
+    const undone = stampAuthorship(
+      { users: ['ann'], plays: { 0: [0, 0, null] }, removals: [] },
+      at([0, [ball, personal, automatic]]),
+      at([0, [ball, putBack]]),
+      'bob',
+      newId,
+      isUnscored
+    )
+    expect(authors(undone)).deep.equals({ 0: ['ann', null] })
+    expect(undone.removals).lengthOf(1)
+    expect(undone.users[undone.removals[0].user]).equals('bob')
+    expect(undone.removals[0].actions).lengthOf(1)
+    expect(undone.removals[0].actions[0]).equals(personal)
+  })
+  it('credits a scorer’s roster that replaces one nobody scored', () => {
+    const changed = stampAuthorship(
+      { users: ['ann'], plays: { 0: [0, null] }, removals: [] },
+      at([0, [ball, automatic]]),
+      at([0, [ball, personal]]),
+      'bob',
+      newId,
+      isUnscored
+    )
+    expect(authors(changed)).deep.equals({ 0: ['ann', 'bob'] })
+    expect(changed.removals).deep.equals([])
+  })
   it('keeps the stamp of an action rebuilt with its properties reordered', () => {
     const first = stampAuthorship(
       emptyAuthorship(),
@@ -204,7 +368,7 @@ describe('scoring authorship', () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
       return seed / 2 ** 32
     }
-    const pool = [ball, strike, single, close]
+    const pool = [ball, strike, single, close, roster]
     let records = new Map<number, ScoringAction[]>()
     let stored = emptyAuthorship()
     for (let step = 0; step < 300; step++) {
@@ -228,6 +392,13 @@ describe('scoring authorship', () => {
         expect(stored.plays[String(atBat)], `step ${step}`).lengthOf(
           actions.length
         )
+      for (const [atBat, actions] of after)
+        actions.forEach((action, i) => {
+          if (action === roster)
+            expect(stored.plays[String(atBat)][i], `step ${step}`).equals(null)
+        })
+      for (const removal of stored.removals)
+        expect(removal.actions, `step ${step}`).not.includes(roster)
       for (const author of Object.values(stored.plays).flat())
         if (author != null) expect(author).lessThan(stored.users.length)
       records = after

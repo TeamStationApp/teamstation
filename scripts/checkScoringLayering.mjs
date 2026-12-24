@@ -76,7 +76,8 @@ function sources(dir) {
 // `withReaderNames` names a copy with the full names its reader may read, as
 // the Plays tab names the plays a socket edit adds. `importedRecord`'s
 // `isTurnAtBat` tells a turn at bat from a lineup change or a placeholder.
-// `lineupHistory`'s `undoLength` says how far back a log's Undo reaches.
+// `lineupHistory`'s `undoLength` says how far back a log's Undo reaches, and
+// its `reconciledRostersIn` which of a stored play's rosters nobody scored.
 const READ_ONLY_EXPORTS = {
   // The cache inspects a stored play and compares accepted identities; it
   // never constructs a stored scoring record or applies scoring actions.
@@ -85,7 +86,12 @@ const READ_ONLY_EXPORTS = {
   lineup: ['ordinal', 'begun', 'pitchThrown'],
   readerNames: ['withoutReaderNames', 'withReaderNames'],
   rosterAvailability: ['gameRosterEntries'],
-  lineupHistory: ['revealedSides', 'confirmedSides', 'undoLength'],
+  lineupHistory: [
+    'revealedSides',
+    'confirmedSides',
+    'undoLength',
+    'reconciledRostersIn'
+  ],
   storedNames: ['namesIn', 'withNames'],
   importedRecord: ['isTurnAtBat']
 }

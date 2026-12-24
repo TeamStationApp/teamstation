@@ -32,6 +32,7 @@ import {
   setupOf,
   type Side
 } from './state'
+import { ownTeams } from './teamRecord'
 
 /**
  * Lineups read out of a game TeamStation stores: the lineup each side began
@@ -461,7 +462,7 @@ const RECONCILED_FIELDS: ReadonlySet<string> = new Set([
  * Whether `action` is a roster reconciled with the team rosters, by a read
  * or by the server, which nobody scored.
  */
-function isReconciledRoster(action: ScoringAction): boolean {
+export function isReconciledRoster(action: ScoringAction): boolean {
   return (
     action.type === 'lineup' &&
     action.kind === 'roster' &&
@@ -470,6 +471,21 @@ function isReconciledRoster(action: ScoringAction): boolean {
       ([field, value]) => value == null || RECONCILED_FIELDS.has(field)
     )
   )
+}
+
+/**
+ * The actions of a stored play's side-free view (`storedRecordOf`) that are
+ * reconciled rosters. That view has lost the setup and sides that tell one
+ * from a person's roster, so each is judged by its whole action.
+ */
+export function reconciledRostersIn(play: unknown): ReadonlySet<ScoringAction> {
+  const found = new Set<ScoringAction>()
+  const { teamStation } = (play ?? {}) as Partial<GumboPlay>
+  const whole = recordOf(play, ownTeams(teamStation))?.actions ?? []
+  storedRecordOf(play)?.actions.forEach((action, i) => {
+    if (isReconciledRoster(whole[i])) found.add(action)
+  })
+  return found
 }
 
 /**
