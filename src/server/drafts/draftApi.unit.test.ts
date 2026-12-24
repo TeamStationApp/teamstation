@@ -281,7 +281,7 @@ describe('league draft API decisions at the database boundary', () => {
     }
   it('gives each draft team to add the picture, city line and associations the search engine reads', async () => {
     const logo = 'images/team/' + '0123456789abcdef'.repeat(2)
-    mock.method(matching, 'draftTeamCandidates', async () => ({
+    const found = mock.method(matching, 'draftTeamCandidates', async () => ({
       items: [
         { id: 'comets', name: 'Comets', sources: [] },
         // Gone between the eligibility read and this one.
@@ -336,7 +336,8 @@ describe('league draft API decisions at the database boundary', () => {
     // One read of the page's teams, then the engine's own group facts.
     expect(statements.filter(q => q.includes('from "teams"'))).length(1)
     statements.length = 0
-    mock.method(matching, 'draftTeamCandidates', async () => ({
+    // The same mock: `restoreAll` would leave the first of two in place.
+    found.mock.mockImplementation(async () => ({
       items: [],
       nextCursor: null
     }))
