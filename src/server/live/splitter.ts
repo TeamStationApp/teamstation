@@ -23,6 +23,7 @@ import {
   type CodecFamily,
   configurationOfInit,
   type DecoderConfiguration,
+  headerConfiguration,
   type HeardPublish,
   hevcHeaderOf,
   publishDiffers,
@@ -30,6 +31,12 @@ import {
   type SilentSound,
   soundHeaderOf
 } from './decoderConfig'
+import {
+  type PictureSize,
+  pictureSizeOf,
+  sizeName,
+  sizeRefusal
+} from './pictureSize'
 import { playlistTail, type PlaylistView } from './playlistTail'
 import {
   FIRST_INIT,
@@ -1807,11 +1814,11 @@ function firstSilence(entry: LiveEntry): SilentSound | undefined {
  * Judges the publish on a key: refuses it, accepts it, or leaves it undecided.
  * Whether it refused.
  *
- * A publish is judged by the codec its latest video sequence header carries,
- * against the codec of the recording it would join (`streamRefusal`), and only
- * a header gets it accepted. Its metadata is no more than an early word: naming
- * a codec known to be another (`OTHER_CODECS`) it is refused without waiting,
- * and anything else is left for the header to say.
+ * A publish is judged by the codec and the picture size its latest video
+ * sequence header carries, against the codec of the recording it would join
+ * (`streamRefusal`), and only a header gets it accepted. Its metadata is no more
+ * than an early word: naming a codec known to be another (`OTHER_CODECS`) it is
+ * refused without waiting, and anything else is left for the header to say.
  *
  * It is asked whenever one of those can have changed: at a packet of a publish
  * still undecided, at every sequence header unlike the last one, accepted or
@@ -1938,12 +1945,13 @@ function publishFamily(entry: LiveEntry): CodecFamily | undefined {
 }
 
 /**
- * Why the publish on a key may not be recorded, or `null`: its codec, by its
- * packets, against the recording's (`refusalOf`). Until its packets name a codec
- * there is only its metadata's word, which is not held against the recording: an
- * encoder that misnames its own codec there would be shut out of the recording
- * it began. Nor is a word not known here, which may be another spelling of
- * either codec.
+ * Why the publish on a key may not be recorded, or `null`: its codec, against
+ * the recording's (`refusalOf`), then its picture size (`sizeRefusal`), both by
+ * its packets. A header whose SPS cannot be read is not refused for it: FFmpeg
+ * decides what it can record. Until its packets name a codec there is only its
+ * metadata's word, which is not held against the recording: an encoder that
+ * misnames its own codec there would be shut out of the recording it began. Nor
+ * is a word not known here, which may be another spelling of either codec.
  *
  * Last, pictures that have gone on for `HEADER_WAIT_MS` with no header at all.
  * It is measured from picture to picture, so a publish that has stopped sending
@@ -1959,6 +1967,7 @@ function streamRefusal(entry: LiveEntry): string | null {
         : null
       : refusalOf(heard?.codec ?? said, entry.ingress.recording)
   if (refusal != null || heard == null) return refusal
+  if (heard.size != null) return sizeRefusal(heard.size)
   if ((heard.headerlessMs ?? 0) < HEADER_WAIT_MS || showsItself(entry)) {
     return null
   }
@@ -2090,10 +2099,10 @@ function hearPublish(watch: JumpWatch, packet: NmsPacket): boolean {
 }
 
 /**
- * Keeps a video sequence header: its codec and its parameter sets. One that
- * repeats the last is known by its bytes and costs nothing more. One too short
- * to configure anything still names its codec, and takes the place of a header
- * in the other.
+ * Keeps a video sequence header: its codec, its parameter sets and its picture
+ * size. One that repeats the last is known by its bytes and costs nothing more.
+ * One too short to configure anything still names its codec, and takes the
+ * place of a header in the other.
  */
 function hearVideoHeader(
   told: PublishHeard,
@@ -2108,6 +2117,7 @@ function hearVideoHeader(
     const codec = codecName(packet.codec_id)
     if (codec === told.codec) return false
     told.codec = codec
+    told.size = undefined
     heard.hevcHeader = undefined
     heard.avcHeader = undefined
     return true
@@ -2116,8 +2126,10 @@ function hearVideoHeader(
   if (last?.equals(record) === true) return false
   const kept = Buffer.from(record)
   told.codec = hevc == null ? 'avc1' : 'hvc1'
+  told.size = pictureSizeOf(hevc == null ? 'h264' : 'hevc', kept)
   heard.hevcHeader = hevc == null ? undefined : kept
   heard.avcHeader = hevc == null ? kept : undefined
+  told.configuration = headerConfiguration(heard) ?? told.configuration
   return true
 }
 
@@ -3279,6 +3291,10 @@ interface PublishHeard {
    * header's, or before any, its first picture's.
    */
   codec?: string
+  /** The picture size in its latest sequence header, where it can be read. */
+  size?: PictureSize
+  /** The parameter sets of its latest sequence header that had any to read. */
+  configuration?: string
   /** When its first keyframe arrived: its picture's headers are all in. */
   firstPictureAt?: number
   /** When its first picture with no sequence header before it arrived. */
@@ -3383,13 +3399,22 @@ function wrapBroadcast(raw: NmsBroadcast): JumpWatch {
   watch.hear = packet => {
     classifyClassicHevc(packet)
     classifyEnhancedAvc(packet)
+    const { size, configuration } = watch.heard
     const newHeader = hearPublish(watch, packet)
     const entry = watch.entry
     if (entry == null) {
       passOn(packet)
       return
     }
-    if (newHeader && judge(entry)) return
+    if (newHeader) {
+      if (judge(entry)) return
+      cutAtNewConfiguration(
+        entry,
+        broadcast,
+        { size, configuration },
+        watch.heard
+      )
+    }
     const video = packet.flags === 3 || packet.flags === 4
     const jump = watch.detector.feed({
       video,
@@ -3455,23 +3480,86 @@ function forgetCut(entry: LiveEntry): void {
   if (hls != null) hls.respawnAtKeyframe = false
 }
 
-/**
- * Ends the HLS writer at a jump, before the packet after the gap reaches it.
- *
- * Its reader alone is closed, so its FFmpeg reads the end of its input at the
- * last picture before the gap, closes the segment that ends there and exits;
- * an onward destination reads on. The output drains as it does when its
- * publisher goes, and waits for the next keyframe to start the next writer,
- * which carries the playlist on behind a discontinuity at the wall clock
- * (`playlistContinuation`, `placeFromFrameWalls`). The pictures between the
- * gap and that keyframe are not written. A writer that is already finishing,
- * or not running, has nothing to cut.
- */
+/** Ends the HLS writer at a jump, before the packet after the gap reaches it. */
 function cutAtJump(
   entry: LiveEntry,
   broadcast: NmsBroadcast,
   packet: NmsPacket
 ): void {
+  cutWriter(
+    entry,
+    broadcast,
+    `the publish jumped at ${String(packet.dts)} ms: the HLS writer is cut there`
+  )
+}
+
+/**
+ * Ends the HLS writer where a publish changes how its picture is encoded
+ * without reconnecting, its size or anything else in its parameter sets, before
+ * the new sequence header reaches it. Its init segment holds the old parameter
+ * sets, which the pictures to come cannot be decoded with. The next writer sees
+ * a publish configured differently and starts a part of its own, as for one
+ * that reconnected (`needsOwnInit`).
+ *
+ * Only the parameter sets count, as they do there: a header that lists them in
+ * another order, or changes only its SEI, cuts nothing, and neither does one
+ * with none to read. A camera that changes them again and again gets at most
+ * one part per keyframe, whatever it sends between two: a writer already cut
+ * is not cut again, and the next starts at a keyframe, once the last has exited.
+ *
+ * Pictures of the old header are never replayed behind the new one. A writer
+ * being started on the old header is started again, and one whose FFmpeg has
+ * yet to read a packet is ended outright: it has written nothing, and would
+ * read the new header.
+ */
+function cutAtNewConfiguration(
+  entry: LiveEntry,
+  broadcast: NmsBroadcast,
+  from: Pick<PublishHeard, 'configuration' | 'size'>,
+  to: PublishHeard
+): void {
+  if (from.configuration == null || from.configuration === to.configuration) {
+    return
+  }
+  broadcast.flvGopCache?.clear()
+  broadcast.rtmpGopCache?.clear()
+  const hls = hlsOutputOf(entry)
+  if (hls?.preparing === true && hls.child == null) {
+    hls.stopGeneration += 1
+    hls.spawnAgain = true
+    return
+  }
+  const sizes = [from, to].map(({ size }) =>
+    size == null ? 'an unknown size' : sizeName(size)
+  )
+  const readers = cutWriter(
+    entry,
+    broadcast,
+    sizes[0] === sizes[1]
+      ? `the encoding of the picture changed, still ${sizes[1]}: the HLS writer is cut there`
+      : `the picture changed from ${sizes[0]} to ${sizes[1]}: the HLS writer is cut there`
+  )
+  if (hls != null && readers === 0) stopOutput(hls)
+}
+
+/**
+ * Ends the HLS writer, for the next to start at the next keyframe. How many
+ * readers it had, or undefined with no writer to cut.
+ *
+ * Its reader alone is closed, so its FFmpeg reads the end of its input at the
+ * last picture before the cut, closes the segment that ends there and exits;
+ * an onward destination reads on. The output drains as it does when its
+ * publisher goes, and waits for the next keyframe to start the next writer,
+ * which carries the playlist on behind a discontinuity at the wall clock
+ * (`playlistContinuation`, `placeFromFrameWalls`). The pictures between the
+ * cut and that keyframe are not written. A writer that is already finishing,
+ * or not running, has nothing to cut.
+ */
+function cutWriter(
+  entry: LiveEntry,
+  broadcast: NmsBroadcast,
+  why: string
+): number | undefined {
   const hls = hlsOutputOf(entry)
   if (
     hls == null ||
@@ -3482,20 +3570,20 @@ function cutAtJump(
     hls.state === 'stopped' ||
     !entry.ingress.publishing
   ) {
-    return
+    return undefined
   }
-  requireConfig().log(
-    `[live:${entry.liveStreamId}] the publish jumped at ${String(packet.dts)} ms: the HLS writer is cut there`
-  )
+  requireConfig().log(`[live:${entry.liveStreamId}] ${why}`)
+  let readers = 0
   const subscribers = broadcast.subscribers
   for (const [id, subscriber] of subscribers ?? []) {
     if (subscriber.streamQuery?.writer !== 'hls') continue
+    readers += 1
     try {
       subscriber.close?.()
     } catch {
       // The drain timer takes a writer that will not go.
     }
-    // Closed now, not when its socket says so: the packet after the gap
+    // Closed now, not when its socket says so: the packet after the cut
     // must not reach it.
     subscribers?.delete(id)
   }
@@ -3504,6 +3592,7 @@ function cutAtJump(
   broadcast.flvGopCache?.clear()
   broadcast.rtmpGopCache?.clear()
   report(entry)
+  return readers
 }
 
 /**

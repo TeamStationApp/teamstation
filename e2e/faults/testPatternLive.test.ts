@@ -239,9 +239,9 @@ describe('the test pattern sent live', function () {
     expect(sent.mode).equals('encode')
     const text = children[0].args.join(' ')
     expect(text).match(/^-progress pipe:1 -stats_period 2 /)
-    expect(text).match(/testsrc2=size=640x360:rate=30/)
+    expect(text).match(/testsrc2=size=1280x720:rate=30/)
     expect(text).match(
-      /-c:v libx265 -preset ultrafast -x265-params log-level=none:bframes=0:pools=3/
+      /-c:v libx264 -preset ultrafast -tune zerolatency -bf 0 -threads 3/
     )
     expect(text).match(/-filter_threads 3/)
     expect(text).match(/-g 60 /)
@@ -252,11 +252,11 @@ describe('the test pattern sent live', function () {
       label: 'Home',
       seconds: 60,
       mode: 'encode',
-      size: '640x360',
+      size: '1920x1080',
       fps: 15
     })) as Record<string, any>
     expect(asked.mode).equals('encode')
-    expect(children[1].args.join(' ')).match(/testsrc2=size=640x360:rate=15/)
+    expect(children[1].args.join(' ')).match(/testsrc2=size=1920x1080:rate=15/)
   })
 
   it('encodes H.264 or HEVC as asked, at the size asked', async function () {
@@ -315,7 +315,7 @@ describe('the test pattern sent live', function () {
     ).equals('<key>: the RTMP connection is closed')
   })
 
-  it('drops a send outright when asked, as a camera that loses its power', async function () {
+  it('kills a send outright when asked, with no RTMP goodbye', async function () {
     const { actions, children } = harness(child => {
       child.progress(500_000)
     })

@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import { STREAM_REFUSAL_PREFIXES } from '../../common/api'
 import {
   avcHeaderBody,
+  configuredAvcInit,
   configuredInit,
   hevcHeaderBody,
   hevcSegment,
@@ -634,7 +635,7 @@ describe('a publish on a key that already holds a recording', function () {
     live()
     const made = session('camera', FOURCC_HEVC)
     publishArrivedForTest(made)
-    expect(heard(), 'it has shown no header yet').deep.equals([])
+    expect(heard(), 'its size is not known yet').deep.equals([])
     showHeader(made, 'hevc')
     expect(heard(), 'accepted on its header').deep.equals(['liv_hold'])
     expect(spawned(), 'sound first').length(0)
@@ -652,7 +653,7 @@ describe('a publish on a key that already holds a recording', function () {
     expect(heard(), 'no word yet').deep.equals([])
 
     send(made, { flags: 5, dts: 0, metadataCodec: FOURCC_HEVC })
-    expect(heard(), 'metadata alone').deep.equals([])
+    expect(heard(), 'metadata does not give its size').deep.equals([])
     showHeader(made, 'hevc')
     expect(heard()).deep.equals(['liv_hold'])
     showSound(made)
@@ -694,7 +695,7 @@ describe('a publish on a key that already holds a recording', function () {
       expect(onTheAir(), 'nothing moves the quiet clock').deep.equals([])
 
       send(made, { flags: 5, dts: 0, metadataCodec: FOURCC_HEVC })
-      expect(onTheAir(), 'metadata alone').deep.equals([])
+      expect(onTheAir(), 'its size is not known yet').deep.equals([])
       showHeader(made, 'hevc')
       expect(onTheAir(), 'accepted, it is heard of').length.above(0)
     })
@@ -785,6 +786,54 @@ describe('a publish on a key that already holds a recording', function () {
     })
   })
 
+  describe('a picture outside 720p to 1080p', function () {
+    for (const [name, family, codec, sps, size] of [
+      ['HEVC', 'hevc', FOURCC_HEVC, SPS.hevc1440, '2560 × 1440'],
+      ['H.264', 'h264', 7, SPS.avc540, '960 × 540']
+    ] as const) {
+      it(`refuses ${size} ${name} on its sequence header, before anything is written`, async function () {
+        live()
+        const made = session('camera')
+        publishArrivedForTest(made)
+        // Its metadata names the codec ahead of the header, as FFmpeg's does.
+        send(made, { flags: 5, dts: 0, metadataCodec: codec })
+        showSound(made)
+        expect(refusals(), 'the codec alone is fine').length(0)
+        showHeader(made, family, sps, family === 'hevc' ? codec : 0)
+
+        // No sampler tick: the header decides it.
+        const refused = refusals()
+        expect(refused).length(1)
+        expect(refused[0].type === 'publishEnded' && refused[0].reason).equals(
+          `TeamStation takes 720p to 1080p. This stream is ${size} — change the resolution and start it again.`
+        )
+        expect(statusFor(KEY)?.ingress.publishing).equals(false)
+        expect(heard(), 'never on the air').deep.equals([])
+        await sleep(100)
+        tickSamplerForTest()
+        expect(refusals(), 'refused once').length(1)
+        expect(spawned(), 'no writer').length(0)
+        expect(readdirSync(DIR), 'nothing written').deep.equals([])
+      })
+    }
+
+    it('takes 1080p onto a recording after a refused 540p try', async function () {
+      live()
+      const small = session('camera', FOURCC_AVC)
+      publishArrivedForTest(small)
+      showHeader(small, 'h264', SPS.avc540)
+      expect(refusals()).length(1)
+
+      const good = session('camera again', FOURCC_AVC)
+      publishArrivedForTest(good)
+      showHeader(good, 'h264', SPS.avc1080)
+      showSound(good)
+      await until(() => spawned().length === 1)
+      expect(heard()).deep.equals(['liv_hold'])
+      expect(refusals()).length(1)
+    })
+  })
+
   describe('judged by its sequence header', function () {
     const SWITCHED = (codec: string): string =>
       `What happened? This stream has already been started with ${codec} and therefore must be streamed with the same codec. End the stream and start a new stream to switch codecs.`
@@ -815,20 +864,23 @@ describe('a publish on a key that already holds a recording', function () {
       })
     }
     /** What the recording's first writer leaves: a whole init segment and one segment. */
-    const firstPart = (sps: string): void => {
-      writeFileSync(
-        join(DIR, 'init.mp4'),
-        configuredInit(
-          [parameterSetNals(1)[0], Buffer.from(sps, 'hex')],
-          Buffer.from([0x11, 0x90])
-        )
+    const firstPart = (
+      sps: string,
+      init = configuredInit(
+        [parameterSetNals(1)[0], Buffer.from(sps, 'hex')],
+        Buffer.from([0x11, 0x90])
       )
+    ): void => {
+      writeFileSync(join(DIR, 'init.mp4'), init)
       writeFileSync(join(DIR, 'seg000000.m4s'), hevcSegment(0, [IDR_SLICE]))
       writeFileSync(
         join(DIR, 'master.m3u8'),
         '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:4.000000,\nseg000000.m4s\n'
       )
     }
+    const initOf = (args: string[]): string =>
+      args[args.indexOf('-hls_fmp4_init_filename') + 1]
+
     for (const [says, metadataCodec, family, tag] of [
       ['H.264', 7, 'hevc', 'hvc1'],
       ['HEVC', 12, 'h264', 'avc1']
@@ -987,24 +1039,61 @@ describe('a publish on a key that already holds a recording', function () {
       expect(refusals()).length(0)
     })
 
-    it('refuses a camera on the air that changes to H.264, and keeps what it recorded', async function () {
-      fakeWriter(false)
-      live()
-      const made = await onAir('hevc', SPS.hevc1080)
-      const writer = writerForTest(KEY)
-      let finished = false
-      writer?.once('exit', (_code, signal) => {
-        finished = signal === 'SIGKILL'
+    for (const [change, sps, reason] of [
+      [
+        'to 1440p',
+        SPS.hevc1440,
+        'TeamStation takes 720p to 1080p. This stream is 2560 × 1440 — change the resolution and start it again.'
+      ],
+      ['to H.264', undefined, SWITCHED('HEVC')]
+    ] as const) {
+      it(`refuses a camera on the air that changes ${change}, and keeps what it recorded`, async function () {
+        fakeWriter(false)
+        live()
+        const made = await onAir('hevc', SPS.hevc1080)
+        const writer = writerForTest(KEY)
+        let finished = false
+        writer?.once('exit', (_code, signal) => {
+          finished = signal === 'SIGKILL'
+        })
+        kept = []
+        showHeader(made, sps == null ? 'h264' : 'hevc', sps)
+        expect(refusedFor()).deep.equals([reason])
+        expect(kept, 'its header reaches nobody').length(0)
+        expect(statusFor(KEY)?.ingress.publishing).equals(false)
+        // Its writer read the end of its input, rather than being stopped.
+        await until(() => writerForTest(KEY) == null)
+        expect(finished).equals(true)
+        expect(spawned()).length(1)
       })
+    }
+
+    it('hands node-media-server nothing more of a publish it has just refused', function () {
+      live()
+      const made = session('camera')
+      const held = made.broadcast as { publisher?: unknown }
+      held.publisher = made
+      made.broadcast!.donePublish = () => {
+        held.publisher = null
+      }
+      publishArrivedForTest(made)
+      send(made, { flags: 5, dts: 0, metadataCodec: 7 })
+      showHeader(made, 'h264', SPS.avc540)
+      expect(refusals()).length(1)
+      // The rest of the same read: a keyframe and a sound header.
       kept = []
-      showHeader(made, 'h264')
-      expect(refusedFor()).deep.equals([SWITCHED('HEVC')])
-      expect(kept, 'its header reaches nobody').length(0)
-      expect(statusFor(KEY)?.ingress.publishing).equals(false)
-      // Its writer read the end of its input, rather than being stopped.
-      await until(() => writerForTest(KEY) == null)
-      expect(finished).equals(true)
-      expect(spawned()).length(1)
+      send(made, { flags: 3, dts: 0, codec_id: 7 })
+      showSound(made)
+      expect(kept).length(0)
+
+      // Neither it nor what it said of itself is there for the next.
+      const next = session('camera again')
+      next.broadcast = made.broadcast
+      held.publisher = next
+      publishArrivedForTest(next)
+      tickSamplerForTest()
+      expect(refusals()).length(1)
+      expect(heard()).deep.equals([])
     })
 
     /** Every read of the disk while `work` runs. */
@@ -1089,6 +1178,154 @@ describe('a publish on a key that already holds a recording', function () {
       expect(spawned(), 'the one writer').length(1)
     })
 
+    it('starts a new part where a camera changes from 1080p to 720p and back, without reconnecting', async function () {
+      fakeWriter(false)
+      live()
+      const made = await onAir('hevc', SPS.hevc1080)
+      send(made, { flags: 4, dts: 33 })
+      firstPart(SPS.hevc1080)
+      kept = []
+      const writer = writerForTest(KEY)
+      showHeader(made, 'hevc', SPS.hevc720)
+      expect(logs.join('\n')).contains(
+        'the picture changed from 1920 × 1080 to 1280 × 720'
+      )
+      // Off the broadcast before the new header goes on.
+      expect(made.broadcast?.subscribers?.size).equals(0)
+      expect(kept).length(1)
+      await until(() => writerForTest(KEY) == null)
+      expect(writer?.signalCode).equals('SIGKILL')
+      expect(spawned(), 'until the next keyframe').length(1)
+      send(made, { flags: 3, dts: 66 })
+      await until(() => spawned().length === 2)
+      expect(initOf(spawned()[1])).equals('init000001.mp4')
+      expect(heard(), 'the one publish').deep.equals(['liv_hold'])
+      expect(refusals()).length(0)
+
+      // The same header again is no change, and another size is.
+      await until(() => writerForTest(KEY) != null)
+      attachReader(made)
+      showHeader(made, 'hevc', SPS.hevc720)
+      expect(made.broadcast?.subscribers?.size).equals(1)
+      showHeader(made, 'hevc', SPS.hevc1080)
+      await until(() => writerForTest(KEY) == null)
+      send(made, { flags: 3, dts: 99 })
+      await until(() => spawned().length === 3)
+      expect(statusFor(KEY)?.ingress.publishing).equals(true)
+    })
+
+    /** A sequence header holding `nals`, Enhanced RTMP. */
+    const showSets = (
+      made: TestSession,
+      family: 'hevc' | 'h264',
+      nals: Buffer[]
+    ): void => {
+      send(made, {
+        flags: 2,
+        dts: 0,
+        codec_id: family === 'hevc' ? FOURCC_HEVC : FOURCC_AVC,
+        data:
+          family === 'hevc'
+            ? hevcHeaderBody('enhanced', nals)
+            : avcHeaderBody('enhanced', nals)
+      })
+    }
+    const cuts = (): string[] =>
+      logs.filter(line => line.includes('the HLS writer is cut there'))
+    const SETS = {
+      hevc: [
+        parameterSetNals(1)[0],
+        Buffer.from(SPS.hevc1080, 'hex'),
+        parameterSetNals(1)[2]
+      ],
+      h264: [Buffer.from(SPS.avc1080, 'hex'), AVC_PPS]
+    }
+    const otherPps = (family: 'hevc' | 'h264', at = 9): Buffer[] => [
+      ...SETS[family].slice(0, -1),
+      family === 'hevc'
+        ? parameterSetNals(at)[2]
+        : Buffer.concat([AVC_PPS, Buffer.from([at])])
+    ]
+    const onAirWith = async (family: 'hevc' | 'h264'): Promise<TestSession> => {
+      const made = session('camera')
+      publishArrivedForTest(made)
+      showSets(made, family, SETS[family])
+      showSound(made)
+      send(made, { flags: 3, dts: 0 })
+      await until(() => writerForTest(KEY) != null)
+      attachReader(made)
+      return made
+    }
+
+    for (const family of ['hevc', 'h264'] as const) {
+      it(`starts a new part where a camera changes its ${family} parameter sets at one size, without reconnecting`, async function () {
+        fakeWriter(false)
+        live()
+        const made = await onAirWith(family)
+        const sound = Buffer.from([0x11, 0x90])
+        firstPart(
+          '',
+          family === 'hevc'
+            ? configuredInit(SETS.hevc, sound)
+            : configuredAvcInit(SETS.h264, sound)
+        )
+        showSets(made, family, otherPps(family))
+        expect(cuts()).length(1)
+        expect(cuts()[0]).contains(
+          'the encoding of the picture changed, still 1920 × 1080'
+        )
+        expect(made.broadcast?.subscribers?.size).equals(0)
+        await until(() => writerForTest(KEY) == null)
+        send(made, { flags: 3, dts: 66 })
+        await until(() => spawned().length === 2)
+        expect(initOf(spawned()[1])).equals('init000001.mp4')
+        expect(heard(), 'the one publish').length(1)
+        expect(refusals()).length(0)
+      })
+    }
+
+    it('cuts nothing at a header with the same parameter sets, or with none to read', async function () {
+      fakeWriter(false)
+      live()
+      const made = await onAirWith('hevc')
+      const [vps, sps, pps] = SETS.hevc
+      const sei = Buffer.from([39 << 1, 1, 4, 9])
+      for (const nals of [
+        [vps, sps, pps],
+        [pps, vps, sps],
+        [vps, sps, pps, sei],
+        []
+      ])
+        showSets(made, 'hevc', nals)
+      expect(cuts()).length(0)
+      expect(made.broadcast?.subscribers?.size).equals(1)
+      // The unreadable one between them hides no change.
+      showSets(made, 'hevc', otherPps('hevc'))
+      expect(cuts()).length(1)
+      expect(refusals()).length(0)
+    })
+
+    it('makes one part for however many changed headers come between two keyframes', async function () {
+      fakeWriter(false)
+      live()
+      const made = await onAirWith('hevc')
+      for (let part = 1; part <= 2; part += 1) {
+        for (let at = 0; at < 500; at += 1) {
+          showSets(made, 'hevc', otherPps('hevc', at % 200))
+          send(made, { flags: 4, dts: part * 1000 })
+        }
+        expect(cuts()).length(part)
+        await until(() => writerForTest(KEY) == null)
+        await sleep(50)
+        expect(spawned(), 'none before a keyframe').length(part)
+        send(made, { flags: 3, dts: part * 1000 })
+        await until(() => spawned().length === part + 1)
+        await until(() => writerForTest(KEY) != null)
+        attachReader(made)
+      }
+      expect(statusFor(KEY)?.ingress.publishing).equals(true)
+    })
+
     describe('pictures with no sequence header', function () {
       const REASON =
         'TeamStation cannot read this stream. Restart the camera or the encoder and try again.'
@@ -1148,6 +1385,52 @@ describe('a publish on a key that already holds a recording', function () {
         tickSamplerForTest()
         expect(refusals()).length(0)
       })
+    })
+
+    it('ends a writer that had yet to read a packet when the size changed', async function () {
+      fakeWriter(false)
+      live()
+      const made = session('camera')
+      publishArrivedForTest(made)
+      showHeader(made, 'h264', SPS.avc1080)
+      showSound(made)
+      send(made, { flags: 3, dts: 0 })
+      await until(() => writerForTest(KEY) != null)
+      const writer = writerForTest(KEY)
+      showHeader(made, 'h264', SPS.avc720)
+      await until(() => writerForTest(KEY) == null)
+      expect(writer?.signalCode).equals('SIGTERM')
+      send(made, { flags: 3, dts: 33 })
+      await until(() => spawned().length === 2)
+      // It left nothing, so this one begins the recording.
+      expect(initOf(spawned()[1])).equals('init.mp4')
+    })
+
+    it('starts a writer over whose publish changed size as it was being started', async function () {
+      for (const changes of [false, true]) {
+        anew()
+        firstPublishOnDisk(DIR, START_MS)
+        firstPart(SPS.hevc1080)
+        fakeWriter(false)
+        live(START_MS)
+        const made = session('camera')
+        publishArrivedForTest(made)
+        // Its writer now waits for what comes, and starts on the keyframe.
+        await sleep(20)
+        showHeader(made, 'hevc', SPS.hevc1080)
+        showSound(made)
+        send(made, { flags: 3, dts: 0 })
+        // It is still reading the recording: no process yet.
+        expect(writerForTest(KEY)).equals(undefined)
+        if (changes) showHeader(made, 'hevc', SPS.hevc720)
+        await until(() => spawned().length === 1)
+        await sleep(200)
+        expect(spawned()).length(1)
+        // Its own init segment, once the recording's is not for it.
+        expect(initOf(spawned()[0])).equals(
+          changes ? 'init000003.mp4' : WRITER_INIT_NAME
+        )
+      }
     })
   })
 
@@ -1334,6 +1617,11 @@ describe('a publish on a key that already holds a recording', function () {
         })
         expect(first.videoCodec).equals(videoCodec)
         expect(first.audioCodec).equals(audioCodec)
+
+        // The camera is heard as before: its own new size makes its new part.
+        header(first, camera, FAMILY[camera].other)
+        expect(logs.join('\n')).contains('1920 × 1080 to 1280 × 720')
+        expect(said()).deep.equals([])
       })
     }
 

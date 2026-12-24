@@ -3818,7 +3818,7 @@ describe('a live publish that jumps (U19)', function () {
     for (const name of ['seg000000.m4s', 'seg000001.m4s'])
       writeFileSync(join(dir, name), 'x')
   }
-  /** A publisher's HEVC sequence header: it is accepted once it has shown one. */
+  /** A publisher's HEVC sequence header: its size is known once it has one. */
   const showHeader = (made: Broadcast): void => {
     send(made, {
       flags: 2,
@@ -4534,6 +4534,91 @@ describe('a publish through the real ingest (I2)', function () {
         { encoding: 'utf8' }
       )
       expect(said.trim()).equals(`${codec},1280,720,120`)
+    })
+  }
+
+  for (const [codec, tag, change, size, preset] of [
+    ['h264', 'avc1', 'from 720p to 1080p', '1920x1080', 'ultrafast'],
+    ['hevc', 'hvc1', 'from 720p to 1080p', '1920x1080', 'ultrafast'],
+    ['h264', 'avc1', 'its parameter sets at 720p', '1280x720', 'medium'],
+    ['hevc', 'hvc1', 'its parameter sets at 720p', '1280x720', 'medium']
+  ] as const) {
+    it(`goes on in a new part, which decodes, where an ${codec} camera changes ${change} on one connection`, async function () {
+      const before = flvTags(codec, '1280x720')
+      const after = flvTags(codec, size, preset)
+      const header = (tags: FlvTag[]): FlvTag | undefined =>
+        tags.find(one => one.type === 9)
+      expect(header(after)?.data.equals(header(before)!.data)).equals(false)
+      // The second follows on the first's clock, with no new metadata: its
+      // sequence header alone says it has changed.
+      const SCRIPT = 18
+      const from = Math.max(...before.map(one => one.timestamp)) + 67
+      await sendTags([
+        ...before,
+        ...after
+          .filter(one => one.type !== SCRIPT)
+          .map(one => ({ ...one, timestamp: one.timestamp + from }))
+      ])
+      await new Promise(resolve => setTimeout(resolve, 1000))
+      await clearLiveSettled(KEY, 'the publish ended')
+      expect(started, 'one publish, never refused').deep.equals(['liv_h264'])
+
+      const parts: Array<{ init: string; segments: string[] }> = []
+      const playlist = readFileSync(join(dir, LIVE_PLAYLIST_NAME), 'utf8')
+      for (const line of playlist.split('\n')) {
+        const map = /^#EXT-X-MAP:URI="([^"]+)"/.exec(line)
+        if (map != null) parts.push({ init: map[1], segments: [] })
+        else if (line.endsWith('.m4s')) parts.at(-1)?.segments.push(line)
+      }
+      expect(playlist.split('#EXT-X-DISCONTINUITY\n')).length(2)
+      expect(parts).length(2)
+      const [first, second] = parts.map(({ init, segments }) => {
+        const file = partFile(init, segments)
+        const decoded = spawnSync(
+          ffmpeg,
+          ['-v', 'error', '-i', file, '-f', 'null', '-'],
+          { encoding: 'utf8' }
+        )
+        expect(decoded.stderr, init).equals('')
+        expect(decoded.status, init).equals(0)
+        const said = execFileSync(
+          'ffprobe',
+          [
+            '-v',
+            'error',
+            '-count_frames',
+            '-select_streams',
+            'v',
+            '-show_entries',
+            'stream=codec_tag_string,width,height,nb_read_frames,start_time,duration',
+            '-of',
+            'json',
+            file
+          ],
+          { encoding: 'utf8' }
+        )
+        return (JSON.parse(said) as { streams: Array<Record<string, unknown>> })
+          .streams[0]
+      })
+      expect(first).deep.include({
+        codec_tag_string: tag,
+        width: 1280,
+        height: 720
+      })
+      expect(second).deep.include({
+        codec_tag_string: tag,
+        width: Number(size.split('x')[0]),
+        height: Number(size.split('x')[1])
+      })
+      // The new part follows the first, at most a writer's start behind it.
+      const gap =
+        Number(second.start_time) -
+        Number(first.start_time) -
+        Number(first.duration)
+      expect(gap, 'between the parts').within(-0.1, 1)
+      // Sixty pictures of each, and none lost where they changed.
+      expect(Number(first.nb_read_frames)).equals(60)
+      expect(Number(second.nb_read_frames)).equals(60)
     })
   }
 })

@@ -140,6 +140,12 @@ const TABLE: Record<string, Declared> = {
     plain: true,
     surfaces: ['web-chromium'],
     ...ON_THE_STACK
+  },
+  'streaming/resolution/range': {
+    scenario: 'refused',
+    plain: true,
+    surfaces: ['web-chromium'],
+    ...ON_THE_STACK
   }
 }
 

@@ -127,8 +127,7 @@ export interface StackMedia {
   broadcastStatus: (id: string) => Promise<BroadcastStatus>
   /**
    * Stops a broadcast that is still publishing. With `drop`, a
-   * `testPatternLive` is cut off without a goodbye, as a camera that loses
-   * its power is.
+   * `testPatternLive` is killed: its connection closes with no RTMP goodbye.
    */
   broadcastStop: (
     id: string,
@@ -209,9 +208,9 @@ export interface TestPatternLiveOptions {
   seconds: number
   /** `copy` (the catalogue's 1080p60 HEVC angle as it is, the default) or `encode` (on the stack). */
   mode?: 'copy' | 'encode'
-  /** An encode's codec: `hevc` unless given. */
+  /** An encode's codec: `h264` unless given, the one a stack encodes in real time. */
   codec?: 'h264' | 'hevc'
-  /** An encode's `<width>x<height>` and rate: 640x360 at 30 unless given. */
+  /** An encode's `<width>x<height>` and rate: 1280x720 at 30 unless given; the ingest refuses less than 720p. */
   size?: string
   fps?: number
   /** An H.264 encode's form on the wire: FFmpeg's `classic` FLV, or `enhanced` RTMP (`avc1`). */

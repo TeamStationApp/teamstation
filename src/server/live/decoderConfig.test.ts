@@ -5,6 +5,7 @@ import {
   avcHeaderOf,
   configurationOfInit,
   type DecoderConfiguration,
+  headerConfiguration,
   hevcHeaderOf,
   publishDiffers,
   silenceFor,
@@ -23,6 +24,51 @@ import {
 
 const SOUND = Buffer.from([0x11, 0x90])
 const OTHER_SOUND = Buffer.from([0x12, 0x10])
+
+describe('what the picture in a sequence header is decoded with', function () {
+  const hevc = (nals: Buffer[]): string | undefined =>
+    headerConfiguration({
+      hevcHeader: hevcHeaderOf(hevcHeaderBody('enhanced', nals))
+    })
+  const avc = (nals: Buffer[]): string | undefined =>
+    headerConfiguration({
+      avcHeader: avcHeaderOf(avcHeaderBody('classic', nals))
+    })
+
+  it('is the same for the same parameter sets, in any order and with any SEI', function () {
+    const [vps, sps, pps] = parameterSetNals(1)
+    const sei = Buffer.from([39 << 1, 1, 4, 9])
+    expect(hevc([vps, sps, pps])).not.equals(undefined)
+    expect(hevc([pps, sei, sps, vps])).equals(hevc([vps, sps, pps]))
+    expect(avc(avcParameterSetNals(1))).equals(
+      avc([...avcParameterSetNals(1)].reverse())
+    )
+  })
+
+  it('differs with any parameter set, and with the codec', function () {
+    const [vps, sps, pps] = parameterSetNals(1)
+    for (const other of [
+      [parameterSetNals(2)[0], sps, pps],
+      [vps, parameterSetNals(2)[1], pps],
+      [vps, sps, parameterSetNals(2)[2]]
+    ])
+      expect(hevc(other)).not.equals(hevc([vps, sps, pps]))
+    const [avcSps, avcPps] = avcParameterSetNals(1)
+    expect(avc([avcSps, avcParameterSetNals(2)[1]])).not.equals(
+      avc([avcSps, avcPps])
+    )
+    expect(avc([avcSps, avcPps])).not.equals(hevc([vps, sps, pps]))
+  })
+
+  it('says nothing for no header, one with no parameter set, or a damaged one', function () {
+    expect(headerConfiguration({})).equals(undefined)
+    expect(hevc([])).equals(undefined)
+    for (const damaged of [Buffer.from([1]), Buffer.alloc(24, 0xff)]) {
+      expect(headerConfiguration({ hevcHeader: damaged })).equals(undefined)
+      expect(headerConfiguration({ avcHeader: damaged })).equals(undefined)
+    }
+  })
+})
 
 describe("whether a publish can share a recording's init segment", function () {
   const held = configurationOfInit(configuredInit(parameterSetNals(1), SOUND))!

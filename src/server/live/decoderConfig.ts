@@ -181,6 +181,24 @@ export function avcHeaderOf(data: Buffer | undefined): Buffer | undefined {
   return classic || enhanced ? data.subarray(5) : undefined
 }
 
+/**
+ * What the picture in a publish's latest sequence header is decoded with: its
+ * codec and its parameter sets, equal for two headers exactly when
+ * `publishDiffers` finds no difference in the picture. Undefined for a header
+ * with no parameter set to read.
+ */
+export function headerConfiguration(heard: HeardPublish): string | undefined {
+  const family: CodecFamily = heard.avcHeader != null ? 'h264' : 'hevc'
+  const header = heard.avcHeader ?? heard.hevcHeader
+  if (header == null) return undefined
+  try {
+    const sets = parameterSets(family, header)
+    return sets.length === 0 ? undefined : `${family} ${sets.join()}`
+  } catch {
+    return undefined
+  }
+}
+
 /** The `AudioSpecificConfig` in an AAC sequence header's FLV body. */
 export function soundHeaderOf(data: Buffer | undefined): Buffer | undefined {
   if (data == null || data.length <= 2) return undefined

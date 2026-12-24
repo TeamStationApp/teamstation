@@ -515,7 +515,7 @@ describe('a publish configured differently from the recording', function () {
     tickSamplerForTest()
     expect(spawned(), 'still waiting').length(0)
 
-    // Only its header says what it is, and nothing is written without it.
+    // Its size comes only with its header, and nothing is written without it.
     await sleep(CONFIGURATION_WAIT_MS)
     tickSamplerForTest()
     await sleep(50)

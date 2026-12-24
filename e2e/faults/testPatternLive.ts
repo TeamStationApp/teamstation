@@ -31,8 +31,9 @@ import {
  *
  * `broadcast-status { id }` and `broadcast-stop { id }` take its id as they
  * take a broadcast's, so a scenario stops it as it stops one. A stop with
- * `drop: true` kills FFmpeg outright, as a camera that loses its power goes:
- * the ingest is told nothing.
+ * `drop: true` kills FFmpeg outright: its connection closes with no RTMP
+ * goodbye, which the ingest hears at once. A camera that loses its power closes
+ * nothing, and this does not stand in for one.
  *
  * Two modes:
  *   copy    (the default for the catalogue's angles) the catalogue's own
@@ -40,12 +41,15 @@ import {
  *           pace with no encoding at all, so four at once cost a stack next
  *           to nothing. Its burned-in clock is media time, from 0.
  *   encode  the pattern drawn and encoded on the stack, under `nice`, in
- *           `codec` (`hevc`, libx265 ultrafast, unless asked for `h264`,
- *           libx264 ultrafast) at `size` and `fps` (640x360 at 30 unless
- *           asked) on three threads, its clock the wall clock. On a pool
- *           stack (4 vCPUs) HEVC ran 1.59 times real time, so about 1.8
- *           vCPUs while sending; 720p at 30 on three threads ran 0.93 times,
- *           too slow to send live. One encoded angle at a time per 4-vCPU stack;
+ *           `codec` (`h264`, libx264 ultrafast, unless asked for `hevc`,
+ *           libx265 ultrafast) at `size` and `fps` (1280x720 at 30 unless
+ *           asked: the ingest refuses less than 720p) on three threads, its
+ *           clock the wall clock. On a pool stack (4 vCPUs) HEVC at 720p30
+ *           ran 0.93 times real time, too slow to send live, so ask for it
+ *           only where the ingest need not be fed at pace; a live HEVC angle
+ *           is a copy. On the same four CPUs H.264 encoded 5.6 times as fast
+ *           as that HEVC at 720p30, 3.5 times at 720p60 and 3.4 times at
+ *           1080p30. One encoded angle at a time per 4-vCPU stack;
  *           four live angles only by copy (measured: 1.5% CPU each).
  *           `flv: 'enhanced'` sends its H.264 as Enhanced RTMP (`avc1`),
  *           which FFmpeg's FLV muxer cannot write: its FLV comes back here
@@ -298,7 +302,7 @@ export function testPatternLiveActions(
           'codec, size, fps and flv are an encode’s: a copy is sent as the catalogue has it'
         )
       }
-      const codec = body.codec ?? 'hevc'
+      const codec = body.codec ?? 'h264'
       if (codec !== 'h264' && codec !== 'hevc') bad('codec is h264 or hevc')
       const flv = body.flv ?? 'classic'
       if (flv !== 'classic' && flv !== 'enhanced') {
@@ -307,7 +311,7 @@ export function testPatternLiveActions(
       if (flv === 'enhanced' && codec !== 'h264') {
         bad('flv enhanced is for h264: FFmpeg sends HEVC that way itself')
       }
-      const size = body.size ?? '640x360'
+      const size = body.size ?? '1280x720'
       if (typeof size !== 'string' || !SIZE.test(size)) {
         bad('size is <width>x<height>')
       }
