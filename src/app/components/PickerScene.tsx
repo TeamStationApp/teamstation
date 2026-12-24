@@ -50,19 +50,11 @@ export function PickerScene(props: PickerSceneProps): React.ReactElement {
         ]}
         testID={testID}
       >
-        <View style={styles.header}>
-          <Text style={styles.title} accessibilityRole="header">
-            {title}
-          </Text>
-          <Button
-            label="Cancel"
-            accessibilityLabel={cancelLabel}
-            kind="text"
-            textColor={theme.dangerColor}
-            style={styles.cancel}
-            onPress={onClose}
-          />
-        </View>
+        <PickerHeader
+          title={title}
+          cancelLabel={cancelLabel}
+          onClose={onClose}
+        />
         <ScrollView
           style={styles.body}
           contentContainerStyle={styles.content}
@@ -72,6 +64,34 @@ export function PickerScene(props: PickerSceneProps): React.ReactElement {
         </ScrollView>
       </View>
     </Modal>
+  )
+}
+
+/** The bar at the top of a picker's scene: its title, and a red Cancel. */
+export function PickerHeader(props: {
+  title: string
+  cancel?: string
+  /** What Cancel says to a screen reader. */
+  cancelLabel?: string
+  onClose: () => void
+}): React.ReactElement {
+  const { title, cancel = 'Cancel', cancelLabel, onClose } = props
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  return (
+    <View style={styles.header}>
+      <Text style={styles.title} accessibilityRole="header">
+        {title}
+      </Text>
+      <Button
+        label={cancel}
+        accessibilityLabel={cancelLabel}
+        kind="text"
+        textColor={theme.dangerColor}
+        style={styles.cancel}
+        onPress={onClose}
+      />
+    </View>
   )
 }
 

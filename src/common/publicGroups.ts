@@ -248,3 +248,10 @@ export const asGroupBrief = asObject({
   canSeePeople: asOptional(asBoolean, false)
 })
 export type GroupBrief = ReturnType<typeof asGroupBrief>
+
+/** A team alone (`view=brief`): the same, and the divisions it plays in. */
+export const asTeamBrief = asObject({
+  ...asGroupBrief.shape,
+  participatingDivisions: asArray(asPublicGroup)
+})
+export type TeamBrief = ReturnType<typeof asTeamBrief>

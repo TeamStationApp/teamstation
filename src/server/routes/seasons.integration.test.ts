@@ -380,6 +380,89 @@ describe('a league’s seasons', function () {
     expect(every.some(one => one.leagueId === f.leagueB)).equals(true)
   })
 
+  it('answers a team alone with view=brief, as the whole read has it, in as many queries however many games it has', async function () {
+    const divisionId = await addDivision(
+      await makeSeason('Demo Team Brief', '2029-03-01', '2029-05-31'),
+      'Demo Team Brief Division'
+    )
+    const [teamId, other] = await addTeams(divisionId, 2)
+    await f.h.db
+      .updateTable('teams')
+      .set({ league_id: f.leagueA })
+      .where('id', '=', teamId)
+      .execute()
+    const asked = `/teams/${teamId}?view=brief`
+    const answered = async (
+      path: string,
+      user: number | null
+    ): Promise<Record<string, unknown>> => {
+      const answer = await call('GET', path, undefined, user)
+      expect(answer.status, `${path} ${user}`).equals(200)
+      return (await answer.json()) as Record<string, unknown>
+    }
+    const cost = async (user: number | null): Promise<number> => {
+      counted = 0
+      await answered(`/counted${asked}`, user)
+      return counted
+    }
+    // Its league's administrator, somebody of another league, and a guest.
+    const readers = [101, 102, null]
+    const before: number[] = []
+    for (const user of readers) before.push(await cost(user))
+    const games = Array.from({ length: 12 }, () => makeId('game'))
+    await f.h.db
+      .insertInto('games')
+      .values(
+        games.map(id => ({
+          id,
+          home_team_id: teamId,
+          away_team_id: other,
+          start_at: new Date()
+        }))
+      )
+      .execute()
+    const after: number[] = []
+    for (const user of readers) after.push(await cost(user))
+    expect(after).deep.equals(before)
+    for (const user of readers) {
+      const whole = await answered(`/teams/${teamId}`, user)
+      expect(whole.games, String(user)).length(12)
+      expect(await answered(asked, user), String(user)).deep.equals({
+        group: whole.group,
+        parents: whole.parents,
+        participatingDivisions: whole.participatingDivisions,
+        canSeePeople: whole.canSeePeople
+      })
+    }
+    // The app's client reads the same.
+    const client = new TeamStationClient({
+      baseUrl: f.h.origin + '/api/v1',
+      token: f.h.tokens.get(101)!
+    })
+    const brief = await client.teamBrief(teamId)
+    expect(brief.parents.map(parent => parent.id)).deep.equals([f.leagueA])
+    expect(
+      brief.participatingDivisions.map(division => division.name)
+    ).deep.equals(['Demo Team Brief Division'])
+    expect(
+      await status('GET', '/teams/tem_missing?view=brief', undefined, null)
+    ).equals(404)
+    await f.h.db.deleteFrom('games').where('id', 'in', games).execute()
+    await f.h.db
+      .deleteFrom('division_teams')
+      .where('division_id', '=', divisionId)
+      .execute()
+    await f.h.db
+      .deleteFrom('teams')
+      .where('id', 'in', [teamId, other])
+      .execute()
+    await f.h.db.deleteFrom('divisions').where('id', '=', divisionId).execute()
+    await f.h.db
+      .deleteFrom('seasons')
+      .where('name', '=', 'Demo Team Brief')
+      .execute()
+  })
+
   it('answers a division or a league alone with view=brief, as the whole read has it, in as many queries however many teams it holds', async function () {
     const divisionId = await addDivision(
       await makeSeason('Demo Brief', '2029-03-01', '2029-05-31'),

@@ -79,7 +79,8 @@ describe('the Search dock on a phone', function () {
           return React.createElement('div', null, props.children)
         }
       },
-      useAnimatedStyle: (style: () => object) => style()
+      useAnimatedStyle: (style: () => object) => style(),
+      useSharedValue: (value: unknown) => React.useRef({ value }).current
     })
     fresh('../components/keyboardControllerOwner.native')
     fresh('./SearchDock.native')
@@ -108,6 +109,8 @@ describe('the Search dock on a phone', function () {
     keyboardVisible = false
     hideListeners.length = 0
     platform.OS = 'android'
+    keyboard.height.value = -300
+    keyboard.progress.value = 1
   })
 
   async function render(element: React.ReactElement): Promise<void> {
@@ -118,13 +121,14 @@ describe('the Search dock on a phone', function () {
       root!.render(element)
     })
   }
-  const docked = (active: boolean): React.ReactElement =>
+  const docked = (active: boolean, leaving?: boolean): React.ReactElement =>
     React.createElement(
       dock.SearchDock,
       {
         bottom: 96,
         gap: 12,
         active,
+        leaving,
         style: { position: 'absolute' },
         onLayout: () => undefined
       },
@@ -145,6 +149,37 @@ describe('the Search dock on a phone', function () {
     expect(dock.pointerEvents).equals('box-none')
     // The pills, then the field: the pills ride directly above it.
     expect(document.body.textContent).equals('pillsfield')
+  })
+
+  it('stays where it stood while its modal leaves, whatever the keyboard is said to do', async function () {
+    platform.OS = 'ios'
+    const shift = (): unknown => views['search-dock'].style[2].transform
+    const keyboardGone = (): void => {
+      keyboard.height.value = 0
+      keyboard.progress.value = 0
+    }
+    await render(docked(true, false))
+    expect(shift()).deep.equals([{ translateY: -216 }])
+    await render(docked(false, true))
+    // iOS says so at once, with the keyboard still on its way down.
+    keyboardGone()
+    await render(docked(false, true))
+    expect(shift(), 'held').deep.equals([{ translateY: -216 }])
+    await render(docked(true, false))
+    // The stand-in styles only as it draws; Reanimated does at every change.
+    await render(docked(true, false))
+    expect(shift(), 'open again, it rides').deep.equals([{ translateY: 0 }])
+  })
+
+  it('rides on as its screen goes from show where it is not told that it leaves', async function () {
+    await render(docked(true))
+    await render(docked(false))
+    keyboard.height.value = 0
+    keyboard.progress.value = 0
+    await render(docked(false))
+    expect(views['search-dock'].style[2].transform).deep.equals([
+      { translateY: 0 }
+    ])
   })
 
   it('rises with the keyboard, less the room it stood clear by, and never sinks', function () {

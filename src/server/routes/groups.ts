@@ -56,7 +56,8 @@ import {
   discoverGroups,
   groupBrief,
   groupDetail,
-  publicGroup
+  publicGroup,
+  teamBrief
 } from '../groups/publicSummary'
 import {
   type RelatedAnchor,
@@ -828,6 +829,10 @@ export function groupRoutes(
           if (req.query.view !== 'brief')
             throw badRequest('view must be brief when provided')
           res.json(await groupBrief(db, { kind, id }, media.space, req.actor))
+          return
+        }
+        if (kind === 'team' && req.query.view === 'brief') {
+          res.json(await teamBrief(db, id, media.space, req.actor))
           return
         }
         res.json(await groupDetail(db, { kind, id }, media.space, req.actor))

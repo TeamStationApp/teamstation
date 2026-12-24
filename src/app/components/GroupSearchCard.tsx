@@ -1,5 +1,5 @@
 import React, { useEffect, useId } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { ActivityIndicator, StyleSheet, View } from 'react-native'
 import Animated, {
   ReduceMotion,
   useAnimatedStyle,
@@ -11,7 +11,9 @@ import { localityLabel } from '../../common/locality'
 import type { PublicGroup } from '../../common/publicGroups'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { ButtonIcon } from './ButtonIcon'
 import { Card } from './Card'
+import { FadeLayers } from './FadeLayers'
 import { ListRow } from './ListRow'
 import { EASE_OUT } from './presenceMotion'
 
@@ -53,7 +55,8 @@ export function GroupSearchCard({
   muted,
   detail,
   onPress,
-  action
+  action,
+  busy
 }: {
   group: PublicGroup
   /** A last line of its own, for what choosing it does. */
@@ -68,8 +71,11 @@ export function GroupSearchCard({
   detail?: string
   onPress: () => void
   action?: React.ReactNode
+  /** Set, the chevron cross-fades to a spinner while true, and back. */
+  busy?: boolean
 }): React.ReactElement {
-  const styles = getGroupSearchCardStyles(useTheme())
+  const theme = useTheme()
+  const styles = getGroupSearchCardStyles(theme)
   const detailsId = useId()
   const told = [
     ...(group.parentNames.length === 0
@@ -109,6 +115,31 @@ export function GroupSearchCard({
           disabled={disabled}
           muted={muted}
           selected={highlighted}
+          chevron={busy == null}
+          end={
+            busy != null && (
+              // Never with an exit of Reanimated's: closing a modal of these
+              // cards, Android would keep it up, emptied, until each had run.
+              <FadeLayers
+                layerKey={busy ? 'busy' : 'chevron'}
+                style={styles.markBox}
+              >
+                <View style={styles.mark}>
+                  {busy ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={theme.secondaryTextColor}
+                    />
+                  ) : (
+                    <ButtonIcon
+                      name="chevron_right"
+                      color={theme.secondaryTextColor}
+                    />
+                  )}
+                </View>
+              </FadeLayers>
+            )
+          }
           onPress={onPress}
         />
       </View>
@@ -123,6 +154,9 @@ export function GroupSearchCard({
 /** The card’s styles; exported for its ring’s contrast test. */
 export const getGroupSearchCardStyles = cacheStyles((theme: Theme) => ({
   card: { flexDirection: 'row', alignItems: 'center' },
+  /** The chevron's box, which the spinner takes too. */
+  markBox: { width: theme.rem(1.5), height: theme.rem(1.5) },
+  mark: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   identity: { flex: 1, minWidth: 0 },
   highlight: {
     borderWidth: 2,

@@ -1,10 +1,13 @@
-import React from 'react'
+import React, { useLayoutEffect } from 'react'
 import { Keyboard, Platform } from 'react-native'
 import {
   KeyboardController,
   useReanimatedKeyboardAnimation
 } from 'react-native-keyboard-controller'
-import Animated, { useAnimatedStyle } from 'react-native-reanimated'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 // A phone-only module, so it takes the phone's owner by name.
 import { useKeyboardControllerOwner } from '../components/keyboardControllerOwner.native'
@@ -19,19 +22,30 @@ import type { SearchDockProps } from './searchDockTypes'
  * On Android the keyboard controller is held on while the screen is
  * `active` (on show): only then does the keyboard report its frames. Every
  * other page makes room for the keyboard itself (`usePageKeyboard`).
+ *
+ * `leaving`, it stays where it stood: iOS says at once that the keyboard of
+ * a modal being dismissed has gone, while it is still on its way down.
  */
 export function SearchDock(props: SearchDockProps): React.ReactElement {
   useKeyboardControllerOwner(props.active)
   const { height, progress } = useReanimatedKeyboardAnimation()
   const opened = props.bottom - props.gap
-  const ride = useAnimatedStyle(
-    () => ({
-      transform: [
-        { translateY: dockShift(height.value, progress.value, opened) }
-      ]
-    }),
-    [opened]
-  )
+  // Only for a dock that is told when it leaves; the rest just ride.
+  const holds = props.leaving != null
+  const leaving = useSharedValue(props.leaving === true)
+  const stood = useSharedValue<number | null>(null)
+  // In the commit that closes it, before the keyboard is said to have gone.
+  useLayoutEffect(() => {
+    leaving.value = props.leaving === true
+  }, [props.leaving, leaving])
+  const ride = useAnimatedStyle(() => {
+    const now = dockShift(height.value, progress.value, opened)
+    if (!holds) return { transform: [{ translateY: now }] }
+    if (!leaving.value) stood.value = now
+    return {
+      transform: [{ translateY: leaving.value ? (stood.value ?? now) : now }]
+    }
+  }, [opened, holds])
   return (
     <Animated.View
       testID="search-dock"

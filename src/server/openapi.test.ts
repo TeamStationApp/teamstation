@@ -942,10 +942,17 @@ describe('the API document', function () {
     })
     expect(view.description).includes('{ group, parents, canSeePeople }')
     expect(view.description).includes('400')
+    // A team alone too, with the divisions it plays in.
+    const teamView = paths['/teams/{id}'].get.parameters.find(
+      (one: { name: string }) => one.name === 'view'
+    )
+    expect(teamView.schema).deep.equals({ type: 'string', enum: ['brief'] })
+    expect(teamView.description).includes('participatingDivisions')
+    expect(teamView.description).includes('any other value, the whole answer')
     // A league alone too, for a page that only names it.
     for (const [kind, names] of [
       ['leagues', ['id', 'view']],
-      ['teams', ['id']]
+      ['teams', ['id', 'view']]
     ] as const)
       expect(
         paths[`/${kind}/{id}`].get.parameters.map(

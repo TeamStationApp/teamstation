@@ -275,15 +275,35 @@ export function briefDivisionOf(key: string): string | undefined {
   return DIVISION.test(key) ? `${key}${BRIEF}` : undefined
 }
 
+/** A team's whole document (`/teams/:id`). */
+const TEAM = /^\/teams\/[^/?]+$/
+
+/** The whole document a team's brief one is a part of. */
+function wholeTeamOf(key: string): string | undefined {
+  if (!key.endsWith(BRIEF)) return undefined
+  const whole = key.slice(0, -BRIEF.length)
+  return TEAM.test(whole) ? whole : undefined
+}
+
+/** The other document of a division or a team, whole or brief. */
+export function otherDocumentOf(key: string): string | undefined {
+  return (
+    wholeDivisionOf(key) ??
+    briefDivisionOf(key) ??
+    wholeTeamOf(key) ??
+    (TEAM.test(key) ? `${key}${BRIEF}` : undefined)
+  )
+}
+
 /**
  * The document that stands in for `key` when it is missing offline: a team's
  * plain roster for its full-name one, whose full names are only ever stored
- * for a team the person manages; and a division's whole document for its
- * brief one, which holds the same.
+ * for a team the person manages; and a division's or a team's whole document
+ * for its brief one, which holds the same.
  */
 export function fallbackKeyOf(key: string): string | undefined {
   const prefix = 'roster.full.'
   return key.startsWith(prefix)
     ? rosterKey(key.slice(prefix.length))
-    : wholeDivisionOf(key)
+    : (wholeDivisionOf(key) ?? wholeTeamOf(key))
 }
