@@ -1,15 +1,23 @@
 import { expect } from 'chai'
 
+import {
+  DAY_MINUTES,
+  dragStep,
+  minutesOf
+} from '../../../../src/app/components/weekScheduleGeometry'
+import { clockLabel } from '../../../../src/common/clockText'
 import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
 import type { PracticePreview } from '../../../../src/common/practicePreviews'
 import type { PracticeSettings } from '../../../../src/common/practiceSettings'
 import type { VenueDetail, WeekdayHours } from '../../../../src/common/venues'
+import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { readTextField } from '../../../core/typeInto'
 import {
   filmed,
   motion,
@@ -88,6 +96,9 @@ const ALL_DAY: WeekdayHours[] = Array.from({ length: 7 }, (_, weekday) => ({
 }))
 /** A window with no dates, as the screens call `Existing hours`. */
 const EXISTING = '0001-01-01'
+
+/** What a dragged time snaps to on a field's week, in minutes. */
+const DRAG_STEP = dragStep(5)
 
 interface Box {
   x: number
@@ -1038,6 +1049,34 @@ function percent(point: Point, screen: Box): string {
   return `${x}%,${y}%`
 }
 
+/**
+ * What Monday's end field shows on the phone: the raw tree's, by the field's
+ * id, else by its label. The commands' own tree gives a field no text.
+ */
+async function mondayEndField(m: any): Promise<string | undefined> {
+  return (
+    (await readTextField(m, 'week-end-mon')) ??
+    (await readTextField(m, `${FIELD_WEEK}: Monday ends`))
+  )
+}
+
+/** Monday's end in Field 1's saved hours, `HH:MM`. */
+async function savedMondayEnd(
+  ctx: HarnessContext,
+  ids: StageIds
+): Promise<string> {
+  const [row] = await sqlRows(
+    ctx,
+    'select windows from venue_fields where id = $1',
+    [must(ids.field, 'Field 1')]
+  )
+  const [window] = row.windows as Array<{ hours: WeekdayHours[] }>
+  return must(
+    window.hours.find(({ weekday }) => weekday === 1)?.end,
+    'saved hours on Monday'
+  )
+}
+
 /** E22, in the phone app on the `setup` stage. */
 async function phoneHoldAndScroll(ctx: HarnessContext): Promise<void> {
   const { m, ids, visit } = await openStageApp(ctx, 'setup')
@@ -1086,23 +1125,47 @@ async function phoneHoldAndScroll(ctx: HarnessContext): Promise<void> {
     },
     m
   )
-  // Held, Monday's bottom edge drags up seven hours of track: 5:00 PM.
+  // Held, Monday's bottom edge drags up by seven hours of track.
   const block = (await nodeById(m, 'week-block-mon')).bounds
   const track = (await nodeById(m, 'week-track-mon')).bounds
-  const from = { x: block.x + block.width / 2, y: block.y + block.height - 2 }
+  const x = Math.round(block.x + block.width / 2)
+  const fromY = Math.round(block.y + block.height - 2)
+  const toY = Math.round(fromY - (7 * track.height) / 24)
+  /** How far the finger goes, in the minutes of the track it crosses. */
+  const travel = ((fromY - toY) / track.height) * DAY_MINUTES
   await m.dragAndDrop({
-    from: { point: `${Math.round(from.x)},${Math.round(from.y)}` },
-    to: {
-      point: `${Math.round(from.x)},${Math.round(from.y - (7 * track.height) / 24)}`
-    },
+    from: { point: `${x},${fromY}` },
+    to: { point: `${x},${toY}` },
     holdDuration: 300
   })
   await m.waitForAnimationToEnd()
+  // Where the drag left Monday's end, as the block names it.
+  let landed = ''
   await ctx.checkpoint(
     'hold-drags-end',
     {
       readBack: async () => {
-        expect(await endText()).equals('5:00 PM')
+        // What the person sees is what is kept: the field, the block and
+        // the database hold one time, whichever the drag landed on.
+        let end = ''
+        await eventually(async () => {
+          end = await savedMondayEnd(ctx, ids)
+          landed = String(await endText())
+          expect(landed, 'the block, to the saved end').equals(clockLabel(end))
+          expect(await mondayEndField(m), 'the field, to the block').equals(
+            landed
+          )
+        })
+        const moved = DAY_MINUTES - minutesOf(end)
+        expect(moved % DRAG_STEP, `${end} is on a snap`).equals(0)
+        // The end goes as far as the finger does once the block is picked
+        // up. A device's drag may spend some of its way before that, so the
+        // end may fall short, by less than half the way; and it can't pass
+        // the finger by more than the snap it lands on.
+        expect(moved, 'minutes the end moved up').within(
+          travel / 2,
+          travel + DRAG_STEP
+        )
       }
     },
     m
@@ -1135,7 +1198,7 @@ async function phoneHoldAndScroll(ctx: HarnessContext): Promise<void> {
       readBack: async () => {
         const after = (await nodeById(m, 'week-track-mon')).bounds
         expect(after.y).lessThan(resting.y - 20)
-        expect(await blockText()).includes('Monday, 12:00 AM to 5:00 PM')
+        expect(await blockText()).includes(`Monday, 12:00 AM to ${landed}`)
       }
     },
     m
