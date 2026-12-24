@@ -46,6 +46,8 @@ export interface DraftPick {
   undoneBy: string | null
 }
 export interface DraftBoard extends DraftSummary, DraftRatings {
+  /** What a poll sends as `since`, to be told when nothing has changed. */
+  token?: string
   canAdmin: boolean
   /** The year its season starts in. */
   seasonYear?: number
