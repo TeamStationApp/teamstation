@@ -626,9 +626,9 @@ answered 409, and so is taking them out of the season. A draft imports only from
 assessments of its own season.
 
 A board carries a `token`. Sent back as `?since=` on the next read, it is
-answered `{ "unchanged": true }` while no draft of the season and none of the
-pool's assessments has changed; at least once a minute the whole board is
-answered again.
+answered `{ "unchanged": true }` while no draft of the season, none of the
+pool's assessments and not the league's age cutoff has changed; at least once a
+minute the whole board is answered again.
 
 ### Assessment rating definitions
 
