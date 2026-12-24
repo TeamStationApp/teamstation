@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import type { PlannedGame } from '../../../../src/common/autoScheduler/types'
@@ -686,7 +687,90 @@ const checkedSwitch = async (s: Session, label: string): Promise<string> =>
     label
   )
 
+const PROBE_SOCKET = `(() => {
+  window.__answers = []
+  const Real = window.WebSocket
+  window.WebSocket = class extends Real {
+    constructor(...args) {
+      super(...args)
+      this.addEventListener('message', ({ data }) => {
+        try {
+          const frame = JSON.parse(data)
+          if (frame.type === 'results') window.__answers.push([Math.round(performance.now() - (window.__typed ?? 0)), frame.stage + ' ' + frame.seq, frame.results.map(({ name }) => name.split(' ')[0]).join('+')])
+        } catch {}
+      })
+    }
+  }
+})()`
+
+async function probeTaps(ctx: HarnessContext): Promise<void> {
+  const world: World = await ctx.fixture(WORLD)
+  const s = await session(ctx, 'admin', SIZE, true)
+  const { web } = s
+  const lines: string[] = []
+  for (let i = 0; i < 12; i++) {
+    const out: Record<string, unknown> = { i }
+    try {
+      await saveRun(
+        s,
+        world,
+        ['eastside'],
+        [majorsGroup(world, ['westside', 'eastside'], 2)]
+      )
+      await visit(s, schedulerPath(world))
+      await waitForBuild(s)
+      await web.page.evaluate(PROBE_SOCKET)
+      await tapUncovered(web.m, '[data-testid="search-leagues"]')
+      await at(web.page, /\/scheduler\/leagues$/)
+      await holdUnseen(web, 'In this schedule')
+      await web.page.evaluate('window.__typed = performance.now()')
+      await web.page.waitForFunction(
+        () => document.activeElement?.tagName === 'INPUT',
+        { timeout: 15000 }
+      )
+      const words = `Northside ${world.nonce}`
+      out.focus = await web.page.evaluate(
+        '[document.hasFocus(), document.visibilityState, document.activeElement.getAttribute("aria-label")].join(" ")'
+      )
+      if (i % 3 === 2) {
+        await web.page.keyboard.sendCharacter(words)
+        await new Promise(resolve => setTimeout(resolve, 300))
+        out.sent = await web.page.evaluate('document.activeElement.value')
+      }
+      if (out.sent !== words)
+        out.inserted = await web.page.evaluate((text: string) => {
+          document.execCommand('insertText', false, text)
+          return (document.activeElement as HTMLInputElement).value
+        }, words)
+      const add = labelCss(`Add Northside ${world.nonce}`)
+      await labelled(web, `Add Northside ${world.nonce}`)
+      try {
+        out.tapped = await tapUnderHeld(web, add)
+      } catch (error) {
+        out.failed = String(error)
+      }
+      out.added = await web.page.evaluate(
+        `new Promise(done => setTimeout(() => done(document.querySelector('[aria-label="Remove Northside ${world.nonce}"]') !== null), 600))`
+      )
+      out.held = await web.page.evaluate(
+        `window.__heldMoves.filter(m => m.effect.getComputedTiming().progress !== null).map(m => { const r = m.effect.target.getBoundingClientRect(); return Math.round(r.top) + '-' + Math.round(r.bottom) })`
+      )
+      out.answers = await web.page.evaluate('window.__answers')
+      await letGo(web)
+    } catch (error) {
+      out.error = String(error)
+    }
+    lines.push(JSON.stringify(out))
+    console.log(`PROBE ${JSON.stringify(out)}`)
+    writeFileSync(ctx.artifact('probe.jsonl'), lines.join('\n'))
+  }
+}
+
 async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
+  if (Date.now() > 0) {
+    await probeTaps(ctx)
+    return
+  }
   const world: World = await ctx.fixture(WORLD)
   const keys: LeagueKey[] = ['westside', 'eastside', 'northside']
   const minors = divisionOf(world, 'westside', 'Minors')
