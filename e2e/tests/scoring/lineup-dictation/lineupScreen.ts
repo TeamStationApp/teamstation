@@ -725,7 +725,9 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       apart(cancel, mic)
       apart(mic, save)
       apart(cancel, save)
-      for (const selector of lists[tab]) {
+      for (const css of lists[tab]) {
+        // Not the Lineup a Lineup -> Defense change leaves fading out.
+        const selector = `${css}:not([aria-hidden="true"] *)`
         const list = await box(selector)
         // The list ends above the bar, and scrolls under it rather than
         // running into it.

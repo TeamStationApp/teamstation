@@ -23,10 +23,14 @@ import {
  * back across picks away.
  */
 
-/** The batting lineup's text, which differs between the teams. */
+/**
+ * The batting lineup's text, which differs between the teams: the shown
+ * team's, not a layer a team switch leaves fading out first in the page.
+ */
 async function lineup(s: ScoringScreen): Promise<string> {
-  return await s.page.$eval('[aria-label="Batting lineup"]', n =>
-    String(n.textContent)
+  return await s.page.$eval(
+    '[aria-label="Batting lineup"]:not([aria-hidden="true"] *)',
+    n => String(n.textContent)
   )
 }
 

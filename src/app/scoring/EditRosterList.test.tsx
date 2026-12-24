@@ -954,8 +954,44 @@ describe('Roster tab cards: spacing and motion', function () {
     ]
     const layerOf = (element: HTMLElement): HTMLElement =>
       element.closest<HTMLElement>('[aria-hidden="true"]')!
-    const dragKey = (): string | null =>
-      fibersOf(host).find(one => one.type === RosterDragGroup)!.key
+    /** The Lineup/Defense panel's fade and its drag group, by their keys. */
+    const panelFades = (): Fiber[] =>
+      fibersOf(host).filter(
+        one =>
+          one.type === StateCrossFade &&
+          String(one.memoizedProps?.id).includes(':')
+      )
+    const dragKey = (): string =>
+      `${panelFades()[0].key}/${
+        fibersOf(host).find(one => one.type === RosterDragGroup)!.key
+      }`
+    /** The panel's cross-fade layers: what each holds, and its timing. */
+    const panelLayers = (): Array<Record<string, any>> =>
+      fibersOf(host)
+        .filter(
+          one =>
+            one.memoizedProps != null &&
+            'holds' in one.memoizedProps &&
+            'exitMs' in one.memoizedProps &&
+            String(one.memoizedProps.holds).includes(':')
+        )
+        .map(one => one.memoizedProps!)
+    const areas = (): HTMLElement[] => [
+      ...host.querySelectorAll<HTMLElement>(
+        '[data-testid="Roster lineup area"]'
+      )
+    ]
+    const groups = (): Array<string | null> =>
+      fibersOf(host)
+        .filter(one => one.type === RosterDragGroup)
+        .map(one => one.key)
+    /** The players in the lineup slots under `within`, in order. */
+    const lineupIn = (within: Element): number[] =>
+      [
+        ...within.querySelectorAll(
+          '[data-roster-target^="lineup-"][data-roster-player]'
+        )
+      ].map(one => Number(one.getAttribute('data-roster-player')))
 
     it('L9: cross-fades a team switch, each team’s list keeping its own scroll', async function () {
       mount()
@@ -1115,6 +1151,193 @@ describe('Roster tab cards: spacing and motion', function () {
       expect(testId('Roster panel').getAttribute('aria-hidden')).equals('true')
       await wait(FADE_OUT_MS + SETTLED)
       expect(getComputedStyle(testId('Roster panel')).display).equals('none')
+    })
+
+    it('L10: cross-fades Lineup and Defense and a team switch on Lineup, each layer with its own drag group', async function () {
+      mount()
+      await draw(
+        <RosterEditor
+          state={state}
+          initialDraft={{ draft: state.session, side: 'away', mode: 'lineup' }}
+          onSave={() => undefined}
+        />
+      )
+      expect(areas()).length(1)
+      expect(groups()).deep.equals(['away:lineup'])
+      const leaves = async (
+        tab: string,
+        from: string,
+        to: string
+      ): Promise<[HTMLElement, HTMLElement]> => {
+        await press(tab)
+        const [leaving, arriving] = areas()
+        // The old content stays the same view, over the new and untouchable.
+        const layer = layerOf(leaving)
+        expect(layer, tab).not.equals(null)
+        expect(getComputedStyle(layer).position).equals('absolute')
+        expect(getComputedStyle(layer).pointerEvents).equals('none')
+        expect(arriving.closest('[aria-hidden="true"]')).equals(null)
+        // First in the page, as a first-match reader would find it.
+        expect(leaving.compareDocumentPosition(arriving) & 4).equals(4)
+        // A fresh drag group in the new layer, the old one kept in its own.
+        expect(groups()).deep.equals([from, to])
+        return [leaving, arriving]
+      }
+      const goes = async (): Promise<void> => {
+        await wait(EXIT_MS + STALL_MS)
+        expect(areas()).length(1)
+        expect(panelLayers()).length(1)
+      }
+      const grid = '[data-testid="Defense roster grid"]'
+      const lineup = '[aria-label="Batting lineup"]'
+      {
+        const [leaving, arriving] = await leaves(
+          'Defense',
+          'away:lineup',
+          'away:defense'
+        )
+        expect(leaving.querySelector(lineup)).not.equals(null)
+        // Drawn at once, with no wait.
+        expect(arriving.querySelector(grid)).not.equals(null)
+        expect(arriving.querySelector(lineup)).equals(null)
+      }
+      await goes()
+      expect(groups()).deep.equals(['away:defense'])
+      {
+        const [leaving, arriving] = await leaves(
+          'Lineup',
+          'away:defense',
+          'away:lineup'
+        )
+        expect(leaving.querySelector(grid)).not.equals(null)
+        expect(arriving.querySelector(lineup)).not.equals(null)
+        expect(arriving.querySelector(grid)).equals(null)
+      }
+      await goes()
+      {
+        const [leaving, arriving] = await leaves(
+          'Home Team',
+          'away:lineup',
+          'home:lineup'
+        )
+        const away = state.session.liveData.boxscore.teams.away.battingOrder
+        const home = state.session.liveData.boxscore.teams.home.battingOrder
+        expect(lineupIn(leaving)).deep.equals(away)
+        expect(lineupIn(arriving)).deep.equals(home)
+      }
+      await goes()
+      expect(groups()).deep.equals(['home:lineup'])
+    })
+
+    it('L10: sizes the Defense grid only from the layer that shows', async function () {
+      mount()
+      // A pitcher off the field on each side, so each grid has a card.
+      const draft = copyState(state.session)
+      for (const side of ['away', 'home'] as const)
+        draft.liveData.boxscore.teams[side].defense.P = null
+      await draw(
+        <RosterEditor
+          state={state}
+          initialDraft={{ draft, side: 'away', mode: 'defense' }}
+          onSave={() => undefined}
+        />
+      )
+      await press('Home Team')
+      const [leaving, arriving] = areas()
+      expect(layerOf(leaving)).not.equals(null)
+      const minimum = (area: HTMLElement): string =>
+        (area.lastElementChild as HTMLElement).style.minHeight
+      const unmeasured = `${defenseRosterMinimum(0, false)}px`
+      expect(minimum(arriving)).equals(unmeasured)
+      // The leaving panel's height resizes nothing.
+      await layOut(leaving, { height: 100 })
+      expect(minimum(arriving)).equals(unmeasured)
+      await layOut(arriving, { height: 100 })
+      const measured = `${defenseRosterMinimum(100, false)}px`
+      expect(minimum(arriving)).equals(measured)
+      await layOut(leaving, { height: AREA_SETTLED })
+      expect(minimum(arriving)).equals(measured)
+      // Nor does the leaving grid's width: the cards stay nearly half.
+      const grids = [
+        ...host.querySelectorAll<HTMLElement>(
+          '[data-testid="Defense roster grid"]'
+        )
+      ]
+      expect(grids).length(2)
+      const cardWidth = (): string =>
+        (grids[1].firstElementChild as HTMLElement).style.width
+      expect(cardWidth()).equals('47%')
+      await layOut(grids[0], { width: 500 })
+      expect(cardWidth()).equals('47%')
+      await layOut(grids[1], { width: 500 })
+      expect(cardWidth()).equals(`${(500 - ROSTER_CARD_GAP) / 2}px`)
+    })
+
+    it('L10: draws the panel at once on a visit after a team switch, and cross-fades it under Reduce Motion and for the coach', async function () {
+      mount()
+      await draw(<RosterEditor state={state} onSave={() => undefined} />)
+      await press('Home Team')
+      await press('Lineup')
+      // A fresh fade for the visit: one layer, drawn at once, no fade of it.
+      expect(panelFades()).length(1)
+      expect(panelLayers()).length(1)
+      expect(panelLayers()[0].holds).equals('home:lineup')
+      expect(areas()).length(1)
+      // Nothing between the panel and its content fades: only the panel's
+      // own fade runs.
+      const panel = testId('Lineup panel')
+      for (
+        let up = areas()[0].parentElement!;
+        up !== panel;
+        up = up.parentElement!
+      )
+        expect(['', '1']).includes(getComputedStyle(up).opacity)
+      expect(
+        testId('Lineup panel').querySelector('[aria-hidden="true"]')
+      ).equals(null)
+      // Under Reduce Motion both layers take the short cross-fade.
+      await draw(
+        <RosterEditor
+          state={state}
+          initialDraft={{ draft: state.session, side: 'home', mode: 'lineup' }}
+          onSave={() => undefined}
+        />,
+        true
+      )
+      await press('Defense')
+      expect(panelLayers().map(one => one.holds)).deep.equals([
+        'home:lineup',
+        'home:defense'
+      ])
+      for (const layer of panelLayers()) {
+        expect(layer.exitMs).equals(REDUCED_MS)
+        expect(layer.enterMs).equals(REDUCED_MS)
+      }
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+      // The coach's one team: Lineup and Defense still cross-fade.
+      mount()
+      await draw(
+        <RosterEditor
+          state={state}
+          audience="coach"
+          fixedSide="home"
+          initialDraft={{ draft: state.session, side: 'home', mode: 'lineup' }}
+          onSave={() => undefined}
+        />
+      )
+      expect(button('Away Team')).equals(null)
+      await press('Defense')
+      expect(panelLayers().map(one => one.holds)).deep.equals([
+        'home:lineup',
+        'home:defense'
+      ])
+      expect(layerOf(areas()[0])).not.equals(null)
+      await press('Lineup')
+      await wait(EXIT_MS + STALL_MS)
+      expect(panelLayers().map(one => one.holds)).deep.equals(['home:lineup'])
     })
 
     it('L11: eases the mode line, the crowded sizes and the footer, with no clip over the bar', async function () {

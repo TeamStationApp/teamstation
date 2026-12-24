@@ -460,9 +460,13 @@ export default defineHarness({
             from: number,
             to: number
           ): Promise<void> => {
+            // Not a leaving layer's row: after Home Team on Lineup the Away
+            // lineup stays drawn, first in the page, for its fade.
+            const row = (at: number): string =>
+              `[data-roster-target="lineup-${at}"]:not([aria-hidden="true"] *)`
             await session.m.dragAndDrop({
-              from: { css: `[data-roster-target="lineup-${from}"]` },
-              to: { css: `[data-roster-target="lineup-${to}"]` },
+              from: { css: row(from) },
+              to: { css: row(to) },
               holdDuration: 800,
               duration: 800
             })
