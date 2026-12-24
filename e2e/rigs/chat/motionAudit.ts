@@ -763,7 +763,12 @@ export function stillJumping(
 ): boolean {
   const lit = Object.keys(samples.tracks)
     .filter(id => samples.tracks[id].label.startsWith('chat-highlight-'))
-    .map(id => boxesOf(id, samples).findIndex(box => box != null && box[4] > 0))
+    // Lit where the reader sees it: its row can be made before they are there.
+    .map(id =>
+      boxesOf(id, samples).findIndex(
+        box => box != null && box[4] > 0 && box[5] > 0
+      )
+    )
     .filter(first => first >= 0)
   return lit.length > 0 && flag.frames.at(-1)! <= Math.min(...lit)
 }
