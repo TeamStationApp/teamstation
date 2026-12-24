@@ -26,7 +26,6 @@ import { Defs, LinearGradient, Rect, Stop, Svg } from 'react-native-svg'
 import type { VideoRef } from 'react-native-video'
 
 import type {
-  BoardTimelineWindow,
   TeamStationClient,
   TvHighlight,
   VideoSummary
@@ -44,8 +43,15 @@ import type { Rect as TileRect } from '../player/multiCam/layout'
 import type { PlayerLayout, ReelInput } from '../player/multiCam/playerLayout'
 import { angleLabels } from '../player/multiCam/takes'
 import { boardAt } from '../player/scoreboardOverlay/boardAt'
+import { latestQueue } from '../player/scoreboardOverlay/latestQueue'
 import { LineScoreBox } from '../player/scoreboardOverlay/LineScoreBox'
 import { ScoreboardOverlay as PlacedScoreboard } from '../player/scoreboardOverlay/ScoreboardOverlay'
+import {
+  BOARD_POLL_MS,
+  useBoardTimeline
+} from '../player/scoreboardOverlay/useBoardTimeline'
+import { useLineScore } from '../player/scoreboardOverlay/useLineScore'
+import { windowStart } from '../player/scoreboardOverlay/wallTimeline'
 import { reelAspect } from '../player/sponsors/reelTimeline'
 import { SponsorLogoOverlay } from '../player/sponsors/SponsorLogoOverlay'
 import { SponsorReel } from '../player/sponsors/SponsorReel'
@@ -53,6 +59,13 @@ import { useGameSponsors } from '../player/sponsors/useGameSponsors'
 import { type GameAudio, useGameVolume } from '../player/sponsors/useGameVolume'
 import { useReelNow } from '../player/sponsors/useReelNow'
 import { usePictureClock } from '../scoreboard/boardClock'
+import {
+  realSchedule,
+  RECONNECT_MS,
+  type Schedule,
+  type SocketConstructor,
+  type SocketUpkeep
+} from '../scoreboard/scoreboardSocket'
 import {
   replayBattingLabels,
   replayBoxLabels,
@@ -78,6 +91,7 @@ import {
 import { timelineFor } from './playbackTimeline'
 import { normalizeRemote, tvControl, tvEvents, TvFocusGuide } from './remote'
 import {
+  isDenied,
   lineOf,
   readTvStatistics,
   type ReplayStatistics,
@@ -94,6 +108,38 @@ const LAYOUT_DURATION = 240
 const STATS_SCROLL_SENSITIVITY = 0.5
 /** How long a reopened live camera plays on before its retries start over. */
 const RETRIES_RESET_AFTER_SEC = 10
+/**
+ * How long after the last move of the clock the board and line score are asked
+ * for again: longer than a held skip's repeat, so a whole hold asks once.
+ */
+const SEEK_SETTLE_MS = 500
+/**
+ * How long a game's first board waits for its line score, so both appear
+ * together. A line score that is slower, or that failed, comes after it.
+ */
+const LINE_WAIT_MS = 1000
+/**
+ * How long the TVs on a game spread their sponsor reads over after a notice:
+ * short enough that a reel, announced as its fade begins, is known before the
+ * picture, which runs seconds behind, gets to it.
+ */
+const SPONSORS_SPREAD_MS = 3000
+/**
+ * The TV's sockets: the first try comes about 3 s after a close and each next
+ * one after twice as long, up to about 20 s, a quarter either way so that the
+ * TVs a restart dropped together come back apart. The hooks' 10 s polls run
+ * meanwhile.
+ */
+const SOCKET_UPKEEP: SocketUpkeep = {
+  retryMs: tries =>
+    Math.min(RECONNECT_MS * 2 ** tries, 20_000) * (0.75 + Math.random() / 2),
+  steadyMs: 10_000,
+  aliveMs: 30_000
+}
+
+/** A read failed, and asking again may help. */
+const mayRetry = (failure: unknown): boolean =>
+  failure !== undefined && !isDenied(failure)
 
 interface Angle {
   name: string
@@ -101,41 +147,82 @@ interface Angle {
   uri: string
   timeline: WallTimeline
 }
-interface Statistics extends ReplayStatistics {
-  board: BoardTimelineWindow | null
+/** What a load read of the game, and which load it was. */
+interface OpenedGame {
+  request: TvPlayRequest
+  retry: number
+  angles: Angle[]
+  inProgress: boolean
+  /**
+   * Where the angles' wall window starts; null until a timeline says. It then
+   * stays as it is for the whole load: a new one would reopen the board's
+   * socket.
+   */
+  fromMs: number | null
 }
-const EMPTY_STATS: Statistics = {
-  board: null,
+const EMPTY_STATS: ReplayStatistics = {
   boxes: [],
-  message: 'Loading statistics…'
+  message: 'Loading statistics…',
+  failed: false
+}
+
+/** The earliest moment any of the timelines has a picture of. */
+function earliestStart(timelines: Array<WallTimeline | null>): number | null {
+  const starts = timelines
+    .map(timeline => windowStart(timeline))
+    .filter(start => start !== null)
+  return starts.length === 0 ? null : Math.min(...starts)
 }
 
 export function TvPlayer({
   client,
   request,
-  onClose
+  onClose,
+  WebSocketImpl,
+  schedule = realSchedule
 }: {
   client: TeamStationClient
   request: TvPlayRequest
   onClose: () => void
+  /** A test's socket and clock; the platform's otherwise. */
+  WebSocketImpl?: SocketConstructor
+  schedule?: Schedule
 }): React.ReactElement {
-  const [angles, setAngles] = useState<Angle[] | null>(null)
+  const [lastOpened, setOpened] = useState<OpenedGame | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
+  // Another load's answer is none of this one's, not even for the one render
+  // before the new load's effect clears it.
+  const opened =
+    lastOpened !== null &&
+    lastOpened.request === request &&
+    lastOpened.retry === retry
+      ? lastOpened
+      : null
+  const angles = opened?.angles ?? null
+  const live = angles?.some(angle => angle.video.status === 'live') === true
+  /** The game can still change. */
+  const followed = live || opened?.inProgress === true
+  const fromMs = opened?.fromMs ?? null
   const screen = useWindowDimensions()
   const reducedMotion = useMotionPreference()
   const lastExpanded = useRef<number | null>(null)
   const [boardSize, setBoardSize] = useState<{ width: number; height: number }>(
     SCOREBOARD_BOARD_SIZE
   )
+  /** The board on screen has measured itself, and so is drawn. */
+  const [boardMeasured, setBoardMeasured] = useState(false)
   const measureBoard = useCallback(
     (size: { width: number; height: number }): void => {
+      setBoardMeasured(true)
       setBoardSize(old =>
         old.width === size.width && old.height === size.height ? old : size
       )
     },
     []
   )
+  /** The static line score's view is in place, seen or not. */
+  const [linePlaced, setLinePlaced] = useState(false)
   const angleNodes = useRef<Array<React.ComponentRef<typeof View> | null>>([])
   const focusedAngle = useRef<number | null>(0)
   const lastAngle = useRef(0)
@@ -158,21 +245,23 @@ export function TvPlayer({
   const scoreScroll = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const scoreOffset = useRef(0)
   const scoreExtent = useRef({ content: 0, viewport: 0 })
-  // The game's sponsor logo on every camera, asked again with the
-  // statistics' refresh: the TV keeps no socket.
-  const { sponsors, refetch: refetchSponsors } = useGameSponsors(
-    client,
-    request.game.id,
-    false,
-    { socket: false }
-  )
-  const refreshSponsors = useRef(refetchSponsors)
-  refreshSponsors.current = refetchSponsors
+  // The game's sponsor logo on every camera, over a socket of its own while
+  // the game is live: the board's is open only while the board shows.
+  const sponsorship = useGameSponsors(client, request.game.id, live, {
+    spreadMs: SPONSORS_SPREAD_MS,
+    upkeep: SOCKET_UPKEEP,
+    WebSocketImpl,
+    schedule
+  })
+  const { sponsors } = sponsorship
   const [placement, setPlacement] = useState<ScoreboardOverlay | null>(null)
+  /** The first read of the placement has ended, well or badly. */
+  const [placementRead, setPlacementRead] = useState(false)
   useEffect(() => {
     let active = true
     let pending = false
     setPlacement(null)
+    setPlacementRead(false)
     const refresh = async (): Promise<void> => {
       if (pending) return
       pending = true
@@ -183,6 +272,7 @@ export function TvPlayer({
         /* Retain the last authorized placement during transient failures. */
       } finally {
         pending = false
+        if (active) setPlacementRead(true)
       }
     }
     refresh().catch(() => undefined)
@@ -195,9 +285,18 @@ export function TvPlayer({
     }
   }, [client, request.game.id])
   const [focus, setFocus] = useState<number | null>(null)
-  const [clips, setClips] = useState<TvHighlight[]>([])
-  const [clipError, setClipError] = useState(false)
-  const [stats, setStats] = useState<Statistics>(EMPTY_STATS)
+  /** The last list that arrived, and the game it is of. */
+  const [clipList, setClipList] = useState<{
+    gameId: string
+    clips: TvHighlight[]
+  } | null>(null)
+  const clips =
+    clipList !== null && clipList.gameId === request.game.id
+      ? clipList.clips
+      : null
+  const [clipsFailed, setClipsFailed] = useState(false)
+  const clipError = clipsFailed && clips === null
+  const [stats, setStats] = useState<ReplayStatistics>(EMPTY_STATS)
   const boardClock = usePictureClock()
   const [wall, setWall] = useState<number | null>(null)
   const [failures, setFailures] = useState<number[]>([])
@@ -214,6 +313,107 @@ export function TvPlayer({
   const refs = useRef<Array<VideoRef | null>>([])
   const seekQueues = useRef<NativeSeekQueue[]>([])
   const clock = useRef(new PlaybackClock())
+  const showing = placement?.show === true
+  /** The board has a socket of its own, or its poll while that is down. */
+  const boardWatches = live && showing && fromMs !== null
+  /** The line score's ask, for the board's changes to make. */
+  const refetchLines = useRef<() => void>(() => undefined)
+  /** The game changed after the statistics and highlights were last read. */
+  const panelsPending = useRef(false)
+  const boardSource = useBoardTimeline({
+    client,
+    gameId: showing ? request.game.id : null,
+    fromMs,
+    live,
+    playheadWall: () => clock.current.wall,
+    onChange: () => {
+      refetchLines.current()
+      panelsPending.current = true
+    },
+    upkeep: SOCKET_UPKEEP,
+    WebSocketImpl,
+    schedule
+  })
+  const lines = useLineScore({
+    client,
+    gameId: request.game.id,
+    // Its own socket only when the board's is not watching the game.
+    live: live && !boardWatches,
+    upkeep: SOCKET_UPKEEP,
+    WebSocketImpl,
+    schedule
+  })
+  refetchLines.current = lines.refetch
+  // Three cameras place the line score by whether there is a board, so the
+  // first line score waits until the board is known, and never moves for it.
+  const boardKnown =
+    angles !== null && placementRead && (!showing || boardSource.steps !== null)
+  const [settledFor, setSettledFor] = useState<Angle[] | null>(null)
+  const settled = boardKnown || (angles !== null && settledFor === angles)
+  // Set while rendering, as the other marks below are: it changes nothing on
+  // the screen, so an effect would draw the whole player twice.
+  if (boardKnown && settledFor !== angles) setSettledFor(angles)
+  const lineMissing = lines.steps === null
+  const boardMissing = showing && fromMs !== null && boardSource.steps === null
+  /** Asks again for a board or line score that never arrived. */
+  const askMissing = (): void => {
+    if (lineMissing) lines.refetch()
+    if (boardMissing) boardSource.refetchAround(null)
+  }
+  /** Reads the statistics and highlights again: one read out, one waiting. */
+  const refreshPanels = useRef<() => void>(() => undefined)
+  const onTick = useRef<(count: number) => void>(() => undefined)
+  onTick.current = count => {
+    // A first read may still be out at the first tick.
+    const again = count > 1
+    const unwatched = followed && !boardWatches
+    if (unwatched) panelsPending.current = true
+    // With a socket open nothing else repeats a read that failed.
+    const failed = (source: { failure: () => unknown }): boolean =>
+      followed && mayRetry(source.failure())
+    if (unwatched || (again && lineMissing) || failed(lines)) lines.refetch()
+    // Around the picture, as the hook's own poll asks: a move of the clock
+    // asks around where it went. With no board yet, all of it.
+    if ((unwatched && !live) || (again && boardMissing) || failed(boardSource))
+      boardSource.refetchAround(clock.current.wall)
+    if ((unwatched && !live) || failed(sponsorship)) sponsorship.refetch()
+    if (followed && panelsPending.current) refreshPanels.current()
+  }
+  /** Drawn once a load, so TVs on one game read at moments of their own. */
+  const firstTick = useRef(0)
+  const ticking = angles !== null && (followed || lineMissing || boardMissing)
+  useEffect(() => {
+    if (!ticking) return
+    let count = 0
+    let cancel: () => void
+    const tick = (): void => {
+      cancel = schedule(tick, BOARD_POLL_MS)
+      onTick.current(++count)
+    }
+    cancel = schedule(tick, firstTick.current)
+    return () => {
+      cancel()
+    }
+  }, [angles, ticking, schedule])
+  /** What a move of the clock asks for, once the moves have stopped. */
+  const afterSeek = useRef<() => void>(() => undefined)
+  afterSeek.current = () => {
+    if (!followed) {
+      askMissing()
+      return
+    }
+    boardSource.refetchAround(clock.current.wall)
+    lines.refetch()
+  }
+  const seekWait = useRef<(() => void) | undefined>(undefined)
+  const sought = useRef<() => void>(() => undefined)
+  sought.current = () => {
+    seekWait.current?.()
+    seekWait.current = schedule(() => {
+      seekWait.current = undefined
+      afterSeek.current()
+    }, SEEK_SETTLE_MS)
+  }
   useLayoutEffect(() => {
     boardClock.sample(clock.current.wall)
   }, [boardClock, wall])
@@ -261,12 +461,14 @@ export function TvPlayer({
       if (next !== null) {
         setWall(next)
         dispatch({ type: 'seek' })
+        sought.current()
       }
     },
     seek: target => {
       clock.current.seek(target)
       setWall(target)
       dispatch({ type: 'seek' })
+      sought.current()
     },
     preview: target => scrubber.current?.preview(target),
     position: () => clock.current.wall,
@@ -321,7 +523,6 @@ export function TvPlayer({
     if (state.side !== null || state.box !== 'closed' || error !== null)
       transport.current?.cancel()
   }, [state.side, state.box, error])
-  const statisticsRefresh = useRef<(() => Promise<void>) | null>(null)
   const ready = useRef(false)
   const generation = useRef(0)
   const [readySequence, setReadySequence] = useState(0)
@@ -346,13 +547,19 @@ export function TvPlayer({
     pendingRecordingEnd.current = false
     setReadySequence(0)
     clock.current = new PlaybackClock()
+    // The new clock has no time yet. A line score at the old one would be
+    // drawn before the board, which is read at the clock.
+    setWall(null)
     setError(null)
-    setAngles(null)
+    setOpened(null)
     setFailures([])
     setReopened([])
     retries.current = []
     playedSince.current = []
     setStats(EMPTY_STATS)
+    panelsPending.current = false
+    firstTick.current = Math.random() * BOARD_POLL_MS
+    let cancelTimelines: (() => void) | undefined
     const load = async (): Promise<void> => {
       const game = await client.game(request.game.id)
       const videos = game.videos
@@ -403,54 +610,85 @@ export function TvPlayer({
         })
       })
       dispatch({ type: 'reset', count: loaded.length })
-      setAngles(loaded)
-      let refreshSequence = 0
-      let appliedStatisticsSequence = 0
-      let appliedTimelineSequence = 0
-      const refresh = async (): Promise<void> => {
-        const sequence = ++refreshSequence
-        const [replay, highlights] = await Promise.all([
-          readTvStatistics(client, request.game.id),
-          client.tvHighlights(loaded[0].video.id).catch(() => null)
-        ])
-        if (!active) return
-        if (sequence > appliedStatisticsSequence) {
-          appliedStatisticsSequence = sequence
-          setStats({
-            ...replay,
-            board: replay.board ?? null
-          })
-          setClipError(highlights === null)
-          if (highlights !== null) setClips(highlights)
-        }
-        if (loaded.some(a => a.video.status === 'live')) {
-          const updates = await Promise.all(
-            loaded.map(
-              async a =>
-                await client.wallTimeline(a.video.id).catch(() => a.timeline)
-            )
-          )
-          if (active && sequence > appliedTimelineSequence) {
-            appliedTimelineSequence = sequence
-            updates.forEach((timeline, i) => {
-              clock.current.ports[i].timeline = timeline
+      const anglesLive = loaded.some(a => a.video.status === 'live')
+      const inProgress = game.status === 'inProgress'
+      setOpened({
+        request,
+        retry,
+        angles: loaded,
+        inProgress,
+        fromMs: earliestStart(loaded.map(angle => angle.timeline))
+      })
+      const queue = latestQueue()
+      /** The highlights of the last list read. */
+      let listed: Set<string> | null = null
+      const refresh = (): void => {
+        queue(async () => {
+          if (!active) return
+          // Before the read, not after: a change during it needs another.
+          panelsPending.current = false
+          let clipsMayFollow = false
+          const [replay, highlights] = await Promise.all([
+            readTvStatistics(client, request.game.id),
+            client.tvHighlights(loaded[0].video.id).catch((reason: unknown) => {
+              clipsMayFollow = !isDenied(reason)
+              return null
             })
-          }
-        }
+          ])
+          if (!active) return
+          // A play is scored before its second of video has reached the
+          // server, so a new highlight may have no still to give yet, and a
+          // poster asks once for each address. The next tick's list has
+          // another address for it.
+          const added = highlights?.some(
+            clip => listed !== null && !listed.has(clip.eventId)
+          )
+          if (highlights !== null)
+            listed = new Set(highlights.map(clip => clip.eventId))
+          if (
+            (anglesLive || inProgress) &&
+            (replay.failed || clipsMayFollow || added === true)
+          )
+            panelsPending.current = true
+          setStats(shown =>
+            replay.failed && shown.boxes.length > 0 ? shown : replay
+          )
+          setClipsFailed(highlights === null)
+          if (highlights !== null)
+            setClipList({ gameId: request.game.id, clips: highlights })
+        })
       }
-      statisticsRefresh.current = refresh
-      await refresh()
-      if (
-        active &&
-        (game.status === 'inProgress' ||
-          loaded.some(a => a.video.status === 'live'))
-      )
-        timer = setInterval(() => {
-          refresh().catch(() => undefined)
-          refreshSponsors.current()
-        }, 10000)
+      refreshPanels.current = refresh
+      refresh()
+      if (!anglesLive) return
+      let asked = 0
+      let applied = 0
+      const readTimelines = async (): Promise<void> => {
+        const sequence = ++asked
+        const updates = await Promise.all(
+          loaded.map(
+            async a => await client.wallTimeline(a.video.id).catch(() => null)
+          )
+        )
+        if (!active || sequence < applied) return
+        applied = sequence
+        updates.forEach((update, i) => {
+          if (update !== null) clock.current.ports[i].timeline = update
+        })
+        const start = earliestStart(updates)
+        if (start === null) return
+        setOpened(was =>
+          was !== null && was.angles === loaded && was.fromMs === null
+            ? { ...was, fromMs: start }
+            : was
+        )
+      }
+      const pollTimelines = (): void => {
+        cancelTimelines = schedule(pollTimelines, BOARD_POLL_MS)
+        readTimelines().catch(() => undefined)
+      }
+      pollTimelines()
     }
-    let timer: ReturnType<typeof setInterval> | undefined
     load().catch((reason: unknown) => {
       if (active)
         setError(
@@ -459,13 +697,15 @@ export function TvPlayer({
     })
     return () => {
       active = false
-      statisticsRefresh.current = null
+      refreshPanels.current = () => undefined
       generation.current = activeGeneration + 1
-      clearInterval(timer)
+      cancelTimelines?.()
+      seekWait.current?.()
+      seekWait.current = undefined
       retryTimers.current.forEach(clearTimeout)
       retryTimers.current = []
     }
-  }, [client, request, retry])
+  }, [client, request, retry, schedule])
   const previousOverlay = useRef(false)
   const previousFull = useRef<number | null>(null)
   useEffect(() => {
@@ -826,6 +1066,7 @@ export function TvPlayer({
     clock.current.seek(start)
     setWall(start)
     dispatch({ type: 'clip', id: clip.eventId, end })
+    sought.current()
   }
   function togglePlayback(): void {
     const held = clock.current
@@ -840,6 +1081,7 @@ export function TvPlayer({
       if (start !== null) {
         held.seek(start)
         setWall(start)
+        sought.current()
       }
     }
     dispatch({ type: 'pause' })
@@ -886,8 +1128,7 @@ export function TvPlayer({
       return
     ready.current = true
     setReadySequence(n => n + 1)
-    if (angles?.some(a => a.video.status === 'live') !== true)
-      clock.current.start()
+    if (!live) clock.current.start()
     dispatch({ type: 'ready', count: angles?.length ?? 0 })
     if (pendingClip.current !== undefined) {
       const capturedGeneration = generation.current
@@ -907,6 +1148,7 @@ export function TvPlayer({
             if (start !== null) {
               clock.current.seek(start)
               dispatch({ type: 'clip', id: clip.eventId, end })
+              sought.current()
             }
           })
           .catch(() => {
@@ -923,7 +1165,7 @@ export function TvPlayer({
     if (
       wall === null ||
       Math.floor(wall / 1000) !== Math.floor(next / 1000) ||
-      boardAt(stats.board?.steps ?? [], next) !== boardStep
+      boardAt(boardSteps, next) !== boardStep
     )
       setWall(next)
     if (
@@ -933,18 +1175,18 @@ export function TvPlayer({
     )
       dispatch({ type: 'progress', wall: next })
   }
+  const boardSteps = boardSource.steps ?? []
+  // A load that has not opened has no picture, whatever its old clock says.
+  const picture = opened === null ? null : clock.current.wall
   // Draw the step of the current native frame, even within one second.
-  const boardStep = boardAt(stats.board?.steps ?? [], clock.current.wall)
+  const boardStep = boardAt(boardSteps, picture)
   const board = boardStep?.state
   // Native progress is normally reported four times a second. Request finer
   // samples from the master around a hit, including the next second of
   // playback so a recorded hit starts on its frame.
-  const picture = clock.current.wall
   const lookAhead = 1000 * Math.max(1, transportState.rate)
   const upcoming =
-    picture == null
-      ? null
-      : boardAt(stats.board?.steps ?? [], picture + lookAhead)
+    picture == null ? null : boardAt(boardSteps, picture + lookAhead)
   const radarMotion =
     picture != null &&
     [board?.exitReading, upcoming?.state.exitReading].some(
@@ -956,8 +1198,12 @@ export function TvPlayer({
     )
   const { box, message: statsMessage } = statisticsAt(stats, wall)
   const line =
-    boardAt(stats.lines ?? [], wall)?.line ??
+    boardAt(lines.steps ?? [], wall)?.line ??
     (box === undefined ? null : lineOf(box))
+  const teams = lines.teams ?? {
+    away: request.game.awayTeamName,
+    home: request.game.homeTeamName
+  }
   if (wallSeen.current.wall !== wall)
     wallSeen.current = { wall, at: Date.now() }
   runningRef.current = !state.paused && readySequence > 0
@@ -976,7 +1222,7 @@ export function TvPlayer({
       screen,
       placement,
       board != null,
-      line != null,
+      line != null && settled,
       boardSize,
       reel
     )
@@ -993,6 +1239,44 @@ export function TvPlayer({
   const staticScore =
     state.full === null &&
     (state.visible.length === 2 || state.visible.length === 3)
+  const hasBoard = board != null && showing
+  const hasLine = staticScore && settled && line != null && layout.box !== null
+  // A sponsor reel in the board's place takes its view away, as turning the
+  // overlay off does: the next one has to measure itself again.
+  const boardDrawn = hasBoard && layout.board !== null
+  if (!boardDrawn && boardMeasured) setBoardMeasured(false)
+  if (!hasLine && linePlaced) setLinePlaced(false)
+  // The first board of a load waits for the line score drawn with it: for its
+  // answer, and for its view, since the TV shows a view added in a commit
+  // later than a change to one already there. Once it has been let go, no
+  // later board waits.
+  const lineReady = hasLine
+    ? linePlaced
+    : line != null || (lines.steps !== null && wall !== null)
+  const [boardLetGoFor, setBoardLetGoFor] = useState<Angle[] | null>(null)
+  const boardFirst = hasBoard && boardLetGoFor !== angles
+  const boardWaits = boardFirst && staticScore && !lineReady
+  if (boardFirst && !boardWaits) setBoardLetGoFor(angles)
+  useEffect(() => {
+    if (!boardWaits) return
+    return schedule(() => {
+      setBoardLetGoFor(angles)
+    }, LINE_WAIT_MS)
+  }, [boardWaits, angles, schedule])
+  // A new board is there unseen until it has measured itself and waits no
+  // more. The line score keeps its last place until then, or is unseen in its
+  // new one, so both change in one commit.
+  const boardUnseen = boardDrawn && (!boardMeasured || boardWaits)
+  const lastLineRect = useRef<TileRect | null>(null)
+  const lineUnseen = boardUnseen && lastLineRect.current === null
+  const lineRect = !hasLine
+    ? null
+    : boardUnseen
+      ? (lastLineRect.current ?? layout.box)
+      : layout.box
+  useLayoutEffect(() => {
+    lastLineRect.current = lineUnseen ? null : lineRect
+  })
   const innings = Math.max(
     6,
     line?.away.innings.length ?? 0,
@@ -1140,9 +1424,7 @@ export function TvPlayer({
                   }
                   resizeMode="contain"
                   progressUpdateInterval={
-                    index === clock.current.master &&
-                    placement?.show === true &&
-                    radarMotion
+                    index === clock.current.master && showing && radarMotion
                       ? 33
                       : 250
                   }
@@ -1242,10 +1524,10 @@ export function TvPlayer({
         game={{
           id: request.game.id,
           leagueId: sponsors?.leagueId ?? null,
-          live: angles?.some(angle => angle.video.status === 'live') === true
+          live
         }}
       />
-      {board != null && placement?.show === true && layout.board != null && (
+      {hasBoard && layout.board != null && (
         <View
           pointerEvents="none"
           testID="tv-scoreboard"
@@ -1256,25 +1538,28 @@ export function TvPlayer({
             step={boardStep}
             clock={boardClock}
             onNaturalSize={measureBoard}
-            place={() => ({ ...layout.board!, x: 0, y: 0 })}
+            place={() => (boardWaits ? null : { ...layout.board!, x: 0, y: 0 })}
           />
         </View>
       )}
-      {staticScore && layout.box !== null && line != null && (
+      {lineRect !== null && (
         <View
           pointerEvents="none"
           collapsable={false}
-          style={[styles.placedScore, frameStyle(layout.box)]}
+          onLayout={() => {
+            // Only a load's first board waits for it.
+            if (boardLetGoFor !== angles) setLinePlaced(true)
+          }}
+          style={[
+            styles.placedScore,
+            frameStyle(lineRect),
+            lineUnseen ? styles.unseen : null
+          ]}
         >
           <LineScoreBox
-            rect={{ ...layout.box, x: 0, y: 0 }}
+            rect={{ ...lineRect, x: 0, y: 0 }}
             line={line ?? null}
-            teams={
-              stats.teams ?? {
-                away: request.game.awayTeamName,
-                home: request.game.homeTeamName
-              }
-            }
+            teams={teams}
             at={wall}
           />
         </View>
@@ -1427,12 +1712,12 @@ export function TvPlayer({
                   Highlights are unavailable. Reopen this game to retry.
                 </Text>
               )}
-              {!clipError && clips.length === 0 && (
+              {!clipError && (clips ?? []).length === 0 && (
                 <Text style={styles.copy}>
                   No highlights for this game yet.
                 </Text>
               )}
-              {clips.map((clip, index) => (
+              {clips?.map((clip, index) => (
                 <Pressable
                   key={clip.eventId}
                   testID={`tv-highlight-${index}`}
@@ -1539,7 +1824,8 @@ export function TvPlayer({
                     accessibilityRole="button"
                     accessibilityLabel="Retry statistics"
                     onPress={() => {
-                      statisticsRefresh.current?.().catch(() => undefined)
+                      refreshPanels.current()
+                      askMissing()
                     }}
                     style={{ paddingVertical: 6 }}
                   >
@@ -1601,12 +1887,7 @@ export function TvPlayer({
                           <StatRow
                             key={side}
                             singleLine
-                            name={
-                              stats.teams?.[side] ??
-                              (side === 'away'
-                                ? request.game.awayTeamName
-                                : request.game.homeTeamName)
-                            }
+                            name={teams[side]}
                             values={[
                               ...Array.from(
                                 {
@@ -2104,6 +2385,7 @@ const styles = StyleSheet.create({
   cameraName: { color: '#fff', fontSize: 25, fontWeight: '600' },
   cameraFrame: { position: 'absolute', overflow: 'hidden' },
   placedScore: { position: 'absolute', zIndex: 4 },
+  unseen: { opacity: 0 },
   sideGradient: { position: 'absolute', top: 0, bottom: 0 },
   clip: {
     width: 306,

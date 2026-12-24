@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import {
   AccessibilityInfo,
@@ -9,14 +9,31 @@ import {
   Platform
 } from 'react-native'
 
-import { asVideoGame, type TeamStationClient } from '../../common/api'
+import {
+  asVideoGame,
+  type BoardStep,
+  type LineScoreStep,
+  type TeamStationClient
+} from '../../common/api'
 import {
   defaultSponsorSettings,
-  type LogoPlacement
+  type LogoPlacement,
+  type ScoreboardOverlay
 } from '../../common/nodeSettings'
+import { exitWipes, SCOREBOARD_BOARD_SIZE } from '../../common/scoreboard'
 import type { GameSponsors } from '../../common/sponsors/types'
+import type { WallTimeline } from '../../common/wallTimeline'
+import {
+  fakeClock,
+  type FakeSocket,
+  fakeSockets
+} from '../../test/fakeScoreboardSocket'
 import { nativeStatistics } from '../../test/gameStatisticsFixture'
-import { boardStep, SHOWN_OVERLAY } from '../../test/overlayFixtures'
+import {
+  boardStep,
+  layOutBoards,
+  SHOWN_OVERLAY
+} from '../../test/overlayFixtures'
 import { replayContext, scored } from '../../test/replayGameFixture'
 import { windowSize } from '../../test/tessTestKit'
 import {
@@ -24,7 +41,13 @@ import {
   emitTvPan,
   panRequests
 } from '../../test/tvRemoteRuntime'
+import {
+  BOARD_POLL_MS,
+  LOOK_BACK_MS,
+  NOTICE_DEBOUNCE_MS
+} from '../player/scoreboardOverlay/useBoardTimeline'
 import { logoRect } from '../player/sponsors/overlayRects'
+import { ALIVE } from '../scoreboard/scoreboardSocket'
 import { timelineFor } from './playbackTimeline'
 import { TvPlayer } from './TvPlayer'
 
@@ -48,6 +71,8 @@ const game = asVideoGame({
   latestVideoAt: '2026-10-01T00:00:00Z'
 })
 let root: Root | undefined
+/** Another player of the same game, where a test compares two. */
+let secondRoot: Root | undefined
 let viewport: Awaited<ReturnType<typeof windowSize>> | undefined
 let remoteBack: (() => boolean | null | undefined) | undefined
 const originalBack = BackHandler.addEventListener.bind(BackHandler)
@@ -60,23 +85,96 @@ let live = false
 let mixed = false
 let closed = false
 /** The game's sponsorship, and how often it was read. */
-let sponsorsAnswer: GameSponsors | null = null
+const NO_SPONSORS: GameSponsors = {
+  leagueId: null,
+  logo: null,
+  reels: [],
+  overlay: {
+    logo: defaultSponsorSettings.logo,
+    reel: defaultSponsorSettings.reel
+  }
+}
+let sponsorsAnswer: GameSponsors | null = NO_SPONSORS
 let sponsorReads = 0
+let homeRunTitle = 'Home run'
+/** A highlight later than the two every game here has. */
+let laterClip = false
+/** The cameras' first picture, on the server's clock. */
+const BASE = Date.parse('2026-10-01T00:00:00Z')
+const DEFAULT_TEAMS = { away: 'Visitors', home: 'Hosts' }
+/** What the board's and the line score's own reads answer from. */
+let boardSteps: BoardStep[] = []
+let lineSteps: LineScoreStep[] = []
+let lineTeams = DEFAULT_TEAMS
+let overlay: ScoreboardOverlay = SHOWN_OVERLAY
+let inProgress = false
+/** What the box score's panel says at every moment, to tell reads apart. */
+let statisticsNote: string | null = null
+/** A camera's wall timeline, where a test sets another than from `BASE`. */
+let wallTimelines = new Map<string, WallTimeline>()
+/** When the sponsors are read after a notice, at `random`'s 0.5. */
+const SPONSORS_AFTER_MS = NOTICE_DEBOUNCE_MS + 1500
+type Read = 'board' | 'line' | 'statistics' | 'highlights' | 'sponsors' | 'wall'
+/** Every read made, in order, with the test clock's time. */
+let reads: Array<{ read: Read; at: number }> = []
+let boardAsks: Array<{ gameId: string; fromMs: number | undefined }> = []
+/** Runs after a read is made and before it is answered: holds or fails it. */
+let before: Partial<Record<Read | 'game', () => Promise<void>>> = {}
+/** The socket and the clock every render is given. */
+let sockets = fakeSockets()
+let clock = fakeClock()
+let clockNow = 0
+/** The overlay placement's own 5 s poll. */
+let pollPlacement: (() => void) | undefined
+/** What `Math.random` answers, which sets the player's ticks. */
+let random = 0.5
+/** How many commits had something of the player's in them. */
+let commits = 0
+const originalRandom = Math.random
+const originalInterval = globalThis.setInterval
+
+/** The server's answer is of the moment it is asked, however late it lands. */
+async function answer<T>(read: Read, value: T): Promise<T> {
+  reads.push({ read, at: clockNow })
+  await before[read]?.()
+  return value
+}
 const client = {
+  baseUrl: 'https://example.test/api/v1',
+  token: 'viewer-session',
   gameSponsors: async () => {
     sponsorReads++
-    if (sponsorsAnswer == null) throw new Error('No sponsorship')
-    return sponsorsAnswer
+    const value = await answer('sponsors', sponsorsAnswer)
+    if (value == null) throw new Error('No sponsorship')
+    return value
   },
-  game: async () => {
+  scoreboardTimeline: async (gameId: string, window: { fromMs?: number }) => {
+    boardAsks.push({ gameId, fromMs: window.fromMs })
+    const from = window.fromMs ?? -Infinity
+    const inEffect = boardSteps.filter(step => step.at <= from).at(-1)
+    return await answer('board', {
+      version: 'fixture',
+      steps: boardSteps.filter(step => step === inEffect || step.at > from)
+    })
+  },
+  lineScore: async () =>
+    await answer('line', {
+      version: 'fixture',
+      teams: lineTeams,
+      steps: lineSteps
+    }),
+  game: async (id = 'game') => {
+    await before.game?.()
     if (fail) throw new Error('Game unavailable')
     return {
       ...game,
+      id,
+      status: inProgress ? 'inProgress' : 'final',
       awayTeamId: replayContext().teams.away.id,
       homeTeamId: replayContext().teams.home.id,
       videos: [
         ...Array.from({ length: count }, (_, i) => ({
-          id: String(i),
+          id: id === 'game' ? String(i) : `${id}-${i}`,
           title: `Angle ${i}`,
           numCameras: 1,
           status: live ? 'live' : 'ready'
@@ -91,8 +189,12 @@ const client = {
       ]
     }
   },
-  scoreboardOverlay: async () => SHOWN_OVERLAY,
-  wallTimeline: async () => timelineFor('2026-10-01T00:00:00Z'),
+  scoreboardOverlay: async () => overlay,
+  wallTimeline: async (id: string) =>
+    await answer(
+      'wall',
+      wallTimelines.get(id) ?? timelineFor('2026-10-01T00:00:00Z')
+    ),
   gameStatistics: async () => {
     const data = nativeStatistics(
       await client.game('game'),
@@ -108,21 +210,12 @@ const client = {
           message: 'Player statistics are incomplete in the recorded plays.'
         }
       ]
-      data.line.teams = { away: 'Recorded Visitors', home: 'Recorded Hosts' }
-      data.line.steps = [
-        {
-          at: 0,
-          line: {
-            away: { innings: [2], r: 2, h: null, e: null },
-            home: { innings: [1], r: 1, h: null, e: null }
-          }
-        }
-      ]
     }
-    return data
-  },
-  lineScore: async () => {
-    throw new Error('TV must use replay state')
+    if (statisticsNote !== null)
+      data.boxes = [
+        { at: 0, position: null, box: null, message: statisticsNote }
+      ]
+    return await answer('statistics', data)
   },
   gameEvents: async () =>
     wide
@@ -133,24 +226,37 @@ const client = {
           }))
         )
       : { plays: [], currentPlay: null },
-  tvHighlights: async () => [
-    {
-      eventId: 'clip',
-      title: 'Home run',
-      startOffsetSec: 5,
-      playOffsetSec: 6,
-      endOffsetSec: 8,
-      stillUrl: 'https://example.test/still.jpg'
-    },
-    {
-      eventId: 'second',
-      title: 'Strikeout',
-      startOffsetSec: 10,
-      playOffsetSec: 11,
-      endOffsetSec: 13,
-      stillUrl: null
-    }
-  ],
+  tvHighlights: async () =>
+    await answer('highlights', [
+      {
+        eventId: 'clip',
+        title: homeRunTitle,
+        startOffsetSec: 5,
+        playOffsetSec: 6,
+        endOffsetSec: 8,
+        stillUrl: 'https://example.test/still.jpg'
+      },
+      {
+        eventId: 'second',
+        title: 'Strikeout',
+        startOffsetSec: 10,
+        playOffsetSec: 11,
+        endOffsetSec: 13,
+        stillUrl: null
+      },
+      ...(laterClip
+        ? [
+            {
+              eventId: 'later',
+              title: 'Double',
+              startOffsetSec: 95,
+              playOffsetSec: 96,
+              endOffsetSec: 98,
+              stillUrl: `https://example.test/later.jpg?token=${clockNow}`
+            }
+          ]
+        : [])
+    ]),
   playback: async (id: string) => {
     if (mixed && id === '0') throw new Error('Camera unavailable')
     return {
@@ -170,7 +276,38 @@ const mediaPrototype = window.HTMLMediaElement.prototype
 const originalPlay = mediaPrototype.play
 // eslint-disable-next-line @typescript-eslint/unbound-method
 const originalPause = mediaPrototype.pause
-async function render(): Promise<void> {
+function player(
+  request: React.ComponentProps<typeof TvPlayer>['request'],
+  viewer: TeamStationClient
+): React.ReactElement {
+  return (
+    <Profiler
+      id="player"
+      onRender={() => {
+        commits++
+      }}
+    >
+      <TvPlayer
+        client={viewer}
+        request={request}
+        WebSocketImpl={sockets.Impl}
+        schedule={clock.schedule}
+        onClose={() => {
+          closed = true
+        }}
+      />
+    </Profiler>
+  )
+}
+async function render(
+  request: React.ComponentProps<typeof TvPlayer>['request'] = { game }
+): Promise<void> {
+  const value = random
+  Math.random = () => value
+  globalThis.setInterval = ((callback: () => void, delay: number) => {
+    if (delay === 5000) pollPlacement = callback
+    return originalInterval(callback, delay)
+  }) as typeof setInterval
   mediaPrototype.play = async function () {
     Object.defineProperty(this, 'paused', { value: false, configurable: true })
   }
@@ -190,15 +327,7 @@ async function render(): Promise<void> {
   document.body.append(host)
   root = createRoot(host)
   await act(async () => {
-    root!.render(
-      <TvPlayer
-        client={client}
-        request={{ game }}
-        onClose={() => {
-          closed = true
-        }}
-      />
-    )
+    root!.render(player(request, client))
     await pause()
   })
 }
@@ -263,12 +392,49 @@ async function press(label: string): Promise<void> {
     await pause()
   })
 }
+/** Moves the player's clock on, a second at a time, with every answer landing. */
+async function advance(ms: number, stepMs = 1000): Promise<void> {
+  for (let left = ms; left > 0; left -= stepMs) {
+    const step = Math.min(stepMs, left)
+    await act(async () => {
+      clockNow += step
+      clock.advance(step)
+      await flush()
+    })
+  }
+}
+async function flush(): Promise<void> {
+  await new Promise(resolve => setTimeout(resolve, 0))
+}
+/** The sockets the player holds, in the order it opened them. */
+const openSockets = (): FakeSocket[] =>
+  sockets.sockets.filter(socket => socket.readyState < 2)
+/** The server accepts every socket the player is opening. */
+async function connect(): Promise<void> {
+  await act(async () => {
+    for (const socket of openSockets())
+      if (socket.readyState === 0) socket.open()
+    await flush()
+  })
+}
+/** How often each thing was read since the last call. */
+function drain(): Partial<Record<Read, number>> {
+  const counts: Partial<Record<Read, number>> = {}
+  for (const { read } of reads) counts[read] = (counts[read] ?? 0) + 1
+  reads = []
+  boardAsks = []
+  return counts
+}
 afterEach(async () => {
   await act(async () => {
     root?.unmount()
+    secondRoot?.unmount()
   })
+  secondRoot = undefined
   mediaPrototype.play = originalPlay
   mediaPrototype.pause = originalPause
+  Math.random = originalRandom
+  globalThis.setInterval = originalInterval
   document.body.innerHTML = ''
   BackHandler.addEventListener = originalBack
   root = undefined
@@ -282,8 +448,25 @@ afterEach(async () => {
   pending = false
   live = false
   closed = false
-  sponsorsAnswer = null
+  sponsorsAnswer = NO_SPONSORS
   sponsorReads = 0
+  homeRunTitle = 'Home run'
+  laterClip = false
+  boardSteps = []
+  lineSteps = []
+  lineTeams = DEFAULT_TEAMS
+  overlay = SHOWN_OVERLAY
+  inProgress = false
+  statisticsNote = null
+  wallTimelines = new Map()
+  reads = []
+  boardAsks = []
+  before = {}
+  sockets = fakeSockets()
+  clock = fakeClock()
+  clockNow = 0
+  pollPlacement = undefined
+  random = 0.5
 })
 describe('TV game playback entry', () => {
   it('uses the same short camera names as the regular game player', async () => {
@@ -408,15 +591,10 @@ describe('TV game playback entry', () => {
       }
     })
   }
-  it('applies slow overlapping refreshes and never lets an older response replace newer highlights', async () => {
+  it('applies slow overlapping refreshes in order, with one highlights read out and at most one waiting', async () => {
     live = true
-    const originalInterval = globalThis.setInterval
+    overlay = { ...SHOWN_OVERLAY, show: false }
     const originalHighlights = client.tvHighlights.bind(client)
-    let poll: (() => void) | undefined
-    globalThis.setInterval = ((callback: () => void, delay: number) => {
-      if (delay === 10000) poll = callback
-      return originalInterval(callback, delay)
-    }) as typeof setInterval
     try {
       await render()
       await press('Highlights')
@@ -427,35 +605,26 @@ describe('TV game playback entry', () => {
         await new Promise(resolve => {
           pendingRefreshes.push(resolve)
         })
-      expect(poll).not.equals(undefined)
-      await act(async () => {
-        poll!()
-        poll!()
-        await pause()
-      })
       const clips = await originalHighlights('0')
-      await act(async () => {
-        pendingRefreshes[0]([{ ...clips[0], title: 'First slow refresh' }])
-        await pause()
-      })
+      const land = async (index: number, title: string): Promise<void> => {
+        await act(async () => {
+          pendingRefreshes[index]([{ ...clips[0], title }])
+          await pause()
+        })
+      }
+      // The first tick asks; the two after it leave one read waiting.
+      await advance(5000)
+      expect(pendingRefreshes).length(1)
+      await advance(2 * BOARD_POLL_MS)
+      expect(pendingRefreshes).length(1)
+      await land(0, 'First slow refresh')
       expect(document.body.textContent).contains('First slow refresh')
-      await act(async () => {
-        pendingRefreshes[1]([{ ...clips[0], title: 'Second slow refresh' }])
-        await pause()
-        poll!()
-        poll!()
-        await pause()
-      })
-      await act(async () => {
-        pendingRefreshes[3]([{ ...clips[0], title: 'Newest response' }])
-        await pause()
-        pendingRefreshes[2]([{ ...clips[0], title: 'Stale response' }])
-        await pause()
-      })
-      expect(document.body.textContent).contains('Newest response')
-      expect(document.body.textContent).not.contains('Stale response')
+      expect(pendingRefreshes).length(2)
+      await land(1, 'Second slow refresh')
+      expect(document.body.textContent).contains('Second slow refresh')
+      expect(document.body.textContent).not.contains('First slow refresh')
+      expect(pendingRefreshes).length(2)
     } finally {
-      globalThis.setInterval = originalInterval
       client.tvHighlights = originalHighlights
     }
   })
@@ -861,6 +1030,16 @@ describe('TV game playback entry', () => {
       viewport = await windowSize(1920, 1080)
       count = angleCount
       lineOnly = true
+      lineTeams = { away: 'Recorded Visitors', home: 'Recorded Hosts' }
+      lineSteps = [
+        {
+          at: 0,
+          line: {
+            away: { innings: [2], r: 2, h: null, e: null },
+            home: { innings: [1], r: 1, h: null, e: null }
+          }
+        }
+      ]
       await render()
       const video = document.querySelector('video')!
       await act(async () => {
@@ -947,55 +1126,45 @@ describe('TV game playback entry', () => {
     expect([...document.querySelectorAll('video')]).deep.equals(streams)
   })
   it('plays the scoreboard exit velocity at the master frame, including a seek into an expired wipe', async function () {
-    const stats = client.gameStatistics.bind(client)
-    const base = Date.parse('2026-10-01T00:00:00Z')
-    const hit = boardStep(base + 1000)
+    const hit = boardStep(BASE + 1000)
     hit.state.exitReading = { mph: 55, startedAt: hit.at, receivedAt: hit.at }
-    client.gameStatistics = async id => {
-      const data = await stats(id)
-      data.board.steps = [boardStep(base), hit]
-      return data
-    }
-    try {
-      viewport = await windowSize(1920, 1080)
-      await render()
-      const videos = [...document.querySelectorAll('video')]
+    boardSteps = [boardStep(BASE), hit]
+    viewport = await windowSize(1920, 1080)
+    await render()
+    const videos = [...document.querySelectorAll('video')]
+    await act(async () => {
+      for (const video of videos) {
+        Object.defineProperty(video, 'duration', {
+          configurable: true,
+          value: 60
+        })
+        video.dispatchEvent(new window.Event('durationchange'))
+      }
+      await pause()
+    })
+    const show = async (seconds: number): Promise<void> => {
       await act(async () => {
         for (const video of videos) {
-          Object.defineProperty(video, 'duration', {
-            configurable: true,
-            value: 60
-          })
-          video.dispatchEvent(new window.Event('durationchange'))
+          video.currentTime = seconds
+          video.dispatchEvent(new window.Event('seeked'))
+          video.dispatchEvent(new window.Event('timeupdate'))
         }
         await pause()
       })
-      const show = async (seconds: number): Promise<void> => {
-        await act(async () => {
-          for (const video of videos) {
-            video.currentTime = seconds
-            video.dispatchEvent(new window.Event('seeked'))
-            video.dispatchEvent(new window.Event('timeupdate'))
-          }
-          await pause()
-        })
-      }
-      const caption = (): HTMLElement | null =>
-        document.querySelector('[data-scoreboard="exitSpeed"]')
-      await show(0)
-      await show(1.25)
-      expect(caption()?.textContent).equals('Exit: 55 MPH')
-      const mask = (): HTMLElement => caption()!.parentElement!.parentElement!
-      expect(parseFloat(getComputedStyle(mask()).width)).equals(96.5)
-      await show(8)
-      expect(caption()).equals(null)
-      await show(6.75)
-      expect(parseFloat(getComputedStyle(mask()).left)).equals(96.5)
-      await pause()
-      expect(parseFloat(getComputedStyle(mask()).left)).equals(96.5)
-    } finally {
-      client.gameStatistics = stats
     }
+    const caption = (): HTMLElement | null =>
+      document.querySelector('[data-scoreboard="exitSpeed"]')
+    await show(0)
+    await show(1.25)
+    expect(caption()?.textContent).equals('Exit: 55 MPH')
+    const mask = (): HTMLElement => caption()!.parentElement!.parentElement!
+    expect(parseFloat(getComputedStyle(mask()).width)).equals(96.5)
+    await show(8)
+    expect(caption()).equals(null)
+    await show(6.75)
+    expect(parseFloat(getComputedStyle(mask()).left)).equals(96.5)
+    await pause()
+    expect(parseFloat(getComputedStyle(mask()).left)).equals(96.5)
   })
 
   for (const reduced of [false, true]) {
@@ -1004,7 +1173,6 @@ describe('TV game playback entry', () => {
       const preference =
         AccessibilityInfo.isReduceMotionEnabled.bind(AccessibilityInfo)
       const configure = LayoutAnimation.configureNext
-      const stats = client.gameStatistics.bind(client)
       const animations: Array<Parameters<typeof configure>[0]> = []
       try {
         Object.defineProperty(Platform, 'isTV', {
@@ -1015,11 +1183,7 @@ describe('TV game playback entry', () => {
         LayoutAnimation.configureNext = config => {
           animations.push(config)
         }
-        client.gameStatistics = async id => {
-          const data = await stats(id)
-          data.board.steps = [boardStep(0)]
-          return data
-        }
+        boardSteps = [boardStep(0)]
         viewport = await windowSize(1920, 1080)
         await render()
         await act(async () => {
@@ -1062,7 +1226,6 @@ describe('TV game playback entry', () => {
         else Reflect.deleteProperty(Platform, 'isTV')
         AccessibilityInfo.isReduceMotionEnabled = preference
         LayoutAnimation.configureNext = configure
-        client.gameStatistics = stats
       }
     })
   }
@@ -1514,27 +1677,27 @@ describe('U19 the sponsor logo on every TV camera', () => {
     expect(sponsorReads).equals(1)
   })
 
-  it('reads it again with the live statistics refresh', async function () {
-    this.timeout(30000)
+  it('draws a new logo on every camera after a notice on its own socket (U15)', async () => {
     viewport = await windowSize(1920, 1080)
     live = true
     sponsorsAnswer = { ...sponsored, logo: null }
     await render()
+    await connect()
+    await advance(SPONSORS_AFTER_MS)
     expect(logos()).deep.equals([])
-    expect(sponsorReads).equals(1)
     sponsorsAnswer = sponsored
+    drain()
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 10_200))
+      openSockets()[0].receive({ type: 'changed' })
     })
-    await act(async () => {
-      await pause()
-    })
-    expect(sponsorReads).equals(2)
+    await advance(SPONSORS_AFTER_MS)
+    expect(drain()).deep.equals({ sponsors: 1 })
     expect(logos()).length(4)
   })
 
   it('draws none when the game has no sponsorship to read', async () => {
     viewport = await windowSize(1920, 1080)
+    sponsorsAnswer = null
     await render()
     expect(sponsorReads).equals(1)
     expect(logos()).deep.equals([])
@@ -1614,5 +1777,1503 @@ describe('U19 the sponsor reel on the TV', () => {
       await pause()
     })
     expect(document.querySelector('[data-testid="sponsor-reel"]')).equals(null)
+  })
+})
+
+describe('the TV following a live game over its sockets', () => {
+  const down = async (): Promise<void> => {
+    throw Object.assign(new Error('Unavailable'), { status: 503 })
+  }
+  const denied = async (): Promise<void> => {
+    throw Object.assign(new Error('Denied'), { status: 403 })
+  }
+  /** Holds a read's answers until the test lets each one land. */
+  const holding = (): {
+    hold: () => Promise<void>
+    held: Array<() => void>
+    land: (index: number) => Promise<void>
+  } => {
+    const held: Array<() => void> = []
+    return {
+      held,
+      hold: async () => {
+        await new Promise<void>(resolve => {
+          held.push(resolve)
+        })
+      },
+      land: async index => {
+        await act(async () => {
+          held[index]()
+          await flush()
+        })
+      }
+    }
+  }
+  const lineStep = (at: number, runs: number): LineScoreStep => ({
+    at,
+    line: {
+      away: { innings: [runs], r: runs, h: 0, e: 0 },
+      home: { innings: [0], r: 0, h: 0, e: 0 }
+    }
+  })
+  const cameras = (): HTMLVideoElement[] => [
+    ...document.querySelectorAll<HTMLVideoElement>(
+      '[data-testid^="tv-angle-"] video'
+    )
+  ]
+  /** Every camera has loaded, as its recording or its stream does. */
+  const loadCameras = async (duration = 600): Promise<void> => {
+    await act(async () => {
+      for (const video of cameras()) {
+        Object.defineProperty(video, 'duration', {
+          configurable: true,
+          value: duration
+        })
+        video.dispatchEvent(
+          new window.Event('durationchange', { bubbles: true })
+        )
+      }
+      await flush()
+    })
+  }
+  /** Every camera shows its picture at `seconds`. */
+  const show = async (seconds: number): Promise<void> => {
+    await act(async () => {
+      for (const video of cameras()) {
+        video.currentTime = seconds
+        video.dispatchEvent(new window.Event('seeked'))
+        video.dispatchEvent(new window.Event('timeupdate'))
+      }
+      await flush()
+    })
+  }
+  const failCameras = async (): Promise<void> => {
+    await act(async () => {
+      for (const video of cameras()) {
+        Object.defineProperty(video, 'error', {
+          configurable: true,
+          value: { code: 3, message: 'fixture' }
+        })
+        video.dispatchEvent(new window.Event('error', { bubbles: true }))
+      }
+      await flush()
+    })
+  }
+  /** The game's change notice, on every socket the player holds. */
+  const change = async (fromMs?: number): Promise<void> => {
+    await act(async () => {
+      for (const socket of openSockets())
+        socket.receive({
+          type: 'changed',
+          ...(fromMs == null ? {} : { fromMs })
+        })
+      await flush()
+    })
+  }
+  const drop = async (dropped: FakeSocket[], code: number): Promise<void> => {
+    await act(async () => {
+      for (const socket of dropped) socket.drop(code)
+      await flush()
+    })
+  }
+  const placeOverlay = async (shown: boolean): Promise<void> => {
+    overlay = { ...SHOWN_OVERLAY, show: shown }
+    await act(async () => {
+      pollPlacement!()
+      await flush()
+    })
+  }
+  const remote = async (type: string, action = 0): Promise<void> => {
+    await act(async () => {
+      emitTvDirection(type, action)
+      await flush()
+    })
+  }
+  const openGame = async (id: string): Promise<void> => {
+    await act(async () => {
+      root!.render(player({ game: { ...game, id } }, client))
+      await pause()
+    })
+  }
+  /** What was read of the game, leaving out the cameras' own wall timelines. */
+  const drainGame = (): Partial<Record<Read, number>> => {
+    const counts = drain()
+    delete counts.wall
+    return counts
+  }
+  /**
+   * A live game with its sockets open and its picture `seconds` in, after the
+   * tick that reads what the opening sockets marked. Ticks then come at 15 s,
+   * 25 s and so on.
+   */
+  const follow = async (seconds = 100): Promise<void> => {
+    live = true
+    await render()
+    await connect()
+    await loadCameras()
+    await show(seconds)
+    await advance(5000)
+    drain()
+  }
+  const panel = (): string =>
+    document.querySelector('[data-testid="tv-stats-scroll"]')!.textContent!
+  const lineBox = (): HTMLElement | null =>
+    document.querySelector<HTMLElement>('[data-testid="line-score-box"]')
+  const boxRect = (): string[] | null => {
+    const view = lineBox()?.parentElement
+    // Seen, not only there to be laid out.
+    if (view == null || getComputedStyle(view).opacity === '0') return null
+    const { left, top, width, height } = view.style
+    return [left, top, width, height]
+  }
+  interface Drawn {
+    board: boolean
+    line: string[] | null
+  }
+  const drawn = (): Drawn => ({
+    // Seen, not only there to measure itself.
+    board:
+      document.querySelector('[data-testid="scoreboard-overlay"]') !== null,
+    line: boxRect()
+  })
+  const NEITHER: Drawn = { board: false, line: null }
+  /** What each commit from now on leaves on the screen. */
+  const watch = (): { seen: Drawn[]; stop: () => void } => {
+    const seen: Drawn[] = []
+    const observer = new window.MutationObserver(() => {
+      seen.push(drawn())
+    })
+    observer.observe(document.body, {
+      attributes: true,
+      childList: true,
+      subtree: true
+    })
+    return {
+      seen,
+      stop: () => {
+        observer.disconnect()
+      }
+    }
+  }
+  /**
+   * The master camera's progress interval: the native prop, which no DOM
+   * shows. Read down from the root's current tree, since an element's own
+   * fiber can be the one of the render before.
+   */
+  const progressInterval = (): number | undefined => {
+    interface Fiber {
+      memoizedProps: { progressUpdateInterval?: number } | null
+      stateNode: unknown
+      child: Fiber | null
+      sibling: Fiber | null
+    }
+    const video = cameras()[0]
+    const find = (first: Fiber | null, outer?: number): number | undefined => {
+      for (let fiber = first; fiber !== null; fiber = fiber.sibling) {
+        const interval = fiber.memoizedProps?.progressUpdateInterval ?? outer
+        if (fiber.stateNode === video) return interval
+        const found = find(fiber.child, interval)
+        if (found !== undefined) return found
+      }
+      return undefined
+    }
+    const host = document.body.firstElementChild!
+    const key = Object.keys(host).find(name =>
+      name.startsWith('__reactContainer$')
+    )!
+    const top = (
+      host as unknown as Record<string, { stateNode: { current: Fiber } }>
+    )[key]
+    return find(top.stateNode.current)
+  }
+
+  it('leaves the board and the sponsors a socket each, signed in as the viewer (U1)', async () => {
+    live = true
+    await render()
+    const open = openSockets()
+    expect(open.map(socket => socket.url)).deep.equals([
+      'wss://example.test/api/v1/scoreboard/game/socket?timeline=1',
+      'wss://example.test/api/v1/scoreboard/game/socket?timeline=1'
+    ])
+    for (const socket of open)
+      expect(socket.headers).deep.equals({
+        Authorization: 'Bearer viewer-session'
+      })
+    // Neither is the line score's: a notice on each reads the sponsors once
+    // and, over the board's, the line score once.
+    await connect()
+    await advance(SPONSORS_AFTER_MS)
+    drain()
+    await act(async () => {
+      open[0].receive({ type: 'changed' })
+    })
+    await advance(SPONSORS_AFTER_MS)
+    expect(drain()).deep.equals({ sponsors: 1 })
+    await act(async () => {
+      open[1].receive({ type: 'changed' })
+    })
+    await advance(NOTICE_DEBOUNCE_MS)
+    expect(drain()).deep.equals({ board: 1, line: 1 })
+  })
+
+  it('reads the board and line score once a notice, the sponsors a random moment later, and the statistics and highlights at the next tick (U2)', async () => {
+    await follow()
+    await change()
+    await advance(NOTICE_DEBOUNCE_MS - 1)
+    expect(drainGame()).deep.equals({})
+    await advance(1)
+    expect(boardAsks).deep.equals([
+      { gameId: 'game', fromMs: BASE + 100_000 - LOOK_BACK_MS }
+    ])
+    expect(drainGame()).deep.equals({ board: 1, line: 1 })
+    await advance(1499)
+    expect(drainGame()).deep.equals({})
+    await advance(1)
+    expect(drainGame()).deep.equals({ sponsors: 1 })
+    // Up to the tick at 15 s, and not again at the one after.
+    await advance(8249)
+    expect(drainGame()).deep.equals({})
+    await advance(1)
+    expect(drainGame()).deep.equals({ statistics: 1, highlights: 1 })
+    await advance(BOARD_POLL_MS)
+    expect(drainGame()).deep.equals({})
+    // A burst is one change.
+    for (let i = 0; i < 3; i++) {
+      await change()
+      await advance(100)
+    }
+    await advance(NOTICE_DEBOUNCE_MS)
+    expect(drainGame()).deep.equals({ board: 1, line: 1 })
+    await advance(BOARD_POLL_MS)
+    expect(drainGame()).deep.equals({
+      sponsors: 1,
+      statistics: 1,
+      highlights: 1
+    })
+    // An older correction is read from its own time, never before the window.
+    for (const [fromMs, asked] of [
+      [BASE + 10_000, BASE + 10_000],
+      [BASE - 5000, BASE]
+    ]) {
+      await change(fromMs)
+      await advance(NOTICE_DEBOUNCE_MS)
+      expect(boardAsks.map(ask => ask.fromMs)).deep.equals([asked])
+      drain()
+    }
+  })
+
+  it('draws a reading that arrives live mid-wipe, with fine progress until its second wipe ends (U3)', async () => {
+    viewport = await windowSize(1920, 1080)
+    boardSteps = [boardStep(BASE)]
+    await follow(50)
+    expect(progressInterval()).equals(250)
+    const hit = boardStep(BASE + 50_000)
+    const reading = { mph: 87, startedAt: hit.at, receivedAt: hit.at }
+    hit.state.exitReading = reading
+    boardSteps = [boardStep(BASE), hit]
+    await change()
+    await advance(NOTICE_DEBOUNCE_MS)
+    await show(50.25)
+    const caption = document.querySelector<HTMLElement>(
+      '[data-scoreboard="exitSpeed"]'
+    )!
+    expect(caption.textContent).equals('Exit: 87 MPH')
+    const mask = caption.parentElement!.parentElement!
+    expect(parseFloat(getComputedStyle(mask).width)).equals(96.5)
+    expect(progressInterval()).equals(33)
+    const ends = (exitWipes(reading)[1].to - BASE) / 1000
+    await show(ends - 0.1)
+    expect(progressInterval()).equals(33)
+    await show(ends + 0.1)
+    expect(progressInterval()).equals(250)
+    expect(document.querySelector('[data-scoreboard="exitSpeed"]')).equals(null)
+  })
+
+  it('reads nothing but the wall timelines in a quiet minute (U4)', async () => {
+    await follow()
+    await advance(60_000)
+    expect(drain()).deep.equals({ wall: 4 * 6 })
+  })
+
+  it('polls everything every 10 s while its sockets are down, and stops once they are back (U5)', async () => {
+    await follow()
+    await drop(openSockets(), 1006)
+    await advance(3 * BOARD_POLL_MS)
+    // The first read after the drop is of the whole window.
+    expect(boardAsks.map(ask => ask.fromMs)).deep.equals([
+      BASE,
+      BASE + 100_000 - LOOK_BACK_MS,
+      BASE + 100_000 - LOOK_BACK_MS
+    ])
+    expect(drainGame()).deep.equals({
+      board: 3,
+      line: 3,
+      statistics: 3,
+      highlights: 3,
+      sponsors: 3
+    })
+    await connect()
+    expect(drainGame()).deep.equals({ board: 1, line: 1 })
+    // What was announced with no socket to hear it is read too.
+    await advance(SPONSORS_AFTER_MS)
+    expect(drainGame()).deep.equals({ sponsors: 1 })
+    await advance(BOARD_POLL_MS)
+    expect(drainGame()).deep.equals({ statistics: 1, highlights: 1 })
+    await advance(60_000)
+    expect(drainGame()).deep.equals({})
+    // Back before a poll came, the reopened socket reads the whole window.
+    await drop(openSockets(), 1006)
+    await advance(3000)
+    await connect()
+    expect(boardAsks.map(ask => ask.fromMs)).deep.equals([BASE])
+  })
+
+  for (const code of [4401, 4403, 4404])
+    it(`makes no further socket after a ${code}, and polls on (U6)`, async () => {
+      await follow()
+      const made = sockets.sockets.length
+      await drop(openSockets(), code)
+      await advance(3 * BOARD_POLL_MS)
+      expect(sockets.sockets).length(made)
+      expect(drainGame()).deep.equals({
+        board: 3,
+        line: 3,
+        statistics: 3,
+        highlights: 3,
+        sponsors: 3
+      })
+    })
+
+  it('reads a recorded game that is over once, whatever the viewer does (U7)', async () => {
+    viewport = await windowSize(1920, 1080)
+    count = 1
+    boardSteps = [boardStep(BASE)]
+    await render()
+    await loadCameras()
+    expect(drain()).deep.equals({
+      board: 1,
+      line: 1,
+      statistics: 1,
+      highlights: 1,
+      sponsors: 1,
+      wall: 1
+    })
+    await advance(60_000)
+    expect(drain()).deep.equals({})
+    expect(clock.pending()).equals(0)
+    await press('Close panel')
+    const quiet = async (move: string): Promise<void> => {
+      await advance(1000)
+      expect(drain(), move).deep.equals({})
+    }
+    await remote('right')
+    expect(cameras()[0].currentTime).equals(10)
+    await quiet('a skip')
+    await act(async () => {
+      emitTvPan('Began', 0)
+      emitTvPan('Changed', 100)
+      emitTvPan('Ended', 100)
+      await flush()
+    })
+    expect(cameras()[0].currentTime).greaterThan(10)
+    await quiet('a scrub')
+    await press('Highlights')
+    await press('Home run')
+    expect(cameras()[0].currentTime).equals(5)
+    await quiet('a highlight')
+    await act(async () => {
+      cameras()[0].dispatchEvent(new window.Event('ended', { bubbles: true }))
+      await flush()
+    })
+    await press('Close panel')
+    await press('Play')
+    expect(cameras()[0].currentTime).equals(0)
+    await quiet('Play at the end')
+    expect(sockets.sockets).length(0)
+  })
+
+  it('asks again for a recorded game’s board and line score only until they arrive (U7)', async () => {
+    count = 1
+    before = { board: down, line: down }
+    await render()
+    await loadCameras()
+    await press('Close panel')
+    drain()
+    await advance(5000)
+    expect(drain()).deep.equals({})
+    await advance(BOARD_POLL_MS)
+    expect(drain()).deep.equals({ board: 1, line: 1 })
+    await remote('right')
+    await advance(500)
+    expect(drain()).deep.equals({ board: 1, line: 1 })
+    before = { board: down }
+    await advance(9500)
+    expect(drain()).deep.equals({ board: 1, line: 1 })
+    before = {}
+    await advance(BOARD_POLL_MS)
+    expect(drain()).deep.equals({ board: 1 })
+    expect(clock.pending()).equals(0)
+    await advance(60_000)
+    expect(drain()).deep.equals({})
+  })
+
+  it('reads a game in progress with no live camera every 10 s, over no socket (U8)', async () => {
+    inProgress = true
+    await render()
+    await loadCameras()
+    await show(0)
+    await show(100)
+    drain()
+    await advance(5000)
+    for (let i = 0; i < 2; i++) {
+      // From a minute before the picture, not the whole game.
+      expect(boardAsks.map(ask => ask.fromMs)).deep.equals([
+        BASE + 100_000 - LOOK_BACK_MS
+      ])
+      expect(drain()).deep.equals({
+        board: 1,
+        line: 1,
+        statistics: 1,
+        highlights: 1,
+        sponsors: 1
+      })
+      await advance(BOARD_POLL_MS)
+    }
+    expect(sockets.sockets).length(0)
+  })
+
+  for (const code of [1006, 4403])
+    it(`keeps the line score moving with the overlay hidden, also after a ${code} (U9)`, async () => {
+      viewport = await windowSize(1920, 1080)
+      count = 3
+      live = true
+      overlay = { ...SHOWN_OVERLAY, show: false }
+      lineSteps = [lineStep(BASE, 41)]
+      await render()
+      // The sponsors' and the line score's own.
+      expect(openSockets()).length(2)
+      drain()
+      await connect()
+      expect(drainGame()).deep.equals({ line: 1 })
+      await loadCameras()
+      await show(1)
+      expect(lineBox()!.textContent).contains('41')
+      await advance(5000)
+      expect(drainGame().sponsors).equals(1)
+      await advance(BOARD_POLL_MS)
+      for (let i = 0; i < 2; i++) {
+        expect(drainGame()).deep.equals({
+          line: 1,
+          statistics: 1,
+          highlights: 1
+        })
+        await advance(BOARD_POLL_MS)
+      }
+      await drop([openSockets()[1]], code)
+      lineSteps = [lineStep(BASE, 42)]
+      await advance(9999)
+      expect(lineBox()!.textContent).contains('41')
+      await advance(1)
+      expect(lineBox()!.textContent).contains('42')
+    })
+
+  it('hands the game from the line score’s socket to the board’s and back with the overlay (U9)', async () => {
+    live = true
+    overlay = { ...SHOWN_OVERLAY, show: false }
+    await render()
+    await connect()
+    await advance(5000)
+    const [sponsorsSocket, lineSocket] = openSockets()
+    drain()
+    await placeOverlay(true)
+    expect(lineSocket.closedWith).equals(1000)
+    expect(openSockets()).length(2)
+    expect(openSockets()[0]).equals(sponsorsSocket)
+    const boardSocket = openSockets()[1]
+    expect(drainGame().board).equals(1)
+    await connect()
+    await advance(BOARD_POLL_MS)
+    drain()
+    await advance(2 * BOARD_POLL_MS)
+    expect(drainGame()).deep.equals({})
+    await placeOverlay(false)
+    expect(boardSocket.closedWith).equals(1000)
+    expect(openSockets()).length(2)
+    expect(openSockets()[1]).not.equals(boardSocket)
+    await connect()
+    drain()
+    await advance(2 * BOARD_POLL_MS)
+    expect(drainGame()).deep.equals({ line: 2, statistics: 2, highlights: 2 })
+  })
+
+  for (const [asker, begin] of [
+    [
+      'a tick’s',
+      async () => {
+        await change()
+        await advance(BOARD_POLL_MS)
+      }
+    ],
+    [
+      'a poll’s, with a notice during it',
+      async () => {
+        await drop(openSockets(), 1006)
+        await advance(BOARD_POLL_MS)
+        await connect()
+      }
+    ],
+    [
+      'Retry’s',
+      async () => {
+        await press('Retry statistics')
+      }
+    ]
+  ] as const)
+    it(`has one statistics read out and one waiting while the first is ${asker} (U10)`, async () => {
+      statisticsNote = asker === 'Retry’s' ? null : 'Statistics 1'
+      await follow()
+      const reading = holding()
+      before.statistics = reading.hold
+      statisticsNote = 'Statistics 2'
+      await begin()
+      expect(reading.held).length(1)
+      await change()
+      await advance(2 * BOARD_POLL_MS)
+      expect(reading.held).length(1)
+      statisticsNote = 'Statistics 3'
+      await reading.land(0)
+      expect(panel()).contains('Statistics 2')
+      expect(reading.held).length(2)
+      await reading.land(1)
+      expect(panel()).contains('Statistics 3')
+      await advance(2 * BOARD_POLL_MS)
+      expect(reading.held).length(2)
+    })
+
+  it('keeps the statistics and highlights through a failed refresh and asks again by itself (U11)', async () => {
+    statisticsNote = 'Statistics 1'
+    await follow()
+    await press('Highlights')
+    before = { statistics: down, highlights: down }
+    statisticsNote = 'Statistics 2'
+    homeRunTitle = 'Longer home run'
+    await change()
+    await advance(BOARD_POLL_MS)
+    expect(drainGame()).deep.equals({
+      board: 1,
+      line: 1,
+      sponsors: 1,
+      statistics: 1,
+      highlights: 1
+    })
+    const page = (): string => document.body.textContent!
+    expect(panel()).contains('Statistics 1')
+    expect(page()).contains('Home run')
+    expect(page()).not.contains('Highlights are unavailable')
+    expect(document.querySelector('[aria-label="Retry statistics"]')).equals(
+      null
+    )
+    // Either one failing is asked for again.
+    before = { highlights: down }
+    await advance(BOARD_POLL_MS)
+    expect(panel()).contains('Statistics 2')
+    expect(page()).not.contains('Longer home run')
+    before = {}
+    await advance(BOARD_POLL_MS)
+    expect(page()).contains('Longer home run')
+    drain()
+    await advance(2 * BOARD_POLL_MS)
+    expect(drainGame()).deep.equals({})
+  })
+
+  it('asks once more after a new highlight, whose still may not have been there yet (U21)', async () => {
+    await follow()
+    await press('Highlights')
+    laterClip = true
+    await change()
+    await advance(BOARD_POLL_MS)
+    const still = (): string | null | undefined =>
+      [...document.querySelectorAll('img')]
+        .map(image => image.getAttribute('src'))
+        .find(uri => uri?.includes('later.jpg') === true)
+    const first = still()
+    expect(first).not.equals(undefined)
+    drain()
+    await advance(BOARD_POLL_MS)
+    expect(drainGame()).deep.equals({ statistics: 1, highlights: 1 })
+    expect(still()).not.equals(first)
+    await advance(60_000)
+    expect(drainGame()).deep.equals({})
+  })
+
+  it('asks again at the next tick for a board, line score or sponsors read that failed after a notice (U11)', async () => {
+    viewport = await windowSize(1920, 1080)
+    count = 3
+    boardSteps = [boardStep(BASE)]
+    lineSteps = [lineStep(BASE, 41)]
+    await follow()
+    before = { board: down, line: down, sponsors: down }
+    const hit = boardStep(BASE + 40_000)
+    boardSteps = [...boardSteps, hit]
+    lineSteps = [lineStep(BASE, 42)]
+    // The change is older than the minute the next ask would look back.
+    await change(BASE + 30_000)
+    await advance(SPONSORS_AFTER_MS)
+    const each = { board: 1, line: 1, sponsors: 1 }
+    expect(drainGame()).deep.equals(each)
+    expect(lineBox()!.textContent).contains('41')
+    await advance(BOARD_POLL_MS - SPONSORS_AFTER_MS)
+    expect(drainGame()).deep.equals({
+      ...each,
+      statistics: 1,
+      highlights: 1
+    })
+    before = {}
+    await advance(BOARD_POLL_MS)
+    expect(boardAsks.map(ask => ask.fromMs)).deep.equals([BASE + 30_000])
+    expect(drainGame()).deep.equals(each)
+    expect(lineBox()!.textContent).contains('42')
+    await advance(60_000)
+    expect(drainGame()).deep.equals({})
+    // A refusal is not asked again.
+    before = { board: denied, line: denied, sponsors: denied }
+    await change()
+    await advance(SPONSORS_AFTER_MS)
+    drain()
+    await advance(BOARD_POLL_MS)
+    expect(drainGame()).deep.equals({ statistics: 1, highlights: 1 })
+  })
+
+  it('clears the statistics when access goes, and asks again only after a change (U11)', async () => {
+    statisticsNote = 'Statistics 1'
+    await follow()
+    before = { statistics: denied, highlights: denied }
+    await change()
+    await advance(BOARD_POLL_MS)
+    expect(panel()).contains('You do not have access to these statistics.')
+    expect(panel()).not.contains('Statistics 1')
+    drain()
+    await advance(2 * BOARD_POLL_MS)
+    expect(drainGame()).deep.equals({})
+    before = {}
+    await change()
+    await advance(BOARD_POLL_MS)
+    expect(panel()).contains('Statistics 1')
+  })
+
+  it('offers Retry statistics after a first read that failed, for all that is missing (U11)', async () => {
+    before = { statistics: down, board: down, line: down, highlights: down }
+    statisticsNote = 'Statistics 1'
+    await render()
+    await loadCameras()
+    await show(0)
+    expect(panel()).contains('Statistics could not load')
+    await press('Highlights')
+    expect(document.body.textContent).contains('Highlights are unavailable')
+    before = {}
+    drain()
+    await press('Retry statistics')
+    expect(drain()).deep.equals({
+      statistics: 1,
+      highlights: 1,
+      board: 1,
+      line: 1
+    })
+    expect(panel()).contains('Statistics 1')
+    expect(document.body.textContent).contains('Home run')
+    expect(document.body.textContent).not.contains('Highlights are unavailable')
+  })
+
+  it('asks once around each move of a followed game, half a second after it (U12)', async () => {
+    viewport = await windowSize(1920, 1080)
+    count = 1
+    inProgress = true
+    random = 0.99
+    await render()
+    await loadCameras()
+    await press('Close panel')
+    await show(0)
+    await show(200)
+    drain()
+    const asksOnce = async (move: string): Promise<void> => {
+      const wallMs = BASE + cameras()[0].currentTime * 1000
+      await advance(499)
+      expect(drain(), move).deep.equals({})
+      await advance(1)
+      expect(boardAsks, move).length(1)
+      expect(boardAsks[0].fromMs, move).closeTo(
+        Math.max(BASE, wallMs - LOOK_BACK_MS),
+        1
+      )
+      expect(drain(), move).deep.equals({ board: 1, line: 1 })
+    }
+    await remote('right')
+    expect(cameras()[0].currentTime).equals(210)
+    await asksOnce('a skip')
+    await act(async () => {
+      emitTvPan('Began', 0)
+      emitTvPan('Changed', 100)
+      emitTvPan('Ended', 100)
+      await flush()
+    })
+    expect(cameras()[0].currentTime).greaterThan(210)
+    await asksOnce('a scrub')
+    await press('Highlights')
+    await press('Home run')
+    expect(cameras()[0].currentTime).equals(5)
+    await asksOnce('a highlight')
+    await act(async () => {
+      cameras()[0].dispatchEvent(new window.Event('ended', { bubbles: true }))
+      await flush()
+    })
+    await press('Close panel')
+    await press('Play')
+    expect(cameras()[0].currentTime).equals(0)
+    await asksOnce('a replay from the end')
+  })
+
+  it('asks once for a whole held skip, after it ends (U12)', async () => {
+    viewport = await windowSize(1920, 1080)
+    count = 1
+    inProgress = true
+    random = 0.99
+    await render()
+    await loadCameras()
+    await press('Close panel')
+    drain()
+    await remote('longRight', 0)
+    // The hold repeats every third of a second on the platform's clock.
+    while (cameras()[0].currentTime < 100) {
+      const from = cameras()[0].currentTime
+      await act(async () => {
+        while (cameras()[0].currentTime === from) await pause()
+        clock.advance(333)
+        await flush()
+      })
+    }
+    await remote('longRight', 1)
+    expect(drain()).deep.equals({})
+    const wallMs = BASE + cameras()[0].currentTime * 1000
+    await advance(500)
+    expect(boardAsks.map(ask => ask.fromMs)).deep.equals([
+      wallMs - LOOK_BACK_MS
+    ])
+    expect(drain()).deep.equals({ board: 1, line: 1 })
+  })
+
+  it('opens on a chosen clip and asks around it once (U12)', async () => {
+    count = 1
+    inProgress = true
+    random = 0.99
+    await render({
+      game,
+      clip: {
+        game,
+        videoId: 'elsewhere',
+        eventId: 'clip',
+        eventType: 'home_run',
+        title: 'Home run',
+        description: null,
+        startOffsetSec: 90,
+        playOffsetSec: 91,
+        atBatIndex: 0,
+        isScoringPlay: true,
+        preferred: false,
+        stillUrl: ''
+      }
+    })
+    await loadCameras()
+    expect(cameras()[0].currentTime).equals(90)
+    drain()
+    await advance(500)
+    expect(boardAsks).deep.equals([
+      { gameId: 'game', fromMs: BASE + 90_000 - LOOK_BACK_MS }
+    ])
+    expect(drain()).deep.equals({ board: 1, line: 1 })
+  })
+
+  const startingAt = (at: number, id = ''): void => {
+    for (let i = 0; i < 4; i++)
+      wallTimelines.set(`${id}${i}`, timelineFor(new Date(at).toISOString()))
+  }
+
+  it('keeps the window it opened with through later wall timelines (U13)', async () => {
+    await follow()
+    const made = sockets.sockets.length
+    startingAt(BASE + 30_000)
+    await advance(BOARD_POLL_MS)
+    drain()
+    await change(BASE - 100_000)
+    await advance(NOTICE_DEBOUNCE_MS)
+    expect(boardAsks.map(ask => ask.fromMs)).deep.equals([BASE])
+    expect(sockets.sockets).length(made)
+  })
+
+  it('starts the board from the first wall timeline that has a start (U13)', async () => {
+    live = true
+    for (let i = 0; i < 4; i++) wallTimelines.set(String(i), timelineFor(null))
+    await render()
+    await connect()
+    expect(boardAsks).deep.equals([])
+    startingAt(BASE + 30_000)
+    await advance(BOARD_POLL_MS)
+    expect(boardAsks).deep.equals([{ gameId: 'game', fromMs: BASE + 30_000 }])
+    // The board's socket has taken over from the line score's.
+    expect(openSockets()).length(2)
+    expect(openSockets()[1].readyState).equals(0)
+  })
+
+  it('never reads a new load’s board from the old window (U13)', async () => {
+    await render()
+    await failCameras()
+    startingAt(BASE + 30_000)
+    drain()
+    await press('Retry video')
+    expect(boardAsks).deep.equals([{ gameId: 'game', fromMs: BASE + 30_000 }])
+    startingAt(BASE + 90_000, 'other-')
+    drain()
+    await openGame('other')
+    expect(boardAsks).deep.equals([{ gameId: 'other', fromMs: BASE + 90_000 }])
+  })
+
+  it('drops an older wall timeline that lands after a newer one (U14)', async () => {
+    viewport = await windowSize(1920, 1080)
+    count = 3
+    live = true
+    lineSteps = [lineStep(BASE, 41), lineStep(BASE + 100_000, 42)]
+    await render()
+    await connect()
+    await loadCameras()
+    const older = holding()
+    before.wall = older.hold
+    await advance(BOARD_POLL_MS)
+    expect(older.held).length(3)
+    delete before.wall
+    startingAt(BASE + 100_000)
+    await advance(BOARD_POLL_MS)
+    await act(async () => {
+      for (const land of older.held) land()
+      await flush()
+    })
+    await show(1)
+    expect(lineBox()!.textContent).contains('42')
+    drain()
+    await change()
+    await advance(SPONSORS_AFTER_MS)
+    expect(drain()).deep.equals({ board: 1, line: 1, sponsors: 1 })
+    // A read that fails leaves the timeline as it is.
+    before.wall = down
+    await advance(BOARD_POLL_MS)
+    await show(2)
+    expect(lineBox()!.textContent).contains('42')
+  })
+
+  it('closes every socket and ends every poll with the player (U16)', async () => {
+    await follow()
+    await remote('right')
+    await act(async () => {
+      root!.unmount()
+      await flush()
+    })
+    root = undefined
+    expect(openSockets()).length(0)
+    expect(clock.pending()).equals(0)
+    await advance(60_000)
+    expect(drain()).deep.equals({})
+  })
+
+  it('leaves nothing of one game behind when it opens another (U16)', async () => {
+    await follow()
+    const old = openSockets()
+    await openGame('other')
+    expect(old.map(socket => socket.closedWith)).deep.equals([1000, 1000])
+    expect(openSockets().map(socket => socket.url)).deep.equals([
+      'wss://example.test/api/v1/scoreboard/other/socket?timeline=1',
+      'wss://example.test/api/v1/scoreboard/other/socket?timeline=1'
+    ])
+    await connect()
+    await advance(BOARD_POLL_MS)
+    expect(boardAsks.every(ask => ask.gameId === 'other')).equals(true)
+    drain()
+    await advance(60_000)
+    expect(drain()).deep.equals({ wall: 4 * 6 })
+  })
+
+  describe('with two or three cameras (U18)', () => {
+    const three = async (): Promise<void> => {
+      viewport = await windowSize(1920, 1080)
+      count = 3
+      boardSteps = [boardStep(BASE)]
+      lineSteps = [lineStep(BASE, 41)]
+    }
+    /** The line score's view is laid out, as a TV does after it is mounted. */
+    const placeLine = async (): Promise<void> => {
+      const view:
+        | (HTMLElement & { __reactLayoutHandler?: (event: unknown) => void })
+        | null
+        | undefined = lineBox()?.parentElement
+      await act(async () => {
+        view?.__reactLayoutHandler?.({
+          nativeEvent: { layout: { x: 0, y: 0, width: 960, height: 175 } }
+        })
+      })
+    }
+    const measureBoard = async (): Promise<void> => {
+      await layOutBoards(
+        SCOREBOARD_BOARD_SIZE.width,
+        SCOREBOARD_BOARD_SIZE.height
+      )
+    }
+    /** Both are laid out, the board measuring itself. */
+    const measure = async (): Promise<void> => {
+      await placeLine()
+      await measureBoard()
+    }
+    /** No commit drew the line score without the board, or moved it. */
+    const together = (seen: Drawn[]): void => {
+      expect(seen.some(one => one.line !== null)).equals(true)
+      for (const one of seen)
+        if (one.line !== null) {
+          expect(one.board).equals(true)
+          expect(one.line).deep.equals(boxRect())
+        }
+    }
+
+    it('draws the line score with a late board, below it', async () => {
+      await three()
+      const reading = holding()
+      before.board = reading.hold
+      await render()
+      await loadCameras()
+      await show(0)
+      await show(1)
+      expect(drawn()).deep.equals(NEITHER)
+      const screen = watch()
+      await reading.land(0)
+      expect(drawn()).deep.equals(NEITHER)
+      await measure()
+      screen.stop()
+      expect(drawn().board).equals(true)
+      expect(parseFloat(boxRect()![1])).greaterThan(0)
+      together(screen.seen)
+    })
+
+    it('waits for the retry of a board that failed', async () => {
+      await three()
+      before.board = down
+      await render()
+      const screen = watch()
+      await loadCameras()
+      await show(0)
+      await advance(5000)
+      expect(drawn()).deep.equals(NEITHER)
+      before = {}
+      await advance(BOARD_POLL_MS)
+      await measure()
+      screen.stop()
+      expect(drawn().board).equals(true)
+      together(screen.seen)
+    })
+
+    for (const [why, arrange] of [
+      [
+        'the overlay is hidden',
+        () => {
+          overlay = { ...SHOWN_OVERLAY, show: false }
+        }
+      ],
+      [
+        'the board has no steps',
+        () => {
+          boardSteps = []
+        }
+      ]
+    ] as const)
+      it(`draws the line score at the top when ${why}`, async () => {
+        await three()
+        arrange()
+        await render()
+        await loadCameras()
+        await show(0)
+        expect(drawn().board).equals(false)
+        expect(boxRect()![1]).equals('0px')
+      })
+
+    it('moves the line score in the commit that draws the board, each time the overlay is turned on', async () => {
+      await three()
+      overlay = { ...SHOWN_OVERLAY, show: false }
+      await render()
+      await loadCameras()
+      await show(0)
+      const above: Drawn = { board: false, line: boxRect() }
+      expect(above.line![1]).equals('0px')
+      for (let time = 0; time < 2; time++) {
+        const reading = holding()
+        before.board = reading.hold
+        await placeOverlay(true)
+        expect(drawn()).deep.equals(above)
+        const screen = watch()
+        await reading.land(0)
+        // The board is there to be measured, and not seen.
+        expect(
+          document.querySelector('[data-testid="tv-scoreboard"]')
+        ).not.equals(null)
+        expect(drawn()).deep.equals(above)
+        await measure()
+        screen.stop()
+        const both = drawn()
+        expect(both.board).equals(true)
+        expect(parseFloat(both.line![1])).greaterThan(0)
+        for (const one of screen.seen)
+          expect(one).deep.equals(one.board ? both : above)
+        await placeOverlay(false)
+        expect(drawn()).deep.equals(above)
+      }
+    })
+
+    it('draws the line score of two cameras with the board, and keeps its place while the overlay goes and comes back', async () => {
+      await three()
+      count = 2
+      const reading = holding()
+      before.board = reading.hold
+      await render()
+      await loadCameras()
+      await show(0)
+      expect(drawn()).deep.equals(NEITHER)
+      const opening = watch()
+      await reading.land(0)
+      expect(drawn()).deep.equals(NEITHER)
+      await measure()
+      opening.stop()
+      const both = drawn()
+      expect(both.board).equals(true)
+      together(opening.seen)
+      before = {}
+      const toggled = watch()
+      await placeOverlay(false)
+      expect(drawn()).deep.equals({ board: false, line: both.line })
+      await placeOverlay(true)
+      await measure()
+      toggled.stop()
+      expect(drawn()).deep.equals(both)
+      for (const one of toggled.seen) expect(one.line).deep.equals(both.line)
+    })
+
+    for (const angleCount of [2, 3])
+      it(`draws the board of ${angleCount} cameras with a late line score, in one commit`, async () => {
+        await three()
+        count = angleCount
+        statisticsNote = 'No player statistics'
+        const reading = holding()
+        before.line = reading.hold
+        await render()
+        const screen = watch()
+        await loadCameras()
+        await show(0)
+        await measure()
+        await advance(999, 999)
+        expect(drawn()).deep.equals(NEITHER)
+        await reading.land(0)
+        // The line score is there to be laid out, and neither is seen.
+        expect(lineBox()).not.equals(null)
+        expect(drawn()).deep.equals(NEITHER)
+        await placeLine()
+        screen.stop()
+        expect(drawn().board).equals(true)
+        expect(drawn().line).not.equals(null)
+        together(screen.seen)
+        for (const one of screen.seen)
+          expect(one.board).equals(one.line !== null)
+      })
+
+    for (const order of ['line', 'board'] as const)
+      it(`mounts the line score unseen with the board, and shows both once each is laid out, the ${order} first`, async () => {
+        await three()
+        await render()
+        const screen = watch()
+        await loadCameras()
+        await show(0)
+        expect(lineBox()).not.equals(null)
+        expect(drawn()).deep.equals(NEITHER)
+        await (order === 'line' ? placeLine() : measureBoard())
+        expect(drawn()).deep.equals(NEITHER)
+        await (order === 'line' ? measureBoard() : placeLine())
+        screen.stop()
+        expect(drawn().board).equals(true)
+        together(screen.seen)
+        for (const one of screen.seen)
+          expect(one.board).equals(one.line !== null)
+      })
+
+    it('draws the board alone after a second when the line score is slow, and the line score below it once it lands', async () => {
+      await three()
+      statisticsNote = 'No player statistics'
+      const reading = holding()
+      before.line = reading.hold
+      await render()
+      await loadCameras()
+      await show(0)
+      await measure()
+      await advance(999, 999)
+      expect(drawn()).deep.equals(NEITHER)
+      await advance(1)
+      expect(drawn()).deep.equals({ board: true, line: null })
+      const screen = watch()
+      await reading.land(0)
+      screen.stop()
+      expect(parseFloat(boxRect()![1])).greaterThan(0)
+      together(screen.seen)
+    })
+
+    it('draws the board alone after a second when the line score failed, and never makes it wait again', async () => {
+      await three()
+      statisticsNote = 'No player statistics'
+      before.line = down
+      await render()
+      await loadCameras()
+      await show(0)
+      await measure()
+      expect(drawn()).deep.equals(NEITHER)
+      await advance(1000)
+      const alone: Drawn = { board: true, line: null }
+      expect(drawn()).deep.equals(alone)
+      await placeOverlay(false)
+      expect(drawn()).deep.equals(NEITHER)
+      await placeOverlay(true)
+      await measure()
+      expect(drawn()).deep.equals(alone)
+      before = {}
+      await advance(15_000)
+      expect(drawn().board).equals(true)
+      expect(parseFloat(boxRect()![1])).greaterThan(0)
+    })
+
+    it('draws a live reading at its own notice while the line score still fails', async () => {
+      await three()
+      statisticsNote = 'No player statistics'
+      before.line = down
+      await follow()
+      await measure()
+      expect(drawn()).deep.equals({ board: true, line: null })
+      const hit = boardStep(BASE + 100_000)
+      hit.state.exitReading = { mph: 87, startedAt: hit.at, receivedAt: hit.at }
+      boardSteps = [...boardSteps, hit]
+      await change()
+      await advance(NOTICE_DEBOUNCE_MS, NOTICE_DEBOUNCE_MS)
+      await show(100.25)
+      expect(
+        document.querySelector('[data-scoreboard="exitSpeed"]')?.textContent
+      ).equals('Exit: 87 MPH')
+      expect(drawn()).deep.equals({ board: true, line: null })
+    })
+
+    it('does not draw the player again for a line score laid out after the first board', async () => {
+      await three()
+      await render()
+      await loadCameras()
+      await show(0)
+      await measure()
+      const both = drawn()
+      expect(both.board).equals(true)
+      // The box score a game opens with takes the first Back.
+      await press('Close panel')
+      // Made full and small again, the line score is laid out anew.
+      await press('Camera Angle 1')
+      expect(drawn().line).equals(null)
+      await press('Back to cameras')
+      expect(lineBox()).not.equals(null)
+      commits = 0
+      await placeLine()
+      expect(commits).equals(0)
+      expect(drawn()).deep.equals(both)
+    })
+
+    it('measures the board again after a sponsor reel took its place, and shows it with the line score', async () => {
+      await three()
+      sponsorsAnswer = {
+        ...NO_SPONSORS,
+        // As large as the board's quarter of the screen.
+        overlay: {
+          ...NO_SPONSORS.overlay,
+          reel: {
+            ...NO_SPONSORS.overlay.reel,
+            landscape3: { maxWidth: 0.5, maxHeight: 0.5 }
+          }
+        },
+        reels: [
+          {
+            id: 'srp_tv',
+            reelId: 'srl_tv',
+            url: 'https://cdn.example.test/reel.mp4',
+            width: 640,
+            height: 360,
+            startMs: BASE + 100_000,
+            durationMs: 10_000
+          }
+        ]
+      }
+      const reel = (): Element | null =>
+        document.querySelector('[data-testid="sponsor-reel"]')
+      const showAt = async (seconds: number): Promise<void> => {
+        await show(seconds)
+        // The reel is looked for once a display frame.
+        await act(async () => {
+          await pause()
+          await pause()
+        })
+      }
+      await render()
+      await loadCameras()
+      await show(0)
+      await measure()
+      const both = drawn()
+      expect(both.board).equals(true)
+      await showAt(105)
+      expect(reel()).not.equals(null)
+      // It covers the line score's place too.
+      expect(drawn()).deep.equals(NEITHER)
+      const screen = watch()
+      await showAt(120)
+      expect(reel()).equals(null)
+      expect(drawn()).deep.equals(NEITHER)
+      await measureBoard()
+      screen.stop()
+      expect(drawn()).deep.equals(both)
+      together(screen.seen)
+    })
+
+    it('does not make the board of four cameras wait for a line score it does not draw', async () => {
+      await three()
+      count = 4
+      statisticsNote = 'No player statistics'
+      before.line = down
+      await render()
+      await loadCameras()
+      await show(0)
+      await measure()
+      expect(drawn()).deep.equals({ board: true, line: null })
+    })
+
+    for (const reload of ['opens', 'fails'] as const)
+      it(`draws neither while Retry video reloads a recorded game, and the reload ${reload}`, async () => {
+        await three()
+        await render()
+        await loadCameras()
+        await show(0)
+        await measure()
+        const rect = boxRect()
+        expect(drawn()).deep.equals({ board: true, line: rect })
+        await failCameras()
+        const game = holding()
+        before.game =
+          reload === 'opens'
+            ? game.hold
+            : async () => {
+                await game.hold()
+                throw new Error('Game unavailable')
+              }
+        const screen = watch()
+        await press('Retry video')
+        expect(drawn()).deep.equals(NEITHER)
+        await game.land(0)
+        await act(async () => {
+          await pause()
+        })
+        // Before the players load, nothing of either was drawn in any commit.
+        expect(screen.seen.length).greaterThan(0)
+        for (const one of screen.seen) expect(one).deep.equals(NEITHER)
+        expect(drawn()).deep.equals(NEITHER)
+        if (reload === 'fails') {
+          screen.stop()
+          expect(document.body.textContent).contains('Game unavailable')
+          return
+        }
+        expect(cameras()).length(3)
+        await loadCameras()
+        await show(0)
+        await measure()
+        screen.stop()
+        expect(drawn()).deep.equals({ board: true, line: rect })
+        together(screen.seen)
+      })
+  })
+
+  /** Every two reads of one kind are at least a tick apart. */
+  const spaced = (kind: Read): void => {
+    const times = reads.filter(one => one.read === kind).map(one => one.at)
+    times.slice(1).forEach((at, i) => {
+      expect(at - times[i], kind).at.least(BOARD_POLL_MS)
+    })
+  }
+
+  it('tries again ever less often while every try is accepted and then refused, and reads the statistics no faster (U19)', async () => {
+    await follow()
+    await drop(openSockets(), 1011)
+    const waits: number[] = []
+    for (let i = 0; i < 6; i++) {
+      const from = clockNow
+      while (openSockets().length === 0) await advance(1000)
+      waits.push(clockNow - from)
+      await connect()
+      await drop(openSockets(), 1011)
+    }
+    expect(waits).deep.equals([3000, 6000, 12_000, 20_000, 20_000, 20_000])
+    spaced('statistics')
+    spaced('highlights')
+    spaced('sponsors')
+    const counts = drainGame()
+    // Six tries and the eight polls in their 81 s.
+    expect(counts.board).equals(14)
+    expect(counts.line).equals(14)
+    while (openSockets().length === 0) await advance(1000)
+    await connect()
+    await advance(BOARD_POLL_MS)
+    drain()
+    await advance(60_000)
+    expect(drainGame()).deep.equals({})
+  })
+
+  it('brings two TVs back at moments of their own, about 3 s after a socket that had stayed open (U19)', async () => {
+    await follow()
+    await advance(BOARD_POLL_MS)
+    // The board's and the sponsors' sockets draw as two TVs would.
+    const draws = [0, 0.96]
+    Math.random = () => draws.shift() ?? 0.5
+    const made = sockets.sockets.length
+    await drop(openSockets(), 1006)
+    await advance(2200, 50)
+    expect(sockets.sockets).length(made)
+    await advance(50)
+    expect(sockets.sockets).length(made + 1)
+    await advance(1400, 50)
+    expect(sockets.sockets).length(made + 1)
+    await advance(50)
+    expect(sockets.sockets).length(made + 2)
+  })
+
+  it('keeps sending over its sockets, so one that nobody closed is found out (U23)', async () => {
+    await follow()
+    const held = openSockets()
+    await advance(60_000)
+    for (const socket of held) expect(socket.sent).deep.equals([ALIVE, ALIVE])
+    expect(drainGame()).deep.equals({})
+  })
+
+  it('bounds a radar pitch’s three notices to a statistics read a tick, the last after them all (U20)', async () => {
+    await follow()
+    await advance(8000)
+    drain()
+    // The speed, the play, and the zero 5 s later, around the tick at 15 s.
+    await change()
+    await advance(1000)
+    await change()
+    await advance(5000)
+    await change()
+    const last = clockNow
+    await advance(2 * BOARD_POLL_MS)
+    spaced('statistics')
+    spaced('highlights')
+    expect(
+      reads.filter(one => one.read === 'statistics').at(-1)!.at
+    ).greaterThan(last)
+    expect(drainGame()).deep.equals({
+      board: 3,
+      line: 3,
+      // The speed's and the play's together.
+      sponsors: 2,
+      statistics: 2,
+      highlights: 2
+    })
+  })
+
+  it('reads two TVs’ sponsors at moments of their own after a notice and a reopening (U22)', async () => {
+    live = true
+    await render()
+    const asked: number[] = []
+    const second = Object.assign(Object.create(client) as TeamStationClient, {
+      gameSponsors: async () => {
+        asked.push(clockNow)
+        return NO_SPONSORS
+      }
+    })
+    const host = document.createElement('div')
+    document.body.append(host)
+    secondRoot = createRoot(host)
+    await act(async () => {
+      secondRoot!.render(player({ game }, second))
+      await pause()
+    })
+    await connect()
+    await advance(BOARD_POLL_MS)
+    const readAt = (): number[] => {
+      const first = reads
+        .filter(one => one.read === 'sponsors')
+        .map(one => one.at)
+      drain()
+      return [...first, ...asked.splice(0)]
+    }
+    /** Each player draws the next of these when it hears the change. */
+    const draw = (values: number[]): void => {
+      Math.random = () => values.shift() ?? 0.5
+    }
+    readAt()
+    draw([0.1, 0.9])
+    let from = clockNow
+    await change()
+    await advance(5000, 50)
+    expect(readAt().map(at => at - from)).deep.equals([550, 2950])
+    draw([])
+    await drop(openSockets(), 1006)
+    await advance(4000)
+    readAt()
+    draw([0.1, 0.9])
+    from = clockNow
+    await connect()
+    await advance(5000, 50)
+    expect(readAt().map(at => at - from)).deep.equals([550, 2950])
+  })
+
+  it('reads two TVs’ statistics at moments of their own (U20)', async () => {
+    live = true
+    await render()
+    const asked: number[] = []
+    const second = Object.assign(Object.create(client) as TeamStationClient, {
+      gameStatistics: async () => {
+        asked.push(clockNow)
+        return nativeStatistics(await client.game('game'), {
+          plays: [],
+          currentPlay: null,
+          generation: 0
+        })
+      }
+    })
+    Math.random = () => 0.8
+    const host = document.createElement('div')
+    document.body.append(host)
+    secondRoot = createRoot(host)
+    await act(async () => {
+      secondRoot!.render(player({ game }, second))
+      await pause()
+    })
+    await connect()
+    await advance(BOARD_POLL_MS)
+    const readAt = (): { first: number[]; second: number[] } => {
+      const first = reads
+        .filter(one => one.read === 'statistics')
+        .map(one => one.at)
+      const result = { first, second: asked.splice(0) }
+      drain()
+      return result
+    }
+    readAt()
+    await change()
+    await advance(BOARD_POLL_MS)
+    expect(readAt()).deep.equals({ first: [15_000], second: [18_000] })
+    Math.random = () => 0.5
+    await drop(openSockets(), 1006)
+    await advance(3000)
+    await connect()
+    await advance(7000)
+    expect(readAt()).deep.equals({ first: [25_000], second: [28_000] })
   })
 })

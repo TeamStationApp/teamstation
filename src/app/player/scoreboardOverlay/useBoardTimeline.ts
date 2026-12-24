@@ -6,7 +6,8 @@ import {
   openReconnecting,
   realSchedule,
   type Schedule,
-  type SocketConstructor
+  type SocketConstructor,
+  type SocketUpkeep
 } from '../../scoreboard/scoreboardSocket'
 import { mergeSteps } from './boardAt'
 import { latestQueue } from './latestQueue'
@@ -45,6 +46,8 @@ export interface BoardTimelineOptions {
    * one poll serve both.
    */
   onChange?: () => void
+  /** How the socket is looked after; a try every 3 s without it. */
+  upkeep?: SocketUpkeep
   /** A test's socket and clock; the platform's otherwise. */
   WebSocketImpl?: SocketConstructor
   schedule?: Schedule
@@ -61,6 +64,11 @@ export interface BoardTimelineHandle {
    * board was fetched is picked up there.
    */
   refetchAround: (wallMs: number | null) => void
+  /**
+   * What the last read failed with while the socket is open, when no poll
+   * repeats it; undefined otherwise. For a caller with a timer of its own.
+   */
+  failure: () => unknown
 }
 
 /**
@@ -87,6 +95,7 @@ export function useBoardTimeline(
     gameId,
     fromMs,
     live,
+    upkeep,
     WebSocketImpl,
     schedule = realSchedule
   } = options
@@ -100,6 +109,7 @@ export function useBoardTimeline(
   const origin = useRef(options.origin)
   origin.current = options.origin
   const refetch = useRef<(wallMs: number | null) => void>(() => undefined)
+  const failure = useRef<() => unknown>(() => undefined)
 
   useEffect(() => {
     // Another game's steps are no use; the same game's stay on screen while
@@ -113,6 +123,9 @@ export function useBoardTimeline(
       return
     }
     let done = false
+    let open = false
+    let failed: unknown
+    failure.current = () => (open ? failed : undefined)
     let held: BoardStep[] | null = kept.current?.steps ?? null
     // One request at a time, applied in the order asked, so an older answer
     // never lands on top of a newer one — and of those asked for while one is
@@ -125,6 +138,7 @@ export function useBoardTimeline(
         const whole = held == null
         const pending = invalidFrom
         invalidFrom = Infinity
+        failed = undefined
         const start = whole ? fromMs : Math.max(fromMs, Math.min(from, pending))
         try {
           const answer = await client.scoreboardTimeline(gameId, {
@@ -136,7 +150,8 @@ export function useBoardTimeline(
             : mergeSteps(held ?? [], start, answer.steps)
           kept.current = { gameId, steps: held }
           setSteps(held)
-        } catch {
+        } catch (error) {
+          failed = error
           invalidFrom = Math.min(invalidFrom, pending)
           // The next notice, poll or seek asks again.
         }
@@ -147,7 +162,6 @@ export function useBoardTimeline(
     }
     refetch.current = around
 
-    let open = false
     let gathering: (() => void) | undefined
     let polling: (() => void) | undefined
     let socket: { close: () => void } | undefined
@@ -157,6 +171,7 @@ export function useBoardTimeline(
           url: `${socketUrlFor(pageOrigin(origin.current), client.baseUrl, gameId)}?timeline=1`,
           stopOn: BOARD_SOCKET_STOP,
           token: client.token,
+          upkeep,
           WebSocketImpl,
           schedule,
           onOpen: () => {
@@ -207,17 +222,19 @@ export function useBoardTimeline(
     return () => {
       done = true
       refetch.current = () => undefined
+      failure.current = () => undefined
       gathering?.()
       polling?.()
       socket?.close()
     }
-  }, [client, gameId, fromMs, live, schedule, WebSocketImpl])
+  }, [client, gameId, fromMs, live, upkeep, schedule, WebSocketImpl])
 
   return {
     steps,
     refetchAround: wallMs => {
       refetch.current(wallMs)
-    }
+    },
+    failure: () => failure.current()
   }
 }
 

@@ -73,14 +73,14 @@ describe('TV replay statistics source', () => {
       data.boxes.at(-1)?.box
     )
     expect(statisticsAt(actual, 0).box).deep.equals(data.initial)
-    expect(actual.teams).equals(data.line.teams)
-    expect(actual.lines).equals(data.line.steps)
-    expect(actual.board).equals(data.board)
+    // The board, the line and the teams are the player's hooks' to read.
+    expect(actual).has.all.keys('boxes', 'message', 'failed')
+    expect(actual.failed).equals(false)
     const box = data.initial!
     expect(lineOf(box).away.r).equals(box.away.runs)
     expect(lineOf(box).home.innings).deep.equals(box.home.innings)
   })
-  it('keeps independent inning data when player statistics are incomplete', async () => {
+  it('says why at the moments whose player statistics are incomplete', async () => {
     const data = nativeStatistics(game, empty)
     data.boxes = [
       {
@@ -102,8 +102,6 @@ describe('TV replay statistics source', () => {
       box: undefined,
       message: 'Incomplete imported players'
     })
-    expect(actual.teams).equals(data.line.teams)
-    expect(actual.lines).equals(data.line.steps)
     expect(
       statisticsAt({ boxes: [], message: 'Loading statistics…' }, null).message
     ).equals('Loading statistics…')
@@ -122,16 +120,23 @@ describe('TV replay statistics source', () => {
       client.gameStatistics = async () => {
         throw Object.assign(new Error('Denied'), { status })
       }
-      expect((await readTvStatistics(client, game.id)).message).contains(
-        'do not have access'
-      )
+      const denied = await readTvStatistics(client, game.id)
+      expect(denied.message).contains('do not have access')
+      expect(denied.boxes).deep.equals([])
+      expect(denied.failed).equals(false)
     }
-    client.gameStatistics = async () => {
-      throw new Error('Offline')
+    for (const error of [
+      Object.assign(new Error('Unavailable'), { status: 503 }),
+      new Error('Offline')
+    ]) {
+      client.gameStatistics = async () => {
+        throw error
+      }
+      const failed = await readTvStatistics(client, game.id)
+      expect(failed.message).contains('could not load')
+      expect(failed.boxes).deep.equals([])
+      expect(failed.failed).equals(true)
     }
-    expect((await readTvStatistics(client, game.id)).message).contains(
-      'could not load'
-    )
     client.gameStatistics = async () =>
       nativeStatistics(game, await finalGame())
     expect((await readTvStatistics(client, game.id)).message).equals(null)
