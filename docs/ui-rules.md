@@ -51,9 +51,16 @@ When a picker needs a search field, or holds more than a screenful of rows,
 it is its own scene that slides up from the bottom (a full-screen `Modal`
 with `animationType="slide"`). The scene has its title and a red **Cancel**
 text button at the top. Cancelling changes nothing. Choosing a row closes the
-scene and returns the choice. `TeamSelectorScene` and the time zone picker
-are the examples. Such a picker is
-never a list expanding inside a card on the screen beneath.
+scene and returns the choice. `PickerScene`
+(`src/app/components/PickerScene.tsx`) is the frame, which fades with Reduce
+Motion; `TeamSelectorScene`, `SeasonPicker` and the time zone picker are the
+examples. Such a picker is never a list expanding inside a card on the screen
+beneath.
+
+A list with no limit, read once the picker is up, is always a scene, however
+few rows it has today: a league's seasons (`SeasonPicker`). Its loading, empty
+and error states, with Retry, are in the scene. A `ChoiceSheet` is for a few
+choices known as it opens.
 
 ### A search field floats at the bottom
 
@@ -86,7 +93,9 @@ the thumb and right above the keyboard it opens.
   browser has no keyboard to rise over and a pointer is not a thumb. The
   Search tab is the example.
 
-Search (`SearchScreen`) and Add Player (`AddPlayerScene`) are the examples.
+Search (`SearchScreen`), Add Player (`AddPlayerScene`) and the screen that finds
+a group to link (`GroupLinkScreen`: Add existing division, Join a division and
+every management relationship) are the examples.
 `ScoringPlayerSearchField` (scoring colours, in `ExistingPlayerSheet`) is an
 older one, still raised by a `KeyboardAvoidingView`, to move to these the next
 time it is changed, as is a screen with a search field at the top.
@@ -135,8 +144,9 @@ and every text column at the same left edge, regardless of the number of lines.
   teams, divisions or leagues in one `ListCard`, with padded rows and hairline
   dividers. Relationship lists with independent actions use `ActionList bounded`
   and `GroupRelationshipRow`. Each category may have its own shared card.
-  League Teams, including kept placeholder teams, is one such collection:
-  keep its heading, count and Add/Create actions outside the shared card,
+  A league's or a division's Teams, including kept placeholder teams, is one
+  such collection: keep its heading, count and Add/Create actions outside the
+  shared card,
   even when the list is large. An empty collection has no empty card shell.
   `ActionList bounded` keeps the colours its rows read from the theme readable
   on a theme whose card surface matches its canvas text. Only colours read
