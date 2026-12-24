@@ -286,8 +286,8 @@ describe('native virtualized chat history', function () {
     keyboard.onComposerLayout(layoutOf(118))
     keyboard.onComposerLayout(layoutOf(100))
     expect(eased).deep.equals([
-      { from: 160, to: 118, duration: 100 },
-      { from: 218, to: 100, duration: 100 }
+      { from: 160, to: 118, duration: 180 },
+      { from: 218, to: 100, duration: 180 }
     ])
     expect(endInset()).equals(200)
     expect(calls.at(-1)).equals('composer layout')

@@ -1,4 +1,5 @@
-import React, { useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
+import { View } from 'react-native'
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
 import Animated, {
   useAnimatedStyle,
@@ -6,6 +7,8 @@ import Animated, {
   withTiming
 } from 'react-native-reanimated'
 
+import { EASE_OUT } from '../components/presenceMotion'
+import { useStill } from '../components/Reveal'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { swipeOffset, swipeReplies } from './chatModel'
 import { eased } from './chatMotion'
@@ -30,7 +33,60 @@ export interface SwipeToReplyProps {
  * list's, so scrolling never replies to anything.
  */
 export function SwipeToReply(props: SwipeToReplyProps): React.ReactElement {
-  const { enabled, onReply, children } = props
+  return useStill() ? <Stepped {...props} /> : <Eased {...props} />
+}
+
+/** How long it takes back to its place. */
+const back = (reduced: boolean): number => (reduced ? 80 : 200)
+
+/**
+ * For a row a phone only scrolls past, most often: the drag comes through JS
+ * as it is, so its way back can too, and the row draws no animated view.
+ */
+function Stepped(props: SwipeToReplyProps): React.ReactElement {
+  const reduced = useMotionPreference(true)
+  const [dx, setDx] = useState(0)
+  const now = useRef(0)
+  const from = useRef<number | undefined>(undefined)
+  const frame = useRef<number | undefined>(undefined)
+  const stop = (): void => {
+    if (frame.current != null) cancelAnimationFrame(frame.current)
+    frame.current = undefined
+  }
+  useEffect(() => stop, [])
+  const to = (at: number): void => {
+    now.current = at
+    setDx(at)
+  }
+  return (
+    <Swiped
+      {...props}
+      move={at => {
+        stop()
+        from.current ??= now.current
+        to(swipeOffset(from.current + at))
+      }}
+      goBack={() => {
+        from.current = undefined
+        const start = now.current
+        if (start === 0) return
+        let began: number | undefined
+        const step = (at: number): void => {
+          began ??= at
+          const left = 1 - EASE_OUT((at - began) / back(reduced))
+          to(start * left)
+          frame.current = left > 0 ? requestAnimationFrame(step) : undefined
+        }
+        stop()
+        frame.current = requestAnimationFrame(step)
+      }}
+    >
+      <View style={{ transform: [{ translateX: dx }] }}>{props.children}</View>
+    </Swiped>
+  )
+}
+
+function Eased(props: SwipeToReplyProps): React.ReactElement {
   const reduced = useMotionPreference(true)
   const dx = useSharedValue(0)
   const style = useAnimatedStyle(() => ({
@@ -38,17 +94,33 @@ export function SwipeToReply(props: SwipeToReplyProps): React.ReactElement {
   }))
   // Where it was when this drag began: still on its way back from the last.
   const from = useRef<number | undefined>(undefined)
-  const swipe = swipeHandlers(
-    at => {
-      from.current ??= dx.value
-      dx.value = swipeOffset(from.current + at)
-    },
-    onReply,
-    () => {
-      from.current = undefined
-      dx.value = withTiming(0, eased(reduced ? 80 : 200))
-    }
+  return (
+    <Swiped
+      {...props}
+      move={at => {
+        from.current ??= dx.value
+        dx.value = swipeOffset(from.current + at)
+      }}
+      goBack={() => {
+        from.current = undefined
+        dx.value = withTiming(0, eased(back(reduced)))
+      }}
+    >
+      <Animated.View style={style}>{props.children}</Animated.View>
+    </Swiped>
   )
+}
+
+function Swiped(
+  props: SwipeToReplyProps & {
+    move: (by: number) => void
+    goBack: () => void
+    /** The message in the view that moves. */
+    children: React.ReactElement<{ children: React.ReactNode }>
+  }
+): React.ReactElement {
+  const { enabled, onReply, children } = props
+  const swipe = swipeHandlers(props.move, onReply, props.goBack)
   // Each callback written out: the worklets Babel plugin refuses a spread
   // in a gesture hook's options.
   const pan = usePanGesture({
@@ -67,12 +139,8 @@ export function SwipeToReply(props: SwipeToReplyProps): React.ReactElement {
       swipe.onFinalize()
     }
   })
-  if (!enabled && props.swipes !== true) return <>{children}</>
-  return (
-    <GestureDetector gesture={pan}>
-      <Animated.View style={style}>{children}</Animated.View>
-    </GestureDetector>
-  )
+  if (!enabled && props.swipes !== true) return <>{children.props.children}</>
+  return <GestureDetector gesture={pan}>{children}</GestureDetector>
 }
 
 /** What the pan does: follow the finger, reply past the threshold, go back. */

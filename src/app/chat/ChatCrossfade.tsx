@@ -36,9 +36,9 @@ interface CrossfadeProps {
  */
 export function ChatCrossfade(props: FadeProps): React.ReactElement | null {
   if (!useStill()) return <Fading {...props} />
-  return props.id == null ? null : (
-    <View style={props.style}>{props.children}</View>
-  )
+  if (props.id == null) return null
+  if (props.style == null) return <>{props.children}</>
+  return <View style={props.style}>{props.children}</View>
 }
 
 interface FadeProps extends CrossfadeProps {

@@ -5,7 +5,7 @@ import { Text } from 'react-native'
 
 import type { AttachmentRef } from '../../common/chatContent'
 import { userIdOfGumbo } from '../../common/userId'
-import { Reveal, RevealAtRest } from '../components/Reveal'
+import { Reveal, RevealAtRest, RevealLife } from '../components/Reveal'
 import { lstrings, sprintf } from '../locales/strings'
 import { AttachmentView } from './AttachmentView'
 import { ChatAside } from './ChatAside'
@@ -923,48 +923,51 @@ describe('chat history motion', () => {
       ).equals(null)
     })
 
-    it('eases a message back once its swipe lets go, and lets a new drag take it on the way', async () => {
-      await render(
-        <SwipeToReply enabled onReply={() => {}}>
-          <Text testID="swiped">Bring water</Text>
-        </SwipeToReply>
-      )
-      const node = get('swiped')
-      interface Fiber {
-        memoizedProps?: { gesture?: { config: Pan } }
-        return?: Fiber
-      }
-      interface Pan {
-        onUpdate: (event: { translationX: number }) => void
-        onFinalize: () => void
-      }
-      const key = Object.keys(node).find(name =>
-        name.startsWith('__reactFiber')
-      )!
-      let fiber = (node as unknown as Record<string, Fiber | undefined>)[key]
-      while (fiber != null && fiber.memoizedProps?.gesture == null)
-        fiber = fiber.return
-      const pan = fiber!.memoizedProps!.gesture!.config
-      const x = (): number =>
-        Number(
-          /translateX\((-?[\d.]+)px\)/.exec(
-            node.parentElement!.style.transform
-          )?.[1]
+    for (const still of [false, true])
+      it(`eases a message back once its swipe lets go, and lets a new drag take it on the way${still ? ', drawn by plain views' : ''}`, async () => {
+        await render(
+          <RevealLife.Provider value={still ? 'still' : undefined}>
+            <SwipeToReply enabled onReply={() => {}}>
+              <Text testID="swiped">Bring water</Text>
+            </SwipeToReply>
+          </RevealLife.Provider>
         )
-      pan.onUpdate({ translationX: 40 })
-      await step(40)
-      expect(x()).equals(40)
-      pan.onFinalize()
-      await watchUntil(x, () => x() < 35)
-      const at = x()
-      pan.onUpdate({ translationX: 10 })
-      await step(40)
-      expect(x(), 'from where it was').within(10, at + 10.5)
-      pan.onFinalize()
-      const back = await watch(x, 400)
-      falls(back.filter(one => one > 0))
-      expect(back.at(-1)).equals(0)
-    })
+        const node = get('swiped')
+        interface Fiber {
+          memoizedProps?: { gesture?: { config: Pan } }
+          return?: Fiber
+        }
+        interface Pan {
+          onUpdate: (event: { translationX: number }) => void
+          onFinalize: () => void
+        }
+        const key = Object.keys(node).find(name =>
+          name.startsWith('__reactFiber')
+        )!
+        let fiber = (node as unknown as Record<string, Fiber | undefined>)[key]
+        while (fiber != null && fiber.memoizedProps?.gesture == null)
+          fiber = fiber.return
+        const pan = fiber!.memoizedProps!.gesture!.config
+        const x = (): number =>
+          Number(
+            /translateX\((-?[\d.]+)px\)/.exec(
+              node.parentElement!.style.transform
+            )?.[1]
+          )
+        pan.onUpdate({ translationX: 40 })
+        await step(40)
+        expect(x()).equals(40)
+        pan.onFinalize()
+        await watchUntil(x, () => x() < 35)
+        const at = x()
+        pan.onUpdate({ translationX: 10 })
+        await step(40)
+        expect(x(), 'from where it was').within(10, at + 10.5)
+        pan.onFinalize()
+        const back = await watch(x, 400)
+        falls(back.filter(one => one > 0))
+        expect(back.at(-1)).equals(0)
+      })
   })
 
   describe('attachments', () => {

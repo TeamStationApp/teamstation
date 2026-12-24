@@ -164,7 +164,7 @@ export function ChatHistoryList<T>(
 }
 
 /** How long the end takes to a step of the composer band, and the most one is. */
-const STEP_MS = 100
+const STEP_MS = 180
 const STEP_MOST = 160
 
 /** The scroll view's inset already holds the composer and the keyboard. */
