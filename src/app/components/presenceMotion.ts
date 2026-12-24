@@ -103,6 +103,43 @@ export const FADE_OUT = FadeOut.duration(FADE_OUT_MS).reduceMotion(
   ReduceMotion.Never
 )
 
+/**
+ * A `Reveal`'s `onGone` for a row of a virtualized list, called with the
+ * row's key. With Reduce Motion on a `Reveal` says it has gone as its fade
+ * starts, and a list whose row is dropped then moves the row's place away
+ * under what still fades: the row is dropped once the fade is over.
+ */
+export function useGoneRow(drop: (key: string) => void): (key: string) => void {
+  const reduced = useMotionPreference(true)
+  const latest = useRef(drop)
+  latest.current = drop
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>())
+  useEffect(() => {
+    const held = timers.current
+    return () => {
+      for (const timer of held) clearTimeout(timer)
+    }
+  }, [])
+  return useCallback(
+    key => {
+      if (!reduced) {
+        latest.current(key)
+        return
+      }
+      const timer = setTimeout(
+        () => {
+          timers.current.delete(timer)
+          latest.current(key)
+        },
+        // A few frames more, for a fade that started late.
+        FADE_OUT_MS + 50
+      )
+      timers.current.add(timer)
+    },
+    [reduced]
+  )
+}
+
 const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
   ReduceMotion.Never
 )

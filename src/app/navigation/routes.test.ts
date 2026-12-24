@@ -413,6 +413,7 @@ describe('addresses', function () {
         { name: 'seasonSettings', seasonId: 'szn_1' },
         '/seasons/szn_1/settings'
       ],
+      [{ name: 'seasonPlayers', seasonId: 'szn_1' }, '/seasons/szn_1/players'],
       [
         { name: 'createSeason', leagueId: 'lea_1' },
         '/create/season?league=lea_1'
@@ -443,7 +444,12 @@ describe('addresses', function () {
       expect(routePath(route), path).equals(path)
       expect(roundTrip(route), path).deep.equals(route)
     }
-    for (const name of ['season', 'seasonSettings', 'createSeason'])
+    for (const name of [
+      'season',
+      'seasonSettings',
+      'seasonPlayers',
+      'createSeason'
+    ])
       expect(isCreationRoute({ name }), name).equals(true)
     // Its dates are a row of its settings: their old address opens them.
     expect(parseRoute('/seasons/szn_1/settings/time-frame')).deep.equals({
@@ -458,6 +464,7 @@ describe('addresses', function () {
     // Only a season's id: anything else is no season address.
     expect(parseRoute('/seasons/abc123')).deep.equals({ name: 'home' })
     expect(parseRoute('/seasons/abc123/settings')).deep.equals({ name: 'home' })
+    expect(parseRoute('/seasons/abc123/players')).deep.equals({ name: 'home' })
     expect(parseRoute('/seasons')).deep.equals({ name: 'home' })
     expect(parseRoute('/create/season', '?league=')).deep.equals({
       name: 'createGroup',
