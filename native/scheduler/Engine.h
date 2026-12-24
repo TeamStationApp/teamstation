@@ -754,9 +754,10 @@ struct SolveResult {
 
 // ------------------------------------------------------------- the session
 
-// What a build's solves are for. The targets and placement solves pause at
-// the session's time limit; a cause solve never does.
-enum class Stage { Targets, Placement, Cause };
+// What a build's solves are for. Every solve pauses at the session's time
+// limit but a cause's, which never does. The last two before it only better
+// a placement whose games are all placed.
+enum class Stage { Targets, Placement, BookedOver, FieldPriority, Cause };
 
 // The answer to a pause at the time limit.
 enum class Decision { Continue, Use, Cancel };
@@ -769,12 +770,13 @@ struct Reporter {
   std::function<Decision()> decide;
 };
 
-// What a phase event tells beside its time: the model's size, or the
-// division a cause is for.
+// What a phase event tells beside its time: the model's size, the division a
+// cause is for, or that the phase ended before its solve did.
 struct PhaseDetail {
   int64_t columns = -1;
   int64_t rows = -1;
   std::string divisionName;
+  bool unfinished = false;
 };
 
 // One build's clock, events and time limit. The limit is one deadline,
@@ -801,10 +803,14 @@ class Session {
   // first after a use.
   void startSolve();
   bool due() const { return deadline_ >= 0 && now() >= deadline_; }
-  // Emits the limit event and waits for the answer.
-  Decision pause(Stage stage, std::optional<int> bestGames, int boundGames);
+  // Emits the limit event and waits for the answer. `prioritiesWait`: the
+  // field priorities are still to come, and using the schedule skips them.
+  Decision pause(Stage stage, std::optional<int> bestGames, int boundGames,
+                 bool prioritiesWait = false);
   // Moves the deadline `ms` later: the time a solve started again lost.
   void giveBack(double ms) { deadline_ += ms; }
+  // Moves the deadline, where it is sooner, to `ms` from now.
+  void leave(double ms);
   // The solves' time so far, less the time spent paused.
   double solvedMs() const;
   // Milliseconds left before the deadline; 0 when it is gone or not set.
@@ -851,13 +857,15 @@ struct Limits {
   int gameColumns = 0;
   // The most games an objective bound allows.
   std::function<int(double)> boundGames;
+  // As `Session::pause`'s.
+  bool prioritiesWait = false;
 };
 
 // Solves a model; a stand-in lets tests answer as a solver would.
 using Solver = std::function<SolveResult(const Model&, const Limits&)>;
-// HiGHS on this thread. With a session, the targets and placement solves
-// report their progress and pause at its deadline instead of HiGHS's time
-// limit. HiGHS calls nothing back during some steps, so it stops itself just
+// HiGHS on this thread. With a session, every solve but a cause's pauses at
+// its deadline instead of HiGHS's time limit, and the targets and placement
+// ones report their progress. HiGHS calls nothing back during some steps, so it stops itself just
 // after that deadline, what the step had done lost, but never sooner than
 // `cutLeastMs` after it starts or goes on.
 constexpr double kCutLeastMs = 6000;
@@ -880,8 +888,9 @@ struct ExactOptions {
   double causeBudgetMs = 30'000;
   int64_t maxColumns = 400'000;
   std::function<double()> now;  // milliseconds; defaults to a steady clock
-  // With one, its deadline governs every solve (causes get what is left,
-  // at least kCauseMinimumMs each), and the phases are reported to it.
+  // With one, its deadline governs every solve, and the phases are reported
+  // to it. The causes get what was left once the games were placed, whatever
+  // the solves that better the placement took, at least kCauseMinimumMs each.
   Session* session = nullptr;
 };
 

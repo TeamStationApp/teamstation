@@ -2505,4 +2505,84 @@ describe('the C++ engine: field priorities', function () {
       sea_12u: 'fld_north'
     })
   })
+
+  it('paused in the priorities: every game placed, going on to the same fields, used once and said', async function () {
+    // Three Saturdays of six slots a field for the 24 games of two divisions.
+    const long = hoursOn([6], '08:00', '18:00')
+    const teams = (id: string): string[] =>
+      Array.from({ length: 8 }, (_, i) => `tem_${id}_${i}`)
+    const league = (
+      id: string,
+      fieldRanks: Record<string, number>
+    ): EngineInput['divisions'][number] =>
+      division(
+        {
+          fieldIds: ['fld_north', 'fld_south'],
+          regularGames: 3,
+          startsOn: '2027-03-06',
+          endsOn: '2027-03-20',
+          windows: [{ from: '2027-03-06', hours: long }],
+          fieldRanks
+        },
+        { id, name: id, participants: teams(id) }
+      )
+    const wide = (id: string): EngineInput['fields'][number] =>
+      field({
+        id,
+        name: id,
+        availability: { ...field().availability, hours: long }
+      })
+    const request = input({
+      divisions: [
+        league('sea_10u', { fld_north: 50, fld_south: 10 }),
+        league('sea_12u', { fld_north: 40, fld_south: 30 })
+      ],
+      fields: [wide('fld_north'), wide('fld_south')]
+    })
+    const northern = ({ options: [best] }: Built): number =>
+      best.games.filter(
+        game => game.divisionId === 'sea_10u' && game.fieldId === 'fld_north'
+      ).length
+    const free = await build(request)
+    expect(free.options[0].games).length(24)
+    expect(northern(free)).equals(12)
+    // No time at all: every check of the solver's is a limit.
+    const answered = async (
+      used: boolean
+    ): Promise<{ built: Built; events: EngineEvent[] }> => {
+      const events: EngineEvent[] = []
+      const result = await buildSchedule(
+        { input: request, limitMs: 0 },
+        {
+          onProgress: event => events.push(event),
+          onLimit: ({ stage }) =>
+            used && stage === 'fieldPriority' ? 'use' : 'continue'
+        }
+      )
+      if (result.kind !== 'options') throw new Error(result.message)
+      return { built: result, events }
+    }
+    const asked = (events: EngineEvent[]): EngineLimit[] =>
+      events.flatMap(event =>
+        event.kind === 'limit' && event.stage === 'fieldPriority' ? [event] : []
+      )
+    const unfinished = (events: EngineEvent[]): string[] =>
+      events.flatMap(event =>
+        event.kind === 'phase' && event.detail?.unfinished === true
+          ? [event.phase]
+          : []
+      )
+    const going = await answered(false)
+    expect(going.built.options[0].games).length(24)
+    expect(northern(going.built)).equals(12)
+    expect(asked(going.events).length).greaterThan(0)
+    for (const limit of asked(going.events))
+      expect(limit).include({ bestGames: 24, boundGames: 24 })
+    expect(unfinished(going.events)).deep.equals([])
+    const used = await answered(true)
+    expect(used.built.options[0].games).length(24)
+    expect(used.built.provenOptimal).equals(true)
+    expect(asked(used.events)).length(1)
+    expect(unfinished(used.events)).deep.equals(['fieldPriority'])
+  })
 })
