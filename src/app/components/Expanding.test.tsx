@@ -10,7 +10,8 @@ import {
   MOST_EASED,
   useBulkChanges,
   useKept,
-  useKeptChildren
+  useKeptChildren,
+  useReorders
 } from './Expanding'
 import {
   easeInOutCubic,
@@ -449,6 +450,26 @@ describe('a list that keeps what it lost while it collapses', function () {
     // The same items again is no change.
     await draw(<List items={['c', 'b', 'a']} />)
     expect(bulk).eq(2)
+  })
+
+  it('counts a change of order among the items that stay, and none for one that comes or goes', async function () {
+    let reorders = -1
+    function List({ items }: { items: string[] }): null {
+      reorders = useReorders(items)
+      return null
+    }
+    await draw(<List items={['a', 'b', 'c']} />)
+    expect(reorders).eq(0)
+    await draw(<List items={['a', 'c']} />)
+    await draw(<List items={['d', 'a', 'c']} />)
+    expect(reorders).eq(0)
+    await draw(<List items={['d', 'c', 'a']} />)
+    expect(reorders).eq(1)
+    // The same order again, and a move beside one that goes.
+    await draw(<List items={['d', 'c', 'a']} />)
+    expect(reorders).eq(1)
+    await draw(<List items={['a', 'c']} />)
+    expect(reorders).eq(2)
   })
 
   it('keys children by their own keys, or by place', async function () {

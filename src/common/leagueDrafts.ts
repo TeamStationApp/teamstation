@@ -53,6 +53,8 @@ export interface DraftBoard extends DraftSummary, DraftRatings {
   teams: DraftTeam[]
   picks: DraftPick[]
   unavailablePlayerIds?: string[]
+  /** Those of them who stand picked in another draft of the season. */
+  pickedElsewhere?: Array<{ userId: string; draft: SeasonRef }>
   nextTeamId: string | null
   mappings: DraftMetricMapping[]
 }

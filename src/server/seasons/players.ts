@@ -1,8 +1,14 @@
 import { type Kysely, type RawBuilder, sql, type Transaction } from 'kysely'
 
 import { badRequest, conflict, notFound } from '../../common/errors'
-import type { SeasonPlayer, SeasonPlayerPage } from '../../common/seasons'
+import type {
+  SeasonPlayer,
+  SeasonPlayerPage,
+  SeasonRef
+} from '../../common/seasons'
+import { lockPlayerEdits } from '../admin/people'
 import type { Actor } from '../auth/sessions'
+import { lockKeys } from '../db/advisoryLocks'
 import type { Database } from '../db/database'
 import { readerNaming } from '../groups/playerNamePrivacy'
 import { imageUrl } from '../media/imageUrls'
@@ -179,6 +185,101 @@ export async function removeFromSeason(
         and user_id in (select id from accounts)
       returning user_id`.execute(trx)
   return rows.length > 0
+}
+
+/**
+ * Taken by whatever changes who stands picked in a season's drafts, or reads
+ * it to decide a pick: after its draft's row and before the hold on account
+ * merges (`lockPlayerEdits`), so two drafts picking at once queue here and
+ * never wait on each other's rows.
+ */
+export async function lockSeasonPicks(
+  trx: Transaction<Database>,
+  seasonId: string
+): Promise<void> {
+  await lockKeys(trx, ['season-picks:' + seasonId])
+}
+
+/**
+ * The draft of the season each of these people stands picked in, by the ids
+ * they were asked by and whichever account the pick was made under; the
+ * earliest pick's, where there are two. `exceptDraftId`'s own picks are left
+ * out. A pick stands until it is undone, published or not.
+ */
+export async function pickedInSeason(
+  db: Kysely<Database>,
+  seasonId: string,
+  userIds: readonly string[],
+  exceptDraftId?: string
+): Promise<Map<string, SeasonRef>> {
+  if (userIds.length === 0) return new Map()
+  const { rows } = await sql<{ asked: string; id: string; name: string }>`
+    with recursive ${accountsOf(userIds)}
+    select distinct on (a.asked) a.asked, d.id, d.name from accounts a
+      join draft_picks k on k.player_id = a.id and k.undone_at is null
+      join league_drafts d on d.id = k.draft_id
+      where d.season_id = ${seasonId}
+        and d.id is distinct from ${exceptDraftId ?? null}
+      order by a.asked, k.created_at, d.id`.execute(db)
+  return new Map(rows.map(({ asked, id, name }) => [asked, { id, name }]))
+}
+
+/**
+ * Gives the season's claim on a player whose pick was undone to the earliest
+ * pick of theirs that still stands without one, which only drafts made
+ * before a season shared its picks, or a merge of accounts, leave.
+ */
+export async function passClaim(
+  trx: Transaction<Database>,
+  seasonId: string,
+  playerId: string
+): Promise<void> {
+  await sql`
+    with recursive ${accountsOf([playerId])},
+    standing as (
+      select k.draft_id, k.id, k.created_at, k.season_id from accounts a
+        join draft_picks k on k.player_id = a.id and k.undone_at is null
+        join league_drafts d on d.id = k.draft_id
+        where d.season_id = ${seasonId}
+    )
+    update draft_picks k set season_id = ${seasonId}
+      from (
+        select draft_id, id from standing
+          where not exists (select 1 from standing where season_id is not null)
+          order by created_at, draft_id, id limit 1
+      ) next
+      where k.draft_id = next.draft_id and k.id = next.id`.execute(trx)
+}
+
+/**
+ * Takes somebody added straight to the season out of it, as its page's Remove
+ * does. Refused while a draft of the season has them picked, or while a team
+ * of it has them; nothing is done for somebody who is not in it.
+ */
+export async function takeOutOfSeason(
+  trx: Transaction<Database>,
+  seasonId: string,
+  userId: string
+): Promise<void> {
+  await lockSeasonPicks(trx, seasonId)
+  await lockPlayerEdits(trx)
+  const draft = (await pickedInSeason(trx, seasonId, [userId])).get(userId)
+  if (draft != null) {
+    const { state } = await trx
+      .selectFrom('league_drafts')
+      .select('state')
+      .where('id', '=', draft.id)
+      .executeTakeFirstOrThrow()
+    // A published draft's picks can no longer be undone.
+    throw conflict(
+      state === 'published'
+        ? `Picked in ${draft.name}, which is published`
+        : `Picked in ${draft.name}. Undo that pick first`
+    )
+  }
+  if (await removeFromSeason(trx, seasonId, userId)) return
+  if ((await inSeason(trx, seasonId, [userId])).has(userId))
+    throw conflict('Remove them from their team instead')
 }
 
 /** The season's teams each of these people plays on, by team name. */
