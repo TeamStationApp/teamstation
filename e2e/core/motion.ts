@@ -399,8 +399,18 @@ export function analyzeMotion(
         }
         // A scale moves every edge while what holds it may move as well: its
         // size alone says how far on it is.
+        const grew = (k: number, size: 2 | 3): number =>
+          (series[k]?.[size] ?? 0) - (series[k - 1]?.[size] ?? 0)
+        // One laid out again takes its new size in one step.
         const scales =
-          Math.abs(b[2] - a[2]) > 0.5 && Math.abs(b[3] - a[3]) > 0.5
+          Math.abs(grew(i, 2)) > 0.5 &&
+          Math.abs(grew(i, 3)) > 0.5 &&
+          [i - 1, i + 1].some(
+            k =>
+              series[k] !== undefined &&
+              series[k - 1] !== undefined &&
+              Math.sign(grew(k, 2)) === Math.sign(grew(i, 2))
+          )
         // How much of the whole move this step was, and the time since it was
         // last drawn anew (moved, either way, or mounted): the steps the same
         // way on either side of it, past as many repeated positions.
