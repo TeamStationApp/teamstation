@@ -912,9 +912,8 @@ export function ConversationScreen(
   const draftSent = (): void => {
     if (!followsNewest()) return
     sentUntil.current = Date.now() + SENT_MS
-    if (!reducedNow.current) keyboard.easeEnd?.()
     // The phones' list pads its own end (`onComposerLayout`).
-    else if (!managesEndInset) setHeldEnd(contentBottom)
+    if (reducedNow.current && !managesEndInset) setHeldEnd(contentBottom)
   }
   const endedAt = useRef(contentBottom)
   useLayoutEffect(() => {

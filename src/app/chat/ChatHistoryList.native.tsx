@@ -22,11 +22,10 @@ import {
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
-import { scheduleOnUI } from 'react-native-worklets'
 
 // A phone-only module, so it takes the phone's owner by name.
 import { useKeyboardControllerOwner } from '../components/keyboardControllerOwner.native'
-import { SENT_MS } from './chatHistoryChange'
+import { useMotionPreference } from '../components/useMotionPreference'
 import type {
   ChatHistoryHandle,
   ChatHistoryKeyboard,
@@ -164,6 +163,10 @@ export function ChatHistoryList<T>(
   )
 }
 
+/** How long the end takes to a step of the composer band, and the most one is. */
+const STEP_MS = 100
+const STEP_MOST = 160
+
 /** The scroll view's inset already holds the composer and the keyboard. */
 const noEndPadding = (): number => 0
 
@@ -217,14 +220,15 @@ export function useChatHistoryKeyboard(
       heldInset.value = null
     }
   }, [options.attachmentHandoff, heldInset])
-  // What is left of the room a sent draft gave up, easing away.
-  const closing = useSharedValue(0)
-  const easesUntil = useRef(0)
-  const band = useRef<number | undefined>(undefined)
+  // Each step of the band's height comes through JS, and the first of them
+  // late, with the render that made it: the end goes to each on the UI thread.
+  const reduced = useMotionPreference(true)
+  const band = useSharedValue<number | null>(null)
+  const last = useRef<number | undefined>(undefined)
   const endInset = useDerivedValue(
     () =>
       heldInset.value ??
-      contentInsetEndAdjustment.value + clearance.value + closing.value
+      (band.value ?? contentInsetEndAdjustment.value) + clearance.value
   )
   const scrollTarget = useRef<ChatHistoryHandle | null>(null)
   const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({
@@ -251,25 +255,17 @@ export function useChatHistoryKeyboard(
       holdingInset.current = true
       heldInset.value = contentInsetEndAdjustment.value + clearance.value
     },
-    easeEnd: () => {
-      easesUntil.current = Date.now() + SENT_MS
-    },
     onComposerLayout: event => {
       // The drawer replaces the keyboard inset already held by the scroll view.
       if (holdingInset.current) return
       const { height } = event.nativeEvent.layout
-      const gone = (band.current ?? height) - height
-      band.current = height
-      if (gone > 0 && Date.now() < easesUntil.current) {
-        // The emptied field's one step: the band closes the rest eased.
-        easesUntil.current = 0
-        const timing = eased(220)
-        scheduleOnUI(() => {
-          'worklet'
-          closing.value += gone
-          closing.value = withTiming(0, timing)
-        })
-      }
+      const from = last.current
+      last.current = height
+      // The drawer's own height takes the keyboard's place, at once.
+      const steps =
+        !reduced && from != null && Math.abs(height - from) <= STEP_MOST
+      if (height === from) return
+      band.value = steps ? withTiming(height, eased(STEP_MS)) : height
       onComposerLayout(event)
     },
     listProps: {

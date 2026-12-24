@@ -26,6 +26,7 @@ describe('native virtualized chat history', function () {
   const providers: Array<{ enabled: boolean }> = []
   let listProps: Record<string, unknown> = {}
   const calls: string[] = []
+  const motion = { reduced: false }
   const eased: Array<{ from: number; to: number; duration: number }> = []
   const endInset = (): number =>
     (listProps.contentInsetEndAdjustment as { value: number }).value
@@ -105,10 +106,8 @@ describe('native virtualized chat history', function () {
         return to
       }
     })
-    stand('react-native-worklets', {
-      scheduleOnUI: (work: () => void) => {
-        work()
-      }
+    stand('../components/useMotionPreference', {
+      useMotionPreference: () => motion.reduced
     })
     stand('./chatMotion', { eased: (duration: number) => ({ duration }) })
     stand('react-native-keyboard-controller', {
@@ -277,22 +276,31 @@ describe('native virtualized chat history', function () {
     expect(calls.includes('composer layout')).equals(true)
   })
 
-  it('eases the room a sent draft gives up, and follows any other band as it is', async function () {
+  it('takes each step of the composer’s band on the UI thread, and a drawer at once', async function () {
     const { element, state } = harness()
     await mount(element)
     const keyboard = state.keyboard.current!
-    keyboard.onComposerLayout(layoutOf(200))
-    keyboard.onComposerLayout(layoutOf(150))
-    expect(eased).deep.equals([])
-    keyboard.easeEnd!()
-    keyboard.onComposerLayout(layoutOf(180))
-    expect(eased, 'one that grows').deep.equals([])
     keyboard.onComposerLayout(layoutOf(60))
-    // Drawn with all it gave up, on top of the band's own, and then without.
-    expect(eased).deep.equals([{ from: 156 + 120, to: 0, duration: 220 }])
-    expect(endInset()).equals(156)
+    expect(eased, 'the first measure').deep.equals([])
+    expect(endInset()).equals(160)
+    keyboard.onComposerLayout(layoutOf(118))
+    keyboard.onComposerLayout(layoutOf(100))
+    expect(eased).deep.equals([
+      { from: 160, to: 118, duration: 100 },
+      { from: 218, to: 100, duration: 100 }
+    ])
+    expect(endInset()).equals(200)
     expect(calls.at(-1)).equals('composer layout')
     eased.length = 0
+    keyboard.onComposerLayout(layoutOf(400))
+    expect(eased).deep.equals([])
+    expect(endInset()).equals(500)
+    motion.reduced = true
+    await mount(harness({}).element)
+    keyboard.onComposerLayout(layoutOf(400))
+    state.keyboard.current!.onComposerLayout(layoutOf(350))
+    expect(eased).deep.equals([])
+    motion.reduced = false
   })
 
   it('releases an Android source-panel handoff after the controller delivers its last animation frame', async function () {

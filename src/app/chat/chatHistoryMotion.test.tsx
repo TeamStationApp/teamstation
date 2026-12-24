@@ -290,10 +290,14 @@ describe('chat history motion', () => {
       await send()
       expect(page.place('msg_20')).closeTo(from, 1)
       await page.update({ messages: posts(21) })
-      const seenAt = await watch(() => ({
-        opacity: fade(),
-        at: page.place('msg_20')
-      }))
+      let faded = false
+      const seenAt = await watchUntil(
+        () => {
+          faded ||= fade() < 0.1
+          return { opacity: fade(), at: page.place('msg_20') }
+        },
+        () => faded && fade() === 1
+      )
       for (const { opacity, at } of seenAt)
         if (opacity > 0.02 && opacity < 0.98)
           expect(
