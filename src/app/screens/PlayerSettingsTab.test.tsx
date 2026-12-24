@@ -883,6 +883,11 @@ describe('a player’s settings form, when its read fails', function () {
   }
   const retry = (): HTMLElement | null =>
     document.querySelector('[role="button"][aria-label="Try again"]')
+  /** The view that says it is loading. */
+  const loadingLine = (): HTMLElement | undefined =>
+    [...document.querySelectorAll<HTMLElement>('div')].find(
+      node => node.childElementCount === 0 && node.textContent === LOADING
+    )
   const formShown = (): boolean =>
     document.querySelector('[aria-label="Jersey number"]') != null
 
@@ -1525,5 +1530,125 @@ describe('a player’s settings form, when its read fails', function () {
     } finally {
       Reflect.deleteProperty(proto, 'getBoundingClientRect')
     }
+  })
+
+  it('S15 tells its page of Try again on the form’s own error too, as it reads the roster again', async function () {
+    const { client, asked, answer } = waitingClient()
+    let retried = 0
+    await render(
+      <PlayerSettingsTab
+        client={client}
+        teamId="t1"
+        userId={userIdOfGumbo(7)}
+        onRetry={() => {
+          retried++
+        }}
+      />
+    )
+    await answer('roster', outOfTries())
+    expect(retried).equals(0)
+    await press('Try again')
+    expect(retried).equals(1)
+    expect(asked('roster')).equals(2)
+  })
+
+  it('S16 tells its page while its error with Try again is on show, and once it is not', async function () {
+    const { client, answer } = waitingClient()
+    const told: boolean[] = []
+    const failing = (): boolean | undefined => told.at(-1)
+    await render(
+      <PlayerSettingsTab
+        client={client}
+        teamId="t1"
+        userId={userIdOfGumbo(7)}
+        onFailing={now => {
+          told.push(now)
+        }}
+      />
+    )
+    expect(failing()).equals(false)
+    await answer('roster', outOfTries())
+    expect(failing()).equals(true)
+    await press('Try again')
+    expect(failing()).equals(false)
+    // A refusal has no Try again.
+    await answer('roster', forbidden())
+    expect(text()).includes(CANNOT_LOAD)
+    expect(failing()).equals(false)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <PlayerSettingsTab
+            client={client}
+            teamId="t1"
+            userId={userIdOfGumbo(7)}
+            access="failed"
+            onFailing={now => {
+              told.push(now)
+            }}
+          />
+        </ThemeProvider>
+      )
+    })
+    expect(failing()).equals(true)
+    await act(async () => {
+      root!.render(<></>)
+    })
+    expect(failing()).equals(false)
+  })
+
+  it('S12 reads nothing while it is asked whether the viewer may, says so when that fails, and keeps its card once they may', async function () {
+    const { client, asked, answer } = waitingClient()
+    let retried = 0
+    const show = async (access?: 'asking' | 'failed'): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <PlayerSettingsTab
+              client={client}
+              teamId="t1"
+              userId={userIdOfGumbo(7)}
+              access={access}
+              onRetry={() => {
+                retried++
+              }}
+            />
+          </ThemeProvider>
+        )
+      })
+      await wait(300)
+    }
+    await render(<></>)
+    await show('asking')
+    expect(text()).equals(LOADING)
+    await show('failed')
+    expect(text()).equals(`${CANNOT_LOAD}Try again`)
+    await press('Try again')
+    expect(retried).equals(1)
+    expect(asked('roster')).equals(0)
+    await show('asking')
+    expect(text()).equals(LOADING)
+    const card = loadingLine()
+    await show()
+    expect(text()).equals(LOADING)
+    expect(loadingLine()).equals(card)
+    expect(asked('roster')).equals(1)
+    await answer('roster', [jordan])
+    await wait(300)
+    expect(formShown()).equals(true)
+
+    // Asked again over the form: it goes, and what was typed goes with it.
+    await type('Jersey number', '14')
+    await show('asking')
+    expect(text()).equals(LOADING)
+    expect(asked('roster')).equals(1)
+    await show()
+    expect(asked('roster')).equals(2)
+    await answer('roster', [jordan])
+    await wait(300)
+    expect(
+      document.querySelector<HTMLInputElement>('[aria-label="Jersey number"]')
+        ?.value
+    ).equals('4')
   })
 })

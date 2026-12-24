@@ -54,14 +54,15 @@ function waitAfter(error: unknown, waits: number): number | undefined {
  * Reads at once, and again after 1, 2 and 4 seconds while the failure is one
  * that asking again may mend (`isTransient`). Tells `loaded` or `failed`, once
  * between them, how it ended. The function returned stops it: the wait is
- * dropped, and so is an answer still on its way.
+ * dropped, and so is an answer still on its way. With `once`, the first
+ * failure is the end.
  */
 export function readWithRetry<T>(
   read: () => Promise<T>,
   told: { loaded: (value: T) => void; failed: (error: unknown) => void },
-  options: { clock?: RetryClock; random?: () => number } = {}
+  options: { clock?: RetryClock; random?: () => number; once?: boolean } = {}
 ): () => void {
-  const { clock = realClock, random = Math.random } = options
+  const { clock = realClock, random = Math.random, once = false } = options
   const startedAt = clock.now()
   let timer: unknown
   let waits = 0
@@ -75,7 +76,7 @@ export function readWithRetry<T>(
       },
       (error: unknown) => {
         if (stopped) return
-        const least = waitAfter(error, waits)
+        const least = once ? undefined : waitAfter(error, waits)
         const wait = least == null ? undefined : least * (1 + random() * JITTER)
         if (wait == null || clock.now() - startedAt + wait > LAST_TRY_MS) {
           told.failed(error)

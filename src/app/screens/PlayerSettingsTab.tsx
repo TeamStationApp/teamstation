@@ -26,6 +26,7 @@ import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 import { readWithRetry } from '../retryRead'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { PlayerCannotLoad } from './PlayerCannotLoad'
 
 export interface PlayerSettingsTabProps {
   client: TeamStationClient
@@ -55,6 +56,19 @@ export interface PlayerSettingsTabProps {
    * place in that same render (`useMovedTransition`).
    */
   onArranged?: () => void
+  /**
+   * Whether the viewer may read the player at all is still being asked, or
+   * could not be: it reads nothing and draws no form, only the loading card
+   * or the error. Absent once they may.
+   */
+  access?: 'asking' | 'failed'
+  /**
+   * Told of every Try again, whether `access` had failed or the form's own
+   * read: the page reads again whatever it failed to read itself.
+   */
+  onRetry?: () => void
+  /** Whether its error with Try again is on show, told as that changes. */
+  onFailing?: (failing: boolean) => void
 }
 
 /** What the form starts from: a roster entry, or the person away from one. */
@@ -110,7 +124,8 @@ const panelKey = (panel: Panel): string => String(panel.key)
  * (`readWithRetry`); when that does not help, the tab says so and offers Try
  * again. Each read that lands draws a form of its own, so nothing typed or
  * read for one player, or under one right to read it, is left in the next:
- * once anything else is asked for, the form is gone in that same render.
+ * once anything else is asked for, or whether the viewer may read it is
+ * (`access`), the form is gone in that same render.
  */
 export function PlayerSettingsTab(
   props: PlayerSettingsTabProps
@@ -121,21 +136,26 @@ export function PlayerSettingsTab(
     userId,
     fullNames = true,
     onSaved,
-    onArranged
+    onArranged,
+    access,
+    onRetry,
+    onFailing
   } = props
   const styles = getStyles(useTheme())
+  const allowed = access == null
 
   const [tries, setTries] = useState(0)
   const asked = useMemo(
-    () => ({ client, teamId, userId, fullNames, tries }),
-    [client, teamId, userId, fullNames, tries]
+    () => ({ client, teamId, userId, fullNames, tries, allowed }),
+    [client, teamId, userId, fullNames, tries, allowed]
   )
   const [answer, setAnswer] = useState<Answer | undefined>(undefined)
   const arranged = useRef(onArranged)
   arranged.current = onArranged
 
   useEffect(() => {
-    const { client, teamId, userId, fullNames } = asked
+    const { client, teamId, userId, fullNames, allowed } = asked
+    if (!allowed) return
     const land = (status: Answer['status'], entry?: Saved): void => {
       setAnswer({ asked, status, entry })
       arranged.current?.()
@@ -170,7 +190,16 @@ export function PlayerSettingsTab(
   // What is drawn follows from what was asked, in the render that asks it: a
   // form never stands a moment longer under another player or right.
   const now = answer?.asked === asked ? answer : undefined
-  const status = now?.status ?? 'loading'
+  const status = access === 'failed' ? 'failed' : (now?.status ?? 'loading')
+  const failing = status === 'failed'
+  const tellFailing = useRef(onFailing)
+  tellFailing.current = onFailing
+  useEffect(() => {
+    tellFailing.current?.(failing)
+    return () => {
+      tellFailing.current?.(false)
+    }
+  }, [failing])
   const [panels, setPanels] = useState<Panel[]>([
     { key: 0, status, still: false }
   ])
@@ -214,24 +243,23 @@ export function PlayerSettingsTab(
               <Text style={styles.muted}>{lstrings.player_loading}</Text>
             </Card>
           ) : (
-            <Card style={styles.form}>
-              <Text accessibilityRole="alert" style={styles.error}>
-                {item.status === 'missing'
+            <PlayerCannotLoad
+              message={
+                item.status === 'missing'
                   ? lstrings.player_settings_not_on_team
-                  : lstrings.player_settings_cannot_load}
-              </Text>
-              {item.status === 'failed' && (
-                <Button
-                  label={lstrings.common_retry}
-                  accessibilityLabel={lstrings.common_retry}
-                  kind="secondary"
-                  onPress={() => {
-                    setTries(count => count + 1)
-                    onArranged?.()
-                  }}
-                />
-              )}
-            </Card>
+                  : lstrings.player_settings_cannot_load
+              }
+              onRetry={
+                item.status !== 'failed'
+                  ? undefined
+                  : () => {
+                      onRetry?.()
+                      if (access != null) return
+                      setTries(count => count + 1)
+                      onArranged?.()
+                    }
+              }
+            />
           )}
         </Reveal>
       ))}

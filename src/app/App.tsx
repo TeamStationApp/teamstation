@@ -29,6 +29,7 @@ import type {
   TeamSummary
 } from '../common/api'
 import { asTeamSummary } from '../common/api'
+import { isRefusal } from '../common/errors'
 import { GameSocket, type ScreenScope } from '../common/gameSocket'
 import type { GroupRef } from '../common/groupCreation'
 import { isUmpireNotice } from '../common/notifications'
@@ -193,6 +194,7 @@ import {
 } from './push/notificationAskContext'
 import { NotificationAskHost } from './push/NotificationAskHost'
 import { GameReplayScreen } from './replay/GameReplayScreen'
+import { readWithRetry } from './retryRead'
 import { ScoreboardOverrideScreen } from './scoreboard/ScoreboardOverrideScreen'
 import { ScoreGameScreen } from './scoreboard/ScoreGameScreen'
 import { ScoringScreen } from './scoring/ScoringScreen'
@@ -974,14 +976,17 @@ function Shell(props: AppProps): React.ReactElement {
     client: TeamStationClient
     revision: number
     roles: MyRoles
+    /** Not an answer: the tries ran out, and these are no roles. */
+    failed: boolean
   }>()
-  const myRoles =
+  const roleAnswer =
     roleSnapshot != null &&
     roleSnapshot.actor === signedInAs &&
     roleSnapshot.client === client &&
     roleSnapshot.revision === roleRevision
-      ? roleSnapshot.roles
+      ? roleSnapshot
       : undefined
+  const myRoles = roleAnswer?.roles
   useEffect(() => {
     const visit = scoringVisit.current
     if (visit != null && visit.actor !== signedInAs) {
@@ -1376,30 +1381,24 @@ function Shell(props: AppProps): React.ReactElement {
   useEffect(() => {
     setRoleSnapshot(undefined)
     if (signedInAs == null) return
-    let live = true
-    client
-      .myRoles()
-      .then(roles => {
-        if (live)
-          setRoleSnapshot({
-            actor: signedInAs,
-            client,
-            revision: roleRevision,
-            roles
-          })
+    const land = (roles: MyRoles, failed: boolean): void => {
+      setRoleSnapshot({
+        actor: signedInAs,
+        client,
+        revision: roleRevision,
+        roles,
+        failed
       })
-      .catch(() => {
-        if (live)
-          setRoleSnapshot({
-            actor: signedInAs,
-            client,
-            revision: roleRevision,
-            roles: { teams: {}, guardianOf: [] }
-          })
-      })
-    return () => {
-      live = false
     }
+    return readWithRetry(async () => await client.myRoles(), {
+      loaded: roles => {
+        land(roles, false)
+      },
+      // A refusal is an answer: no roles.
+      failed: error => {
+        land({ teams: {}, guardianOf: [] }, !isRefusal(error))
+      }
+    })
   }, [client, signedInAs, roleRevision])
 
   // The session lives in an `HttpOnly` cookie this code cannot read, so the
@@ -3962,7 +3961,9 @@ function Shell(props: AppProps): React.ReactElement {
             scoringRefresh.current?.()
         }}
         roles={myRoles}
+        rolesFailed={roleAnswer?.failed}
         onRolesChanged={refreshRoles}
+        onNotice={notify}
         viewer={
           signedInAs == null ? undefined : { userId: signedInAs, isAdmin }
         }

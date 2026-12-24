@@ -68,9 +68,11 @@ function reading(
   answers: Array<string | Error>,
   {
     random = 0,
-    takesMs = 0
+    takesMs = 0,
+    once
   }: {
     random?: number
+    once?: boolean
     /** How long each try takes to fail. */
     takesMs?: number
   } = {}
@@ -104,7 +106,7 @@ function reading(
         failed.push(error)
       }
     },
-    { clock, random: () => random }
+    { clock, random: () => random, once }
   )
   return { clock, tries, loaded, failed, stop }
 }
@@ -220,6 +222,15 @@ describe('a read asked again', function () {
       await read.clock.advance(60_000)
       expect(read.tries).deep.equals([0, HOUR])
     }
+  })
+
+  it('R11 asked for once only, takes the first failure as the end', async function () {
+    const read = reading([busy(), 'roster'], { once: true })
+    await answered()
+    await read.clock.advance(60_000)
+    expect(read.tries).deep.equals([0])
+    expect(read.failed).to.have.length(1)
+    expect(read.loaded).deep.equals([])
   })
 
   it('R7 stopped, drops its wait, and an answer still on its way, good or bad', async function () {

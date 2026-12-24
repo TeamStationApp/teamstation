@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client'
 
 import { rosterEditFixture } from '../../e2e/fixtures/scoringRosterEditFixture'
 import { TeamStationClient } from '../common/api'
-import { unavailable } from '../common/errors'
+import { forbidden, unavailable } from '../common/errors'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { watchOverscroll } from '../test/overscrollStyle'
@@ -238,7 +238,7 @@ const settingsDrawn = async (
   )
 }
 
-type CountedRead = 'roster' | 'myRoles'
+type CountedRead = 'roster' | 'myRoles' | 'player'
 
 /**
  * Counts one of the client's reads from `arm()` on, and has `fails` (given
@@ -256,11 +256,15 @@ const countReads = (
     CountedRead,
     (...args: unknown[]) => Promise<unknown>
   >
-  const real = { roster: client.roster, myRoles: client.myRoles }
+  const real = {
+    roster: client.roster,
+    myRoles: client.myRoles,
+    player: client.player
+  }
   let armed = false
   let count = 0
   let unanswered = 0
-  for (const name of ['roster', 'myRoles'] as const)
+  for (const name of ['roster', 'myRoles', 'player'] as const)
     client[name] = async function (this: unknown, ...args) {
       if (name === method && armed && fails(++count)) throw error()
       unanswered++
@@ -860,6 +864,115 @@ describe('actual App scoring player Settings return', function () {
       })
     } finally {
       waits.restore()
+      reads.restore()
+    }
+  })
+  it('F3 draws the settings when the role read fails once', async function () {
+    this.timeout(SETTINGS_TEST_MS)
+    const endsAt = performance.now() + SETTINGS_TEST_MS
+    const reads = countReads('myRoles', count => count === 1)
+    try {
+      await withScoringApp(async fixture => {
+        await openEditor()
+        await rosterReady()
+        await reads.arm()
+        const pressedAt = performance.now()
+        await press('Mookie Betts,')
+        await settingsDrawn(fixture, pressedAt, endsAt)
+        expect(reads.count()).equals(2)
+        expect(currentRoute()).includes({ name: 'player', tab: 'settings' })
+      })
+    } finally {
+      reads.restore()
+    }
+  })
+  it('F4 stays on Settings and says they cannot load once the role read keeps failing, and Try again asks afresh', async function () {
+    this.timeout(SETTINGS_TEST_MS)
+    const endsAt = performance.now() + SETTINGS_TEST_MS
+    let failing = true
+    const reads = countReads('myRoles', () => failing)
+    const waits = heldWaits()
+    try {
+      await withScoringApp(async fixture => {
+        await openEditor()
+        await rosterReady()
+        await reads.arm()
+        waits.hold()
+        await press('Mookie Betts,')
+        await triesRunOut(waits)
+        expect(reads.count()).equals(4)
+        expect(waits.held()).equals(false)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 6000))
+        })
+        expect(reads.count()).equals(4)
+        expect(currentRoute()).includes({ name: 'player', tab: 'settings' })
+
+        await press('Try again')
+        await waitFor(() => reads.count() > 4 && !cannotLoad())
+        await triesRunOut(waits)
+        expect(reads.count()).equals(8)
+
+        failing = false
+        const pressedAt = performance.now()
+        await press('Try again')
+        await settingsDrawn(fixture, pressedAt, endsAt)
+        expect(reads.count()).equals(9)
+        expect(currentRoute()).includes({ name: 'player', tab: 'settings' })
+      })
+    } finally {
+      waits.restore()
+      reads.restore()
+    }
+  })
+  it('F5 goes to Videos when the role read is refused, and asks no more', async function () {
+    this.timeout(SETTINGS_TEST_MS)
+    const reads = countReads('myRoles', () => true, forbidden)
+    try {
+      await withScoringApp(async () => {
+        await openEditor()
+        await rosterReady()
+        await reads.arm()
+        await press('Mookie Betts,')
+        await waitFor(
+          () => document.querySelector('[aria-label="Filter videos"]') != null
+        )
+        expect(currentRoute()).includes({ name: 'player' })
+        expect(currentRoute()).not.includes({ tab: 'settings' })
+        // Longer than the first wait of a read that is asked again.
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 1500))
+        })
+        expect(reads.count()).equals(1)
+        expect(cannotLoad()).equals(false)
+      })
+    } finally {
+      reads.restore()
+    }
+  })
+  it('F7 says over the page, in the shell’s notice, that the player could not be read', async function () {
+    this.timeout(SETTINGS_TEST_MS)
+    const endsAt = performance.now() + SETTINGS_TEST_MS
+    const reads = countReads('player', () => true)
+    try {
+      await withScoringApp(async fixture => {
+        await openEditor()
+        await rosterReady()
+        await reads.arm()
+        const pressedAt = performance.now()
+        await press('Mookie Betts,')
+        const toasts = (): Array<string | null> =>
+          [...document.querySelectorAll('[data-testid="notice-toast"]')].map(
+            toast => toast.textContent
+          )
+        await waitFor(() => toasts().length > 0)
+        expect(toasts()).deep.equals(['The server is busy; try again'])
+        const page = document.querySelector('[data-testid="playerTabContent"]')!
+        expect(page.querySelector('[data-testid="notice-toast"]')).equals(null)
+        await settingsDrawn(fixture, pressedAt, endsAt)
+        expect(cannotLoad()).equals(false)
+      })
+    } finally {
       reads.restore()
     }
   })

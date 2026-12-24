@@ -17,7 +17,7 @@ import type {
   RosterEntry,
   TeamStationClient
 } from '../../common/api'
-import { HttpError } from '../../common/errors'
+import { HttpError, isRefusal } from '../../common/errors'
 import { formatName, rosterFullName } from '../../common/names'
 import { DEFAULT_PLAYER_NAME_PRIVACY } from '../../common/playerNamePrivacy'
 import { coachesTeam, keepsSongs, managesRoster } from '../../common/roles'
@@ -45,10 +45,13 @@ import {
 import { listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEnd } from '../components/PagedListEnd'
-import { useSceneReveals } from '../components/sceneShown'
+import { useMovedTransition } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
+import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { TabPages } from '../components/TabPages'
 import { usePagedList } from '../hooks/usePagedList'
 import { lstrings, sprintf } from '../locales/strings'
+import { readWithRetry } from '../retryRead'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import webMusic, { type WalkUpMusic } from '../walkup/walkUpMusic'
 import { WalkUpTab } from '../walkup/WalkUpTab'
@@ -90,6 +93,12 @@ export interface PlayerScreenProps {
    * answer is in.
    */
   roles?: MyRoles
+  /**
+   * Those roles could not be read, whatever `roles` holds: they are unknown,
+   * as while they are asked, and Settings says so and offers Try again
+   * (`onRolesChanged`) rather than turning the viewer away.
+   */
+  rolesFailed?: boolean
   /** After Settings saves the player on `forTeam`, their roster entry. */
   onSettingsSaved?: (entry: RosterEntry) => void
   /**
@@ -97,6 +106,11 @@ export interface PlayerScreenProps {
    * `GET /me/roles`. Tabs and controls read that copy.
    */
   onRolesChanged?: () => void
+  /**
+   * Says in passing, over the page, that the player could not be read: once
+   * for each read that failed, its own tries included.
+   */
+  onNotice?: (message: string, tone?: 'error') => void
   /**
    * Who is signed in, if anybody. Somebody who is not the player and has no
    * say over them yet is offered "Request to be a guardian".
@@ -153,6 +167,8 @@ export interface PlayerScreenProps {
 
 export type PlayerTab = 'videos' | 'stats' | 'teams' | 'settings' | 'walkup'
 
+/** The gap between the lines beside the player's face. */
+const IDENTITY_GAP_REM = 0.125
 /** A highlight's height before it has been measured. */
 const HIGHLIGHT_ROW_HEIGHT = 131
 /** A list's space between its cards; the page ends at its last card. */
@@ -204,14 +220,17 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
     onRemovedFromTeam,
     onBack,
     onRolesChanged,
+    onNotice,
     forTeam,
-    roles,
+    rolesFailed = false,
     viewer,
     walkUp,
     music = webMusic
   } = props
+  const roles = rolesFailed ? undefined : props.roles
   const theme = useTheme()
   const styles = getStyles(theme)
+  const gap = theme.rem(theme.spaceMdRem)
 
   const savedPlayer = useRef<
     { userId: string; entry: RosterEntry; profileName: string } | undefined
@@ -292,7 +311,8 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   // its songs. On the web and on a phone alike, and to nobody else. An
   // address that asks for either without that right opens on Videos, and
   // says so, once the answer to "do they hold it?" is in; until then an
-  // address that asks for Settings shows it loading.
+  // address that asks for Settings shows it loading. With no answer to be had
+  // (`rolesFailed`), Settings stays and says so, and Walk-up opens on Videos.
   // `guardianOf` names each child by the row they sign in as, which is the
   // loaded player's; an address made before a merge names a closed row, so
   // the route's id stands in only until the player is in.
@@ -318,7 +338,9 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
     forTeam == null
       ? false
       : roles == null
-        ? undefined
+        ? rolesFailed
+          ? false
+          : undefined
         : guardian === true || keepsSongs(roles, forTeam)
   // The signed-in player's own page offers Settings before the roster
   // answer is in, from the route id, and after it from the loaded player.
@@ -365,6 +387,8 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   const teamName = player?.teams.find(
     team => team.teamId === forTeam && team.current
   )?.teamName
+  const mayInvite = !settingsPending && invitesGuardians
+  const mayRemove = forTeam != null && removesFromTeam && teamName != null
   const tabs = [...TABS, ...(walkUpShown ? [WALKUP_TAB] : []), TEAMS_TAB]
   const refused =
     (tab === 'settings' && canManage === false && !ownPlayer) ||
@@ -380,7 +404,10 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
       ? 'videos'
       : tab
 
-  const [error, setError] = useState<string | undefined>(undefined)
+  // The page's own read of the player failed: one object for each failure.
+  const [error, setError] = useState<
+    { message: string; refused: boolean } | undefined
+  >(undefined)
   // A profile the viewer may not see, or that is gone: the server answers
   // 404 for both, so that it never says which.
   const [denied, setDenied] = useState(false)
@@ -522,46 +549,58 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
 
   // A name or a photo changed on Account, pushed over this page.
   const reveals = useSceneReveals()
-  useEffect(() => {
-    let cancelled = false
-    client
-      .player(userId, forTeam)
-      .then(loaded => {
-        if (!cancelled) {
-          // A read that failed on an earlier return is not this one's.
-          setError(undefined)
-          setDenied(false)
-          const saved = savedPlayer.current
-          setPlayer(
-            saved?.userId === userId
-              ? {
-                  ...loaded,
-                  name: saved.profileName,
-                  bats: saved.entry.bats,
-                  throws: saved.entry.throws
-                }
-              : loaded
-          )
-        }
-      })
-      .catch((caught: unknown) => {
-        if (cancelled) return
-        if (
-          caught instanceof HttpError &&
-          (caught.status === 404 || caught.status === 403)
-        )
-          setDenied(true)
-        else
-          setError(
-            caught instanceof Error
-              ? caught.message
-              : lstrings.player_cannot_load
-          )
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [client, userId, forTeam, reveals])
+  // Try again on Settings or Teams: whatever the page failed to read itself is
+  // asked for again, this read only when it had failed.
+  const [rereads, setRereads] = useState(0)
+  const retryReads = (): void => {
+    if (rolesFailed) onRolesChanged?.()
+    if (error == null) return
+    setError(undefined)
+    setRereads(count => count + 1)
+  }
+  // Opened for no team, whether the viewer may use Settings waits on this
+  // read, so a busy server is asked again as the form asks for its own.
+  useEffect(
+    () =>
+      readWithRetry(
+        async () => await client.player(userId, forTeam),
+        {
+          loaded: loaded => {
+            // A read that failed on an earlier return is not this one's.
+            setError(undefined)
+            setDenied(false)
+            const saved = savedPlayer.current
+            setPlayer(
+              saved?.userId === userId
+                ? {
+                    ...loaded,
+                    name: saved.profileName,
+                    bats: saved.entry.bats,
+                    throws: saved.entry.throws
+                  }
+                : loaded
+            )
+          },
+          failed: caught => {
+            if (
+              caught instanceof HttpError &&
+              (caught.status === 404 || caught.status === 403)
+            )
+              setDenied(true)
+            else
+              setError({
+                message:
+                  caught instanceof Error
+                    ? caught.message
+                    : lstrings.player_cannot_load,
+                refused: isRefusal(caught)
+              })
+          }
+        },
+        { once: forTeam != null }
+      ),
+    [client, userId, forTeam, reveals, rereads]
+  )
 
   // Their figures, for whichever games the filter is on. Asked for again when
   // the filter changes rather than added up here: the arithmetic has one home,
@@ -601,6 +640,45 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
     tab: shownTab,
     anchorOnRow: false
   })
+
+  // What Settings draws above its later sections, for Reduce Motion to move
+  // them in the render that changes it (`onArranged` for the form's own).
+  const [arranged, setArranged] = useState(0)
+  const onArranged = useCallback(() => {
+    setArranged(count => count + 1)
+  }, [])
+  // Whether the viewer may use Settings turns on their roles and, on a page
+  // opened for no team, on the player: with either not to be had, it says so.
+  const access =
+    canManage === true
+      ? undefined
+      : rolesFailed || (roles != null && canManage == null && error != null)
+        ? 'failed'
+        : 'asking'
+  // Each failure is told once, in passing: not under another screen, and not
+  // beside Settings' own error, which says the same and offers Try again. The
+  // tab's effects run before this one, so its word is of the same commit.
+  const sceneShown = useSceneShown()
+  const settingsFailing = useRef(false)
+  const onFailing = useCallback((failing: boolean) => {
+    settingsFailing.current = failing
+  }, [])
+  const tellFailure = useRef<(message: string) => void>(undefined)
+  tellFailure.current = message => {
+    if (sceneShown && !settingsFailing.current) onNotice?.(message, 'error')
+  }
+  useEffect(() => {
+    if (error != null && !error.refused) tellFailure.current?.(error.message)
+  }, [error])
+  const aboveInvite = `${canManage} ${access} ${arranged}`
+  const movedInvite = useMovedTransition(aboveInvite)
+  const movedRemove = useMovedTransition(`${aboveInvite} ${mayInvite}`)
+  // The form goes with its private fields in the render that takes it away,
+  // even straight from a form on show.
+  const couldManage = useRef(canManage)
+  useEffect(() => {
+    couldManage.current = canManage
+  }, [canManage])
 
   if (denied)
     return (
@@ -644,16 +722,29 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
               {handedness != null && (
                 <Text style={styles.playerMeta}>{handedness}</Text>
               )}
-              {asksToGuard && (
-                <GuardianRequest
-                  client={client}
-                  playerUserId={player.userId}
-                  playerName={shortShown}
-                  viewerId={viewer.userId}
-                />
+              {/*
+                Drawn from when the player lands, which fills the card in one
+                step: a request known by then stands in that same step, for
+                each frame of a growing card has the pinned head measured
+                again. One the roles bring later grows in.
+              */}
+              {player != null && (
+                <Reveal
+                  shown={asksToGuard}
+                  gapBefore={theme.rem(IDENTITY_GAP_REM)}
+                >
+                  {asksToGuard && (
+                    <GuardianRequest
+                      client={client}
+                      playerUserId={player.userId}
+                      playerName={shortShown}
+                      viewerId={viewer.userId}
+                    />
+                  )}
+                </Reveal>
               )}
             </View>
-            {settingsShown && (
+            <Reveal shown={settingsShown} still>
               <SettingsGear
                 label="Player settings"
                 onPress={() => {
@@ -662,7 +753,7 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                   onTab?.('settings')
                 }}
               />
-            )}
+            </Reveal>
           </View>
           {props.onOpenChat != null && player != null && (
             <View style={styles.identityAction}>
@@ -692,8 +783,6 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
           accessibilityLabel={lstrings.player_sections}
         />
       </PillBand>
-
-      {error != null && <Text style={styles.error}>{error}</Text>}
 
       <TabPages
         page={shownTab}
@@ -786,20 +875,34 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
 
           {shownTab === 'teams' && (
             <View style={styles.section}>
-              <PlayerTeamsTab teams={player?.teams} onOpenTeam={onOpenTeam} />
+              <PlayerTeamsTab
+                teams={player?.teams}
+                failed={error != null}
+                onRetry={retryReads}
+                onOpenTeam={onOpenTeam}
+              />
             </View>
           )}
 
           {shownTab === 'settings' && (
             <View style={styles.section}>
-              {settingsPending ? (
-                <Text style={styles.muted}>{lstrings.common_loading}</Text>
-              ) : canManage === true ? (
+              <Reveal
+                key={userId}
+                shown={canManage !== false}
+                leavesAtOnce={
+                  canManage === true || couldManage.current === true
+                }
+                gapAfter={gap}
+              >
                 <PlayerSettingsTab
                   client={client}
                   teamId={forTeam}
                   userId={userId}
                   fullNames={rosterManager === true}
+                  access={access}
+                  onRetry={retryReads}
+                  onFailing={onFailing}
+                  onArranged={onArranged}
                   onSaved={(hands, entry) => {
                     if (entry == null) {
                       // How they bat and throw is on the card above; keep it true.
@@ -881,18 +984,24 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                     )
                   }}
                 />
-              ) : null}
-              {!settingsPending && invitesGuardians && (
+              </Reveal>
+              <Reveal
+                shown={mayInvite}
+                leavesAtOnce
+                gapBefore={gap}
+                layout={movedInvite}
+              >
                 <GuardianInvite
                   client={client}
                   teamId={inviteAs === 'team' ? forTeam : undefined}
                   playerUserId={player?.userId ?? userId}
                   playerName={shortShown}
                 />
-              )}
+              </Reveal>
               {
                 // Staff edit anyone's roles. The player edits the roles they
-                // hold themselves, on their own page.
+                // hold themselves, on their own page. In no Reveal: it may
+                // draw nothing, and an empty one would leave its gap.
                 forTeam != null &&
                   (coachesTeam(roles, forTeam) || ownPlayer) && (
                     <PlayerTeamRoles
@@ -905,18 +1014,25 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
               }
               {
                 // Last: taking them off the team, for its administrators alone.
-                forTeam != null && removesFromTeam && teamName != null && (
-                  <PlayerRemoveFromTeam
-                    client={client}
-                    teamId={forTeam}
-                    teamName={teamName}
-                    userId={player?.userId ?? userId}
-                    shortName={shortShown}
-                    onRemoved={notice => {
-                      onRemovedFromTeam?.(forTeam, teamName, notice)
-                    }}
-                  />
-                )
+                <Reveal
+                  shown={mayRemove}
+                  leavesAtOnce
+                  gapBefore={gap}
+                  layout={movedRemove}
+                >
+                  {mayRemove && (
+                    <PlayerRemoveFromTeam
+                      client={client}
+                      teamId={forTeam}
+                      teamName={teamName}
+                      userId={player?.userId ?? userId}
+                      shortName={shortShown}
+                      onRemoved={notice => {
+                        onRemovedFromTeam?.(forTeam, teamName, notice)
+                      }}
+                    />
+                  )}
+                </Reveal>
               }
             </View>
           )}
@@ -1162,7 +1278,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   identityText: {
     flex: 1,
-    gap: theme.rem(0.125)
+    gap: theme.rem(IDENTITY_GAP_REM)
   },
   // The Message pill, on a line of its own at the card's bottom right, under
   // the gear.
@@ -1186,11 +1302,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.9375),
     color: theme.secondaryTextColor
-  },
-  error: {
-    fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.875),
-    color: theme.dangerColor
   },
   unavailable: {
     alignItems: 'center',

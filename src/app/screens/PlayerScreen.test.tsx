@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, StrictMode, useLayoutEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import {
@@ -18,7 +18,7 @@ import {
   type PlayerTeam,
   type TeamStationClient
 } from '../../common/api'
-import { HttpError } from '../../common/errors'
+import { HttpError, rateLimited, unavailable } from '../../common/errors'
 import type {
   PersonSettings,
   PlayerSettings
@@ -30,8 +30,17 @@ import { confirmedChatAgeHooks, TestChatAge } from '../../test/chatAgeTesting'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
 import { expectSpacedRows } from '../../test/listGaps'
 import { reachEnd } from '../../test/PagedListStandIn'
+import { endFades, growing, leaving, pageSays } from '../../test/revealTesting'
+import {
+  type ManualClock,
+  manualClock,
+  type MotionStage,
+  motionStage,
+  settle
+} from '../../test/tessTestKit'
 import { App } from '../App'
 import { chat } from '../chat/chatViews.test.helpers'
+import type { PinnedHead } from '../components/pinnedHead'
 import { personTint } from '../components/teamTile'
 import { lstrings } from '../locales/strings'
 import { parseRoute, routePath } from '../navigation/routes'
@@ -519,20 +528,24 @@ describe('a player’s profile the viewer may not see', function () {
     )
   })
 
-  it('keeps the error line for any other failure', async function () {
+  it('says any other failure in passing, and keeps the page', async function () {
+    const notices: unknown[] = []
     await render(
       <PlayerScreen
-        client={refusing(
-          new HttpError('internal', 'The server is having a moment')
-        )}
+        // Out of tries: it is not asked again by itself.
+        client={refusing(rateLimited('The server is having a moment', 60))}
         userId={userIdOfGumbo(8)}
         onBack={() => undefined}
+        onNotice={(...said) => {
+          notices.push(said)
+        }}
       />
     )
     expect(document.querySelector('[data-testid="Player unavailable"]')).equals(
       null
     )
-    expect(text()).includes('The server is having a moment')
+    expect(notices).deep.equals([['The server is having a moment', 'error']])
+    expect(text()).not.includes('The server is having a moment')
     expect(tabNames()).deep.equals(['Videos', 'Stats', 'Teams'])
   })
 })
@@ -2664,6 +2677,919 @@ describe('a player’s Team roles on Settings', function () {
     expect(document.querySelector('[data-testid="playerTeamRoles"]')).equals(
       null
     )
+  })
+})
+
+/**
+ * A role read that fails, and one made again over what the page drew. The
+ * shell gives the page both: `roles` undefined while they are asked, and
+ * `rolesFailed` once they could not be read.
+ */
+describe('a player’s page when the viewer’s roles are not known', function () {
+  // The Shell reads the account's chat age on mount: confirmed here.
+  confirmedChatAgeHooks()
+  /** Runs the page's frames only as a test asks (`play`). */
+  let stage: MotionStage | undefined
+  /** Holds the waits between tries until a test passes them. */
+  let clock: ManualClock | undefined
+  /** What the page had the shell say over it, in order. */
+  let notices: Array<[message: string, tone?: 'error']> = []
+  const CANNOT_LOAD = 'Cannot load this player’s settings.'
+  const NO_PLAYER = 'Cannot load this player.'
+  const LOADING = 'Loading…'
+  const FAILED = { roles: roles({}), rolesFailed: true }
+  const ASKING = { roles: undefined }
+  const admin = roles({ t1: ['admin'] })
+  const own = { userId: userIdOfGumbo(7), isAdmin: false }
+
+  const mookie = {
+    ...jordan,
+    nameDetails: {
+      firstName: 'Mookie',
+      lastName: 'Betts',
+      displayName: 'Mookie Betts'
+    }
+  }
+  /** What only a viewer who may manage the player is shown, once drawn. */
+  const PRIVATE = [
+    'Mookie',
+    'Betts',
+    'March 2014',
+    'Pat P',
+    'pat@example.test',
+    'typed@example.test'
+  ]
+
+  /** A page whose every section has something to draw. */
+  function fullClient(inviteAs: 'team' | 'guardian' | null = 'team'): {
+    client: TeamStationClient
+    rosters: unknown[]
+  } {
+    const rosters: unknown[] = []
+    const client = Object.assign(playerClient(), {
+      player: async (_userId: string, teamId?: string) =>
+        asPlayerDetail({
+          userId: userIdOfGumbo(7),
+          name: 'Jordan P',
+          bats: 'right',
+          throws: 'right',
+          teams: [hawks],
+          guardianInviteAs: inviteAs,
+          ...(teamId == null
+            ? { birthMonth: '2014-03', ageBand: 'minor', mayClearAge: true }
+            : {})
+        }),
+      roster: async (
+        _teamId: string,
+        asked?: { includeFullNames?: boolean }
+      ) => {
+        rosters.push(asked)
+        return [asked?.includeFullNames === true ? mookie : jordan]
+      },
+      guardians: async () => [
+        {
+          userId: userIdOfGumbo(20),
+          name: 'Pat P',
+          email: 'pat@example.test',
+          kind: 'guardian'
+        }
+      ],
+      personProfile: async () =>
+        asPersonProfile({
+          context: { kind: 'team', id: 't1', name: 'Hawks' },
+          person: {
+            userId: userIdOfGumbo(7),
+            gumboId: 7,
+            shortName: 'Jordan P',
+            fullName: null,
+            avatarUrl: null,
+            canHoldRoles: true
+          },
+          guardianOf: [],
+          sections: [
+            {
+              level: 'team',
+              groups: [{ id: 't1', name: 'Hawks' }],
+              roles: ['scorekeeper'],
+              member: true,
+              follower: false,
+              editable: true
+            }
+          ],
+          viewer: { manages: true, admin: true }
+        })
+    }) as unknown as TeamStationClient
+    return { client, rosters }
+  }
+  type Props = Partial<React.ComponentProps<typeof PlayerScreen>>
+  const page = (
+    client: TeamStationClient,
+    props: Props
+  ): React.ReactElement => (
+    <PlayerScreen
+      client={client}
+      userId={userIdOfGumbo(7)}
+      forTeam="t1"
+      initialTab="settings"
+      viewer={stranger}
+      onNotice={(...said) => {
+        notices.push(said)
+      }}
+      {...props}
+    />
+  )
+  /** The same page with other props, as the shell gives it. */
+  async function show(element: React.ReactElement): Promise<void> {
+    await act(async () => {
+      root!.render(<ThemeProvider>{element}</ThemeProvider>)
+    })
+  }
+  const wait = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await delay(ms)
+    })
+  }
+  /** Runs the frames of the next `ms`, and lets what they led to finish. */
+  const play = async (ms: number): Promise<void> => {
+    await stage!.advance(ms)
+    await settle()
+  }
+  const section = (testID: string): HTMLElement | null =>
+    document.querySelector(`[data-testid="${testID}"]`)
+  const field = (label: string): HTMLInputElement | null =>
+    document.querySelector(`input[aria-label="${label}"]`)
+  async function takeDown(): Promise<void> {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    document.body.replaceChildren()
+  }
+  afterEach(async function () {
+    await takeDown()
+    stage?.restore()
+    stage = undefined
+    clock?.restore()
+    clock = undefined
+    notices = []
+  })
+  /** What the page's pinned head gave the tab's content. */
+  function headContent(): PinnedHead['content'] {
+    const node = section('playerTabContent')!
+    const key = Object.keys(node).find(one => one.startsWith('__reactFiber$'))!
+    let fiber = (node as unknown as Record<string, any>)[key]
+    while (fiber.memoizedProps?.part == null) fiber = fiber.return
+    return fiber.memoizedProps.part as PinnedHead['content']
+  }
+
+  it('G1 stays on Settings, says it cannot load, and Try again asks for the roles', async function () {
+    const { client, rosters } = fullClient()
+    const tabs: PlayerTab[] = []
+    let asked = 0
+    await render(
+      page(client, {
+        ...FAILED,
+        onTab: tab => {
+          tabs.push(tab)
+        },
+        onRolesChanged: () => {
+          asked++
+        }
+      })
+    )
+    expect(text()).includes(`${CANNOT_LOAD}Try again`)
+    expect(document.querySelector('[aria-label="Filter videos"]')).equals(null)
+    expect(tabs).deep.equals([])
+    await press('Try again')
+    expect(asked).equals(1)
+    expect(rosters).deep.equals([])
+  })
+
+  it('G2 offers nothing on somebody else’s page that a role allows, whatever was answered before', async function () {
+    for (const initialTab of ['videos', 'settings'] as const) {
+      await render(
+        page(fullClient().client, {
+          initialTab,
+          roles: admin,
+          rolesFailed: true
+        })
+      )
+      expect(find('Player settings'), initialTab).equals(undefined)
+      expect(tabNames(), initialTab).deep.equals(['Videos', 'Stats', 'Teams'])
+      expect(text(), initialTab).not.includes('Invite a guardian')
+      expect(requestButton(), initialTab).equals(undefined)
+      expect(section('playerRemoveFromTeam'), initialTab).equals(null)
+      expect(section('playerTeamRoles'), initialTab).equals(null)
+      await takeDown()
+    }
+  })
+
+  it('G3 keeps the gear and Team roles on the viewer’s own page, with the error in the form’s place', async function () {
+    await render(
+      page(fullClient().client, {
+        ...FAILED,
+        initialTab: 'videos',
+        viewer: own
+      })
+    )
+    expect(selectedTab()).equals('Videos')
+    await press('Player settings')
+    // It stands there at once, with no loading card before it.
+    expect(leaving(LOADING)).deep.equals([])
+    await wait(20)
+    expect(text()).includes(`${CANNOT_LOAD}Try again`)
+    expect(section('playerTeamRoles')).not.equals(null)
+    expect(text().indexOf(CANNOT_LOAD)).lessThan(text().indexOf('TEAM ROLES'))
+  })
+
+  it('G4 sends an address that asks for Walk-up to Videos', async function () {
+    const tabs: Array<[PlayerTab, boolean | undefined]> = []
+    await render(
+      page(fullClient().client, {
+        ...FAILED,
+        initialTab: 'walkup',
+        onTab: (tab, correcting) => {
+          tabs.push([tab, correcting])
+        }
+      })
+    )
+    expect(selectedTab()).equals('Videos')
+    expect(tabs).deep.equals([['videos', true]])
+  })
+
+  for (const reduced of [false, true])
+    it(`G6 shows nothing private from the commit that asks for the roles again, with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
+      stage = await motionStage({ reduced })
+      const { client } = fullClient()
+      const drawn: string[] = []
+      function EachCommit(props: Props): React.ReactElement {
+        useLayoutEffect(() => {
+          drawn.push(pageSays())
+        })
+        return page(client, props)
+      }
+      await render(<EachCommit roles={admin} />)
+      await typeInto('E-mail address', 'typed@example.test')
+      await play(400)
+      for (const secret of PRIVATE) expect(pageSays()).includes(secret)
+      expect(section('playerTeamRoles')).not.equals(null)
+      expect(section('playerRemoveFromTeam')).not.equals(null)
+
+      for (const [props, said] of [
+        [ASKING, LOADING],
+        [FAILED, `${CANNOT_LOAD}Try again`]
+      ] as const) {
+        drawn.length = 0
+        await show(<EachCommit {...props} />)
+        // The commit itself, before any timer, then as it settles.
+        expect(drawn.length).greaterThan(0)
+        expect(drawn[0]).includes(said)
+        drawn.push(pageSays())
+        expect(section('playerTeamRoles')).equals(null)
+        expect(section('playerRemoveFromTeam')).equals(null)
+        await play(64)
+        drawn.push(pageSays())
+        await play(400)
+        drawn.push(pageSays())
+        for (const [index, says] of drawn.entries()) {
+          expect(says, `commit ${index}`).includes('Jordan P')
+          for (const secret of PRIVATE)
+            expect(says, `commit ${index}`).not.includes(secret)
+        }
+        endFades()
+        expect(text()).includes(said)
+        expect(text()).not.includes('Invite a guardian')
+      }
+    })
+
+  for (const reduced of [false, true])
+    it(`G10 shows nothing of a guardian just taken off from the commit that asks for the roles again, with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
+      stage = await motionStage({ reduced })
+      const { client } = fullClient()
+      let list = await client.guardians('t1', userIdOfGumbo(7))
+      client.guardians = async () => list
+      client.removeGuardian = async () => {
+        list = []
+        return true
+      }
+      const drawn: string[] = []
+      function EachCommit(props: Props): React.ReactElement {
+        useLayoutEffect(() => {
+          drawn.push(pageSays())
+        })
+        return page(client, props)
+      }
+      await render(<EachCommit roles={admin} />)
+      await play(400)
+      await press('Change guardians and family')
+      await press('Remove Pat P')
+      // With motion on their row is still on its way out; else it has gone.
+      expect(pageSays().includes('pat@example.test')).equals(!reduced)
+
+      drawn.length = 0
+      await show(<EachCommit {...ASKING} />)
+      drawn.push(pageSays())
+      await play(400)
+      drawn.push(pageSays())
+      expect(drawn[0]).includes(LOADING)
+      for (const [index, says] of drawn.entries())
+        for (const secret of PRIVATE)
+          expect(says, `commit ${index}`).not.includes(secret)
+    })
+
+  it('G11 reads the player again on Try again only when that read had failed, which Settings’ own error says alone', async function () {
+    for (const failing of [true, false]) {
+      const { client } = fullClient()
+      const read = client.player.bind(client)
+      let reads = 0
+      let broken = failing
+      client.player = async (...args) => {
+        reads++
+        if (broken) throw new HttpError('internal', 'The server answered 500')
+        return await read(...args)
+      }
+      let asked = 0
+      await render(
+        page(client, {
+          ...FAILED,
+          onRolesChanged: () => {
+            asked++
+          }
+        })
+      )
+      expect(text()).includes(`${CANNOT_LOAD}Try again`)
+      expect(reads).equals(1)
+      broken = false
+      await press('Try again')
+      await wait(400)
+      endFades()
+      expect(asked).equals(1)
+      expect(reads).equals(failing ? 2 : 1)
+      expect(notices).deep.equals([])
+      await takeDown()
+    }
+  })
+
+  it('G12 opened for no team, says it cannot load when only the player could not be read, and asks again on Try again', async function () {
+    const { client } = fullClient()
+    const read = client.player.bind(client)
+    const waiting: Array<(error?: Error) => void> = []
+    client.player = async (...args) => {
+      await new Promise<void>((resolve, reject) => {
+        waiting.push(error => {
+          if (error == null) resolve()
+          else reject(error)
+        })
+      })
+      return await read(...args)
+    }
+    const answer = async (error?: Error): Promise<void> => {
+      await act(async () => {
+        for (const give of waiting.splice(0)) give(error)
+        await delay(20)
+      })
+      await wait(400)
+      endFades()
+    }
+    let asked = 0
+    await render(
+      page(client, {
+        forTeam: undefined,
+        roles: coach,
+        onRolesChanged: () => {
+          asked++
+        }
+      })
+    )
+    expect(text()).includes(LOADING)
+    for (let round = 1; round <= 2; round++) {
+      // Out of tries: it is not asked again by itself.
+      await answer(rateLimited('Too many requests', 60))
+      expect(text(), `round ${round}`).includes(`${CANNOT_LOAD}Try again`)
+      expect(notices, `round ${round}`).deep.equals([])
+      expect(text(), `round ${round}`).not.includes(LOADING)
+      expect(waiting, `round ${round}`).to.have.length(0)
+      for (const secret of [...PRIVATE, 'Jordan P'])
+        expect(pageSays(), `round ${round}`).not.includes(secret)
+      await press('Try again')
+      await wait(400)
+      endFades()
+      // It asks for the player alone, and says so while it does.
+      expect(waiting, `round ${round}`).to.have.length(1)
+      expect(text(), `round ${round}`).includes(LOADING)
+      expect(text(), `round ${round}`).not.includes(CANNOT_LOAD)
+    }
+    expect(asked).equals(0)
+    await answer()
+    // The form's own read of the player, then its birth month's.
+    await answer()
+    await answer()
+    expect(find('Save')).not.equals(undefined)
+    expect(text()).not.includes(LOADING)
+  })
+
+  it('G13 brings back the page’s own player with Try again on the form’s error, only while its read had failed', async function () {
+    for (const failing of [true, false]) {
+      const { client } = fullClient()
+      const read = client.player.bind(client)
+      const roster = client.roster.bind(client)
+      let broken = true
+      let reads = 0
+      client.player = async (...args) => {
+        // The page's own: the birth month reads the player for no team.
+        if (args[1] != null) reads++
+        if (broken && failing)
+          throw new HttpError('internal', 'The server answered 500')
+        return await read(...args)
+      }
+      client.roster = async (...args) => {
+        // Not asked again by itself, as an answer of the wrong shape is not.
+        if (broken) throw new TypeError('Expected a string')
+        return await roster(...args)
+      }
+      let asked = 0
+      await render(
+        page(client, {
+          roles: admin,
+          onRolesChanged: () => {
+            asked++
+          }
+        })
+      )
+      await wait(400)
+      expect(text()).includes(`${CANNOT_LOAD}Try again`)
+      expect(section('playerRemoveFromTeam') == null).equals(failing)
+      expect(reads).equals(1)
+      broken = false
+      await press('Try again')
+      await wait(400)
+      endFades()
+      expect(reads).equals(failing ? 2 : 1)
+      expect(asked).equals(0)
+      expect(field('Jersey number')).not.equals(null)
+      expect(field('E-mail address')).not.equals(null)
+      expect(section('playerRemoveFromTeam')).not.equals(null)
+      await takeDown()
+    }
+  })
+
+  it('G14 opened for no team, asks a busy server for the player again, and draws the form with nothing pressed', async function () {
+    stage = await motionStage()
+    clock = manualClock()
+    const { client } = fullClient()
+    const read = client.player.bind(client)
+    let reads = 0
+    client.player = async (...args) => {
+      reads++
+      if (reads === 1) throw unavailable('The server is busy')
+      return await read(...args)
+    }
+    await render(page(client, { forTeam: undefined, roles: coach }))
+    await play(400)
+    expect(reads).equals(1)
+    expect(text()).includes(LOADING)
+    expect(text()).not.includes(CANNOT_LOAD)
+    expect(notices).deep.equals([])
+    await clock.advance(1400)
+    await settle()
+    await play(400)
+    // The page's two, the form's own, then the birth month's.
+    expect(reads).equals(4)
+    expect(find('Save')).not.equals(undefined)
+    expect(text()).not.includes(LOADING)
+    expect(text()).not.includes(CANNOT_LOAD)
+    expect(notices).deep.equals([])
+  })
+
+  it('G15 opened for no team, says it cannot load only after four failures, then Try again asks four more times', async function () {
+    stage = await motionStage()
+    clock = manualClock()
+    const { client } = fullClient()
+    let reads = 0
+    client.player = async () => {
+      reads++
+      throw unavailable('The server is busy')
+    }
+    await render(page(client, { forTeam: undefined, roles: coach }))
+    for (const round of [1, 2]) {
+      const before = 4 * (round - 1)
+      // The waits are 1, 2 and 4 seconds, each up to a fifth longer.
+      for (const [asked, ms] of [
+        [1, 1300],
+        [2, 2500],
+        [3, 4900]
+      ] as const) {
+        await play(400)
+        const at = `round ${round}, try ${asked}`
+        expect(reads, at).equals(before + asked)
+        expect(text(), at).includes(LOADING)
+        expect(text(), at).not.includes(CANNOT_LOAD)
+        await clock.advance(ms)
+        await settle()
+      }
+      await clock.advance(60_000)
+      await play(400)
+      expect(reads, `round ${round}`).equals(before + 4)
+      expect(text(), `round ${round}`).includes(`${CANNOT_LOAD}Try again`)
+      expect(text(), `round ${round}`).not.includes(LOADING)
+      expect(notices, `round ${round}`).deep.equals([])
+      if (round === 1) await press('Try again')
+    }
+  })
+
+  it('G16 takes a refusal as the answer, and asks once on a page opened for a team', async function () {
+    const GONE = 'Profile not available'
+    clock = manualClock()
+    for (const [error, forTeam, initialTab, said] of [
+      [new HttpError('notFound', 'Not found'), undefined, 'settings', GONE],
+      [new HttpError('forbidden', 'Not yours'), undefined, 'settings', GONE],
+      [new HttpError('unauthorized', 'Sign in'), undefined, 'teams', NO_PLAYER],
+      [unavailable('The server is busy'), 't1', 'settings', 'JERSEY NUMBER']
+    ] as const) {
+      const { client } = fullClient()
+      let reads = 0
+      client.player = async (_userId, teamId) => {
+        // The form's birth month reads the player for no team.
+        if (teamId === forTeam) reads++
+        throw error
+      }
+      await render(page(client, { forTeam, initialTab, roles: coach }))
+      expect(text(), error.message).includes(said)
+      expect(reads, error.message).equals(1)
+      await clock.advance(60_000)
+      await settle()
+      expect(reads, error.message).equals(1)
+      // The form drawn beside a team has no error of its own to say it.
+      expect(notices, error.message).deep.equals(
+        forTeam == null ? [] : [['The server is busy', 'error']]
+      )
+      await takeDown()
+    }
+  })
+
+  it('G17 asks no more for a player it no longer shows, or once it is gone', async function () {
+    clock = manualClock()
+    const { client } = fullClient()
+    const asked: string[] = []
+    client.player = async userId => {
+      asked.push(userId)
+      throw unavailable('The server is busy')
+    }
+    const [first, second] = [userIdOfGumbo(7), userIdOfGumbo(8)]
+    const props = { forTeam: undefined, roles: coach }
+    await render(page(client, props))
+    await show(page(client, { ...props, userId: second }))
+    await settle()
+    expect(asked).deep.equals([first, second])
+    await clock.advance(1300)
+    await settle()
+    // The first player's wait ended with them.
+    expect(asked).deep.equals([first, second, second])
+    await takeDown()
+    await clock.advance(60_000)
+    await settle()
+    expect(asked).deep.equals([first, second, second])
+    expect(notices).deep.equals([])
+  })
+
+  for (const phone of [true, false])
+    it(`G18 adds and moves nothing on the page as the read fails and recovers, ${phone ? 'as on the phones' : 'in a browser'}`, async function () {
+      stage = await motionStage({ phone })
+      const { client } = fullClient()
+      const read = client.player.bind(client)
+      let broken = false
+      client.player = async (...args) => {
+        if (broken) throw new HttpError('internal', 'The server answered 500')
+        return await read(...args)
+      }
+      await render(
+        <CoverableScene>
+          {page(client, { initialTab: 'videos', roles: coach })}
+        </CoverableScene>
+      )
+      await play(400)
+      // Only the phones' head listens, and this page has the browser's.
+      const told: Array<[change: number, ms: number]> = []
+      headContent().ease = (change, ms) => {
+        told.push([change, ms])
+      }
+      const drawn = document.body.innerHTML
+      for (const failing of [true, false]) {
+        broken = failing
+        await coverAndReveal()
+        // Part of the way through any motion, and after it.
+        for (const ms of [60, 400]) {
+          await play(ms)
+          expect(document.body.innerHTML, `failing ${failing}`).equals(drawn)
+        }
+      }
+      expect(told).deep.equals([])
+      expect(notices).deep.equals([['The server answered 500', 'error']])
+    })
+
+  it('G19 says a failure once its tries are out, once, with the error tone, and again for the next failure', async function () {
+    clock = manualClock()
+    const { client } = fullClient()
+    client.player = async () => {
+      throw unavailable('The server is busy')
+    }
+    const videos = page(client, {
+      forTeam: undefined,
+      initialTab: 'videos',
+      roles: coach
+    })
+    const shown = (
+      <StrictMode>
+        <CoverableScene>{videos}</CoverableScene>
+      </StrictMode>
+    )
+    const failure = ['The server is busy', 'error']
+    await render(shown)
+    for (const round of [1, 2]) {
+      const before = Array(round - 1).fill(failure)
+      // The waits are 1, 2 and 4 seconds, each up to a fifth longer.
+      for (const ms of [1300, 2500]) {
+        expect(notices, `round ${round}`).deep.equals(before)
+        await clock.advance(ms)
+        await settle()
+      }
+      expect(notices, `round ${round}`).deep.equals(before)
+      await clock.advance(60_000)
+      await settle()
+      await show(shown)
+      await press('Stats')
+      await press('Videos')
+      expect(notices, `round ${round}`).deep.equals([...before, failure])
+      if (round === 1) await coverAndReveal()
+    }
+  })
+
+  it('G20 says nothing over the screen pushed on the page, and says it on the way back if it fails again', async function () {
+    const { client } = fullClient()
+    const refuse: Array<() => void> = []
+    client.player = async () =>
+      await new Promise((_resolve, reject) => {
+        refuse.push(() => {
+          reject(new HttpError('internal', 'The server answered 500'))
+        })
+      })
+    const fail = async (): Promise<void> => {
+      await act(async () => {
+        for (const give of refuse.splice(0)) give()
+        await delay(20)
+      })
+    }
+    await render(
+      <CoverableScene>
+        {page(client, { initialTab: 'videos', roles: coach })}
+      </CoverableScene>
+    )
+    await coverAndReveal(fail)
+    expect(notices).deep.equals([])
+    expect(refuse).to.have.length(1)
+    await fail()
+    expect(notices).deep.equals([['The server answered 500', 'error']])
+  })
+
+  it('G21 says on Teams that the player cannot load, and Try again reads them until the teams are in', async function () {
+    stage = await motionStage()
+    for (const forTeam of [undefined, 't1']) {
+      const { client } = fullClient()
+      const read = client.player.bind(client)
+      let broken = true
+      let reads = 0
+      client.player = async (...args) => {
+        reads++
+        // Out of tries: it is not asked again by itself.
+        if (broken) throw rateLimited('Too many requests', 60)
+        return await read(...args)
+      }
+      await render(page(client, { forTeam, initialTab: 'teams', roles: coach }))
+      for (const round of [1, 2]) {
+        await play(400)
+        const at = `for ${forTeam}, round ${round}`
+        expect(section('playerTabContent')!.textContent, at).equals(
+          `${NO_PLAYER}Try again`
+        )
+        expect(document.querySelector('[role="alert"]')?.textContent).equals(
+          NO_PLAYER
+        )
+        expect(reads, at).equals(round)
+        expect(notices, at).deep.equals(
+          Array(round).fill(['Too many requests', 'error'])
+        )
+        if (round === 2) broken = false
+        await press('Try again')
+      }
+      // Part of the way: the teams grow in as the card before them goes.
+      await play(100)
+      const row = [
+        ...document.querySelectorAll<HTMLElement>('[role="button"], div')
+      ].find(node => node.textContent === 'Hawks')
+      expect(growing(row)).equals(true)
+      await play(400)
+      expect(reads).equals(3)
+      expect(section('playerTabContent')!.textContent).includes('Hawks')
+      expect(text()).not.includes(NO_PLAYER)
+      expect(text()).not.includes(LOADING)
+      expect(notices).to.have.length(2)
+      notices = []
+      await takeDown()
+    }
+  })
+
+  it('G22 leaves a failure to Settings’ own error while that is on show, and says it on any other tab', async function () {
+    stage = await motionStage()
+    const { client } = fullClient()
+    client.player = async () => {
+      throw new HttpError('internal', 'The server answered 500')
+    }
+    const roster = client.roster.bind(client)
+    let broken = true
+    client.roster = async (...args) => {
+      // Not asked again by itself, as an answer of the wrong shape is not.
+      if (broken) throw new TypeError('Expected a string')
+      return await roster(...args)
+    }
+    await render(
+      <CoverableScene>{page(client, { roles: coach })}</CoverableScene>
+    )
+    await play(400)
+    expect(text()).includes(`${CANNOT_LOAD}Try again`)
+    notices = []
+    // Read again on the way back, with the form's error standing.
+    await coverAndReveal()
+    expect(notices).deep.equals([])
+    await press('Videos')
+    await coverAndReveal()
+    expect(notices).to.have.length(1)
+    await play(400)
+    broken = false
+    await press('Player settings')
+    await play(400)
+    expect(field('Jersey number')).not.equals(null)
+    await coverAndReveal()
+    expect(notices).to.have.length(2)
+  })
+
+  it('G7 draws the form afresh once the roles allow it again, and Videos once they do not', async function () {
+    const { client } = fullClient()
+    let refused = false
+    client.setPlayerSettings = async (_team, _user, settings) => {
+      if (refused) throw new HttpError('conflict', 'Number taken')
+      return { ...mookie, ...settings }
+    }
+    let asked = 0
+    const tabs: PlayerTab[] = []
+    const withRoles = (props: Props): React.ReactElement =>
+      page(client, {
+        ...props,
+        onRolesChanged: () => {
+          asked++
+        },
+        onTab: tab => {
+          tabs.push(tab)
+        }
+      })
+    const again = async (): Promise<void> => {
+      await show(withRoles(ASKING))
+      await wait(300)
+      expect(text()).includes(LOADING)
+      await show(withRoles({ roles: coach }))
+      await wait(300)
+    }
+    await render(withRoles({ roles: coach }))
+    await typeName('Jersey number', '99')
+    await show(withRoles(ASKING))
+    await show(withRoles(FAILED))
+    await wait(300)
+    await press('Try again')
+    expect(asked).equals(1)
+    await again()
+    expect(field('Jersey number')?.value).equals('4')
+
+    await typeName('Jersey number', '9')
+    await press('Save')
+    expect(text()).includes('Saved.')
+    await again()
+    expect(field('Jersey number')).not.equals(null)
+    expect(text()).not.includes('Saved.')
+
+    refused = true
+    await typeName('Jersey number', '10')
+    await press('Save')
+    expect(text()).includes('Number taken')
+    await again()
+    expect(field('Jersey number')?.value).equals('4')
+    expect(text()).not.includes('Number taken')
+
+    expect(tabs).deep.equals([])
+    await show(withRoles(ASKING))
+    await show(withRoles({ roles: roles({}) }))
+    await wait(400)
+    expect(tabs).deep.equals(['videos'])
+    expect(selectedTab()).equals('Videos')
+    expect(field('Jersey number')).equals(null)
+  })
+
+  it('G8 brings in what the roles allow with frames, and takes the card out the same way', async function () {
+    stage = await motionStage()
+    const { client } = fullClient()
+    await render(page(client, ASKING))
+    await play(300)
+    await show(page(client, { roles: admin }))
+    // A fade in starts with the first frame after it is drawn.
+    await play(16)
+    const invite = field('E-mail address')
+    const gear = find('Player settings')
+    expect(growing(invite)).equals(true)
+    expect(growing(section('playerRemoveFromTeam'))).equals(true)
+    // The gear only fades, where it stands.
+    expect(growing(gear)).equals(false)
+    expect(
+      gear?.parentElement?.parentElement?.style.animationName ?? ''
+    ).includes('FadeIn')
+    await play(400)
+    expect(growing(invite)).equals(false)
+    expect(growing(section('playerRemoveFromTeam'))).equals(false)
+    await takeDown()
+
+    // The player's own page, without the right to the form.
+    await render(page(client, { ...ASKING, viewer: own }))
+    await play(300)
+    expect(leaving(LOADING)).deep.equals([false])
+    await show(page(client, { roles: roles({}), viewer: own }))
+    expect(leaving(LOADING)).deep.equals([true])
+    await play(400)
+    expect(leaving(LOADING)).deep.equals([])
+    expect(section('playerTeamRoles')).not.equals(null)
+    await takeDown()
+
+    // A stranger's request to be a guardian.
+    await render(page(client, { ...ASKING, initialTab: 'videos' }))
+    await play(300)
+    await show(page(client, { roles: roles({}), initialTab: 'videos' }))
+    expect(growing(requestButton())).equals(true)
+    await play(400)
+    expect(growing(requestButton())).equals(false)
+    expect(requestButton()).not.equals(undefined)
+    await takeDown()
+
+    // Known as the player lands, it stands with the rest of the card.
+    await render(page(client, { roles: roles({}), initialTab: 'videos' }))
+    expect(requestButton()).not.equals(undefined)
+    expect(growing(requestButton())).equals(false)
+  })
+
+  it('G9 lets a save answered after the roles were read again reach nothing but the shell', async function () {
+    for (const whileAsked of [false, true]) {
+      const { client } = fullClient()
+      let answer: ((entry: typeof mookie) => void) | undefined
+      client.setPlayerSettings = async () =>
+        await new Promise(resolve => {
+          answer = resolve
+        })
+      let saves = 0
+      const props = {
+        onSettingsSaved: () => {
+          saves++
+        }
+      }
+      const saved = {
+        ...jordan,
+        jersey: '9',
+        shortName: 'Paul G',
+        nameDetails: {
+          firstName: 'Paul',
+          lastName: 'Goldschmidt',
+          displayName: 'Paul Goldschmidt'
+        }
+      }
+      await render(
+        page(client, { ...props, roles: roles({ t1: ['coach'] }, [7]) })
+      )
+      await typeName('First name', 'Paul')
+      await typeName('Last name', 'Goldschmidt')
+      await press('Save')
+      expect(answer).not.equals(undefined)
+      await show(page(client, { ...props, ...ASKING }))
+      if (!whileAsked) {
+        await show(page(client, { ...props, roles: roles({}, [7]) }))
+        await wait(300)
+        expect(field('Jersey number')?.value).equals('4')
+        expect(field('First name')).equals(null)
+      }
+      await act(async () => {
+        answer!(saved)
+        await delay(20)
+      })
+      expect(saves).equals(1)
+      expect(pageSays()).not.includes('Goldschmidt')
+      expect(text()).not.includes('Saved.')
+      if (whileAsked) expect(text()).includes(LOADING)
+      else expect(field('Jersey number')?.value).equals('4')
+      await takeDown()
+    }
   })
 })
 

@@ -953,7 +953,6 @@
         "Loading…",
         "This player is not on this team’s roster.",
         "Cannot load this player’s settings.",
-        "Try again",
         "Saved.",
         "Cannot save these settings.",
         "Save",
@@ -1013,7 +1012,8 @@
         "Jersey number",
         "Throws",
         "Bats",
-        "Select player positions"
+        "Select player positions",
+        "Try again"
       ]
     },
     {
