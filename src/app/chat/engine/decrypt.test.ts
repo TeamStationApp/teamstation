@@ -858,7 +858,8 @@ describe('independent historical box delivery', () => {
     Object.assign(engine, {
       context: ctx,
       memory: ctx.memory,
-      blockPolicyPending: false
+      // As once the block list has been read.
+      listSettled: Number.MAX_SAFE_INTEGER
     })
     engine.status = 'ready'
     engine.listen()

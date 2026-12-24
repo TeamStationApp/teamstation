@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import type { ChatLinkPreview } from '../../../src/common/chatLinkPreview'
 import { makeId } from '../../../src/common/ids'
-import type { HarnessContext } from '../../core/spec'
+import type { HarnessContext, WebSession } from '../../core/spec'
 import { until } from '../chat2Maestro'
 import { MediaTilesChat } from './mediaTilesChat'
 import {
@@ -30,6 +30,14 @@ const OVER_THE_HISTORY =
   /^(chat-(jump-latest|latest-surface|attention|history-notice)|Go to latest|Checking mentions|Try again|Retry|\d+( unread|$))/
 /** What stays as it was while its conversation is covered or slides. */
 const KEPT_IN_PLACE = ['chat-pinned-band', 'chat-composer-band']
+/** What a block changes in its conversation: a chat list beside it is not. */
+const IN_THE_CONVERSATION =
+  /^chat-(message|bubble|history|pinned|pin-|composer|avatar-lane|latest|jump|attention)/
+/**
+ * How long after the browser has heard of a block its rows may take to be
+ * gone: their fade of 75 ms, and the frames either side of it.
+ */
+const HIDDEN_BY_MS = 175
 const TWELVE_LINES = Array.from(
   { length: 12 },
   (_, line) => `Line ${line + 1} of the field directions`
@@ -229,11 +237,18 @@ async function motionSteps(
     }
   }
   const slowBlocks = async (work: () => Promise<void>): Promise<void> => {
-    await control.call('PUT', 'delay', { prefix: BLOCKS, ms: 2000 })
+    // The reads alone: a block is saved, and told, at once.
+    const quick = await rule({
+      class: 'blocks',
+      action: 'hold-then-release',
+      person: me,
+      holdMs: 2000,
+      times: 100
+    })
     try {
       await work()
     } finally {
-      await control.call('PUT', 'delay', null)
+      await quick()
     }
   }
   const mine = async (): Promise<
@@ -1409,7 +1424,7 @@ async function motionSteps(
             else await chat.back()
             await delay(3000)
           },
-          { maxMs: 8000 }
+          { maxMs: 8000, rides: ['chat-composer-band'] }
         )
         const seen = (await watch?.()) ?? []
         if (web != null)
@@ -1446,8 +1461,10 @@ async function motionSteps(
       try {
         await chat.shown({ text: '.* is typing…$' }).catch(() => undefined)
         await slowBlocks(async () => {
+          const hints = web == null ? undefined : await blockHints(web.page)
           const watch =
             web == null ? undefined : await watchForWords(web.page, [secret])
+          const began = Date.now()
           await audit.change(
             `${change}-blocked`,
             3,
@@ -1455,19 +1472,29 @@ async function motionSteps(
               await a.setChatBlock(C.userId, true)
               await delay(5000)
             },
-            { maxMs: 9000 }
+            {
+              maxMs: 9000,
+              about: IN_THE_CONVERSATION,
+              menu: change === 'menu-open'
+            }
           )
-          if (watch != null)
+          if (watch != null && hints != null) {
+            const [heard] = await hints()
+            assert(heard != null, 'The browser must hear of the block')
             audit.hold(
               `${change}-shows-nothing-of-theirs`,
               3,
-              summary(await watch(), 600)
+              summary(await watch(), heard - began + HIDDEN_BY_MS)
             )
+          }
         })
       } finally {
         typist.stop()
       }
-      if (change === 'pin-list-open') await chat.closeMenu()
+      if (change === 'pin-list-open') {
+        await chat.closeMenu()
+        await chat.gone({ id: 'chat-pin-' + older })
+      }
       await audit.change(
         `${change}-unblocked`,
         3,
@@ -1480,16 +1507,19 @@ async function motionSteps(
           else await chat.twoPinned()
           await delay(1000)
         },
-        { maxMs: 9000 }
+        { maxMs: 9000, about: IN_THE_CONVERSATION }
       )
     }
     await blockAndBack('conversation')
     await chat.twoPinned()
+    // Android's Back closes the keyboard before what is open over the chat.
+    if (platform === 'android') await m.hideKeyboard()
     await chat.tapId('chat-pinned-summary')
     await chat.shown({ id: 'chat-pin-' + last })
     await blockAndBack('pin-list-open')
     await chat.toLatest()
     await chat.menu(picture.id)
+    await chat.shown({ text: '^Copy( text)?$' })
     await blockAndBack('menu-open')
   })
 
@@ -1570,6 +1600,26 @@ function differences(
 }
 
 /** What was seen after `from` ms, one line for each way it was seen. */
+/** When a page's socket brought word of a block, from now on. */
+async function blockHints(
+  page: WebSession['page']
+): Promise<() => Promise<number[]>> {
+  const heard: number[] = []
+  const session = await page.createCDPSession()
+  session.on(
+    'Network.webSocketFrameReceived',
+    (event: { response: { payloadData: string } }) => {
+      if (event.response.payloadData.includes('"blocks"'))
+        heard.push(Date.now())
+    }
+  )
+  await session.send('Network.enable')
+  return async () => {
+    await session.detach()
+    return heard
+  }
+}
+
 function summary(
   seen: Array<{ at: number; words: string; how: string }>,
   from: number

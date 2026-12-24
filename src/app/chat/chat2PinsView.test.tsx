@@ -9,6 +9,7 @@ import { fakeWindowSize } from '../../test/windowSize'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { NAV_HEIGHT } from '../components/navGeometry'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { NO_HOLD } from './chatHold'
 import { message, untilGone, view } from './chatViews.test.helpers'
 import { ConversationScreen } from './ConversationScreen'
 import type { ConversationView } from './engine/engine'
@@ -153,12 +154,24 @@ describe('floating personal pin summary', function () {
         opened += 1
       }
     }
-    let node = await render(<PinnedMessageSummary {...props} pins={[]} />)
+    let node = await render(
+      <PinnedMessageSummary
+        hold={NO_HOLD}
+        from={undefined}
+        {...props}
+        pins={[]}
+      />
+    )
     expect(node.querySelector('[data-testid="chat-pinned-summary"]')).equals(
       null
     )
     node = await render(
-      <PinnedMessageSummary {...props} pins={[pin('msg_1')]} />
+      <PinnedMessageSummary
+        hold={NO_HOLD}
+        from={undefined}
+        {...props}
+        pins={[pin('msg_1')]}
+      />
     )
     expect(node.textContent)
       .contains('Aaron Judge')
@@ -167,7 +180,12 @@ describe('floating personal pin summary', function () {
     await click(node.querySelector('[data-testid="chat-pinned-summary"]')!)
     expect(jumps).deep.equals(['msg_1'])
     node = await render(
-      <PinnedMessageSummary {...props} pins={[pin('msg_b'), pin('msg_1')]} />
+      <PinnedMessageSummary
+        hold={NO_HOLD}
+        from={undefined}
+        {...props}
+        pins={[pin('msg_b'), pin('msg_1')]}
+      />
     )
     expect(
       node.querySelector('[data-testid="chat-pinned-count"]')!.textContent
@@ -175,7 +193,13 @@ describe('floating personal pin summary', function () {
     await click(node.querySelector('[data-testid="chat-pinned-summary"]')!)
     expect(opened).equals(1)
     node = await render(
-      <PinnedMessageSummary {...props} pins={[pin('msg_1')]} disabled />
+      <PinnedMessageSummary
+        hold={NO_HOLD}
+        from={undefined}
+        {...props}
+        pins={[pin('msg_1')]}
+        disabled
+      />
     )
     await click(node.querySelector('[data-testid="chat-pinned-summary"]')!)
     expect(jumps).deep.equals(['msg_1'])
@@ -191,6 +215,8 @@ describe('floating personal pin summary', function () {
     ]
     let node = await render(
       <PinnedMessageSummary
+        hold={NO_HOLD}
+        from={undefined}
         pins={[pin('msg_1')]}
         messages={messages}
         onJump={() => {}}
@@ -203,6 +229,8 @@ describe('floating personal pin summary', function () {
     const jumps: string[] = []
     node = await render(
       <PinnedMessages
+        hold={NO_HOLD}
+        from={undefined}
         pins={[pin('msg_b'), pin('msg_1')]}
         messages={messages}
         onJump={id => jumps.push(id)}

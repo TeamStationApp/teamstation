@@ -10,7 +10,13 @@ import {
 } from 'react-native-reanimated'
 
 import { useMovedTransition } from './presenceMotion'
-import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
+import {
+  type LeavingEntry,
+  Reveal,
+  RevealAtRest,
+  type RevealProps,
+  useLeaving
+} from './Reveal'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
 const subscribe = AccessibilityInfo.addEventListener
@@ -812,6 +818,82 @@ describe('useLeaving', () => {
       ['d', true],
       ['a', true]
     ])
+  })
+})
+
+describe('Reveal out of sight', () => {
+  const kinds: Record<string, RevealProps> = {
+    'one that is still': { still: true },
+    'one that moves': {},
+    'one with resizes': { resizes: true }
+  }
+  /** Reanimated's copies of what it is fading out. */
+  const copies = (): number =>
+    [...document.body.querySelectorAll('*')].filter(
+      node => (node as { isDummy?: boolean }).isDummy === true
+    ).length
+  const drawn = (
+    props: RevealProps,
+    lines: number,
+    rest = true
+  ): React.ReactElement => (
+    <RevealAtRest.Provider value={rest}>
+      <View>
+        <Reveal {...props} testID="r">
+          <Text>{'Line '.repeat(lines)}</Text>
+        </Reveal>
+      </View>
+    </RevealAtRest.Provider>
+  )
+  const still = (): void => {
+    const { style } = outer()!
+    expect(style.animationName).equals('')
+    expect(['', '1']).includes(style.opacity)
+  }
+  for (const os of ['web', 'ios'] as const)
+    for (const [name, props] of Object.entries(kinds))
+      it(`${name} comes, changes and goes in one render: ${os}`, async () => {
+        const before = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+        Object.defineProperty(Platform, 'OS', { ...before, value: os })
+        try {
+          await prefer(false)
+          let gone = 0
+          const given = {
+            ...props,
+            onGone: () => {
+              gone += 1
+            }
+          }
+          await render(drawn({ ...given, shown: false }, 1))
+          expect(outer()).equals(null)
+          await render(drawn({ ...given, shown: true }, 1))
+          still()
+          await layOut(20)
+          await render(drawn({ ...given, shown: true }, 3))
+          await layOut(60)
+          still()
+          const at = outer()!.style.height
+          await wait(60)
+          expect(outer()!.style.height, 'no height between').equals(at)
+          await render(drawn({ ...given, shown: false }, 3))
+          expect(outer()).equals(null)
+          expect(copies()).equals(0)
+          expect(gone).equals(2)
+        } finally {
+          Object.defineProperty(Platform, 'OS', before)
+        }
+      })
+
+  it('plays nothing for one unmounted in the render that ends it', async () => {
+    await prefer(false)
+    await render(drawn({ still: true }, 1))
+    await render(
+      <RevealAtRest.Provider value={false}>
+        <View />
+      </RevealAtRest.Provider>
+    )
+    expect(outer()).equals(null)
+    expect(copies()).equals(0)
   })
 })
 

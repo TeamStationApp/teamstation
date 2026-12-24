@@ -74,6 +74,16 @@ export interface ConversationState {
   blockHistoryFloor?: number
   /** Older messages remain on the server. */
   hasEarlier: boolean
+  /**
+   * The engine's count of doubts when what is held here last came into doubt;
+   * 0 once the conversation has been read again since.
+   */
+  mark: number
+  /**
+   * The count when a changed block list last cleared this conversation's pins
+   * and paging; 0 once its messages and its pins have both been read since.
+   */
+  halfRead: number
   reads: ChatRead[]
   /** A completed read sync distinguishes an absent own cursor from pending data. */
   readsReady: boolean
@@ -125,6 +135,8 @@ export function newConversationState(
     newestSeq: 0,
     oldestSeq: undefined,
     hasEarlier: false,
+    mark: 0,
+    halfRead: 0,
     reads: [],
     readsReady: false,
     typing: new Map()

@@ -50,12 +50,19 @@ export const REQUEST_CLASSES: RequestClassRow[] = [
     method: 'PATCH',
     path: /^\/api\/v1\/chat\/conversations\/([^/]+)\/preferences$/
   },
+  { name: 'blocks', method: 'GET', path: /^\/api\/v1\/chat\/blocks$/ },
   { name: 'epochs', method: 'GET', path: EPOCHS, query: 'boxesAfter' },
   { name: 'epoch-post', method: 'POST', path: EPOCHS },
   {
     name: 'attachment',
     method: 'GET',
     path: /^\/api\/v1\/chat\/attachments\/[^/]+$/
+  },
+  {
+    // One part of a file on its way up. Its path names no conversation.
+    name: 'attachment-part',
+    method: 'PUT',
+    path: /^\/api\/v1\/chat\/attachments\/[^/]+\/parts\/\d+$/
   },
   { name: 'socket', method: 'GET', path: /^\/socket$/, actions: ['fail'] }
 ]

@@ -10,6 +10,7 @@ import type {
   ChatPin,
   ChatPreferences
 } from '../../../common/api'
+import { REQUEST_DEADLINE_MS } from '../../../common/api'
 import type { AttachmentRef, ChatContent } from '../../../common/chatContent'
 import { originalReportContent } from '../../../common/chatContent'
 import { fromUtf8 } from '../../../common/chatCrypto/bytes'
@@ -24,8 +25,10 @@ import {
   isPreviewThumbnail,
   MAX_THUMBNAIL_BYTES
 } from '../../../common/chatLinkPreview'
+import { HttpError } from '../../../common/errors'
 import type { ChatSocketEvent, GameSocket } from '../../../common/gameSocket'
 import { lstrings, sprintf } from '../../locales/strings'
+import { BACKOFF_MS, JITTER } from '../../sync/outbox'
 import { messagePreview } from '../chatModel'
 import { b64, type ChatKeyStore, epochKeyOf, unb64 } from '../keyRecord'
 import { readPreviewBlob } from '../previewBlob'
@@ -176,6 +179,17 @@ export interface MemberView extends ChatMember {
 
 /** What the conversation screen draws. */
 export interface ConversationView {
+  /**
+   * How many doubts the engine had had when it made this view (`doubtOf`).
+   * Two views with one number were made from one block list, with no doubt
+   * between them.
+   */
+  doubt?: number
+  /**
+   * The engine is reading the conversation again: what it holds may lack
+   * messages and pins, or hold those of a person blocked since.
+   */
+  rereading?: true
   pins?: ChatPin[]
   conversation: ConversationListItem
   messages: MessageView[]
@@ -236,7 +250,8 @@ export interface ChatEngineOptions {
   /** How this device names itself if it registers. */
   device: ChatSetup['device']
   /** The app's socket, for chat hints and typing. */
-  socket?: Pick<GameSocket, 'onChat' | 'sendTyping'>
+  socket?: Pick<GameSocket, 'onChat' | 'sendTyping'> &
+    Partial<Pick<GameSocket, 'connected'>>
   /** How an attachment's blob is fetched from its presigned URL. */
   fetchBytes?: FetchBytes
   /** Messages per request (100). */
@@ -244,7 +259,16 @@ export interface ChatEngineOptions {
   /** How long a typing hint shows, in milliseconds (6 s). */
   typingMs?: number
   now?: () => number
+  /** Spreads the waits between retries; `Math.random` when absent. */
+  random?: () => number
 }
+
+/**
+ * How many times a block list has come into doubt or changed, before anything
+ * said so. One for the app's life, so what an earlier sign-in's engine showed
+ * never matches a later one's.
+ */
+let doubts = 0
 
 /** One approval per reset identity in a chat. */
 const approvalKey = (request: {
@@ -328,14 +352,28 @@ export class ChatEngine {
   private unlisten: (() => void) | undefined
   private stopped = false
   private existingOnly = false
-  private blockPolicyPending = false
+  /** The newest doubt about the block list, and the newest one settled. */
+  private listDoubt = 0
+  private listSettled = 0
+  /** The wait before reading again what could not be read, and how many. */
+  private retry: ReturnType<typeof setTimeout> | undefined
+  private failures = 0
+  /** Callers waiting for the end of a doubt; each looks for itself. */
+  private readonly waiting = new Set<() => void>()
   /** Which approvals this device could grant when the screens last read them. */
   private approvalsShown = ''
 
   constructor(options: ChatEngineOptions) {
     this.options = options
-    this.blockPolicyPending = options.client.chatBlocks != null
+    doubts += 1
+    this.listDoubt = doubts
+    if (options.client.chatBlocks == null) this.listSettled = doubts
     this.identities = new IdentityCache(options.client)
+  }
+
+  /** Whether a list asked for after the newest doubt has yet to answer. */
+  private get blockPolicyPending(): boolean {
+    return this.listSettled < this.listDoubt
   }
 
   private get now(): number {
@@ -464,6 +502,9 @@ export class ChatEngine {
     this.unlisten = undefined
     for (const timer of this.timers) clearTimeout(timer)
     this.timers.clear()
+    clearTimeout(this.retry)
+    this.retry = undefined
+    this.tellWaiting()
   }
 
   /** Waits until the work the engine started by itself is done. */
@@ -473,30 +514,36 @@ export class ChatEngine {
 
   // --- The list ---------------------------------------------------------
 
-  /**
-   * Reads the chat list again, and the members of DMs, for their names: of
-   * each DM not read yet, or whose count or people no longer match the
-   * list's (one left and another joined since they were read).
-   */
   isBlocked(userId: string): boolean {
     return this.memory.blockedUserIds.has(userId)
   }
 
-  private applyBlocks(blocks: ChatBlock[]): void {
+  /**
+   * Takes a block list. `asked` is the count of doubts when a whole list was
+   * asked for: it settles only the doubts it is newer than. Without it, the
+   * list is the one held with a person added, and settles nothing.
+   */
+  private applyBlocks(blocks: ChatBlock[], asked?: number): void {
     if (!this.live) return
-    this.blockPolicyPending = false
     const ids = new Set(blocks.flatMap(block => block.userIds))
     const changed =
       ids.size !== this.memory.blockedUserIds.size ||
       [...ids].some(id => !this.memory.blockedUserIds.has(id))
     this.memory.blocks = blocks
-    if (!changed) return
+    if (!changed) {
+      this.settleList(asked)
+      return
+    }
     this.memory.blockedUserIds = ids
     this.memory.blockRevision += 1
     this.personalPins.clear()
     this.previewVersions.clear()
     this.pendingAlerts.clear()
-    for (const [id, state] of this.memory.conversations) {
+    // Before anything is told: every view made so far is of the old list.
+    doubts += 1
+    for (const state of this.memory.conversations.values()) {
+      state.mark = doubts
+      state.halfRead = doubts
       if (state.oldestSeq != null)
         state.blockHistoryFloor = Math.min(
           state.blockHistoryFloor ?? state.oldestSeq,
@@ -520,19 +567,209 @@ export class ChatEngine {
         lastPostSeq: 0,
         lastPostAt: null
       }
-      this.memory.emit({ type: 'conversation', conversationId: id })
     }
+    this.settleList(asked)
+    for (const conversationId of [...this.memory.conversations.keys()])
+      this.memory.emit({ type: 'conversation', conversationId })
     this.memory.emit({ type: 'conversations' })
+  }
+
+  /**
+   * A whole list asked for at `asked` has answered. Once no newer doubt
+   * stands, a closed conversation it changed nothing in is as good as it was;
+   * an open one waits for its own reads (`readOpen`).
+   */
+  private settleList(asked: number | undefined): void {
+    if (asked == null) return
+    this.listSettled = Math.max(this.listSettled, asked)
+    if (this.blockPolicyPending) return
+    const ended = [...this.memory.conversations]
+      .filter(
+        ([id, state]) =>
+          !this.active.has(id) &&
+          state.halfRead === 0 &&
+          this.endHold(id, asked)
+      )
+      .map(([id]) => id)
+    this.tellWaiting()
+    for (const conversationId of ended)
+      this.memory.emit({ type: 'conversation', conversationId })
   }
 
   async setBlocked(userId: string, blocked: boolean): Promise<void> {
     await this.serial('blocks', async () => {
       const write = this.options.client.setChatBlock
       if (write == null) throw new Error('Blocking is unavailable')
-      this.applyBlocks(await write.call(this.options.client, userId, blocked))
+      const asked = doubts
+      this.applyBlocks(
+        await write.call(this.options.client, userId, blocked),
+        asked
+      )
     })
-    await this.refresh()
+    // The block is saved, whether or not an open conversation can be read.
+    const failed = await this.readAgain(true)
+    if (failed != null) this.memory.emit({ type: 'error', error: failed.error })
   }
+
+  // --- Holding a conversation back ---------------------------------------
+
+  /** Whether what the engine holds of a conversation may not be shown yet. */
+  private held(state: ConversationState): boolean {
+    return this.blockPolicyPending || state.mark > 0
+  }
+
+  /**
+   * The number a view must carry for its messages, pins and typing to be
+   * shown: none while the conversation is being read again. One that is gone
+   * is held only while the block list itself is in doubt.
+   */
+  doubtOf(conversationId: string): number | undefined {
+    const state = this.memory.state(conversationId)
+    const held = state == null ? this.blockPolicyPending : this.held(state)
+    return held ? undefined : doubts
+  }
+
+  /**
+   * Ends a conversation's mark, once the block list is known and everything
+   * read since `since` is newer than the mark. Nothing else ends one. Answers
+   * whether it did, for the caller to tell the screens.
+   */
+  private endHold(conversationId: string, since: number): boolean {
+    const state = this.memory.state(conversationId)
+    if (state == null || state.mark === 0) return false
+    if (this.blockPolicyPending || state.mark > since) return false
+    state.mark = 0
+    this.tellWaiting()
+    return true
+  }
+
+  private tellWaiting(): void {
+    for (const look of [...this.waiting]) look()
+  }
+
+  /**
+   * Waits until `done`, looking each time a doubt ends and at every event.
+   * `done` may throw, to give up. Rejects once the engine has stopped, on the
+   * caller's abort, and after `limit` milliseconds, when one is given.
+   */
+  private async until(
+    done: () => boolean,
+    options: { signal?: AbortSignal; limit?: number } = {}
+  ): Promise<void> {
+    const { signal, limit } = options
+    await new Promise<void>((resolve, reject) => {
+      const end = (settle: () => void): void => {
+        clearTimeout(timer)
+        this.waiting.delete(look)
+        unsubscribe()
+        signal?.removeEventListener('abort', look)
+        settle()
+      }
+      const look = (): void => {
+        try {
+          if (this.stopped)
+            throw new ChatEngineError('notReady', 'Chat has stopped')
+          if (signal?.aborted === true)
+            throw new ChatEngineError('attachment', 'Cancelled')
+          if (done()) end(resolve)
+        } catch (error) {
+          end(() => {
+            reject(error instanceof Error ? error : new Error(String(error)))
+          })
+        }
+      }
+      const timer =
+        limit == null
+          ? undefined
+          : setTimeout(() => {
+              end(() => {
+                reject(new HttpError('offline', 'Still reading the chat'))
+              })
+            }, limit)
+      const unsubscribe = this.memory.subscribe(look)
+      this.waiting.add(look)
+      signal?.addEventListener('abort', look)
+      look()
+    })
+  }
+
+  /**
+   * Answers once a conversation is no longer being read again: at once, as a
+   * rule. Holds it open meanwhile, as a screen does, so that leaving the
+   * screen does not strand a reply. Rejects when the conversation is gone or
+   * the engine stops, and after the time any one request may take.
+   */
+  async settled(conversationId: string): Promise<void> {
+    const state = this.memory.state(conversationId)
+    if (state == null)
+      throw new ChatEngineError('notMember', `Not in chat ${conversationId}`)
+    if (!this.held(state) && !this.stopped) return
+    const holder = {}
+    const closed = !this.active.has(conversationId)
+    this.hold(conversationId, holder)
+    // A closed conversation is read again only once it is asked for.
+    if (closed) this.rereadLater()
+    try {
+      await this.until(
+        () => {
+          const now = this.memory.state(conversationId)
+          if (now == null)
+            throw new ChatEngineError(
+              'notMember',
+              `Not in chat ${conversationId}`
+            )
+          return !this.held(now)
+        },
+        { limit: REQUEST_DEADLINE_MS }
+      )
+    } finally {
+      this.close(conversationId, holder)
+    }
+  }
+
+  /** Waits for the end of a doubt about the block list, if one stands. */
+  private async listKnown(signal?: AbortSignal): Promise<void> {
+    if (!this.blockPolicyPending) return
+    await this.until(() => !this.blockPolicyPending, { signal })
+  }
+
+  /**
+   * After a reread that left the block list unread, or an open conversation
+   * half read: reads again after a growing, spread wait, for as long as a
+   * conversation is open. There is one wait, and any other reread replaces it.
+   */
+  private retryLater(): void {
+    if (this.stopped) return
+    clearTimeout(this.retry)
+    this.retry = undefined
+    if (
+      !this.blockPolicyPending &&
+      ![...this.active.keys()].some(
+        id => (this.memory.state(id)?.halfRead ?? 0) > 0
+      )
+    ) {
+      this.failures = 0
+      return
+    }
+    if (this.active.size === 0) return
+    const wait =
+      BACKOFF_MS[Math.min(this.failures, BACKOFF_MS.length - 1)] *
+      (1 + (this.options.random ?? Math.random)() * JITTER)
+    this.failures += 1
+    const start = (): void => {
+      this.retry = setTimeout(() => {
+        this.retry = undefined
+        if (this.active.size === 0) return
+        // Nothing is asked without a connection. The wait does not count on
+        // the reconnect: a first connection sends no `resync`.
+        if (this.options.socket?.connected === false) start()
+        else this.rereadLater()
+      }, wait)
+    }
+    start()
+  }
+
+  // --- Reading the list ---------------------------------------------------
 
   /**
    * Reads the list and the open chats again. An open chat showing locked
@@ -544,10 +781,56 @@ export class ChatEngine {
   }
 
   private async reread(history: boolean): Promise<ConversationListItem[]> {
+    const failed = await this.readAgain(history)
+    if (failed != null) throw failed.error
+    return this.conversations()
+  }
+
+  /**
+   * Reads the block list, the chat list and the open chats again. Throws when
+   * a list cannot be read; answers the first failure of an open chat's own
+   * reads, after everything else has been read.
+   */
+  private async readAgain(
+    history: boolean
+  ): Promise<{ error: unknown } | undefined> {
+    clearTimeout(this.retry)
+    this.retry = undefined
+    try {
+      await this.readLists()
+    } catch (error) {
+      // What was read stands, when the block list is known.
+      const ended = [...this.active.keys()].filter(id =>
+        this.endHold(id, doubts)
+      )
+      this.retryLater()
+      for (const conversationId of ended)
+        this.memory.emit({ type: 'conversation', conversationId })
+      throw error
+    }
+    let failed: { error: unknown } | undefined
+    for (const id of [...this.active.keys()]) {
+      const failure = await this.readOpen(id, history)
+      failed ??= failure
+    }
+    this.retryLater()
+    await this.readAlerts()
+    if (history) this.grants()
+    this.memory.emit({ type: 'conversations' })
+    return failed
+  }
+
+  /**
+   * The block list, the chat list, and the members of DMs, for their names:
+   * of each DM not read yet, or whose count or people no longer match the
+   * list's (one left and another joined since they were read).
+   */
+  private async readLists(): Promise<void> {
     await this.serial('blocks', async () => {
+      const asked = doubts
       const blocks = await this.options.client.chatBlocks?.()
-      if (blocks != null) this.applyBlocks(blocks)
-      else this.blockPolicyPending = false
+      if (blocks != null) this.applyBlocks(blocks, asked)
+      else this.settleList(asked)
     })
     await this.serial('list', async () => {
       await syncList({ client: this.options.client, memory: this.memory })
@@ -577,6 +860,64 @@ export class ChatEngine {
       for (const id of cache.keys())
         if (!this.memory.conversations.has(id)) cache.delete(id)
     }
+  }
+
+  /** A chat the person is no longer in: it leaves the list, and nothing reads it. */
+  private forget(conversationId: string): void {
+    this.memory.conversations.delete(conversationId)
+    this.personalPins.delete(conversationId)
+    this.previewVersions.delete(conversationId)
+    this.pendingAlerts.delete(conversationId)
+    this.alertedSeq.delete(conversationId)
+    this.active.delete(conversationId)
+  }
+
+  /**
+   * Reads an open chat again in its own turn: its messages, when a block has
+   * left them unread, then its pins. That ends its mark, and is told once.
+   * Answers a failure; the chat then stands as it was last read.
+   */
+  private async readOpen(
+    id: string,
+    history: boolean
+  ): Promise<{ error: unknown } | undefined> {
+    if (!this.memory.conversations.has(id)) return undefined
+    return await this.serial(id, async () => {
+      const state = this.memory.state(id)
+      if (state == null || this.stopped) return undefined
+      const since = doubts
+      let read = false
+      let failed: { error: unknown } | undefined
+      try {
+        // A hint's list read stays cheap: the chat it names reads its own
+        // parts, and the grant pass runs on the hints that open requests.
+        if (history) {
+          await syncEpochs(this.ctx, id)
+          await openPending(this.ctx, await stateOf(this.ctx, id))
+        }
+        if (this.status === 'ready' && (!state.synced || state.halfRead > 0)) {
+          read = true
+          await syncMessages(this.ctx, id)
+        }
+        await this.readPins(id)
+        // Only what these reads began after: a list may have changed since.
+        if (state.halfRead <= since) state.halfRead = 0
+      } catch (error) {
+        if (isGone(error)) {
+          if (!this.stopped && this.memory.state(id) === state) this.forget(id)
+        } else failed = { error }
+      }
+      const ended = this.endHold(id, since)
+      if (ended || read)
+        this.memory.emit({ type: 'conversation', conversationId: id })
+      if (history && failed == null && this.memory.state(id) === state)
+        this.readLockedHistory(id)
+      return failed
+    })
+  }
+
+  /** Reads the posts that hints named, in chats that are not open. */
+  private async readAlerts(): Promise<void> {
     for (const id of [...this.pendingAlerts.keys()]) {
       await this.serial(id, async () => {
         const state = this.memory.state(id)
@@ -602,14 +943,8 @@ export class ChatEngine {
           }
         } catch (error) {
           if (this.memory.state(id) !== state || this.stopped) return
-          if (isGone(error)) {
-            this.memory.conversations.delete(id)
-            this.personalPins.delete(id)
-            this.previewVersions.delete(id)
-            this.pendingAlerts.delete(id)
-            this.alertedSeq.delete(id)
-            this.active.delete(id)
-          } else {
+          if (isGone(error)) this.forget(id)
+          else {
             // List metadata succeeded. Retain unknown hints for a later read;
             // this optional classification failure must not hide that list.
             this.memory.emit({ type: 'error', error })
@@ -617,38 +952,6 @@ export class ChatEngine {
         }
       })
     }
-    for (const id of this.active.keys()) {
-      if (this.memory.conversations.has(id)) {
-        await this.serial(id, async () => {
-          const state = this.memory.state(id)
-          try {
-            // A hint's list read stays cheap: the chat it names reads its own
-            // parts, and the grant pass runs on the hints that open requests.
-            if (history) {
-              await syncEpochs(this.ctx, id)
-              await openPending(this.ctx, await stateOf(this.ctx, id))
-            }
-            await this.readPins(id)
-            if (history) this.readLockedHistory(id)
-          } catch (error) {
-            if (!isGone(error)) throw error
-            if (this.stopped || this.memory.state(id) !== state) return
-            this.memory.conversations.delete(id)
-            this.personalPins.delete(id)
-            this.previewVersions.delete(id)
-            this.pendingAlerts.delete(id)
-            this.alertedSeq.delete(id)
-            this.active.delete(id)
-          }
-        })
-      }
-    }
-    if (history) this.grants()
-    this.memory.emit({ type: 'conversations' })
-    for (const id of this.active.keys()) {
-      if (this.memory.state(id)?.synced === false) this.want(id, ['messages'])
-    }
-    return this.conversations()
   }
 
   /** Every chat, in the server's order, as last read. */
@@ -888,25 +1191,44 @@ export class ChatEngine {
     holder: object = SOLE_HOLDER
   ): Promise<ConversationView> {
     const ctx = this.ctx
-    const holders = this.active.get(conversationId) ?? new Set()
-    holders.add(holder)
-    this.active.set(conversationId, holders)
+    this.hold(conversationId, holder)
     let opened: ConversationView
     try {
-      if (this.blockPolicyPending) await this.refresh()
+      if (this.blockPolicyPending) {
+        // An open chat that cannot be read does not stop this one opening:
+        // this one's own reads are below.
+        const failed = await this.readAgain(true)
+        if (failed != null)
+          this.memory.emit({ type: 'error', error: failed.error })
+      }
       opened = await this.serial(conversationId, async () => {
-        await syncMembers(ctx, conversationId)
-        await syncLog(ctx, conversationId)
-        await syncEpochs(ctx, conversationId)
-        await syncMessages(ctx, conversationId)
-        await syncReads(ctx, conversationId)
-        await this.readPins(conversationId)
+        const since = doubts
+        try {
+          await syncMembers(ctx, conversationId)
+          await syncLog(ctx, conversationId)
+          await syncEpochs(ctx, conversationId)
+          await syncMessages(ctx, conversationId)
+          await syncReads(ctx, conversationId)
+          await this.readPins(conversationId)
+          const state = this.memory.state(conversationId)
+          if (state != null && state.halfRead <= since) state.halfRead = 0
+        } finally {
+          // Before the answer is made, so it is never of a hold just ended;
+          // after a failure too, for what was read then stands.
+          if (this.endHold(conversationId, since))
+            this.memory.emit({ type: 'conversation', conversationId })
+        }
         this.readLockedHistory(conversationId)
         // Keep the visit's synchronized cursor before any queued acknowledgement.
         return this.mustView(conversationId)
       })
     } catch (error) {
       if (isGone(error)) this.active.delete(conversationId)
+      else if (
+        !this.blockPolicyPending &&
+        (this.memory.state(conversationId)?.halfRead ?? 0) > 0
+      )
+        this.retryLater()
       throw error
     }
     this.memory.emit({ type: 'conversation', conversationId })
@@ -923,6 +1245,12 @@ export class ChatEngine {
       this.view(conversationId)?.historyLocked === true
     )
       this.track(syncHistoryBoxes(this.ctx, conversationId))
+  }
+
+  private hold(conversationId: string, holder: object): void {
+    const holders = this.active.get(conversationId) ?? new Set()
+    holders.add(holder)
+    this.active.set(conversationId, holders)
   }
 
   /** The screen left the chat: hints no longer read it. */
@@ -1048,6 +1376,8 @@ export class ChatEngine {
               : 'waitingForHolder'
     if (state.historyRecoveryVersion === 1) earlierLost = false
     return {
+      doubt: doubts,
+      ...(this.held(state) ? { rereading: true as const } : {}),
       conversation,
       pins: this.blockPolicyPending
         ? []
@@ -1132,8 +1462,16 @@ export class ChatEngine {
     return await deliver()
   }
 
-  /** A post in the chat as last read, or `target`. */
-  private target(conversationId: string, targetId: string): MessageView {
+  /**
+   * A post in the chat, or `target`. While the chat is being read again, the
+   * post is looked for once that is done.
+   */
+  private async target(
+    conversationId: string,
+    targetId: string
+  ): Promise<MessageView> {
+    if (this.memory.state(conversationId) != null)
+      await this.settled(conversationId)
     const found = this.view(conversationId)?.messages.find(
       message => message.id === targetId
     )
@@ -1160,7 +1498,7 @@ export class ChatEngine {
     const quoted =
       options.quoteId == null
         ? undefined
-        : this.target(conversationId, options.quoteId)
+        : await this.target(conversationId, options.quoteId)
     const attachments = options.attachments ?? []
     return await this.post(
       conversationId,
@@ -1218,7 +1556,7 @@ export class ChatEngine {
     emoji: string,
     remove = false
   ): Promise<void> {
-    this.target(conversationId, targetId)
+    await this.target(conversationId, targetId)
     await this.post(conversationId, 'reaction', {
       type: 'reaction',
       targetId,
@@ -1235,7 +1573,7 @@ export class ChatEngine {
     mentions: string[] = [],
     preview?: ChatLinkPreview
   ): Promise<void> {
-    const target = this.target(conversationId, targetId)
+    const target = await this.target(conversationId, targetId)
     if (!target.mine || target.status !== 'ok') {
       throw new ChatEngineError(
         'target',
@@ -1257,7 +1595,7 @@ export class ChatEngine {
 
   /** Deletes one of the person's own posts for everyone, with its edits. */
   async deleteMessage(conversationId: string, targetId: string): Promise<void> {
-    const target = this.target(conversationId, targetId)
+    const target = await this.target(conversationId, targetId)
     if (!target.mine) {
       throw new ChatEngineError(
         'target',
@@ -1277,7 +1615,7 @@ export class ChatEngine {
     conversationId: string,
     targetId: string
   ): Promise<void> {
-    const target = this.target(conversationId, targetId)
+    const target = await this.target(conversationId, targetId)
     await this.post(
       conversationId,
       'moderatorDelete',
@@ -1297,6 +1635,8 @@ export class ChatEngine {
     blockSender = false
   ): Promise<{ id: string; verified: boolean }> {
     const ctx = this.ctx
+    if (this.memory.state(conversationId) != null)
+      await this.settled(conversationId)
     const state = await stateOf(ctx, conversationId)
     let envelope: ChatMessage | undefined
     for (const held of state.envelopes.values()) {
@@ -1443,7 +1783,10 @@ export class ChatEngine {
     messageId: string,
     pinned: boolean
   ): Promise<void> {
-    if (pinned && this.target(conversationId, messageId).status !== 'ok') {
+    if (
+      pinned &&
+      (await this.target(conversationId, messageId)).status !== 'ok'
+    ) {
       throw new ChatEngineError('target', 'Only a readable post can be pinned')
     }
     await this.serial(conversationId, async () => {
@@ -1510,6 +1853,9 @@ export class ChatEngine {
         ? this.thumbnails.get(thumbnailKey(ref))
         : undefined
     if (cached != null && this.live) {
+      await this.listKnown(signal)
+      if (revision !== this.memory.blockRevision)
+        throw new ChatEngineError('attachment', 'Invalid preview image')
       this.rememberThumbnail(ref, cached, revision)
       return cached
     }
@@ -1525,6 +1871,7 @@ export class ChatEngine {
     const blob = await readPreviewBlob(info.url, info.size, signal)
     if (signal?.aborted === true)
       throw new ChatEngineError('attachment', 'Preview cancelled')
+    await this.listKnown(signal)
     const bytes = decryptAttachment(unb64(ref.key), blob, unb64(ref.digest))
     const actual = rasterDimensions(bytes)
     if (
@@ -1548,6 +1895,7 @@ export class ChatEngine {
       ref,
       this.options.fetchBytes ?? fetchBytes
     )
+    await this.listKnown()
     if (!this.live || revision !== this.memory.blockRevision)
       throw new ChatEngineError(
         'attachment',
@@ -1890,8 +2238,11 @@ export class ChatEngine {
 
   private awaitBlockPolicy(): void {
     if (this.options.client.chatBlocks == null) return
-    this.blockPolicyPending = true
-    for (const conversationId of this.memory.conversations.keys())
+    // Before anything is told: every view made so far is of a list in doubt.
+    doubts += 1
+    this.listDoubt = doubts
+    for (const state of this.memory.conversations.values()) state.mark = doubts
+    for (const conversationId of [...this.memory.conversations.keys()])
       this.memory.emit({ type: 'conversation', conversationId })
     this.memory.emit({ type: 'conversations' })
   }
@@ -1915,7 +2266,10 @@ export class ChatEngine {
   }
 
   private relist(): void {
-    if (!this.memory.listed) return
+    if (this.memory.listed) this.rereadLater()
+  }
+
+  private rereadLater(): void {
     this.later('relist', async () => {
       await this.reread(false)
     })

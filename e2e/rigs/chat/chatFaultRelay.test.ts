@@ -313,6 +313,29 @@ describe('the chat fault relay', function () {
         'failure'
       ],
       [
+        'pending-upload-success',
+        UNTIL_CLEAR,
+        {
+          class: 'attachment-part',
+          action: 'hold-then-release',
+          holdMs: HOLD_CAP_MS
+        },
+        1,
+        'success'
+      ],
+      [
+        'pending-upload-failure',
+        UNTIL_CLEAR,
+        {
+          class: 'attachment-part',
+          action: 'hold-then-fail',
+          holdMs: HOLD_CAP_MS,
+          status: 503
+        },
+        1,
+        'failure'
+      ],
+      [
         'epoch-delay',
         60000,
         { class: 'epoch-post', action: 'hold-then-release', holdMs: 60000 },
@@ -325,7 +348,10 @@ describe('the chat fault relay', function () {
         const translated = relayRule(ACTOR, action, delay)
         expect(translated.rule).deep.equals({
           person: ACTOR.userId,
-          conversation: ACTOR.conversationId,
+          // An upload's path names no conversation, so its rule names none.
+          ...(expected.class === 'attachment-part'
+            ? {}
+            : { conversation: ACTOR.conversationId }),
           times,
           ...expected
         })

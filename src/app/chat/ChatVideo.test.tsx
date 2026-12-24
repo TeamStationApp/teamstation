@@ -5,7 +5,9 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { chatHold } from './chatHold'
 import { ChatVideo } from './ChatVideo'
+import { HeldContent } from './HeldContent'
 
 describe('an opened chat video under a pushed screen', function () {
   let root: Root | undefined
@@ -66,5 +68,194 @@ describe('an opened chat video under a pushed screen', function () {
     const calls = await drawn(false)
     await coverAndReveal()
     expect(calls).deep.equals(['pause'])
+  })
+})
+
+describe('an opened chat video that is hidden or closed', function () {
+  let root: Root | undefined
+  let undo: Array<() => void> = []
+  const put = (
+    target: object,
+    key: string,
+    descriptor: PropertyDescriptor
+  ): void => {
+    const before = Object.getOwnPropertyDescriptor(target, key)
+    Object.defineProperty(target, key, { configurable: true, ...descriptor })
+    undo.push(() => {
+      if (before == null) Reflect.deleteProperty(target, key)
+      else Object.defineProperty(target, key, before)
+    })
+  }
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    for (const each of undo.reverse()) each()
+    undo = []
+  })
+
+  /** A page whose videos play and pause as they are told. */
+  function player(): {
+    calls: string[]
+    show: (shown: boolean, stopped?: boolean) => Promise<void>
+    node: () => HTMLVideoElement | null
+  } {
+    const calls: string[] = []
+    const proto = window.HTMLMediaElement.prototype
+    const playing = new WeakSet<object>()
+    put(proto, 'paused', {
+      get(this: object) {
+        return !playing.has(this)
+      }
+    })
+    put(proto, 'play', {
+      async value(this: HTMLVideoElement) {
+        calls.push(`play ${this.currentTime}`)
+        playing.add(this)
+        this.dispatchEvent(new window.Event('play'))
+      }
+    })
+    put(proto, 'pause', {
+      value(this: object) {
+        calls.push('pause')
+        playing.delete(this)
+      }
+    })
+    put(proto, 'load', {
+      value(this: HTMLVideoElement) {
+        calls.push(`load ${this.getAttribute('src') ?? 'nothing'}`)
+      }
+    })
+    let doubt: number | undefined = 1
+    let hear = (): void => {}
+    const hold = chatHold(
+      {
+        doubtOf: () => doubt,
+        subscribe: listener => {
+          hear = () => {
+            listener({ type: 'conversations' })
+          }
+          return () => {}
+        }
+      },
+      'cnv_1',
+      () => true
+    )
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    undo.push(() => {
+      host.remove()
+    })
+    return {
+      calls,
+      node: () => host.querySelector('video'),
+      show: async (shown, stopped = false) => {
+        doubt = shown ? 1 : undefined
+        root ??= createRoot(host)
+        await act(async () => {
+          hear()
+          root!.render(
+            <ThemeProvider>
+              <HeldContent hold={hold} from={1}>
+                <ChatVideo
+                  uri="blob:clip"
+                  label="Clip"
+                  width={320}
+                  height={180}
+                  stopped={stopped}
+                />
+              </HeldContent>
+            </ThemeProvider>
+          )
+        })
+      }
+    }
+  }
+  const begin = async (node: HTMLVideoElement, at = 0): Promise<void> => {
+    await act(async () => {
+      await node.play()
+    })
+    node.currentTime = at
+  }
+
+  for (const how of ['hidden', 'stopped'] as const)
+    for (const where of ['the page', 'full screen', 'a window'] as const)
+      it(`is out at once when ${how}, also from ${where}`, async function () {
+        const page = player()
+        await page.show(true)
+        const node = page.node()!
+        await begin(node, 12)
+        put(node, 'currentTime', { value: 12, writable: true })
+        const left: string[] = []
+        if (where === 'full screen') {
+          put(document, 'fullscreenElement', { get: () => node })
+          // The browser may refuse, or never answer: nothing waits for it.
+          put(document, 'exitFullscreen', {
+            value: async () => {
+              left.push(page.calls.join())
+              if (how === 'hidden') throw new Error('Not in full screen')
+              await new Promise(() => {})
+            }
+          })
+        }
+        if (where === 'a window') {
+          put(document, 'pictureInPictureElement', { get: () => node })
+          put(document, 'exitPictureInPicture', {
+            value: async () => {
+              left.push(page.calls.join())
+            }
+          })
+        }
+        page.calls.length = 0
+        await page.show(how !== 'hidden', how === 'stopped')
+        expect(page.calls).deep.equals(['pause', 'load nothing'])
+        if (where !== 'the page') expect(left).deep.equals(['pause'])
+        expect(page.node()).equals(null)
+        // On show again, it goes on from where it was.
+        page.calls.length = 0
+        await page.show(true)
+        expect(page.node()).not.equals(node)
+        expect(page.calls).deep.equals(['play 12'])
+      })
+
+  it('leaves an iPhone’s own full screen and window', async function () {
+    const page = player()
+    await page.show(true)
+    const node = page.node()!
+    const left: string[] = []
+    Object.assign(node, {
+      webkitDisplayingFullscreen: true,
+      webkitExitFullscreen: () => left.push('full screen'),
+      webkitPresentationMode: 'picture-in-picture',
+      webkitSetPresentationMode: (mode: string) => left.push(mode)
+    })
+    await page.show(false)
+    expect(left).deep.equals(['full screen', 'inline'])
+  })
+
+  it('stays paused when the person had paused it', async function () {
+    const page = player()
+    await page.show(true)
+    const node = page.node()!
+    await begin(node)
+    node.pause()
+    await page.show(false)
+    page.calls.length = 0
+    await page.show(true)
+    expect(page.node()).not.equals(null)
+    expect(page.node()!.autoplay).equals(false)
+    expect(page.calls).deep.equals([])
+  })
+
+  it('makes no player while hidden, and plays one that had not begun', async function () {
+    const page = player()
+    await page.show(false)
+    expect(page.node()).equals(null)
+    await page.show(true)
+    expect(page.node()!.autoplay).equals(true)
+    await page.show(false)
+    await page.show(true)
+    expect(page.node()!.autoplay).equals(true)
   })
 })

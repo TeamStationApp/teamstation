@@ -17,6 +17,11 @@ export interface MessageMenuProps {
   actions: MessageAction[]
   desktop?: boolean
   anchor?: unknown
+  /**
+   * The chat is being read again: the menu stays, names nobody and takes no
+   * press.
+   */
+  held?: boolean
   selected?: React.ReactNode
   source?: MessageSource
   onReply?: () => void
@@ -83,12 +88,14 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
     else setClosing(true)
   }
   const has = (action: MessageAction): boolean => props.actions.includes(action)
+  const takes = (): boolean =>
+    !closingNow.current && latest.current.held !== true
   const invoke = (
     action: MessageAction,
     work: () => void,
     focus = false
   ): void => {
-    if (closingNow.current || !latest.current.actions.includes(action)) return
+    if (!takes() || !latest.current.actions.includes(action)) return
     if (focus) {
       setFocusHandoff(true)
       if (Platform.OS !== 'web') {
@@ -110,7 +117,10 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
   const name = props.message.mine
     ? lstrings.chat_you
     : (props.message.senderName ?? lstrings.chat_former_member)
-  const label = sprintf(lstrings.chat_message_actions, name)
+  const label =
+    props.held === true
+      ? lstrings.common_loading
+      : sprintf(lstrings.chat_message_actions, name)
   const reactions = has('react') && (
     <View style={styles.reactions}>
       {QUICK_REACTIONS.map(emoji => (
@@ -132,7 +142,7 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
         accessibilityRole="button"
         accessibilityLabel={lstrings.chat_more_emoji}
         onPress={() => {
-          if (has('react'))
+          if (has('react') && takes())
             dismiss(() => {
               latest.current.onMoreEmoji()
             })
@@ -194,8 +204,7 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
           kind="text"
           disabled={copying}
           onPress={() => {
-            if (closingNow.current || !latest.current.actions.includes('copy'))
-              return
+            if (!takes() || !latest.current.actions.includes('copy')) return
             setError(false)
             setCopying(true)
             // Invoke before teardown: browser clipboard requires this user gesture.
@@ -240,7 +249,7 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
           kind="text"
           textColor={theme.dangerColor}
           onPress={() => {
-            if (!closingNow.current) setConfirming(true)
+            if (takes()) setConfirming(true)
           }}
         />
       )}
@@ -258,9 +267,10 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
             kind="text"
             textColor={theme.dangerColor}
             onPress={() => {
-              dismiss(() => {
-                latest.current.onSafetyAction?.(action)
-              })
+              if (takes())
+                dismiss(() => {
+                  latest.current.onSafetyAction?.(action)
+                })
             }}
           />
         ) : null

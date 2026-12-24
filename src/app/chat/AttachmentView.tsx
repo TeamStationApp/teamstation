@@ -26,6 +26,7 @@ import { placeholderSize, sizeLabel } from './chatModel'
 import { eased } from './chatMotion'
 import { ChatScale } from './ChatScale'
 import { ChatVideo } from './ChatVideo'
+import { useHeldShown } from './HeldContent'
 import type { ChatScreenEngine } from './screenEngine'
 
 /** What the attachment views need of a platform's file twin. */
@@ -76,9 +77,27 @@ function useOpened(
     uri: string
   }>()
   const [failed, setFailed] = useState(false)
+  // The engine hands over no file that a new block list overtook on its way.
+  // The chat has been read again since, and its file is asked for once more.
+  const shown = useHeldShown()
+  const shownNow = useRef(shown)
+  shownNow.current = shown
+  const loading = useRef(false)
+  const overtaken = useRef(false)
+  const [round, setRound] = useState(0)
+  useEffect(() => {
+    if (!shown) {
+      if (loading.current) overtaken.current = true
+      return
+    }
+    if (!overtaken.current || loading.current) return
+    overtaken.current = false
+    setRound(value => value + 1)
+  }, [shown])
   useEffect(() => {
     if (!wanted) return
     let live = true
+    loading.current = true
     let made: string | undefined
     setFailed(false)
     engine
@@ -93,17 +112,27 @@ function useOpened(
       )
       .then(next => {
         made = next
+        if (live) {
+          loading.current = false
+          overtaken.current = false
+        }
         if (live) setOpened({ attachment, engine, files, uri: next })
         else files.releaseUri(next).catch(() => undefined)
       })
       .catch(() => {
-        if (live) setFailed(true)
+        if (!live) return
+        loading.current = false
+        if (!overtaken.current) setFailed(true)
+        else if (shownNow.current) {
+          overtaken.current = false
+          setRound(value => value + 1)
+        }
       })
     return () => {
       live = false
       if (made != null) files.releaseUri(made).catch(() => undefined)
     }
-  }, [attachment, engine, files, wanted])
+  }, [attachment, engine, files, wanted, round])
   return {
     uri:
       opened?.attachment === attachment &&
@@ -378,6 +407,11 @@ function FileAttachment(
   const [failed, setFailed] = useState(false)
   // The words of a failure wrap in the width the row has: it keeps it.
   const words = useRef<React.ComponentRef<typeof View>>(null)
+  // A file goes to another app only while its row shows: what a hold has
+  // hidden may be of someone blocked since.
+  const shown = useHeldShown()
+  const shownNow = useRef(shown)
+  shownNow.current = shown
   const [width, setWidth] = useState<number>()
   return (
     <Pressable
@@ -391,6 +425,7 @@ function FileAttachment(
         engine
           .openAttachment(attachment)
           .then(async bytes => {
+            if (!shownNow.current) return
             await files.saveFile(
               bytes,
               attachment.contentType,
@@ -398,6 +433,8 @@ function FileAttachment(
             )
           })
           .catch(() => {
+            // Gone back to its icon under a hold, it is tapped again.
+            if (!shownNow.current) return
             const now = words.current?.getBoundingClientRect().width ?? 0
             if (now > 0) setWidth(now)
             setFailed(true)
