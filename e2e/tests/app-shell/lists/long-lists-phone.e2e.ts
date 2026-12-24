@@ -1180,7 +1180,13 @@ async function umpireRequirements({ ctx, phone, world }: Run): Promise<void> {
     'Demo Playoffs'
   ])
   await tapId('division-priority-sort')
-  expect(grips(await settled(m)).length, 'Cancel left').equals(0)
+  // The grips leave the page once they have gone.
+  let left = grips(await settled(m)).length
+  for (let look = 0; look < 10 && left > 0; look++) {
+    await pause(300)
+    left = grips(await settled(m)).length
+  }
+  expect(left, 'Cancel left').equals(0)
   expect(await order(), 'Cancel restored the order').deep.equals(read)
   await ctx.checkpoint('requirements-cancel', {
     expect: [{ id: 'division-priority-sort' }]
