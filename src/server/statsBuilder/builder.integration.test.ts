@@ -27,6 +27,7 @@ import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
+import { type GameNotices, listenToGames } from '../../test/gameNotices'
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { after as played, TEAMS } from '../../test/scoringGames'
@@ -1056,6 +1057,186 @@ describe('statsBuilder drain', function () {
     await drain(db, clock, count)
     expect(builds).deep.equals([1, 2])
     expect((await stateOf(gameId)).status).equals('built')
+  })
+
+  describe('tells the game’s viewers to read its box score', function () {
+    const built = (gameId: string): unknown => ({
+      game: gameId,
+      kind: 'boxScore'
+    })
+    let notices: GameNotices
+    /** The rows another connection reads as each build is announced. */
+    let rowsWhenHeard: Array<Promise<number>> = []
+
+    before(async function () {
+      notices = await listenToGames(scratchUrl, notice => {
+        if (notice.kind !== 'boxScore') return
+        rowsWhenHeard.push(
+          db
+            .selectFrom('game_player_stats')
+            .select('id')
+            .where('game_id', '=', notice.game)
+            .execute()
+            .then(rows => rows.length)
+        )
+      })
+    })
+
+    after(async function () {
+      await notices.close()
+    })
+
+    beforeEach(async function () {
+      // What other tests left owed is built before anything is counted.
+      await drain(db, clock)
+      await notices.take('')
+      rowsWhenHeard = []
+    })
+
+    const post = async (
+      gameId: string,
+      plays: GumboPlay[],
+      source = db
+    ): Promise<void> => {
+      await replaceGameEvents(source, {
+        gameId,
+        homeTeamId: home,
+        awayTeamId: away,
+        plays: plays.map(gumbo => ({ gumbo, source: 'manual' as const }))
+      })
+    }
+    /** The box score notices of a game since they were last taken. */
+    const announced = async (gameId: string): Promise<unknown[]> =>
+      (await notices.take(gameId)).filter(({ kind }) => kind === 'boxScore')
+
+    it('once a build, whose rows can then be read: built, incomplete, and built with no plays', async function () {
+      const gameId = await seedGame([paPlay(batter, pitcher)])
+      expect(await announced(gameId)).deep.equals([])
+      await drain(db, clock)
+      expect(await announced(gameId)).deep.equals([built(gameId)])
+      expect(await Promise.all(rowsWhenHeard)).deep.equals([2])
+
+      const unknown = paPlay(batter, pitcher)
+      unknown.runners = [
+        {
+          movement: { start: null, end: 'score', isOut: false },
+          details: {
+            eventType: 'single',
+            runner: { id: batter },
+            responsiblePitcher: { id: 999_999_001 },
+            earned: true,
+            rbi: true
+          }
+        }
+      ]
+      await post(gameId, [unknown])
+      pastGap()
+      await drain(db, clock)
+      expect((await stateOf(gameId)).status).equals('incomplete')
+      expect(await announced(gameId)).deep.equals([built(gameId)])
+
+      await post(gameId, [])
+      pastGap()
+      await drain(db, clock)
+      expect((await stateOf(gameId)).status).equals('built')
+      expect(await announced(gameId)).deep.equals([built(gameId)])
+      expect(await Promise.all(rowsWhenHeard)).deep.equals([2, 2, 0])
+
+      // Nothing owed: nothing said.
+      pastGap()
+      await drain(db, clock)
+      expect(await announced(gameId)).deep.equals([])
+    })
+
+    it('once at the first build and once at the gap’s end, for five posts in one gap', async function () {
+      const began = clockNow.getTime()
+      const plays = [paPlay(batter, pitcher)]
+      const { gameId } = await builtLiveGame(plays)
+      expect(await announced(gameId)).deep.equals([built(gameId)])
+      for (let play = 1; play <= 5; play++) {
+        clockNow = new Date(began + play * 500)
+        plays.push(paPlay(otherBatter, pitcher, { atBatIndex: play }))
+        await post(gameId, plays)
+        await drain(db, clock)
+      }
+      expect(await announced(gameId)).deep.equals([])
+      clockNow = new Date(began + BUILD_GAP_MS)
+      await drain(db, clock)
+      expect(await announced(gameId)).deep.equals([built(gameId)])
+    })
+
+    it('for a build a post landed during, and again for that post’s', async function () {
+      const gameId = await seedGame([paPlay(batter, pitcher)])
+      const landing: AfterReadHook = async ({ db: trx }) => {
+        await post(gameId, [paPlay(otherBatter, pitcher)], trx)
+      }
+      await buildNext(db, clock, new Set(), landing)
+      expect((await stateOf(gameId)).status).equals('pending')
+      expect(await announced(gameId)).deep.equals([built(gameId)])
+      pastGap()
+      await drain(db, clock)
+      expect((await stateOf(gameId)).status).equals('built')
+      expect(await announced(gameId)).deep.equals([built(gameId)])
+    })
+
+    it('not for a build that throws, loses its connection or is skipped', async function () {
+      const gameId = await seedGame([paPlay(batter, pitcher)])
+      const lost = new Error('Connection terminated unexpectedly')
+      let thrown: unknown
+      try {
+        await drain(db, clock, async () => {
+          throw lost
+        })
+      } catch (error) {
+        thrown = error
+      }
+      expect(thrown).equals(lost)
+      expect(await announced(gameId)).deep.equals([])
+
+      const holder = await pool.connect()
+      try {
+        await holder.query('begin')
+        await holder.query('select pg_advisory_xact_lock(hashtext($1))', [
+          gameStatsLock(gameId)
+        ])
+        expect(await buildNext(db, clock)).deep.equals({
+          kind: 'skipped',
+          gameId
+        })
+      } finally {
+        await holder.query('rollback')
+        holder.release()
+      }
+      expect(await announced(gameId)).deep.equals([])
+
+      await drain(db, clock, async () => {
+        throw new Error('always')
+      })
+      expect((await stateOf(gameId)).status).equals('failed')
+      expect(await announced(gameId)).deep.equals([])
+
+      // The retry that builds it says so.
+      clockNow = new Date(clockNow.getTime() + 60_000)
+      await drain(db, clock)
+      expect((await stateOf(gameId)).status).equals('built')
+      expect(await announced(gameId)).deep.equals([built(gameId)])
+    })
+
+    it('once for each stored game counted again', async function () {
+      const ids: string[] = []
+      for (let i = 0; i < 3; i++)
+        ids.push(await seedGame([paPlay(batter, pitcher)]))
+      await drain(db, clock)
+      for (const id of ids) expect(await announced(id)).deep.equals([built(id)])
+      await db
+        .updateTable('game_stats_state')
+        .set({ counting: 0 })
+        .where('game_id', 'in', ids)
+        .execute()
+      pastGap()
+      await drain(db, clock)
+      for (const id of ids) expect(await announced(id)).deep.equals([built(id)])
+    })
   })
 
   it('leaves the generation owed when a build after the gap fails', async function () {
