@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
+import type { MotionReport, MotionSamples } from '../../../core/motion'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   filmed,
@@ -118,6 +121,22 @@ async function pressed(s: Session, label: string): Promise<void> {
     : tapText(s.web, label))
 }
 
+/** How strongly each view named `name` was drawn at most in a motion check. */
+function strongest(report: MotionReport, name: string): number[] {
+  const { samples } = JSON.parse(readFileSync(report.report, 'utf8')) as {
+    samples: MotionSamples
+  }
+  return Object.entries(samples.tracks)
+    .filter(([, { label }]) => label === name)
+    .map(([id]) =>
+      Math.max(
+        ...samples.frames.flatMap(({ boxes }) =>
+          boxes?.[id] === undefined ? [] : [boxes[id][4]]
+        )
+      )
+    )
+}
+
 async function groupAndUngroup(ctx: HarnessContext): Promise<void> {
   const world: World = await ctx.fixture(WORLD)
   const [west, east, north] = LEAGUES.map(key =>
@@ -164,7 +183,7 @@ async function groupAndUngroup(ctx: HarnessContext): Promise<void> {
         await tapCells(s, east)
         await buttonShown(s, 'Group Divisions')
       })
-      await motion(s, 'divisions grouped', async () => {
+      const grouped = await motion(s, 'divisions grouped', async () => {
         await pressed(s, 'Group Divisions')
         await web.page.waitForFunction(
           (css: string) =>
@@ -175,6 +194,13 @@ async function groupAndUngroup(ctx: HarnessContext): Promise<void> {
           cellCss(east)
         )
       })
+      // The Auto-Scheduler's page, covered by this one, gets its table of
+      // groups meanwhile: nothing covered is drawn, or takes the Tab key.
+      if (grouped !== undefined)
+        expect(
+          strongest(grouped, 'group-schedule-table'),
+          'how strongly the covered page’s table was drawn'
+        ).deep.equals([0])
       await labelled(web, 'Division group name: Group 1')
       expect((await placeOf(s, west)).top).equals((await placeOf(s, east)).top)
       // Northside joins it through a cell of its own.
@@ -500,6 +526,7 @@ export default defineHarness({
     'src/app/screens/GroupDivisionsScreen.tsx',
     'src/app/screens/GroupScheduleTable.tsx',
     'src/app/components/SpreadsheetTable.tsx',
+    'src/app/components/coveredPage.ts',
     'src/app/components/VerticalToggle.tsx',
     'src/app/components/WarningLines.tsx'
   ],
