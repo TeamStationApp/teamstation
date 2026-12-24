@@ -176,7 +176,11 @@ export function usePagedList<T>(options: PagedListOptions<T>): PagedRows<T> {
   }, [])
   const change = useCallback(
     (fields: Partial<Held<T>>): void => {
-      set({ ...held.current, ...fields })
+      const next = { ...held.current, ...fields }
+      // An end that is reached has nothing left for its Retry to read.
+      const cursor =
+        next.failed === 'previous' ? next.prevCursor : next.nextCursor
+      set(cursor == null ? { ...next, failed: undefined } : next)
     },
     [set]
   )
@@ -301,7 +305,8 @@ export function usePagedList<T>(options: PagedListOptions<T>): PagedRows<T> {
    *
    * A first page around the next game starts later once a game has passed.
    * The held rows before its first one stay, as rows above it, since no
-   * cursor would read them again.
+   * cursor would read them again. A page with no rows before it, as the
+   * server says by its cursor, starts the list: held rows before it are gone.
    */
   const spliced = useCallback(
     (page: Page<T>): Partial<Held<T>> | undefined => {
@@ -322,7 +327,9 @@ export function usePagedList<T>(options: PagedListOptions<T>): PagedRows<T> {
       }
       if (end < 0) return undefined
       const start = at.get(keyOf(first)) ?? -1
-      const from = start > above && start <= end ? start : above
+      const starts = page.prevCursor == null
+      const later = start > above && start <= end
+      const from = starts ? 0 : later ? start : above
       return {
         rows: unique([
           ...rows.slice(0, from),
@@ -333,6 +340,7 @@ export function usePagedList<T>(options: PagedListOptions<T>): PagedRows<T> {
         prevCursor: from > 0 ? prevCursor : page.prevCursor,
         counts: page.counts ?? held.current.counts,
         anchorId: page.anchorId,
+        topCursor: starts ? null : held.current.topCursor,
         above: from
       }
     },
@@ -392,6 +400,7 @@ export function usePagedList<T>(options: PagedListOptions<T>): PagedRows<T> {
     const lastKey = keyOf(lastRow)
     const firstHeldKey = keyOf(held.current.rows[0])
     const heldRows = held.current.rows.length
+    const ended = held.current.nextCursor == null
     const topCursor = held.current.topCursor
     const { largestPage } = latest.current
     const rows: T[] = []
@@ -436,13 +445,14 @@ export function usePagedList<T>(options: PagedListOptions<T>): PagedRows<T> {
     const lastAt = now.rows.findIndex(row => keyOf(row) === lastKey)
     const behind = lastAt < 0 ? [] : now.rows.slice(lastAt + 1)
     // A first page around the next game that starts later leaves the held
-    // rows before it above it, as `apply` does. Read from an older page,
-    // the rows start at the top row held when the reads began: an older page
-    // that landed above it meanwhile stays, with the cursors that read it.
+    // rows before it above it, as `apply` does, and one that starts the list
+    // leaves none. Read from an older page, the rows start at the top row
+    // held when the reads began: an older page that landed above it meanwhile
+    // stays, with the cursors that read it.
     const firstKey =
       topCursor != null
         ? firstHeldKey
-        : rows.length === 0
+        : rows.length === 0 || top?.prevCursor == null
           ? undefined
           : keyOf(rows[0])
     const startAt =
@@ -473,7 +483,11 @@ export function usePagedList<T>(options: PagedListOptions<T>): PagedRows<T> {
             : Math.min(now.above, fresh.length),
       error: undefined
     })
-  }, [change, kept, refresh, unique])
+    // It had been read to its end, which Legend List has reported and does
+    // not again for a list no longer than it was: those who came after the
+    // old last row are read now.
+    if (ended && held.current.nextCursor != null) await walk('next')
+  }, [change, kept, refresh, unique, walk])
 
   const fail = useCallback(
     (error: unknown): void => {

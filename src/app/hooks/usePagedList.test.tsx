@@ -619,6 +619,23 @@ describe('usePagedList', function () {
       expect(ids(list.rows)).deep.equals(ids(rows.slice(10, 28)))
     })
 
+    it('reads on to a row new after the last of a list read to its end', async function () {
+      let rows = rowsOf(0, 3)
+      const calls: unknown[] = []
+      await open(async (cursor, limit = 3) => {
+        calls.push(cursor)
+        return pageOf(rows, { cursor, limit })
+      })
+      expect(ids(list.rows)).deep.equals(ids(rows))
+      rows = rowsOf(0, 4)
+      calls.length = 0
+      await act(async () => {
+        await list.refreshHeld()
+      })
+      expect(calls).deep.equals([null, 'next:3'])
+      expect(ids(list.rows)).deep.equals(ids(rows))
+    })
+
     it('keeps a page that landed behind a read of the held pages', async function () {
       const rows = rowsOf(0, 9)
       const gate: { hold?: Promise<void> } = {}
@@ -792,6 +809,85 @@ describe('usePagedList', function () {
       })
       expect(calls).deep.equals(['prev:8'])
       expect(ids(list.rows)).deep.equals(ids(rows.slice(4, 20)))
+    })
+
+    it('drops a first row that is gone, by either refresh, where a page starts the list', async function () {
+      let rows = rowsOf(0, 9)
+      await open(over(() => rows, 4).read)
+      await act(async () => {
+        await list.loadMore()
+      })
+      expect(ids(list.rows)).deep.equals(ids(rowsOf(0, 8)))
+      rows = rowsOf(1, 8)
+      await act(async () => {
+        await list.refreshHeld()
+      })
+      expect(ids(list.rows)).deep.equals(ids(rowsOf(1, 8)))
+      rows = rowsOf(2, 7)
+      await act(async () => {
+        await list.refresh()
+      })
+      expect(ids(list.rows)).deep.equals(ids(rowsOf(2, 7)))
+    })
+
+    it('drops a gone first row that an older page read, where the page starts the list', async function () {
+      let rows = rowsOf(0, 12)
+      let next = 3
+      const { read, calls } = over(() => rows, 4)
+      await open(async (cursor: string | null) =>
+        cursor == null
+          ? pageOf(rows, { limit: 4 }, { anchorIndex: next })
+          : await read(cursor)
+      )
+      await act(async () => {
+        await list.loadOlder()
+      })
+      expect(ids(list.rows)).deep.equals(ids(rowsOf(0, 7)))
+      rows = rowsOf(1, 11)
+      next = 2
+      await act(async () => {
+        await list.refresh()
+      })
+      expect(ids(list.rows)).deep.equals(ids(rowsOf(1, 6)))
+      expect(list.ends).deep.equals({ start: true, end: false })
+      // The held pages are read again from the list's start.
+      calls.length = 0
+      await act(async () => {
+        await list.refreshHeld()
+      })
+      expect(ids(list.rows).slice(0, 6)).deep.equals(ids(rowsOf(1, 6)))
+      expect(
+        calls.filter(cursor => cursor?.startsWith('prev') === true)
+      ).deep.equals([])
+    })
+
+    it('takes the Retry away once a refresh finds nothing left at its end', async function () {
+      let rows = rowsOf(0, 9)
+      let anchorIndex = 3
+      await open(async (cursor: string | null) => {
+        if (cursor != null) throw new Error('down')
+        return pageOf(rows, { cursor, limit: 4 }, { anchorIndex })
+      })
+      await act(async () => {
+        await list.loadOlder()
+      })
+      expect(list.failedWay).equals('previous')
+      rows = rowsOf(1, 8)
+      anchorIndex = 2
+      await act(async () => {
+        await list.refresh()
+      })
+      expect(list.failed).equals(false)
+      await act(async () => {
+        await list.loadMore()
+      })
+      expect(list.failedWay).equals('next')
+      rows = rowsOf(1, 6)
+      await act(async () => {
+        await list.refresh()
+      })
+      expect(list.failed).equals(false)
+      expect(list.ends).deep.equals({ start: true, end: true })
     })
 
     it('drops a refresh that a later one overtakes', async function () {

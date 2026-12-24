@@ -13,6 +13,7 @@ import type { GroupRef } from '../common/groupCreation'
 import { asGroupDetail, asPublicGroup } from '../common/publicGroups'
 import {
   asSeasonDetail,
+  asSeasonPlayerPage,
   asSeasonSummary,
   type CreateSeason,
   type SeasonDetail
@@ -127,6 +128,15 @@ function signedIn(): Sent {
     id === 'szn_empty'
       ? seasonOf(id, 'Fall 2027', true)
       : seasonOf('szn_a', 'Demo Regular')
+  proto.seasonPlayers = async () =>
+    asSeasonPlayerPage({
+      items: [],
+      nextCursor: null,
+      prevCursor: null,
+      anchorId: null,
+      counts: null,
+      total: 0
+    })
   proto.createSeason = async body => {
     sent.created.push(body)
     return seasonOf('szn_new', body.name, true)
@@ -193,6 +203,7 @@ describe('a league’s seasons in the app', () => {
     for (const [path, shows, lands = path] of [
       ['/seasons/szn_a', 'PARENT LEAGUE'],
       ['/seasons/szn_a/settings', 'Season Settings'],
+      ['/seasons/szn_a/players', 'IN THIS SEASON'],
       // Its dates' old address opens its settings, where they are a row.
       [
         '/seasons/szn_a/settings/time-frame',
@@ -328,6 +339,23 @@ describe('a league’s seasons in the app', () => {
       ['szn_a', { startsOn: '2027-06-01', endsOn: '2027-08-31' }]
     ])
     expect(address()).equals('/seasons/szn_a/settings')
+  })
+
+  it('opens a season’s players from the season, and by their address over it', async () => {
+    signedIn()
+    await open('/seasons/szn_a')
+    await press('Players, On a team or added to the season')
+    await settle()
+    expect(address()).equals('/seasons/szn_a/players')
+    expect(text()).includes('No players in this season yet')
+    await act(async () => {
+      root?.unmount()
+    })
+    host?.remove()
+    await open('/seasons/szn_a/players')
+    await press('Back')
+    await settle()
+    expect(address()).equals('/seasons/szn_a')
   })
 
   it('returns to the league when an empty season is deleted', async () => {

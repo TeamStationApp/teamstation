@@ -48,6 +48,7 @@ const SCREEN_IDS: { [Name in Pushed['name']]: Ids<Name> } = {
   ],
   season: frame => [frame.seasonId],
   seasonSettings: frame => [frame.seasonId],
+  seasonPlayers: frame => [frame.seasonId],
   createSeason: frame => [frame.leagueId],
   notifications: () => [],
   leagueAssessments: frame => [

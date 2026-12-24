@@ -10,20 +10,27 @@ import { PersonEmblem } from './PersonEmblem'
 /**
  * One search result in the app theme, a card of its own: the player's
  * picture or initials, their name, the affiliation line under it
- * (`PersonAffiliationLine`), and a chevron.
+ * (`PersonAffiliationLine`), and a chevron, or with `action="add"` a green
+ * Add, for a tap that adds them to a season at once.
  */
 export function CandidateCard({
   candidate,
+  action = 'choose',
   onPress
 }: {
   candidate: RosterCandidate
+  action?: 'choose' | 'add'
   onPress: () => void
 }): React.ReactElement {
   const theme = useTheme()
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Choose ${candidate.shortName}`}
+      accessibilityLabel={
+        action === 'add'
+          ? `Add ${candidate.shortName} to this season`
+          : `Choose ${candidate.shortName}`
+      }
       onPress={onPress}
       style={({ pressed }) => ({
         minHeight: 64,
@@ -67,7 +74,19 @@ export function CandidateCard({
           testID="Candidate affiliations"
         />
       </View>
-      <ButtonIcon name="chevron_right" color={theme.secondaryTextColor} />
+      {action === 'add' ? (
+        <Text
+          style={{
+            color: theme.successColor,
+            fontFamily: theme.semiBoldTextFont,
+            fontSize: theme.rem(1)
+          }}
+        >
+          Add
+        </Text>
+      ) : (
+        <ButtonIcon name="chevron_right" color={theme.secondaryTextColor} />
+      )}
     </Pressable>
   )
 }

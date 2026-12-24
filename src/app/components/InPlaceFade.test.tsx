@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useLayoutEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Text } from 'react-native'
+import { Platform, Text } from 'react-native'
 
 import { copyOf } from '../../test/fadingCopy'
 import { InPlaceFade } from './InPlaceFade'
@@ -23,7 +23,8 @@ describe('a cross-fade', function () {
     {
       hold = false,
       anchor,
-      appear
+      appear,
+      fill
     }: Partial<React.ComponentProps<typeof InPlaceFade>> = {}
   ): Promise<void> {
     if (root == null) {
@@ -33,7 +34,13 @@ describe('a cross-fade', function () {
     }
     await act(async () => {
       root!.render(
-        <InPlaceFade id={id} hold={hold} anchor={anchor} appear={appear}>
+        <InPlaceFade
+          id={id}
+          hold={hold}
+          anchor={anchor}
+          appear={appear}
+          fill={fill}
+        >
           <Text>{words}</Text>
         </InPlaceFade>
       )
@@ -59,6 +66,62 @@ describe('a cross-fade', function () {
       view.__reactLayoutHandler?.({ nativeEvent: { layout: { width } } })
     })
   }
+
+  it('fills its box with each copy when it is to, coming and going', async function () {
+    await render('a', 'Alpha', { fill: true })
+    const first = copyOf(node('Alpha')!).view
+    expect(getComputedStyle(first).flexGrow).equals('1')
+    expect(getComputedStyle(first.parentElement!).flexGrow).equals('1')
+    await layOut('Alpha', 120)
+    await render('b', 'Beta', { fill: true })
+    const over = getComputedStyle(first)
+    expect([over.position, over.top, over.bottom]).deep.equals([
+      'absolute',
+      '0px',
+      '0px'
+    ])
+    // It keeps the box's width, not its own.
+    expect(first.style.width).equals('')
+    expect(getComputedStyle(copyOf(node('Beta')!).view).flexGrow).equals('1')
+  })
+
+  it('on iOS, stands a copy that fills its box at once, under the old one fading out', async function () {
+    const os = Platform.OS
+    Platform.OS = 'ios'
+    try {
+      // Glass made in a page that is transparent is never drawn.
+      await render('loading', 'Loading…', { fill: true })
+      await render('page', 'Page', { fill: true })
+      expect(copyOf(node('Page')!).opacity).equals(1)
+      expect(copyOf(node('Loading…')!).leaving).equals(true)
+      await wait(300)
+      expect(node('Loading…')).equals(undefined)
+      expect(copyOf(node('Page')!).opacity).equals(1)
+      // Back again after it had gone, and with `appear`, it still stands.
+      await render('loading', 'Loading…', { fill: true })
+      expect(copyOf(node('Loading…')!).opacity).equals(1)
+      await act(async () => {
+        root!.unmount()
+      })
+      root = undefined
+      host.remove()
+      await render('page', 'Page', { fill: true, appear: true })
+      expect(copyOf(node('Page')!).opacity).equals(1)
+      // What does not fill its box still fades in.
+      await render('words', 'Words')
+      expect(copyOf(node('Words')!).opacity).lessThan(0.5)
+    } finally {
+      Platform.OS = os
+    }
+  })
+
+  it('elsewhere, fades in a copy that fills its box', async function () {
+    await render('loading', 'Loading…', { fill: true })
+    await render('page', 'Page', { fill: true })
+    expect(copyOf(node('Page')!).opacity).lessThan(0.5)
+    await wait(300)
+    expect(copyOf(node('Page')!).opacity).equals(1)
+  })
 
   it('stands its first copy, and fades it in when it is to appear', async function () {
     await render('a', 'Alpha')
