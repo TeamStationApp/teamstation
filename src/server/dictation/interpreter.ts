@@ -385,6 +385,23 @@ export const ASK_SCORER: OpenAiTool = {
 }
 
 /**
+ * Whether a sentence says a double play by exactly these position numbers:
+ * "5-4", "five four", "5 to 4" or "54", right before "double play" or "DP",
+ * and not the end of a longer chain ("6-5-4").
+ */
+function doublePlayBy(
+  ...positions: readonly string[]
+): (transcript: string) => boolean {
+  const gap = '(?:\\s*[-–]\\s*|\\s+to\\s+|\\s*)'
+  const any = '(?:[1-9]|one|two|three|four|five|six|seven|eight|nine)'
+  const said = new RegExp(
+    `(?<!${any}${gap})\\b${positions.join(gap)}\\s*(?:double|d\\.? ?p\\b)`,
+    'i'
+  )
+  return transcript => said.test(transcript)
+}
+
+/**
  * Rules given only to a sentence whose words call for them, in its game
  * message, so every other sentence is read with the same prompt as before:
  * each is a reading the model got wrong, and as a standing rule each moved
@@ -489,6 +506,23 @@ export const SENTENCE_RULES: ReadonlyArray<{
     rule: `- "Fielder's choice, runner out at second" names no kind of ball: it is
   ballInPlay with contact swing and no trajectory, result fielders_choice,
   and the "On first" runner out at 2B.`
+  },
+  {
+    name: 'A FIVE FOUR DOUBLE PLAY',
+    said: doublePlayBy('(?:5|five)', '(?:4|four)'),
+    rule: `- "5-4 double play" with runners on first and second is ballInPlay with
+  contact swing and trajectory ground_ball, result fielders_choice, then two
+  outs: runnerMovement of the "On second" runner to 3B, out, and
+  runnerMovement of the "On first" runner to 2B, out. The batter is safe at
+  first, never out.`
+  },
+  {
+    name: 'A ONE TWO THREE DOUBLE PLAY',
+    said: doublePlayBy('(?:1|one)', '(?:2|two)', '(?:3|three)'),
+    rule: `- "1-2-3 double play" with the bases loaded is a ground ball to the pitcher:
+  ballInPlay with contact swing and trajectory ground_ball, result field_out,
+  then two outs: runnerMovement of the "On third" runner to home, out, and
+  runnerMovement of the batter to 1B, out.`
   }
 ]
 

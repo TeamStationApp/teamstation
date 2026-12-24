@@ -15,9 +15,10 @@ import { playEach, serveFixture } from '../../../rigs/scoring/fixturePage'
  * recording.
  */
 
-const F = { SS: 14, B1: 12, B3: 15 }
-/** The runner the F2 sentence leaves on first, forced to second. */
+const F = { P: 10, C: 11, B1: 12, B2: 13, SS: 14, B3: 15 }
+/** The fixture's runners from first and second. */
 const FIRST = 5
+const SECOND = 6
 /**
  * When a pitched ball in play meets the bat: the pitch leaves the hand as
  * its picture starts, with no windup, and reaches the plate 240 ms in
@@ -143,7 +144,55 @@ const EXPECTED: Record<string, Expected> = {
       )
     },
     frames: [{ file: 'f7-bunt', picture: 0, at: 'mid' }]
+  },
+  // A 5-4: the tag at third, the throw to second, the batter safe.
+  F8: {
+    pictures: ['hit', carry(F.B3), `${F.B3}>${F.B2}`],
+    check: report => {
+      assert.equal(report.outs, 2, 'F8 outs')
+      assert.equal(report.runs, 0, 'F8 runs')
+      batterAlone(report)
+    },
+    frames: [
+      { file: 'f8-force-third', picture: 1, at: 'mid' },
+      { file: 'f8-throw-second', picture: 2, at: 'mid' },
+      { file: 'f8-batter-safe', at: 'done' }
+    ]
+  },
+  F9: {
+    pictures: ['hit', carry(F.B3), `${F.B3}>${F.B2}`],
+    check: report => {
+      assert.equal(report.outs, 2, 'F9 outs')
+      assert.equal(report.runs, 1, 'F9 the runner from third scores')
+      batterAlone(report)
+    },
+    frames: [{ file: 'f9-run-scores', at: 'done' }]
+  },
+  // A 1-2-3: the throw home, then to first.
+  F10: {
+    pictures: ['hit', `${F.P}>${F.C}`, `${F.C}>${F.B1}`],
+    check: report => {
+      assert.equal(report.outs, 2, 'F10 outs')
+      assert.equal(report.runs, 0, 'F10 runs')
+      assert.deepEqual(
+        report.bases,
+        { first: null, second: FIRST, third: SECOND },
+        'F10 the runners up a base'
+      )
+    },
+    frames: [
+      { file: 'f10-force-home', picture: 1, at: 'mid' },
+      { file: 'f10-throw-first', picture: 2, at: 'mid' }
+    ]
   }
+}
+
+/** The batter on first, and nobody else on. */
+function batterAlone({ name, bases }: Report): void {
+  assert.notEqual(bases.first, null, `${name} batter on first`)
+  assert.notEqual(bases.first, FIRST, `${name} runner from first is out`)
+  assert.equal(bases.second, null, `${name} second empty`)
+  assert.equal(bases.third, null, `${name} third empty`)
 }
 
 /** When a frame is: a picture's middle, the wild ball passing the bag, its contact, or after the play. */

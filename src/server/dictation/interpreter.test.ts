@@ -124,6 +124,26 @@ describe('rules given only to the sentences that call for them', function () {
     expect(given("Fielder's choice, runner out at second")).deep.equals([
       "A FIELDER'S CHOICE AND NO KIND OF BALL"
     ])
+    for (const said of [
+      '5-4 double play.',
+      'Five four double play, batter safe at first.',
+      '5 to 4 double play',
+      '54 DP'
+    ])
+      expect(given(said), said).deep.equals(['A FIVE FOUR DOUBLE PLAY'])
+    for (const said of [
+      '1-2-3 double play.',
+      'One two three double play',
+      '1 to 2 to 3 double play',
+      '123 double play'
+    ])
+      expect(given(said), said).deep.equals(['A ONE TWO THREE DOUBLE PLAY'])
+    expect(sentenceRules('5-4 double play')).match(
+      /"On second" runner to 3B, out,[^.]*"On first" runner to 2B, out\. The batter is safe at\s+first/
+    )
+    expect(sentenceRules('1-2-3 double play')).match(
+      /"On third" runner to home, out,\s+and\s+runnerMovement of the batter to 1B, out/
+    )
     for (const caught of [
       'The runner on second tags up to third on the foul popout.',
       'Foul pop up, caught.',
@@ -137,6 +157,15 @@ describe('rules given only to the sentences that call for them', function () {
     for (const plain of [
       'Ball one.',
       'Wild pitch, he steals third',
+      // Other double plays, and the same numbers said of something else.
+      '5-4-3 double play.',
+      '6-5-4 double play',
+      'Six five four double play',
+      '4-1-2-3 double play',
+      'Double play.',
+      'He grounds out 5-4',
+      'A 1-2-3 inning.',
+      'The 5-4 pitch',
       'Fly out to left center',
       'Single to deep right center',
       "Ground ball to the third baseman for a fielder's choice. The batter is safe at first.",

@@ -132,6 +132,33 @@ const SCENARIOS: Scenario[] = [
       { type: 'ballInPlay', contact: 'bunt', fielder: F.B3, direction: 'left' },
       { type: 'result', eventType: 'single' }
     ]
+  },
+  {
+    name: 'F8',
+    said: '5-4 double play.',
+    bases: { first: FIRST, second: SECOND },
+    outs: 0,
+    actions: [
+      grounder(F.B3),
+      { type: 'result', eventType: 'field_out', outBy: 'throw' }
+    ]
+  },
+  {
+    name: 'F9',
+    said: '5-4 double play, batter safe at first.',
+    bases: { first: FIRST, second: SECOND, third: THIRD },
+    outs: 0,
+    actions: [grounder(F.B3), { type: 'result', eventType: 'fielders_choice' }]
+  },
+  {
+    name: 'F10',
+    said: '1-2-3 double play.',
+    bases: { first: FIRST, second: SECOND, third: THIRD },
+    outs: 0,
+    actions: [
+      grounder(F.P),
+      { type: 'result', eventType: 'field_out', outBy: 'throw' }
+    ]
   }
 ]
 

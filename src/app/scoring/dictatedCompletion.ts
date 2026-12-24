@@ -70,6 +70,14 @@ import {
   unitsOfFeet
 } from './dictatedGeometry'
 import { fieldPlayersFor } from './fieldAdapter'
+import {
+  type FiveFourWords,
+  fiveFourWords,
+  fromHisTurn,
+  safeAtHome,
+  TRIED,
+  upToNextBatter
+} from './fiveFourWords'
 import { scoringDefensiveRoute, scoringFieldPlayers } from './scoringMotion'
 import type { DictationQuestion } from './scoringTypes'
 
@@ -1443,6 +1451,7 @@ function forceThenOverthrow(
   // A throw the first baseman saved for the out was no error.
   if (
     SAVED_AT_FIRST.test(transcript.slice(wild.index)) ||
+    fiveFourSaid(game, transcript) != null ||
     doublePlaySaid(transcript) === 'done'
   )
     return [...actions]
@@ -2697,12 +2706,14 @@ const DOUBLE_PLAY =
 const NOT_DONE =
   /\b(?:no|not|never|couldn[’']t|could not|can[’']t|cannot|didn[’']t|did not|don[’']t|doesn[’']t|wasn[’']t|failed to|fails? to|almost|nearly|too late|late)(?:\s+(?:a|an|the|get|gets|got|turn|make|complete|for|chance|time|in|enough|quite))*\s*$/i
 /**
- * Words just before a double play that only try for it — "they try to turn
- * two", "they go for the double play" — which the words after it say failed
- * ("but the relay is late", "but only get the lead runner").
+ * Said right before the numbers ("the runner is not in time 6-4-3 double
+ * play"), these are about someone on the bases, not the play.
  */
-const TRIED =
-  /\b(?:tr(?:y|ies|ied|ying)|attempt(?:s|ed|ing)?|go(?:es|ing)?|went)\s+(?:to|for)(?:\s+(?:a|an|the|get|turn))*\s*$/i
+const NOT_THE_PLAY = /\b(?:late|in(?: time)?|enough)\s*$/i
+/** Denies a 5-4 as `NOT_DONE` does: "they almost turned the". */
+const ALMOST_TURNED =
+  /\b(?:almost|nearly)\s+(?:turn|complete)(?:s|d|ed)?(?:\s+(?:a|an|the))?\s*$/i
+/** What the words after a try (`TRIED`) say when it failed. */
 const FELL_SHORT =
   /^[^.]*?\bbut\b[^.]*?\b(?:late|only|just|beats?|miss(?:es|ed)?|in time|batter (?:is |was )?safe|safe at first)\b/i
 /**
@@ -2744,6 +2755,9 @@ const POSITION_CHAIN = new RegExp(
   'gi'
 )
 
+/** The double play right after a chain of position numbers. */
+const THEN_DOUBLE_PLAY = /^\W*(?:double|d\.? ?p\b)/i
+
 /**
  * The positions a double play's words name, in order: the first chain of
  * three, or of two right before the double play ("6-3 double play"). A count
@@ -2756,7 +2770,7 @@ function chainSaid(transcript: string): Array<(typeof POSITIONS)[number]> {
         ? match[1].split(/\s*[-–]\s*|\s+to\s+|\s+/i)
         : (match[2].match(/[1-9]/g) ?? [])
     const after = transcript.slice(match.index + match[0].length)
-    if (tokens.length >= 3 || /^\W*(?:double|d\.? ?p\b)/i.test(after))
+    if (tokens.length >= 3 || THEN_DOUBLE_PLAY.test(after))
       return tokens.map(token => POSITION_WORDS[token.toLowerCase()])
   }
   return []
@@ -2767,22 +2781,45 @@ function chainSaid(transcript: string): Array<(typeof POSITIONS)[number]> {
  * chain of three position numbers; denied — "no double play", "they
  * couldn't turn two", "they almost turned two", "they try to turn two but
  * the relay is late", or the batter safe at first beside them ("the relay
- * is late", "too late at first"), wherever said; or nothing.
+ * is late", "too late at first"), wherever said; or nothing. With
+ * `batterReaches` the play leaves the batter safe at first (a 5-4): only
+ * words before it deny it here, and `fiveFourWords` reads the rest.
  */
-function doublePlaySaid(transcript: string): 'done' | 'denied' | 'unsaid' {
-  const matches = [...transcript.matchAll(DOUBLE_PLAY)]
+function doublePlaySaid(
+  transcript: string,
+  batterReaches = false
+): 'done' | 'denied' | 'unsaid' {
+  // The numbers between "no" and "double play" would hide the denial: a mark
+  // stands in for them.
+  const words = transcript.replace(
+    POSITION_CHAIN,
+    (chain: string, _spaced: unknown, _together: unknown, at: number) =>
+      THEN_DOUBLE_PLAY.test(transcript.slice(at + chain.length)) ? '§' : chain
+  )
+  const matches = [...words.matchAll(DOUBLE_PLAY)]
   if (matches.length === 0 && chainSaid(transcript).length < 3) return 'unsaid'
-  if (BATTER_SAFE.test(transcript) || RELAY_LATE.test(transcript))
+  if (
+    !batterReaches &&
+    (RELAY_LATE.test(transcript) ||
+      BATTER_SAFE.test(transcript) ||
+      LATE_AT_FIRST.test(transcript))
+  )
     return 'denied'
   const denied = matches.some(match => {
-    const before =
-      transcript
+    const led =
+      words
         .slice(0, match.index)
         .split(/[.;,]|\bbut\b/i)
         .at(-1) ?? ''
-    const after = transcript.slice(match.index + match[0].length)
+    const before = led.replace(/§\W*$/, '')
+    const after = words.slice(match.index + match[0].length)
+    // "They couldn't turn the 5-4 double play into a triple play" denies none.
+    if (batterReaches && /^\s+in\s*to\b/i.test(after)) return false
     return (
-      NOT_DONE.test(before) || (TRIED.test(before) && FELL_SHORT.test(after))
+      (batterReaches && ALMOST_TURNED.test(before)) ||
+      (NOT_DONE.test(before) &&
+        (before === led || !NOT_THE_PLAY.test(before))) ||
+      (!batterReaches && TRIED.test(before) && FELL_SHORT.test(after))
     )
   })
   return denied && matches.length > 0 ? 'denied' : 'done'
@@ -2875,9 +2912,21 @@ const DENIED_RESULTS: ReadonlySet<string> = new Set([
   'grounded_into_double_play'
 ])
 
-/** Words that put the batter safe at first: the relay to him was late. */
+/** Words that say the relay was late. */
 const RELAY_LATE =
-  /\b(?:relay|return throw|throw to first|throw to the first baseman) (?:is |was )?(?:too |just |a step )?late\b|\blate (?:on )?the relay\b|\b(?:too |just )?late (?:at|to) first\b|\bnot in time (?:at|to) first\b/i
+  /\b(?:relay|return throw) (?:is |was )?(?:too |just |a step )?late\b|\blate (?:on )?the relay\b/i
+/** Words that say the ball was late at first, whoever threw it. */
+const LATE_AT_FIRST =
+  /\bthrow to (?:first|the first baseman) (?:is |was )?(?:too |just |a step )?late\b|\blate (?:at|to) first\b|\bnot in time (?:at|to) first\b/i
+
+/** Whether the words put the batter safe at first, the ball to him late or not. */
+function batterSaidSafe(transcript: string): boolean {
+  return (
+    BATTER_SAFE.test(transcript) ||
+    RELAY_LATE.test(transcript) ||
+    LATE_AT_FIRST.test(transcript)
+  )
+}
 
 /**
  * A double play the words deny, on a ball not caught, where the model put a
@@ -2889,12 +2938,13 @@ const RELAY_LATE =
  */
 function noDoublePlay(
   game: GameState,
-  actions: readonly ScoringAction[],
+  said: readonly ScoringAction[],
   transcript: string
 ): ScoringAction[] {
+  const actions = fiveFourLead(game, said, transcript)
   const batter = game.liveData.plays.currentPlay?.matchup.batter.id
   const forced = game.liveData.linescore.offense.first?.id
-  const batterSafe = BATTER_SAFE.test(transcript) || RELAY_LATE.test(transcript)
+  const batterSafe = batterSaidSafe(transcript)
   const runnerOut = actions.some(
     action =>
       action.type === 'runnerMovement' &&
@@ -2928,6 +2978,523 @@ function noDoublePlay(
         return []
       return [action]
     })
+  )
+}
+
+/**
+ * The two outs of a 5-4 the words say, with first and second occupied and
+ * fewer than two out: the runner from second, on the third baseman's own tag of
+ * third, then the runner from first, on his throw to the second baseman.
+ */
+function fiveFourSaid(
+  game: GameState,
+  transcript: string
+): [RunnerMovementAction, RunnerMovementAction] | undefined {
+  const { outs, offense, defense } = game.liveData.linescore
+  if (
+    outs >= 2 ||
+    offense.first == null ||
+    offense.second == null ||
+    chainSaid(transcript).join('-') !== '3B-2B'
+  )
+    return undefined
+  const force = (
+    runner: number,
+    to: Destination,
+    ...positions: Array<(typeof POSITIONS)[number]>
+  ): RunnerMovementAction => ({
+    type: 'runnerMovement',
+    runner,
+    to,
+    out: true,
+    reason: 'Force Out',
+    fielders: chainOf(positions.map(position => defense[position]?.id))
+  })
+  return [
+    force(offense.second.id, '3B', '3B'),
+    force(offense.first.id, '2B', '3B', '2B')
+  ]
+}
+
+/**
+ * A 5-4 the words deny, with its one out: the runner from second, at third.
+ * The runner from first is not out when the model put both out, and the runner
+ * from second is when it put nobody out and the batter reached. An out of
+ * someone on no base is the model's guess, and is nobody's.
+ */
+function fiveFourLead(
+  game: GameState,
+  said: readonly ScoringAction[],
+  transcript: string
+): ScoringAction[] {
+  const forces = fiveFourSaid(game, transcript)
+  if (forces == null) return [...said]
+  const batter = game.liveData.plays.currentPlay?.matchup.batter.id
+  const { first, second, third } = game.liveData.linescore.offense
+  const running = [batter, first?.id, second?.id, third?.id]
+  const actions = said.filter(
+    action =>
+      action.type !== 'runnerMovement' || running.includes(action.runner)
+  )
+  const result = actions.find(action => action.type === 'result')
+  if (
+    result?.type !== 'result' ||
+    result.outBy === 'catch' ||
+    result.foulCaught === true
+  )
+    return actions
+  const [lead, trail] = forces
+  const out = actions.flatMap(action =>
+    action.type === 'runnerMovement' &&
+    action.out === true &&
+    action.runner !== batter
+      ? [action.runner]
+      : []
+  )
+  if (out.includes(lead.runner))
+    return actions
+      .filter(
+        action =>
+          action.type !== 'runnerMovement' ||
+          action.runner !== trail.runner ||
+          action.out !== true
+      )
+      .map(action =>
+        action.type === 'runnerMovement' &&
+        action.runner === lead.runner &&
+        action.to !== lead.to
+          ? lead
+          : action
+      )
+  if (
+    out.length > 0 ||
+    (result.eventType !== 'fielders_choice' && !batterSaidSafe(transcript))
+  )
+    return actions
+  const rest = actions.filter(
+    action => action.type !== 'runnerMovement' || action.runner !== lead.runner
+  )
+  rest.splice(rest.indexOf(result) + 1, 0, lead)
+  return rest
+}
+
+/** `words` with the batter and each runner named by where he started. */
+function namedByBase(game: GameState, words: string): string {
+  const { first, second, third } = game.liveData.linescore.offense
+  const named: Array<[number | undefined, string]> = [
+    [game.liveData.plays.currentPlay?.matchup.batter.id, 'the batter'],
+    [first?.id, 'the runner from first'],
+    [second?.id, 'the runner from second'],
+    [third?.id, 'the runner from third']
+  ]
+  // Whole names first; a name two of them share says neither.
+  const patterns = named.flatMap(([id, as]) =>
+    id == null
+      ? []
+      : [
+          ...namesOf(game, id).map(pattern => ({ pattern, as })),
+          ...playerPatterns(game, id).map(pattern => ({ pattern, as }))
+        ]
+  )
+  return patterns
+    .filter(
+      ({ pattern, as }) =>
+        !patterns.some(other => other.pattern === pattern && other.as !== as)
+    )
+    .sort((a, b) => b.pattern.length - a.pattern.length)
+    .reduce(
+      // A number is said in any case; a name is not the word it may spell.
+      (text, { pattern, as }) =>
+        text.replace(
+          new RegExp(pattern, pattern.includes('number') ? 'gi' : 'g'),
+          as
+        ),
+      words
+    )
+}
+
+/**
+ * The outs of a 5-4 that were made. Plain words unmake one; else the model's
+ * own reading does, where it has that runner safe at the base he was forced to
+ * and puts fewer than two men `out`.
+ */
+function forcesMade(
+  play: readonly ScoringAction[],
+  [lead, trail]: readonly [RunnerMovementAction, RunnerMovementAction],
+  said: FiveFourWords,
+  out: ReadonlySet<number>
+): RunnerMovementAction[] {
+  const made = (
+    force: RunnerMovementAction,
+    word: 'safe' | 'out' | undefined
+  ): boolean => {
+    if (word != null) return word === 'out'
+    const sent = play.find(
+      (action): action is RunnerMovementAction =>
+        action.type === 'runnerMovement' && action.runner === force.runner
+    )
+    return (
+      out.size >= 2 ||
+      sent == null ||
+      sent.out === true ||
+      destinationBase(sent.to) < destinationBase(force.to)
+    )
+  }
+  return [
+    ...(made(lead, said.lead) ? [lead] : []),
+    ...(made(trail, said.trail) ? [trail] : [])
+  ]
+}
+
+/**
+ * A 5-4 as the menu scores it: a fielder's choice, the forces `made`, and,
+ * unless they end the half, the runner from third home and the batter on
+ * first. A runner whose out was not made is safe where he was forced. The
+ * model's own moves carry each of them on from there, in order and with their
+ * errors; the runner from third goes where it sent him, or the words hold him.
+ * With the batter the one out `made`, it is a ground out that forces nobody: a
+ * runner the model keeps on his base stays there, and so does everyone behind a
+ * runner who stays.
+ */
+function fiveFour(
+  game: GameState,
+  play: readonly ScoringAction[],
+  forces: readonly RunnerMovementAction[],
+  made: readonly RunnerMovementAction[],
+  batter: number,
+  thirdHolds: boolean
+): ScoringAction[] {
+  const { outs, offense, defense } = game.liveData.linescore
+  const sentFor = (id: number): RunnerMovementAction[] =>
+    play.filter(
+      (action): action is RunnerMovementAction =>
+        action.type === 'runnerMovement' && action.runner === id
+    )
+  /** His moves from `least` on; he is safe there, whatever the model sent. */
+  const from = (runner: number, least: Destination): RunnerMovementAction[] => {
+    const moves: RunnerMovementAction[] = []
+    let reached = destinationBase(least) - 1
+    for (const move of sentFor(runner)) {
+      const to = destinationBase(move.to)
+      // An out where he was forced is the model's reading of the double play,
+      // and so is one of a batter it never had on first.
+      if (
+        to <= reached ||
+        (move.out === true &&
+          (to <= destinationBase(least) ||
+            (runner === batter && moves.length === 0)))
+      )
+        continue
+      moves.push(move)
+      reached = to
+    }
+    if (moves.length === 0 || moves[0].out === true)
+      moves.unshift({ type: 'runnerMovement', runner, to: least })
+    return moves
+  }
+  /** The runner from third: where he was sent, unless the words undo a plain run. */
+  const fromThird = (runner: number): RunnerMovementAction[] => {
+    const sent = sentFor(runner)
+    const ran = sent.every(
+      move => move.to === 'home' && move.out !== true && move.error == null
+    )
+    return sent.length > 0 && !(thirdHolds && ran)
+      ? sent
+      : [{ type: 'runnerMovement', runner, to: thirdHolds ? '3B' : 'home' }]
+  }
+  const batterOut = made.filter(move => move.runner === batter)
+  const moves = made.filter(move => move.runner !== batter)
+  if (outs + made.length < 3) {
+    const third = offense.third == null ? [] : fromThird(offense.third.id)
+    // A runner from third put out too may be the third out.
+    const over = outs + made.length + (third[0]?.out === true ? 1 : 0) >= 3
+    const unmade = forces.filter(force => !made.includes(force))
+    const stays = unmade.findIndex(force => {
+      const last = sentFor(force.runner).at(-1)
+      const kept =
+        last != null && last.out !== true && last.to === BEFORE[force.to]
+      return batterOut.length > 0 && (kept || third.at(-1)?.to === '3B')
+    })
+    const others = over
+      ? []
+      : [
+          ...(stays < 0 ? unmade : unmade.slice(0, stays)).map(force =>
+            from(force.runner, force.to)
+          ),
+          ...(batterOut.length > 0 ? [] : [from(batter, '1B')])
+        ]
+    // Lead runner first, each to his base; then whoever goes on.
+    moves.push(
+      ...third.slice(0, 1),
+      ...others.flatMap(runner => runner.slice(0, 1)),
+      ...(over ? [] : [third, ...others])
+        .flatMap(runner => runner.slice(1))
+        .sort((a, b) => play.indexOf(a) - play.indexOf(b))
+    )
+  }
+  return play.flatMap((action): ScoringAction[] => {
+    if (action.type === 'ballInPlay')
+      return [{ ...action, fielder: action.fielder ?? defense['3B']?.id }]
+    if (action.type === 'result')
+      return batterOut.length > 0
+        ? [
+            { type: 'result', eventType: 'field_out', outBy: 'throw' },
+            ...moves,
+            ...batterOut
+          ]
+        : [{ type: 'result', eventType: 'fielders_choice' }, ...moves]
+    // Everyone on base is settled above: a move of anyone else is a guess.
+    return action.type === 'runnerMovement' ? [] : [action]
+  })
+}
+
+/**
+ * The sentence's actions a batter at a time: what follows a batter's result or
+ * his ball in play and is no runner's or fielder's part in it is the next's.
+ */
+function battersTurns(
+  game: GameState,
+  actions: readonly ScoringAction[]
+): ScoringAction[][] {
+  let state = game
+  const turns: ScoringAction[][] = [[]]
+  let inPlay = false
+  let done = false
+  for (const action of actions) {
+    const same =
+      action.type === 'runnerMovement' ||
+      action.type === 'fieldingPlay' ||
+      (action.type === 'result' && !done) ||
+      (!inPlay && !done)
+    if (!same) {
+      turns.push([])
+      inPlay = false
+      done = false
+    }
+    turns.at(-1)!.push(action)
+    if (action.type === 'ballInPlay') inPlay = true
+    if (action.type === 'result') done = true
+    if (action.type === 'pitch') {
+      // Ball four, or strike three, is his result.
+      const batter = state.liveData.plays.currentPlay?.matchup.batter.id
+      state = applyAction(state, action).state
+      const now = state.liveData.plays.currentPlay
+      if (now?.matchup.batter.id !== batter || now?.result.eventType !== '')
+        done = true
+    } else state = applyAction(state, action).state
+  }
+  return turns
+}
+
+/**
+ * A double play in the sentence. A 5-4 is read from its own batter's words and
+ * actions, on the bases and outs its ball in play found: another batter's,
+ * before it or after, are left as they are. Where more than one batter could
+ * have hit into it, the model's reply stands as it was sent.
+ */
+function doublePlay(
+  game: GameState,
+  actions: readonly ScoringAction[],
+  transcript: string
+): ScoringAction[] {
+  const asBefore = (): ScoringAction[] =>
+    groundDoublePlay(game, actions, transcript)
+  const chain = chainSaid(transcript).join('-')
+  if (chain === 'P-C-1B' && ranHome(game, actions, transcript))
+    return [...actions]
+  if (chain !== '3B-2B') return asBefore()
+  const turns = battersTurns(game, actions)
+  /** The game with the turn at `index` under way: at its ball in play, if any. */
+  const during = (index: number): GameState => {
+    const ball = turns[index].findIndex(action => action.type === 'ballInPlay')
+    if (index === 0 && ball <= 0) return game
+    // The batters before him finish their plays first, and his ball in play
+    // brings him up. A steal or a pickoff before it is of the runner there.
+    const { actions: settled } = settleBetween(
+      game,
+      stealsByBase(
+        game,
+        [
+          ...turns.slice(0, index).flat(),
+          ...turns[index].slice(0, index === 0 ? ball : Math.max(0, ball) + 1)
+        ],
+        transcript
+      )
+    )
+    return gameAtBall(game, settled, settled.length)
+  }
+  if (turns.length === 1)
+    return fiveFourTurn(during(0), actions, transcript) ?? asBefore()
+  // The turns a 5-4 could be: a ground ball, with first and second taken.
+  const could = turns.flatMap((turn, index) =>
+    onTheGround(turn, '') && fiveFourSaid(during(index), transcript) != null
+      ? [index]
+      : []
+  )
+  if (could.length === 0) return asBefore()
+  if (could.length > 1) return [...actions]
+  const [own] = could
+  /** The batter of each turn after the first, as patterns. */
+  const names = turns.slice(1).map((_, index) => {
+    const state = during(index + 1)
+    const id = batterOf(state)
+    return [...namesOf(state, id), ...playerPatterns(state, id)]
+  })
+  const upTo =
+    own === turns.length - 1
+      ? transcript
+      : upToNextBatter(transcript, names.slice(own).flat())
+  const words = own === 0 ? upTo : fromHisTurn(upTo, names.slice(0, own).flat())
+  return [
+    ...turns.slice(0, own).flat(),
+    ...(fiveFourTurn(during(own), turns[own], words) ?? turns[own]),
+    ...turns.slice(own + 1).flat()
+  ]
+}
+
+/**
+ * Whether the words after a 1-2-3 and the model's own reply both have the
+ * runner from third safe at home: no double play then, and the reply stands.
+ * Either alone says nothing, and nor does a sentence of more than one batter.
+ */
+function ranHome(
+  game: GameState,
+  actions: readonly ScoringAction[],
+  transcript: string
+): boolean {
+  const third = game.liveData.linescore.offense.third?.id
+  const ball = actions.findIndex(action => action.type === 'ballInPlay')
+  return (
+    third != null &&
+    actions.some(
+      (action, index) =>
+        index > ball &&
+        action.type === 'runnerMovement' &&
+        action.runner === third &&
+        action.to === 'home' &&
+        action.out !== true
+    ) &&
+    safeAtHome(
+      namedByBase(
+        game,
+        transcript.slice(Math.max(0, transcript.search(DOUBLE_PLAY)))
+      )
+    ) &&
+    battersTurns(game, actions).length === 1
+  )
+}
+
+/**
+ * A 5-4, alone in its words and actions, with `game` as its ball in play found
+ * it; nothing where no 5-4 can follow, with second base empty or two men out.
+ */
+function fiveFourTurn(
+  game: GameState,
+  turn: readonly ScoringAction[],
+  words: string
+): ScoringAction[] | undefined {
+  const forces = fiveFourSaid(game, words)
+  const batter = game.liveData.plays.currentPlay?.matchup.batter.id
+  if (forces == null || batter == null) return undefined
+  // What came before the ball is no part of the play.
+  const ballAt = Math.max(
+    0,
+    turn.findIndex(action => action.type === 'ballInPlay')
+  )
+  return [
+    ...turn.slice(0, ballAt),
+    ...fiveFourPlay(game, turn.slice(ballAt), words, forces, batter)
+  ]
+}
+
+/** The play itself, from its ball in play on. */
+function fiveFourPlay(
+  game: GameState,
+  play: readonly ScoringAction[],
+  words: string,
+  forces: readonly [RunnerMovementAction, RunnerMovementAction],
+  batter: number
+): ScoringAction[] {
+  const { offense, defense } = game.liveData.linescore
+  const said = fiveFourWords(namedByBase(game, words), offense.third != null)
+  const grounded = onTheGround(play, words)
+  const holds = said.thirdHolds === true
+  const batterOnly = said.batterOnly === true
+  if (batterOnly && grounded) {
+    // He is the one out, on the throw the model sent or the third baseman's.
+    const sent = play.find(
+      (action): action is RunnerMovementAction =>
+        action.type === 'runnerMovement' &&
+        action.runner === batter &&
+        action.out === true &&
+        action.to === '1B'
+    )
+    const ball = play.find(
+      (action): action is BallInPlayAction => action.type === 'ballInPlay'
+    )
+    const thrown: RunnerMovementAction = sent ?? {
+      type: 'runnerMovement',
+      runner: batter,
+      to: '1B',
+      out: true,
+      reason: 'Ground Out',
+      fielders: chainOf([ball?.fielder ?? defense['3B']?.id, defense['1B']?.id])
+    }
+    return fiveFour(game, play, forces, [thrown], batter, holds)
+  }
+  const missed = said.lead === 'safe' || said.trail === 'safe'
+  if (!missed && (batterOnly || doublePlaySaid(words, true) === 'denied'))
+    return noDoublePlay(game, play, words)
+  if (!grounded) return missed ? noDoublePlay(game, play, words) : [...play]
+  const out = new Set(
+    play.flatMap(action =>
+      action.type === 'runnerMovement' && action.out === true
+        ? [action.runner]
+        : []
+    )
+  )
+  // A ground out that moves the batter nowhere is his.
+  if (
+    !play.some(action =>
+      action.type === 'result'
+        ? action.eventType === 'fielders_choice'
+        : action.type === 'runnerMovement' && action.runner === batter
+    )
+  )
+    out.add(batter)
+  const made = forcesMade(play, forces, said, out)
+  // Both runners safe and the batter out is no double play the model read.
+  if (
+    made.length === 0 &&
+    !(said.lead === 'safe' && said.trail === 'safe') &&
+    !batterSaidSafe(words) &&
+    out.has(batter)
+  )
+    return runnersAfterResult(play)
+  return fiveFour(game, play, forces, made, batter, holds)
+}
+
+/** Whether the sentence is a ground ball a double play could be turned on. */
+function onTheGround(
+  actions: readonly ScoringAction[],
+  transcript: string
+): boolean {
+  const inPlay = actions.find(
+    (action): action is BallInPlayAction => action.type === 'ballInPlay'
+  )
+  const result = actions.find(
+    (action): action is ResultAction => action.type === 'result'
+  )
+  return (
+    inPlay != null &&
+    result != null &&
+    DOUBLE_PLAY_RESULTS.has(result.eventType) &&
+    result.outBy !== 'catch' &&
+    result.foulCaught !== true &&
+    (inPlay.trajectory == null ||
+      inPlay.trajectory === 'ground_ball' ||
+      inPlay.trajectory === 'chopper') &&
+    !IN_THE_AIR.test(transcript)
   )
 }
 
@@ -2975,8 +3542,11 @@ const NEXT: Partial<Record<Destination, Destination>> = {
  *
  * With nobody out before it, every other runner the batter forced moves up a
  * base, unless the model sent him somewhere.
+ *
+ * "Five four double play" with first and second occupied is the one that leaves
+ * the batter safe, and has its own reading (`fiveFour`).
  */
-function doublePlay(
+function groundDoublePlay(
   game: GameState,
   actions: readonly ScoringAction[],
   transcript: string
@@ -2991,17 +3561,7 @@ function doublePlay(
   const result = actions.find(
     (action): action is ResultAction => action.type === 'result'
   )
-  if (
-    inPlay == null ||
-    result == null ||
-    !DOUBLE_PLAY_RESULTS.has(result.eventType) ||
-    result.outBy === 'catch' ||
-    result.foulCaught === true ||
-    (inPlay.trajectory != null &&
-      inPlay.trajectory !== 'ground_ball' &&
-      inPlay.trajectory !== 'chopper') ||
-    IN_THE_AIR.test(transcript)
-  )
+  if (inPlay == null || result == null || !onTheGround(actions, transcript))
     return [...actions]
   const batter = game.liveData.plays.currentPlay?.matchup.batter.id
   if (batter == null) return [...actions]
