@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
@@ -25,11 +25,12 @@ import { playedFromStart } from '../../test/liveJoin'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { App } from '../App'
+import { CardDivider } from '../components'
 import { Expanding } from '../components/Expanding'
 import { MotionListCard } from '../components/MotionListCard'
 import { SceneShownProvider } from '../components/sceneShown'
 import { columnSpace } from '../components/Screen'
-import { EXIT_MS } from '../components/stateMotion'
+import { EXIT_MS, REDUCED_MS } from '../components/stateMotion'
 import { parseRoute, routePath } from '../navigation/routes'
 import { currentRoute, showRoute } from '../navigation/useAddressBar'
 import { LIVE_DELAY_SEC } from '../player/liveDelay'
@@ -93,6 +94,13 @@ async function storedHomePhone(
 
 const delay = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/** Lets what is opening or collapsing run to its end. */
+const settle = async (): Promise<void> => {
+  await act(async () => {
+    await delay(REDUCED_MS + 80)
+  })
 }
 
 /**
@@ -715,6 +723,7 @@ describe('the home screen', function () {
       expect(text()).includes(action)
     failed = false
     await clock.tick()
+    await settle()
     expect(text()).not.includes('Recent game unavailable')
     expect(text()).includes('RECENT GAME')
     expect(text()).includes('Create Team')
@@ -974,6 +983,7 @@ describe('the home screen', function () {
     // And when it ends, the block goes.
     live = []
     await clock.tick()
+    await settle()
     expect(text()).not.includes('LIVE NOW')
     expect(hasButton('Watch live')).equals(false)
   })
@@ -2032,6 +2042,7 @@ describe('home list window', function () {
     expect(text()).includes('Island').and.includes('Followed')
     expect(text()).not.includes('Spring Six')
     await press(labelled('Less teams'))
+    await settle()
     expect(text()).not.includes('Island')
     expect(text()).includes('Harbor')
     await press(labelled('More seasons'))
@@ -2138,5 +2149,242 @@ describe('the home screen with no signal', function () {
     } finally {
       await phone.done()
     }
+  })
+})
+
+describe('Practice Scoring: Home’s lists and cards in motion', function () {
+  this.timeout(20000)
+  confirmedChatAgeHooks()
+  beforeEach(function () {
+    clock = liveClock()
+  })
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    clock = undefined
+    document.body.replaceChildren()
+    window.localStorage.removeItem('home.listExpanded')
+  })
+
+  const part = (id: string): HTMLElement | null =>
+    document.querySelector(`[data-testid="home-${id}"]`)
+  /** Whether a part is opening, collapsing or easing its height. */
+  const moving = (id: string): boolean =>
+    getComputedStyle(part(id)!).overflowY === 'hidden'
+  const manyTeams = (count: number): TeamSummary[] =>
+    Array.from({ length: count }, (_, index) =>
+      team(`tem_${index}`, `Club ${index}.`)
+    )
+
+  for (const count of [7, 300])
+    it(`opens the rows past the fifth as one block, and keeps them drawn until it has closed, with ${count} teams`, async function () {
+      await mount({ teams: async () => manyTeams(count) })
+      const last = `Club ${count - 1}.`
+      expect(text()).not.includes('Club 5.')
+      await press(labelled('More teams'))
+      expect(text()).includes('Club 5.').and.includes(last)
+      // Five rows and the block: no more views than that move.
+      expect(
+        mountedOf(Expanding).filter(
+          one => one.props.appear === true && one.props.testID == null
+        )
+      ).has.lengthOf(1)
+      await settle()
+      const toggle = labelled('Less teams')
+      await press(toggle)
+      expect(text()).includes(last)
+      // The same button, so a keyboard's focus stays on it.
+      expect(labelled('More teams')).equals(toggle)
+      await settle()
+      expect(text()).not.includes('Club 5.')
+      expect(text()).includes('Club 4.')
+    })
+
+  it('eases an open list to its new rows, with one divider between each two', async function () {
+    let teams = manyTeams(7)
+    await mount({ teams: async () => teams })
+    await press(labelled('More teams'))
+    await settle()
+    const check = async (next: TeamSummary[]): Promise<void> => {
+      teams = next
+      await clock!.tick()
+      const block = mountedOf(Expanding).filter(
+        one => one.props.resize === true && one.props.testID == null
+      )
+      expect(block).has.lengthOf(1)
+      await settle()
+      await settle()
+      const rows = part('teams-rows')!
+      expect(
+        [...rows.querySelectorAll('[role="button"]')].map(node =>
+          node.getAttribute('aria-label')
+        )
+      ).deep.equals(next.map(one => one.name))
+      expect(mountedOf(CardDivider)).has.lengthOf(next.length - 1)
+    }
+    const joined = team('tem_new', 'Newcomers')
+    await check([...teams, joined])
+    await check(teams.filter(one => one.id !== 'tem_6'))
+    await check([team('tem_top', 'Toppers'), ...teams])
+  })
+
+  it('grows the More button in with a sixth team, and collapses it with the fifth', async function () {
+    let teams = manyTeams(5)
+    await mount({ teams: async () => teams })
+    expect(part('teams-toggle')).equals(null)
+    teams = manyTeams(6)
+    await clock!.tick()
+    expect(moving('teams-toggle')).equals(true)
+    await settle()
+    expect(moving('teams-toggle')).equals(false)
+    teams = manyTeams(5)
+    await clock!.tick()
+    expect(part('teams-toggle')).not.equals(null)
+    await settle()
+    expect(part('teams-toggle')).equals(null)
+  })
+
+  it('stands still as Home first draws, opens what arrives later, and keeps what leaves until it has collapsed', async function () {
+    let there = false
+    const when = <T,>(value: T[]): T[] => (there ? value : [])
+    const setup: Setup = {
+      players: async () => when([guarded(7, 'Jordan P')]),
+      groups: async () => when([league('lea_demo', 'Demo League')]),
+      teams: async () => [team('tem_rookies', 'Demo Rookies')],
+      seasons: async () => when([season('sea_spring', 'Demo Spring')]),
+      recent: async () => (there ? recentGame() : null),
+      live: async () =>
+        when([liveGame('vid_1', 'gam_1', 'Alta Hawks', 'Bay Stars')])
+    }
+    await mount(setup)
+    expect(moving('teams')).equals(false)
+    expect(moving('create')).equals(false)
+    const arrivals: Record<string, string> = {
+      live: 'Watch live',
+      recent: 'RECENT GAME',
+      players: 'Jordan P',
+      umpire: 'Umpire Schedule',
+      seasons: 'Demo Spring',
+      leagues: 'Demo League'
+    }
+    for (const id of Object.keys(arrivals)) expect(part(id), id).equals(null)
+
+    there = true
+    setup.onOpenUmpireSchedule = () => undefined
+    await redraw()
+    await clock!.tick()
+    for (const [id, words] of Object.entries(arrivals)) {
+      expect(moving(id), id).equals(true)
+      expect(part(id)!.textContent, id).includes(words)
+    }
+    expect(moving('teams')).equals(false)
+    // Every kind is there now: the creation cards collapse.
+    expect(part('create')).not.equals(null)
+    await settle()
+    expect(part('create')).equals(null)
+    for (const id of Object.keys(arrivals)) expect(moving(id), id).equals(false)
+
+    there = false
+    setup.onOpenUmpireSchedule = undefined
+    await redraw()
+    await clock!.tick()
+    for (const [id, words] of Object.entries(arrivals)) {
+      expect(moving(id), id).equals(true)
+      expect(part(id)!.textContent, id).includes(words)
+    }
+    await settle()
+    for (const id of Object.keys(arrivals)) expect(part(id), id).equals(null)
+  })
+
+  it('brings a second live game’s card in and out under the first', async function () {
+    const first = liveGame('vid_1', 'gam_1', 'Alta Hawks', 'Bay Stars')
+    const second = liveGame('vid_2', 'gam_2', 'Demo Owls', 'Demo Terns')
+    let live = [first]
+    await mount({ live: async () => live })
+    await settle()
+    const card = (): { props: Record<string, any> } | undefined =>
+      mountedOf(Expanding).find(one => one.key === 'vid_2')
+    expect(card()).equals(undefined)
+    live = [first, second]
+    await clock!.tick()
+    expect(card()!.props.appear).equals(true)
+    expect(text()).includes('Demo Owls @ Demo Terns')
+    live = [first]
+    await clock!.tick()
+    expect(card()!.props.open).equals(false)
+    expect(text()).includes('Demo Owls @ Demo Terns')
+    await settle()
+    expect(text()).not.includes('Demo Owls @ Demo Terns')
+    expect(text()).includes('Watch live')
+  })
+
+  it('opens and collapses both error lines', async function () {
+    let failing = false
+    await mount({
+      teams: async () => {
+        if (failing) throw new Error('Teams unavailable')
+        return [team('tem_rookies', 'Demo Rookies')]
+      },
+      recent: async () => {
+        if (failing) throw new Error('Recent game unavailable')
+        return null
+      }
+    })
+    expect(part('error')).equals(null)
+    expect(part('recent-error')).equals(null)
+    failing = true
+    await clock!.tick()
+    expect(moving('error')).equals(true)
+    expect(moving('recent-error')).equals(true)
+    await settle()
+    failing = false
+    await clock!.tick()
+    expect(part('error')!.textContent).equals('Teams unavailable')
+    expect(part('recent-error')!.textContent).equals('Recent game unavailable')
+    await settle()
+    expect(part('error')).equals(null)
+    expect(part('recent-error')).equals(null)
+  })
+
+  it('cross-fades the creation cards when the kinds they offer change', async function () {
+    let seasons: SeasonSummary[] = []
+    await mount({
+      teams: async () => [team('tem_rookies', 'Demo Rookies')],
+      seasons: async () => seasons
+    })
+    const shown = (): string[] =>
+      [...part('create')!.querySelectorAll('[aria-hidden="true"]')].map(
+        node => node.textContent ?? ''
+      )
+    seasons = [season('sea_spring', 'Demo Spring')]
+    await clock!.tick()
+    // The old pair is still drawn, leaving, over the one card that stays.
+    expect(shown().join()).includes(CARD_WORDS['Create Season'])
+    await settle()
+    await settle()
+    expect(part('create')!.textContent).not.includes(
+      CARD_WORDS['Create Season']
+    )
+    expect(part('create')!.textContent).includes(CARD_WORDS['Create League'])
+  })
+
+  it('gives the hero its room from each section only while that section is open', async function () {
+    let there = false
+    const setup: Setup = {
+      players: async () => (there ? [guarded(7, 'Jordan P')] : []),
+      recent: async () => null
+    }
+    await mount(setup)
+    expect(cardsMargin()).equals('0px')
+    there = true
+    await clock!.tick()
+    expect(cardsMargin()).equals('20px')
+    there = false
+    await clock!.tick()
+    // Still collapsing, it already counts as nothing.
+    expect(part('players')).not.equals(null)
+    expect(cardsMargin()).equals('0px')
   })
 })
