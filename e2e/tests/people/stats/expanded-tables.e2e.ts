@@ -5,9 +5,15 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   type StatsPhone,
   statsPhone,
-  type StatsPhoneLayout
+  type StatsPhoneLayout,
+  type TableScroll,
+  type TableStart
 } from '../../../rigs/people/statsPhone'
-import { reads, showsFigure } from '../../../rigs/people/statsPhoneLogic'
+import {
+  reads,
+  rowName,
+  showsFigure
+} from '../../../rigs/people/statsPhoneLogic'
 
 /**
  * Below the header and above the foot's bars, with a button allowed past the
@@ -51,7 +57,8 @@ async function tapText(phone: StatsPhone, text: string): Promise<void> {
 
 /**
  * Scrolls a table's `heading` (the first on screen, or the last) and the row
- * under it clear of the bars, then swipes that row until `label` shows.
+ * under it clear of the bars, then scrolls that row's table to the column
+ * `label` (`StatsPhone.scrollTable`): what went wrong, and where it began.
  * `wide` swipes from the right edge to the left one, as across a team's
  * table; otherwise across the middle.
  */
@@ -59,17 +66,21 @@ async function columnsTo(
   phone: StatsPhone,
   heading: string,
   label: string,
-  options: { wide?: boolean; first?: boolean } = {}
-): Promise<boolean> {
-  const { wide = false, first = false } = options
+  options: { wide?: boolean; first?: boolean; start?: TableStart } = {}
+): Promise<TableScroll> {
+  const { wide = false, first = false, start } = options
   const head = await phone.reach(heading, !first, { below: 40 })
   const { width } = phone.screen
-  return await phone.swipeRowUntil(
-    head.bounds!.y + 38,
+  const y = head.bounds!.y + 38
+  const name = rowName(await phone.nodes(), y)
+  if (name == null) expect.fail(`no row under ${heading}`)
+  return await phone.scrollTable(
+    name,
+    y,
     label,
     wide
-      ? { tries: 12, from: (width - 35) / width, to: 30 / width }
-      : { tries: 12, from: 0.8, to: 0.3 }
+      ? { tries: 12, from: (width - 35) / width, to: 30 / width, start }
+      : { tries: 12, from: 0.8, to: 0.3, start }
   )
 }
 
@@ -143,7 +154,7 @@ export default defineHarness({
       await ctx.checkpoint('batting-detail', {
         expect: [{ text: 'PIK' }],
         readBack: async () => {
-          expect(batting, 'the last batting column is reachable').equals(true)
+          expect(batting.faults, 'the last batting column').deep.equals([])
         }
       })
       await phone.reach('PITCHING')
@@ -152,7 +163,7 @@ export default defineHarness({
       await ctx.checkpoint('pitching-detail', {
         expect: [{ text: 'BAA' }],
         readBack: async () => {
-          expect(pitching, 'the last pitching column is reachable').equals(true)
+          expect(pitching.faults, 'the last pitching column').deep.equals([])
         }
       })
     },
@@ -191,7 +202,7 @@ export default defineHarness({
       await ctx.checkpoint('player-hitter-bottom', {
         expect: [{ text: 'Pitching', absent: true }],
         readBack: async () => {
-          expect(batting, 'PIK is reachable').equals(true)
+          expect(batting.faults, 'the last batting column').deep.equals([])
           expect(
             hitter.some(
               n =>
@@ -217,17 +228,19 @@ export default defineHarness({
       await ctx.checkpoint('player-decisions', {
         expect: [{ text: 'SV%' }],
         readBack: async () => {
-          expect(decisions, 'SV% is reachable').equals(true)
+          expect(decisions.faults, 'the column SV%').deep.equals([])
           expect(unavailable, 'official decisions display unavailable').equals(
             true
           )
         }
       })
-      const last = await columnsTo(phone, 'Team', 'BAA')
+      const last = await columnsTo(phone, 'Team', 'BAA', {
+        start: decisions.start
+      })
       await ctx.checkpoint('player-pitching-detail', {
         expect: [{ text: 'BAA' }],
         readBack: async () => {
-          expect(last, 'BAA is reachable').equals(true)
+          expect(last.faults, 'the last pitching column').deep.equals([])
         }
       })
     },

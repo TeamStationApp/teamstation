@@ -5,12 +5,13 @@ import {
   alongRow,
   type Bounds,
   centreOf,
+  clearOfAppBars,
   clearOfBars,
-  clearOfTabBar,
   downPage,
   findText,
   flatten,
   heldLeft,
+  inCard,
   middleOf,
   type Node,
   onScreen,
@@ -18,8 +19,12 @@ import {
   READER_LAYOUT,
   reads,
   rowFigures,
+  rowName,
   screenOf,
   showsFigure,
+  sidewaysFaults,
+  type TableView,
+  tableView,
   topToBottom,
   totalsShown,
   towardMiddle,
@@ -77,27 +82,130 @@ describe('the stats tables on a phone, as values', function () {
     ).equals(false)
   })
 
-  it("hides a row under the app's tab bar, large or small", function () {
+  describe("the app's own bars", function () {
     const phone = { width: 393, height: 852 }
     const large = at('Tab Bar', 0, 769, 393, 83, 'TabBar')
     const small = at('Tab Bar', 61, 779, 271, 73, 'TabBar')
-    const clear = { ...CLEAR, buttonsOverflow: true }
-    expect(clearOfTabBar([large], phone, clear)).deep.equals({
-      top: 80,
-      bottom: 83,
-      buttonsOverflow: true
+    const back = at('Back', 12, 58, 48, 49, 'Button')
+    const pills = (y: number): Node => at('Team sections', 0, y, 393, 57)
+
+    it('hides a row under the tab bar, large or small', function () {
+      const clear = { ...CLEAR, buttonsOverflow: true }
+      expect(clearOfAppBars([large], phone, clear)).deep.equals({
+        top: 80,
+        bottom: 83,
+        buttonsOverflow: true
+      })
+      expect(clearOfAppBars([small], phone, clear).bottom).equals(73)
+      const row = at('Open Mookie Betts', 28, 766, 93, 34, 'Button')
+      expect(onScreen(row, phone, CLEAR)).equals(true)
+      expect(
+        onScreen(row, phone, clearOfAppBars([large], phone, CLEAR))
+      ).equals(false)
     })
-    expect(clearOfTabBar([small], phone, clear).bottom).equals(73)
-    const row = at('Open Mookie Betts', 28, 766, 93, 34, 'Button')
-    expect(onScreen(row, phone, CLEAR)).equals(true)
-    expect(onScreen(row, phone, clearOfTabBar([large], phone, CLEAR))).equals(
-      false
-    )
-    // Nothing changes without a bar, or where the layout keeps more clear.
-    expect(clearOfTabBar([row], phone, CLEAR)).equals(CLEAR)
-    expect(clearOfTabBar([{ type: 'TabBar' }], phone, CLEAR)).equals(CLEAR)
-    const more = { top: 110, bottom: 100 }
-    expect(clearOfTabBar([large], phone, more)).equals(more)
+
+    it('hides a row under the section pills once they are docked', function () {
+      const row = at('Open Mookie Betts', 28, 128, 93, 34, 'Button')
+      const seen = (nodes: Node[]): boolean =>
+        onScreen(row, phone, clearOfAppBars(nodes, phone, CLEAR))
+      expect(seen([back, pills(319), large])).equals(true)
+      expect(seen([back, pills(107), large])).equals(false)
+      expect(
+        clearOfAppBars([back, pills(107), large], phone, CLEAR)
+      ).deep.equals({ top: 164, bottom: 83 })
+    })
+
+    it('changes nothing without a tab bar, or where the layout keeps more', function () {
+      expect(clearOfAppBars([back, pills(107)], phone, CLEAR)).equals(CLEAR)
+      expect(clearOfAppBars([{ type: 'TabBar' }], phone, CLEAR)).equals(CLEAR)
+      const more = { top: 110, bottom: 100 }
+      expect(clearOfAppBars([back, large], phone, more)).deep.equals(more)
+    })
+  })
+
+  describe('a table scrolled sideways', function () {
+    const phone = { width: 393, height: 852 }
+    const PIK = 889
+    /** A table's head, two rows and key, its figures scrolled by `by`. */
+    const table = (by: number, nameBy = 0): Node[] => [
+      // The key of the table above reads the same.
+      at('PIK', 202, 300, 19, 16),
+      at('Player', 29, 606, 39, 17),
+      at('GP', 135 - by, 606, 18, 17),
+      at('PIK', PIK - by, 606, 19, 17),
+      at('Open Mookie Betts', 28 - nameBy, 627, 93, 44, 'Button'),
+      at('Mookie Betts, PIK, 0', 876 - by, 640, 32, 18),
+      at('3', 5, 640, 9, 18),
+      at('Open Shohei Ohtani', 28, 661, 93, 44, 'Button'),
+      at('Shohei Ohtani, PIK, 0', 876 - by, 674, 32, 18),
+      at('PIK', 202, 706, 19, 16),
+      at('Picked off', 232, 706, 58, 16)
+    ]
+    const view = (nodes: Node[]): TableView =>
+      tableView(nodes, 'Mookie Betts', 'PIK', 649)
+    const faults = (before: Node[], after: Node[]): string[] =>
+      sidewaysFaults('PIK', view(before), view(after), phone)
+
+    it('reads the head above the row, never the key below it', function () {
+      expect(view(table(0)).head?.x).equals(PIK)
+      expect(view(table(0)).name?.y).equals(627)
+      const keyOnly = table(0).filter(
+        node => node.text !== 'PIK' || node.bounds!.y > 700
+      )
+      expect(view(keyOnly).head).equals(undefined)
+      expect(faults(keyOnly, keyOnly)).deep.equals([
+        'no head PIK above the row',
+        'PIK is not in view'
+      ])
+    })
+
+    it('passes a table that scrolled with its names held', function () {
+      expect(faults(table(0), table(540))).deep.equals([])
+    })
+
+    it('fails a table that did not move, though its key is on screen', function () {
+      expect(faults(table(0), table(0))).deep.equals([
+        'PIK is not in view',
+        'the table did not move: PIK is still at 889'
+      ])
+      // Nor does the key of the table above answer for a missing head.
+      const headless = table(0).filter(node => node.bounds!.x !== PIK)
+      expect(faults(headless, headless)).deep.equals([
+        'PIK was in view before any swipe',
+        'the table did not move: PIK is still at 202'
+      ])
+    })
+
+    it('says a column was in view from the start', function () {
+      expect(faults(table(540), table(560))).deep.equals([
+        'PIK was in view before any swipe'
+      ])
+    })
+
+    it('fails a name that went with the figures, or is gone', function () {
+      expect(faults(table(0), table(540, 540))).deep.equals([
+        'the name moved from 28 to -512'
+      ])
+      expect(faults(table(0), [])).deep.equals([
+        'PIK is not in view',
+        "the row's name is not there"
+      ])
+    })
+
+    it("counts a column cut by the card's edge as out of view", function () {
+      const box = (x: number): Bounds => ({ x, y: 1114, width: 9, height: 17 })
+      expect(inCard(box(384), phone)).equals(false)
+      expect(inCard(box(356), phone)).equals(true)
+      expect(inCard(box(4), phone)).equals(false)
+      expect(inCard(undefined, phone)).equals(false)
+    })
+
+    it('names the row at a height by its frozen name, not a figure', function () {
+      expect(rowName(table(540), 649)).equals('Open Mookie Betts')
+      expect(rowName(table(0), 683)).equals('Open Shohei Ohtani')
+      expect(rowName(table(0), 760)).equals(undefined)
+      expect(rowName([{ text: 'Ravens' }], 649)).equals(undefined)
+    })
   })
 
   describe("a page's own bars in Safari", function () {
