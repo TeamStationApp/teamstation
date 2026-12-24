@@ -244,14 +244,31 @@ export function keepsPointThrough(body: string, outage: unknown): boolean {
   return typeof kept === 'string' && kept === resolvedFrom(outage)
 }
 
+/** A division's whole document (`/divisions/:id`), and its brief one. */
+const DIVISION = /^\/divisions\/[^/?]+$/
+const BRIEF = '?view=brief'
+
+/** The whole document a division's brief one (`view=brief`) is a part of. */
+export function wholeDivisionOf(key: string): string | undefined {
+  if (!key.endsWith(BRIEF)) return undefined
+  const whole = key.slice(0, -BRIEF.length)
+  return DIVISION.test(whole) ? whole : undefined
+}
+
+/** The brief document that is a part of a division's whole one. */
+export function briefDivisionOf(key: string): string | undefined {
+  return DIVISION.test(key) ? `${key}${BRIEF}` : undefined
+}
+
 /**
  * The document that stands in for `key` when it is missing offline: a team's
- * plain roster for its full-name one. The full names are only ever stored
- * for a team the person manages.
+ * plain roster for its full-name one, whose full names are only ever stored
+ * for a team the person manages; and a division's whole document for its
+ * brief one, which holds the same.
  */
 export function fallbackKeyOf(key: string): string | undefined {
   const prefix = 'roster.full.'
   return key.startsWith(prefix)
     ? rosterKey(key.slice(prefix.length))
-    : undefined
+    : wholeDivisionOf(key)
 }

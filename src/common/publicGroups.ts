@@ -160,6 +160,14 @@ export const asGroupDetail = asObject({
   divisionTeams: asOptional(
     asArray(asObject({ divisionId: asString, teams: asNumber }))
   ),
+  /**
+   * For a league: the calendar day (UTC) each team it lists was made, which
+   * places a team in no dated division. Empty from older servers.
+   */
+  teamsCreated: asOptional(
+    asArray(asObject({ teamId: asString, createdOn: asString })),
+    []
+  ),
   canViewPrivate: asOptional(asBoolean, false),
   /**
    * Anybody signed in who is not a member of this team, following it or
@@ -236,3 +244,11 @@ export type GroupDetail = Omit<
   'canOpenAssessments' | 'canOpenDrafts'
 > &
   Partial<Pick<CleanGroupDetail, 'canOpenAssessments' | 'canOpenDrafts'>>
+
+/** A division alone (`view=brief`): these three as `GroupDetail` has them. */
+export const asGroupBrief = asObject({
+  group: asPublicGroup,
+  parents: asArray(asPublicGroup),
+  canSeePeople: asOptional(asBoolean, false)
+})
+export type GroupBrief = ReturnType<typeof asGroupBrief>
