@@ -313,6 +313,18 @@ describe('browser droplets', () => {
       /'\\''--build-ref'\\'' '\\''paul\/x'\\''/
     )
     assert.doesNotMatch(command, /--build-ref/)
+    // A sweep that films its motion checks has the droplet film them.
+    assert.doesNotMatch(command, /MOTION_FILM/)
+    assert.match(
+      dropletRunCommand(item, {
+        apps: {},
+        stackName: 'pool-03',
+        n: 4,
+        runId: 'b4',
+        film: true
+      }),
+      /timeout --kill-after=60 \d+ env MOTION_FILM=1 node e2e\/runner\/cli\.mjs /
+    )
     const checkout = join(dir, 'ts')
     mkdirSync(join(checkout, 'e2e'), { recursive: true })
     writeFileSync(
