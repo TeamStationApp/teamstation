@@ -6,7 +6,8 @@
  * milestone is gated; otherwise it is written down, as the audit of what
  * snaps.
  */
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import {
@@ -22,7 +23,9 @@ import {
   eachGrayFrame,
   frameTimes,
   recordScreen,
-  videoSize
+  streamScreen,
+  videoSize,
+  whileStreaming
 } from '../../core/video'
 import { flattenPublicHierarchy } from '../chat2Maestro'
 import type { ChatDevice } from './messageLinkUi'
@@ -335,9 +338,9 @@ const HARDLY = 0.1
 /** What stands in the composer band itself, over the rows beneath it. */
 const IN_THE_BAND =
   /^(chat-(composer|send|attachment|draft|dismiss|preview-slot)|Remove )/
-/** What floats over the rows. */
+/** What floats over the rows, a confirmation's card and its buttons with it. */
 const OVER_THE_ROWS =
-  /^chat-(latest-surface|jump-latest|attention|history-notice|pinned)/
+  /^(chat-(latest-surface|jump-latest|attention|history-notice|pinned|safety)|\[(dialog|progressbar)\]|Report message$|Unblock)/
 
 /** What a row of the history, or something drawn in one, is named by. */
 const ROW = /^chat-(message(?!-history)|bubble|avatar|arriving-row|highlight-)/
@@ -1237,9 +1240,14 @@ export function rowJumps(
         whole += Math.abs(near)
       }
     const gap = (times[at] - times[at - 1]) * 1000
+    const beside = Math.max(
+      ...[at - 1, at, at + 1].map(i =>
+        i < 1 || i >= times.length ? 0 : times[i] - times[i - 1]
+      )
+    )
     const share = Math.abs(by) / whole
     if (share <= mostIn(at, times, i => (shifts[i] ?? 1) !== 0)) return
-    if (gap > SKIPPED_S * 1000) skipped = true
+    if (beside > SKIPPED_S) skipped = true
     else
       jumps.push(
         `the rows went ${(by / point).toFixed(0)} of ${(whole / point).toFixed(0)} points in one ${Math.round(gap)} ms frame at ${times[at].toFixed(2)} s`
@@ -1477,12 +1485,7 @@ export class MotionAudit {
         await body()
         return
       }
-      const { file, startedAtMs } = await recordScreen(
-        m as never,
-        ctx.runDir,
-        label,
-        body
-      )
+      const { file, startedAtMs } = await this.record(label, body)
       await this.judgeRecording(file, startedAtMs)
     } catch (error) {
       // What the target cannot do blocks the scenario, never one step of it.
@@ -1503,6 +1506,31 @@ export class MotionAudit {
       this.pending.length = 0
       this.write()
     }
+  }
+
+  /**
+   * Keeps a step's screen as a file. Mason's recording of an Android phone
+   * takes 15 frames a second, too few to tell an eased move from a jump, so
+   * its stream is asked for 60.
+   */
+  private async record(
+    label: string,
+    body: () => Promise<void>
+  ): Promise<{ file: string; startedAtMs: number }> {
+    const { ctx, m, pass } = this.on
+    if (!pass.startsWith('android'))
+      return await recordScreen(m as never, ctx.runDir, label, body)
+    const file = join(ctx.runDir, `${label}.mp4`)
+    const stream = streamScreen(ctx.device('phone'), file, { fps: 60 })
+    const deadline = Date.now() + 20000
+    while (!existsSync(file) || statSync(file).size === 0) {
+      stream.alive()
+      if (Date.now() > deadline) break
+      await delay(20)
+    }
+    const startedAtMs = Date.now()
+    await whileStreaming(stream, body)
+    return { file, startedAtMs }
   }
 
   /** Makes one change and says how it looked. */
