@@ -110,6 +110,27 @@ export async function tap(m: any, text: string): Promise<void> {
   await settle(m)
 }
 
+/**
+ * Taps a page's own section tab. A team's header has a pill that reads Team
+ * as the tab does, and by its text alone the pill, listed first, is tapped.
+ */
+async function tapSection(m: any, name: string): Promise<void> {
+  const tab = flat((await m.hierarchy()) as Node).find(
+    node =>
+      (node.id ?? '').endsWith('tab-slot') &&
+      labelsOf(node).some(({ label }) => label === name)
+  )?.bounds
+  if (tab == null) {
+    await tap(m, name)
+    return
+  }
+  await m.tapOn({
+    point: `${Math.round(tab.x + tab.width / 2)},${Math.round(tab.y + tab.height / 2)}`,
+    retryTapIfNoChange: false
+  })
+  await settle(m)
+}
+
 /** The top of the floating tab bar, or Infinity where none is drawn. */
 export function tabBarTop(nodes: Node[]): number {
   return Math.min(
@@ -348,7 +369,7 @@ export async function openFalcons(
   if (!(await onScreen(m, new RegExp(falcons)))) await tap(m, 'More teams')
   await tap(m, falcons)
   await settle(m, 3000)
-  await tap(m, page)
+  await tapSection(m, page)
 }
 
 /** The Falcons' team settings, scrolled to Create Player. */
