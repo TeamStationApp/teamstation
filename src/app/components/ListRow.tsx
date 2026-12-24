@@ -146,7 +146,12 @@ export function ListRow(props: ListRowProps): React.ReactElement {
           {trailing}
         </Text>
       )}
-      {badgeLabel != null && <Badge label={badgeLabel} tone={badgeTone} />}
+      {/* Badge sits at its parent's start; held here, it centres on the row. */}
+      {badgeLabel != null && (
+        <View>
+          <Badge label={badgeLabel} tone={badgeTone} />
+        </View>
+      )}
       {end}
       {onPress != null && props.chevron !== false && (
         <ButtonIcon
