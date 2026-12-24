@@ -7,6 +7,7 @@ import { withReduceMotion } from '../../../rigs/app/tabBarMotion'
 import {
   enterPlayerName,
   label,
+  type Node,
   OFFLINE_LINE,
   OFFLINE_MASK,
   offlineLineLit,
@@ -136,6 +137,95 @@ async function renumberJoiner(
   await phone.tapTopButton(/^Save Player$/)
   if ((await phone.gone(/^Edit Player$/, 10000)) == null)
     throw new Error('Edit Player did not close on Save Player')
+}
+
+/** `text` as a pattern of itself. */
+const literal = (text: string): string =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Whether `n`'s centre lies inside `box`. */
+const inside =
+  (box: Node) =>
+  (n: Node): boolean => {
+    const a = box.bounds
+    const b = n.bounds
+    if (a == null || b == null || n === box) return false
+    const x = b.x + b.width / 2
+    const y = b.y + b.height / 2
+    return x >= a.x && x <= a.x + a.width && y >= a.y && y <= a.y + a.height
+  }
+
+/** Lineup's Roster column, and the cards in it. */
+const ROSTER_COLUMN = /^Roster players$/
+const ADD_TO_LINEUP = /^Add (.+) to Lineup$/
+/** Defense's roster grid (a test id), and any card in it: his full name. */
+const DEFENSE_GRID = /^Defense roster grid$/
+const GRID_CARD = /^(.+)$/
+/** The field's P position, empty or filled. */
+const FIELD_P = /^((Clear|Assign) P(, .*)?|P, Unassigned)$/
+
+/**
+ * A card on screen in `column` whose label `card` matches, and the player it
+ * names (`card`'s first group). Undefined when the column has none.
+ */
+async function cardIn(
+  phone: OfflinePhone,
+  column: RegExp,
+  card: RegExp
+): Promise<{ node: Node; name: string; column: Node } | undefined> {
+  const all = await phone.nodes()
+  const box = all.find(
+    n => (column.test(label(n)) || column.test(n.id ?? '')) && phone.onScreen(n)
+  )
+  if (box == null) return undefined
+  const found = all.find(
+    n =>
+      card.test(label(n)) &&
+      !column.test(label(n)) &&
+      phone.onScreen(n) &&
+      phone.aboveTabBar(n) &&
+      inside(box)(n)
+  )
+  const name = found == null ? undefined : card.exec(label(found))?.[1]
+  return found == null || name == null
+    ? undefined
+    : { node: found, name, column: box }
+}
+
+/**
+ * Swipes a card from its grip, the three bars at its left, to `to` over a
+ * second: the grip lifts the card at once, with no hold.
+ */
+async function swipeFromGrip(
+  phone: OfflinePhone,
+  card: Node,
+  to: { x: number; y: number }
+): Promise<void> {
+  const b = card.bounds!
+  await phone.m.swipe({
+    startX: Math.round(b.x + 14),
+    startY: Math.round(b.y + b.height / 2),
+    endX: Math.round(to.x),
+    endY: Math.round(to.y),
+    duration: 1000
+  })
+}
+
+/**
+ * Before drag-after-fade's films: a card on Lineup's Roster column and one in
+ * Defense's grid, for its two drags. Nine a side start in the order and on
+ * the field, so a lineup player is removed and P cleared where none shows.
+ */
+async function freeCards(phone: OfflinePhone): Promise<void> {
+  await rosterTab(phone, 'Lineup')
+  await phone.waitFor(/^Batting lineup$/, 10000)
+  if ((await cardIn(phone, ROSTER_COLUMN, ADD_TO_LINEUP)) == null)
+    await phone.tap(/^Remove /, 10000)
+  await rosterTab(phone, 'Defense')
+  await phone.waitFor(DEFENSE_GRID, 10000)
+  if ((await cardIn(phone, DEFENSE_GRID, GRID_CARD)) == null)
+    await phone.tap(/^Clear P(, .*)?$/, 10000)
+  await rosterTab(phone, 'Roster')
 }
 
 export default offlineSpec({
@@ -496,8 +586,10 @@ export default offlineSpec({
 
     // The scorekeeper's Set Team Rosters, filmed for review (no golden): a
     // details refresh on a stalled link, the spinner collapsing as it ends;
-    // a team switch and a tab return cross-fading; then, under the iPhone's
-    // Reduce Motion, a card joining, one re-sorted and a team switch.
+    // a team switch and a tab return cross-fading; Lineup <-> Defense and a
+    // team switch on Lineup cross-fading, and a drag straight after each;
+    // then, under the iPhone's Reduce Motion, a card joining, one re-sorted,
+    // a team switch and Lineup <-> Defense.
     'roster-status-line': async ctx => {
       await offlineWorld(ctx)
       const phone = await openOfflinePhone(ctx, 'scorer')
@@ -505,6 +597,9 @@ export default offlineSpec({
       let rested = false
       let switched = false
       let returned = false
+      let paneled = false
+      let intoLineup = false
+      let ontoP = false
       let joined = false
       await whileShaped(phone.m, async () => {
         await scoringOnline(phone)
@@ -553,6 +648,79 @@ export default offlineSpec({
             await pauseMs(1000)
           }
         )
+        await freeCards(phone)
+        await recordScreen(
+          phone.m,
+          ctx.runDir,
+          'roster-lineup-defense-ios',
+          async () => {
+            await rosterTab(phone, 'Lineup')
+            const lined = await phone.waitFor(/^Batting lineup$/, 10000)
+            await pauseMs(1000)
+            await rosterTab(phone, 'Defense')
+            const fielded = await phone.waitFor(DEFENSE_GRID, 10000)
+            await pauseMs(1000)
+            await rosterTab(phone, 'Lineup')
+            const back = await phone.waitFor(/^Batting lineup$/, 10000)
+            await pauseMs(1000)
+            await phone.tap(/^Home Team$/)
+            const home = await phone.waitFor(/^Batting lineup$/, 10000)
+            await pauseMs(1000)
+            await phone.tap(/^Away Team$/)
+            paneled = [lined, fielded, back, home].every(one => one != null)
+          }
+        )
+        await recordScreen(
+          phone.m,
+          ctx.runDir,
+          'roster-drag-after-fade-ios',
+          async () => {
+            // Straight after the Away layer's fade: a card into the lineup.
+            const card = await cardIn(phone, ROSTER_COLUMN, ADD_TO_LINEUP)
+            const lineup = await phone.find(/^Batting lineup$/)
+            if (card == null || lineup?.bounds == null)
+              throw new Error('no Roster card or Batting lineup on Lineup')
+            const l = lineup.bounds
+            await swipeFromGrip(phone, card.node, {
+              x: l.x + l.width / 2,
+              y: l.y + l.height * 0.75
+            })
+            const name = literal(card.name)
+            const added = await phone.waitFor(
+              new RegExp(`^Reorder ${name}$`),
+              10000
+            )
+            const left = await phone.gone(
+              new RegExp(`^Add ${name} to Lineup$`),
+              10000
+            )
+            intoLineup = added != null && left != null
+            // Defense, and at once, the Lineup still leaving, a card onto P.
+            const defense = await phone.find(/^Defense$/, phone.upper(0.45))
+            if (defense == null) throw new Error('no Defense tab')
+            await phone.tapNode(defense)
+            await phone.waitFor(DEFENSE_GRID, 10000)
+            const fielder = await cardIn(phone, DEFENSE_GRID, GRID_CARD)
+            const p = (await phone.find(FIELD_P))?.bounds
+            if (fielder == null || p == null)
+              throw new Error(
+                'no card in the Defense grid, or no P on the field'
+              )
+            await swipeFromGrip(phone, fielder.node, {
+              x: p.x + p.width / 2,
+              y: p.y + p.height / 2
+            })
+            const placed = new RegExp(`^${literal(fielder.name)}$`)
+            const moved = await phone.gone(
+              placed,
+              10000,
+              inside(fielder.column)
+            )
+            const filled = await phone.find(/^Clear P(, .*)?$/)
+            ontoP = moved != null && filled != null
+            await rosterTab(phone, 'Roster')
+          }
+        )
         await withReduceMotion(phone.m, phone.appId, async () => {
           await recordScreen(
             phone.m,
@@ -568,6 +736,10 @@ export default offlineSpec({
               await pauseMs(1000)
               await phone.tap(/^Away Team$/)
               await pauseMs(1000)
+              for (const tab of ['Lineup', 'Defense', 'Lineup']) {
+                await rosterTab(phone, tab)
+                await pauseMs(1000)
+              }
             }
           )
         })
@@ -587,6 +759,18 @@ export default offlineSpec({
               expect(returned, 'Lineup → Roster draws the list again').equals(
                 true
               )
+              expect(
+                paneled,
+                "Lineup → Defense → Lineup and Home on Lineup draw each tab's panel"
+              ).equals(true)
+              expect(
+                intoLineup,
+                'straight after a team switch on Lineup, a roster card dragged into the lineup lands there'
+              ).equals(true)
+              expect(
+                ontoP,
+                'straight after Lineup → Defense, a grid card dragged onto P lands there'
+              ).equals(true)
               expect(
                 joined,
                 `${JOINER.first} ${JOINER.last}'s card joins under Reduce Motion`

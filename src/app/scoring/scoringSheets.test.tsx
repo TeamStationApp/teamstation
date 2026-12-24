@@ -13,6 +13,7 @@ import { measureBoxes } from '../../test/measureBoxes'
 import { mintedRosterEntry } from '../../test/mintedRosterEntry'
 import { scoringSession } from '../../test/scoringSession'
 import { testCachingClient } from '../../test/testCachingClient'
+import { EXIT_MS, STALL_MS } from '../components/stateMotion'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
 import { draftOfLocalPlayer, rosterPlayerBody } from './playerDraft'
@@ -43,13 +44,27 @@ async function click(label: string): Promise<void> {
     node.click()
   })
 }
+/**
+ * Every match outside a leaving cross-fade layer: for a moment after Lineup
+ * <-> Defense or a team switch the old panel stays drawn, `aria-hidden`,
+ * first in the page.
+ */
+function allShown<E extends Element = HTMLElement>(css: string): E[] {
+  return [...document.querySelectorAll<E>(css)].filter(
+    one => one.closest('[aria-hidden="true"]') == null
+  )
+}
+/** The first match outside a leaving cross-fade layer. */
+function shown<E extends Element = HTMLElement>(css: string): E | null {
+  return allShown<E>(css)[0] ?? null
+}
 async function keys(label: string, keys: string[]): Promise<void> {
   for (const key of keys)
     for (const type of ['keydown', 'keyup'])
       await act(async () => {
-        document
-          .querySelector(`[aria-label="${label}"]`)!
-          .dispatchEvent(new window.KeyboardEvent(type, { key, bubbles: true }))
+        shown(`[aria-label="${label}"]`)!.dispatchEvent(
+          new window.KeyboardEvent(type, { key, bubbles: true })
+        )
       })
 }
 async function drag(
@@ -58,7 +73,8 @@ async function drag(
   cancel = false,
   after = false
 ): Promise<void> {
-  const source = document.querySelector(sourceSelector)!
+  const source = shown(sourceSelector)!
+  expect(source, sourceSelector).not.equals(null)
   // eslint-disable-next-line @typescript-eslint/unbound-method
   const original = HTMLElement.prototype.getBoundingClientRect
   HTMLElement.prototype.getBoundingClientRect = function () {
@@ -721,9 +737,9 @@ describe('scoring slide-up sheets', function () {
     ).includes('Player 2')
     await click('Home Team')
     await click('Away Team')
-    expect(
-      document.querySelector('[data-roster-target="defense-P"]')!.textContent
-    ).includes('Player 2')
+    expect(shown('[data-roster-target="defense-P"]')!.textContent).includes(
+      'Player 2'
+    )
     await click('Cancel')
     await menu('Set Team Rosters')
     await click('Defense')
@@ -734,9 +750,9 @@ describe('scoring slide-up sheets', function () {
   })
   /** The player id at a position, or null when it is empty. */
   const fielder = (position: string): string | null =>
-    document
-      .querySelector(`[data-roster-target="defense-${position}"]`)!
-      .getAttribute('data-roster-player')
+    shown(`[data-roster-target="defense-${position}"]`)!.getAttribute(
+      'data-roster-player'
+    )
   const card = (position: string): string =>
     `[data-roster-target="defense-${position}"]`
   it('moves a fielder dragged to an empty position, swaps him with an occupied one, and clears on a tap (U32)', async function () {
@@ -765,9 +781,7 @@ describe('scoring slide-up sheets', function () {
     await drag(card('P'), 'defense-1B')
     expect(fielder('1B')).equals(catcher)
     expect(fielder('P')).equals(null)
-    expect(document.querySelector(card('P'))!.textContent).includes(
-      'Unassigned'
-    )
+    expect(shown(card('P'))!.textContent).includes('Unassigned')
     // Dropped on his own spot nothing changes.
     await drag(card('1B'), 'defense-1B')
     expect(fielder('1B')).equals(catcher)
@@ -977,15 +991,131 @@ describe('scoring slide-up sheets', function () {
     await click('Cancel')
   })
   const lineupOrder = (): number[] =>
+    allShown('[data-roster-target^="lineup-"][data-roster-player]').map(n =>
+      Number(n.getAttribute('data-roster-player'))
+    )
+  const benched = (id: number): boolean =>
+    shown(`[data-roster-target="roster"] [data-roster-player="${id}"]`) != null
+  /** Until a leaving layer has gone: JSDOM never reports a fade's end. */
+  const layerGoes = async (): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, EXIT_MS + STALL_MS))
+    })
+  }
+  /** The leaving layer's copy of `css`, while one is leaving. */
+  const leavingCopy = (css: string): Element | null =>
+    document.querySelector(`[aria-hidden="true"] ${css}`)
+  /** The players in the lineup slots under `within`, in order. */
+  const lineupIn = (within: Element): number[] =>
     Array.from(
-      document.querySelectorAll(
+      within.querySelectorAll(
         '[data-roster-target^="lineup-"][data-roster-player]'
       )
     ).map(n => Number(n.getAttribute('data-roster-player')))
-  const benched = (id: number): boolean =>
-    document.querySelector(
-      `[data-roster-target="roster"] [data-roster-player="${id}"]`
-    ) != null
+  const rosterCard = (id: number | string): string =>
+    `[data-roster-target="roster"] [data-roster-player="${id}"]`
+  const lineup = '[aria-label="Batting lineup"]'
+  const grid = '[data-testid="Defense roster grid"]'
+  it('S1: places a roster card on P right after Lineup to Defense, and again once the Lineup has gone', async function () {
+    this.timeout(15000)
+    await mount()
+    await menu('Set Team Rosters')
+    try {
+      await click('Lineup')
+      const order = lineupOrder()
+      await click('Defense')
+      // The Lineup stays drawn over the field for its fade, untouchable.
+      const old = leavingCopy(lineup)
+      expect(old).not.equals(null)
+      const pitcher = fielder('P')!
+      expect(pitcher).not.equals(null)
+      await click('Clear P')
+      await drag(rosterCard(pitcher), 'defense-P')
+      expect(fielder('P')).equals(pitcher)
+      expect(lineupIn(old!)).deep.equals(order)
+      await layerGoes()
+      expect(leavingCopy(lineup)).equals(null)
+      await click('Clear P')
+      expect(fielder('P')).equals(null)
+      await drag(rosterCard(pitcher), 'defense-P')
+      expect(fielder('P')).equals(pitcher)
+    } finally {
+      await click('Cancel')
+    }
+  })
+  it('S2: drags into and out of the lineup and moves a row by keys right after Defense to Lineup', async function () {
+    this.timeout(15000)
+    await mount()
+    await menu('Set Team Rosters')
+    try {
+      await click('Lineup')
+      await click('Remove Player 9')
+      await click('Defense')
+      await layerGoes()
+      await click('Lineup')
+      const old = leavingCopy(grid)
+      expect(old).not.equals(null)
+      const field = old!.textContent
+      await drag(rosterCard(9), 'lineup-end')
+      expect(lineupOrder()).deep.equals([1, 2, 3, 4, 5, 6, 7, 8, 9])
+      // A key move in the new layer moves its row, nothing in the old.
+      await keys('Reorder Player 1', [' ', 'ArrowDown', 'Enter'])
+      expect(lineupOrder()).deep.equals([2, 1, 3, 4, 5, 6, 7, 8, 9])
+      expect(old!.textContent).equals(field)
+      await click('Defense')
+      await layerGoes()
+      await click('Lineup')
+      expect(leavingCopy(grid)).not.equals(null)
+      await drag('[aria-label="Reorder Player 9"]', 'roster')
+      expect(benched(9)).equals(true)
+      expect(lineupOrder()).deep.equals([2, 1, 3, 4, 5, 6, 7, 8])
+      await layerGoes()
+      expect(leavingCopy(grid)).equals(null)
+      await drag(rosterCard(9), 'lineup-end')
+      expect(lineupOrder()).deep.equals([2, 1, 3, 4, 5, 6, 7, 8, 9])
+    } finally {
+      await click('Cancel')
+    }
+  })
+  it('S3: adds a Home roster card to Home’s lineup right after Away to Home on Lineup', async function () {
+    this.timeout(15000)
+    let bench = 0
+    await mount(session => {
+      bench = session.liveData.boxscore.teams.home.battingOrder.pop()!
+    })
+    await menu('Set Team Rosters')
+    try {
+      await click('Lineup')
+      const away = lineupOrder()
+      await click('Home Team')
+      const old = leavingCopy(lineup)
+      expect(old).not.equals(null)
+      const home = lineupOrder()
+      expect(home).not.includes(bench)
+      expect(home.some(id => away.includes(id))).equals(false)
+      await drag(rosterCard(bench), 'lineup-end')
+      expect(lineupOrder()).deep.equals([...home, bench])
+      // Away's lineup, in its leaving layer and in the draft, is unchanged.
+      expect(lineupIn(old!)).deep.equals(away)
+      await layerGoes()
+      await click('Away Team')
+      expect(lineupOrder()).deep.equals(away)
+      await layerGoes()
+      await click('Home Team')
+      expect(lineupOrder()).deep.equals([...home, bench])
+      // And once the Away layer has gone, he goes back the same way.
+      await layerGoes()
+      expect(leavingCopy(lineup)).equals(null)
+      await drag(
+        `[data-roster-target^="lineup-"][data-roster-player="${bench}"]`,
+        'roster'
+      )
+      expect(benched(bench)).equals(true)
+      expect(lineupOrder()).deep.equals(home)
+    } finally {
+      await click('Cancel')
+    }
+  })
   it('clears the lineup before the first pitch, every player back on the roster (U26)', async function () {
     await mount()
     await menu('Set Team Rosters')
