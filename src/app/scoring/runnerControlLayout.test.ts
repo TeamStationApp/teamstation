@@ -141,6 +141,68 @@ describe('runner-relative decision placement', function () {
         }
       }
   })
+  // A 1-2-3 asks the runners on second and third at once, three buttons
+  // each. Where the row over second and the column at third stand by
+  // themselves was measured at each window's size.
+  for (const [width, height, secondTop, thirdTop, thirdFeet] of [
+    [320, 568, 197, 223.5, 106],
+    [360, 640, 239, 277.7, 108.2],
+    [375, 553, 188.2, 212.2, 132.4],
+    [375, 667, 254.6, 298, 110.5],
+    [390, 664, 252.9, 295.8, 118.6],
+    [412, 915, 300.4, 351.2, 117.2],
+    [667, 375, 81.8, 76.1, 290],
+    [844, 390, 91, 87.8, 380]
+  ])
+    it(`keeps third's three buttons clear of second's at ${width}x${height}`, function () {
+      const centre = { x: width / 2, y: height / 2 }
+      const second = { x: width / 2, y: secondTop + 52 }
+      const third = { x: thirdFeet, y: thirdTop + 74 }
+      const spots = [centre, { x: width - 40, y: third.y }, second, third]
+      const view: BaseProjection = { width, height, bases: spots }
+      const row = choiceDecisionFrame(view, 2, 0, 1, 3)
+      const column = choiceDecisionFrame(view, 3, 0, 1, 3, 3)
+      expect(row.top).closeTo(secondTop, 1e-9)
+      expect(
+        column.left + column.width + 8 <= row.left + 1e-9 ||
+          column.top >= row.top + 44 + 8 - 1e-9
+      ).equals(true)
+      expect(column.left).at.least(8)
+      expect(column.top + 148).at.most(height - 128)
+      // With nobody asked at second it stands where it did.
+      const alone = choiceDecisionFrame(view, 3, 0, 1, 3)
+      expect(alone.top).closeTo(thirdTop, 1e-9)
+      expect(choiceDecisionFrame(view, 3, 0, 1, 3, 2)).deep.equals(alone)
+    })
+  it('keeps first and home clear of three buttons at second too', function () {
+    const view: BaseProjection = {
+      width: 800,
+      height: 400,
+      bases: [
+        { x: 400, y: 160 },
+        { x: 420, y: 160 },
+        { x: 400, y: 150 },
+        { x: 100, y: 160 }
+      ],
+      heads: [0, 1, 2, 3].map(() => ({ x: 400, y: 150 }))
+    }
+    const row = choiceDecisionFrame(view, 2, 0, 1, 3)
+    for (const to of [1, 4])
+      expect(
+        choiceDecisionFrame(view, to, 0, 1, 3, 3).left,
+        `to ${to}`
+      ).at.least(row.left + row.width + 8)
+  })
+  it('stays beside a row of three where there is no room beside or under it', function () {
+    const view: BaseProjection = {
+      width: 300,
+      height: 320,
+      bases: [150, 260, 150, 60].map(x => ({ x, y: 150 }))
+    }
+    const column = choiceDecisionFrame(view, 3, 0, 1, 3, 3)
+    expect(column.left).equals(8)
+    expect(column.top + 148).at.most(view.height - 128)
+  })
   it('sizes and clamps a three-button Safe, Out and Back frame as one', function () {
     const second = choiceDecisionFrame(projection, 2, 0, 1, 3)
     expect(second.width).equals(68 * 3 + 16)

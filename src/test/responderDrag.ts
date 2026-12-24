@@ -2,20 +2,19 @@ import { act } from 'react'
 import { Animated } from 'react-native'
 
 /**
- * A mouse drag through react-native-web's responder system, which is how a
- * PanResponder sees a finger in the browser: down on `target`, a move to
- * each later point, then up at the last one. Points are [x, y] page
- * coordinates. It returns as the release animation begins, so a caller can
- * read where the pill was let go.
+ * A mouse on `target`, as react-native-web's responder system sees it. Points
+ * are [x, y] page coordinates.
  */
-export async function responderDrag(
-  target: HTMLElement,
-  points: Array<[number, number]>
-): Promise<void> {
+export function responderMouse(
+  target: HTMLElement
+): (
+  type: 'mousedown' | 'mousemove' | 'mouseup',
+  point: [number, number]
+) => void {
   // PanResponder skips a move stamped the same as the last one it counted,
   // so each event gets its own later time, a frame apart.
   let time = performance.now()
-  const send = (type: string, [x, y]: [number, number]): void => {
+  return (type, [x, y]) => {
     const event = new window.MouseEvent(type, {
       bubbles: true,
       cancelable: true,
@@ -30,6 +29,20 @@ export async function responderDrag(
     Object.defineProperty(event, 'timeStamp', { value: time })
     target.dispatchEvent(event)
   }
+}
+
+/**
+ * A mouse drag through react-native-web's responder system, which is how a
+ * PanResponder sees a finger in the browser: down on `target`, a move to
+ * each later point, then up at the last one. Points are [x, y] page
+ * coordinates. It returns as the release animation begins, so a caller can
+ * read where the pill was let go.
+ */
+export async function responderDrag(
+  target: HTMLElement,
+  points: Array<[number, number]>
+): Promise<void> {
+  const send = responderMouse(target)
   await act(async () => {
     send('mousedown', points[0])
     for (const point of points.slice(1)) send('mousemove', point)

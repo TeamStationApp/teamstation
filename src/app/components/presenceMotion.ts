@@ -33,6 +33,17 @@ export const EASE_OUT = (progress: number): number => {
   return easeOut(Math.min(1, Math.max(0, progress)))
 }
 
+/** `EASE_OUT` as a CSS timing function, for what the browser itself eases. */
+export const EASE_OUT_CSS = 'cubic-bezier(0.2, 0.9, 0.3, 1)'
+
+/**
+ * What floats and grows from the control it belongs to (`GrowPresence`, the
+ * web's menus): the size it starts at, and how long it comes and goes.
+ */
+export const GROW_FROM = 0.3
+export const GROW_IN_MS = 160
+export const GROW_OUT_MS = 120
+
 // Each builder here is the motion the viewer's Reduce Motion setting already
 // chose (`useMotionPreference`), so Reanimated's own reading of that setting
 // must not skip it as well.

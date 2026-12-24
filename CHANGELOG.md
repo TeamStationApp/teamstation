@@ -82,6 +82,7 @@
 - changed: Test infrastructure: the dictation pipeline tests, and two Overrides sheet tests that count every save the app sends and read back the stored game, run on the shared mesh browsers; a watch inside the page follows the app's saves, and a save it misses fails the test
 - added: Every Android build of TeamStation and TS Cameraman, production included, reports its crashes and app errors to Sentry, where Mason's uploaded R8 mapping turns their Java frames back into readable source
 - changed: Scoring screen: the Undo button fades between its states, and its words cross-fade
+- added: Scoring: Double Play in Swing in Play and Bunt in Play lists 1-2-3 with the bases loaded, and 5-4 with runners on first and second: the third baseman tags third, throws to second, and the batter is safe at first
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
@@ -122,6 +123,8 @@
 - changed: On Apple TV, a live game's scoreboard, line score and sponsors update as each play is scored, so a hit's exit velocity shows in full; statistics and highlights follow within ten seconds
 - changed: On an Android phone, a game's angle grid plays sooner after a scrub: each camera starts once it has 2 seconds of video instead of 5, and a camera whose connection ran dry while playing still loads about 5 seconds, timed by how fast it is loading, before the grid plays again
 - changed: Test infrastructure: on the Android app, the two-, three- and four-angle recorded rows and the two-angle live row film each grid scrub to date its start, judge the grid's freezes from when every camera played, and read where it landed and how it plays on from screenshots right after the film
+- changed: Scoring: the play menus and the Safe, Out and Back buttons grow from what they belong to and shrink back when they close; with Reduce Motion on they only fade
+- changed: Scoring: after a double play, or an Undo of one, the fielders and runners run back to their places
 - fixed: On an Android phone, switching a game's camera or opening its angle grid starts each camera at the moment being watched instead of showing its first frame before jumping there
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - fixed: Merging two people into one, by an operator's script as well, moves the leagues and seasons the closed one follows, where only its teams moved
@@ -142,6 +145,10 @@
 - changed: League administrators reorder an umpire league’s season priorities by holding a season or its grip, so a swipe that starts on a name scrolls the page, and the page scrolls while a season is held at or past its edge
 - changed: Search results show each result's associations on one line that pans while it is on screen and too long to fit, so every row is one height; a search that answers only one kind, such as adding players or teams, leaves off the kind pill and shows each person's avatar or team's emblem
 - changed: Dialogs scale in from their centre and back out, and sheets and confirmations slide back down when they close. On the assessment overview, Define ratings, the add-people and add-teams search, the draft's team order and Sort and columns dialog, and the umpire season priorities, rows grow in and collapse, the rows below move rather than jump, and fills and labels fade between states. The draft page's age cutoff sits in a card, and the Sort and columns dialog shows the league age column as a switch. A row moved from the keyboard in the draft's team order, the umpire season priorities or the batting lineup slides to its new place on the web, and the rows it passes slide to theirs.
+- fixed: Scoring: a runner called Out or sent Back after a double play or a steal runs there instead of jumping
+- fixed: Scoring: at a large text size on a phone, every row of the outcome menus and More can be reached: the menu stays above its button and scrolls, by a swipe or by holding a drag near its top or bottom
+- fixed: Scoring: on an iPhone at a large text size, one more swipe in an outcome menu or in More that is already at its end no longer scores the row under the finger
+- fixed: Scoring: in a browser window too short for a play menu or More, every row can be reached: the menu scrolls by a swipe or by holding a drag near its top or bottom
 - fixed: Scoring: a fielder's choice that makes the third out records the batter reaching base, so the game's player stats build
 - fixed: Imported games: a half ended after a steal of home keeps the steal and its run on the play
 - fixed: Test infrastructure: the watch playback test lines each camera's recording up at its own at-bat, and the correction window test reads each countdown edge on its own frame

@@ -1801,6 +1801,8 @@ function ScoringPanel(props: {
   // read this ref for the same latch `gestureActive` gives a pointer.
   const fingerDown = useRef(false)
   const [outcomeMenu, setOutcomeMenu] = useState(false)
+  // Its panels are still drawn, shrinking away, a moment after it closes.
+  const [outcomePanels, setOutcomePanels] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [baseProjection, setBaseProjection] = useState<BaseProjection>()
   const [angle, setAngle] = useState(45)
@@ -3360,6 +3362,7 @@ function ScoringPanel(props: {
     phase,
     pendingPlay,
     motions,
+    fieldersReturn,
     runnerAction,
     runnerChain,
     presentation
@@ -3372,6 +3375,7 @@ function ScoringPanel(props: {
         phase,
         pendingPlay,
         motions,
+        fieldersReturn,
         runnerAction,
         runnerChain,
         presentation
@@ -3408,6 +3412,7 @@ function ScoringPanel(props: {
     phase,
     pendingPlay,
     motions,
+    fieldersReturn,
     runnerAction,
     runnerChain,
     presentation
@@ -4010,7 +4015,7 @@ function ScoringPanel(props: {
           }}
         />
       }
-      controlsAbove={outcomeMenu || moreOpen}
+      controlsAbove={outcomePanels || outcomeMenu || moreOpen}
       ballInPlayControl={
         <OutcomeControls
           hasRunners={baseIds(session).some(id => id != null)}
@@ -4026,6 +4031,7 @@ function ScoringPanel(props: {
             if (fingerDown.current) return
             setOutcomeMenu(active)
           }}
+          onPanels={setOutcomePanels}
           onChoose={(outcome, contactKind) => {
             if (
               fingerDown.current ||
@@ -4183,7 +4189,7 @@ function ScoringPanel(props: {
         !gestureActive &&
         state.presentation == null &&
         !state.motions.some(
-          motion => !motion.complete && motion.purpose !== 'approachFirst'
+          motion => !motion.complete && motion.purpose == null
         )
       }
       onFinish={

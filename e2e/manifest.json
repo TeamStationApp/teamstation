@@ -73151,6 +73151,48 @@
       "file": "e2e/tests/scoring/native-drag-menus/submenu-one-drag.e2e.ts"
     },
     {
+      "id": "scoring/native-drag-menus/swipe-at-end#largest-text",
+      "title": "At the largest text size a swipe in a scoring menu chooses nothing, at the end of its list too",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/DropMenuView.tsx",
+        "src/app/scoring/dropMenu.ts",
+        "src/app/scoring/menuEdgeScroll.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 17,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/native-drag-menus/swipe-at-end",
+      "file": "e2e/tests/scoring/native-drag-menus/swipe-at-end.e2e.ts"
+    },
+    {
       "id": "scoring/next-batter/on-base-after-strikeout#waits-then-repairs-through-overrides",
       "title": "Scoring waits when the next lineup batter is on base, and Overrides repairs it",
       "kind": "e2e",
@@ -79800,6 +79842,122 @@
       "file": "e2e/tests/scoring/runners/double-steal.e2e.ts"
     },
     {
+      "id": "scoring/runners/five-four#bases-loaded",
+      "title": "A 5-4 double play is out at third and second, the batter safe",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/doublePlay.ts",
+        "src/app/scoring/scoringFlow.ts",
+        "src/app/scoring/scoringMotion.ts",
+        "src/app/scoring/RunnerControls.tsx",
+        "src/app/components/GrowPresence.tsx",
+        "src/app/field/PlayAnimation.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/five-four",
+      "file": "e2e/tests/scoring/runners/five-four.e2e.ts"
+    },
+    {
+      "id": "scoring/runners/five-four#two-on",
+      "title": "A 5-4 double play is out at third and second, the batter safe",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/doublePlay.ts",
+        "src/app/scoring/scoringFlow.ts",
+        "src/app/scoring/scoringMotion.ts",
+        "src/app/scoring/RunnerControls.tsx",
+        "src/app/components/GrowPresence.tsx",
+        "src/app/field/PlayAnimation.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/five-four",
+      "file": "e2e/tests/scoring/runners/five-four.e2e.ts"
+    },
+    {
       "id": "scoring/runners/ground-other-runners#ground-other-runners",
       "title": "Other runners answer before the ground double play closes",
       "kind": "e2e",
@@ -79865,6 +80023,7 @@
         "src/app/components/BaseDiamond.tsx",
         "src/app/scoring/dropMenu.ts",
         "src/app/scoring/DropMenuView.tsx",
+        "src/app/components/GrowPresence.tsx",
         "src/app/scoring/moreActions.ts",
         "src/app/scoring/doublePlay.ts"
       ],
@@ -79903,7 +80062,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 10,
+      "minutes": 15,
       "guards": [],
       "faults": [
         "api-500",
@@ -79913,6 +80072,64 @@
       "sendsNoMail": true,
       "spec": "scoring/runners/menu-visibility",
       "file": "e2e/tests/scoring/runners/menu-visibility.e2e.ts"
+    },
+    {
+      "id": "scoring/runners/one-two-three#one-two-three",
+      "title": "A 1-2-3 double play is out at home and first, and its runners answer",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/doublePlay.ts",
+        "src/app/scoring/scoringFlow.ts",
+        "src/app/scoring/scoringMotion.ts",
+        "src/app/scoring/RunnerControls.tsx",
+        "src/app/components/GrowPresence.tsx",
+        "src/app/field/PlayAnimation.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/one-two-three",
+      "file": "e2e/tests/scoring/runners/one-two-three.e2e.ts"
     },
     {
       "id": "scoring/runners/six-four-three#six-four-three",
@@ -79969,6 +80186,279 @@
       "sendsNoMail": true,
       "spec": "scoring/runners/six-four-three",
       "file": "e2e/tests/scoring/runners/six-four-three.e2e.ts"
+    },
+    {
+      "id": "scoring/runners/window-sizes#menu-320x568",
+      "title": "The Double Play submenu scrolls, and the pop-ups stand clear, in a small window",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/OutcomePicker*.tsx",
+        "src/app/scoring/useEdgeScroll.ts",
+        "src/app/scoring/menuEdgeScroll.ts",
+        "src/app/scoring/runnerControlLayout.ts",
+        "src/app/scoring/doublePlay.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/window-sizes",
+      "file": "e2e/tests/scoring/runners/window-sizes.e2e.ts"
+    },
+    {
+      "id": "scoring/runners/window-sizes#menu-375x553",
+      "title": "The Double Play submenu scrolls, and the pop-ups stand clear, in a small window",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/OutcomePicker*.tsx",
+        "src/app/scoring/useEdgeScroll.ts",
+        "src/app/scoring/menuEdgeScroll.ts",
+        "src/app/scoring/runnerControlLayout.ts",
+        "src/app/scoring/doublePlay.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/window-sizes",
+      "file": "e2e/tests/scoring/runners/window-sizes.e2e.ts"
+    },
+    {
+      "id": "scoring/runners/window-sizes#menu-390x664",
+      "title": "The Double Play submenu scrolls, and the pop-ups stand clear, in a small window",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/OutcomePicker*.tsx",
+        "src/app/scoring/useEdgeScroll.ts",
+        "src/app/scoring/menuEdgeScroll.ts",
+        "src/app/scoring/runnerControlLayout.ts",
+        "src/app/scoring/doublePlay.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/window-sizes",
+      "file": "e2e/tests/scoring/runners/window-sizes.e2e.ts"
+    },
+    {
+      "id": "scoring/runners/window-sizes#menu-667x375",
+      "title": "The Double Play submenu scrolls, and the pop-ups stand clear, in a small window",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/OutcomePicker*.tsx",
+        "src/app/scoring/useEdgeScroll.ts",
+        "src/app/scoring/menuEdgeScroll.ts",
+        "src/app/scoring/runnerControlLayout.ts",
+        "src/app/scoring/doublePlay.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/window-sizes",
+      "file": "e2e/tests/scoring/runners/window-sizes.e2e.ts"
+    },
+    {
+      "id": "scoring/runners/window-sizes#pop-ups-320x568",
+      "title": "The Double Play submenu scrolls, and the pop-ups stand clear, in a small window",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/OutcomePicker*.tsx",
+        "src/app/scoring/useEdgeScroll.ts",
+        "src/app/scoring/menuEdgeScroll.ts",
+        "src/app/scoring/runnerControlLayout.ts",
+        "src/app/scoring/doublePlay.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/window-sizes",
+      "file": "e2e/tests/scoring/runners/window-sizes.e2e.ts"
+    },
+    {
+      "id": "scoring/runners/window-sizes#pop-ups-375x553",
+      "title": "The Double Play submenu scrolls, and the pop-ups stand clear, in a small window",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/OutcomePicker*.tsx",
+        "src/app/scoring/useEdgeScroll.ts",
+        "src/app/scoring/menuEdgeScroll.ts",
+        "src/app/scoring/runnerControlLayout.ts",
+        "src/app/scoring/doublePlay.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/window-sizes",
+      "file": "e2e/tests/scoring/runners/window-sizes.e2e.ts"
+    },
+    {
+      "id": "scoring/runners/window-sizes#pop-ups-390x664",
+      "title": "The Double Play submenu scrolls, and the pop-ups stand clear, in a small window",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/OutcomePicker*.tsx",
+        "src/app/scoring/useEdgeScroll.ts",
+        "src/app/scoring/menuEdgeScroll.ts",
+        "src/app/scoring/runnerControlLayout.ts",
+        "src/app/scoring/doublePlay.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/window-sizes",
+      "file": "e2e/tests/scoring/runners/window-sizes.e2e.ts"
     },
     {
       "id": "scoring/schedule-exit/clean-exit#exit-to-list",

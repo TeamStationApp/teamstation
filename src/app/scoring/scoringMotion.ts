@@ -7,15 +7,24 @@ import type { Transition } from '../../common/scoring/transitions'
 import {
   BASES,
   clampToField,
+  drawnAs,
   fielderKey,
   type FieldPlayer,
-  type GroundPoint
+  type GroundPoint,
+  onHisWay
 } from '../field/fieldModel'
 import { shortPlayerNames } from './currentSetup'
 import { fieldPlayersFor, withStandIns } from './fieldAdapter'
+import { chainRunners } from './runnerChain'
 import { copyState } from './scoringMachine'
+import type { PresentationSequence } from './scoringPresentation'
 import { battingSide } from './scoringSelectors'
-import type { ScoringSnapshot, ScoringState } from './scoringTypes'
+import type {
+  MotionCommand,
+  PendingPlay,
+  ScoringSnapshot,
+  ScoringState
+} from './scoringTypes'
 
 /**
  * How the screen moves runners: the paths they take, where they wait to hear
@@ -27,6 +36,21 @@ import type { ScoringSnapshot, ScoringState } from './scoringTypes'
 export function homeQueuePoint(index: number): GroundPoint {
   const distance = 1.2 + index * 0.61
   return { x: -distance / Math.SQRT2, z: -distance / Math.SQRT2 }
+}
+/** Where a chain's runner stands until he is answered: his base, or the plate. */
+export function chainPlace(to: number): GroundPoint {
+  return { ...BASES[to % 4] }
+}
+/**
+ * Where the runner `index` places back in the line for home waits. A ground
+ * double play from the menu sends home one runner, who waits on the plate,
+ * where his Safe, Out and Back come up.
+ */
+function homeWait(pending: PendingPlay | null, index: number): GroundPoint {
+  const kind = pending?.doublePlay?.kind
+  return kind == null || kind === 'caught'
+    ? homeQueuePoint(index)
+    : chainPlace(4)
 }
 export function basePath(from: number, to: number): GroundPoint[] {
   const points = [{ ...BASES[from % 4] }]
@@ -41,14 +65,21 @@ type Moving = Pick<
   ScoringSnapshot,
   'motions' | 'generation' | 'session' | 'pendingPlay' | 'runnerAction'
 >
+function pointKey(point: GroundPoint | undefined): string {
+  return point == null ? '' : `${point.x},${point.z}`
+}
 export function enqueue(
   state: Moving,
   id: number,
-  waypoints: GroundPoint[]
+  waypoints: GroundPoint[],
+  purpose?: 'answer'
 ): void {
   state.motions = state.motions.filter(motion => motion.playerId !== id)
   state.motions.push({
-    id: `${state.generation}:${state.session.meta.sequence}:${id}:${state.motions.length}`,
+    // An answer is stored before it is applied, so its sequence is not new:
+    // where it goes tells it from the run it turns round.
+    id: `${state.generation}:${state.session.meta.sequence}:${id}:${state.motions.length}${purpose == null ? '' : `:${purpose}:${pointKey(waypoints.at(-1))}`}`,
+    ...(purpose == null ? {} : { purpose }),
     generation: state.generation,
     playerId: id,
     waypoints: copyState(waypoints),
@@ -65,8 +96,11 @@ export function approachFirst(
   const motion = state.motions.find(m => m.playerId === id)
   if (motion != null) motion.purpose = 'approachFirst'
 }
-function dugoutPoint(state: Moving): GroundPoint {
-  return { x: battingSide(state.session) === 'home' ? 32 : -32, z: 6 }
+/** How far to its side of the plate each dugout is. */
+const DUGOUT_X = 32
+export function dugoutPoint(state: Moving): GroundPoint {
+  const home = battingSide(state.session) === 'home'
+  return { x: home ? DUGOUT_X : -DUGOUT_X, z: 6 }
 }
 function dugout(state: Moving, id: number, origin: GroundPoint): void {
   enqueue(state, id, [origin, dugoutPoint(state)])
@@ -90,7 +124,12 @@ export function sequencesFor(
     battingSide: 'away' | 'home'
   }
 ): void {
-  const side = { x: before.battingSide === 'home' ? 32 : -32, z: 6 }
+  const side = {
+    x: before.battingSide === 'home' ? DUGOUT_X : -DUGOUT_X,
+    z: 6
+  }
+  const waits = (index: number): GroundPoint =>
+    homeWait(state.pendingPlay, index)
   let queue = [...before.homeQueue]
   const after = state.session.homeQueue
   for (const transition of transitions) {
@@ -100,7 +139,7 @@ export function sequencesFor(
         path[0] = { x: before.batSide === 'L' ? 4 : -4, z: 0 }
       if (transition.pendingHome) {
         queue = [...after]
-        path[path.length - 1] = homeQueuePoint(
+        path[path.length - 1] = waits(
           Math.max(0, after.indexOf(transition.runner))
         )
       }
@@ -114,7 +153,7 @@ export function sequencesFor(
       const index = queue.indexOf(transition.runner)
       enqueue(state, transition.runner, [
         transition.from === 4
-          ? homeQueuePoint(Math.max(0, index))
+          ? waits(Math.max(0, index))
           : BASES[transition.from],
         BASES[transition.to]
       ])
@@ -124,7 +163,7 @@ export function sequencesFor(
       const origin =
         state.motions
           .find(m => m.playerId === transition.runner)
-          ?.waypoints.at(-1) ?? homeQueuePoint(Math.max(0, index))
+          ?.waypoints.at(-1) ?? waits(Math.max(0, index))
       enqueue(state, transition.runner, [origin, BASES[0], side])
       if (index >= 0) {
         queue.splice(index, 1)
@@ -139,7 +178,7 @@ export function sequencesFor(
         action?.playerId === transition.runner && action.runnerPoint != null
           ? action.runnerPoint
           : index >= 0
-            ? homeQueuePoint(index)
+            ? waits(index)
             : transition.from === 0 && state.pendingPlay?.batterPoint != null
               ? state.pendingPlay.batterPoint
               : BASES[transition.from % 4]
@@ -177,6 +216,179 @@ export function scoringDefensiveRoute(
     defensiveRoute.push(...(detail?.fieldingRoute ?? []))
   return defensiveRoute
 }
+/** `state` with every runner an answer or an Undo is moving already there. */
+export function answersDone<T extends Pick<ScoringSnapshot, 'motions'>>(
+  state: T
+): T {
+  return {
+    ...state,
+    motions: state.motions.map(motion =>
+      motion.purpose === 'answer' ? { ...motion, complete: true } : motion
+    )
+  }
+}
+
+/** Whether a step waits for this motion: it is unfinished, and in the game. */
+export function awaited(motion: MotionCommand): boolean {
+  return !motion.complete && motion.leaving !== true
+}
+
+/** A runner as the field first draws him: on the plate, going nowhere. */
+function runnerPlayer(
+  session: ScoringState['session'],
+  id: number,
+  name: string
+): FieldPlayer {
+  const person = session.gameData.players[id]
+  return {
+    id: `offense-${id}`,
+    playerId: id,
+    label: 'Runner',
+    name,
+    displayName: name,
+    jersey: person.jersey,
+    uniformSide:
+      person.teamId === session.gameData.teams.home.id ? 'home' : 'away',
+    team: 'runner',
+    position: { ...BASES[0] },
+    target: { ...BASES[0] },
+    speed: 0,
+    heading: 0,
+    stride: 0
+  }
+}
+
+/** The motion a runner was last drawn on, a throw's picture included. */
+function drawnMotion(player: FieldPlayer): string | undefined {
+  return player.motion?.id ?? player.motionId
+}
+
+/**
+ * `player` on the way his motion takes him: on from where `previous` drew him
+ * on it, and otherwise from its first point. One an answer or an Undo sends,
+ * or whose play starts while he is still on such a run, starts from where he
+ * was drawn, wherever that is.
+ */
+function onMotion(
+  player: FieldPlayer,
+  command: MotionCommand,
+  previous: readonly FieldPlayer[]
+): FieldPlayer {
+  const old = previous.find(item => item.id === player.id)
+  const moving = { ...player, batting: false }
+  if (
+    old?.motion?.id === command.id &&
+    old.motion.generation === command.generation
+  )
+    return {
+      ...drawnAs(moving, old),
+      target: { ...old.target },
+      motion: old.motion
+    }
+  const [start, next] = command.waypoints
+  const answer = command.purpose === 'answer'
+  return {
+    ...(old != null &&
+    (answer || onHisWay(old) || drawnMotion(old) === command.id)
+      ? drawnAs(moving, old)
+      : { ...moving, position: { ...start } }),
+    target: { ...next },
+    motion: {
+      id: command.id,
+      generation: command.generation,
+      waypoints: command.waypoints.map(point => ({ ...point })),
+      index: 1,
+      reported: false,
+      ...(answer ? { answer } : {})
+    }
+  }
+}
+
+/**
+ * The players of a pitch, a throw, or a hit until contact. A fielder still
+ * running back after a double play goes on to his place in the picture from
+ * where he was drawn; before a pitch or a swing, so does a runner an Undo is
+ * bringing back (`PlayAnimation` waits for them). Through any of them a runner
+ * goes on with his answer's motion, off the field too, and one still walking
+ * off from the throw before it goes on from where he was drawn. A dictated
+ * picture waits for nobody: only its fielders with no part in it go on running.
+ */
+function picturePlayers(
+  state: Pick<ScoringState, 'session' | 'motions' | 'fieldersReturn'>,
+  picture: PresentationSequence,
+  previous: readonly FieldPlayer[]
+): FieldPlayer[] {
+  const dictated = picture.dictated === true
+  const players = picture.players.map((player): FieldPlayer => {
+    const key = fielderKey(player)
+    const drawn = {
+      ...player,
+      receivingBall: picture.kind === 'throw' && picture.receiver === key,
+      position: { ...player.position },
+      target: { ...player.target }
+    }
+    const old = previous.find(item => item.id === player.id)
+    if (old == null) return drawn
+    if (
+      player.motionId != null &&
+      player.motionId === drawnMotion(old) &&
+      picture.kind === 'throw' &&
+      picture.runner !== player.playerId
+    )
+      return drawnAs(drawn, old)
+    if (player.team === 'runner') {
+      if (picture.kind === 'throw' || dictated || !onHisWay(old)) return drawn
+      const end = old.motion?.waypoints.at(-1) ?? old.target
+      const on = { ...drawnAs(drawn, old), batting: false }
+      if (samePoint(end, drawn.position))
+        return { ...on, target: { ...old.target }, motion: old.motion }
+      // An override not drawn yet sends him elsewhere than he was running.
+      return {
+        ...on,
+        target: { ...drawn.position },
+        motion: {
+          ...old.motion!,
+          waypoints: [{ ...old.position }, { ...drawn.position }],
+          index: 1
+        }
+      }
+    }
+    if (
+      dictated &&
+      picture.kind === 'throw' &&
+      (picture.thrower === key || picture.receiver === key)
+    )
+      return drawn
+    return onHisWay(old) || (dictated && state.fieldersReturn === true)
+      ? drawnAs(drawn, old)
+      : drawn
+  })
+  if (!dictated)
+    for (const command of state.motions) {
+      if (command.purpose !== 'answer' || command.complete) continue
+      const index = players.findIndex(
+        player =>
+          player.team === 'runner' && player.playerId === command.playerId
+      )
+      const player =
+        players[index] ??
+        runnerPlayer(
+          state.session,
+          command.playerId,
+          previous.find(old => old.playerId === command.playerId)?.name ?? ''
+        )
+      const moving = onMotion(player, command, previous)
+      if (index < 0) players.push(moving)
+      else players[index] = moving
+    }
+  return players
+}
+
+/**
+ * The field as `state` has it. `previous` is what was drawn last: whoever is
+ * on the way goes on from there. With `fieldersReturn`, or while one is still
+ * on that run, a fielder is drawn where he was and runs to his place.
+ */
 export function scoringFieldPlayers(
   state: Pick<
     ScoringState,
@@ -185,6 +397,7 @@ export function scoringFieldPlayers(
     | 'phase'
     | 'pendingPlay'
     | 'motions'
+    | 'fieldersReturn'
     | 'runnerAction'
     | 'runnerChain'
   >,
@@ -195,14 +408,7 @@ export function scoringFieldPlayers(
     state.presentation?.kind === 'throw' ||
     (state.presentation?.kind === 'hit' && state.presentation.stage === 'swing')
   )
-    return state.presentation.players.map(player => ({
-      ...player,
-      receivingBall:
-        state.presentation?.kind === 'throw' &&
-        state.presentation.receiver === fielderKey(player),
-      position: { ...player.position },
-      target: { ...player.target }
-    }))
+    return picturePlayers(state, state.presentation, previous)
   const session = state.session
   const suppressed = [
     'locateFielder',
@@ -257,29 +463,13 @@ export function scoringFieldPlayers(
       player => player.playerId === id && player.team === 'runner'
     )
     if (existing != null) return existing
-    const person = session.gameData.players[id]
-    const player: FieldPlayer = {
-      id: `offense-${id}`,
-      playerId: id,
-      label: 'Runner',
-      name: labels.get(id) ?? '',
-      displayName: labels.get(id) ?? '',
-      jersey: person.jersey,
-      uniformSide:
-        person.teamId === session.gameData.teams.home.id ? 'home' : 'away',
-      team: 'runner',
-      position: { ...BASES[0] },
-      target: { ...BASES[0] },
-      speed: 0,
-      heading: 0,
-      stride: 0
-    }
+    const player = runnerPlayer(session, id, labels.get(id) ?? '')
     players.push(player)
     return player
   }
   homeQueue.forEach((id, index) => {
     const player = addRunner(id)
-    player.position = homeQueuePoint(index)
+    player.position = homeWait(pending, index)
     player.target = { ...player.position }
     player.labelOrder = 100 - index
     player.runnerBase = 4
@@ -320,32 +510,8 @@ export function scoringFieldPlayers(
     )
       continue
     const player = addRunner(command.playerId)
-    player.batting = false
     player.slowApproach = command.purpose === 'approachFirst'
-    const prior = previous.find(
-      old =>
-        old.id === player.id &&
-        old.motion?.id === command.id &&
-        old.motion.generation === command.generation
-    )
-    if (prior != null) {
-      player.position = { ...prior.position }
-      player.target = { ...prior.target }
-      player.speed = prior.speed
-      player.heading = prior.heading
-      player.stride = prior.stride
-      player.motion = prior.motion
-    } else {
-      player.position = { ...command.waypoints[0] }
-      player.target = { ...command.waypoints[1] }
-      player.motion = {
-        id: command.id,
-        generation: command.generation,
-        waypoints: command.waypoints.map(point => ({ ...point })),
-        index: 1,
-        reported: false
-      }
-    }
+    Object.assign(player, onMotion(player, command, previous))
   }
   const savedChoiceBatter =
     session.pending?.outcome === "Fielder's Choice"
@@ -391,7 +557,7 @@ export function scoringFieldPlayers(
       }
       const base = runner.decision === 'back' ? runner.from : runner.to
       player.runnerBase = base
-      player.position = { ...BASES[base % 4] }
+      player.position = chainPlace(base)
       player.target = { ...player.position }
     }
   if (state.presentation?.kind === 'hit' && state.presentation.out) {
@@ -482,6 +648,147 @@ export function scoringFieldPlayers(
     }
     player.suppressed =
       state.presentation == null && suppressed && player.team === 'runner'
+    const old =
+      player.team === 'defense'
+        ? previous.find(item => item.id === player.id)
+        : undefined
+    if (
+      old != null &&
+      old.dragging !== true &&
+      (state.fieldersReturn === true ||
+        (onHisWay(old) && samePoint(old.target, player.position)))
+    )
+      Object.assign(player, drawnAs(player, old))
   }
   return players
+}
+
+function samePoint(a: GroundPoint, b: GroundPoint): boolean {
+  return Math.hypot(a.x - b.x, a.z - b.z) < 0.035
+}
+
+/** Where each runner, and the batter, stands once everyone in `state` is there. */
+function runnerPlaces(state: ScoringState): Map<number, GroundPoint> {
+  const settled = {
+    ...state,
+    presentation: null,
+    motions: state.motions.map(motion => ({ ...motion, complete: true }))
+  }
+  return new Map(
+    scoringFieldPlayers(settled).flatMap(player =>
+      player.team === 'runner' && player.playerId != null
+        ? [[player.playerId, player.position] as const]
+        : []
+    )
+  )
+}
+
+function onFirstUse<T>(make: () => T): () => T {
+  let made: { value: T } | undefined
+  return () => (made ??= { value: make() }).value
+}
+
+/**
+ * Whoever an answer or an Undo is still moving in `next`, once a change from
+ * `left` has closed the play or raised the generation: he goes on from where
+ * he is drawn to the place the game now has for him, or off the field if it
+ * has none, and then nothing waits for him. Every motion kept is of `next`'s
+ * generation, so its end counts.
+ */
+export function keepAnswers(left: ScoringState, next: ScoringState): void {
+  const going = next.motions.filter(
+    motion => motion.purpose === 'answer' && !motion.complete
+  )
+  if (going.length > 0) {
+    const places = runnerPlaces(next)
+    for (const { playerId, waypoints } of going) {
+      const end = waypoints[waypoints.length - 1]
+      const leaving = Math.abs(end.x) === DUGOUT_X
+      const to = places.get(playerId) ?? (leaving ? end : dugoutPoint(left))
+      if (!samePoint(end, to))
+        enqueue(next, playerId, [waypoints[0], to], 'answer')
+      const motion = next.motions.find(item => item.playerId === playerId)!
+      if (places.has(playerId)) delete motion.leaving
+      else motion.leaving = true
+    }
+  }
+  for (const motion of next.motions) motion.generation = next.generation
+}
+
+/**
+ * `restored` was recorded while a runner was still on an answer's motion. He
+ * is there now if `left`, the state being left, has him there or is done with
+ * him, and otherwise goes on, so nobody runs twice. A play whose picture still
+ * waits for him, or swings, took his motion without his having finished it.
+ */
+export function resumeAnswers(
+  left: ScoringState,
+  restored: ScoringState
+): void {
+  const picture = left.presentation
+  if (
+    picture != null &&
+    picture.dictated !== true &&
+    (picture.kind === 'pitch' ||
+      (picture.kind === 'hit' && picture.stage === 'swing'))
+  )
+    return
+  for (const motion of restored.motions)
+    if (
+      motion.purpose === 'answer' &&
+      left.motions.find(item => item.id === motion.id)?.complete !== false
+    )
+      motion.complete = true
+}
+
+/**
+ * An Undo from `left` back to `next`: whoever the undone step moved comes back
+ * from where he is drawn, or from the dugout, instead of jumping.
+ *
+ * - A runner whose answer was taken back returns to the place he had reached.
+ * - A double play taken back to its trajectory returns every runner, the
+ *   batter and the fielders to their places before the relay.
+ * - A closed double play reopened returns the fielders to their places in it.
+ * - A runner still on such a run goes on to his place in `next`, if he is on
+ *   the field there.
+ */
+export function returnPlayers(left: ScoringState, next: ScoringState): void {
+  delete next.fieldersReturn
+  resumeAnswers(left, next)
+  // Each builds the field, and most Undos bring nobody back.
+  const were = onFirstUse(() => runnerPlaces(left))
+  const places = onFirstUse(() => runnerPlaces(next))
+  const unfinished = (state: ScoringState, id: number): boolean =>
+    state.motions.some(motion => motion.playerId === id && !motion.complete)
+  // A picture draws the runner it moves somewhere of its own.
+  const pictured =
+    left.presentation?.kind === 'throw'
+      ? left.presentation.runner
+      : left.presentation?.kind === 'hit'
+        ? left.presentation.batter
+        : undefined
+  const comeBack = (id: number): void => {
+    if (unfinished(next, id)) return
+    const to = places().get(id)
+    if (to == null) return
+    const from = were().get(id) ?? dugoutPoint(next)
+    if (samePoint(from, to) && id !== pictured && !unfinished(left, id)) return
+    enqueue(next, id, [from, to], 'answer')
+  }
+  if (next.runnerChain != null)
+    for (const runner of chainRunners(next.runnerChain))
+      if (runner.decision == null) comeBack(runner.playerId)
+  if (next.pendingPlay?.doublePlay != null) {
+    const played = next.pendingPlay.trajectoryAccepted
+    if (
+      next.phase === 'trajectory' &&
+      left.pendingPlay?.trajectoryAccepted !== false
+    ) {
+      for (const id of places().keys()) comeBack(id)
+      next.fieldersReturn = true
+    } else if (played && left.pendingPlay == null) next.fieldersReturn = true
+  }
+  for (const motion of left.motions)
+    if (motion.purpose === 'answer' && !motion.complete)
+      comeBack(motion.playerId)
 }

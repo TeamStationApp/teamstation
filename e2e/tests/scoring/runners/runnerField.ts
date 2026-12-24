@@ -108,7 +108,9 @@ export async function openScoringField(
           .filter(
             n =>
               n.getClientRects().length > 0 &&
-              getComputedStyle(n).visibility !== 'hidden'
+              getComputedStyle(n).visibility !== 'hidden' &&
+              // A menu or a pop-up on its way out is on show no longer.
+              n.closest('[aria-hidden="true"]') == null
           )
           .map(n => n.getAttribute('aria-label')!)
           .filter(s => re.test(s))

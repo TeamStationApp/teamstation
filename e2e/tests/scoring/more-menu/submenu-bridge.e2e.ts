@@ -14,7 +14,7 @@ async function bridge(
   kind: 'mouse' | 'touch'
 ): Promise<void> {
   const size = { width: 390, height: 844 }
-  await withField(ctx, { size, touch: kind === 'touch' }, async f => {
+  await withField(ctx, { size }, async f => {
     await f.shown('[aria-label="More"]')
     const pointer = f.pointer(kind)
     const trigger = await f.centre('More')

@@ -35,12 +35,23 @@ export function inDropRect(
   )
 }
 
+/** Where a row is, and the part of the screen it shows in once it scrolls. */
+export interface DropRowPlace extends DropRect {
+  within?: DropRect
+}
+
+/** The row under a point; not one scrolled out of its panel there. */
 export function dropRowAt(
-  rows: ReadonlyMap<string, DropRect>,
+  rows: ReadonlyMap<string, DropRowPlace>,
   x: number,
   y: number
 ): string | undefined {
-  for (const [key, rect] of rows) if (inDropRect(rect, x, y)) return key
+  for (const [key, rect] of rows)
+    if (
+      inDropRect(rect, x, y) &&
+      (rect.within == null || inDropRect(rect.within, x, y))
+    )
+      return key
   return undefined
 }
 
@@ -94,6 +105,14 @@ export function aimsAtChild(
   })
 }
 
+/** The rows of a panel that may scroll under a finger held on it. */
+export interface DropList {
+  /** Puts its rows where they are drawn now, before a point is tested. */
+  settle: () => void
+  /** A drag holds the finger on it here, or no longer does. */
+  hold: (point: Point | undefined) => void
+}
+
 export interface DropMenuOptions {
   disabled: boolean
   /** The rows that open a submenu, each its own. */
@@ -123,10 +142,22 @@ export interface DropMenu {
   move: (x: number, y: number) => void
   end: (x: number, y: number) => void
   cancel: () => void
-  setRow: (key: string, rect: DropRect | undefined) => void
+  /** `within` is the part of the screen a scrolling panel shows its rows in. */
+  setRow: (key: string, rect: DropRect | undefined, within?: DropRect) => void
+  /**
+   * The top of each row that opened a submenu, as it opened: its submenu stays
+   * there, whatever scrolls after that.
+   */
+  tops: Readonly<Record<string, number>>
   /** Where a row was last measured. */
   rowRect: (key: string) => DropRect | undefined
-  setPanel: (panel: 'parent' | 'child', rect: DropRect | undefined) => void
+  setPanel: (
+    panel: 'parent' | 'child',
+    rect: DropRect | undefined,
+    list?: DropList
+  ) => void
+  /** Where a drag holds the finger now, while the menu is open under it. */
+  finger: () => Point | undefined
 }
 
 export function useDropMenu(options: DropMenuOptions): DropMenu {
@@ -136,8 +167,28 @@ export function useDropMenu(options: DropMenuOptions): DropMenu {
   const [mode, setMode] = useState<'tap' | 'drag'>('tap')
   const [child, setChild] = useState<string>()
   const [hover, setHover] = useState<string>()
-  const rows = useRef(new Map<string, DropRect>())
+  const [tops, setTops] = useState<Record<string, number>>({})
+  const rows = useRef(new Map<string, DropRowPlace>())
   const panels = useRef<{ parent?: DropRect; child?: DropRect }>({})
+  const lists = useRef<{ parent?: DropList; child?: DropList }>({})
+  const settle = (x: number, y: number): void => {
+    for (const panel of ['child', 'parent'] as const)
+      if (inDropRect(panels.current[panel], x, y))
+        lists.current[panel]?.settle()
+  }
+  /** Tells each panel of the finger on it: a submenu lies over its parent. */
+  const holdAt = (point: Point | undefined): void => {
+    const onChild =
+      point != null && inDropRect(panels.current.child, point.x, point.y)
+    lists.current.child?.hold(onChild ? point : undefined)
+    lists.current.parent?.hold(onChild ? undefined : point)
+  }
+  /** Stands a row's submenu beside it, where the row is now. */
+  const placeBeside = (key: string): void => {
+    const top = rows.current.get(key)?.y
+    if (top == null) return
+    setTops(value => (value[key] === top ? value : { ...value, [key]: top }))
+  }
   const gesture = useRef<{
     startY: number
     dragged: boolean
@@ -175,6 +226,13 @@ export function useDropMenu(options: DropMenuOptions): DropMenu {
     [close]
   )
 
+  const finger = (): Point | undefined => {
+    const active = gesture.current
+    return active?.dragged === true && !active.escaped
+      ? (lastPoint.current ?? undefined)
+      : undefined
+  }
+
   const { disabled } = options
   useEffect(() => {
     if (!disabled) return
@@ -199,8 +257,12 @@ export function useDropMenu(options: DropMenuOptions): DropMenu {
     close,
     select: key => {
       if (latest.current.childKeys.includes(key)) {
-        if (latest.current.canChoose(key))
+        // Its submenu opens beside the row, wherever that has scrolled to.
+        lists.current.parent?.settle()
+        if (latest.current.canChoose(key)) {
+          if (child !== key) placeBeside(key)
           setChild(value => (value === key ? undefined : key))
+        }
       } else choose(key)
     },
     begin: (_x, y) => {
@@ -215,6 +277,7 @@ export function useDropMenu(options: DropMenuOptions): DropMenu {
         active.dragged = true
         show('drag')
       }
+      settle(x, y)
       const key = dropRowAt(rows.current, x, y)
       const { parent, child: childPanel } = panels.current
       if (
@@ -229,11 +292,15 @@ export function useDropMenu(options: DropMenuOptions): DropMenu {
       const usable = key != null && latest.current.canChoose(key)
       const point = { x, y }
       lastPoint.current = point
+      holdAt(point)
       setHover(usable ? key : undefined)
       if (key != null && latest.current.childKeys.includes(key)) {
         grace.clear()
         if (usable) {
           aimFrom.current = point
+          // Placed as it opens: following its row while the list scrolls
+          // would draw every row again on each move.
+          if (child !== key) placeBeside(key)
           setChild(key)
         }
       } else if (inDropRect(childPanel, x, y)) {
@@ -282,7 +349,11 @@ export function useDropMenu(options: DropMenuOptions): DropMenu {
       gesture.current = null
       grace.clear()
       aimFrom.current = null
+      // A row that cannot be chosen leaves the menu open: its list is not the
+      // finger's to scroll any more.
+      holdAt(undefined)
       if (active == null || !active.dragged || active.escaped) return
+      settle(x, y)
       const key = dropRowAt(rows.current, x, y)
       if (key != null && !latest.current.childKeys.includes(key)) choose(key)
       else close()
@@ -292,15 +363,21 @@ export function useDropMenu(options: DropMenuOptions): DropMenu {
       gesture.current = null
       grace.clear()
       aimFrom.current = null
+      holdAt(undefined)
       if (active?.dragged === true && !active.escaped) close()
     },
-    setRow: (key, rect) => {
+    setRow: (key, rect, within) => {
       if (rect == null) rows.current.delete(key)
-      else rows.current.set(key, rect)
+      else rows.current.set(key, within == null ? rect : { ...rect, within })
     },
+    tops,
     rowRect: key => rows.current.get(key),
-    setPanel: (panel, rect) => {
+    setPanel: (panel, rect, list) => {
       panels.current[panel] = rect
-    }
+      lists.current[panel] = rect == null ? undefined : list
+      // A panel can open under a still finger, or leave from under it.
+      holdAt(finger())
+    },
+    finger
   }
 }

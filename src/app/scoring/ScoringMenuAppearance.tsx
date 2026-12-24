@@ -22,6 +22,9 @@ export const SCORING_MENU = {
   outPanelHeight: 160
 } as const
 
+/** A row's diamond: each base's side, in points. */
+const DIAMOND_SQUARE = 7
+
 const badgeColors = scoringSurface.badges
 export const SCORING_GREEN_BADGE = badgeColors.green
 const decorations: Record<
@@ -172,12 +175,20 @@ export function ScoringMenuLabel({
         style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
       >
         {bases != null && (
-          <BaseDiamond
-            filled={bases}
-            color={theme.scoringSurface.badges.red.text}
-            outline={theme.scoringSurface.mutedText}
-            square={7}
-          />
+          // With home it is taller; the row gives it the room the others
+          // take, centred, so every row keeps its height.
+          <View
+            style={{
+              marginVertical: bases.includes(3) ? -0.7 * DIAMOND_SQUARE : 0
+            }}
+          >
+            <BaseDiamond
+              filled={bases}
+              color={theme.scoringSurface.badges.red.text}
+              outline={theme.scoringSurface.mutedText}
+              square={DIAMOND_SQUARE}
+            />
+          </View>
         )}
         {active && SUBMENU_ROWS.includes(label) ? (
           <View

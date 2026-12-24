@@ -21,6 +21,7 @@ import {
   upcoming
 } from '../../common/scoring/session'
 import { copyGame, type GameState, setupOf } from '../../common/scoring/state'
+import { BASES } from '../field/fieldModel'
 import { lstrings } from '../locales/strings'
 import {
   acceptTrajectory,
@@ -60,18 +61,28 @@ import {
   settleRunners,
   throwOutAtFirst
 } from './scoringFlow'
-import { approachFirst } from './scoringMotion'
+import {
+  answersDone,
+  approachFirst,
+  chainPlace,
+  enqueue,
+  keepAnswers,
+  resumeAnswers,
+  returnPlayers
+} from './scoringMotion'
 import { outBatterPoint, pitchPresentation } from './scoringPresentation'
 import {
   battingSide,
   bottomActionsAllowed,
   canSwitchBatter,
-  fielderName
+  fielderName,
+  movingOn
 } from './scoringSelectors'
 import {
   CORRECTION_WINDOW_MS,
   type GameCheckpoint,
   type HistoryEntry,
+  type MotionCommand,
   type OverrideDraft,
   type ScoringDraft,
   type ScoringEvent,
@@ -561,12 +572,15 @@ export function closePlay(state: ScoringState): ScoringState {
     if (error instanceof Refused) return state
     throw error
   }
-  next.motions = []
+  next.motions = next.motions.filter(
+    motion => motion.purpose === 'answer' && !motion.complete
+  )
   next.runnerAction = null
   next.correctionWindow = null
   next.pendingPlay = null
   next.phase = next.session.awaitingBatter == null ? 'ready' : 'awaitingBatter'
   next.celebration = null
+  keepAnswers(state, next)
   return next
 }
 function cancelRunnerDraft(state: ScoringState): ScoringState {
@@ -577,6 +591,8 @@ function cancelRunnerDraft(state: ScoringState): ScoringState {
     celebration: null,
     generation: state.generation + 1
   }
+  resumeAnswers(state, restored)
+  delete restored.fieldersReturn
   for (const motion of restored.motions) motion.generation = restored.generation
   if (restored.correctionWindow != null) restored.correctionWindow.revision++
   return restored
@@ -742,6 +758,8 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
     }
     // A dictated picture shows what the sentence already recorded.
     if (sequence.dictated === true) {
+      // The fielders its first picture started back go on by themselves.
+      delete next.fieldersReturn
       advanceReel(next)
       settleRunners(next)
       return next
@@ -808,6 +826,22 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
     if (state.dictationQuestion == null) return state
     const { dictationQuestion: _dropped, ...rest } = state
     return rest
+  }
+  if (event.type === 'MOTION_DONE') {
+    const command = state.motions.find(
+      motion => motion.id === event.id && motion.generation === event.generation
+    )
+    if (command?.purpose === 'answer') return answerMoved(state, command)
+    // The play took this runner's motion before he had finished it, and its
+    // picture waits for him: he is there now, and is drawn at his place in it.
+    if (
+      command == null &&
+      event.generation === state.generation &&
+      (state.presentation?.kind === 'pitch' ||
+        (state.presentation?.kind === 'hit' &&
+          state.presentation.stage === 'swing'))
+    )
+      return { ...state, presentation: { ...state.presentation } }
   }
   if (
     state.presentation != null &&
@@ -878,6 +912,7 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
       delete next.reel
       delete next.queuedDictation
       delete next.dictationQuestion
+      returnPlayers(state, next)
     }
     for (const motion of next.motions) motion.generation = next.generation
     if (next.correctionWindow != null)
@@ -1085,7 +1120,7 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
         event.sequence !== state.session.meta.sequence) ||
       state.runnerAction != null ||
       state.session.homeQueue.length > 0 ||
-      state.motions.some(motion => !motion.complete)
+      movingOn(state)
     )
       return state
     return closePlay(state)
@@ -1138,6 +1173,38 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
 }
 
 /**
+ * A runner has finished an answer's or an Undo's motion. The step the scorer
+ * is on goes on as it is, unless the screen was waiting for him alone.
+ */
+function answerMoved(
+  state: ScoringState,
+  command: MotionCommand
+): ScoringState {
+  if (command.complete || command.generation !== state.generation) return state
+  // Nothing but his motion has changed: the game keeps its identity, and what
+  // is worked out from it stands.
+  const arrived: ScoringState = {
+    ...state,
+    motions: state.motions.map(motion =>
+      motion === command ? { ...motion, complete: true } : motion
+    )
+  }
+  if (
+    state.phase !== 'runnerMovement' ||
+    state.runnerDraft != null ||
+    state.presentation != null
+  )
+    return arrived
+  const next = {
+    ...snapshotOf(arrived),
+    past: state.past,
+    checkpoints: state.checkpoints
+  }
+  settleRunners(next)
+  return next
+}
+
+/**
  * A runner the chain pushed answers. Back is one step; Safe and Out are the
  * hand drag's own steps for that runner, in a runner draft that Cancel
  * leaves for the pop-ups again, and one step once finished.
@@ -1180,6 +1247,12 @@ function chainDecide(
                     runner: event.id,
                     to: destination(runner.from)
                   }
+          enqueue(
+            next,
+            event.id,
+            [chainPlace(runner.to), { ...BASES[runner.from] }],
+            'answer'
+          )
           next.phase = 'runnerMovement'
           settleRunners(next)
         })
@@ -1311,6 +1384,8 @@ function playSentence(
   presentationEnabled: boolean,
   options: { requireCurrentSetup?: boolean; replay?: boolean } = {}
 ): void {
+  // A dictated picture waits for nobody.
+  edit.motions = answersDone(edit).motions
   const reel = new ReelBuilder(presentationEnabled)
   sentence.forEach((action, index) => {
     reel.before(edit, action, sentence.slice(index + 1))

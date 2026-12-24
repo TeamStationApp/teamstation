@@ -275,6 +275,11 @@ async function decisionWalk(s: Scoring, walk: MotionWalk): Promise<void> {
  * button's own name, which is said and not drawn.
  */
 const UNDO = ['scoring-control-label-motion', 'scoring-control-label', /^Undo /]
+/**
+ * The box that holds the place of a runner's Safe and Out, and names them: it
+ * draws nothing, and what grows and fades is inside it. Its buttons are judged.
+ */
+const FIELD_BOX = /^Fielder's choice decision for /
 
 /** A runner sent back after a pitch, on a game whose last play moved him. */
 async function noticeWalk(scorer: WebScorer, walk: MotionWalk): Promise<void> {
@@ -322,7 +327,7 @@ async function putOutWalk(s: Scoring, walk: MotionWalk): Promise<void> {
           await tap(s, 'Cancel')
           await gone(s, by)
         },
-        { ignore: UNDO }
+        { ignore: [...UNDO, FIELD_BOX] }
       )
       await walk.step(
         'who put him out opens',
@@ -330,7 +335,7 @@ async function putOutWalk(s: Scoring, walk: MotionWalk): Promise<void> {
           await tap(s, 'Out Player 6')
           await shown(s, by)
         },
-        { ignore: UNDO }
+        { ignore: [...UNDO, FIELD_BOX] }
       )
     },
     async () => {

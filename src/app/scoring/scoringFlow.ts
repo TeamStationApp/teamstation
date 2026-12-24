@@ -45,8 +45,21 @@ import {
   snapshotOf,
   withStep
 } from './scoringMachine'
-import { approachFirst, basePath, enqueue, sequencesFor } from './scoringMotion'
-import { throwPresentation, type ThrowSequence } from './scoringPresentation'
+import {
+  approachFirst,
+  awaited,
+  basePath,
+  chainPlace,
+  dugoutPoint,
+  enqueue,
+  keepAnswers,
+  sequencesFor
+} from './scoringMotion'
+import {
+  type ThrowParts,
+  throwPresentation,
+  type ThrowSequence
+} from './scoringPresentation'
 import { baseIds, battingSide, fielderName } from './scoringSelectors'
 import {
   CORRECTION_WINDOW_MS,
@@ -117,13 +130,20 @@ function applyLogged(
     batSide: before.liveData.plays.currentPlay?.matchup.batSide.code ?? 'R',
     battingSide: battingSide(before)
   })
+  const ended = applied.transitions.some(t => t.type === 'halfEnded')
   if (applied.transitions.some(t => t.type === 'playClosed')) {
+    // The fielders of a double play run back, unless the other team takes the field.
+    if (
+      next.pendingPlay?.doublePlay != null &&
+      before.liveData.linescore.outs < 3 &&
+      !ended
+    )
+      next.fieldersReturn = true
     next.pendingPlay = null
     next.runnerAction = null
     next.correctionWindow = null
   }
-  if (applied.transitions.some(t => t.type === 'halfEnded'))
-    next.celebration = null
+  if (ended) next.celebration = null
   if (next.session.pending != null && next.pendingPlay == null)
     next.pendingPlay = {
       outcome: next.session.pending.outcome,
@@ -200,7 +220,10 @@ export function settleRunners(
   if (chain != null) {
     if (!chainAnswered(state, chain)) {
       state.runnerAction = null
-      state.phase = state.motions.some(motion => !motion.complete)
+      // A runner moving for the answer just given holds up no other answer.
+      state.phase = state.motions.some(
+        motion => !motion.complete && motion.purpose !== 'answer'
+      )
         ? 'runnerMovement'
         : 'chainDecision'
       return
@@ -209,7 +232,7 @@ export function settleRunners(
   }
   const game = state.session
   const decision = nextDecision(game)
-  const moving = state.motions.some(motion => !motion.complete)
+  const moving = state.motions.some(awaited)
   if (decision === 'resolveBatter') {
     if (game.pending?.outcome === "Fielder's Choice") {
       const choice = pending?.fieldersChoice
@@ -454,7 +477,11 @@ export function forceOutEdit(
   to: number
 ): void {
   const route = next.runnerAction!.defensiveRoute!
-  const { forced } = relayForce(next.session, runner, to)
+  // A runner headed home has left his base, so `relayForce` does not see him.
+  const forced =
+    to === 4
+      ? forcedFrom(next.session, 3)
+      : relayForce(next.session, runner, to).forced
   act(next, {
     type: 'runnerMovement',
     runner,
@@ -479,18 +506,24 @@ export function forceOutEdit(
 
 /**
  * The ball's holder throws to `id` at `point`, or with no `id` makes the out
- * himself (Done): drawn when presentations are on, at once when not.
+ * himself (Done): drawn when presentations are on, at once when not. `running`
+ * says who runs to the base while the throw is drawn.
  */
 export function throwToDefender(
   next: ScoringState,
   id: FielderRef | undefined,
   point?: GroundPoint,
-  runnerPoint?: GroundPoint
+  running: Pick<ThrowParts, 'runs' | 'receiverRuns'> = {}
 ): void {
   const action = next.runnerAction!
   const holder = action.defensiveRoute?.at(-1)?.id ?? action.thrower!
-  action.runnerPoint = runnerPoint ?? action.runnerPoint
-  const sequence = throwPresentation(next, id ?? holder, point, id == null)
+  const sequence = throwPresentation(
+    next,
+    id ?? holder,
+    point,
+    id == null,
+    running
+  )
   if (next.presentationEnabled === true) next.presentation = sequence
   else completeDefense(next, sequence)
 }
@@ -568,8 +601,16 @@ export function finishOut(state: ScoringState, defender: FielderRef): void {
       ? {}
       : { runnerLocation: { ...action.runnerPoint } })
   }
-  // A runner of an open chain is out when the whole chain applies.
-  if (!deferToChain(state, 'out', movement)) act(state, movement)
+  // A runner of an open chain is out when the whole chain applies. He walks
+  // off now.
+  if (deferToChain(state, 'out', movement))
+    enqueue(
+      state,
+      action.playerId,
+      [action.runnerPoint ?? chainPlace(action.to), dugoutPoint(state)],
+      'answer'
+    )
+  else act(state, movement)
   state.runnerAction = null
   state.phase = 'runnerMovement'
   settleRunners(state)
@@ -682,6 +723,7 @@ export function accepted(
 ): ScoringState {
   const next: ScoringState = { ...snapshotOf(state), ...withStep(state, label) }
   next.celebration = null
+  delete next.fieldersReturn
   // A scorer who scores something else has moved on from a question.
   delete next.dictationQuestion
   try {
@@ -690,6 +732,7 @@ export function accepted(
     if (error instanceof Refused) return state
     throw error
   }
+  if (next.generation !== state.generation) keepAnswers(state, next)
   if (next.correctionWindow != null)
     next.correctionWindow = {
       remainingMs: CORRECTION_WINDOW_MS,
@@ -954,7 +997,7 @@ export function runnerReducer(
       state.phase !== 'fieldersChoice' ||
       state.readOnly === true ||
       state.presentation != null ||
-      state.motions.some(motion => !motion.complete) ||
+      state.motions.some(awaited) ||
       event.generation !== state.generation ||
       runner == null ||
       runner.decision != null ||
@@ -1080,7 +1123,7 @@ export function runnerReducer(
   if (event.type === 'RUNNER_PROPOSE') {
     if (
       state.runnerAction?.purpose === 'droppedThirdStrike' ||
-      state.motions.some(motion => !motion.complete) ||
+      state.motions.some(awaited) ||
       !Number.isInteger(event.to) ||
       event.to < 0 ||
       event.to > 4
@@ -1353,7 +1396,9 @@ export function runnerReducer(
         ? `Out by ${fielderName(state.session, id)}`
         : `Throw to ${fielderName(state.session, id)}`,
       next => {
-        throwToDefender(next, event.id, event.point, event.runnerPoint)
+        const relayed = next.runnerAction!
+        relayed.runnerPoint = event.runnerPoint ?? relayed.runnerPoint
+        throwToDefender(next, event.id, event.point)
       }
     )
   }

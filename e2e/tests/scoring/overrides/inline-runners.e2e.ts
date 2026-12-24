@@ -11,7 +11,7 @@ import { openWatchedRosters } from '../../../rigs/watchedScoring'
  * runners scroll up inside the sheet to clear its pinned Apply Override,
  * which stays where it was. A runner chosen inline for third shows there,
  * and Apply makes it one undoable override: the page's only write, which
- * stores that runner on third in a game with no finished play.
+ * stores that runner on third in a game with no play and no score.
  */
 export default defineHarness({
   id: 'scoring/overrides/inline-runners',
@@ -108,10 +108,12 @@ export default defineHarness({
           readBack: async () => {
             const { game } = r.scorer
             await game.settle({
+              // Apply Override.
               writes: [game.saves(1)],
               changes: {
                 ...SAVED_PLAY,
                 'events.currentPlay': after => {
+                  expect(after.about.atBatIndex).equals(0)
                   const { actions } = after.teamStation
                   expect(actions).length(1)
                   expect(actions[0]).include({

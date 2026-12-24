@@ -18,9 +18,9 @@ import { baseIds, fielderName, playSettled } from './scoringSelectors'
 import type { FielderRef, ScoringState } from './scoringTypes'
 
 /**
- * Swing in Play's and Bunt in Play's Double Play: six ground-ball double
- * plays, named by the scorer's numbers (the fielder who played it, the
- * baseman at 2nd, and so on), and a runner caught off base after a catch
+ * Swing in Play's and Bunt in Play's Double Play: eight ground-ball double
+ * plays, named by the scorer's numbers (the fielder who played it, then who
+ * took each throw), and a runner caught off base after a catch
  * (`caught`, "Did not tag"). Choosing one starts the ball in play, as a
  * swing or a bunt by the menu it came from: a ground kind with its fielder
  * assumed, at his position, and the trajectory to drag; `caught` as a Ball
@@ -33,9 +33,40 @@ export const DOUBLE_PLAYS = [
   '3-6-3',
   '1-6-3',
   '1-4-3',
+  '1-2-3',
+  '5-4',
   'caught'
 ] as const
 export type DoublePlayKind = (typeof DOUBLE_PLAYS)[number]
+type GroundKind = Exclude<DoublePlayKind, 'caught'>
+
+/** What a ground double play needs and does. */
+interface GroundPlay {
+  /** The bases that must be occupied for the menu to offer it, 1 to 3. */
+  needs: readonly number[]
+  /** The bases its outs are made at, for the row's diamond (0 is first, 3 home). */
+  bases: readonly number[]
+  /** The base each runner it forces is put out at, in order (4 is home). */
+  forces: readonly number[]
+  /** What becomes of the batter at first. */
+  batter: 'out' | 'safe'
+}
+const AT_SECOND: GroundPlay = {
+  needs: [1],
+  bases: [0, 1],
+  forces: [2],
+  batter: 'out'
+}
+const GROUND_PLAYS: Readonly<Record<GroundKind, GroundPlay>> = {
+  '6-4-3': AT_SECOND,
+  '4-6-3': AT_SECOND,
+  '5-4-3': AT_SECOND,
+  '3-6-3': AT_SECOND,
+  '1-6-3': AT_SECOND,
+  '1-4-3': AT_SECOND,
+  '1-2-3': { needs: [1, 2, 3], bases: [0, 3], forces: [4], batter: 'out' },
+  '5-4': { needs: [1, 2], bases: [1, 2], forces: [3, 2], batter: 'safe' }
+}
 
 /** The position each scorer's number stands for. */
 const NUMBERED: Readonly<Record<string, Position>> = {
@@ -65,14 +96,13 @@ export function doublePlayChoices(state: ScoringState): DoublePlayKind[] {
     session.liveData.plays.currentPlay == null
   )
     return []
-  const [first, second, third] = baseIds(session).map(id => id != null)
+  const occupied = baseIds(session).map(id => id != null)
   return DOUBLE_PLAYS.filter(kind =>
-    kind === 'caught' ? first || second || third : first
+    kind === 'caught'
+      ? occupied.includes(true)
+      : GROUND_PLAYS[kind].needs.every(base => occupied[base - 1])
   )
 }
-
-/** The bases a ground double play tags: second, then first (0 is first). */
-export const DOUBLE_PLAY_BASES: readonly number[] = [0, 1]
 
 /** One row of the Double Play submenu. */
 export interface DoublePlayRow {
@@ -80,7 +110,7 @@ export interface DoublePlayRow {
   label: string
   /** Caught out's "Did not tag". */
   subtext?: string
-  /** The bases a ground double play tags, drawn as a diamond; Caught out has none. */
+  /** The bases a ground double play's outs are at, drawn as a diamond; Caught out has none. */
   bases?: readonly number[]
 }
 
@@ -93,7 +123,7 @@ export function doublePlayRows(state: ScoringState): DoublePlayRow[] {
           label: lstrings.scoring_caught_out,
           subtext: lstrings.scoring_did_not_tag
         }
-      : { key: kind, label: kind, bases: DOUBLE_PLAY_BASES }
+      : { key: kind, label: kind, bases: GROUND_PLAYS[kind].bases }
   )
 }
 
@@ -136,15 +166,18 @@ export function startDoublePlay(
         ? player.playerId === fielder
         : player.standIn === fielder
     )
+    // With the batter safe at first, the outs are a fielder's choice.
+    const outcome =
+      GROUND_PLAYS[kind].batter === 'safe' ? "Fielder's Choice" : 'Ground Out'
     next.pendingPlay = {
-      outcome: 'Ground Out',
+      outcome,
       contactKind: contact,
       trajectoryAccepted: false,
       doublePlay: { kind },
       fielder,
       ...(standing == null
         ? {}
-        : { location: fieldingLocation('Ground Out', standing.position) }),
+        : { location: fieldingLocation(outcome, standing.position) }),
       angle: 45
     }
     next.phase = 'trajectory'
@@ -155,11 +188,12 @@ export function startDoublePlay(
  * Plays out the rest of a ground double play once its trajectory is in, on
  * the working state and with no step of its own, so the whole relay comes off
  * with the trajectory's Undo step. The first number's fielder throws to the
- * second number's at 2nd, who forces the runner from 1st there and throws to
- * the first baseman, who retires the batter: the same actions, credits and
- * stored play as the scorer's hand relay. Each throw waits for the one before
- * it to be drawn. Runners the ground out moved from 2nd and 3rd then answer
- * Safe, Out or Back together, before the play can close.
+ * second number's, who forces the lead runner at 2nd (home on a 1-2-3) and
+ * throws to the first baseman, who retires the batter: the same actions,
+ * credits and stored play as the scorer's hand relay. A 5-4 forces two runners
+ * instead (`forceStep`). Each throw waits for the one before it to be drawn.
+ * The runners the play moved and did not put out then answer Safe, Out or
+ * Back together, before the play can close.
  */
 export function continueDoublePlay(next: ScoringState): void {
   const doublePlay = next.pendingPlay?.doublePlay
@@ -169,7 +203,11 @@ export function continueDoublePlay(next: ScoringState): void {
     return
   }
   for (let hop = 0; hop < 8 && next.presentation == null; hop++) {
-    if (!relayStep(next, doublePlay.kind)) break
+    const went =
+      GROUND_PLAYS[doublePlay.kind].batter === 'safe'
+        ? forceStep(next, doublePlay.kind)
+        : relayStep(next, doublePlay.kind)
+    if (!went) break
     // A throw drawn straight after the last one, with nothing scored between,
     // would take its name: the field draws each name once.
     const drawn = next.presentation as ScoringState['presentation']
@@ -181,7 +219,7 @@ export function continueDoublePlay(next: ScoringState): void {
 }
 
 /** One step of the assumed relay; false when there is nothing to do now. */
-function relayStep(next: ScoringState, kind: DoublePlayKind): boolean {
+function relayStep(next: ScoringState, kind: GroundKind): boolean {
   const pending = next.pendingPlay!
   const doublePlay = pending.doublePlay!
   const action = next.runnerAction
@@ -195,20 +233,30 @@ function relayStep(next: ScoringState, kind: DoublePlayKind): boolean {
     )
     const route = action.defensiveRoute ?? []
     const holder = route.at(-1)?.id
-    const first = game.pending?.originalBases[0]
-    const lead = game.pending?.movements.find(move => move.playerId === first)
-    if (first == null || lead == null) return false
+    const [force] = GROUND_PLAYS[kind].forces
+    const forcedRunner = game.pending?.originalBases[force - 2]
+    const lead = game.pending?.movements.find(
+      move => move.playerId === forcedRunner
+    )
+    if (forcedRunner == null || lead == null) return false
+    // The catcher and the first baseman of a 1-2-3 run to their bases.
+    const receiverRuns = kind === '1-2-3'
     const forced = lead.decision === 'out'
     if (!forced && route.length === 1 && holder === fielded) {
-      throwToDefender(next, pivot, { ...BASES[2] })
+      throwToDefender(next, pivot, { ...BASES[force % 4] }, { receiverRuns })
       return true
     }
     if (!forced && holder === pivot) {
-      forceOutEdit(next, first, 2)
+      forceOutEdit(next, forcedRunner, force)
       return true
     }
     if (forced && holder === pivot) {
-      throwToDefender(next, playerAt(next, '1B'), { ...BASES[1] })
+      throwToDefender(
+        next,
+        playerAt(next, '1B'),
+        { ...BASES[1] },
+        { receiverRuns }
+      )
       return true
     }
     if (forced && holder === playerAt(next, '1B')) {
@@ -233,17 +281,85 @@ function relayStep(next: ScoringState, kind: DoublePlayKind): boolean {
       .map(move => move.playerId)
   )
   const pushed: ChainRunner[] = []
-  for (const from of [2, 3]) {
+  for (const from of [1, 2, 3]) {
     const id = game.pending.originalBases[from - 1]
     if (id != null && !out.has(id))
       pushed.push({ playerId: id, from, to: from + 1 })
   }
   if (pushed.length === 0 || game.liveData.linescore.outs >= 3) return false
-  next.runnerChain = { pushed }
+  askRunners(next, pushed)
+  return false
+}
+
+/** Asks the runners a ground double play moved, or settles it with none. */
+function askRunners(next: ScoringState, pushed: ChainRunner[]): void {
+  if (pushed.length > 0) next.runnerChain = { pushed }
   next.correctionWindow = null
   next.runnerAction = null
   next.phase = 'runnerMovement'
   settleRunners(next)
+}
+
+/**
+ * One step of a 5-4, which forces two runners and lets the batter reach; false
+ * when there is nothing to do now. The third baseman tags third for the
+ * runner from 2nd, then throws to second for the runner from 1st, who runs
+ * there meanwhile. The batter then takes first, and a runner from 3rd goes
+ * home and is asked about, unless the second force was the third out.
+ */
+function forceStep(next: ScoringState, kind: GroundKind): boolean {
+  const pending = next.pendingPlay
+  const doublePlay = pending?.doublePlay
+  const game = next.session
+  if (
+    doublePlay == null ||
+    doublePlay.chained === true ||
+    game.pending == null ||
+    pending?.trajectoryAccepted !== true
+  )
+    return false
+  const { originalBases, movements } = game.pending
+  const isOut = (id: number): boolean =>
+    movements.some(move => move.playerId === id && move.decision === 'out')
+  const { forces } = GROUND_PLAYS[kind]
+  for (const [index, base] of forces.entries()) {
+    const runner = originalBases[base - 2]
+    if (runner == null || isOut(runner)) continue
+    next.correctionWindow = null
+    next.runnerAction = {
+      playerId: runner,
+      from: base - 1,
+      to: base,
+      origin: 'current',
+      returnPhase: 'correctionWindow',
+      decision: 'out',
+      reason: 'Force Out',
+      // The throw's arrival, or the tag, is the out: nobody is asked for after it.
+      throwOut: true
+    }
+    beginDefense(next)
+    if (index === 0) throwToDefender(next, undefined)
+    else
+      throwToDefender(
+        next,
+        playerAt(next, doublePlayPositions(kind)[index]),
+        { ...BASES[base] },
+        { receiverRuns: true, runs: true }
+      )
+    return true
+  }
+  doublePlay.chained = true
+  if (game.liveData.linescore.outs >= 3) return false
+  // The lead runner goes first: the base ahead of each is then open.
+  const third = originalBases[2]
+  if (third != null)
+    act(next, { type: 'runnerMovement', runner: third, to: 'home' })
+  act(next, {
+    type: 'runnerMovement',
+    runner: game.liveData.plays.currentPlay!.matchup.batter.id,
+    to: '1B'
+  })
+  askRunners(next, third == null ? [] : [{ playerId: third, from: 3, to: 4 }])
   return false
 }
 

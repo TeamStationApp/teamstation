@@ -69,9 +69,9 @@ async function caughtTagBase(ctx: HarnessContext): Promise<void> {
   const atFirst = shape.base(1, releaseHeight)
   const atSecond = shape.base(2, releaseHeight)
   const viewport =
-    field.app.web == null
+    field.page == null
       ? windowOf(await field.app.nodes())
-      : await field.app.web.page.evaluate(() => ({
+      : await field.page.evaluate(() => ({
           x: 0,
           y: 0,
           width: innerWidth,

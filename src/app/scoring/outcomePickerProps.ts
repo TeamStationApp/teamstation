@@ -13,4 +13,10 @@ export interface OutcomePickerProps {
   /** A Double Play submenu row was chosen. */
   onDoublePlay?: (kind: DoublePlayKind) => void
   onActive: (active: boolean) => void
+  /**
+   * Whether any of the web menu's panels is still drawn: said with `onActive`
+   * as it opens, and outlasting it while they shrink away. The phone's menu is a modal, above
+   * everything as it is, and does not say.
+   */
+  onPanels?: (drawn: boolean) => void
 }
