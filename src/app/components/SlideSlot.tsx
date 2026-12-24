@@ -9,7 +9,7 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets'
 
 import { useLeavingCopy } from './leavingCopy'
-import { EASE_OUT } from './presenceMotion'
+import { SIZE_EASE } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 /** How long the slot takes to open, and the shorter way closed. */
@@ -60,7 +60,7 @@ export function SlideSlot({
     const target = shown ? 1 : 0
     const timing = {
       duration: shown ? SHOW_MS : HIDE_MS,
-      easing: EASE_OUT,
+      easing: SIZE_EASE,
       reduceMotion: ReduceMotion.Never
     }
     const done = (finished?: boolean): void => {
