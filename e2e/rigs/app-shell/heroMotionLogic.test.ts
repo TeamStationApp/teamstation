@@ -61,8 +61,8 @@ describe('a flag raised by a machine too slow to draw the motion', function () {
         ],
         1
       )
-    expect(excused(dropped(33))).deep.equals([true])
-    expect(excused(dropped(25))).deep.equals([false])
+    expect(excused(dropped(56))).deep.equals([true])
+    expect(excused(dropped(33))).deep.equals([false])
   })
 
   it('is not one that goes in the frame that draws the change, however late, or between frames on time', function () {
