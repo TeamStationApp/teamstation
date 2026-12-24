@@ -14,7 +14,11 @@ import {
   DEFAULT_PLAYING_TIME_RULES,
   type PlayingTimeRules
 } from '../common/playingTimeRules'
-import { asGroupDetail, type GroupDetail } from '../common/publicGroups'
+import {
+  asGroupDetail,
+  type GroupBrief,
+  type GroupDetail
+} from '../common/publicGroups'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { candidate, FakeCandidateSearch } from '../test/fakeCandidateClient'
@@ -987,6 +991,10 @@ describe('a division’s and a league’s People tab, however the page is opened
         ...(manage ? { canManage: true } : {})
       }
     }
+    proto.divisionBrief = async id => {
+      asked.push(['brief', id])
+      return detailOf('division', canSeePeople) as GroupBrief
+    }
     proto.updateGroup = (async (
       ref: { kind: string; id: string },
       fields: object
@@ -1076,6 +1084,11 @@ describe('a division’s and a league’s People tab, however the page is opened
       ])
       // The row reads the division again.
       expect(reads()).greaterThan(before)
+      // With Reduce Motion the new dates come inside the card's own fade.
+      for (let half = 0; half < 2; half++)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 150))
+        })
       expect(
         document.querySelector(`[aria-label="Time frame: Spring ${year}"]`)
       ).not.equals(null)
@@ -1091,7 +1104,9 @@ describe('a division’s and a league’s People tab, however the page is opened
     const seen = await open('/divisions/sea_spring?tab=people', true)
     try {
       expect(seen.tabs).includes('People')
-      expect(seen.asked).deep.include(['group', 'division', 'sea_spring'])
+      // Asked for the division alone, never its teams and games.
+      expect(seen.asked).deep.include(['brief', 'sea_spring'])
+      expect(seen.asked).not.deep.include(['group', 'division', 'sea_spring'])
       // The address asked for People, and People is what opened.
       expect(seen.asked).deep.include(['people', 'division', 'sea_spring'])
       expect(document.body.textContent).includes('Pat N')

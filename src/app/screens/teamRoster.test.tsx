@@ -11,6 +11,7 @@ import {
 } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
 import { pageOfGames } from '../../test/pageOf'
+import { EXIT_MS } from '../components/stateMotion'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { LevelPeopleTab } from './LevelPeopleTab'
 import { inheritedPill, TeamScreen } from './TeamScreen'
@@ -92,7 +93,8 @@ const everybody: RosterEntry[] = [
 async function render(
   roster: RosterEntry[],
   manager?: { people: string[] },
-  openedPeople?: string[]
+  openedPeople?: string[],
+  more: Partial<React.ComponentProps<typeof TeamScreen>> = {}
 ): Promise<string[]> {
   const opened: string[] = []
   const client = {
@@ -133,6 +135,7 @@ async function render(
             manager?.people.push(userId)
             openedPeople?.push(userId)
           }}
+          {...more}
         />
       </ThemeProvider>
     )
@@ -355,6 +358,60 @@ describe('a team’s roster in sections', function () {
   })
 })
 
+describe('a team’s Add Player sheet', function () {
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+  })
+  const press = async (label: string): Promise<void> => {
+    const node =
+      document.querySelector<HTMLElement>(`[aria-label="${label}"]`) ??
+      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+        button => button.textContent === label
+      )
+    expect(node, label).not.equals(undefined)
+    await act(async () => {
+      node!.click()
+      await delay(10)
+    })
+  }
+  /** The sheet's way out, and a little over. */
+  const sheetGone = async (): Promise<void> => {
+    await act(async () => {
+      await delay(EXIT_MS + 30)
+    })
+  }
+
+  it('stays drawn while it leaves after a choice and after Cancel, then goes', async function () {
+    const asked: string[] = []
+    await render(everybody, { people: [] }, undefined, {
+      onAddPlayer: {
+        existing: () => asked.push('existing'),
+        create: () => asked.push('create')
+      }
+    })
+    expect(text()).not.includes('Add existing player')
+    await press('Add Player to Demo Hawks')
+    expect(text()).includes('Add existing player')
+    await press('Add existing player')
+    expect(asked).deep.equals(['existing'])
+    // Hidden, still drawn while it slides back down.
+    expect(text()).includes('Add existing player')
+    await sheetGone()
+    expect(text()).not.includes('Add existing player')
+    await press('Add Player to Demo Hawks')
+    await press('Cancel')
+    expect(text()).includes('Create new player')
+    await sheetGone()
+    expect(text()).not.includes('Create new player')
+    await press('Add Player to Demo Hawks')
+    await press('Create new player')
+    expect(asked).deep.equals(['existing', 'create'])
+  })
+})
+
 describe('a division’s and a league’s People tab', function () {
   afterEach(async function () {
     await act(async () => {
@@ -444,21 +501,23 @@ describe('a division’s and a league’s People tab', function () {
   })
 
   it('opens only players for anybody else, keeps the empty sections, and says when nothing loads', async function () {
-    const { players, people } = await tab('league', false, levelPeople)
+    const { players, people } = await tab('division', false, levelPeople)
     expect(rowNode('Tim R').getAttribute('role')).not.equals('button')
     await act(async () => {
       rowNode('Alfonso S').click()
       await delay(10)
     })
-    expect(players).deep.equals([[userIdOfGumbo(201), 'Alfonso S', undefined]])
+    expect(players).deep.equals([
+      [userIdOfGumbo(201), 'Alfonso S', { divisionId: 'lvl_one' }]
+    ])
     expect(people).deep.equals([])
     await act(async () => {
       root?.unmount()
     })
     await tab('league', false, [])
-    // An empty list keeps its Admins, Staff and Spectators, each with 0,
-    // and no Players.
-    expect(text()).includes('ADMINS0STAFF0SPECTATORS0')
+    // A league lists only its Admins and Staff, each kept with its 0.
+    expect(text()).includes('ADMINS0STAFF0')
+    expect(text()).not.includes('SPECTATORS')
     expect(text()).not.includes('PLAYERS')
     expect(text()).not.includes('Nobody here yet.')
     await act(async () => {
