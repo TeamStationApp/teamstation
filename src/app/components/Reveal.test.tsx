@@ -1302,11 +1302,11 @@ describe('Reveal, with Reduce Motion on', () => {
     await wait(0)
     const restore = laidOutAsDrawn({ r: 20 })
     // A tab in the background draws no frame until it is looked at again.
-    const draw = window.requestAnimationFrame
+    const draw = globalThis.requestAnimationFrame
     const held: FrameRequestCallback[] = []
     const hold = (callback: FrameRequestCallback): number => held.push(callback)
     const look = async (): Promise<void> => {
-      window.requestAnimationFrame = globalThis.requestAnimationFrame = draw
+      globalThis.requestAnimationFrame = draw
       await act(async () => {
         for (const callback of held.splice(0)) callback(performance.now())
       })
@@ -1326,7 +1326,7 @@ describe('Reveal, with Reduce Motion on', () => {
     }
     try {
       come(false)
-      window.requestAnimationFrame = globalThis.requestAnimationFrame = hold
+      globalThis.requestAnimationFrame = hold
       come(true)
       await wait(50)
       expect(seen()).equals('unseen')
@@ -1334,7 +1334,7 @@ describe('Reveal, with Reduce Motion on', () => {
       expect(seen()).equals('fading')
 
       come(false)
-      window.requestAnimationFrame = globalThis.requestAnimationFrame = hold
+      globalThis.requestAnimationFrame = hold
       come(true)
       reduced = false
       act(() => {
@@ -1350,14 +1350,14 @@ describe('Reveal, with Reduce Motion on', () => {
         for (const hear of heard) hear(true)
       })
       come(false)
-      window.requestAnimationFrame = globalThis.requestAnimationFrame = hold
+      globalThis.requestAnimationFrame = hold
       come(true)
       come(false)
       await look()
       await wait(20)
       expect(document.body.textContent).not.includes('Field 1')
     } finally {
-      window.requestAnimationFrame = globalThis.requestAnimationFrame = draw
+      globalThis.requestAnimationFrame = draw
       restore()
     }
   })
