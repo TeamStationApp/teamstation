@@ -598,7 +598,8 @@ clients. Recoverability depends on an authorized device retaining old keys.
 ### Assessments and drafts of a season
 
 Every assessment and every draft belongs to one season of its league. `POST` on
-either collection requires `seasonId`, and `?season=` narrows either list to one.
+either collection requires `seasonId`, and `?season=` narrows either list to one,
+which the answer then names as `season`.
 A draft may take the teams of any division of its season.
 
 Who reads an assessment, its people, results and notes: an administrator of the

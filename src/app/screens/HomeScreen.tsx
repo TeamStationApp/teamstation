@@ -44,6 +44,7 @@ import {
 } from '../components'
 import { Badge } from '../components/Badge'
 import { CreationCard } from '../components/CreationCard'
+import { InPlaceFade } from '../components/InPlaceFade'
 import {
   FADE_IN,
   FADE_OUT,
@@ -120,6 +121,7 @@ interface HomeRun {
   id: string
   leagueId: string
   name: string
+  seasonName: string
   leagueName: string
   leagueUri: string | null
 }
@@ -485,7 +487,8 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
                 ...base,
                 kind: 'assessment' as const,
                 id: a.id,
-                name: a.name
+                name: a.name,
+                seasonName: a.season.name
               }))
           )
           .catch(unread),
@@ -498,7 +501,8 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
                 ...base,
                 kind: 'draft' as const,
                 id: d.id,
-                name: d.name
+                name: d.name,
+                seasonName: d.season.name
               }))
           )
           .catch(unread)
@@ -654,8 +658,15 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
     ].join(' ')
   )
 
+  // The words and the page give way to each other in place.
+  const faded = (state: string, body: React.ReactNode): React.ReactElement => (
+    <InPlaceFade id={state} fill>
+      {body}
+    </InPlaceFade>
+  )
   if (loading) {
-    return (
+    return faded(
+      'loading',
       <Screen>
         <Text style={styles.muted}>Loading…</Text>
       </Screen>
@@ -797,7 +808,8 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       {showing[name] && body()}
     </Reveal>
   )
-  return (
+  return faded(
+    'page',
     <Screen>
       <Reveal shown={error != null} gapAfter={columnGap} layout={moved}>
         {error != null && <Text style={styles.error}>{error}</Text>}
@@ -1024,7 +1036,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
                   title={
                     run.kind === 'assessment' ? 'Run Assessment' : 'Run Draft'
                   }
-                  subtitle={run.name}
+                  subtitle={`${run.name} · ${run.seasonName}`}
                   group={{
                     kind: 'league',
                     id: run.leagueId,

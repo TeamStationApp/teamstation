@@ -147,6 +147,8 @@ export type CreationRoute =
   | {
       name: 'leagueAssessments'
       leagueId: string
+      /** A list's season; a record is read for its own. */
+      seasonId?: string
       recordId?: string
       page?:
         | 'overview'
@@ -161,7 +163,13 @@ export type CreationRoute =
         /** Add players from the season: `players/season`. */
         | 'playersSeason'
     }
-  | { name: 'leagueDrafts'; leagueId: string; recordId?: string }
+  /** A season's drafts, or one of them, as `leagueAssessments` has it. */
+  | {
+      name: 'leagueDrafts'
+      leagueId: string
+      seasonId?: string
+      recordId?: string
+    }
   /** A league's Auto-Scheduler, and its Field Manager. */
   | { name: 'autoScheduler'; leagueId: string }
   | { name: 'fieldManager'; leagueId: string }
@@ -238,6 +246,16 @@ export function isCreationRoute(route: {
 }
 function groupKind(value: string | null | undefined): value is GroupKind {
   return value === 'league' || value === 'division' || value === 'team'
+}
+/** A record's id in its address, or a list's season. */
+function programSuffix(route: {
+  recordId?: string
+  seasonId?: string
+}): string {
+  if (route.recordId != null) return '/' + encodeURIComponent(route.recordId)
+  return route.seasonId == null
+    ? ''
+    : '?season=' + encodeURIComponent(route.seasonId)
 }
 /** A league's season's id (`szn_`), the only id a season address takes. */
 function isSeasonId(value: string | null | undefined): value is string {
@@ -759,17 +777,25 @@ export function parseRoute(askedPath: string, askedSearch = ''): Route {
           parts[4] == null || parts[4] === ''
             ? undefined
             : decodeURIComponent(parts[4])
+        if (recordId == null) {
+          // A list is one season's: with none named, its league.
+          const seasonId = query.get('season')
+          return isSeasonId(seasonId)
+            ? {
+                name:
+                  parts[3] === 'drafts' ? 'leagueDrafts' : 'leagueAssessments',
+                leagueId: groupId,
+                seasonId
+              }
+            : { name: 'group', kind: 'league', id: groupId }
+        }
         if (parts[3] === 'drafts')
-          return {
-            name: 'leagueDrafts',
-            leagueId: groupId,
-            ...(recordId == null ? {} : { recordId })
-          }
+          return { name: 'leagueDrafts', leagueId: groupId, recordId }
         const page = parts[5]
         return {
           name: 'leagueAssessments',
           leagueId: groupId,
-          ...(recordId == null ? {} : { recordId }),
+          recordId,
           ...((page === 'players' || page === 'assessors') && parts[6] === 'add'
             ? { page: page === 'players' ? 'playersAdd' : 'assessorsAdd' }
             : page === 'players' && parts[6] === 'season'
@@ -1219,9 +1245,7 @@ export function routePath(route: Route): string {
         '/groups/league/' +
         encodeURIComponent(route.leagueId) +
         '/assessments' +
-        (route.recordId == null
-          ? ''
-          : '/' + encodeURIComponent(route.recordId)) +
+        programSuffix(route) +
         (route.page == null || route.page === 'overview'
           ? ''
           : route.page === 'playersAdd'
@@ -1237,7 +1261,7 @@ export function routePath(route: Route): string {
         '/groups/league/' +
         encodeURIComponent(route.leagueId) +
         '/drafts' +
-        (route.recordId == null ? '' : '/' + encodeURIComponent(route.recordId))
+        programSuffix(route)
       )
     case 'autoScheduler':
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler`

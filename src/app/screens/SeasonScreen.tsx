@@ -19,11 +19,13 @@ import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { KindPill } from '../components/KindPill'
+import { MotionListCard } from '../components/MotionListCard'
 import {
   useMovedTransition,
   useReorderedRows
 } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
+import { useLastDefined } from '../components/stateMotion'
 import { useReducedSwap } from '../components/useReducedSwap'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -52,6 +54,10 @@ export interface SeasonScreenProps {
   onLink: (choice: GroupLinkChoice) => void
   /** The league's Auto-Scheduler, for its admins. */
   onAutoScheduler?: (league: GroupRef) => void
+  /** The season's assessments, for its admins and its assessors. */
+  onAssessments?: (league: GroupRef, seasonId: string) => void
+  /** The season's drafts, for its admins and head coaches of a team in one. */
+  onDrafts?: (league: GroupRef, seasonId: string) => void
 }
 
 const NO_DIVISIONS: SeasonDivision[] = []
@@ -63,7 +69,8 @@ type Menu = 'add' | 'copy'
 /**
  * A league's season: its name, dates and league, then its divisions in the
  * season's order. Its admins sort them, add to them, and reach the season's
- * players and the league's Auto-Scheduler below them.
+ * players and the league's Auto-Scheduler below them. Last come the season's
+ * assessments and its drafts, each for whoever may open one.
  *
  * It holds no socket scope: it reads when first shown and each time it is
  * shown again (`useNoticedRead`).
@@ -140,6 +147,15 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
   // order (Cancel) slides the rows back.
   const dropped = useRef(false)
   const reordered = useReorderedRows(rows.entries, dropped)
+  // Each program's row, for whoever may open one. The card keeps those it had
+  // while it closes with its last, so they fold away as one.
+  const assessments =
+    season?.canOpenAssessments === true && props.onAssessments != null
+  const drafts = season?.canOpenDrafts === true && props.onDrafts != null
+  const programs = assessments || drafts
+  const programRows = useLastDefined(
+    programs ? { assessments, drafts } : undefined
+  )
   const listed = rows.entries.length > 0
   const listedBefore = useRef(listed)
   useEffect(() => {
@@ -484,6 +500,34 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
               </CardThemeScope>
             </View>
           )}
+          <Reveal shown={programs} gapBefore={theme.rem(theme.spaceLgRem)}>
+            <View style={styles.tool}>
+              <CardThemeScope>
+                <MotionListCard testID="season-programs">
+                  {programRows?.assessments === true && (
+                    <ListRow
+                      key="assessments"
+                      title="Player Assessments"
+                      emblemIcon="edit"
+                      onPress={() => {
+                        props.onAssessments?.(league, seasonId)
+                      }}
+                    />
+                  )}
+                  {programRows?.drafts === true && (
+                    <ListRow
+                      key="drafts"
+                      title="Draft"
+                      emblemIcon="groups"
+                      onPress={() => {
+                        props.onDrafts?.(league, seasonId)
+                      }}
+                    />
+                  )}
+                </MotionListCard>
+              </CardThemeScope>
+            </View>
+          </Reveal>
         </View>
       </InPlaceFade>
       {season.canManage && (

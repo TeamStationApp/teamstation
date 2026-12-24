@@ -2905,6 +2905,13 @@ function Shell(props: AppProps): React.ReactElement {
     const pop = onTop(popFrame)
     const replace = onTop(replaceFrame)
     const push = onTop(pushFrame)
+    /** The record on show has said which season it is of. */
+    const standUnderSeason = (seasonId: string): void => {
+      writeTop(current => {
+        const held = underSeason(current[tab], seasonId)
+        return held === current[tab] ? current : { ...current, [tab]: held }
+      })
+    }
     return top?.name === 'conversation' || (top == null && tab === 'chat') ? (
       gated(
         <ChatWorkspace
@@ -3074,6 +3081,12 @@ function Shell(props: AppProps): React.ReactElement {
         onAutoScheduler={league => {
           push({ name: 'autoScheduler', leagueId: league.id })
         }}
+        onAssessments={(league, seasonId) => {
+          push({ name: 'leagueAssessments', leagueId: league.id, seasonId })
+        }}
+        onDrafts={(league, seasonId) => {
+          push({ name: 'leagueDrafts', leagueId: league.id, seasonId })
+        }}
       />
     ) : top.name === 'seasonPlayers' ? (
       <SeasonPlayersScreen
@@ -3156,11 +3169,18 @@ function Shell(props: AppProps): React.ReactElement {
       />
     ) : top.name === 'leagueAssessments' ? (
       <LeagueAssessmentsScreen
-        key={JSON.stringify([top.leagueId, top.recordId, top.page])}
+        key={JSON.stringify([
+          top.leagueId,
+          top.seasonId,
+          top.recordId,
+          top.page
+        ])}
         client={client}
         userId={signedInAs ?? ''}
         leagueId={top.leagueId}
+        seasonId={top.seasonId}
         recordId={top.recordId}
+        onSeason={standUnderSeason}
         page={top.page ?? 'overview'}
         onOpen={(recordId, page) => {
           push({
@@ -3176,7 +3196,9 @@ function Shell(props: AppProps): React.ReactElement {
       <LeagueDraftScreen
         client={client}
         leagueId={top.leagueId}
+        seasonId={top.seasonId}
         recordId={top.recordId}
+        onSeason={standUnderSeason}
         onOpen={recordId => {
           push({ name: 'leagueDrafts', leagueId: top.leagueId, recordId })
         }}
@@ -3450,12 +3472,6 @@ function Shell(props: AppProps): React.ReactElement {
         }}
         onCreateSeason={league => {
           push({ name: 'createSeason', leagueId: league.id })
-        }}
-        onAssessments={league => {
-          push({ name: 'leagueAssessments', leagueId: league.id })
-        }}
-        onDrafts={league => {
-          push({ name: 'leagueDrafts', leagueId: league.id })
         }}
         onAutoScheduler={league => {
           push({ name: 'autoScheduler', leagueId: league.id })
@@ -4983,6 +4999,42 @@ function isSeasonFrame(frame: Pushed, seasonId: string): boolean {
   )
 }
 
+/**
+ * The stack with a record's season, and that season's list, under the record:
+ * one opened by its address stands on its league alone, since the address says
+ * no season. Any other stack is answered as it came.
+ */
+export function underSeason(held: Pushed[], seasonId: string): Pushed[] {
+  /** The record a frame is of; an assessment has several pages. */
+  const recordOf = (frame: Pushed | undefined): string | undefined =>
+    (frame?.name === 'leagueAssessments' || frame?.name === 'leagueDrafts') &&
+    frame.recordId != null
+      ? `${frame.name} ${frame.recordId}`
+      : undefined
+  const top = held.at(-1)
+  const record = recordOf(top)
+  if (
+    record == null ||
+    (top?.name !== 'leagueAssessments' && top?.name !== 'leagueDrafts')
+  )
+    return held
+  let from = held.length - 1
+  while (recordOf(held[from - 1]) === record) from--
+  const under = held[from - 1] as Pushed | undefined
+  if (
+    under?.name !== 'group' ||
+    under.kind !== 'league' ||
+    under.id !== top.leagueId
+  )
+    return held
+  return [
+    ...held.slice(0, from),
+    { name: 'season', seasonId },
+    { name: top.name, leagueId: top.leagueId, seasonId },
+    ...held.slice(from)
+  ]
+}
+
 /** Whether an address is one of this season's screens. */
 function isSeasonPath(path: string, seasonId: string): boolean {
   const own = `/seasons/${encodeURIComponent(seasonId)}`
@@ -5037,11 +5089,14 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
       kind: 'league' as const,
       id: route.leagueId
     }
-    const list = { name: route.name, leagueId: route.leagueId }
+    // A list's address says its season. A record's does not: it stands on the
+    // league alone until it is read (`underSeason`).
     return {
       [tab]: [
         root,
-        ...(route.recordId == null ? [] : [list]),
+        ...(route.seasonId == null
+          ? []
+          : [{ name: 'season' as const, seasonId: route.seasonId }]),
         ...(route.name === 'leagueAssessments' &&
         route.recordId != null &&
         route.page != null &&
