@@ -16,6 +16,7 @@ import type { Surface } from './spec'
 import {
   compareGoldenInDir,
   type GoldenOptions,
+  iosStatusBarBox,
   type VisualVerdict
 } from './visual'
 
@@ -288,12 +289,17 @@ export class Checkpoints {
     const comparesGolden =
       spec.compare === 'golden' || (spec.compare == null && spec.golden != null)
     if (comparesGolden) {
+      const statusBar =
+        spec.golden?.excludeIosStatusBar === true
+          ? iosStatusBarBox(target.deviceClass, outcome.frame)
+          : undefined
       record.visual = await compareGoldenInDir({
         device: target.device,
         runDir: env.runDir,
         key: goldenKey(env.scenarioId, id, env.surface, target.deviceClass),
         golden: goldenOn(env.surface, spec.golden ?? {}),
         goldensDir: goldensDirOf(env),
+        ...(statusBar == null ? {} : { exclude: [statusBar] }),
         ...(typeof target.device.evalBrowserScript === 'function'
           ? {
               drawn: async (css: string) =>

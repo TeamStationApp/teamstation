@@ -28,6 +28,7 @@ import {
   goldensOf,
   goldensOlderPath,
   goldensOutPath,
+  iosStatusBarBox,
   MISSING_GOLDEN
 } from './visual'
 
@@ -96,6 +97,25 @@ describe('goldens from a folder', function () {
     expect(seen[0].mask).deep.equals([{ id: 'clock' }])
     expect(seen[0].thresholdPercentage).equals(99.9)
     expect(existsSync(goldensOutPath(runDir, KEY))).equals(false)
+  })
+
+  it('leaves boxes out of the comparison only when given some, and records them', async function () {
+    const exclude = [{ x: 0, y: 0, width: 1179, height: 177 }]
+    const seen: any[] = []
+    const verdict = await compareGoldenInDir({
+      device: device('match', seen),
+      runDir: join(scratch, `run-${n++}`),
+      key: KEY,
+      golden: {},
+      goldensDir,
+      exclude
+    })
+    expect(seen[0].regions).deep.equals({ exclude })
+    expect(verdict.exclude).deep.equals(exclude)
+
+    const whole = await compare('match')
+    expect(whole.seen[0]).not.have.property('regions')
+    expect(whole.verdict).not.have.property('exclude')
   })
 
   it('writes a mismatch out to goldens-out and fails it', async function () {
@@ -448,6 +468,52 @@ describe('browserClassOf', function () {
   it('marks a Mac browser whose version it cannot read', function () {
     expect(browserClassOf('odd', size, 'mac')).equals(
       'chromium-1440x900-unknown-mac'
+    )
+  })
+})
+
+describe('the iPhone status bar box', function () {
+  /** A PNG's signature and header chunk, which hold its size. */
+  const frame = (width: number, height: number): Uint8Array => {
+    const bytes = Buffer.alloc(33)
+    bytes.writeUInt32BE(width, 16)
+    bytes.writeUInt32BE(height, 20)
+    return bytes
+  }
+
+  it('spans the top of the screen, as tall as the size of phone has it at the scale of the frame', function () {
+    expect(
+      iosStatusBarBox('ios-device-393x852-27', frame(1179, 2556))
+    ).deep.equals({ x: 0, y: 0, width: 1179, height: 177 })
+    expect(
+      iosStatusBarBox('ios-device-393x852-27', frame(1178, 2556))
+    ).deep.equals({ x: 0, y: 0, width: 1178, height: 177 })
+    expect(
+      iosStatusBarBox('ios-cloud-device-390x844-27', frame(1170, 2532))
+    ).deep.equals({ x: 0, y: 0, width: 1170, height: 141 })
+    expect(
+      iosStatusBarBox('ios-simulator-402x874-27', frame(402, 874))
+    ).deep.equals({ x: 0, y: 0, width: 402, height: 62 })
+    expect(
+      iosStatusBarBox('ios-device-428x926-27', frame(1284, 2778))
+    ).deep.equals({ x: 0, y: 0, width: 1284, height: 141 })
+  })
+
+  it('is none off iOS, and none in landscape', function () {
+    expect(
+      iosStatusBarBox('android-device-1080x2340-36', frame(1080, 2340))
+    ).equals(undefined)
+    expect(iosStatusBarBox('chromium-390x844-158', frame(390, 844))).equals(
+      undefined
+    )
+    expect(iosStatusBarBox('ios-device-393x852-27', frame(2556, 1179))).equals(
+      undefined
+    )
+  })
+
+  it('is a harness error naming the class for a size it does not know', function () {
+    expect(() => iosStatusBarBox('ios-device-1x2-27', frame(3, 6))).to.throw(
+      /no status bar height for ios-device-1x2-27/
     )
   })
 })
