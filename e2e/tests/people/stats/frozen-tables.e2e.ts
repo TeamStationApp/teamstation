@@ -215,9 +215,16 @@ export default defineHarness({
         ),
         'game rows with vs and @'
       ).equals(true)
-      for (const choice of ['Fall 2025', '2025']) {
+      // The season Fall 2025 shows its year, 2025, under its name, and on the
+      // web that is a text of its own: the year's own choice is the 2025
+      // under By year.
+      const choices = [
+        { name: 'Fall 2025', tap: { text: 'Fall 2025' } },
+        { name: '2025', tap: { text: '2025', below: { text: 'By year' } } }
+      ]
+      for (const { name: choice, tap } of choices) {
         await phone.m.tapOn({ text: 'Filter stats' })
-        await phone.m.tapOn({ text: choice })
+        await phone.m.tapOn(tap)
         await phone.m.tapOn({ text: 'Show these' })
         await sleep(1500)
         const named = (await phone.nodes()).some(n =>
