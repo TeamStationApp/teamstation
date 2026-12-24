@@ -28,7 +28,7 @@ import type {
   TeamStationClient,
   TeamSummary
 } from '../common/api'
-import { asTeamSummary } from '../common/api'
+import { asHomeLists, asTeamSummary } from '../common/api'
 import { isRefusal } from '../common/errors'
 import { GameSocket, type ScreenScope } from '../common/gameSocket'
 import type { GroupRef } from '../common/groupCreation'
@@ -270,6 +270,7 @@ import {
   OFFLINE_CREATE_MESSAGE,
   type OpenDocumentCache
 } from './sync/cachingClient'
+import { HOME_LISTS } from './sync/documentKeys'
 import { watchReachability } from './sync/reachability'
 import { leaveStalledConnections } from './sync/stalledConnections'
 import { timedRequest } from './sync/timedRequests'
@@ -1487,6 +1488,8 @@ function Shell(props: AppProps): React.ReactElement {
    */
   const [missedLink, setMissedLink] = useState<Route>()
   const lookAgain = missedLink === route && signedInAs != null
+  /** The address looked up that second time: signing out and in is no third. */
+  const lookedAgain = useRef<Route>(undefined)
 
   // A team or a division link carries only an id, and the screens want the whole
   // summary to draw a header. Resolve it on arrival, rather than landing on the
@@ -1510,13 +1513,32 @@ function Shell(props: AppProps): React.ReactElement {
     // A history move onto a division kept in the stack: nothing to resolve.
     if (stacks[tabOf(route)].some(heldDivision(route.divisionId))) return
     // Looked up again only while nothing else has been opened meanwhile.
+    if (lookedAgain.current === route) return
+    if (lookAgain) lookedAgain.current = route
     if (lookAgain && (tab !== tabOf(route) || stacks[tab].length > 0)) return
     let live = true
     resolvingLink.current = true
     const early = signedInAs == null
     const find = async (): Promise<void> => {
-      const divisions = await client.divisions({ offlineFirst: true })
-      const division = divisions.find(item => item.id === route.divisionId)
+      const linked = (item: { id: string }): boolean =>
+        item.id === route.divisionId
+      // With no signal the phone may have no list of divisions, or an old one:
+      // little else reads it. Home's own rows, stored as Home is read, open it
+      // as a tap on one does.
+      const fromHome = async (): Promise<DivisionSummary | undefined> => {
+        const home = await client.cached(HOME_LISTS, asHomeLists)
+        const row = home?.divisions.find(linked)
+        return row?.source === 'member' ? row : undefined
+      }
+      let division: DivisionSummary | undefined
+      try {
+        division =
+          (await client.divisions({ offlineFirst: true })).find(linked) ??
+          (await fromHome())
+      } catch (error: unknown) {
+        division = await fromHome()
+        if (division == null) throw error
+      }
       if (live && division != null) {
         push({ name: 'division', division, tab: route.tab, when: route.when })
       }
