@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
@@ -8,6 +8,12 @@ import { eventually, readJson } from '../../../core/readback'
 import { defineE2e, type E2eContext, type WebSession } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
 import { exists } from '../../../core/webReads'
+import {
+  type CardBox,
+  pixelsBelow,
+  shadowDepths,
+  widestApart
+} from '../../../rigs/app-shell/cardShadowLogic'
 import { clearSignInLimits, PHONE_WINDOW } from '../../../rigs/coach/coachApp'
 
 const PENDING = '/api/v1/me/notifications'
@@ -172,6 +178,99 @@ async function titleHandoff(ctx: E2eContext): Promise<void> {
   await session.close()
 }
 
+/** The end of the page: its cards from the top down, and what is below them. */
+interface PageEnd {
+  cards: CardBox[]
+  /** Where the tab bar starts and the page's content ends, from the window's top. */
+  bar: number
+  end: number
+}
+
+/** Scrolls the page to its end, and reads what is there. */
+async function toPageEnd(session: WebSession): Promise<PageEnd> {
+  return await session.web.evaluate(() => {
+    let scroller: HTMLElement | null =
+      document.querySelector('[role="heading"]')
+    while (
+      scroller !== null &&
+      !/auto|scroll/.test(getComputedStyle(scroller).overflowY)
+    )
+      scroller = scroller.parentElement
+    const page = scroller!
+    page.scrollTop = page.scrollHeight
+    const top = page.getBoundingClientRect().top - page.scrollTop
+    const rows = [
+      ...document.querySelectorAll('[data-testid^="notification-row-"]')
+    ]
+    return {
+      cards: rows
+        .map(row => {
+          const box = row.getBoundingClientRect()
+          return { left: box.left, right: box.right, bottom: box.bottom }
+        })
+        .filter(box => box.right > box.left)
+        .sort((a, b) => a.bottom - b.bottom),
+      bar: document
+        .querySelector('[data-testid="tab-bar-capsule"]')!
+        .getBoundingClientRect().top,
+      end: top + page.scrollHeight
+    }
+  })
+}
+
+/**
+ * The last card of the list shows the bottom shadow the card above it shows,
+ * in the pixels the browser drew, and the page ends one card margin over the
+ * tab bar. A row draws nothing outside its own box, so the shadow is there
+ * only while the last row holds the space below its card.
+ */
+async function lastCardShadow(ctx: E2eContext): Promise<void> {
+  await ctx.fixture('pending-history')
+  await clearSignInLimits(ctx)
+  const session = await ctx.browser(PHONE_WINDOW)
+  const { m } = session
+  await m.openLink({ link: `${ctx.stack.origin}/` })
+  await ctx.signIn('small', m)
+  await m.openLink({ link: `${ctx.stack.origin}/notifications` })
+  await eventually(async () => {
+    expect((await toPageEnd(session)).cards).has.length(3)
+  }, 30000)
+  await m.waitForAnimationToEnd()
+  // The list measures its rows as they show, which can move the page's end.
+  let found = await toPageEnd(session)
+  await eventually(async () => {
+    const was = found
+    found = await toPageEnd(session)
+    expect(found, 'the page’s end holds still').deep.equals(was)
+  })
+  const path = ctx.artifact('last-card.png')
+  await m.takeScreenshot({ path })
+  expect(await toPageEnd(session), 'as it was drawn').deep.equals(found)
+  const shot = readFileSync(path)
+  const [above, last] = found.cards
+    .slice(-2)
+    .map(card => pixelsBelow(shot, PHONE_WINDOW.width, card))
+  writeFileSync(
+    ctx.artifact('last-card.json'),
+    JSON.stringify({ ...found, above, last }, null, 2)
+  )
+  const { bottom } = found.cards[2]
+  expect(found.bar - bottom, 'the last card to the tab bar').closeTo(16, 1)
+  expect(found.end - bottom, 'the last card to the page’s end').closeTo(
+    PHONE_WINDOW.height - found.bar + 16,
+    1
+  )
+  for (const depth of shadowDepths(above))
+    expect(depth, 'the shadow of the card above').least(8)
+  for (const depth of shadowDepths(last))
+    expect(depth, 'the last card’s shadow').least(8)
+  expect(
+    widestApart(last, above),
+    'the last card’s shadow against the one above'
+  ).most(3)
+  await session.close()
+}
+
 export default defineE2e({
   id: 'app-shell/notifications/pending-history',
   title: 'Resolved history leaves Pending and the bell responsive',
@@ -198,6 +297,7 @@ export default defineE2e({
   sendsNoMail: true,
   scenarios: {
     'title-handoff': titleHandoff,
+    'last-card-shadow': lastCardShadow,
     'resolved-history': async ctx => {
       const world = await ctx.fixture('pending-history')
       const { signInTestAccount } =
