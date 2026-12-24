@@ -8544,7 +8544,16 @@ export function openApiDocument(version: string): OpenApiDocument {
             'asker, the public name in `compactName` (its format in ' +
             '`compactFormat` unless built in). `forTeam` beside `externalId` or ' +
             '`guardedBy` is 400. A team or game you cannot see is 404; one you ' +
-            'see but may not add to is 403.',
+            'see but may not add to is 403. ' +
+            'With `forSeason` instead, the answer is `{ items, nextCursor }`: ' +
+            'the people an administrator of the season’s league may add to ' +
+            'it, by name, a page at a time, each as with `forTeam`. They are ' +
+            'whoever plays or has played on a team the league owns, and ' +
+            'whoever was added to another of its seasons; not those in this ' +
+            'one already, nor a visiting team’s players. A page of a search ' +
+            'may be empty and still have a `nextCursor`. It takes `q`, ' +
+            '`after` and `limit` alone (400 beside any other filter); 403 ' +
+            'for anybody else, 404 for a season there is not.',
           security: [{ bearer: [] }],
           parameters: [
             {
@@ -8656,11 +8665,18 @@ export function openApiDocument(version: string): OpenApiDocument {
                 'With forTeam: a game the team plays in. Its division ranks players, and anybody already in it is left out.'
             },
             {
+              name: 'forSeason',
+              in: 'query',
+              schema: { type: 'string', minLength: 1 },
+              description:
+                'The league’s people who may be added to this season (`szn_`), for its administrators. Omitted: the other ways of asking.'
+            },
+            {
               name: 'q',
               in: 'query',
               schema: { type: 'string', maxLength: 100, default: '' },
               description:
-                'With hasVideo: results add optional recentVideoTeams [{id,name}], up to two teams from actual participation in accessible recordings, newest first; case-insensitive public name substring (omitted: all); never private names. With forTeam: matched as the search socket matches people, ignoring case and accents: the more words of the name you are shown it matches, the higher; a stored surname you are not shown finds nobody unless the stored first and last names are typed whole. Text with no letters or digits finds nobody. With view=directory: at most 120 characters, matched anywhere in the display name or any address, ignoring case; those whose name or an address starts with it come first, then by name; empty answers [].'
+                'With hasVideo: results add optional recentVideoTeams [{id,name}], up to two teams from actual participation in accessible recordings, newest first; case-insensitive public name substring (omitted: all); never private names. With forTeam: matched as the search socket matches people, ignoring case and accents: the more words of the name you are shown it matches, the higher; a stored surname you are not shown finds nobody unless the stored first and last names are typed whole. Text with no letters or digits finds nobody. With forSeason: every typed word must start a word of the name you are shown. With view=directory: at most 120 characters, matched anywhere in the display name or any address, ignoring case; those whose name or an address starts with it come first, then by name; empty answers [].'
             },
             {
               name: 'limit',
@@ -8672,7 +8688,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                 default: 100
               },
               description:
-                'With hasVideo: default 50, maximum 100. With forTeam: at most 100 is accepted, and the answer is at most 20; a smaller one answers fewer only beside capped=1. With view=directory: default and maximum 10.'
+                'With hasVideo: default 50, maximum 100. With forTeam: at most 100 is accepted, and the answer is at most 20; a smaller one answers fewer only beside capped=1. With forSeason: the page, 50 by default, at most 100. With view=directory: default and maximum 10.'
             },
             {
               name: 'capped',
@@ -8686,7 +8702,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'query',
               schema: { type: 'string' },
               description:
-                'With forTeam: the search has no further pages, so a request with after answers []. Installed builds send it to scroll on.'
+                'With forTeam: the search has no further pages, so a request with after answers []. Installed builds send it to scroll on. With forSeason: the `nextCursor` of the page before, with the same `q`.'
             },
             {
               name: 'guardedBy',
@@ -8700,7 +8716,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           responses: {
             200: {
               description:
-                'By externalId, in user id order; by guardedBy, by short name; by forTeam, a bare array of at most 100, nearest first. Empty when nobody matches'
+                'By externalId, in user id order; by guardedBy, by short name; by forTeam, a bare array of at most 100, nearest first; by forSeason, `{ items, nextCursor }`, by name. Empty when nobody matches'
             },
             400: errorResponse,
             401: errorResponse

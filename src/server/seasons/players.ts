@@ -1,0 +1,308 @@
+import { type Kysely, type RawBuilder, sql, type Transaction } from 'kysely'
+
+import type { SeasonPlayer, SeasonPlayerPage } from '../../common/seasons'
+import type { Actor } from '../auth/sessions'
+import type { Database } from '../db/database'
+import { readerNaming } from '../groups/playerNamePrivacy'
+import { imageUrl } from '../media/imageUrls'
+import type { SpaceSettings } from '../media/spacesHls'
+import {
+  LIVE_USER,
+  type NameAsk,
+  namePage,
+  type NameRow
+} from '../users/namePages'
+import { readerOf } from '../users/readerNames'
+
+/**
+ * Who is in a season (`szn_`): everybody who plays on a team active in one of
+ * its divisions, and everybody added straight to it (`season_players`). The
+ * two are put together as they are read, so a roster change is never copied.
+ *
+ * A person is one person however many accounts they have had: an account
+ * merged into another is followed to the one that is open, so a row under the
+ * closed account and a roster place under the open one are the same player.
+ * Only league administrators read this list (`requireSeasonAdmin`); no
+ * public read answers it, or how many are in it.
+ */
+
+/**
+ * The accounts in the season, those merged into others with the ones they
+ * became, each `(user_id, rostered, direct)`.
+ */
+function seasonAccounts(seasonId: string): RawBuilder<unknown> {
+  return sql`
+    with recursive listed(user_id, rostered, direct) as (
+      select m.user_id, true, false from divisions d
+        join division_teams dt on dt.division_id = d.id and dt.active
+        join teams t on t.id = dt.team_id and t.merged_into is null
+        join memberships m on m.team_id = t.id and m.is_player
+        where d.season_id = ${seasonId}
+      union
+      select sp.user_id, false, true from season_players sp
+        where sp.season_id = ${seasonId}
+    ),
+    followed(user_id, rostered, direct) as (
+      select user_id, rostered, direct from listed
+      union
+      select u.merged_into, f.rostered, f.direct from followed f
+        join users u on u.id = f.user_id
+        where u.merged_into is not null
+    )
+    select user_id, rostered, direct from followed`
+}
+
+/** The id of every account in the season, open or merged into another. */
+export function seasonAccountIds(seasonId: string): RawBuilder<unknown> {
+  return sql`select user_id from (${seasonAccounts(seasonId)}) accounts`
+}
+
+/**
+ * The people in the season, each once, under the account that is open: their
+ * names and picture, whether they play on a team of the season (`rostered`)
+ * and whether they were added straight to it (`direct`). `rostered: false`
+ * leaves out everybody on a team.
+ */
+export function seasonPeople(
+  seasonId: string,
+  options: { rostered?: false } = {}
+): RawBuilder<unknown> {
+  return sql`
+    select u.id, u.first_name, u.last_name, u.display_name, u.avatar_path,
+      bool_or(a.rostered) as rostered, bool_or(a.direct) as direct
+    from (${seasonAccounts(seasonId)}) a
+    join users u on u.id = a.user_id
+    where ${LIVE_USER}
+    group by u.id
+    ${options.rostered === false ? sql`having not bool_or(a.rostered)` : sql``}`
+}
+
+/**
+ * CTEs that go from each of `userIds` to its open account (`survivors`) and
+ * from there to every account that person has had (`accounts`), each beside
+ * the id it was asked by. A person whose account is closed has neither.
+ *
+ * Its cost follows the people asked about, not the size of the accounts
+ * table: each open account is looked up by its key (`offset 0` keeps the
+ * planner from reading every account instead), and merged ones by the index
+ * that holds them alone, which `merged_into is not null` names.
+ */
+function accountsOf(userIds: readonly string[]): RawBuilder<unknown> {
+  return sql`
+    risen(id, asked) as (
+      select asked, asked from unnest(${[...new Set(userIds)]}::text[]) asked
+      union
+      select u.merged_into, r.asked from risen r
+        join users u on u.id = r.id
+        where u.merged_into is not null
+    ),
+    survivors(id, asked) as (
+      select open.id, r.asked from risen r cross join lateral (
+        select u.id from users u where u.id = r.id and ${LIVE_USER} offset 0
+      ) open
+    ),
+    accounts(id, asked) as (
+      select id, asked from survivors
+      union
+      select u.id, a.asked from accounts a
+        join users u on u.merged_into = a.id
+        where u.merged_into is not null
+    )`
+}
+
+/** Which of these people are in the season, by the ids they were asked by. */
+export async function inSeason(
+  db: Kysely<Database>,
+  seasonId: string,
+  userIds: readonly string[]
+): Promise<Set<string>> {
+  if (userIds.length === 0) return new Set()
+  const { rows } = await sql<{ asked: string }>`
+    with recursive ${accountsOf(userIds)}
+    select a.asked from accounts a
+      join season_players sp on sp.user_id = a.id
+      where sp.season_id = ${seasonId}
+    union
+    select a.asked from accounts a
+      join memberships m on m.user_id = a.id and m.is_player
+      join teams t on t.id = m.team_id and t.merged_into is null
+      join division_teams dt on dt.team_id = t.id and dt.active
+      join divisions d on d.id = dt.division_id
+      where d.season_id = ${seasonId}`.execute(db)
+  return new Set(rows.map(row => row.asked))
+}
+
+/**
+ * Adds these people to the season, each under their open account, in one
+ * statement. Nothing is done for somebody who has a row already, under any
+ * account of theirs, or who has no open account. Answers the accounts added.
+ */
+export async function enrollInSeason(
+  trx: Transaction<Database>,
+  seasonId: string,
+  userIds: readonly string[]
+): Promise<string[]> {
+  if (userIds.length === 0) return []
+  const { rows } = await sql<{ user_id: string }>`
+    with recursive ${accountsOf(userIds)}
+    insert into season_players (season_id, user_id)
+      select ${seasonId}, s.id from survivors s
+        where not exists (
+          select 1 from accounts a
+            join season_players sp on sp.user_id = a.id
+            where a.asked = s.asked and sp.season_id = ${seasonId}
+        )
+      on conflict do nothing
+      returning user_id`.execute(trx)
+  return rows.map(row => row.user_id)
+}
+
+/**
+ * Takes back what `enrollInSeason` added, under every account the person has
+ * had. Whether there was a row; a place on a team of the season is not one.
+ */
+export async function removeFromSeason(
+  trx: Transaction<Database>,
+  seasonId: string,
+  userId: string
+): Promise<boolean> {
+  const { rows } = await sql`
+    with recursive ${accountsOf([userId])}
+    delete from season_players
+      where season_id = ${seasonId}
+        and user_id in (select id from accounts)
+      returning user_id`.execute(trx)
+  return rows.length > 0
+}
+
+/** The season's teams each of these people plays on, by team name. */
+async function teamsInSeason(
+  db: Kysely<Database>,
+  seasonId: string,
+  userIds: readonly string[]
+): Promise<Map<string, SeasonPlayer['teams']>> {
+  const held = new Map<string, SeasonPlayer['teams']>()
+  if (userIds.length === 0) return held
+  const { rows } = await sql<{
+    asked: string
+    id: string
+    name: string
+    division: string
+  }>`
+    with recursive ${accountsOf(userIds)}
+    select distinct a.asked, t.id, t.name, d.name as division from accounts a
+      join memberships m on m.user_id = a.id and m.is_player
+      join teams t on t.id = m.team_id and t.merged_into is null
+      join division_teams dt on dt.team_id = t.id and dt.active
+      join divisions d on d.id = dt.division_id
+      where d.season_id = ${seasonId}
+      order by t.name, division, t.id`.execute(db)
+  for (const { asked, id, name, division } of rows)
+    held.set(asked, [...(held.get(asked) ?? []), { id, name, division }])
+  return held
+}
+
+interface PlayerRow extends NameRow {
+  avatar_path: string | null
+  direct: boolean
+}
+
+/**
+ * Whom of the people a season's lists show a league's administrator reads in
+ * full: everybody, so that they can tell two players apart, also one on none
+ * of the league's teams. Both lists (`seasonPlayerPage`, `seasonCandidates`)
+ * are for those administrators alone, and this is the one place that says
+ * so: `undefined` would leave it to whom they may read in full anywhere
+ * (`mayViewFullNames`). A machine, and a read whose names go to a model,
+ * still read short names (`fullNamesFor`).
+ */
+export function adminReadsInFull(userIds: string[]): string[] | undefined {
+  return userIds
+}
+
+/**
+ * A page of the season's players by name, each once, with the season's teams
+ * they play on and whether they were added straight to it. The first page of
+ * the whole list says how many there are; a search does not.
+ */
+export async function seasonPlayerPage(
+  db: Kysely<Database>,
+  actor: Actor,
+  space: SpaceSettings | null,
+  seasonId: string,
+  ask: NameAsk
+): Promise<SeasonPlayerPage> {
+  const page = await namePage<PlayerRow>(
+    db,
+    readerOf(actor),
+    seasonPeople(seasonId),
+    ask,
+    adminReadsInFull
+  )
+  const teams = await teamsInSeason(
+    db,
+    seasonId,
+    page.rows.map(row => row.id)
+  )
+  return {
+    items: page.rows.map(row => ({
+      userId: row.id,
+      name: page.naming.names.get(row.id) ?? '',
+      avatarUrl: space == null ? null : imageUrl(space, row.avatar_path),
+      teams: teams.get(row.id) ?? [],
+      added: row.direct
+    })),
+    nextCursor: page.nextCursor,
+    prevCursor: null,
+    anchorId: null,
+    counts: null,
+    total: page.total
+  }
+}
+
+/** One player of the season as its list shows them, by an id of theirs. */
+export async function seasonPlayer(
+  db: Kysely<Database>,
+  actor: Actor,
+  space: SpaceSettings | null,
+  seasonId: string,
+  userId: string
+): Promise<SeasonPlayer | undefined> {
+  const { rows } = await sql<{
+    id: string
+    first_name: string | null
+    last_name: string | null
+    display_name: string
+    avatar_path: string | null
+    added: boolean
+  }>`
+    with recursive ${accountsOf([userId])}
+    select u.id, u.first_name, u.last_name, u.display_name, u.avatar_path,
+      exists (
+        select 1 from season_players sp
+          where sp.season_id = ${seasonId}
+            and sp.user_id in (select id from accounts)
+      ) as added
+      from survivors s join users u on u.id = s.id`.execute(db)
+  if (rows.length === 0) return undefined
+  const [row] = rows
+  const person = {
+    id: row.id,
+    firstName: row.first_name,
+    lastName: row.last_name,
+    displayName: row.display_name
+  }
+  const [{ names }, teams] = await Promise.all([
+    readerNaming(db, [{ person }], readerOf(actor), {
+      readsFull: adminReadsInFull([row.id])
+    }),
+    teamsInSeason(db, seasonId, [row.id])
+  ])
+  return {
+    userId: row.id,
+    name: names.get(row.id) ?? '',
+    avatarUrl: space == null ? null : imageUrl(space, row.avatar_path),
+    teams: teams.get(row.id) ?? [],
+    added: row.added
+  }
+}

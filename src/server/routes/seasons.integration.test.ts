@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { asArray, asObject } from 'cleaners'
 import { sql } from 'kysely'
-import { after, before, describe, it } from 'mocha'
+import { after, before, beforeEach, describe, it } from 'mocha'
 import { Client } from 'pg'
 
 import { TeamStationClient } from '../../common/api'
@@ -10,7 +10,10 @@ import { asPublicGroup } from '../../common/publicGroups'
 import {
   asSeasonDetail,
   asSeasonPage,
-  type SeasonDetail
+  asSeasonPlayer,
+  asSeasonPlayerPage,
+  type SeasonDetail,
+  type SeasonPlayer
 } from '../../common/seasons'
 import { userIdOfGumbo } from '../../common/userId'
 import { testDatabaseUrlOf } from '../../migrate/testDatabase'
@@ -19,6 +22,9 @@ import {
   type GroupFixture,
   groupFixture
 } from '../../test/groupFixtures'
+import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { createSession } from '../auth/sessions'
+import { searchOnce } from '../search/engine'
 import { SCREEN_SCOPES_CHANNEL } from '../socket/syncRevision'
 import { groupRoutes } from './groups'
 import { seasonRoutes } from './seasons'
@@ -1315,5 +1321,349 @@ describe('a league’s seasons', function () {
     expect(await status('DELETE', `/seasons/${season.id}`)).equals(204)
     expect(heard.filter(payload => payload.mark == null)).deep.equals([])
     expect(await notedDivisions()).deep.equals([])
+  })
+
+  describe('its players', () => {
+    let spring: string
+    let client: TeamStationClient
+    /** Another season of the league, whose added people the league knows. */
+    let fall: string
+    const id = userIdOfGumbo
+    const players = (userId?: string): string =>
+      `/seasons/${spring}/players${userId == null ? '' : `/${userId}`}`
+    const list = async (query = ''): Promise<SeasonPlayer[]> => {
+      const response = await call('GET', `${players()}${query}`)
+      expect(response.status).equals(200)
+      return asSeasonPlayerPage(await response.json()).items
+    }
+    const rows = async (seasonId = spring): Promise<string[]> =>
+      (
+        await f.h.db
+          .selectFrom('season_players')
+          .select('user_id')
+          .where('season_id', '=', seasonId)
+          .orderBy('user_id')
+          .execute()
+      ).map(row => row.user_id)
+    const post = async (userId: string): Promise<number> =>
+      await status('POST', players(), { userId })
+    const inFall = async (userIds: string[]): Promise<void> => {
+      await f.h.db
+        .insertInto('season_players')
+        .values(userIds.map(userId => ({ season_id: fall, user_id: userId })))
+        .execute()
+    }
+    const person = async (
+      gumbo: number,
+      display: string,
+      extra: Record<string, unknown> = {}
+    ): Promise<string> => {
+      const [first, ...last] = display.split(' ')
+      await insertFixtureUsers(f.h.db, {
+        id: gumbo,
+        display_name: display,
+        first_name: first,
+        last_name: last.join(' '),
+        login_enabled: false,
+        ...extra
+      })
+      return id(gumbo)
+    }
+    const play = async (userId: string): Promise<void> => {
+      await f.h.db
+        .insertInto('memberships')
+        .values({
+          id: makeId('membership'),
+          user_id: userId,
+          team_id: f.teamA,
+          is_player: true
+        })
+        .execute()
+    }
+
+    before(async function () {
+      spring = (await seasonOf(f.divisionA))!
+      fall = (await makeSeason('Demo Later', '2036-09-01', '2036-11-30')).id
+      client = new TeamStationClient({
+        baseUrl: `${f.h.origin}/api/v1`,
+        token: f.h.tokens.get(101)!
+      })
+      await f.h.db
+        .insertInto('division_teams')
+        .values({ division_id: f.divisionA, team_id: f.teamA })
+        .onConflict(oc => oc.doNothing())
+        .execute()
+    })
+    beforeEach(async function () {
+      await f.h.db.deleteFrom('season_players').execute()
+    })
+
+    it('adds somebody the league knows, once, under the account that is open', async function () {
+      const open = await person(3101, 'Mookie Betts')
+      const closed = await person(3102, 'Mookie Bets', { merged_into: open })
+      const stranger = await person(3103, 'Mike Trout')
+      expect(await post(stranger)).equals(404)
+      expect(await post('usr_nobody')).equals(400)
+      expect(await post(id(3199))).equals(404)
+      expect(await rows()).deep.equals([])
+      await inFall([closed])
+
+      const candidates = await client.seasonCandidates(spring)
+      expect(candidates.items.map(row => row.userId)).includes(open)
+      const made = await call('POST', players(), { userId: closed })
+      expect(made.status).equals(201)
+      expect(asSeasonPlayer(await made.json())).deep.equals({
+        userId: open,
+        name: 'Mookie Betts',
+        avatarUrl: null,
+        teams: [],
+        added: true
+      })
+      expect(await post(open)).equals(200)
+      expect(await post(closed)).equals(200)
+      expect(await rows()).deep.equals([open])
+      expect((await list()).map(row => row.userId)).deep.equals([open])
+      expect(
+        (await client.seasonCandidates(spring, { q: 'mook' })).items
+      ).deep.equals([])
+    })
+
+    it('adds somebody there only through a roster, who stays listed when that is taken back', async function () {
+      const plays = await person(3111, 'Aaron Judge')
+      await play(plays)
+      const [before] = await list('?q=aaron')
+      expect(before).deep.include({ userId: plays, added: false })
+      expect(before.teams).deep.equals([
+        { id: f.teamA, name: 'Demo Hawks', division: 'Demo Regular' }
+      ])
+      const refused = await call('DELETE', players(plays))
+      expect(refused.status).equals(409)
+      expect(await message(refused)).equals(
+        'Remove them from their team instead'
+      )
+      expect(await post(plays)).equals(201)
+      expect((await list('?q=aaron'))[0].added).equals(true)
+      await client.removeSeasonPlayer(spring, plays)
+      expect((await list('?q=aaron'))[0].added).equals(false)
+    })
+
+    it('removes every account’s row, and again does nothing', async function () {
+      const open = await person(3121, 'Juan Soto')
+      const closed = await person(3122, 'Juan Sotto', { merged_into: open })
+      await f.h.db
+        .insertInto('season_players')
+        .values(
+          [open, closed].map(userId => ({
+            season_id: spring,
+            user_id: userId
+          }))
+        )
+        .execute()
+      expect(await status('DELETE', players(open))).equals(204)
+      expect(await rows()).deep.equals([])
+      expect(await status('DELETE', players(open))).equals(204)
+      expect(await status('DELETE', players('usr_nobody'))).equals(204)
+    })
+
+    it('reads pages through the client, and refuses what it does not take', async function () {
+      const added = [
+        await person(3131, 'Bobby Witt'),
+        await person(3132, 'Bobby Wittier')
+      ]
+      await inFall(added)
+      for (const userId of added)
+        expect((await client.addSeasonPlayer(spring, userId)).added).equals(
+          true
+        )
+      const first = await client.seasonPlayers(spring, { q: 'bobby', limit: 1 })
+      expect(first.items.map(row => row.userId)).deep.equals([added[0]])
+      const second = await client.seasonPlayers(spring, {
+        q: 'bobby',
+        limit: 1,
+        cursor: first.nextCursor!
+      })
+      expect(second.items.map(row => row.userId)).deep.equals([added[1]])
+      expect(second.nextCursor).equals(null)
+      expect((await client.seasonPlayers(spring)).total).at.least(2)
+      await f.h.db
+        .deleteFrom('season_players')
+        .where('season_id', '=', spring)
+        .execute()
+      const offered = await client.seasonCandidates(spring, {
+        q: 'bobby',
+        limit: 1
+      })
+      expect(offered.items).length(1)
+      expect(
+        (
+          await client.seasonCandidates(spring, {
+            q: 'bobby',
+            limit: 1,
+            after: offered.nextCursor!
+          })
+        ).items.map(row => row.userId)
+      ).deep.equals([added[1]])
+      for (const query of ['?limit=0', '?cursor=x', '?after=x', '?q=a&q=b'])
+        expect(await status('GET', `${players()}${query}`), query).equals(400)
+      for (const query of ['&forTeam=x', '&externalId=1', '&hasVideo=1'])
+        expect(
+          await status('GET', `/users?forSeason=${spring}${query}`),
+          query
+        ).equals(400)
+      for (const [method, path] of [
+        ['GET', '/seasons/szn_none/players'],
+        ['POST', '/seasons/szn_none/players'],
+        ['DELETE', `/seasons/szn_none/players/${added[0]}`],
+        ['GET', '/users?forSeason=szn_none']
+      ])
+        expect(
+          await status(
+            method,
+            path,
+            method === 'POST' ? { userId: added[0] } : undefined
+          ),
+          `${method} ${path}`
+        ).equals(404)
+    })
+
+    it('leaves no row and no error when the season goes beside an add', async function () {
+      const added = await person(3141, 'Gerrit Cole')
+      await inFall([added])
+      for (let round = 0; round < 5; round++) {
+        const going = await makeSeason('Demo Going', '2037-03-01', '2037-05-31')
+        const [add, remove] = await Promise.all([
+          status('POST', `/seasons/${going.id}/players`, { userId: added }),
+          status('DELETE', `/seasons/${going.id}`)
+        ])
+        expect([201, 404]).includes(add)
+        expect(remove).equals(204)
+        expect(await rows(going.id)).deep.equals([])
+      }
+    })
+
+    it('who may read a season’s players: its league’s administrators, and nobody else hears of them or how many', async function () {
+      const child = await person(3151, 'Satchel Paige')
+      const only = await person(3152, 'Rickey Henderson')
+      const plays = await person(3153, 'Cal Ripken', {
+        login_enabled: true
+      })
+      await play(child)
+      await play(plays)
+      await f.h.db
+        .insertInto('user_links')
+        .values({
+          id: makeId('userLink'),
+          user_id: id(106),
+          related_user_id: child,
+          kind: 'guardian'
+        })
+        .execute()
+      await f.h.db
+        .insertInto('scope_roles')
+        .values({
+          id: makeId('scopeRole'),
+          user_id: id(103),
+          scope_type: 'team',
+          scope_id: f.teamA,
+          role: 'coach',
+          granted_by: id(101)
+        })
+        .execute()
+      f.h.tokens.set(
+        3153,
+        (await createSession(f.h.db, plays, 'season-players')).token
+      )
+      const readers: Array<[string, number | null]> = [
+        ['signed out', null],
+        ['a parent', 106],
+        ['a player in the season', 3153],
+        ['a coach', 103],
+        ['an admin of one of its divisions', 104],
+        ['another league’s admin', 102]
+      ]
+      const asked = [
+        `/seasons/${spring}`,
+        `/seasons?league=${f.leagueA}`,
+        `/leagues/${f.leagueA}`,
+        `/leagues/${f.leagueA}/people`,
+        `/divisions/${f.divisionA}`,
+        `/divisions/${f.divisionA}/people`,
+        `/divisions?view=public&league=${f.leagueA}`,
+        `/divisions`,
+        `/teams/${f.teamA}`,
+        `/teams?division=${f.divisionA}`,
+        `/users?forTeam=${f.teamA}`
+      ]
+      const everything = async (): Promise<Map<string, string>> => {
+        const held = new Map<string, string>()
+        for (const [reader, user] of readers) {
+          for (const path of asked) {
+            const response = await call('GET', path, undefined, user)
+            held.set(
+              `${reader} ${path}`,
+              // A picture's link is signed for the second it is read in.
+              `${response.status} ${(await response.text()).replace(
+                /X-Amz-(Date|Signature)=\w+/g,
+                'X-Amz-$1='
+              )}`
+            )
+          }
+          for (const text of ['rickey', 'henderson', 'Demo Regular'])
+            held.set(
+              `${reader} search ${text}`,
+              JSON.stringify(
+                (
+                  await searchOnce(
+                    f.h.db,
+                    user == null
+                      ? null
+                      : { userId: id(user), isAdmin: false, scopes: [] },
+                    { text, location: null, mode: 'all' },
+                    {
+                      space: f.h.space,
+                      jevBaseUrl: 'http://jev.example.test'
+                    }
+                  )
+                ).results
+              )
+            )
+        }
+        return held
+      }
+      const before = await everything()
+      await forgetHeard()
+      await inFall([only])
+      expect(await post(only)).equals(201)
+      const more: string[] = []
+      for (let i = 0; i < 20; i++)
+        more.push(await person(3160 + i, `Ozzie Smith${i}`))
+      await inFall(more)
+      for (const userId of more) expect(await post(userId)).equals(201)
+      expect(await status('DELETE', players(more[0]))).equals(204)
+      // No screen is told that they came or went.
+      expect(await notedDivisions()).deep.equals([])
+
+      const now = await everything()
+      expect(now.size).equals(before.size)
+      for (const [read, answer] of now) {
+        expect(answer === before.get(read), `${read} is as it was`).equals(true)
+        for (const secret of ['Rickey', 'Ozzie', only, more[1]])
+          expect(answer.includes(secret), `${read}: ${secret}`).equals(false)
+      }
+      for (const [reader, user] of readers)
+        for (const [method, path, body] of [
+          ['GET', players(), undefined],
+          ['POST', players(), { userId: only }],
+          ['DELETE', players(only), undefined],
+          ['GET', `/users?forSeason=${spring}`, undefined]
+        ] as const) {
+          const refused = await call(method, path, body, user)
+          expect(refused.status, `${reader} ${method} ${path}`).equals(
+            user == null ? 401 : 403
+          )
+          expect(await refused.text()).not.includes('Rickey')
+        }
+      expect(await rows()).includes(only)
+    })
   })
 })
