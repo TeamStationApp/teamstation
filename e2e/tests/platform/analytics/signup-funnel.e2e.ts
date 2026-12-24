@@ -76,7 +76,10 @@ async function tapIfShown(m: any, text: string, timeout = 3000): Promise<void> {
  * keyboard that is up is hidden first (only one that is up: with none,
  * Android's hide is Back, which leaves the screen), as `signIn.ts` does.
  * `byButton` taps the lowest button so labelled by its point, for a label
- * the screen also gives a title.
+ * the screen also gives a title. An iPhone with iOS 27 can take that tap
+ * with the number pad up and send nothing (E14's run: the code typed, the
+ * button's centre tapped, the screen unchanged), so when `next` is still
+ * not up the keyboard's own Go is pressed, which submits the field.
  */
 async function send(
   m: any,
@@ -99,6 +102,12 @@ async function send(
     ? lowestButton((await m.hierarchy()) as TreeNode, label)
     : undefined
   await m.tapOn(point == null ? { text: label } : { point })
+  if (
+    byButton &&
+    !(await shows(m, next, 5000)) &&
+    (await shows(m, '^Go$', 1000))
+  )
+    await m.tapOn({ text: '^Go$' })
 }
 
 /** The stack's control routes, or blocked: the checks read its database. */
