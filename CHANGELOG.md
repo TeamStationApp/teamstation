@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- fixed: Tests: `playback/game-clock/angles-and-dropouts` starts its second synthetic camera two minutes after the first on a test server that encodes one camera at a time: when the server plans the second camera's start later than asked, both are asked for again with a lead long enough for both
 - changed: Scoring in a phone's browser: the "Rotate to portrait to continue scoring." cover fades in when the phone is turned sideways and out when it is turned back, instead of appearing and vanishing at once; with Reduce Motion on, its card no longer grows and shrinks as it fades
 - fixed: Scoring in a phone's browser: typing with the phone upright no longer brings up "Rotate to portrait to continue scoring."; turning the phone sideways still does, and puts the keyboard away with the typed text kept
 - fixed: Tests: the e2e harness mail tests give the mail up to 10 s to arrive instead of 5 ms, so they no longer fail on a busy test machine

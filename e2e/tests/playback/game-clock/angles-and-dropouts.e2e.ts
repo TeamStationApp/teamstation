@@ -392,6 +392,72 @@ async function atTimes(
   }
 }
 
+/** How late a synthetic B may be planned past A's T0 + `B_START_SEC`, in ms. */
+const B_SLIP_MS = 1000
+/** How many times the two synthetic cameras are asked for before the run gives up. */
+const PAIR_TRIES = 3
+/** Seconds of A's lead to spare when the pair is asked for again. */
+const PAIR_SPARE_SEC = 10
+
+/** Angle A, the synthetic camera from T0 to the end, with its cut; `lead` in seconds when given. */
+async function broadcastA(
+  stack: BoardStack,
+  camA: Camera,
+  lead?: number
+): Promise<Show> {
+  return await broadcast(stack, camA, {
+    stamped: true,
+    duration: END_SEC,
+    outages: [A_CUT],
+    ...(lead == null ? {} : { lead })
+  })
+}
+
+/**
+ * Angle A and a synthetic angle B starting `B_START_SEC` after it. The
+ * stack's encode queue fixes a broadcast's T0 before its encode starts, and
+ * on a stack with one encode slot it plans B's encode after A's, so B's T0
+ * can fall later than asked. Then both are taken off the queue and asked
+ * for again, A's lead now long enough for the two encodes as the queue just
+ * planned them.
+ */
+async function broadcastPair(
+  stack: BoardStack,
+  camA: Camera,
+  camB: Camera,
+  checks: Checks
+): Promise<{ showA: Show; showB: Show }> {
+  let lead: number | undefined
+  for (let tries = 1; ; tries++) {
+    const asked = Date.now()
+    const showA = await broadcastA(stack, camA, lead)
+    const showB = await broadcast(stack, camB, {
+      stamped: true,
+      duration: END_SEC - B_START_SEC,
+      outages: [
+        { at: KILL.at - B_START_SEC, seconds: SYNTHETIC_KILL_SEC },
+        { at: NET_CUT.at - B_START_SEC, seconds: NET_CUT.seconds }
+      ],
+      lead: Math.ceil((showA.t0 + B_START_SEC * 1000 - Date.now()) / 1000)
+    })
+    const slipMs = showB.t0 - (showA.t0 + B_START_SEC * 1000)
+    if (slipMs <= B_SLIP_MS) return { showA, showB }
+    await stack.media.broadcastStop(showA.id)
+    await stack.media.broadcastStop(showB.id)
+    if (tries >= PAIR_TRIES) {
+      throw new Error(
+        `the stack's encode queue planned B ${slipMs} ms after A's T0 + ${B_START_SEC} s on each of ${tries} tries`
+      )
+    }
+    lead =
+      Math.ceil((showB.t0 - B_START_SEC * 1000 - asked) / 1000) + PAIR_SPARE_SEC
+    checks.note(
+      'B planned late: both asked again',
+      `${(slipMs / 1000).toFixed(1)} s late; A's lead now ${lead} s`
+    )
+  }
+}
+
 /**
  * The recording: angle A and angle B (synthetic, or the phone), game L
  * scored play by play with radar readings, every camera ended and packed
@@ -408,34 +474,22 @@ async function record(
   const phoneKit = phone ? await publishingPhone(ctx, stack, gameId) : null
   const publisher = phoneKit?.publisher ?? null
   const camA = await camera(stack, gameId, ANGLE_A)
-  const showA = await broadcast(stack, camA, {
-    stamped: true,
-    duration: END_SEC,
-    outages: [A_CUT]
-  })
+  const camB: Camera | null = phone
+    ? null
+    : await camera(stack, gameId, ANGLE_B)
+  const { showA, showB } =
+    camB == null
+      ? { showA: await broadcastA(stack, camA), showB: null }
+      : await broadcastPair(stack, camA, camB, checks)
   const t0 = showA.t0
   const zeroMs = t0 + ZERO_SEC * 1000
   checks.note('T0, angle A’s first picture', iso(t0))
+  if (showB != null) checks.note('angle B’s first picture', iso(showB.t0))
   // Zero on the game clock: the game's start time, for every game of the world.
   await sql('update games set start_at = $1 where id = any($2)', [
     new Date(zeroMs).toISOString(),
     games
   ])
-  let camB: Camera | null = null
-  let showB: Show | null = null
-  if (!phone) {
-    camB = await camera(stack, gameId, ANGLE_B)
-    showB = await broadcast(stack, camB, {
-      stamped: true,
-      duration: END_SEC - B_START_SEC,
-      outages: [
-        { at: KILL.at - B_START_SEC, seconds: SYNTHETIC_KILL_SEC },
-        { at: NET_CUT.at - B_START_SEC, seconds: NET_CUT.seconds }
-      ],
-      lead: Math.ceil((t0 + B_START_SEC * 1000 - Date.now()) / 1000)
-    })
-    checks.note('angle B’s first picture', iso(showB.t0))
-  }
 
   const session = await scorer(stack, gameId)
   const setup = setupOf(session.state)
