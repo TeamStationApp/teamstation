@@ -1,4 +1,5 @@
 import { expect } from 'chai'
+import { sql } from 'kysely'
 import { after, afterEach, before, describe, it } from 'mocha'
 
 import { TeamStationClient } from '../../common/api'
@@ -36,6 +37,9 @@ import {
 import { UMPIRE_TEST_NOW, umpireFixture } from '../../test/umpireFixture'
 import { seedUmpireCounts } from '../../test/umpireTypes'
 import { now } from '../clock'
+import { groupDetail } from '../groups/publicSummary'
+import { scheduleSetup } from '../scheduler/setup'
+import { leagueDivisionGroups, seasonDetail } from '../seasons/seasons'
 import { readerOf } from '../users/readerNames'
 import { umpireIdentity, umpireIsPlaying } from './context'
 import {
@@ -1304,8 +1308,22 @@ describe('umpire schedule sort (#348)', function () {
     'division,certification',
     '-date,divisionPriority'
   ]
+  // Each division's start date, as the database holds it now.
+  const startsOn = async (): Promise<Record<string, string>> =>
+    Object.fromEntries(
+      (
+        await f.h.db
+          .selectFrom('divisions')
+          .select('id')
+          .select(sql<string>`to_char(starts_on, 'YYYY-MM-DD')`.as('startsOn'))
+          .where('league_id', '=', f.leagueA)
+          .execute()
+      ).map(row => [row.id, row.startsOn])
+    )
+  let starts: Record<string, string> = {}
   // The rows the server answers, in the order the common comparator gives
-  // their keys, read from each row, its division's priority and its day.
+  // their keys, read from each row, its division's priority and start date,
+  // and its day.
   const expected = (
     rows: UmpireGameRow[],
     sort: UmpireSortKey[],
@@ -1320,6 +1338,7 @@ describe('umpire schedule sort (#348)', function () {
         divisionId: row.divisionId,
         divisionName: row.divisionName,
         divisionPriority: priorities[row.divisionId] ?? null,
+        divisionStartsOn: starts[row.divisionId] ?? null,
         levelName: row.levelName
       }))
       .sort(umpireRowOrder(sort))
@@ -1403,6 +1422,7 @@ describe('umpire schedule sort (#348)', function () {
         game('gam_sort_late', fall, '2027-04-06T06:30:00Z')
       ] as any)
       .execute()
+    starts = await startsOn()
   })
   after(async () => {
     if (old == null) delete process.env.TS_UMPIRE_NOW
@@ -1555,6 +1575,152 @@ describe('umpire schedule sort (#348)', function () {
       )
     } finally {
       await f.h.db.deleteFrom('division_umpire_priorities').execute()
+    }
+  })
+
+  it('orders divisions with no position by start date under Division 1→9 and 9→1, page after page', async () => {
+    // Fall Minors started a year before Demo Regular, and neither has a
+    // position: Demo Regular, the newer, comes first, Fall Minors first the
+    // other way.
+    await f.h.db
+      .updateTable('divisions')
+      .set({ starts_on: '2026-03-01' })
+      .where('id', '=', fall)
+      .execute()
+    starts = await startsOn()
+    try {
+      expect(starts[fall]).equals('2026-03-01')
+      expect(starts[f.divisionA]).equals('2027-03-01')
+      const first = await read('&sort=divisionPriority')
+      expect(first.games[0].divisionName).equals('Demo Regular')
+      expect(first.games.at(-1).divisionName).equals('Fall Minors')
+      expect(ids(first.games)).deep.equals(
+        expected(first.games, ['divisionPriority'], {})
+      )
+      expect(await walk('&sort=divisionPriority&paged=1&limit=4')).deep.equals(
+        ids(first.games)
+      )
+      const last = await read('&sort=-divisionPriority')
+      expect(last.games[0].divisionName).equals('Fall Minors')
+      expect(ids(last.games)).deep.equals(
+        expected(last.games, ['-divisionPriority'], {})
+      )
+      expect(await walk('&sort=-divisionPriority&paged=1&limit=4')).deep.equals(
+        ids(last.games)
+      )
+    } finally {
+      await f.h.db
+        .updateTable('divisions')
+        .set({ starts_on: '2027-03-01' })
+        .where('id', '=', fall)
+        .execute()
+      starts = await startsOn()
+    }
+  })
+
+  it('lists 8U, 10U, 12U and Majors of one start date in that order on every read', async () => {
+    const db = f.h.db
+    const season = 'szn_1111111111111112'
+    const names = ['8U', '10U', '12U', 'Majors']
+    const idOf = (name: string): string => `sea_sort_${name.toLowerCase()}`
+    const all = names.map(idOf)
+    const dates = {
+      starts_on: '2027-03-15',
+      ends_on: '2027-05-31',
+      timezone: 'UTC'
+    }
+    await db
+      .insertInto('seasons')
+      .values({
+        id: season,
+        league_id: f.leagueA,
+        name: 'Sort Spring',
+        ...dates
+      })
+      .execute()
+    // Made in another order than the one they are listed in.
+    for (const name of ['Majors', '10U', '8U', '12U']) {
+      await db
+        .insertInto('divisions')
+        .values({
+          id: idOf(name),
+          league_id: f.leagueA,
+          season_id: season,
+          name,
+          year: 2027,
+          ...dates
+        })
+        .execute()
+      await db
+        .insertInto('division_umpire_requirements')
+        .values({ division_id: idOf(name), level_id: 'ulv_sort_minors' })
+        .execute()
+      await seedUmpireCounts(db, idOf(name))
+    }
+    await db
+      .insertInto('games')
+      .values(
+        all.flatMap(id =>
+          [8, 9].map(day => ({
+            id: `gam_${id}_${day}`,
+            home_team_id: f.teamA,
+            away_team_id: f.teamB,
+            division_id: id,
+            start_at: new Date(`2027-04-0${day}T18:00:00Z`),
+            timezone: 'America/Los_Angeles',
+            status: 'scheduled'
+          }))
+        ) as any
+      )
+      .execute()
+    const ours = (rows: Array<{ id: string }>): string[] =>
+      ids(rows).filter(id => all.includes(id))
+    try {
+      // Umpire requirements, the Season screen, the League page and Add
+      // existing division, and the Auto-Scheduler.
+      const response = await f.h.request(
+        'GET',
+        `/leagues/${f.leagueA}/umpire-requirements`,
+        undefined,
+        101
+      )
+      expect(response.status).equals(200)
+      expect(
+        ours((await response.json()).divisions),
+        'requirements'
+      ).deep.equals(all)
+      const league = { kind: 'league' as const, id: f.leagueA }
+      expect(
+        ours((await seasonDetail(db, f.h.space, season)).divisions),
+        'season'
+      ).deep.equals(all)
+      expect(
+        ours((await groupDetail(db, league, f.h.space)).children),
+        'league'
+      ).deep.equals(all)
+      expect(
+        ours(await leagueDivisionGroups(db, f.h.space, f.leagueA)),
+        'existing'
+      ).deep.equals(all)
+      expect(
+        ours((await scheduleSetup(db, f.leagueA)).divisions),
+        'setup'
+      ).deep.equals(all)
+      // The umpire schedule, whole and a page at a time.
+      const games = all.flatMap(id => [`gam_${id}_8`, `gam_${id}_9`])
+      const whole = await read('&sort=divisionPriority')
+      expect(ids(whole.games).filter(id => games.includes(id))).deep.equals(
+        games
+      )
+      for (const limit of [1, 3])
+        expect(
+          await walk(`&sort=divisionPriority&paged=1&limit=${limit}`),
+          `pages of ${limit}`
+        ).deep.equals(ids(whole.games))
+    } finally {
+      await db.deleteFrom('games').where('division_id', 'in', all).execute()
+      await db.deleteFrom('divisions').where('id', 'in', all).execute()
+      await db.deleteFrom('seasons').where('id', '=', season).execute()
     }
   })
 

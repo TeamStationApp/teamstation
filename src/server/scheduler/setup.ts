@@ -22,6 +22,7 @@ import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { type Clock, realClock } from '../groups/requests'
+import { orderDivisions } from '../seasons/order'
 import { divisionParticipants } from '../stats/divisionTeams'
 import { byVenueSql } from '../venues/mainFields'
 import { claimCounts, leagueNames } from '../venues/ownership'
@@ -597,23 +598,21 @@ export async function scheduleSetup(
     ])
     .where('league_id', '=', leagueId)
     .executeTakeFirst()
-  const divisions = await db
-    .selectFrom('divisions')
-    .select([
-      'id',
-      'name',
-      'year',
-      'timezone',
-      'league_id',
-      'starts_on',
-      'ends_on'
-    ])
-    .where('league_id', '=', leagueId)
-    .orderBy('starts_on', 'desc')
-    .orderBy('year', 'desc')
-    .orderBy('name')
-    .orderBy('id')
-    .execute()
+  const divisions = orderDivisions(
+    await db
+      .selectFrom('divisions')
+      .select([
+        'id',
+        'name',
+        'year',
+        'timezone',
+        'league_id',
+        'starts_on',
+        'ends_on'
+      ])
+      .where('league_id', '=', leagueId)
+      .execute()
+  )
   const settings = await settingsOf(db, divisions)
   const divisionIds = (chosen?.division_ids ?? []).filter(id =>
     divisions.some(division => division.id === id)

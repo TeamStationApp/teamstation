@@ -55,22 +55,60 @@ describe('a league page lists its divisions, its teams and where they play', fun
       detail.teamDivisions.some(row => row.teamId === 'tem_kept_demo')
     ).equals(false)
   })
-  it("carries each of its divisions' seasons, for the chips that name them", async () => {
-    const { season_id: season } = await f.h.db
-      .selectFrom('divisions')
-      .select('season_id')
-      .where('id', '=', f.divisionA)
-      .executeTakeFirstOrThrow()
+  it('counts every team that plays in each of its divisions, another league’s too', async () => {
+    const counts = async (): Promise<Record<string, number>> =>
+      Object.fromEntries(
+        asGroupDetail(
+          await (
+            await f.h.request('GET', `/leagues/${f.leagueA}`, undefined, null)
+          ).json()
+        ).divisionTeams!.map(row => [row.divisionId, row.teams])
+      )
+    const before = (await counts())[f.playoffs] ?? 0
+    const visiting = { team_id: f.teamB, division_id: f.playoffs }
+    await f.h.db.insertInto('division_teams').values(visiting).execute()
+    expect((await counts())[f.playoffs]).equals(before + 1)
+    // One that has left is not counted.
     await f.h.db
-      .updateTable('seasons')
-      .set({ name: 'Spring 2027' })
-      .where('id', '=', season!)
+      .updateTable('division_teams')
+      .set({ active: false })
+      .where('team_id', '=', visiting.team_id)
+      .where('division_id', '=', visiting.division_id)
       .execute()
-    // Demo Playoffs joins Demo Regular's season.
+    expect((await counts())[f.playoffs] ?? 0).equals(before)
+    await f.h.db
+      .deleteFrom('division_teams')
+      .where('team_id', '=', visiting.team_id)
+      .where('division_id', '=', visiting.division_id)
+      .execute()
+  })
+  it("carries each of its divisions' seasons, for the chips that name them", async () => {
+    // Made in no season, a league division carries none.
+    const before = asGroupDetail(
+      await (
+        await f.h.request('GET', `/leagues/${f.leagueA}`, undefined, null)
+      ).json()
+    )
+    for (const child of before.children.filter(one => one.kind === 'division'))
+      expect(child.season, child.id).equals(null)
+    // League A's administrators put Demo Regular and Demo Playoffs in one
+    // season.
+    const season = 'szn_league_spring'
+    await f.h.db
+      .insertInto('seasons')
+      .values({
+        id: season,
+        league_id: f.leagueA,
+        name: 'Spring 2027',
+        starts_on: '2027-03-01',
+        ends_on: '2027-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
     await f.h.db
       .updateTable('divisions')
       .set({ season_id: season })
-      .where('id', '=', f.playoffs)
+      .where('id', 'in', [f.divisionA, f.playoffs])
       .execute()
     const detail = asGroupDetail(
       await (

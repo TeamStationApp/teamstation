@@ -10,20 +10,27 @@ describe('one division per team per season when a request is accepted', function
   let f: GroupFixture
   beforeEach(async () => {
     f = await groupFixture()
-    // Demo Eagles play in Demo Regular, and Demo Playoffs shares its season.
+    // Demo Eagles play in Demo Regular, and League A's administrators have
+    // put Demo Regular and Demo Playoffs in one season.
     await f.h.db
       .insertInto('division_teams')
       .values({ team_id: f.teamB, division_id: f.divisionA, active: true })
       .execute()
-    const regular = await f.h.db
-      .selectFrom('divisions')
-      .select('season_id')
-      .where('id', '=', f.divisionA)
-      .executeTakeFirstOrThrow()
+    await f.h.db
+      .insertInto('seasons')
+      .values({
+        id: 'szn_conflict_spring',
+        league_id: f.leagueA,
+        name: 'Spring 2027',
+        starts_on: '2027-03-01',
+        ends_on: '2027-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
     await f.h.db
       .updateTable('divisions')
-      .set({ season_id: regular.season_id })
-      .where('id', '=', f.playoffs)
+      .set({ season_id: 'szn_conflict_spring' })
+      .where('id', 'in', [f.divisionA, f.playoffs])
       .execute()
   })
   afterEach(async () => {
