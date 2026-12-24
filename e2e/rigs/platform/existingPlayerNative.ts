@@ -44,7 +44,7 @@ export interface Label {
   h: number
 }
 
-interface Node {
+export interface Node {
   text?: string
   accessibilityText?: string
   id?: string
@@ -52,7 +52,7 @@ interface Node {
   children?: Node[]
 }
 
-const flat = (node: Node): Node[] => [
+export const flat = (node: Node): Node[] => [
   node,
   ...(node.children ?? []).flatMap(flat)
 ]
@@ -111,7 +111,7 @@ export async function tap(m: any, text: string): Promise<void> {
 }
 
 /** The top of the floating tab bar, or Infinity where none is drawn. */
-function tabBarTop(nodes: Node[]): number {
+export function tabBarTop(nodes: Node[]): number {
   return Math.min(
     ...nodes
       .filter(
@@ -122,7 +122,7 @@ function tabBarTop(nodes: Node[]): number {
 }
 
 /** The bounds of the first node whose text or label `pattern` matches. */
-function boundsOf(
+export function boundsOf(
   nodes: Node[],
   pattern: RegExp
 ): NonNullable<Node['bounds']> | undefined {
@@ -167,7 +167,8 @@ export async function tapAboveTabBar(m: any, text: string): Promise<void> {
 }
 
 /**
- * Puts a scrolled page at the same offset on every run, for its golden:
+ * Puts a scrolled page at the same offset on every run, to a unit of the
+ * phone's tree, which is near enough for an Android phone's golden:
  * `scroll` and `scrollUntilVisible` stop wherever their fling ends (the
  * whole of Team Settings and Player Settings sat a few rows off their pins,
  * the cloud Android phone, 2026-12-03). The node reading `anchor` (a
@@ -177,7 +178,8 @@ export async function tapAboveTabBar(m: any, text: string): Promise<void> {
  * plus what the last one lost to the touch slop, slowly, so it hardly
  * flings, and the hierarchy is read again once the page is still: at most
  * three drags, until the anchor is within a unit of its place (a pixel on
- * Android, a point on iOS).
+ * Android, a point on iOS). A point is three pixels, too coarse for an
+ * iPhone's golden: that takes `pinToPixel` (`pinnedPage.ts`).
  */
 export async function pinUnderHeader(
   m: any,

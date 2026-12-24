@@ -25,6 +25,11 @@ import {
   tapAboveTabBar,
   teamName
 } from '../../../rigs/platform/existingPlayerNative'
+import {
+  keepScreen,
+  pictureInPlace,
+  pinToPixel
+} from '../../../rigs/platform/pinnedPage'
 import { seedGolden } from '../../../rigs/platform/seedMasks'
 
 /**
@@ -331,26 +336,39 @@ export default defineHarness({
       await m.assertVisible({ text: 'Throws Right', timeout: 15000 })
       // The form at the same place every run, Throws under the pinned
       // section tabs with its label, and Save clear of the floating tab bar.
-      await pinUnderHeader(m, 'Throws Right', {
-        header: ['Back', 'Player sections', 'Teams'],
-        gap: 0.06
-      })
-      await ctx.checkpoint('player-settings', {
-        expect: [{ text: 'Throws Right' }, { text: 'Save' }],
-        golden: await golden(m, world)
-      })
-      await tap(m, 'Throws Right')
-      await tap(m, 'Save')
-      await ctx.checkpoint('player-settings-saved', {
-        expect: [{ text: 'Saved.', timeout: 15000 }],
-        readBack: async () => {
-          const api = await apiAs(ctx, world.accounts.coach)
-          await eventually(async () => {
-            const player = (await api(
-              `/players/${world.ids.claytonKershaw}`
-            )) as { throws?: string | null }
-            expect(player.throws, 'Kershaw throws right').equals('right')
-          }, 15000)
+      const header = ['Back', 'Player sections', 'Teams']
+      await pictureInPlace({
+        pin: async () => {
+          if (ctx.surface === 'ios-app')
+            await pinToPixel(m, 'Throws Right', { header, drawnAt: 270 })
+          else await pinUnderHeader(m, 'Throws Right', { header, gap: 0.06 })
+        },
+        compare: async () => {
+          await ctx.checkpoint('player-settings', {
+            expect: [{ text: 'Throws Right' }, { text: 'Save' }],
+            golden: await golden(m, world)
+          })
+        },
+        keep: async () => {
+          await keepScreen(m, ctx.artifact('player-settings-out-of-place'))
+        },
+        rest: async placed => {
+          // Out of its place, a row can lie under the floating tab bar.
+          const press = placed ? tap : tapAboveTabBar
+          await press(m, 'Throws Right')
+          await press(m, 'Save')
+          await ctx.checkpoint('player-settings-saved', {
+            expect: [{ text: 'Saved.', timeout: 15000 }],
+            readBack: async () => {
+              const api = await apiAs(ctx, world.accounts.coach)
+              await eventually(async () => {
+                const player = (await api(
+                  `/players/${world.ids.claytonKershaw}`
+                )) as { throws?: string | null }
+                expect(player.throws, 'Kershaw throws right').equals('right')
+              }, 15000)
+            }
+          })
         }
       })
     },
