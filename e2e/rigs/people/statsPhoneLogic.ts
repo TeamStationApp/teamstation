@@ -102,6 +102,22 @@ export function clearOfBars(
   return { ...otherwise, top: bars.top, bottom: screen.height - bars.foot }
 }
 
+/**
+ * What is clear of the app's own tab bar, from its hierarchy: the layout's
+ * `clear`, ending at the bar's top edge where that is higher. The bar is a
+ * phone's `TabBar` element, lower once a scroll has made it small; without
+ * one, `clear` itself.
+ */
+export function clearOfTabBar(
+  nodes: Node[],
+  screen: Screen,
+  clear: Clearance
+): Clearance {
+  const bar = nodes.find(node => node.type === 'TabBar')?.bounds
+  if (bar == null || screen.height - bar.y <= clear.bottom) return clear
+  return { ...clear, bottom: screen.height - bar.y }
+}
+
 /** `clear`, less the room a node needs beside its own height. */
 export function withRoom(clear: Clearance, room: Room): Clearance {
   return {

@@ -6,6 +6,7 @@ import {
   type Bounds,
   centreOf,
   clearOfBars,
+  clearOfTabBar,
   downPage,
   findText,
   flatten,
@@ -74,6 +75,29 @@ describe('the stats tables on a phone, as values', function () {
         buttonsOverflow: true
       })
     ).equals(false)
+  })
+
+  it("hides a row under the app's tab bar, large or small", function () {
+    const phone = { width: 393, height: 852 }
+    const large = at('Tab Bar', 0, 769, 393, 83, 'TabBar')
+    const small = at('Tab Bar', 61, 779, 271, 73, 'TabBar')
+    const clear = { ...CLEAR, buttonsOverflow: true }
+    expect(clearOfTabBar([large], phone, clear)).deep.equals({
+      top: 80,
+      bottom: 83,
+      buttonsOverflow: true
+    })
+    expect(clearOfTabBar([small], phone, clear).bottom).equals(73)
+    const row = at('Open Mookie Betts', 28, 766, 93, 34, 'Button')
+    expect(onScreen(row, phone, CLEAR)).equals(true)
+    expect(onScreen(row, phone, clearOfTabBar([large], phone, CLEAR))).equals(
+      false
+    )
+    // Nothing changes without a bar, or where the layout keeps more clear.
+    expect(clearOfTabBar([row], phone, CLEAR)).equals(CLEAR)
+    expect(clearOfTabBar([{ type: 'TabBar' }], phone, CLEAR)).equals(CLEAR)
+    const more = { top: 110, bottom: 100 }
+    expect(clearOfTabBar([large], phone, more)).equals(more)
   })
 
   describe("a page's own bars in Safari", function () {
