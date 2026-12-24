@@ -131,14 +131,16 @@ export const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
   ReduceMotion.Never
 )
 
-/** How long `MOVE_FADE` takes, in ms. */
+/** How long `MOVE_FADE` takes on a page drawn at its full rate, in ms. */
 export const MOVE_FADE_MS = 320
 
 /**
  * The same on the web for a page's cards and lines (`Moved.tsx`). The web
  * fades out in the first fifth, which must outlast two slow frames, or what
  * is redrawn as a whole page changes is seen to vanish: `CROSS_FADE`'s 32 ms
- * can fall between two. The phones fade out for half of `CROSS_FADE`.
+ * can fall between two. The phones fade out for half of `CROSS_FADE`. The
+ * page paces it (`paceMoves`), so it is given only inside a `MoveScope`, in a
+ * render that changes its arrangement.
  */
 export const MOVE_FADE = FadingTransition.duration(MOVE_FADE_MS).reduceMotion(
   ReduceMotion.Never
