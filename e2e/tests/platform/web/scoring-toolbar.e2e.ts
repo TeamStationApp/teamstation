@@ -20,8 +20,7 @@ import { clearSignInLimits } from '../../../rigs/coach/coachApp'
 import { browserAppOf, signInOnPhone } from '../../../rigs/mobileWeb'
 import {
   addressBarMask,
-  setToolbarLayout,
-  TOOLBAR_LAYOUTS,
+  eachToolbarLayout,
   type ToolbarLayout
 } from '../../../rigs/platform/browserToolbarLayout'
 import {
@@ -146,38 +145,16 @@ async function swapWorld(
   return world
 }
 
-/**
- * Runs `body` once per toolbar layout of the surface's browser, set first
- * through the phone's settings and keyed by the layout read back, and puts
- * the phone's own layout back afterwards.
- */
+/** Runs `body` in each toolbar layout of the surface's browser. */
 async function eachLayout(
   ctx: HarnessContext,
   m: any,
   body: (layout: ToolbarLayout) => Promise<void>
 ): Promise<void> {
-  const { platform, appId } = browserAppOf(ctx.surface)
-  let original: ToolbarLayout | undefined
-  let failed = false
-  try {
-    for (const wanted of TOOLBAR_LAYOUTS[platform]) {
-      const set = await setToolbarLayout(m, platform, wanted)
-      original ??= set.found
-      await m.launchApp({ appId, stopApp: false })
-      await body(set.now)
-    }
-  } catch (error) {
-    failed = true
-    throw error
-  } finally {
-    if (original != null) {
-      await setToolbarLayout(m, platform, original).catch((error: unknown) => {
-        if (!failed) throw error
-        ctx.degrade(`the toolbar layout was not put back: ${String(error)}`)
-      })
-      await m.launchApp({ appId, stopApp: false })
-    }
+  const evidence = (name: string, data: string | Buffer): void => {
+    writeFileSync(ctx.artifact(name), data)
   }
+  await eachToolbarLayout(m, { ...browserAppOf(ctx.surface), evidence }, body)
 }
 
 async function bottomStrip(ctx: HarnessContext): Promise<void> {
