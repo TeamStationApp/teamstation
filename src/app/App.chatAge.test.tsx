@@ -458,11 +458,14 @@ describe('the app before and after the chat age sheet', function () {
     const address = 'https://app.teamstation.app/schedule'
     const shown = view({
       conversation: chat({ id: 'cnv_exact', lastSeq: 1 }),
+      doubt: 1,
       messages: [message({ body: `Game time: ${address}` })]
     })
     engine.start = async () => 'ready'
     engine.open = async () => shown
     engine.view = () => shown
+    // The engine stands by that view, so its rows show and take a press.
+    engine.doubtOf = () => shown.doubt
     await open('/chat/cnv_exact', 'confirmed')
     const link = document.querySelector<HTMLAnchorElement>(
       `a[href="${address}"]`

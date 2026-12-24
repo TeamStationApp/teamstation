@@ -93,6 +93,35 @@ describe('chat decrypted text clipboard', function () {
     }
   })
 
+  it('copies nothing the second way that may no longer be handed over', async function () {
+    let may = true
+    let copies = 0
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async () => {
+          // The question stood for a while.
+          may = false
+          throw new Error('Denied')
+        }
+      }
+    })
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: () => {
+        copies += 1
+        return true
+      }
+    })
+    let failed: unknown
+    await copyChatText('Opened body', () => may).catch((error: unknown) => {
+      failed = error
+    })
+    expect(failed).instanceOf(Error)
+    expect(copies).equals(0)
+    expect(document.querySelector('textarea')).equals(null)
+  })
+
   it('does not restore a trigger that disappeared while copying', async function () {
     const trigger = document.createElement('button')
     document.body.append(trigger)
