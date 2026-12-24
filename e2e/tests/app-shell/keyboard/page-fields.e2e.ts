@@ -1040,7 +1040,10 @@ async function withoutAnimations(
   }
 }
 
-/** The page faded out and in over `frames`, and never slid. */
+/**
+ * The page faded out where it was and in where it went over `frames`: it was
+ * out when it changed place, and no frame shows it sliding, at any opacity.
+ */
 function faded(
   stage: Stage,
   frames: Picture[],
@@ -1049,8 +1052,8 @@ function faded(
 ): void {
   const read = fadeRead(frames, rows)
   stage.log.push(`${what}: ${JSON.stringify(read)}`)
-  expect(read.faded, `${what}: frames with the page out`).greaterThan(0)
-  expect(read.astray, `${what}: whole frames at neither place`).deep.equals([])
+  expect(read.least, `${what}: the page is out as it moves`).lessThan(0.1)
+  expect(read.astray, `${what}: frames out of place`).deep.equals([])
 }
 
 async function removeAnimations(ctx: HarnessContext): Promise<void> {
@@ -1115,6 +1118,10 @@ async function removeAnimationsHeads(ctx: HarnessContext): Promise<void> {
         page,
         'the way up'
       )
+      // The finger still has the page as it comes back, so no place is asked.
+      const down = fadeRead(framesOf(recording, 'dragging', 'after'), page)
+      stage.log.push(`the way down: ${JSON.stringify(down)}`)
+      expect(down.least, 'the way down: the page is out').lessThan(0.1)
       // The header's own rows, just over its foot and clear of its title.
       const foot = Math.round(heads.y * recording.scale)
       const strip = {
