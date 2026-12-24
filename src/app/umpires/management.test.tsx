@@ -12,6 +12,8 @@ import type {
   UmpirePerson
 } from '../../common/umpires'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { copyOf } from '../../test/fadingCopy'
+import { propsAbove, propsOf } from '../../test/fiberProps'
 import { responderDrag } from '../../test/responderDrag'
 import {
   fixtureCertifications,
@@ -19,8 +21,12 @@ import {
   fixtureTypes
 } from '../../test/umpireTypes'
 import { Checkbox } from '../components/Checkbox'
-import { EXIT_MS } from '../components/stateMotion'
-import { ThemeProvider } from '../theme/ThemeContext'
+import { PickerDialog } from '../components/PickerDialog'
+import { Reveal, type RevealProps } from '../components/Reveal'
+import { SlideSlot, type SlideSlotProps } from '../components/SlideSlot'
+import { RosterDrag, RosterDragGroup } from '../scoring/RosterDrag'
+import { SortGrip } from '../scoring/SortGrip'
+import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import {
   LeagueUmpiresScreen,
   selectedRange,
@@ -328,7 +334,87 @@ describe('management.test.tsx', () => {
     expect(reads).equals(2)
     // What was ticked went to that edit: the next division starts clean.
     expect(target('Select Spring').getAttribute('aria-checked')).equals('false')
+    // Next collapses out.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 400))
+    })
     expect(document.body.textContent).not.contains('Next')
+  })
+
+  it('grows a re-read’s changes in place: a row’s requirements, a division added, one dropped, the error line', async () => {
+    const f = fixture()
+    f.divisions.push({
+      id: 'fall',
+      name: 'Fall',
+      logoUrl: null,
+      leagueId: 'lea_demo',
+      leaguePictureUrl: null,
+      requirement: null
+    })
+    let fail = false
+    f.client.umpireRequirements = async () => {
+      if (fail) throw new Error('The requirements could not load.')
+      return f.divisions.slice()
+    }
+    await mount(
+      <CoverableScene>
+        <UmpireRequirementsScreen
+          client={f.client}
+          league="demo"
+          onNext={() => undefined}
+          onApplied={() => undefined}
+        />
+      </CoverableScene>
+    )
+    const detail = (id: string): HTMLElement =>
+      document.querySelector<HTMLElement>(
+        `[data-testid="division-requirements-${id}"]`
+      )!
+    const rowReveal = (id: string): RevealProps =>
+      propsAbove<RevealProps>(detail(id), Reveal)[1]
+    // Each row's detail in a Reveal that resizes; the first read stands.
+    const springDetail = detail('spring')
+    expect(propsAbove<RevealProps>(springDetail, Reveal)[0].resizes).equals(
+      true
+    )
+    expect(rowReveal('spring').appear).equals(false)
+    expect(rowReveal('fall').appear).equals(false)
+    // Read again: Spring gains requirements, Summer joins, Fall leaves.
+    const required: UmpireDivision = {
+      ...f.divisions[0],
+      requirement: { levelId: 'majors', levelName: 'majors', types: [] }
+    }
+    f.divisions.splice(0, f.divisions.length, required, {
+      id: 'summer',
+      name: 'Summer',
+      logoUrl: null,
+      leagueId: 'lea_demo',
+      leaguePictureUrl: null,
+      requirement: null
+    })
+    await coverAndReveal()
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    // The same node, its hint given way to the level.
+    expect(detail('spring')).equals(springDetail)
+    expect(springDetail.textContent).contains('majors')
+    expect(rowReveal('summer').appear).equals(true)
+    if (detail('fall') != null) expect(rowReveal('fall').shown).equals(false)
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 600))
+    })
+    expect(detail('fall')).equals(null)
+    // A failed read grows the error line in; it keeps its words as it goes.
+    fail = true
+    await coverAndReveal()
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    const line = [...document.querySelectorAll('[role="alert"]')].find(n =>
+      (n.textContent ?? '').includes('could not load')
+    )!
+    expect(propsAbove<RevealProps>(line, Reveal)[0].shown).equals(true)
   })
 
   it('hides Next until selection and applies above the chosen divisions', async () => {
@@ -413,6 +499,27 @@ describe('management.test.tsx', () => {
         types: fixtureCounts(false, 1, 1)
       }
     ])
+  })
+  it('keeps the level and count dialog drawn, shown only while a picker is open', async () => {
+    const f = fixture()
+    await mount(
+      <UmpireRequirementsScreen
+        client={f.client}
+        league="demo"
+        divisionIds={['spring']}
+        onNext={() => undefined}
+        onApplied={() => undefined}
+      />
+    )
+    const visible = (): boolean[] =>
+      propsOf<{ visible?: boolean }>(PickerDialog).map(
+        props => props.visible ?? true
+      )
+    expect(visible()).deep.equals([false])
+    await press('Required Plate')
+    expect(visible()).deep.equals([true])
+    await press('Done')
+    expect(visible()).deep.equals([false])
   })
   it('manages note definitions with the requested copy and destructive warning', async () => {
     const f = fixture()
@@ -878,20 +985,23 @@ describe('management.test.tsx', () => {
         '[data-testid="division-priority-sort"]'
       )!
     }
-    /**
-     * Sort or Cancel, and the moment the rows take to be drawn the other
-     * way: the checkboxes fade out, or the grips slide away, first.
-     */
+    /** Long enough for the list, with Reduce Motion, to fade out and in. */
+    async function faded(): Promise<void> {
+      // A scope for each half: what the first half sets is drawn as it closes.
+      for (let half = 0; half < 2; half++)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 130))
+        })
+    }
     async function sort(): Promise<void> {
       await act(async () => {
         sortButton().click()
       })
-      await settle()
+      await faded()
     }
-    async function settle(): Promise<void> {
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, EXIT_MS + 40))
-      })
+    async function cancelSort(): Promise<void> {
+      await press('Cancel sorting divisions')
+      await faded()
     }
     async function key(node: HTMLElement, name: string): Promise<void> {
       await act(async () => {
@@ -904,6 +1014,19 @@ describe('management.test.tsx', () => {
       return document.querySelector<HTMLElement>(
         `[data-roster-target="division-${index}"]`
       )!
+    }
+    /** The text node drawn as exactly `words`. */
+    const words = (text: string): HTMLElement =>
+      [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+        node => node.textContent === text
+      )!
+    /** Whether Next's Reveal is on. */
+    const nextShown = (): boolean => {
+      const next = words('Next')
+      return (
+        next != null &&
+        (propsAbove<RevealProps>(next, Reveal)[0]?.shown ?? false)
+      )
     }
     it('puts a division at an insertion point, counted in the list as it stands', () => {
       expect(moveDivision(['a', 'b', 'c'], 1, 0)).deep.equals(['b', 'a', 'c'])
@@ -961,6 +1084,13 @@ describe('management.test.tsx', () => {
       expect(document.querySelectorAll('[data-roster-grip]')).length(0)
       await sort()
       expect(document.querySelectorAll('[data-roster-grip]')).length(3)
+      // Each grip is the shared SortGrip, shown.
+      const grips = document.querySelectorAll<HTMLElement>(
+        '[data-testid="sort-grip"]'
+      )
+      expect(grips).length(3)
+      for (const grip of grips)
+        expect(grip.getAttribute('aria-hidden')).not.equals('true')
       for (const name of ['Spring', 'Summer', 'Fall']) {
         expect(target(`Drag ${name}`).textContent).equals('≡')
         expect(target(`Reorder ${name}`).getAttribute('role')).equals('group')
@@ -969,8 +1099,10 @@ describe('management.test.tsx', () => {
           target(`Reorder ${name}`).getAttribute('aria-roledescription')
         ).equals('draggable division row')
       }
-      expect(document.querySelector('[aria-label^="Select "]')).equals(null)
-      expect(document.body.textContent).not.contains('Next')
+      // The checkboxes and Next have gone: each in its Reveal, not shown.
+      for (const box of document.querySelectorAll('[aria-label^="Select "]'))
+        expect(box.closest('[aria-hidden="true"]')).not.equals(null)
+      expect(nextShown()).equals(false)
       expect(sortButton().textContent).equals('Cancel')
       expect(sortButton().getAttribute('aria-label')).equals(
         'Cancel sorting divisions'
@@ -993,29 +1125,188 @@ describe('management.test.tsx', () => {
       // Cancel leaves reorder mode with what was ticked still ticked.
       await sort()
       expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+      // The grips are still drawn, with no width, hidden.
+      for (const grip of document.querySelectorAll<HTMLElement>(
+        '[data-testid="sort-grip"]'
+      )) {
+        expect(grip.getAttribute('aria-hidden')).equals('true')
+        expect(parseFloat(grip.style.width)).equals(0)
+      }
       expect(target('Select Spring').getAttribute('aria-checked')).equals(
         'true'
       )
-      expect(document.body.textContent).contains('Next')
+      expect(nextShown()).equals(true)
+    })
+    it('keeps one drag wrapper per row through Sort, Cancel and Save, with no drag outside Sort', async () => {
+      await threeDivisions()
+      const wrappers = (): HTMLElement[] => [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-roster-target^="division-"]'
+        )
+      ]
+      const before = wrappers()
+      expect(before).length(3)
+      expect(propsOf(RosterDragGroup)).length(1)
+      for (const node of before) {
+        expect(node.getAttribute('data-roster-player')).equals(null)
+        expect(node.getAttribute('aria-label')).equals(null)
+        expect(node.getAttribute('tabindex')).equals(null)
+        expect(node.getAttribute('aria-disabled')).equals(null)
+      }
+      for (const props of propsOf<{
+        playerId?: number
+        label?: string
+        onDropPlayer?: unknown
+        onReorder?: unknown
+        disabled?: boolean
+      }>(RosterDrag)) {
+        expect(props.playerId).equals(undefined)
+        expect(props.label).equals(undefined)
+        expect(props.onDropPlayer).equals(undefined)
+        expect(props.onReorder).equals(undefined)
+        expect(props.disabled ?? false).equals(false)
+      }
+      // Each grip is drawn throughout, shown only in Sort.
+      expect(
+        propsOf<{ shown: boolean }>(SortGrip).map(props => props.shown)
+      ).deep.equals([false, false, false])
+      await sort()
+      expect(wrappers()).deep.equals(before)
+      expect(propsOf(RosterDragGroup)).length(1)
+      expect(
+        propsOf<{ shown: boolean }>(SortGrip).map(props => props.shown)
+      ).deep.equals([true, true, true])
+      expect(before[0].getAttribute('data-roster-player')).equals('1')
+      await cancelSort()
+      expect(wrappers()).deep.equals(before)
+      expect(before[0].getAttribute('data-roster-player')).equals(null)
+      await sort()
+      await press('Save the division order')
+      await faded()
+      expect(wrappers()).deep.equals(before)
+      expect(propsOf(RosterDragGroup)).length(1)
+      expect(
+        propsOf<{ shown: boolean }>(SortGrip).map(props => props.shown)
+      ).deep.equals([false, false, false])
+    })
+
+    it('draws the checkboxes, Save and Next each in a Reveal that follows Sort and the selection', async () => {
+      await threeDivisions()
+      const rowGap = getTheme().rem(getTheme().spaceMdRem)
+      const slots = (): SlideSlotProps[] => propsOf<SlideSlotProps>(SlideSlot)
+      const checkboxShown = (): boolean[] => slots().map(slot => slot.shown)
+      expect(slots().map(slot => [slot.width, slot.gapBefore])).deep.equals(
+        [0, 1, 2].map(() => [48, rowGap])
+      )
+      const saveShown = (): boolean => {
+        const save = document.querySelector(
+          '[data-testid="division-priority-save"]'
+        )
+        return (
+          save != null &&
+          (propsAbove<RevealProps>(save, Reveal)[0]?.shown ?? false)
+        )
+      }
+      expect(checkboxShown()).deep.equals([true, true, true])
+      expect(saveShown()).equals(false)
+      expect(nextShown()).equals(false)
+      await press('Select Spring')
+      expect(nextShown()).equals(true)
+      await sort()
+      expect(checkboxShown()).deep.equals([false, false, false])
+      // At rest in Sort: no width, the row's gap given back, no checkbox.
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 300))
+      })
+      for (const node of document.querySelectorAll<HTMLElement>(
+        '[data-testid="slide-slot"]'
+      )) {
+        expect(node.getAttribute('aria-hidden')).equals('true')
+        expect(parseFloat(node.style.width)).equals(0)
+        expect(parseFloat(node.style.marginLeft)).equals(-rowGap)
+      }
+      expect(document.querySelector('[aria-label^="Select "]')).equals(null)
+      expect(saveShown()).equals(true)
+      expect(nextShown()).equals(false)
+      await cancelSort()
+      expect(checkboxShown()).deep.equals([true, true, true])
+      expect(saveShown()).equals(false)
+      expect(nextShown()).equals(true)
+    })
+
+    it('fades Sort into Cancel and back in the one button, which keeps the focus', async () => {
+      await threeDivisions()
+      const control = document.querySelector<HTMLElement>(
+        '[data-testid="division-priority-sort"]'
+      )!
+      const words = (text: string): HTMLElement =>
+        [...control.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+          node => node.textContent === text
+        )!
+      expect(copyOf(words('Sort')).opacity).equals(1)
+      control.focus()
+      for (const [name, now, old] of [
+        ['Sort divisions', 'Cancel', 'Sort'],
+        ['Cancel sorting divisions', 'Sort', 'Cancel']
+      ]) {
+        await press(name)
+        expect(copyOf(words(now)).opacity).lessThan(1)
+        expect(copyOf(words(now)).leaving).equals(false)
+        expect(copyOf(words(old)).leaving).equals(true)
+        expect(
+          document.querySelectorAll('[data-testid="division-priority-sort"]')
+        ).length(1)
+        expect(document.activeElement).equals(control)
+        await faded()
+      }
+    })
+
+    it('with Reduce Motion, brings the grips in inside the list’s own fade, none of it showing as they take their room', async () => {
+      await threeDivisions('reduced')
+      const list = document.querySelector(
+        '[data-testid="division-priority-list"]'
+      )!
+      const opacity = (): number => Number(list.parentElement!.style.opacity)
+      const grips = (): number =>
+        document.querySelectorAll('[data-roster-grip]').length
+      expect(opacity()).equals(1)
+      const seen: Array<[number, number]> = []
+      const watch = new window.MutationObserver(() => {
+        seen.push([grips(), opacity()])
+      })
+      watch.observe(list, { childList: true, subtree: true })
+      await press('Sort divisions')
+      expect(grips()).equals(0)
+      await faded()
+      watch.disconnect()
+      const came = seen.find(([count]) => count > 0)
+      expect(came?.[1]).lessThan(0.05)
+      expect(grips()).equals(3)
+      expect(opacity()).equals(1)
     })
     it('slides the grips in when motion is not reduced, and out on Cancel', async () => {
       await threeDivisions('full')
+      const card = (): Element | null =>
+        document.querySelector('[data-testid="division-priority-row-spring"]')
+      const drawn = card()
+      expect(drawn).not.equals(null)
       await sort()
+      // The same row, never mounted again, or nothing in it could move.
+      expect(card() === drawn).equals(true)
       expect(document.querySelectorAll('[data-roster-grip]')).length(3)
       await act(async () => {
         await new Promise(resolve => setTimeout(resolve, 300))
       })
       expect(target('Drag Spring').textContent).equals('≡')
-      // Cancel slides them back out before the rows are drawn plain, and the
-      // checkboxes fade in after.
-      await act(async () => {
-        sortButton().click()
-      })
+      // Cancel slides them back out, the rows drawn throughout.
+      await press('Cancel sorting divisions')
       expect(document.querySelectorAll('[data-roster-grip]')).length(3)
-      expect(document.querySelector('[aria-label^="Select "]')).equals(null)
-      await settle()
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 300))
+      })
       expect(document.querySelectorAll('[data-roster-grip]')).length(0)
-      expect(document.querySelectorAll('[aria-label^="Select "]')).length(3)
+      expect(names()).length(3)
+      expect(card() === drawn).equals(true)
     })
     it('moves a division with the keyboard: Space, an arrow, Enter', async () => {
       const { saves } = await threeDivisions()
@@ -1032,11 +1323,37 @@ describe('management.test.tsx', () => {
       await press('Save the division order')
       expect(saves).deep.equals([['fall', 'summer', 'spring']])
     })
+    it('lets a row held from the keyboard go as Sort ends, by Cancel or Save', async () => {
+      await threeDivisions()
+      const read = names()
+      expect(read).length(3)
+      for (const end of [
+        'Cancel sorting divisions',
+        'Save the division order'
+      ]) {
+        await sort()
+        await key(row(0), ' ')
+        await key(row(0), 'ArrowDown')
+        expect(row(0).getAttribute('aria-description')).includes('Grabbed')
+        expect(row(0).style.outline).includes('solid')
+        await press(end)
+        await faded()
+        expect(row(0).getAttribute('aria-description'), end).equals(null)
+        expect(row(0).style.outline, end).equals('')
+        // The next Sort's first Space picks the row up: it moves nothing.
+        await sort()
+        await key(row(0), ' ')
+        expect(names(), end).deep.equals(read)
+        expect(row(0).getAttribute('aria-description')).includes('Grabbed')
+        await cancelSort()
+      }
+    })
     it('drops a dragged division before or after a row', async () => {
       const { saves } = await threeDivisions()
       await sort()
       const box = (index: number): DOMRect => {
-        const rect = { x: 0, y: index * 60, width: 300, height: 56 }
+        // The rows abut in their card.
+        const rect = { x: 0, y: index * 60, width: 300, height: 60 }
         return {
           ...rect,
           top: rect.y,
@@ -1047,7 +1364,10 @@ describe('management.test.tsx', () => {
         }
       }
       const place = (): void => {
-        for (let i = 0; i < 3; i++) row(i).getBoundingClientRect = () => box(i)
+        // Each row, and the box around it and its gap, which a drop aims at.
+        for (let i = 0; i < 3; i++)
+          for (const node of [row(i), row(i).parentElement!])
+            node.getBoundingClientRect = () => box(i)
       }
       const pointer = async (
         node: Element,
@@ -1091,6 +1411,10 @@ describe('management.test.tsx', () => {
           hovering()
         }
         await pointer(node, 'pointerup', to)
+        // The line went with the drop, not at the next look for a hover.
+        expect(
+          document.querySelector('[aria-label$="insertion point"]')
+        ).equals(null)
         await act(async () => {
           await new Promise(resolve => setTimeout(resolve, 200))
         })
@@ -1108,6 +1432,14 @@ describe('management.test.tsx', () => {
       // Fall again, onto the lower half of the last row, which has risen
       // into the lifted card's place: last.
       await drag(0, { x: 20, y: 100 })
+      expect(names()).deep.equals(['Spring', 'Summer', 'Fall'])
+      // Spring into the gap its own height leaves below the last: last. Then
+      // onto the next row's upper half, where it already is: nowhere new.
+      await drag(0, { x: 20, y: 150 })
+      expect(names()).deep.equals(['Summer', 'Fall', 'Spring'])
+      await drag(0, { x: 20, y: 18 })
+      expect(names()).deep.equals(['Summer', 'Fall', 'Spring'])
+      await drag(2, { x: 20, y: 18 })
       expect(names()).deep.equals(['Spring', 'Summer', 'Fall'])
       await press('Save the division order')
       expect(saves).deep.equals([['spring', 'summer', 'fall']])
@@ -1186,7 +1518,8 @@ describe('management.test.tsx', () => {
       await sort()
       const page = screenScroll()
       const box = (index: number): DOMRect => {
-        const rect = { x: 0, y: index * 60, width: 300, height: 56 }
+        // The rows abut in their card.
+        const rect = { x: 0, y: index * 60, width: 300, height: 60 }
         return {
           ...rect,
           top: rect.y,
@@ -1196,7 +1529,10 @@ describe('management.test.tsx', () => {
           toJSON: () => rect
         }
       }
-      for (let i = 0; i < 3; i++) row(i).getBoundingClientRect = () => box(i)
+      // Each row, and the box around it and its gap, which a drop aims at.
+      for (let i = 0; i < 3; i++)
+        for (const node of [row(i), row(i).parentElement!])
+          node.getBoundingClientRect = () => box(i)
       // Fall, the last, held, then dropped on the top of the first row.
       const fall = row(2)
       await touch(fall, 'touchstart', 148)
@@ -1267,11 +1603,8 @@ describe('management.test.tsx', () => {
       await key(row(2), 'ArrowUp')
       await key(row(2), 'Enter')
       await press('Save the division order')
+      await faded()
       expect(saves).deep.equals([['spring', 'fall', 'summer']])
-      expect(names()).deep.equals(['Fall', 'Spring'])
-      // The grips slide away, then the rows are drawn plain.
-      expect(document.querySelectorAll('[data-roster-grip]')).length(2)
-      await settle()
       expect(names()).deep.equals(['Fall', 'Spring'])
       expect(document.querySelectorAll('[data-roster-grip]')).length(0)
       expect(sortButton().textContent).equals('Sort')
@@ -1307,7 +1640,7 @@ describe('management.test.tsx', () => {
       await sort()
       expect(document.querySelectorAll('[data-roster-grip]')).length(3)
       await coverAndReveal()
-      await settle()
+      await faded()
       expect(document.querySelectorAll('[data-roster-grip]')).length(0)
       expect(sortButton().textContent).equals('Sort')
       expect(names()).deep.equals(['Spring', 'Summer', 'Fall'])
