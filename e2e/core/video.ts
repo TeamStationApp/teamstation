@@ -796,6 +796,27 @@ export function frameTimes(file: string, run: RunTool = runTool): number[] {
 }
 
 /**
+ * How long a recording lasts, in seconds, as its container says: past its
+ * last frame's presentation time when the screen held still at its end (an
+ * iPhone's recording draws no frame while nothing moves). Undefined when
+ * ffprobe gives no number.
+ */
+export function recordingSeconds(
+  file: string,
+  run: RunTool = runTool
+): number | undefined {
+  const probe = run(toolPath('ffprobe'), [
+    ...['-v', 'error', '-show_entries', 'format=duration'],
+    ...['-of', 'csv=p=0', file]
+  ])
+  if (probe.status !== 0) {
+    throw new Error(`ffprobe could not read ${file}: ${probe.stderr}`)
+  }
+  const seconds = Number(String(probe.stdout ?? '').trim())
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined
+}
+
+/**
  * Each whole frame of a recording, `width` by `height`, in grayscale, handed
  * to `onFrame` one at a time as FFmpeg decodes it and never kept: a long
  * recording's frames would not fit in memory. A frame's `data` is reused for
