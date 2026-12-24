@@ -609,7 +609,9 @@ export const SAMPLER = `(() => {
       // text: a new node takes the nearest such track (a leaving copy, a re-render).
       const leaving = new Map()
       for (const k in prev) {
-        if (seen.has(k)) continue
+        // Nothing of it showed (past the viewport, or clipped away): it is not
+        // what appears in view now, which is judged as an arrival of its own.
+        if (seen.has(k) || prev[k][5] === 0) continue
         const key = keyOf(tracks[k].label, tracks[k].content)
         const list = leaving.get(key)
         if (list) list.push(k)
@@ -729,6 +731,12 @@ export interface CheckOptions extends AnalyzeOptions {
   strip?: boolean
   /** Throw a MotionError when anything is flagged (default false). */
   strict?: boolean
+  /**
+   * Draw the strip for a clean check too, from frames spread over the change
+   * (`spreadFrames`), as proof of the motion; a flagged check keeps the frames
+   * around its flags.
+   */
+  stripAlways?: boolean
 }
 
 export interface MotionReport {
@@ -911,12 +919,15 @@ export async function checkMotion(
     settled,
     changed
   }
-  if (flags.length > 0 && shots.length > 0 && page.browser !== undefined) {
+  const drawn = flags.length > 0 || opts.stripAlways === true
+  if (drawn && shots.length > 0 && page.browser !== undefined) {
     report.strip = join(opts.dir, `${name}-strip.png`)
     await drawStrip(
       page.browser(),
       report.strip,
-      stripFrames(shots, wallAt, flags),
+      flags.length > 0
+        ? stripFrames(shots, wallAt, flags)
+        : spreadFrames(shots, wallAt),
       label
     ).catch((error: unknown) => {
       report.strip = undefined
@@ -964,6 +975,27 @@ export function stripFrames(
     .sort((a, b) => a - b)
     .slice(0, limit)
     .map(k => rel[k])
+}
+
+/**
+ * Up to `limit` screencast frames spread evenly from the last one before the
+ * action to the last one taken: a clean change's strip, its start, its
+ * frames in motion and where it rests.
+ */
+export function spreadFrames(
+  shots: Array<{ t: number; data: string }>,
+  wallAt: number,
+  limit = 8
+): Array<{ ms: number; data: string }> {
+  const rel = shots.map(s => ({ ms: Math.round(s.t - wallAt), data: s.data }))
+  const before = rel.findIndex(s => s.ms > 0)
+  const first = before <= 0 ? 0 : before - 1
+  const span = rel.slice(first)
+  if (span.length <= limit) return span
+  const picked = new Set<number>()
+  for (let i = 0; i < limit; i++)
+    picked.add(Math.round((i * (span.length - 1)) / (limit - 1)))
+  return [...picked].sort((a, b) => a - b).map(i => span[i])
 }
 
 async function drawStrip(

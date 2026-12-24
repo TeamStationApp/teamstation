@@ -12,7 +12,10 @@ import {
   boundsOf,
   fieldSearchStep,
   fieldStep,
+  flatten,
   keyboardAwayStep,
+  middleOf,
+  named,
   type Node,
   percentOf,
   tapStep,
@@ -65,6 +68,7 @@ interface Phone {
    * answer is a five-second notice checks it at once.
    */
   tap: (text: string, settle?: boolean) => Promise<void>
+  teamTab: () => Promise<void>
   /** Types `value` into the field `label`, clearing what it held. */
   input: (label: string, value: string) => Promise<void>
   show: (text: string) => Promise<void>
@@ -164,6 +168,22 @@ async function signedIn(ctx: HarnessContext): Promise<Phone> {
       'Native control could not be positioned clear of header/nav: ' + text
     )
   }
+  /** Taps the page's Team tab: the one in line with Stats, not the hero's kind pill, which reads Team too. */
+  const teamTab = async (): Promise<void> => {
+    await m.waitForAnimationToEnd()
+    const nodes = flatten(await still())
+    const row = nodes.find(n => named(n, 'Stats') && n.bounds != null)?.bounds
+    const tab = nodes.find(
+      n =>
+        named(n, 'Team') &&
+        n.bounds != null &&
+        row != null &&
+        Math.abs(n.bounds.y - row.y) < row.height
+    )
+    expect(tab, 'the Team tab, beside Stats').not.equals(undefined)
+    await m.tapOn({ point: middleOf(tab!.bounds!) })
+    await m.waitForAnimationToEnd()
+  }
   /**
    * Brings the field labelled `label` onto the screen (fieldSearchStep):
    * up the page first, then down, failing with the field's name.
@@ -238,7 +258,18 @@ async function signedIn(ctx: HarnessContext): Promise<Phone> {
     else await m.tapOn({ text: '^Back$', timeout: 15000 })
     await m.waitForAnimationToEnd()
   }
-  return { world, ids, hawks: ids.teamAName, m, visit, tap, input, show, back }
+  return {
+    world,
+    ids,
+    hawks: ids.teamAName,
+    m,
+    visit,
+    tap,
+    teamTab,
+    input,
+    show,
+    back
+  }
 }
 
 /** The games and teams of the world, and the placeholders Demo Hawks keep. */
@@ -298,7 +329,7 @@ async function homeShell(ctx: HarnessContext): Promise<void> {
   )
   await p.tap('Schedule')
   await p.show('Pending approval')
-  await p.tap('Team')
+  await p.teamTab()
   await p.tap('Stats')
   await p.tap('Videos')
   await p.visit(`groups/division/${ids.divisionA}`)
@@ -396,7 +427,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   // players' stats are kept for members.
   await p.visit(`groups/team/${ids.visitors}`)
   await p.show('GAME VIDEO LIBRARY')
-  await p.tap('Team')
+  await p.teamTab()
   await p.show('ADMINS')
   await p.tap('Schedule')
   await p.show('.*games, .* to play')
