@@ -1479,6 +1479,14 @@ function Shell(props: AppProps): React.ReactElement {
    * below would helpfully write `/` over the very address being resolved.
    */
   const resolvingLink = useRef(false)
+  /**
+   * The address whose division could not be looked up while the app was still
+   * asking who is signed in. With no signal that is where the phone's own
+   * list is, and it opens only once the answer is in: the address is then
+   * looked up again, once.
+   */
+  const [missedLink, setMissedLink] = useState<Route>()
+  const lookAgain = missedLink === route && signedInAs != null
 
   // A team or a division link carries only an id, and the screens want the whole
   // summary to draw a header. Resolve it on arrival, rather than landing on the
@@ -1501,17 +1509,22 @@ function Shell(props: AppProps): React.ReactElement {
       return
     // A history move onto a division kept in the stack: nothing to resolve.
     if (stacks[tabOf(route)].some(heldDivision(route.divisionId))) return
+    // Looked up again only while nothing else has been opened meanwhile.
+    if (lookAgain && (tab !== tabOf(route) || stacks[tab].length > 0)) return
     let live = true
     resolvingLink.current = true
+    const early = signedInAs == null
     const find = async (): Promise<void> => {
-      const divisions = await client.divisions()
+      const divisions = await client.divisions({ offlineFirst: true })
       const division = divisions.find(item => item.id === route.divisionId)
       if (live && division != null) {
         push({ name: 'division', division, tab: route.tab, when: route.when })
       }
     }
     find()
-      .catch(() => undefined)
+      .catch(() => {
+        if (live && early) setMissedLink(route)
+      })
       .finally(() => {
         // Whether or not it resolved. A team that has since been deleted must
         // not leave the address frozen for the rest of the launch.
@@ -1521,9 +1534,10 @@ function Shell(props: AppProps): React.ReactElement {
       live = false
       resolvingLink.current = false
     }
-    // `push` is recreated every render and would restart the fetch each time.
+    // `push` is recreated every render and would restart the fetch each time,
+    // and signing in restarts it only for an address it missed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, route, props.fieldPreview])
+  }, [client, route, props.fieldPreview, lookAgain])
 
   const stack = stacks[tab]
   const top = stack[stack.length - 1]
