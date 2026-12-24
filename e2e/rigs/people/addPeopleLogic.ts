@@ -66,8 +66,13 @@ export function resultRows(panel: ViewNode | undefined): ViewNode[] {
  * A swipe up inside the results panel, down its middle, from the centre of
  * `row` to just below the panel's head. Started on a row near the field,
  * not at the panel's foot, whose last pixels the keyboard may cover: a
- * touch there is the keyboard's, not the panel's.
+ * touch there is the keyboard's, not the panel's. A row already scrolled up
+ * to the panel's head would make that a tap on it, which selects the row and
+ * closes the panel: the start is kept at least `SWIPE_MIN_TRAVEL` below the
+ * end, short of the panel's foot.
  */
+export const SWIPE_MIN_TRAVEL = 80
+
 export function swipeUpFromRow(
   row: Bounds,
   panel: Bounds
@@ -78,12 +83,13 @@ export function swipeUpFromRow(
   endY: number
 } {
   const x = Math.round(panel.x + panel.width / 2)
-  return {
-    startX: x,
-    startY: Math.round(row.y + row.height / 2),
-    endX: x,
-    endY: Math.round(panel.y + 12)
-  }
+  const endY = Math.round(panel.y + 12)
+  const foot = Math.round(panel.y + panel.height - 24)
+  const startY = Math.min(
+    Math.max(Math.round(row.y + row.height / 2), endY + SWIPE_MIN_TRAVEL),
+    Math.max(foot, endY + 1)
+  )
+  return { startX: x, startY, endX: x, endY }
 }
 
 /** Whether the row labelled `label` lies wholly inside the panel's box. */
