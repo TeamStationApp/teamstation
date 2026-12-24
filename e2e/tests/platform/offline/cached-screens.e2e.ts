@@ -4,6 +4,7 @@ import type { HarnessContext } from '../../../core/spec'
 import type { GoldenOptions } from '../../../core/visual'
 import { STATUS_BAR_VARIES } from '../../../rigs/platform/existingPlayerNative'
 import {
+  CLOCK_TEXTS,
   GAME_ROW,
   isBannerColour,
   label,
@@ -47,14 +48,6 @@ const golden = { mask: OFFLINE_MASK }
 
 /** The initials tiles the online screens draw: the scorer, Bruce Bochy, and the world's teams, league and season. */
 const INITIALS = ['BB', 'OO', 'OF', 'OH', 'OD']
-
-/** The texts of an online screen that follow the run's clock: times, days, months. */
-const CLOCK_TEXTS = [
-  /\d{1,2}:\d{2}.*/,
-  // Only the names and their abbreviations: "Marlins" or "Sunset" is no date.
-  /.*\b(Mon(day)?|Tue(s|sday)?|Wed(nesday)?|Thu(rs|rsday)?|Fri(day)?|Sat(urday)?|Sun(day)?)\b.*/,
-  /.*\b(Jan(uary)?|Feb(ruary)?|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sept?(ember)?|Oct(ober)?|Nov(ember)?|Dec(ember)?)\b.*/
-]
 
 /**
  * An online screen's golden, read off the phone just before the checkpoint:

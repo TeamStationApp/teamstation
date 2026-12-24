@@ -1,10 +1,16 @@
 import { expect } from 'chai'
 
+import type { HarnessContext } from '../../../core/spec'
+import { STILL_MS } from '../../../core/typeInto'
+import { recordScreen } from '../../../core/video'
+import { withReduceMotion } from '../../../rigs/app/tabBarMotion'
 import {
+  enterPlayerName,
   label,
   OFFLINE_LINE,
   OFFLINE_MASK,
   offlineLineLit,
+  type OfflinePhone,
   openOfflinePhone,
   pauseMs
 } from '../../../rigs/platform/offlineScreens'
@@ -37,6 +43,7 @@ import {
   SWAP_MS,
   withinBudget
 } from '../../../rigs/platform/timing'
+import { scorerOn } from '../../../rigs/scoring/scorerSheets'
 import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
@@ -52,6 +59,85 @@ import { tapPoint } from '../../../rigs/tapPoint'
 const golden = { mask: OFFLINE_MASK }
 const names = { opened: NAMES.opened, opponent: NAMES.opponent }
 
+/** The player roster-status-line creates under Reduce Motion. */
+const JOINER = { first: 'Larry', last: 'Doby' }
+/** His card, by the start of its label: the sheet may draw him short. */
+const JOINER_CARD = /^Larry D(oby)?,/
+/** A number that sorts him to the list's top, past the cards above him. */
+const JOINER_JERSEY = '0'
+
+/** Set Team Rosters' tab `name` (Roster, Lineup, Defense), in the sheet's header. */
+async function rosterTab(phone: OfflinePhone, name: string): Promise<void> {
+  await phone.tap(new RegExp(`^${name}$`), 10000, phone.upper(0.45))
+}
+
+/** Waits for `name`'s node to read the same frame on two reads `STILL_MS` apart. */
+async function heldStill(
+  phone: OfflinePhone,
+  name: RegExp,
+  timeout = 15000
+): Promise<void> {
+  const end = Date.now() + timeout
+  let last: string | undefined
+  while (Date.now() < end) {
+    const frame = JSON.stringify((await phone.find(name))?.bounds ?? null)
+    if (frame === last) return
+    last = frame
+    await pauseMs(STILL_MS)
+  }
+}
+
+/** A team player's card on the Roster tab, which opens his Settings. */
+async function teamCard(phone: OfflinePhone): Promise<void> {
+  const card = (await phone.nodes()).find(
+    n =>
+      (n.type ?? '').includes('Button') &&
+      label(n).endsWith('edit settings') &&
+      !label(n).includes('game-only player') &&
+      phone.onScreen(n) &&
+      phone.aboveTabBar(n)
+  )
+  if (card == null)
+    throw new Error('no team player card on the Roster tab to open')
+  await phone.tapNode(card)
+}
+
+/** Create Player on the Roster tab with the iPhone's keyboard; his card joins. */
+async function createJoiner(
+  ctx: HarnessContext,
+  phone: OfflinePhone
+): Promise<void> {
+  const { m } = phone
+  await phone.reveal(/^Create Player$/)
+  await phone.tap(/^Create Player$/)
+  const sheet = scorerOn(m, ctx.surface, ctx.stack.origin, name =>
+    ctx.artifact(name)
+  )
+  await enterPlayerName(sheet, JOINER)
+  // Return moves on to the jersey, whose number pad only its Done closes.
+  await m.pressKey({ key: 'Enter' })
+  await m.tapOn({ text: 'Done' })
+  await phone.tapTopButton(/^Create Player$/)
+  if ((await phone.waitFor(JOINER_CARD, 15000)) == null)
+    throw new Error(`${JOINER.first} ${JOINER.last}'s card did not join`)
+}
+
+/** His card, Edit Player, a number that moves him up; Save Player. */
+async function renumberJoiner(
+  ctx: HarnessContext,
+  phone: OfflinePhone
+): Promise<void> {
+  await phone.tap(JOINER_CARD)
+  const sheet = scorerOn(phone.m, ctx.surface, ctx.stack.origin, name =>
+    ctx.artifact(name)
+  )
+  await sheet.input('Jersey Number', JOINER_JERSEY)
+  await phone.m.tapOn({ text: 'Done' })
+  await phone.tapTopButton(/^Save Player$/)
+  if ((await phone.gone(/^Edit Player$/, 10000)) == null)
+    throw new Error('Edit Player did not close on Save Player')
+}
+
 export default offlineSpec({
   id: 'platform/offline/stalled-link',
   title:
@@ -64,8 +150,12 @@ export default offlineSpec({
     'swap-stalled': ['network-shaping'],
     'refresh-stalled': ['network-shaping'],
     'exit-stalled': ['network-shaping'],
-    'drain-without-relaunch': ['network-shaping']
+    'drain-without-relaunch': ['network-shaping'],
+    // It also turns the iPhone's Reduce Motion on and back (withReduceMotion).
+    'roster-status-line': ['network-shaping', 'appearance']
   },
+  // withReduceMotion drives the iPhone's Settings app; Android has no path.
+  scenarioOn: { 'roster-status-line': ['ios-app'] },
   scenarios: {
     'stall-deadline': async ctx => {
       await offlineWorld(ctx)
@@ -397,6 +487,110 @@ export default offlineSpec({
                 last,
                 'the last queued write reaches the stack within 45 s of the clear: a stalled connection is replaced, not waited out'
               ).lessThanOrEqual(DRAIN_MS)
+            }
+          },
+          phone.m
+        )
+      })
+    },
+
+    // The scorekeeper's Set Team Rosters, filmed for review (no golden): a
+    // details refresh on a stalled link, the spinner collapsing as it ends;
+    // a team switch and a tab return cross-fading; then, under the iPhone's
+    // Reduce Motion, a card joining, one re-sorted and a team switch.
+    'roster-status-line': async ctx => {
+      await offlineWorld(ctx)
+      const phone = await openOfflinePhone(ctx, 'scorer')
+      let spinner = false
+      let rested = false
+      let switched = false
+      let returned = false
+      let joined = false
+      await whileShaped(phone.m, async () => {
+        await scoringOnline(phone)
+        await phone.tap(/^Open scoring menu$/)
+        await phone.tap(/^Set Team Rosters$/)
+        await pauseMs(1000)
+        await phone.rosterSide(NAMES.opened)
+        // A narrow phone opens the sheet as tabs; a wide one on Roster too.
+        if ((await phone.find(/^Roster$/, phone.upper(0.45))) != null)
+          await rosterTab(phone, 'Roster')
+        // Under the app's 10 s request deadline: the refresh ends on its own.
+        await stall(phone.m, 4000)
+        await recordScreen(
+          phone.m,
+          ctx.runDir,
+          'roster-status-line-ios',
+          async () => {
+            // Back from a player's Settings the scoring screen is active
+            // again and refreshes the game's details, the list's spinner on.
+            await teamCard(phone)
+            await phone.tap(/^Back$/, 15000)
+            spinner =
+              (await phone.waitFor(/^Loading team roster$/, 10000)) != null
+            await clear(phone.m)
+            rested = (await phone.gone(/^Loading team roster$/, 30000)) != null
+            await heldStill(phone, /^Create Player$/)
+          }
+        )
+        await recordScreen(
+          phone.m,
+          ctx.runDir,
+          'roster-side-switch-ios',
+          async () => {
+            await phone.tap(/^Home Team$/)
+            switched =
+              (await phone.waitFor(/^Edit roster players$/, 10000)) != null
+            await pauseMs(1000)
+            await phone.tap(/^Away Team$/)
+            await pauseMs(1000)
+            await rosterTab(phone, 'Lineup')
+            await phone.waitFor(/^Lineup players$/, 10000)
+            await pauseMs(1000)
+            await rosterTab(phone, 'Roster')
+            returned =
+              (await phone.waitFor(/^Edit roster players$/, 10000)) != null
+            await pauseMs(1000)
+          }
+        )
+        await withReduceMotion(phone.m, phone.appId, async () => {
+          await recordScreen(
+            phone.m,
+            ctx.runDir,
+            'roster-motion-ios-reduced',
+            async () => {
+              await createJoiner(ctx, phone)
+              joined = true
+              await pauseMs(1000)
+              await renumberJoiner(ctx, phone)
+              await heldStill(phone, JOINER_CARD)
+              await phone.tap(/^Home Team$/)
+              await pauseMs(1000)
+              await phone.tap(/^Away Team$/)
+              await pauseMs(1000)
+            }
+          )
+        })
+        await ctx.checkpoint(
+          'roster-status-line',
+          {
+            expect: [{ text: 'Save Rosters' }],
+            readBack: async () => {
+              expect(
+                spinner,
+                'back from Settings on the stalled link, the Roster list shows its spinner'
+              ).equals(true)
+              expect(rested, 'the spinner goes once the link clears').equals(
+                true
+              )
+              expect(switched, "Home Team draws Home's list").equals(true)
+              expect(returned, 'Lineup → Roster draws the list again').equals(
+                true
+              )
+              expect(
+                joined,
+                `${JOINER.first} ${JOINER.last}'s card joins under Reduce Motion`
+              ).equals(true)
             }
           },
           phone.m

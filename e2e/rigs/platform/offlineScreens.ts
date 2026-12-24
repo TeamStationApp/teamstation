@@ -4,10 +4,13 @@ import { launchAppFresh } from '../../core/cloudPhone'
 import type { FixtureAccount } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
 import { STILL_MS } from '../../core/typeInto'
+import type { GoldenOptions } from '../../core/visual'
 import { navTab } from '../app/navTab'
 import { appLink, pointAtStack } from '../app/pointAtStack'
 import type { Scorer } from '../scoring/scorerSheets'
 import { tapPoint } from '../tapPoint'
+import { STATUS_BAR_VARIES } from './existingPlayerNative'
+import { seedGolden } from './seedMasks'
 
 /**
  * The offline specs' phone: the caller's TeamStation build on the leased
@@ -744,5 +747,113 @@ export const OFFLINE_MASK: Array<Record<string, unknown>> = [
   { text: '.*\\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\\b.*' },
   { text: '.*\\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\b.*' }
 ]
+
+/** The texts of an online screen that follow the run's clock: times, days, months. */
+export const CLOCK_TEXTS = [
+  /\d{1,2}:\d{2}.*/,
+  // Only the names and their abbreviations: "Marlins" or "Sunset" is no date.
+  /.*\b(Mon(day)?|Tue(s|sday)?|Wed(nesday)?|Thu(rs|rsday)?|Fri(day)?|Sat(urday)?|Sun(day)?)\b.*/,
+  /.*\b(Jan(uary)?|Feb(ruary)?|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sept?(ember)?|Oct(ober)?|Nov(ember)?|Dec(ember)?)\b.*/
+]
+
+/**
+ * An offline screen's golden, read off the phone just before the
+ * checkpoint: a mask for each node it draws that names the world's
+ * `nonce`, each emblem (tinted from its person's id) and each text that
+ * follows the run's clock, and none for what it does not draw; and the
+ * phone's own status bar, which no selector reaches, inside its allowance.
+ */
+export async function offlineGolden(
+  phone: Pick<OfflinePhone, 'm'>,
+  nonce: string
+): Promise<GoldenOptions> {
+  return {
+    ...(await seedGolden(phone.m, {
+      nonce,
+      ids: ['emblem'],
+      patterns: CLOCK_TEXTS
+    })),
+    ...STATUS_BAR_VARIES
+  }
+}
+
+/** The Roster tab's list, by its test id. */
+const ROSTER_LIST = 'Edit roster players'
+/** The list's last row. */
+const LIST_END = 'Add Existing Player'
+
+/** How `pinRosterEnd` paces itself; the tests shorten the waits. */
+export interface PinTiming {
+  /** After a swipe, for the list to come to rest before it is read. */
+  settleMs?: number
+  /** Once at its end, for the list to hold still before the checkpoint. */
+  stillMs?: number
+  /** Between reads of a list still loading. */
+  loadMs?: number
+  /** Reads of a list still loading before it gives up. */
+  loads?: number
+}
+
+/** The most swipes `pinRosterEnd` makes. */
+export const PIN_SWIPES = 4
+
+/**
+ * Settles Set Team Rosters' Roster list at its end, so a checkpoint of it
+ * frames the same rows on every run: slow drags up inside the list (one
+ * second each, so a drag hardly flings) until the last row's top edge
+ * reads the same on two reads one drag apart, at most four drags, then a
+ * wait for it to hold still. A list clamped at its end rests at the same
+ * offset each time; one that does not scroll (a tall phone) is left where
+ * it is after the one drag that shows it. Android's tree holds only what
+ * is on screen, so a list drawn without its last row has it below the
+ * viewport, and the drag that brings it up counts among the four. A list
+ * not drawn yet (still loading) is read again a few times, then left.
+ */
+export async function pinRosterEnd(
+  phone: OfflinePhone,
+  timing: PinTiming = {}
+): Promise<void> {
+  const {
+    settleMs = 800,
+    stillMs = STILL_MS,
+    loadMs = 1500,
+    loads = 5
+  } = timing
+  let swipes = 0
+  let waits = 0
+  let lastTop: number | undefined
+  for (;;) {
+    const all = await phone.nodes().catch(() => [] as Node[])
+    const list = all.find(
+      n => n.id === ROSTER_LIST && n.bounds != null && phone.onScreen(n)
+    )?.bounds
+    if (list == null) {
+      if (++waits >= loads) return
+      await pause(loadMs)
+      continue
+    }
+    const end = all.find(
+      n => label(n) === LIST_END && n.bounds != null && n.bounds.width > 0
+    )?.bounds
+    const top = end?.y
+    if (top != null && lastTop != null && Math.abs(top - lastTop) < 1) break
+    if (swipes >= PIN_SWIPES) break
+    lastTop = top
+    // Inside the list's bounds, as much of them as is on screen.
+    const upper = Math.max(list.y, 0)
+    const lower = Math.min(list.y + list.height, phone.screen.height)
+    const x = Math.round(list.x + list.width / 2)
+    await phone.m.swipe({
+      startX: x,
+      startY: Math.round(upper + (lower - upper) * 0.75),
+      endX: x,
+      endY: Math.round(upper + (lower - upper) * 0.25),
+      duration: 1000
+    })
+    swipes++
+    await pause(settleMs)
+  }
+  await pause(stillMs)
+}
 
 export const pauseMs = pause
