@@ -1,10 +1,15 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { STATUS_BAR_VARIES } from './existingPlayerNative'
 import {
   clearOfKeyboard,
+  CLOCK_TEXTS,
   enterPlayerName,
-  OfflinePhone
+  offlineGolden,
+  OfflinePhone,
+  PIN_SWIPES,
+  pinRosterEnd
 } from './offlineScreens'
 
 /** A phone 393×852 whose one row sits at `ys[n]` after `n` swipes. */
@@ -220,6 +225,204 @@ describe('the offline screens rig', function () {
       const phone = new OfflinePhone({} as any, m, 'app', 'ios', {} as any)
       await phone.tapTopButton(/^Create Player$/)
       expect(taps).deep.equals([{ point: '197,559' }])
+    })
+  })
+
+  describe('offlineGolden', function () {
+    const nonce = 'q7k2'
+    const tree = (children: unknown[]): { m: any } => ({
+      m: {
+        hierarchy: async () => ({
+          bounds: { x: 0, y: 0, width: 393, height: 852 },
+          children
+        })
+      }
+    })
+
+    it('masks each varying node the screen draws, once, and allows for the status bar (G1)', async function () {
+      const golden = await offlineGolden(
+        tree([
+          { text: `Offline Falcons ${nonce}` },
+          { id: 'emblem' },
+          { text: '7:05 PM' },
+          { text: 'Save Rosters' }
+        ]),
+        nonce
+      )
+      expect(golden).deep.equals({
+        mask: [
+          { text: `.*${nonce}.*`, index: '0' },
+          { text: CLOCK_TEXTS[0].source, index: '0' },
+          { id: 'emblem', index: '0' }
+        ],
+        maxDifferingPercent: 0.5,
+        reason: STATUS_BAR_VARIES.reason
+      })
+    })
+
+    it('asks for no mask on a screen that draws nothing varying (G2)', async function () {
+      const golden = await offlineGolden(
+        tree([{ text: 'Ball' }, { text: 'Open scoring menu' }]),
+        nonce
+      )
+      expect(golden).deep.equals({ mask: [], ...STATUS_BAR_VARIES })
+    })
+
+    it("keeps cached-screens' three clock patterns, unchanged (G3)", function () {
+      expect(CLOCK_TEXTS.map(pattern => pattern.source)).deep.equals([
+        '\\d{1,2}:\\d{2}.*',
+        '.*\\b(Mon(day)?|Tue(s|sday)?|Wed(nesday)?|Thu(rs|rsday)?|Fri(day)?|Sat(urday)?|Sun(day)?)\\b.*',
+        '.*\\b(Jan(uary)?|Feb(ruary)?|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sept?(ember)?|Oct(ober)?|Nov(ember)?|Dec(ember)?)\\b.*'
+      ])
+      expect(CLOCK_TEXTS.map(pattern => pattern.flags)).deep.equals([
+        '',
+        '',
+        ''
+      ])
+    })
+  })
+
+  describe('pinRosterEnd', function () {
+    const LIST = { x: 16, y: 180, width: 361, height: 540 }
+    const fast = { settleMs: 0, stillMs: 0, loadMs: 0 }
+
+    interface Swipe {
+      startX: number
+      startY: number
+      endX: number
+      endY: number
+      duration: number
+    }
+
+    /**
+     * A 393×852 phone whose Add Existing Player sits at `ys[n]` after `n`
+     * swipes (null: not in the tree), in the Roster list unless `list` is
+     * false (still loading).
+     */
+    function roster(
+      ys: Array<number | null>,
+      {
+        list = true,
+        platform = 'ios'
+      }: { list?: boolean; platform?: 'ios' | 'android' } = {}
+    ): { phone: OfflinePhone; swipes: Swipe[]; reads: () => number } {
+      const swipes: Swipe[] = []
+      let reads = 0
+      const m = {
+        hierarchy: async () => {
+          reads++
+          const y = ys[Math.min(swipes.length, ys.length - 1)]
+          const end =
+            y == null
+              ? []
+              : [
+                  {
+                    text: 'Add Existing Player',
+                    bounds: { x: 16, y, width: 361, height: 78 }
+                  }
+                ]
+          return {
+            bounds: { x: 0, y: 0, width: 393, height: 852 },
+            children: list
+              ? [{ id: 'Edit roster players', bounds: LIST, children: end }]
+              : []
+          }
+        },
+        swipe: async (swipe: Swipe) => {
+          swipes.push(swipe)
+        }
+      }
+      const phone = new OfflinePhone({} as any, m, 'app', platform, {} as any)
+      return { phone, swipes, reads: () => reads }
+    }
+
+    it('swipes while the last row moves and stops once two reads agree (G4)', async function () {
+      const { phone, swipes } = roster([900, 760, 642, 642])
+      await pinRosterEnd(phone, fast)
+      expect(swipes.length).equals(3)
+    })
+
+    it('never swipes more than four times on a list that keeps moving (G5)', async function () {
+      const { phone, swipes } = roster([900, 850, 800, 750, 700, 650, 600])
+      await pinRosterEnd(phone, fast)
+      expect(swipes.length).equals(PIN_SWIPES)
+      expect(PIN_SWIPES).equals(4)
+    })
+
+    it('leaves a list that does not scroll after the one swipe that shows it (G6)', async function () {
+      const { phone, swipes } = roster([512])
+      await pinRosterEnd(phone, fast)
+      expect(swipes.length).equals(1)
+    })
+
+    it("swipes slowly, inside the list's bounds (G7)", async function () {
+      const { phone, swipes } = roster([900, 760, 642, 642])
+      await pinRosterEnd(phone, fast)
+      expect(swipes.length).greaterThan(0)
+      for (const swipe of swipes) {
+        expect(swipe.duration).equals(1000)
+        for (const [x, y] of [
+          [swipe.startX, swipe.startY],
+          [swipe.endX, swipe.endY]
+        ]) {
+          expect(x).within(LIST.x, LIST.x + LIST.width)
+          expect(y).within(LIST.y, LIST.y + LIST.height)
+        }
+        // Up: the content moves toward its end.
+        expect(swipe.endY).lessThan(swipe.startY)
+      }
+    })
+
+    it('reads a list still loading again, then gives up without throwing (G8)', async function () {
+      const { phone, swipes, reads } = roster([642], { list: false })
+      await pinRosterEnd(phone, { ...fast, loads: 3 })
+      expect(swipes.length).equals(0)
+      expect(reads()).equals(3)
+    })
+
+    it('waits out loading, then settles the list once it shows (G8)', async function () {
+      let read = 0
+      const swipes: Swipe[] = []
+      const m = {
+        hierarchy: async () => ({
+          bounds: { x: 0, y: 0, width: 393, height: 852 },
+          children:
+            read++ < 2
+              ? []
+              : [
+                  {
+                    id: 'Edit roster players',
+                    bounds: LIST,
+                    children: [
+                      {
+                        text: 'Add Existing Player',
+                        bounds: { x: 16, y: 600, width: 361, height: 78 }
+                      }
+                    ]
+                  }
+                ]
+        }),
+        swipe: async (swipe: Swipe) => {
+          swipes.push(swipe)
+        }
+      }
+      const phone = new OfflinePhone({} as any, m, 'app', 'ios', {} as any)
+      await pinRosterEnd(phone, fast)
+      expect(swipes.length).equals(1)
+    })
+
+    it('on Android swipes the last row up into the tree, then until two reads agree, within the four (G9)', async function () {
+      const { phone, swipes } = roster([null, null, 700, 642, 642], {
+        platform: 'android'
+      })
+      await pinRosterEnd(phone, fast)
+      expect(swipes.length).equals(4)
+    })
+
+    it('on Android stops at four swipes for a row that never shows (G9)', async function () {
+      const { phone, swipes } = roster([null], { platform: 'android' })
+      await pinRosterEnd(phone, fast)
+      expect(swipes.length).equals(PIN_SWIPES)
     })
   })
 })

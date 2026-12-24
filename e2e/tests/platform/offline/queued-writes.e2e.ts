@@ -3,12 +3,14 @@ import { expect } from 'chai'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { keyboardShowing } from '../../../core/keyboard'
 import type { HarnessContext } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
 import {
   enterPlayerName,
-  OFFLINE_MASK,
+  offlineGolden,
   type OfflinePhone,
   openOfflinePhone,
-  pauseMs
+  pauseMs,
+  pinRosterEnd
 } from '../../../rigs/platform/offlineScreens'
 import {
   addCandidate,
@@ -47,7 +49,6 @@ import { scorerOn } from '../../../rigs/scoring/scorerSheets'
  * sync story's (S5 to S7).
  */
 
-const golden = { mask: OFFLINE_MASK }
 const names = { opened: NAMES.opened, opponent: NAMES.opponent }
 
 /** The player Create Player adds with no network. */
@@ -116,7 +117,8 @@ async function syncedThenDropped(phone: OfflinePhone): Promise<void> {
 /** Offline: the game's scoring, Create Player, him into the lineup, a pitch. */
 async function createPlayerOffline(
   ctx: HarnessContext,
-  phone: OfflinePhone
+  phone: OfflinePhone,
+  nonce: string
 ): Promise<void> {
   const { m } = phone
   await phone.openTabRoot('schedule')
@@ -152,13 +154,30 @@ async function createPlayerOffline(
   // Create Player is also the sheet's title and the roster's row behind it:
   // on iOS the sheet's own button, the topmost; Android's tree names no
   // buttons, so there the point where the sheet draws it.
-  if (phone.platform === 'ios') await phone.tapTopButton(/^Create Player$/)
-  else await m.tapOn({ point: '50%,77%' })
-  await m.extendedWaitUntil({ visible: { text: PLAYER_SHORT }, timeout: 15000 })
-  await pauseMs(1000)
+  // Filmed: his card fades in as the cards after it make room.
+  await recordScreen(
+    m,
+    ctx.runDir,
+    `roster-card-joins-${phone.platform === 'android' ? 'android' : 'ios'}`,
+    async () => {
+      if (phone.platform === 'ios') await phone.tapTopButton(/^Create Player$/)
+      else await m.tapOn({ point: '50%,77%' })
+      await m.extendedWaitUntil({
+        visible: { text: PLAYER_SHORT },
+        timeout: 15000
+      })
+      // Through the cards' slide to rest.
+      await pauseMs(1000)
+    }
+  )
+  // The same rows framed on every run: the list resting at its end.
+  await pinRosterEnd(phone)
   await ctx.checkpoint(
     'roster-offline',
-    { expect: [{ text: PLAYER_SHORT }], golden },
+    {
+      expect: [{ text: PLAYER_SHORT }],
+      golden: await offlineGolden(phone, nonce)
+    },
     m
   )
   // A narrow phone shows the sheet as tabs, opened on Roster, where a tap
@@ -174,7 +193,10 @@ async function createPlayerOffline(
   await pauseMs(1000)
   await ctx.checkpoint(
     'lineup-offline',
-    { expect: [{ text: PLAYER_SHORT }, { text: 'Save Rosters' }], golden },
+    {
+      expect: [{ text: PLAYER_SHORT }, { text: 'Save Rosters' }],
+      golden: await offlineGolden(phone, nonce)
+    },
     m
   )
   await m.tapOn({ text: 'Save Rosters' })
@@ -183,7 +205,10 @@ async function createPlayerOffline(
   await pauseMs(2000)
   await ctx.checkpoint(
     'scoring-offline',
-    { expect: [{ text: 'Ball' }, { text: 'Open scoring menu' }], golden },
+    {
+      expect: [{ text: 'Ball' }, { text: 'Open scoring menu' }],
+      golden: await offlineGolden(phone, nonce)
+    },
     m
   )
   await m.tapOn({ text: 'Open scoring menu' })
@@ -233,7 +258,8 @@ export default offlineSpec({
   },
   scenarios: {
     'swap-offline': async ctx => {
-      await offlineWorld(ctx)
+      const world = await offlineWorld(ctx)
+      const { nonce } = world.manifest
       const phone = await openOfflinePhone(ctx, 'scorer')
       await whileShaped(phone.m, async () => {
         await scoringOnline(phone)
@@ -262,7 +288,7 @@ export default offlineSpec({
                 `the other side is fielding: ${read?.before.join(', ')} -> ${read?.after.join(', ')}`
               ).equals(true)
             },
-            golden
+            golden: await offlineGolden(phone, nonce)
           },
           phone.m
         )
@@ -276,7 +302,7 @@ export default offlineSpec({
               expect(after, 'the sides are exchanged').not.equals(first)
               expect(next, 'the next pitch is taken').matches(/^Undo /)
             },
-            golden
+            golden: await offlineGolden(phone, nonce)
           },
           phone.m
         )
@@ -284,7 +310,8 @@ export default offlineSpec({
     },
 
     'add-existing-offline': async ctx => {
-      await offlineWorld(ctx)
+      const world = await offlineWorld(ctx)
+      const { nonce } = world.manifest
       const phone = await openOfflinePhone(ctx, 'scorer')
       await whileShaped(phone.m, async () => {
         await scoringOnline(phone)
@@ -308,7 +335,7 @@ export default offlineSpec({
                 `${NAMES.candidate} is on ${NAMES.opened}'s side of Set Team Rosters`
               ).equals(true)
             },
-            golden
+            golden: await offlineGolden(phone, nonce)
           },
           phone.m
         )
@@ -377,16 +404,16 @@ export default offlineSpec({
     },
 
     'create-player-offline': async ctx => {
-      await coachGame(ctx)
+      const world = await coachGame(ctx)
       const phone = await openOfflinePhone(ctx, 'scorekeeper')
       await whileShaped(phone.m, async () => {
         await syncedThenDropped(phone)
-        await createPlayerOffline(ctx, phone)
+        await createPlayerOffline(ctx, phone, world.nonce)
       })
     },
 
     'create-team-offline': async ctx => {
-      await coachGame(ctx)
+      const world = await coachGame(ctx)
       const phone = await openOfflinePhone(ctx, 'scorekeeper')
       await whileShaped(phone.m, async () => {
         await syncedThenDropped(phone)
@@ -405,7 +432,7 @@ export default offlineSpec({
               { text: "Available when you're back online." },
               { text: 'Team name', absent: true }
             ],
-            golden
+            golden: await offlineGolden(phone, world.nonce)
           },
           phone.m
         )
@@ -418,7 +445,7 @@ export default offlineSpec({
       const phone = await openOfflinePhone(ctx, 'scorekeeper')
       await whileShaped(phone.m, async () => {
         await syncedThenDropped(phone)
-        await createPlayerOffline(ctx, phone)
+        await createPlayerOffline(ctx, phone, world.nonce)
         await clear(phone.m)
         // Home's foreground read succeeds, which wakes the queue.
         await phone.m.extendedWaitUntil({
@@ -442,7 +469,7 @@ export default offlineSpec({
                 'the new player is in the lineup'
               ).equals(1)
             },
-            golden
+            golden: await offlineGolden(phone, world.nonce)
           },
           phone.m
         )

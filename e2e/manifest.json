@@ -43284,6 +43284,53 @@
               "needs": [
                 "ios-phone",
                 "gpu",
+                "network-shaping",
+                "appearance"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/stalled-link#roster-status-line",
+      "title": "On a stalled link scoring waits only for its deadline, Confirm Swap, Refresh and leaving scoring never wait, and the queue drains without a relaunch",
+      "fixtures": [
+        "offline-cache"
+      ],
+      "minutes": 15,
+      "spec": "platform/offline/stalled-link",
+      "file": "e2e/tests/platform/offline/stalled-link.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu",
                 "network-shaping"
               ],
               "simulator": "never"
