@@ -28,6 +28,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
+import { coveredPage } from '../components/coveredPage'
 import { REVERSE_HOLD_MS, useMountOrder } from '../components/mountOrder'
 import { readNow } from '../components/readNow'
 import { useMotionPreference } from '../components/useMotionPreference'
@@ -915,7 +916,11 @@ function SceneFrame(props: SceneFrameProps): React.ReactElement {
   const hidden = place === 'hidden'
   const frame = (
     <Animated.View
-      dataSet={{ scene: props.sceneKey, sceneRole: sceneRoleOf(role, place) }}
+      dataSet={{
+        scene: props.sceneKey,
+        sceneRole: sceneRoleOf(role, place),
+        ...coveredPage(hidden)
+      }}
       aria-hidden={inactive}
       importantForAccessibility={inactive ? 'no-hide-descendants' : 'auto'}
       style={[

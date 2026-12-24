@@ -332,6 +332,20 @@ describe('tab pages', function () {
       expect(mounts.get('past')).equals(1)
     })
 
+    it('hides what has faded in on a page it keeps too, until it is back', async function () {
+      await render(kept('upcoming', 0))
+      const inside = frame('upcoming')!.querySelector<HTMLElement>('*')!
+      // As Reanimated leaves a view that has faded in.
+      inside.style.visibility = 'initial'
+      expect(getComputedStyle(inside).visibility).equals('visible')
+      await render(kept('past', 1))
+      await advance(PAGE_MS + 32)
+      expect(frame('upcoming')!.dataset.pageRole).equals('kept')
+      expect(getComputedStyle(inside).visibility).equals('hidden')
+      await render(kept('upcoming', 0))
+      expect(getComputedStyle(inside).visibility).equals('visible')
+    })
+
     it('keeps a page it has shown, hidden and inactive beside the one on show, and slides it back in', async function () {
       await render(kept('upcoming', 0))
       const upcoming = frame('upcoming')

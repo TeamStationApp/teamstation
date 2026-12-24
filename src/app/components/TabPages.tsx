@@ -29,6 +29,7 @@ import Animated, {
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { useContentInset } from './contentInset'
+import { coveredPage } from './coveredPage'
 import { REVERSE_HOLD_MS, useMountOrder } from './mountOrder'
 import { readNow } from './readNow'
 import { useMotionPreference } from './useMotionPreference'
@@ -696,7 +697,11 @@ function PageFrame(props: {
     <PageActiveContext.Provider value={outer && !leaving}>
       <PageSlideContext.Provider value={slide}>
         <Animated.View
-          dataSet={{ page: pageKey, pageRole: role }}
+          dataSet={{
+            page: pageKey,
+            pageRole: role,
+            ...coveredPage(role === 'kept')
+          }}
           aria-hidden={leaving}
           importantForAccessibility={leaving ? 'no-hide-descendants' : 'auto'}
           style={[
