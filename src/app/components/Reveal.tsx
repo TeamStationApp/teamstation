@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useContext,
+  useInsertionEffect,
   useLayoutEffect,
   useRef,
   useState
@@ -18,13 +19,15 @@ import Animated, {
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
   withTiming
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { ContentEase } from './contentEase'
 import { clipping, LEAST_HEIGHT } from './Expanding'
-import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
+import { useLeavingCopy } from './leavingCopy'
+import { FADE_EASE, FADE_IN, FADE_OUT, SIZE_EASE } from './presenceMotion'
 import { easeInOutCubic, steadyTiming } from './stateMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -47,7 +50,7 @@ const { through } = StyleSheet.create({
 // so Reanimated's own reading of it must not skip the motion as well.
 const SIZE = {
   duration: 220,
-  easing: EASE_OUT,
+  easing: SIZE_EASE,
   reduceMotion: ReduceMotion.Never
 }
 /**
@@ -56,14 +59,16 @@ const SIZE = {
  * few points.
  */
 const GENTLE = { duration: 320, easing: easeInOutCubic }
+// As long as it takes to open, and slower to start: what sits at its foot is
+// still faint as the box uncovers it, never drawn whole in one frame.
 const SHOW = {
-  duration: 160,
-  easing: EASE_OUT,
+  duration: 220,
+  easing: FADE_EASE,
   reduceMotion: ReduceMotion.Never
 }
 const HIDE = {
   duration: 120,
-  easing: EASE_OUT,
+  easing: FADE_EASE,
   reduceMotion: ReduceMotion.Never
 }
 
@@ -173,8 +178,9 @@ export interface RevealProps {
   /** The gap its parent leaves after it: for its parent's first child. */
   gapAfter?: number
   /**
-   * Its own move when what is above it comes or goes (`useMovedTransition`),
-   * while it only fades.
+   * Its own move: when what is above it comes or goes while it only fades
+   * (`useMovedTransition`), or as its list is put back in order
+   * (`useReorderedTransition`), which slides it while it moves.
    */
   layout?: BaseAnimationBuilder
   /**
@@ -202,10 +208,22 @@ export interface RevealProps {
    * would.
    */
   leavesAtOnce?: boolean
+  /**
+   * Its children are an `InPlaceFade` of whole cards, one far shorter than the
+   * other perhaps: it shrinks to a shorter one once the old one has faded,
+   * rather than cutting it, and on the web the page's scroll goes along as it
+   * shrinks, rather than jumping as the shorter one is laid out.
+   */
+  swaps?: boolean
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
   /** The children's own look: padding and gaps. */
   style?: StyleProp<ViewStyle>
+  /**
+   * Its own place among its siblings, for a box that shares a row with
+   * others: how it grows, and how narrow it may be.
+   */
+  boxStyle?: StyleProp<ViewStyle>
   testID?: string
   children?: React.ReactNode
 }
@@ -250,11 +268,13 @@ function MovingReveal({
   resizes = false,
   gentle = false,
   leavesAtOnce = false,
+  swaps = false,
   gapBefore = 0,
   gapAfter = 0,
   layout,
   onGone,
   style,
+  boxStyle,
   testID,
   children
 }: RevealProps): React.ReactElement | null {
@@ -299,6 +319,7 @@ function MovingReveal({
   const coming =
     drawn && last.current?.drawn !== true && (last.current != null || appear)
   const inner = useRef<React.ComponentRef<typeof View>>(null)
+  const outOfReach = useLeavingCopy(!shown)
   // Its children's height as last laid out; none before they have been.
   const natural = useRef<number | undefined>(undefined)
   // The height it eases to.
@@ -356,22 +377,29 @@ function MovingReveal({
   )
   // Eases to a height: from `from` as a change of its own starts, or else from
   // where it is, to one its children took.
+  // With `swaps`, when the old card will have faded, for it to shrink from.
+  const fadedAt = useRef(0)
   const ease = useCallback(
     (to: number, from?: number) => {
       target.current = to
       const gently = steady && from != null
+      // To a shorter card, only once the old one has faded.
+      const wait =
+        to < height.value ? Math.max(0, fadedAt.current - Date.now()) : 0
       if (from != null || Date.now() >= followsUntil.current)
         tell?.(
           to - (from ?? height.value),
-          gently ? GENTLE.duration : SIZE.duration
+          wait + (gently ? GENTLE.duration : SIZE.duration)
         )
       const done = (finished?: boolean): void => {
         'worklet'
         if (finished === true && autoAtRest) height.value = AUTO
       }
-      height.value = gently
+      const easing = gently
         ? steadyTiming(to, GENTLE, done)
         : withTiming(to, SIZE, done)
+      height.value =
+        wait > 0 ? withDelay(wait, easing, ReduceMotion.Never) : easing
     },
     [height, autoAtRest, steady, tell]
   )
@@ -414,6 +442,27 @@ function MovingReveal({
     [ease, least, opacity, steady]
   )
 
+  // With `swaps`, on the web, the box is held at the height it stands at
+  // before anything in it is measured: laid out at its new card's own height
+  // even for that reading, a page now shorter would lose its place at once.
+  const held = useRef<HTMLElement | null>(null)
+  useInsertionEffect(() => {
+    if (
+      Platform.OS !== 'web' ||
+      !swaps ||
+      !shown ||
+      !moving ||
+      last.current?.shown !== true ||
+      natural.current == null ||
+      height.value !== AUTO
+    )
+      return
+    const box = (inner.current as unknown as HTMLElement | null)?.parentElement
+    if (box == null) return
+    box.style.height = `${natural.current}px`
+    held.current = box
+  })
+
   // Each render: whether it comes, goes or changes size.
   useLayoutEffect(() => {
     const was = last.current
@@ -437,6 +486,9 @@ function MovingReveal({
       return
     }
     const now = heightNow(inner.current)
+    // Measured: as tall as its children again, unless it eases from there.
+    if (held.current != null) held.current.style.height = 'auto'
+    held.current = null
     if (shown && coming) {
       // With Reduce Motion on, or still, it fades in (`FADE_IN`).
       if (!moving) return
@@ -495,6 +547,7 @@ function MovingReveal({
       sizing.current = true
       pin(inner.current, before)
       height.value = before
+      if (swaps && now < before) fadedAt.current = Date.now() + HIDE.duration
       ease(now, before)
       return
     }
@@ -561,14 +614,18 @@ function MovingReveal({
   const fadesOut = !moving && !leavesAtOnce && (Platform.OS !== 'web' || !shown)
   return (
     <Animated.View
+      {...outOfReach}
       testID={testID}
-      // Each way of moving alone: Reanimated's own fades and moves would
-      // otherwise fight the opacity it eases.
+      // Each way of moving alone: Reanimated's own fades would otherwise
+      // fight the opacity it eases. A `layout` given while it moves only
+      // slides it (it is given in the render that reorders, when its height
+      // stands).
       entering={!moving && coming ? FADE_IN : undefined}
       exiting={fadesOut ? FADE_OUT : undefined}
-      layout={moving ? undefined : layout}
+      layout={layout}
       aria-hidden={!shown}
       style={[
+        boxStyle,
         {
           marginTop: -gapBefore - room,
           marginBottom: -gapAfter - room,

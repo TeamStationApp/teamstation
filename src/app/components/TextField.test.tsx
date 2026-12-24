@@ -3,7 +3,8 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { AccessibilityInfo, Platform } from 'react-native'
 
-import { fill, find, mount, unmount } from '../../test/gameFormDom'
+import { copyOf } from '../../test/fadingCopy'
+import { fill, find, mount, settle, unmount } from '../../test/gameFormDom'
 import { TextField } from './TextField'
 
 const input = (): HTMLInputElement => document.querySelector('input')!
@@ -73,6 +74,25 @@ describe('the text field while it is typed into', function () {
     expect(geometry()).deep.equals(empty)
   })
 
+  it('stands a Clear drawn with the field, and fades one in with the first key and out when cleared', async function () {
+    await mount(<Typed initial="ada@example.test" />)
+    expect(copyOf(find('Clear E-mail address')!).opacity).equals(1)
+    await unmount()
+    await mount(<Typed />)
+    await fill('E-mail address', 'a')
+    await settle(250)
+    expect(copyOf(find('Clear E-mail address')!).opacity).equals(1)
+    await act(async () => {
+      find('Clear E-mail address')!.click()
+    })
+    // Going, it is out of reach, and then out of the page.
+    const going = find('Clear E-mail address')
+    if (going != null)
+      expect(going.closest('[aria-hidden="true"]')).not.equals(null)
+    await settle(250)
+    expect(find('Clear E-mail address')).equals(undefined)
+  })
+
   it('has no Clear in the page while empty, hidden or otherwise', async function () {
     await mount(
       <TextField label="E-mail address" value="" onChangeText={() => {}} />
@@ -96,8 +116,9 @@ describe('the text field while it is typed into', function () {
       clear.click()
     })
     expect(input().value).equals('')
-    expect(besideInput(), 'emptied, the Clear is gone').deep.equals([])
     expect(document.activeElement, 'focus back in the field').equals(input())
+    await settle(250)
+    expect(besideInput(), 'emptied, the Clear is gone').deep.equals([])
   })
 
   it('treats the field and its Clear as one for focus: the caller hears only focus coming from outside', async function () {
@@ -146,7 +167,7 @@ describe('the text field while it is typed into', function () {
     // Leaving the field and coming back is focus from outside again.
     await act(async () => {
       document
-        .querySelector<HTMLButtonElement>('button[type="button"]')!
+        .querySelector<HTMLButtonElement>('[data-testid="elsewhere"]')!
         .focus()
     })
     await act(async () => {
