@@ -25,8 +25,7 @@ import { playedFromStart } from '../../test/liveJoin'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { App } from '../App'
-import { Expanding } from '../components/Expanding'
-import { MotionListCard } from '../components/MotionListCard'
+import { Reveal } from '../components/Reveal'
 import { SceneShownProvider } from '../components/sceneShown'
 import { columnSpace } from '../components/Screen'
 import { EXIT_MS } from '../components/stateMotion'
@@ -1871,17 +1870,17 @@ describe('the home screen’s assessments and drafts, as they come and go (M5)',
     await act(async () => {
       await delay(20)
     })
-    const section = mountedOf(Expanding).find(
+    const section = mountedOf(Reveal).find(
       one => one.props.testID === 'home-runs'
     )!
-    expect(section.props.appear).equals(true)
-    expect(section.props.open).equals(true)
-    expect(section.props.gap).equals(columnSpace(getTheme()))
-    const card = mountedOf(MotionListCard).find(
-      one => one.props.testID === 'home-runs-rows'
-    )!
+    expect(section.props.shown).equals(true)
+    expect(section.props.gapBefore).equals(columnSpace(getTheme()))
+    // Each row in a Reveal of its own, which its run keeps.
     expect(
-      (card.props.children as React.ReactElement[]).map(row => row.key)
+      mountedOf(Reveal)
+        // ListCard's `Children.toArray` prefixes a key and escapes its colon.
+        .map(one => (one.key ?? '').replace('=2', ':'))
+        .flatMap(key => /(assessment|draft):.+$/.exec(key)?.[0] ?? [])
     ).deep.equals(['assessment:sat', 'draft:d_live'])
   })
 
@@ -1901,10 +1900,10 @@ describe('the home screen’s assessments and drafts, as they come and go (M5)',
     await act(async () => {
       await delay(20)
     })
-    const section = mountedOf(Expanding).find(
+    const section = mountedOf(Reveal).find(
       one => one.props.testID === 'home-runs'
     )!
-    expect(section.props.open).equals(false)
+    expect(section.props.shown).equals(false)
     expect(text()).not.includes('ASSESSMENTS AND DRAFTS')
     expect(cardsMargin()).equals(without)
     expect(without).equals('0px')

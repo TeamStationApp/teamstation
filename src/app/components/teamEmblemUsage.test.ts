@@ -31,19 +31,22 @@ describe('group identity composition boundaries', () => {
       'screens/GameFormScreen.tsx',
       "kind: 'team',\n          id: choice.group.id,"
     ],
-    ['screens/HomeScreen.tsx', "kind: 'team',\n                  id: team.id,"],
     [
       'screens/HomeScreen.tsx',
-      "kind: 'division',\n                  id: division.id,"
+      "kind: 'team',\n                      id: row.id,"
     ],
     [
       'screens/HomeScreen.tsx',
-      "kind: 'league',\n                  id: row.id,"
+      "kind: 'division',\n                      id: row.id,"
+    ],
+    [
+      'screens/HomeScreen.tsx',
+      "kind: 'league',\n                      id: row.id,"
     ],
     // A started assessment's or draft's row, under its league's emblem.
     [
       'screens/HomeScreen.tsx',
-      "kind: 'league',\n                id: run.leagueId,"
+      "kind: 'league',\n                    id: run.leagueId,"
     ],
     ['screens/HomeScreen.tsx', 'id: game.homeTeamId,'],
     ['screens/HomeScreen.tsx', 'leagueUri: group.leaguePictureUrl'],
