@@ -108,6 +108,10 @@ function setup() {
     list: async () => ({ canAdmin: detail.canAdmin, assessments: [detail] }),
     detail: async () => detail,
     // Narrowed to `players`, as the server's `player` filter answers.
+    myResults: async () => {
+      calls.push(['myResults', []])
+      return example
+    },
     results: async (_league?: string, _id?: string, players?: string[]) => {
       if (players == null) return example
       calls.push(['results', players])
@@ -3055,6 +3059,8 @@ describe('league assessment actions and recovery', () => {
   it('routes assessor writes and admin inclusion changes through the selected league and assessment', async () => {
     const f = setup()
     await f.mount('entry')
+    // Entry reads the assessor's own readings, not everybody's.
+    expect(f.calls.map(([op]) => op)).contains('myResults')
     const wheel = document.querySelector(
       '[aria-label="Throwing for Ted Williams"]'
     )!

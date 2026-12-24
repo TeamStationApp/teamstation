@@ -86,6 +86,15 @@ export function resultPlayers(
   return [...new Set(ids as string[])]
 }
 
+/** Whether the results are narrowed to the caller's own readings. */
+export function resultsMine(value: unknown, format: unknown): boolean {
+  if (value === undefined) return false
+  if (value !== 'me') throw badRequest('An assessor filter can only be me')
+  if (format != null && format !== 'json')
+    throw badRequest('The assessor filter answers JSON only, not CSV')
+  return true
+}
+
 export function registerLeagueAssessmentRoutes(
   router: Router,
   db: Kysely<Database>,
@@ -300,7 +309,10 @@ export function registerLeagueAssessmentRoutes(
         actor,
         leagueId,
         id,
-        resultPlayers(req.query.player, req.query.format)
+        resultPlayers(req.query.player, req.query.format),
+        resultsMine(req.query.assessor, req.query.format)
+          ? actor.userId
+          : undefined
       )
       if (req.query.format === 'csv' || req.query.format === 'csv-json') {
         if (!results.assessment.canAdmin)

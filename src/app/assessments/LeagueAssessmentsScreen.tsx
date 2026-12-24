@@ -250,7 +250,11 @@ export function LeagueAssessmentsScreen({
         const collection = await api.list(leagueId)
         if (alive.current && seq.current === generation) setList(collection)
       } else if (page === 'results' || page === 'entry') {
-        const results = await api.results(leagueId, recordId)
+        // Entry draws the reader's own readings alone.
+        const results =
+          page === 'entry'
+            ? await api.myResults(leagueId, recordId)
+            : await api.results(leagueId, recordId)
         if (alive.current && seq.current === generation) setData(results)
       } else {
         const first =
