@@ -3759,7 +3759,6 @@
   "src/common/api.home.test.ts:41",
   "src/common/api.home.test.ts:42",
   "src/common/api.home.test.ts:43",
-  "src/common/observability/serverCodeFiles.ts",
   "docs/api-rate-limits.md:404",
   "docs/api-rate-limits.md:463",
   "docs/api.md:111",
@@ -5316,5 +5315,18 @@
   "src/migrate/testDatabase.ts:59",
   "src/migrate/testDatabase.ts:60",
   "src/migrate/testDatabase.ts:61",
-  "src/migrate/testDatabase.ts:68"
+  "src/migrate/testDatabase.ts:68",
+  "src/common/observability/serverCodeFiles.ts:174",
+  "src/common/observability/serverCodeFiles.ts:175",
+  "src/common/observability/serverCodeFiles.ts:460",
+  "src/common/observability/serverCodeFiles.ts:483",
+  "src/common/observability/serverCodeFiles.ts:533",
+  "src/common/observability/serverCodeFiles.ts:534",
+  "src/common/observability/serverCodeFiles.ts:535",
+  "src/common/observability/serverCodeFiles.ts:536",
+  "src/common/observability/serverCodeFiles.ts:537",
+  "src/common/observability/serverCodeFiles.ts:538",
+  "src/common/observability/serverCodeFiles.ts:539",
+  "src/common/observability/serverCodeFiles.ts:540",
+  "src/common/observability/serverCodeFiles.ts:658"
 ]

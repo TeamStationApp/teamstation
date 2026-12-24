@@ -31,6 +31,7 @@ import { onSteadyClock, steadily } from '../../test/steadyClock'
 import { LeavingCards } from '../scoring/RosterLists'
 import { ContentEase } from './contentEase'
 import {
+  EASE_OUT,
   fromFirstFrame,
   useMovedTransition,
   useMovedTransitions,
@@ -1816,23 +1817,50 @@ describe('fromFirstFrame', () => {
     const late = given(1003)
     for (const [now, value] of [
       [1001.5, 0],
-      // Five slow frames, the first worth a part of one at 60 a second and
-      // the others one each, then real time.
-      [1041.5, 6],
-      [1081.5, 23],
-      [1121.5, 40],
-      [1161.5, 57],
-      [1201.5, 74],
-      [1221.5, 94]
+      // Five slow frames, each worth one at 60 a second at most, the first
+      // two less, then real time.
+      [1041.5, 5],
+      [1081.5, 15],
+      [1121.5, 32],
+      [1161.5, 49],
+      [1201.5, 66],
+      [1221.5, 86]
     ]) {
       expect([early.step(now), late.step(now)]).deep.equals([false, false])
       // To rounding: the clock is a sum of frames.
       for (const drawn of values.values()) expect(drawn).closeTo(value, 1e-9)
     }
     expect(values.size).equals(2)
-    expect([early.step(1231.5), late.step(1231.5)]).deep.equals([true, true])
+    expect([early.step(1241.5), late.step(1241.5)]).deep.equals([true, true])
     expect([...values.values()]).deep.equals([100, 100])
     expect(ended).deep.equals([1000, 1003])
+  })
+
+  it('draws the steep start of a fade out and of a shrink, though its frames are at 60 a second or slower', () => {
+    for (const frame of [17, 40]) {
+      const drawn = (duration: number): number[] => {
+        const held = fromFirstFrame(
+          withTiming(0, {
+            duration,
+            easing: EASE_OUT,
+            reduceMotion: ReduceMotion.Never
+          })
+        ) as unknown as AnimationObject<number>
+        held.onStart(held, 1, 0, null)
+        return [0, 1, 2, 3].map(step => {
+          held.onFrame(held, step * frame)
+          return held.current!
+        })
+      }
+      // Its first step still shows what goes, before most of it has gone.
+      const opacity = drawn(120)
+      expect(opacity[1]).equals(1)
+      expect(opacity[2]).within(0.7, 0.95)
+      expect(opacity[3]).greaterThan(0.4)
+      // The last button of the build window's question is a third of what
+      // shrinks away: the shrink's first step leaves half of it at least.
+      expect(drawn(220)[2]).greaterThan(5 / 6)
+    }
   })
 })
 
