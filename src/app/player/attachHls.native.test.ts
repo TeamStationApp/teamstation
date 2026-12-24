@@ -425,6 +425,178 @@ describe('a phone watching a live game whose camera is away', function () {
       0.01
     )
   })
+
+  describe('when the app leaves and comes back (U14)', function () {
+    const realNow = Date.now
+    let now = 0
+    beforeEach(function () {
+      now = realNow()
+      Date.now = () => now
+    })
+    afterEach(function () {
+      Date.now = realNow
+    })
+
+    /** A second passes, and every timer due has run. */
+    const second = (): void => {
+      now += 1000
+      for (const run of timers.splice(0)) run()
+    }
+    const at = (handle: NativeVideoHandle, sec: number): void => {
+      handle.handleProgress({
+        currentTime: sec,
+        playableDuration: sec,
+        seekableDuration: 0
+      })
+    }
+    const load = (handle: NativeVideoHandle, sec: number): void => {
+      handle.handleLoad({
+        currentTime: sec,
+        duration: 0,
+        naturalSize: { width: 1920, height: 1080, orientation: 'landscape' }
+      } as unknown as Parameters<typeof handle.handleLoad>[0])
+    }
+    /** What AVPlayer raises on the return, its place already lost. */
+    const lost = {
+      error: { code: 1718449215 }
+    } as unknown as OnVideoErrorData
+
+    /** Where it was sought, less the microseconds the real clock carries it. */
+    const sought = (player: ReturnType<typeof androidPlayer>): number[] =>
+      player.seeks.map(sec => Math.round(sec))
+
+    /** Joined at the cushion, then sought to 15 s and playing there. */
+    async function playingAt15(): ReturnType<typeof watching> {
+      const watched = await watching()
+      const { handle, player } = watched
+      load(handle, 488)
+      handle.handleProgress({
+        currentTime: 488,
+        playableDuration: 488,
+        seekableDuration: 488
+      })
+      for (let tick = 0; tick < 10; tick++) await Promise.resolve()
+      expect(player.seeks, 'joined at its cushion').deep.equals([455])
+      seekTo(handle, 15)
+      handle.handleSeek({ currentTime: 15, seekTime: 15 })
+      at(handle, 15)
+      player.seeks.length = 0
+      return watched
+    }
+
+    function leave(handle: NativeVideoHandle): void {
+      handle.appLeft(true)
+      handle.handlePlaybackState({ isPlaying: false, isSeeking: false })
+      expect(handle.paused).equals(true)
+    }
+
+    /** The return, on which the player loses its place and fails. */
+    function returnAndFail(handle: NativeVideoHandle): void {
+      handle.appReturned()
+      at(handle, 28)
+      handle.handleError(lost)
+    }
+
+    /** The reloaded stream opens near its newest footage, with a picture. */
+    function opened(handle: NativeVideoHandle): void {
+      load(handle, 40)
+      handle.handleReadyForDisplay()
+      handle.handlePlaybackState({ isPlaying: true, isSeeking: false })
+    }
+
+    it('plays on where it stopped, and after an error on the return is put back there', async function () {
+      const { handle, player } = await playingAt15()
+      leave(handle)
+      handle.appReturned()
+      expect(handle.paused).equals(false)
+      expect(player.seeks, 'not moved to the live point').deep.equals([])
+      at(handle, 28)
+      handle.handleError(lost)
+      second()
+      expect(player.loads()).equals(1)
+      opened(handle)
+      expect(sought(player)).deep.equals([15])
+      expect(handle.paused).equals(false)
+    })
+
+    it('keeps the place through a reload that fails too, and takes the viewer’s own seek for it', async function () {
+      const { handle, player } = await playingAt15()
+      leave(handle)
+      returnAndFail(handle)
+      second()
+      handle.handleError(lost)
+      second()
+      second()
+      expect(player.loads()).equals(2)
+      opened(handle)
+      expect(sought(player)).deep.equals([15])
+
+      seekTo(handle, 200)
+      handle.handleSeek({ currentTime: 200, seekTime: 200 })
+      handle.handleError(lost)
+      second()
+      opened(handle)
+      expect(sought(player)).deep.equals([15, 200, 200])
+    })
+
+    it('loads a stream that failed during the absence once on the return, and again only after 20 s with no picture', async function () {
+      const { handle, player } = await playingAt15()
+      second()
+      leave(handle)
+      handle.handleError(lost)
+      // Suspended: half a minute with no look of the live watch.
+      now += 30_000
+      handle.appReturned()
+      expect(player.loads(), 'by the return').equals(1)
+      expect(handle.paused).equals(false)
+      for (let looks = 0; looks < 19; looks++) second()
+      expect(player.loads(), 'given its time').equals(1)
+      second()
+      second()
+      expect(player.loads(), 'and tried again').equals(2)
+      opened(handle)
+      expect(sought(player)).deep.equals([15])
+    })
+
+    it('leaves a picture replaying from the place alone, though it then waits for footage', async function () {
+      const { handle, player } = await playingAt15()
+      leave(handle)
+      returnAndFail(handle)
+      second()
+      opened(handle)
+      handle.handleSeek({ currentTime: 15, seekTime: 15 })
+      for (let sec = 16; sec <= 28; sec++) {
+        at(handle, sec)
+        second()
+      }
+      for (let waited = 0; waited < 25; waited++) second()
+      expect(player.loads()).equals(1)
+    })
+
+    it('loads again a reload that says nothing, after 20 s', async function () {
+      const { handle, player } = await playingAt15()
+      leave(handle)
+      returnAndFail(handle)
+      second()
+      expect(player.loads()).equals(1)
+      for (let waited = 0; waited < 22; waited++) second()
+      expect(player.loads()).equals(2)
+    })
+
+    it('goes to where the picture was at an error long after Control Center', async function () {
+      const { handle, player } = await playingAt15()
+      handle.appLeft(false)
+      for (let sec = 16; sec <= 25; sec++) at(handle, sec)
+      handle.appReturned()
+      for (let sec = 26; sec <= 85; sec++) at(handle, sec)
+      expect(handle.interrupted).equals(false)
+      handle.handleError(lost)
+      second()
+      opened(handle)
+      expect(player.seeks).has.length(1)
+      expect(player.seeks[0]).closeTo(85, 1)
+    })
+  })
 })
 
 describe('a phone’s player and the wall clock (U23)', function () {

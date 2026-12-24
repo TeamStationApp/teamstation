@@ -1,7 +1,7 @@
 import { onExplicitSeek } from './explicitSeek'
 import { joinLiveWithCushion } from './liveCushion'
 import { readRealEndSec } from './livePlaylistEnd'
-import { reloadStalledLive } from './liveReload'
+import { LIVE_RELOAD_MS, reloadStalledLive } from './liveReload'
 import { NativeVideoHandle } from './nativeVideoHandle'
 import {
   markSeek,
@@ -112,9 +112,18 @@ export function attachHls(
    * not, and a failed AVPlayer raises no second error to set it again.
    */
   let failedAt: number | null = null
+  /**
+   * When `restart` last loaded the stream. The live watch's last sight of a
+   * moving picture can be from before the phone suspended the app, so its
+   * next look after a return that has just loaded the stream would load it
+   * again: the load is given as long as any other to show a picture.
+   */
+  let restartedAt: number | null = null
   const hasFailed = (): boolean => {
     if (failedAt == null) return false
     if (handle.currentTime > failedAt + 0.5) failedAt = null
+    if (restartedAt != null && Date.now() - restartedAt < LIVE_RELOAD_MS)
+      return false
     return failedAt != null
   }
   /** Where to put the playhead once a reloaded stream has opened. */
@@ -125,6 +134,9 @@ export function attachHls(
     if (at == null || at <= 0) return
     markSeek(handle, 'reload_restore')
     handle.currentTime = at
+    // Playing on from here is playing again, though a player that lost its
+    // place on the app's return failed further on.
+    if (failedAt != null) failedAt = at
   }
   handle.addEventListener('loadedmetadata', putBack)
   // A seek of the viewer's own while the stream reopens is where they want to be.
@@ -135,10 +147,13 @@ export function attachHls(
    * Hands the player its stream again, at the moment it had reached: a bare
    * reload opens a live game near its newest footage, which threw a viewer
    * watching an earlier inning to the end and replayed the last seconds to
-   * one who was waiting at it.
+   * one who was waiting at it. After the app's absence that is where the
+   * viewer left: AVPlayer, failing on the return, reports the end of the last
+   * playlist it read.
    */
   const reloadKeepingPlace = (): void => {
-    if (handle.currentTime > 0) resumeAtSec = handle.currentTime
+    const place = handle.leftOffSec ?? handle.currentTime
+    if (place > 0) resumeAtSec = place
     handle.reload()
   }
   /**
@@ -150,6 +165,7 @@ export function attachHls(
     reason: 'stall_reload' | 'reload' = 'stall_reload'
   ): void => {
     session?.recovery(reason)
+    restartedAt = Date.now()
     failed = false
     if (timer != null) clearTimeout(timer)
     timer = undefined

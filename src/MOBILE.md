@@ -389,7 +389,10 @@ is a type change and nothing else.
 player, and it **owns the playhead** rather than reporting it: the quarter-speed
 crawl integrates against `currentTime` frame by frame and the angle switch reads
 it at the instant of the swap, while the player offers a promise and a callback
-four times a second.
+four times a second. When the app comes back to the front the handle plays on,
+from where it stopped, a picture that was playing when the app left, and leaves
+one the viewer or the app had paused as it was; a full-screen tile waits for the
+grid to start it with the others.
 
 Two things about that are worth knowing before changing it:
 

@@ -47,12 +47,18 @@ const Video = forwardRef<VideoRef, Record<string, unknown>>(
     }
     entry.current.props = props
     const calls = entry.current.calls
-    useImperativeHandle(ref, () => ({
-      calls,
-      seek: (...args: unknown[]) => calls.push({ name: 'seek', args }),
-      pause: () => calls.push({ name: 'pause', args: [] }),
-      resume: () => calls.push({ name: 'resume', args: [] })
-    }))
+    // One ref for the player's life, as the real component's is: a new one each
+    // render would tell the handle its player had gone and come back.
+    useImperativeHandle(
+      ref,
+      () => ({
+        calls,
+        seek: (...args: unknown[]) => calls.push({ name: 'seek', args }),
+        pause: () => calls.push({ name: 'pause', args: [] }),
+        resume: () => calls.push({ name: 'resume', args: [] })
+      }),
+      [calls]
+    )
     const shown = Object.fromEntries(
       Object.entries(props).filter(
         ([key, value]) =>

@@ -3,8 +3,11 @@ import { describe, it } from 'mocha'
 import type { OnSeekData, VideoRef } from 'react-native-video'
 
 import {
+  LEAVE_REPORT_MS,
   MAX_INTERPOLATION_MS,
   NativeVideoHandle,
+  RETURN_REPORT_MS,
+  RUN_ON_MS,
   SEEKABLE_QUIET_MS
 } from './nativeVideoHandle'
 
@@ -1203,5 +1206,610 @@ describe('NativeVideoHandle opened at a moment', function () {
     handle.handleEnd()
     expect(handle.ended).equals(true)
     expect(heard).deep.equals(['ended'])
+  })
+})
+
+/** The rules for the app leaving and coming back, on a clock the test turns. */
+describe('NativeVideoHandle when the app leaves and comes back', function () {
+  interface Away {
+    handle: NativeVideoHandle
+    calls: string[]
+    heard: string[]
+    turn: (ms: number) => void
+    /** The player says it plays, or has stopped. */
+    says: (isPlaying: boolean, isSeeking?: boolean) => void
+    /** The player reports where it is. */
+    at: (sec: number) => void
+    /** The picture runs on for `ms`, reported four times a second. */
+    run: (ms: number) => void
+    load: (sec: number) => void
+    /** Leaves for the background, and the player says it stopped. */
+    leave: () => void
+  }
+
+  const failure = { error: { code: 1718449215 } }
+
+  /** A handle whose app is in front, its source not yet loaded. */
+  function opening(): Away {
+    let now = 100_000
+    const handle = new NativeVideoHandle(
+      () => undefined,
+      () => now
+    )
+    const { ref, calls } = fakePlayer()
+    handle.attach(ref)
+    handle.source = 'https://media.example.test/v1/index.m3u8'
+    const heard: string[] = []
+    for (const name of ['play', 'pause', 'playing'] as const)
+      handle.addEventListener(name, () => heard.push(name))
+    const turn = (ms: number): void => {
+      now += ms
+    }
+    const says = (isPlaying: boolean, isSeeking = false): void => {
+      handle.handlePlaybackState({ isPlaying, isSeeking })
+    }
+    let position = 0
+    const at = (sec: number): void => {
+      position = sec
+      handle.handleProgress({
+        currentTime: sec,
+        playableDuration: sec + 10,
+        seekableDuration: 0
+      })
+    }
+    return {
+      handle,
+      calls,
+      heard,
+      turn,
+      says,
+      at,
+      run: ms => {
+        for (let ran = 0; ran < ms; ran += 250) {
+          turn(250)
+          at(position + 0.25)
+        }
+      },
+      load: sec => {
+        handle.handleLoad({
+          currentTime: sec,
+          duration: 0,
+          naturalSize: { width: 1920, height: 1080, orientation: 'landscape' }
+        } as unknown as Parameters<typeof handle.handleLoad>[0])
+      },
+      leave: () => {
+        handle.appLeft(true)
+        says(false)
+      }
+    }
+  }
+
+  /** The same, loaded and playing at 15 s, with nothing heard yet. */
+  async function playing(): Promise<Away> {
+    const away = opening()
+    away.load(0)
+    away.handle.handleReadyForDisplay()
+    await away.handle.play()
+    away.says(true)
+    away.at(15)
+    away.heard.length = 0
+    return away
+  }
+
+  it('U1 plays on when the player stopped for the absence', async function () {
+    const { handle, calls, heard, turn, leave } = await playing()
+    leave()
+    expect(handle.paused).equals(true)
+    turn(4000)
+    handle.appReturned()
+    expect(heard).deep.equals(['pause', 'play'])
+    expect(handle.paused).equals(false)
+    expect(calls).deep.equals(['resume'])
+  })
+
+  it('U2 takes a stop reported just before the app leaves for the leaving, and an earlier one for a pause', async function () {
+    for (const [before, paused] of [
+      [LEAVE_REPORT_MS, false],
+      [LEAVE_REPORT_MS + 1, true]
+    ] as const) {
+      const { handle, turn, says } = await playing()
+      says(false)
+      expect(handle.interrupted).equals(false)
+      turn(before)
+      handle.appLeft(true)
+      expect(handle.interrupted).equals(!paused)
+      turn(4000)
+      handle.appReturned()
+      expect(handle.paused).equals(paused)
+    }
+  })
+
+  it('U3 leaves a picture paused before leaving paused, and tells the player nothing', async function () {
+    const { handle, calls, heard, turn } = await playing()
+    handle.pause()
+    handle.appLeft(true)
+    turn(4000)
+    handle.appReturned()
+    expect(handle.paused).equals(true)
+    expect(heard).deep.equals(['pause'])
+    expect(calls).deep.equals([])
+  })
+
+  it('U4 keeps a pause asked for during the absence, after the player’s own stop', async function () {
+    const { handle, calls, leave } = await playing()
+    leave()
+    handle.pause()
+    handle.appReturned()
+    expect(handle.paused).equals(true)
+    expect(calls).deep.equals([])
+  })
+
+  it('U5 leaves a picture that stopped in front paused, through a later absence too', async function () {
+    const { handle, turn, says } = await playing()
+    says(false)
+    expect(handle.paused).equals(true)
+    turn(60_000)
+    handle.appLeft(true)
+    turn(4000)
+    handle.appReturned()
+    expect(handle.paused).equals(true)
+  })
+
+  it('U6 starts a player whose stop was never taken for a pause', async function () {
+    for (const seeking of [false, true]) {
+      const { handle, calls, heard, says } = await playing()
+      if (!seeking) handle.handleBuffer({ isBuffering: true })
+      handle.appLeft(true)
+      says(false, seeking)
+      expect(handle.paused).equals(false)
+      handle.appReturned()
+      expect(heard).deep.equals([])
+      expect(calls).deep.equals(['resume'])
+    }
+  })
+
+  it('U7 takes inactive, background and active for one absence, timed from the first', async function () {
+    const { handle, heard, turn, says } = await playing()
+    handle.appLeft(false)
+    const left = handle.leftOffSec
+    turn(500)
+    handle.appLeft(true)
+    expect(handle.leftOffSec).equals(left)
+    says(false)
+    handle.appReturned()
+    handle.appReturned()
+    expect(heard).deep.equals(['pause', 'play'])
+    handle.pause()
+    heard.length = 0
+    handle.appReturned()
+    expect(heard).deep.equals([])
+  })
+
+  it('U8 says nothing for a picture that played on while the app was inactive', async function () {
+    const { handle, heard, run } = await playing()
+    handle.appLeft(false)
+    run(3000)
+    handle.appReturned()
+    expect(heard).deep.equals([])
+    expect(handle.paused).equals(false)
+  })
+
+  it('U9 stays ended after an end while away', async function () {
+    const { handle, calls } = await playing()
+    handle.appLeft(true)
+    handle.handleEnd()
+    handle.appReturned()
+    expect(handle.ended).equals(true)
+    expect(handle.paused).equals(true)
+    expect(handle.interrupted).equals(false)
+    expect(calls).deep.equals([])
+  })
+
+  it('U9 forgets the absence for a new source, and starts it on the return only if played', async function () {
+    for (const played of [true, false]) {
+      const { handle, leave } = await playing()
+      leave()
+      handle.reset()
+      expect(handle.interrupted).equals(false)
+      if (played) await handle.play()
+      expect(handle.paused).equals(true)
+      handle.appReturned()
+      expect(handle.paused).equals(!played)
+    }
+  })
+
+  it('U10 plays a picture reloaded while away', async function () {
+    const { handle, heard } = await playing()
+    handle.appLeft(true)
+    handle.reload()
+    expect(handle.paused).equals(true)
+    handle.appReturned()
+    expect(handle.paused).equals(false)
+    expect(heard).deep.equals(['play'])
+  })
+
+  it('U11 leaves a stopped tile to its grid, and starts one that says it is playing', async function () {
+    const stopped = await playing()
+    stopped.handle.playsOnReturn = false
+    stopped.leave()
+    stopped.handle.appReturned()
+    expect(stopped.handle.paused).equals(true)
+    expect(stopped.calls).deep.equals([])
+
+    const running = await playing()
+    running.handle.playsOnReturn = false
+    running.handle.appLeft(true)
+    running.handle.appReturned()
+    expect(running.calls).deep.equals(['resume'])
+  })
+
+  it('U12 starts the playhead from where it stopped, however long the absence', async function () {
+    const { handle, turn, leave } = await playing()
+    turn(200)
+    leave()
+    const stopped = handle.currentTime
+    expect(stopped).closeTo(15.2, 1e-6)
+    turn(3_600_000)
+    handle.appReturned()
+    expect(handle.currentTime).closeTo(stopped, 1e-6)
+    turn(250)
+    expect(handle.currentTime).closeTo(stopped + 0.25, 1e-6)
+  })
+
+  for (const order of ['before', 'around', 'after'] as const)
+    it(`U15 plays on through Android’s own start and stop, reported ${order} the return`, async function () {
+      const { handle, calls, heard, turn, says, leave } = await playing()
+      leave()
+      heard.length = 0
+      turn(4000)
+      if (order !== 'after') says(true)
+      if (order === 'before') says(false)
+      handle.appReturned()
+      if (order === 'after') says(true)
+      calls.length = 0
+      if (order !== 'before') {
+        turn(200)
+        says(false)
+        expect(calls).deep.equals(['resume'])
+      }
+      expect(heard.filter(name => name !== 'playing')).deep.equals(['play'])
+      expect(handle.paused).equals(false)
+    })
+
+  it('U15 takes a stop later than the return’s own for a pause, and keeps a pause asked for within it', async function () {
+    const late = await playing()
+    late.leave()
+    late.handle.appReturned()
+    late.says(true)
+    late.turn(RETURN_REPORT_MS + 1)
+    late.says(false)
+    expect(late.handle.paused).equals(true)
+    expect(late.heard.at(-1)).equals('pause')
+
+    const asked = await playing()
+    asked.leave()
+    asked.handle.appReturned()
+    asked.says(true)
+    asked.handle.pause()
+    asked.says(false)
+    expect(asked.handle.paused).equals(true)
+  })
+
+  it('U16 stops a player that starts by itself around the return, and says nothing of it', async function () {
+    for (const tile of [false, true])
+      for (const early of [false, true]) {
+        const { handle, calls, heard, says, leave } = await playing()
+        handle.playsOnReturn = !tile
+        leave()
+        if (!tile) handle.pause()
+        heard.length = 0
+        if (early) says(true)
+        handle.appReturned()
+        if (!early) says(true)
+        expect(heard).deep.equals([])
+        expect(handle.paused).equals(true)
+        expect(handle.actuallyPlaying).equals(false)
+        expect(calls).deep.equals(['pause'])
+      }
+  })
+
+  it('U17 starts nothing out of sight, and plays it on the return', async function () {
+    const { handle, calls, heard, leave } = await playing()
+    leave()
+    heard.length = 0
+    await handle.play()
+    expect(heard).deep.equals([])
+    expect(calls).deep.equals([])
+    expect(handle.paused).equals(true)
+    handle.appReturned()
+    expect(heard).deep.equals(['play'])
+
+    const seeking = await playing()
+    seeking.handle.appLeft(true)
+    seeking.handle.currentTime = 40
+    seeking.handle.handleSeek(seeked(40))
+    expect(seeking.calls).deep.equals(['seek 40'])
+    seeking.handle.appReturned()
+    expect(seeking.calls).deep.equals(['seek 40', 'resume'])
+  })
+
+  it('U17 marks a paused picture played out of sight, holds a tile for its grid, and plays at once while only inactive', async function () {
+    const asked = await playing()
+    asked.handle.pause()
+    asked.handle.appLeft(true)
+    await asked.handle.play()
+    expect(asked.handle.interrupted).equals(true)
+    asked.handle.appReturned()
+    expect(asked.handle.paused).equals(false)
+
+    const tile = await playing()
+    tile.handle.playsOnReturn = false
+    tile.leave()
+    await tile.handle.play()
+    tile.handle.appReturned()
+    expect(tile.handle.paused).equals(true)
+    await tile.handle.play()
+    expect(tile.handle.paused).equals(false)
+
+    const inactive = await playing()
+    inactive.handle.pause()
+    inactive.handle.appLeft(false)
+    await inactive.handle.play()
+    expect(inactive.handle.paused).equals(false)
+  })
+
+  it('U18 marks a picture left playing until it is paused, ends or has a new source, and through a reload', async function () {
+    for (const [end, kept] of [
+      ['reload', true],
+      ['pause', false],
+      ['handleEnd', false],
+      ['reset', false]
+    ] as const) {
+      const { handle, leave } = await playing()
+      expect(handle.interrupted).equals(false)
+      expect(handle.leftOffSec).equals(null)
+      leave()
+      expect(handle.interrupted).equals(true)
+      expect(handle.leftOffSec).equals(15)
+      handle[end]()
+      expect(handle.interrupted, end).equals(kept)
+      expect(handle.leftOffSec, end).equals(kept ? 15 : null)
+    }
+    const paused = await playing()
+    paused.handle.pause()
+    paused.handle.appLeft(true)
+    expect(paused.handle.interrupted).equals(false)
+  })
+
+  it('U18 has no place for a picture left while opening, until it loads', async function () {
+    const { handle, load } = opening()
+    await handle.play()
+    handle.appLeft(true)
+    expect(handle.interrupted).equals(true)
+    expect(handle.leftOffSec).equals(null)
+    // A write before the load has no place to move yet.
+    handle.currentTime = 5
+    expect(handle.leftOffSec).equals(null)
+    load(100)
+    expect(handle.leftOffSec).equals(100)
+  })
+
+  it('U18 lets the mark go only once the picture has run on', async function () {
+    const { handle, says, run, leave } = await playing()
+    leave()
+    handle.appReturned()
+    says(true)
+    run(RUN_ON_MS - 250)
+    expect(handle.interrupted).equals(true)
+    run(250)
+    expect(handle.interrupted).equals(false)
+    expect(handle.leftOffSec).equals(null)
+  })
+
+  /** Back from an absence, sought ten seconds back, past the return's window. */
+  async function soughtAfterReturn(): Promise<Away> {
+    const away = await playing()
+    away.leave()
+    away.handle.appReturned()
+    away.says(true)
+    away.handle.currentTime = 5
+    away.handle.handleSeek(seeked(5))
+    away.turn(RETURN_REPORT_MS + 1)
+    away.heard.length = 0
+    return away
+  }
+
+  it('U21 takes a stop in front after an absence for a pause, kept through the next one', async function () {
+    const { handle, heard, turn, says } = await soughtAfterReturn()
+    says(false)
+    expect(heard).deep.equals(['pause'])
+    expect(handle.interrupted).equals(false)
+    turn(LEAVE_REPORT_MS + 1)
+    handle.appLeft(true)
+    turn(4000)
+    handle.appReturned()
+    expect(heard).deep.equals(['pause'])
+    expect(handle.paused).equals(true)
+  })
+
+  it('U21 plays on after that stop when it was the leaving', async function () {
+    const { handle, turn, says } = await soughtAfterReturn()
+    says(false)
+    turn(LEAVE_REPORT_MS)
+    handle.appLeft(true)
+    handle.appReturned()
+    expect(handle.paused).equals(false)
+  })
+
+  it('U21 gives the mark back with a stop that was a stall or a failure', async function () {
+    const stalled = await soughtAfterReturn()
+    stalled.says(false)
+    stalled.handle.handleBuffer({ isBuffering: true })
+    expect(stalled.handle.props.paused).equals(false)
+    expect(stalled.handle.interrupted).equals(true)
+
+    const failed = await soughtAfterReturn()
+    failed.says(false)
+    let atError: boolean | null = null
+    failed.handle.onError = () => {
+      atError = failed.handle.interrupted
+    }
+    failed.handle.handleError(failure)
+    expect(atError).equals(true)
+    expect(failed.handle.props.paused).equals(false)
+    expect(failed.handle.paused).equals(true)
+
+    const left = await soughtAfterReturn()
+    left.says(false)
+    left.handle.appLeft(true)
+    left.handle.handleBuffer({ isBuffering: true })
+    expect(left.handle.interrupted).equals(true)
+  })
+
+  it('U22 takes nothing from a picture on another screen', async function () {
+    const { handle, calls, heard, says } = await playing()
+    handle.external = true
+    handle.appLeft(true)
+    expect(handle.interrupted).equals(false)
+    // The recovery starts the other screen again after a reload.
+    handle.reload()
+    await handle.play()
+    expect(heard).deep.equals(['play'])
+    expect(handle.paused).equals(false)
+    handle.currentTime = 40
+    handle.handleSeek(seeked(40))
+    expect(calls.at(-1)).equals('resume')
+    // Paused, played and paused again at the other screen.
+    says(false)
+    expect(handle.paused).equals(true)
+    says(true)
+    expect(handle.paused).equals(false)
+    says(false)
+    expect(handle.interrupted).equals(false)
+    handle.appReturned()
+    expect(handle.paused).equals(true)
+  })
+
+  it('U22 plays the picture on the phone when the other screen went while away', async function () {
+    for (const stopped of [false, true]) {
+      const { handle, turn, says } = await playing()
+      handle.external = true
+      expect(handle.external).equals(true)
+      handle.appLeft(true)
+      turn(60_000)
+      if (stopped) says(false)
+      turn(LEAVE_REPORT_MS)
+      handle.external = false
+      expect(handle.interrupted).equals(true)
+      if (!stopped) says(false)
+      handle.appReturned()
+      expect(handle.paused).equals(false)
+    }
+    const removed = await playing()
+    removed.handle.external = true
+    removed.handle.attach(null)
+    expect(removed.handle.external).equals(false)
+  })
+
+  it('U24 takes the place along with a picture that plays on while inactive', async function () {
+    const { handle, run } = await playing()
+    handle.appLeft(false)
+    run(10_000)
+    expect(handle.leftOffSec).equals(25)
+    handle.appReturned()
+    run(RUN_ON_MS - 250)
+    expect(handle.leftOffSec).equals(27.75)
+    run(250)
+    expect(handle.interrupted).equals(false)
+  })
+
+  it('U24 leaves the place where the picture stopped when the stop is said after the return', async function () {
+    const { handle, heard, turn, says, run } = await playing()
+    handle.appLeft(false)
+    run(10_000)
+    turn(200)
+    handle.appReturned()
+    says(false)
+    expect(heard).deep.equals([])
+    expect(handle.leftOffSec).equals(25)
+  })
+
+  for (const said of [true, false])
+    it(`U24 leaves the place alone when the player reports itself elsewhere, its stop ${said ? 'said' : 'never said'}`, async function () {
+      const { handle, turn, says, at, run } = await playing()
+      handle.appLeft(true)
+      if (said) says(false)
+      turn(90_000)
+      handle.appReturned()
+      says(true)
+      turn(500)
+      at(28)
+      expect(handle.leftOffSec).equals(15)
+      run(RUN_ON_MS - 250)
+      expect(handle.leftOffSec).equals(15)
+      run(250)
+      expect(handle.interrupted).equals(false)
+    })
+
+  it('U24 moves the place to any moment written, and lets it go once it plays on from there', async function () {
+    const { handle, says, at, run, leave } = await playing()
+    leave()
+    handle.appReturned()
+    says(true)
+    at(28)
+    handle.currentTime = 120
+    expect(handle.leftOffSec).equals(120)
+    handle.handleSeek(seeked(120))
+    at(120)
+    run(RUN_ON_MS - 250)
+    expect(handle.leftOffSec).equals(122.75)
+    run(250)
+    expect(handle.interrupted).equals(false)
+  })
+
+  it('U24 counts no report while a seek is pending, nor a picture standing still', async function () {
+    const { handle, turn, says, at, leave } = await playing()
+    leave()
+    handle.appReturned()
+    says(true)
+    // Just behind the place, as a held picture is redrawn.
+    at(14.95)
+    expect(handle.leftOffSec).equals(14.95)
+    for (let report = 0; report < 40; report++) {
+      turn(250)
+      at(14.95)
+    }
+    expect(handle.leftOffSec).equals(14.95)
+    handle.currentTime = 40
+    at(15.2)
+    expect(handle.leftOffSec).equals(40)
+  })
+
+  it('U24 gives an error the place from before the player lost it', async function () {
+    const { handle, turn, says, at, leave } = await playing()
+    leave()
+    handle.appReturned()
+    says(true)
+    turn(RETURN_REPORT_MS + 1)
+    at(16)
+    says(false)
+    turn(100)
+    at(28)
+    expect(handle.leftOffSec).equals(null)
+    let place: number | null = null
+    handle.onError = () => {
+      place = handle.leftOffSec
+    }
+    handle.handleError(failure)
+    expect(handle.currentTime).equals(28)
+    expect(place).equals(16)
+  })
+
+  it('U24 moves a cleared mark with a seek made before its stop is given back', async function () {
+    const { handle, says } = await soughtAfterReturn()
+    says(false)
+    handle.currentTime = 50
+    handle.handleBuffer({ isBuffering: true })
+    expect(handle.leftOffSec).equals(50)
   })
 })

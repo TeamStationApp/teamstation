@@ -1650,11 +1650,15 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * Where the player stood as its screen was covered, read from the element
    * before the source is detached (a layout effect runs before the detach's
    * cleanup): the last time update can be a moment behind, and a play the
-   * page started itself is not an intent the viewer stated.
+   * page started itself is not an intent the viewer stated. A picture the
+   * app's absence stopped was playing, at the place it was left, though its
+   * return has not played it yet: a link opened from outside the app covers
+   * the game first. `unplayed` is such a live game left while still opening:
+   * it has no place, and joins at its live point.
    */
-  const covered = useRef<{ sec: number; playing: boolean } | undefined>(
-    undefined
-  )
+  const covered = useRef<
+    { sec: number; playing: boolean; unplayed: boolean } | undefined
+  >(undefined)
   /**
    * Whether this screen's player has had its source. A screen mounted out
    * of sight (beneath the top) has played nothing: it keeps the moment it
@@ -1665,7 +1669,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * The video playing when its player gave up on the address, and whether the
    * viewer was watching it: the new address picks up as it was. A recording
    * resumes at its moment; a live game rejoins at its live point, which the
-   * first play gives.
+   * first play gives, unless the app's absence stopped it: then it resumes
+   * where the viewer left, as a recording does.
    */
   const gaveUpOn = useRef<{ videoId: string; live: boolean } | null>(null)
   gaveUpOn.current =
@@ -1678,8 +1683,19 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         ? undefined
         : {
             sec:
-              element.currentTime > 0 ? element.currentTime : lastTime.current,
-            playing: viewerWants.current || !element.paused
+              element.leftOffSec ??
+              (element.currentTime > 0
+                ? element.currentTime
+                : lastTime.current),
+            playing:
+              viewerWants.current ||
+              !element.paused ||
+              element.interrupted === true,
+            unplayed:
+              element.interrupted === true &&
+              element.leftOffSec == null &&
+              gaveUpOn.current?.live === true &&
+              lastTimeFor.current !== gaveUpOn.current.videoId
           }
   }, [playerNode, onShow, showAngles])
 
@@ -1690,11 +1706,15 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     // Where it had got to, so the re-attach on the way back picks it up. The
     // source itself is detached below — four tiles on a phone should not be
     // sharing the decoder with a fifth player nobody is looking at.
-    setResumeAt({
-      videoId: video.id,
-      sec: covered.current?.sec ?? lastTime.current,
-      playing: covered.current?.playing ?? viewerWants.current
-    })
+    if (covered.current?.unplayed === true) playAfterAddress.current = true
+    else
+      setResumeAt({
+        videoId: video.id,
+        sec: covered.current?.sec ?? element.leftOffSec ?? lastTime.current,
+        playing:
+          covered.current?.playing ??
+          (viewerWants.current || element.interrupted === true)
+      })
     element.pause()
     // Only as it stands down.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1751,11 +1771,19 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       playbackUrl,
       () => {
         const gaveUp = gaveUpOn.current
-        if (gaveUp?.live === true)
+        // Stopped by the app's absence, it is still wanted. Written back, as
+        // the new address's player starts with no absence and says `play`
+        // only after its metadata: a cover or another give-up before then
+        // has only this to go by. The place likewise.
+        const interrupted = element.interrupted === true
+        if (interrupted) viewerWants.current = true
+        lastTime.current = element.leftOffSec ?? lastTime.current
+        const played = gaveUp != null && lastTimeFor.current === gaveUp.videoId
+        if (gaveUp?.live === true && !(interrupted && played))
           playAfterAddress.current = viewerWants.current
         // Only once it has played: before that, a link's moment or a resume
         // still pending is where the new address goes, not the start.
-        else if (gaveUp != null && lastTimeFor.current === gaveUp.videoId) {
+        else if (gaveUp != null && played) {
           setResumeAt({
             videoId: gaveUp.videoId,
             sec: lastTime.current,

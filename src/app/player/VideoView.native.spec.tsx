@@ -1,8 +1,8 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Platform } from 'react-native'
+import { AppState, type AppStateStatus, Platform } from 'react-native'
 
 import { drawnVideos } from '../../test/stubs/reactNativeVideo'
 import type { NativeVideoHandle } from './nativeVideoHandle'
@@ -240,6 +240,111 @@ describe("the phone's picture opened at a moment", function () {
       expect(handle!.opening).equals(null)
       expect(handle!.currentTime).equals(0)
     })
+  })
+})
+
+describe("the phone's picture and the app's absence (U13)", function () {
+  // Saved for restoration; it is never called unbound.
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const addEventListener = AppState.addEventListener
+  const currentState = Object.getOwnPropertyDescriptor(AppState, 'currentState')
+  let listeners: Array<(state: AppStateStatus) => void> = []
+
+  const appIs = (value: AppStateStatus): void => {
+    Object.defineProperty(AppState, 'currentState', {
+      configurable: true,
+      value
+    })
+  }
+  const becomes = async (value: AppStateStatus): Promise<void> => {
+    appIs(value)
+    await act(async () => {
+      for (const listener of [...listeners]) listener(value)
+    })
+  }
+
+  beforeEach(function () {
+    listeners = []
+    appIs('active')
+    AppState.addEventListener = ((
+      kind: string,
+      listener: (state: AppStateStatus) => void
+    ) => {
+      expect(kind).equals('change')
+      listeners.push(listener)
+      return {
+        remove: () => {
+          listeners = listeners.filter(held => held !== listener)
+        }
+      }
+    }) as typeof AppState.addEventListener
+  })
+  afterEach(function () {
+    AppState.addEventListener = addEventListener
+    if (currentState != null)
+      Object.defineProperty(AppState, 'currentState', currentState)
+    else Reflect.deleteProperty(AppState, 'currentState')
+  })
+
+  let handle: NativeVideoHandle | null = null
+  const onHandle = (given: unknown): void => {
+    handle = given as NativeVideoHandle | null
+  }
+
+  it('hands the player its play again on the return, after a stop reported while away', async function () {
+    await show({ onHandle })
+    await act(async () => {
+      await handle!.play()
+    })
+    expect(listeners).has.length(1)
+    await becomes('inactive')
+    expect(handle!.interrupted).equals(true)
+    await becomes('background')
+    await act(async () => {
+      handle!.handlePlaybackState({ isPlaying: false, isSeeking: false })
+    })
+    expect((await handed({ onHandle })).paused).equals(true)
+    await becomes('active')
+    expect((await handed({ onHandle })).paused).equals(false)
+    expect(drawnVideos.at(-1)!.calls.map(call => call.name)).deep.equals([
+      'resume'
+    ])
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    expect(listeners).has.length(0)
+  })
+
+  it('tells a handle mounted while away that the app has left, before it is played', async function () {
+    appIs('background')
+    await show({ onHandle })
+    await act(async () => {
+      await handle!.play()
+    })
+    expect(handle!.paused).equals(true)
+    expect(handle!.interrupted).equals(true)
+    await becomes('active')
+    expect(handle!.paused).equals(false)
+  })
+
+  it('leaves only a grid’s tile to its grid', async function () {
+    await show({ onHandle })
+    expect(handle!.playsOnReturn).equals(true)
+    await show({ onHandle, gridTransport: true })
+    expect(handle!.playsOnReturn).equals(false)
+  })
+
+  it('tells the handle when the picture goes to another screen and back', async function () {
+    await show({ onHandle })
+    const change = drawnVideos.at(-1)!.props
+      .onExternalPlaybackChange as (event: {
+      isExternalPlaybackActive: boolean
+    }) => void
+    change({ isExternalPlaybackActive: true })
+    expect(handle!.external).equals(true)
+    change({ isExternalPlaybackActive: false })
+    expect(handle!.external).equals(false)
   })
 })
 
