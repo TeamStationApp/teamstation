@@ -39,7 +39,7 @@ export type EasedBy = 1 | 2 | 3
  * Changes eased by a commit up to this one must move: a snap fails the run.
  * Those after it, and all of them at 0, are only recorded.
  */
-export const GATED_THROUGH: 0 | EasedBy = 2
+export const GATED_THROUGH: 0 | EasedBy = 3
 
 export interface AuditRow {
   step: string
@@ -70,7 +70,9 @@ export interface ChangeOptions {
   /**
    * It is made from a message's menu, whose own coming and going is not judged
    * with the composer band's changes (1), nor a phone's rows under it. A menu
-   * that the history's own change takes away is that change's to ease.
+   * that the history's own change takes away is that change's to ease: its
+   * words go at once as its message is withheld, and the panel they stood on
+   * must be seen to fade (`emptiesItsMenu`).
    */
   menu?: boolean
   /**
@@ -679,6 +681,47 @@ export function oneNameTwoThings(
 }
 
 /**
+ * Whether words of a message's menu went at once as its message was withheld,
+ * by the hold's rule, off a panel that stands there whole and is then seen to
+ * fade; or its backdrop, which paints nothing, went with that panel. By then
+ * the panel is named only `Loading…`. Words that go with no such panel under
+ * them, or one that goes whole as well, are found.
+ */
+export function emptiesItsMenu(
+  flag: MotionFlag,
+  samples: MotionSamples
+): boolean {
+  if (flag.kind !== 'pop-out' && flag.kind !== 'exit-snap') return false
+  const at = flag.frames.at(-1)!
+  const panels = Object.keys(samples.tracks)
+    .filter(id => {
+      const { label, swapOf } = samples.tracks[id]
+      return (
+        label === 'Loading…' &&
+        swapOf != null &&
+        samples.tracks[swapOf]?.label.startsWith('Message from ')
+      )
+    })
+    .map(id => boxesOf(id, samples))
+    .filter(
+      boxes =>
+        boxes.filter(box => box != null && box[4] > 0 && box[4] < 0.9).length >=
+        3
+    )
+  return eachOf(flag, id => {
+    const { label } = samples.tracks[id]
+    const own = boxesOf(id, samples)[at - 1]
+    if (own == null || !MENU.test(label)) return false
+    return panels.some(boxes => {
+      const [before, after] = [boxes[at - 1], boxes[at]]
+      if (before == null) return false
+      if (label === 'Cancel' && isWithin(before, own)) return before[4] <= 0.1
+      return isWithin(own, before) && after != null && after[4] > 0.5
+    })
+  })
+}
+
+/**
  * Whether the app's offline bar came or went in a flag's frames, and with it
  * the foot of the page: the connection's doing, not the change's.
  */
@@ -1000,6 +1043,7 @@ export function ownFlags(
         outOfSight(flag, samples) ||
         wentWithTheBand(flag, samples) ||
         oneNameTwoThings(flag, samples) ||
+        (options.menu === true && emptiesItsMenu(flag, samples)) ||
         (options.scrolls === 'jump' && stillJumping(flag, samples)) ||
         (options.scrolls === 'latest' && steppedToLatest(flag, samples)) ||
         (typeof options.scrolls === 'function' &&

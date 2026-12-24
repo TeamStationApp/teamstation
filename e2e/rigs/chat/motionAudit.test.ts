@@ -363,6 +363,7 @@ describe('the motion audit of a web page', () => {
           panel: { label: 'Message from Harper Hawkins' },
           named: { label: 'Loading…' },
           copy: { label: 'Copy text' },
+          behind: { label: 'Cancel' },
           words: { label: 'An ordinary note' }
         }
       )
@@ -382,6 +383,28 @@ describe('the motion audit of a web page', () => {
           named: i => (i < 5 ? undefined : [20, 340, 200, 300, 1, 1])
         })
       ).to.deep.equal(swapped)
+    })
+
+    it('lets a menu’s words go at once off a panel that then fades, never with it', () => {
+      const emptied = (panel: (i: number) => number | undefined): string[] =>
+        judged({
+          named: i => {
+            const shown = i < 5 ? undefined : panel(i)
+            return shown == null ? undefined : [20, 300, 200, 300, shown, 1]
+          },
+          copy: i => (i < 10 ? [30, 320, 100, 40, 1, 1] : undefined),
+          behind: i => (panel(i) == null ? undefined : [0, 0, 390, 844, 1, 1])
+        })
+      const fades = (i: number): number | undefined =>
+        i < 10 ? 1 : i < 18 ? 1 - (i - 9) / 8 : undefined
+      expect(emptied(fades)).to.deep.equal([])
+      expect(emptied(i => (i < 10 ? 1 : undefined))).to.include(
+        'pop-out Copy text'
+      )
+      // Gone late, over an empty panel that never fades.
+      expect(emptied(i => (i < 18 ? 1 : undefined))).to.include(
+        'pop-out Copy text'
+      )
     })
 
     it('finds a menu that goes whole in one frame, and words that pop, whatever the change is about', () => {

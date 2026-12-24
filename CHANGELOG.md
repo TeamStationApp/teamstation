@@ -8,6 +8,14 @@
 - fixed: A chat covered by its information or another screen keeps its pinned band, open attachment panel, notice and loading files as they were, so nothing drops or closes as it slides away or comes back
 - changed: In a chat, a message sent or received grows in at the end while the ones above rise with it, and a message edited, deleted or unlocked eases to its new size as its words change; pictures, videos, quotes, link previews, names, read marks, the message actions, a jumped-to message's highlight and the lines above the messages fade or ease in and out, and with Reduce Motion on they fade in place
 - changed: In a chat on a phone, a message swiped to reply eases back when it is let go
+- changed: A chat stays in its place when the connection comes back or somebody is blocked: its messages, pinned band and typing line fade out and in once, instead of the chat emptying and filling again in pieces, and “Loading…” shows when it takes over a second
+- fixed: Nothing from a person who may have been blocked is shown, played, read out by a screen reader or handed to another app while a chat checks the block list again, wherever they were blocked: their messages, photos, pins, typing, a reply to them, a playing video in full screen or a window of its own, or a file on its way to a share sheet
+- fixed: In a browser, what a chat hides while it checks the block list is out of reach of the keyboard, Copy and Find too, and the focus rests on the chat and goes back to where it was
+- fixed: A chat whose block list, messages or pins could not be read tries again by itself, instead of staying without them until something else happens in it; so do the chat list's previews, and a chat the person was removed from and is in again
+- fixed: Messages and pins of somebody blocked and unblocked again on another device in the meantime are no longer missing from a chat
+- fixed: Blocking or unblocking somebody with no answer from the server says that it may or may not have saved, and closes by itself once it has
+- fixed: A chat message, read mark, pin or block that gets no answer gives up after 10 seconds, so the rest of the chat no longer waits behind it; the draft is kept, clears by itself if the message arrives after all, and changed words sent in its place edit that message instead of posting a second one
+- fixed: On an Android phone, a chat video paused with the player's own controls stays paused when the app comes back from the background
 - fixed: Tests: the live scoreboard's tests of a database short of connections wait for each check, instead of failing on a busy test machine
 - fixed: Tests: the rating wheel's tests turn its frames by hand, instead of failing on a busy test machine
 - fixed: In the phone apps, buttons draw their icons whole, instead of losing a sliver off the bottom of icons such as Share and the settings gear

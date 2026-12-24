@@ -11,6 +11,7 @@ import { fakeWindowSize } from '../../test/windowSize'
 import { ThemeProvider } from '../theme/ThemeContext'
 import type { PickedFile, StagedFile } from './chatFileTypes'
 import type { ChatHistoryHandle } from './chatHistoryListTypes'
+import { NO_HOLD } from './chatHold'
 import { ChatListScreen } from './ChatListScreen'
 import { ChatOverlayHost } from './ChatOverlayHost'
 import {
@@ -1248,6 +1249,8 @@ describe('chat follow-up reply and personal pin views', function () {
     const jumps: string[] = []
     await render(
       <PinnedMessages
+        hold={NO_HOLD}
+        from={undefined}
         pins={pins}
         messages={[
           safeMessage({ id: 'msg_own', mine: true, body: 'Current caption' }),
@@ -1275,6 +1278,8 @@ describe('chat follow-up reply and personal pin views', function () {
     expect(jumps).deep.equals(['msg_own', 'msg_locked', 'msg_missing'])
     await render(
       <PinnedMessages
+        hold={NO_HOLD}
+        from={undefined}
         key="none"
         pins={[]}
         messages={[]}
