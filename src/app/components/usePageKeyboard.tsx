@@ -1,5 +1,6 @@
 import React, {
   useCallback,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -124,6 +125,13 @@ export interface PageKeyboardOptions {
   lead?: SharedValue<number | undefined>
 }
 
+/**
+ * With Reduce Motion: makes `move` while the page is faded out, in the one
+ * fade that reveals the field just focused, or in one of its own when no
+ * reveal comes.
+ */
+export type FadeWith = (move: () => void) => void
+
 export interface PageKeyboard<T> {
   /** For the scroll view: the caller's ref, held here too on Android. */
   scrollRef: React.Ref<T> | undefined
@@ -142,6 +150,7 @@ interface Page {
   column: HostNode | null
   focus?: () => void
   touch?: (event: GestureResponderEvent) => void
+  beside?: FadeWith
 }
 
 const asItIs = (column: React.ReactElement): React.ReactElement => column
@@ -160,11 +169,13 @@ const FRAME = { alignSelf: 'stretch', alignItems: 'center' } as const
  * both, this hands back what it was given and adds nothing to the page.
  *
  * Everything that changes with the keyboard lives in the room's own
- * component, so the page and its content never render for it.
+ * component, so the page and its content never render for it. `fadeRef` is
+ * given, on Android, the page's way to make a move of its content's own.
  */
 export function usePageKeyboard<T>(
   scroller: React.Ref<T> | undefined,
-  options: PageKeyboardOptions = {}
+  options: PageKeyboardOptions = {},
+  fadeRef?: React.RefObject<FadeWith | undefined>
 ): PageKeyboard<T> {
   const android = Platform.OS === 'android'
   const [page] = useState<Page>(() => ({
@@ -191,6 +202,17 @@ export function usePageKeyboard<T>(
       return undefined
     },
     [animated, page, scroller]
+  )
+  useImperativeHandle(
+    fadeRef,
+    () =>
+      android
+        ? move => {
+            if (page.beside == null) move()
+            else page.beside(move)
+          }
+        : undefined,
+    [android, page]
   )
   const hears = useMemo(
     () => ({
@@ -399,6 +421,9 @@ function pageKeys(parts: Parts): {
   let moves: Array<() => void> = []
   let frame: number | undefined
   let returning: ReturnType<typeof setTimeout> | undefined
+  /** A move of the content's own that waits for the next reveal. */
+  let besides: (() => void) | undefined
+  let waiting: ReturnType<typeof setTimeout> | undefined
 
   const held = (): Input | undefined =>
     attached && input?.isFocused() === true ? input : undefined
@@ -452,6 +477,19 @@ function pageKeys(parts: Parts): {
         })
       })
     })
+  }
+
+  const besidesNow = (): void => {
+    clearTimeout(waiting)
+    const move = besides
+    besides = undefined
+    if (move != null) fade(move)
+  }
+  /** One fade for both, not a jump or a blink before the keyboard's own. */
+  const beside: FadeWith = move => {
+    besides = move
+    clearTimeout(waiting)
+    waiting = setTimeout(besidesNow, ARRIVE_LATEST_MS)
   }
 
   // --- The room ---------------------------------------------------------
@@ -637,6 +675,7 @@ function pageKeys(parts: Parts): {
    * the header.
    */
   function reveal(change?: number): void {
+    besidesNow()
     const field = held()
     const keyboardTop = Keyboard.metrics()?.screenY
     if (field != null && keyboardTop != null) {
@@ -736,6 +775,7 @@ function pageKeys(parts: Parts): {
       attached = true
       page.focus = focus
       page.touch = touch
+      page.beside = beside
       const shown = Keyboard.addListener('keyboardDidShow', () => {
         if (held() != null) cover(false)
       })
@@ -744,12 +784,15 @@ function pageKeys(parts: Parts): {
         attached = false
         page.focus = undefined
         page.touch = undefined
+        page.beside = undefined
+        besides = undefined
         shown.remove()
         hidden.remove()
         turn.value += 1
         clearTimeout(settling)
         clearTimeout(arriving)
         clearTimeout(returning)
+        clearTimeout(waiting)
         if (frame != null) cancelAnimationFrame(frame)
         holdHeaderGlass(page, false)
       }

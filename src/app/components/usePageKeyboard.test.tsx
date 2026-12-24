@@ -7,7 +7,7 @@ import {
   Keyboard,
   PixelRatio,
   Platform,
-  type ScrollView,
+  ScrollView,
   TextInput,
   View
 } from 'react-native'
@@ -21,6 +21,7 @@ import { Screen, type ScreenProps } from './Screen'
 import { TabPages, useActiveRef } from './TabPages'
 import { TextField } from './TextField'
 import {
+  type FadeWith,
   type KeyboardRoom,
   MULTILINE_MIN_REM,
   usePageKeyboard
@@ -1256,6 +1257,67 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(asked.length).greaterThan(1)
       expect(fades.at(-1)).equals(1)
       expect(foot('low')).lessThanOrEqual(400 - GAP)
+    })
+
+    it('makes a move of the content’s own in the reveal’s fade, or in one by itself', async () => {
+      reduced = true
+      fields = { low: { y: 700, h: 48 }, clear: { y: 300, h: 48 } }
+      const fadeRef: React.RefObject<FadeWith | undefined> = {
+        current: undefined
+      }
+      const Page = (): React.ReactElement => {
+        const { scrollRef, frame, room } = usePageKeyboard<
+          React.ComponentRef<typeof ScrollView>
+        >(undefined, {}, fadeRef)
+        return (
+          <ScrollView ref={scrollRef}>
+            {frame(
+              <View>
+                <TextInput testID="low" />
+                <TextInput testID="clear" />
+              </View>
+            )}
+            {room}
+          </ScrollView>
+        )
+      }
+      await draw(<Page />)
+      standIn()
+      /** The page's opacity at each move. */
+      const moved: number[] = []
+      const move = (): void => {
+        moved.push(opacity())
+      }
+      /** How often the page went out. */
+      const outs = (): number => fades.filter(one => one === 0).length
+      await focus('low')
+      fadeRef.current!(move)
+      await run(60)
+      expect(moved).deep.equals([])
+      await show(500, 700)
+      expect(moved).deep.equals([0])
+      expect(asked).length(1)
+      expect(outs()).equals(1)
+      expect(fades.at(-1)).equals(1)
+
+      // The next field is clear: nothing else to fade for.
+      await focus('clear')
+      forget()
+      fadeRef.current!(move)
+      await run(1100)
+      expect(moved).deep.equals([0, 0])
+      expect(asked).length(0)
+      expect(outs()).equals(1)
+      expect(fades.at(-1)).equals(1)
+
+      const last = fadeRef.current!
+      await act(async () => root?.unmount())
+      root = undefined
+      let after = 0
+      last(() => {
+        after++
+      })
+      expect(after).equals(1)
     })
   })
 
