@@ -968,7 +968,11 @@ export default defineHarness({
       await tapUncovered(web.m, '[aria-label^="Field: "]')
       await pageHolds(web, 'Choose field')
       await fillLabel(web, 'Search venues', names.park)
-      await tapLabel(web, `${names.park}, ${EXAMPLE_PARK_ADDRESS}`)
+      // Every stage of the world has an Example Park of this name and address,
+      // one of them with no game field. The admin's own is listed first, the
+      // others in no set order.
+      const park = `${names.park}, ${EXAMPLE_PARK_ADDRESS}`
+      await tapUncovered(web.m, labelCss(park))
       await pageHolds(web, 'Choose size')
       await ctx.checkpoint(
         'one-field-sizes',
@@ -988,8 +992,8 @@ export default defineHarness({
       )
       await keep(ctx, web, 'one-field-picker-after')
       await tapText(web, 'Back')
-      await labelled(web, `${names.park}, ${EXAMPLE_PARK_ADDRESS}`)
-      await tapLabel(web, `${names.park}, ${EXAMPLE_PARK_ADDRESS}`)
+      await labelled(web, park)
+      await tapUncovered(web.m, labelCss(park))
       await tapLabel(web, 'Use 50/70')
       const row = `Field: ${parkField}, 50/70`
       await labelled(web, row)
