@@ -26,6 +26,7 @@ import {
   textOf,
   until
 } from '../../../rigs/scoring/scorerSheets'
+import { playerSheetTop } from '../../../rigs/scoring/sheetHeader'
 import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
@@ -220,9 +221,10 @@ const CREATE_ACTIONS = [
 
 /**
  * Scrolls until `label` sits clear of what covers the list: the app's
- * bottom navigation, the roster's Save Rosters footer and, in the app, the
- * Roster / Lineup / Defense tabs a row scrolls behind (a press there lands on
- * the tab). It scrolls back up when `label` is above that strip.
+ * bottom navigation, the roster's Save Rosters footer, the header of the
+ * player form's sheet and, in the app, the Roster / Lineup / Defense tabs a
+ * row scrolls behind (a press there lands on the header or the tab). It
+ * scrolls back up when `label` is above that strip.
  */
 async function reach(run: Roster, label: string): Promise<void> {
   const { s } = run
@@ -275,7 +277,11 @@ async function reach(run: Roster, label: string): Promise<void> {
       ? nodes.find(node => textOf(node) === 'Lineup' && node.bounds != null)
           ?.bounds
       : undefined
-    const lower = Math.max(130, (segment?.y ?? 0) + (segment?.height ?? 0) + 8)
+    const lower = Math.max(
+      130,
+      (segment?.y ?? 0) + (segment?.height ?? 0) + 8,
+      (playerForm ? playerSheetTop(nodes) : undefined) ?? 0
+    )
     const centre = target == null ? undefined : target.y + target.height / 2
     if (centre != null && centre > lower && centre < limit - 8) return
     const above = centre != null && centre <= lower
