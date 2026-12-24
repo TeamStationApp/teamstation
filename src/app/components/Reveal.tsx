@@ -295,16 +295,21 @@ function watchHeight(
 
 /**
  * On the web, keeps the box around a view unseen until the next frame, when
- * Reanimated starts its fade in: a render before then (its parent's, as what
- * it replaces goes) would otherwise show it whole for a moment.
+ * Reanimated starts its fade in, and no longer. A render before then (its
+ * parent's, as what it replaces goes) would otherwise show it whole for a
+ * moment; and Reanimated shows it again only once the page hears that the fade
+ * has started, which on a page slow to draw is when most of it has played
+ * unseen.
  */
 function hideUntilFade(view: React.ComponentRef<typeof View> | null): void {
   if (Platform.OS !== 'web') return
   const box = (view as unknown as HTMLElement | null)?.parentElement
   if (box == null) return
   box.style.opacity = '0'
+  // Asked for after Reanimated's own, which has set the fade by then.
   requestAnimationFrame(() => {
     box.style.opacity = ''
+    box.style.visibility = 'initial'
   })
 }
 
@@ -537,7 +542,8 @@ function MovingReveal({
     drawn && last.current?.drawn !== true && (last.current != null || appear)
   // On the web Reanimated hides a view that fades in only in its first draw:
   // drawn again before the fade starts, it would show whole for a frame. It
-  // stays hidden here till then; the fade's own start shows it.
+  // stays hidden here till then; the frame that starts the fade shows it
+  // (`hideUntilFade`).
   const hiddenUntil = useRef(0)
   if (Platform.OS === 'web' && !moving && coming)
     hiddenUntil.current = performance.now() + UNSTARTED_MS
