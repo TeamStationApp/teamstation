@@ -178,6 +178,37 @@ describe('clearView', function () {
       )
     })
 
+    it("reads a label from the node's text where it has no accessibilityText", function () {
+      // An iPhone with iOS 27 gives Filter stats as the button's text.
+      const flat = flattenClear({
+        children: [
+          {
+            type: 'Button',
+            id: 'settings-pill-button',
+            text: 'Filter stats',
+            bounds: box(274, 375, 103, 37)
+          }
+        ]
+      })
+      expect(findClear(flat, { label: '^Filter stats$' })?.id).equals(
+        'settings-pill-button'
+      )
+      expect(
+        findClear(
+          flattenClear({
+            children: [
+              {
+                text: 'Filter stats',
+                accessibilityText: 'Career',
+                bounds: box(0, 10, 10, 10)
+              }
+            ]
+          }),
+          { label: '^Filter stats$' }
+        )
+      ).equals(undefined)
+    })
+
     it('skips a node with no height', function () {
       const flat = flattenClear({
         children: [{ text: 'Notes', bounds: box(0, 10, 10, 0) }]
