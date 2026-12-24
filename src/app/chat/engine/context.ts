@@ -45,7 +45,26 @@ export type ChatEngineClient = ChatKeysClient &
 export class UnconfirmedChatPost extends HttpError {
   constructor(
     error: HttpError,
-    readonly retry: () => Promise<unknown>
+    readonly retry: () => Promise<unknown>,
+    /** The message's id, by which it is known if it arrives after all. */
+    readonly messageId?: string
+  ) {
+    super(error.code, error.message, error.details)
+  }
+}
+
+/**
+ * New words were sent for a post that nobody had heard the end of, and it had
+ * been stored: it stands as it was, and nothing else was posted.
+ */
+export class ChatPostStands extends Error {}
+
+/** A block or unblock that got no answer. The server may have saved it. */
+export class UnconfirmedChatBlock extends HttpError {
+  constructor(
+    error: HttpError,
+    /** Whether it was, once the block list has been read again. */
+    readonly saved: () => Promise<boolean>
   ) {
     super(error.code, error.message, error.details)
   }
