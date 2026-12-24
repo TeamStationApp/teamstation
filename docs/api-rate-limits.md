@@ -254,6 +254,7 @@ The following table groups the published API contract by path and method. A cell
 | `/leagues/{leagueId}/assessments/{assessmentId}/players/{userId}` | PUT, DELETE | — | — |
 | `/leagues/{leagueId}/assessments/{assessmentId}/results` | GET | — | — |
 | `/leagues/{leagueId}/assessments/{assessmentId}/rubric` | PUT | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/season-players` | POST | — | — |
 | `/leagues/{leagueId}/drafts` | GET, POST | — | — |
 | `/leagues/{leagueId}/drafts/{draftId}` | GET, PATCH | — | — |
 | `/leagues/{leagueId}/drafts/{draftId}/announcements/preview` | POST | — | — |

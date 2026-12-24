@@ -17,7 +17,7 @@ import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { answerOnce, type IdempotentCall } from '../db/syncIdempotency'
 import { requireGroupAdmin } from '../groups/rights'
-import { adminReadsInFull } from '../seasons/players'
+import { adminReadsInFull, enrollInSeason } from '../seasons/players'
 import { createPlayerIdentity } from '../teams/addPlayers'
 import { shortNamesOf } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
@@ -348,6 +348,16 @@ export async function commitEnrollment(
                   : 'added'
           })
         }
+        // Whoever joins an assessment joins its season.
+        await enrollInSeason(
+          trx,
+          assessment.season_id,
+          output.flatMap(({ userId, outcome }) =>
+            userId != null && (outcome === 'added' || outcome === 'created')
+              ? [userId]
+              : []
+          )
+        )
         // Every row's registration in one read and one write, not per row.
         await savePlayerRegistrations(trx, leagueId, dated)
         const changed = output.some(

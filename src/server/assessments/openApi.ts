@@ -294,6 +294,35 @@ export function assessmentPaths(
     body({ version })
   )
   operation(
+    one + '/season-players',
+    'post',
+    'Add players of the assessment’s season to it: those named, or everybody it does not hold yet; returns how many joined',
+    body(
+      {
+        version,
+        playerIds: {
+          type: 'array',
+          items: string,
+          minItems: 1,
+          maxItems: 5000,
+          description: 'Players of the season. Leave out with `all`.'
+        },
+        all: {
+          type: 'boolean',
+          description:
+            'Everybody `GET /seasons/{seasonId}/players?forAssessment=` offers at that moment.'
+        },
+        exceptIds: {
+          type: 'array',
+          items: string,
+          maxItems: 5000,
+          description: 'With `all`, players to leave out.'
+        }
+      },
+      ['version']
+    )
+  )
+  operation(
     one + '/entries/{playerId}/{ratingId}',
     'put',
     'Save or clear the signed-in assessor’s own reading or note using its entry version',

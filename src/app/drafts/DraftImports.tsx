@@ -1,74 +1,14 @@
-import React, { memo, useCallback, useEffect, useMemo, useState } from 'react'
-import { Pressable, ScrollView, Switch, Text } from 'react-native'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { ScrollView, Text } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { AssessmentSummary } from '../../common/leagueAssessments'
 import type { DraftBoard, ImportPreview } from '../../common/leagueDrafts'
-import { Button, ListCard, ListRow } from '../components'
+import { Button, ListCard } from '../components'
 import { Expanding } from '../components/Expanding'
-import type { ListRowProps } from '../components/ListRow'
 import { StateCrossFade } from '../components/StateCrossFade'
-import { useTheme } from '../theme/ThemeContext'
+import { SwitchRow } from '../components/SwitchRow'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
-
-/**
- * A `ListRow` chosen with the app's switch where its badge would be, on when
- * chosen. Pressing the row or the switch flips it. Memoized on plain props
- * and one `onToggle` shared by every row, so a flip draws that row alone.
- */
-const SwitchRow = memo(function SwitchRow({
-  id,
-  value,
-  onToggle,
-  switchLabel,
-  disabled,
-  ...row
-}: Pick<ListRowProps, 'title' | 'subtitle' | 'detail'> & {
-  id: string
-  value: boolean
-  onToggle: (id: string, on: boolean) => void
-  /** The switch's own label, for a screen reader on the web. */
-  switchLabel: string
-  disabled: boolean
-}): React.ReactElement {
-  const theme = useTheme()
-  const onValueChange = (on: boolean): void => {
-    onToggle(id, on)
-  }
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={
-        row.subtitle == null ? row.title : row.title + ', ' + row.subtitle
-      }
-      aria-selected={value}
-      accessibilityState={{ disabled, selected: value }}
-      disabled={disabled}
-      onPress={() => {
-        onValueChange(!value)
-      }}
-      style={({ pressed }) =>
-        pressed && { backgroundColor: theme.highlightRowActiveBackground }
-      }
-    >
-      <ListRow
-        {...row}
-        end={
-          // Takes the switch's own click: on the web it would also reach
-          // the row and flip the switch straight back.
-          <Pressable accessible={false} focusable={false}>
-            <Switch
-              accessibilityLabel={switchLabel}
-              value={value}
-              disabled={disabled}
-              onValueChange={onValueChange}
-            />
-          </Pressable>
-        }
-      />
-    </Pressable>
-  )
-})
 
 /** `list` with `id` in it when `on`, and out of it when not. */
 const choose = (list: string[], id: string, on: boolean): string[] => [
