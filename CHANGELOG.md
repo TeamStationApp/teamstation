@@ -10,6 +10,7 @@
 - fixed: In the phone apps, buttons draw their icons whole, instead of losing a sliver off the bottom of icons such as Share and the settings gear
 - changed: On the web, what fades in place of something else, such as an icon, a label or a message, slows to a stop instead of fading at a constant rate
 - changed: Test infrastructure: the runner uses Mason's 2.14.0 client, and a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation; a test that also reads the page's network log stays blocked until Mason releases one
+- fixed: Team, League and Division management in settings have a line between their rows
 - fixed: A badge in a list row, such as League admin in a division's People, sits on the middle of its row instead of at the top
 - changed: In a week of hours, a day's button eases between its on and off colours; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
 - changed: A field's text colour eases as the field turns read-only and back, on every platform

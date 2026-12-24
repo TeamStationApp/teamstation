@@ -510,6 +510,59 @@ describe('restored access-aware team presentation', () => {
   })
 })
 describe('gear-only team actions', () => {
+  /** What the management card draws, in order: each row's title, and '' for a divider. */
+  const drawn = (title: string): string[] => {
+    const leaf = [...document.querySelectorAll('*')].find(
+      node => node.childElementCount === 0 && node.textContent === title
+    )
+    // A title's column sits straight in its row, and the row in the card.
+    const card = leaf?.parentElement?.parentElement?.parentElement
+    expect(card, title).not.equals(undefined)
+    return [...card!.children].map(node =>
+      (node.textContent ?? '').replace('chevron_right', '')
+    )
+  }
+  const opens = {
+    onAddPeople: () => undefined,
+    onInvites: () => undefined,
+    onPromote: () => undefined,
+    onAddPlayer: () => undefined,
+    onCreatePlayer: () => undefined
+  }
+  for (const [who, patch, rows] of [
+    [
+      'an administrator who manages the roster',
+      { canManage: true, canManageRoster: true },
+      [
+        'Add Person to Team',
+        '',
+        'Create Invite Link',
+        '',
+        'Add Player',
+        '',
+        'Create Player'
+      ]
+    ],
+    [
+      'a roster manager',
+      { canManageRoster: true },
+      ['Add Player', '', 'Create Player']
+    ],
+    [
+      'an administrator of a league',
+      { canManage: true, group: { ...detail().group, kind: 'league' } },
+      ['Add Person to League', '', 'Create Invite Link']
+    ],
+    [
+      'the custodian of a placeholder team',
+      { canManage: true, group: { ...detail().group, external: true } },
+      ['Invite team administrator']
+    ]
+  ] as Array<[string, Partial<GroupDetail>, string[]]>)
+    it(`draws a divider between each two rows, and none at the ends, for ${who}`, async () => {
+      await mount(<ManagementCard detail={detail(patch)} {...opens} />)
+      expect(drawn(rows[0])).deep.equals(rows)
+    })
   it('forwards canonical team contexts for every full-team management action', async () => {
     const seen: unknown[] = []
     await mount(
