@@ -260,11 +260,22 @@ export const killedReason = (dropletName, elapsedMs, ceilingMs) =>
 /**
  * The runner's command on the droplet for one item, the secrets on its
  * stdin, under `timeout` at the item's ceiling. The runner's own exit code
- * comes back, or `timeout`'s.
+ * comes back, or `timeout`'s. A sweep run with `MOTION_FILM=1` has the
+ * droplet's motion checks filmed too (`film`, core/motion.ts).
  */
 export function dropletRunCommand(
   item,
-  { apps, stackName, n, runId, stage, fault, acceptGoldens, buildRef }
+  {
+    apps,
+    stackName,
+    n,
+    runId,
+    stage,
+    fault,
+    acceptGoldens,
+    buildRef,
+    film = process.env.MOTION_FILM === '1'
+  }
 ) {
   const runDir = `${DROPLET_PATHS.runs}/${n}`
   const args = runnerArgs(item, {
@@ -280,7 +291,7 @@ export function dropletRunCommand(
   })
   const seconds = runCeilingMs(item.minutes, 0) / 1000
   return asRunner(
-    `export PATH=/opt/node/bin:${DROPLET_MASON_BIN}:$PATH && cd ${DROPLET_PATHS.teamstation} && timeout --kill-after=${KILL_AFTER_SECONDS} ${seconds} node e2e/runner/cli.mjs ${args.map(shellQuote).join(' ')}; code=$?; tar -czf ${runDir}.tgz -C ${DROPLET_PATHS.runs} ${n}; exit $code`
+    `export PATH=/opt/node/bin:${DROPLET_MASON_BIN}:$PATH && cd ${DROPLET_PATHS.teamstation} && timeout --kill-after=${KILL_AFTER_SECONDS} ${seconds} ${film ? 'env MOTION_FILM=1 ' : ''}node e2e/runner/cli.mjs ${args.map(shellQuote).join(' ')}; code=$?; tar -czf ${runDir}.tgz -C ${DROPLET_PATHS.runs} ${n}; exit $code`
   )
 }
 
