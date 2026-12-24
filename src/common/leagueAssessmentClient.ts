@@ -166,6 +166,19 @@ export function programQuery({
   return asked.length === 0 ? '' : '?' + asked.join('&')
 }
 
+/** The read of a league's assessments, or those of them `filter` keeps. */
+export function assessmentsPath(
+  league: string,
+  filter: ProgramFilter<AssessmentState> = {}
+): string {
+  return collection(league) + programQuery(filter)
+}
+export const asAssessmentList: Cleaner<AssessmentList> = asObject({
+  canAdmin: asBoolean,
+  season: asOptional(asSeasonRef),
+  assessments: asArray(asObject(summary))
+})
+
 // The request cleaners supply each endpoint's return type.
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
 export function leagueAssessmentClient(request: Request) {
@@ -175,15 +188,7 @@ export function leagueAssessmentClient(request: Request) {
       league: string,
       filter: ProgramFilter<AssessmentState> = {}
     ): Promise<AssessmentList> =>
-      await request(
-        'GET',
-        collection(league) + programQuery(filter),
-        asObject({
-          canAdmin: asBoolean,
-          season: asOptional(asSeasonRef),
-          assessments: asArray(asObject(summary))
-        })
-      ),
+      await request('GET', assessmentsPath(league, filter), asAssessmentList),
     create: async (
       league: string,
       data: { id: string; seasonId: string; name: string; copyFrom?: string }

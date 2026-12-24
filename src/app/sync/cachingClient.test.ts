@@ -2381,6 +2381,17 @@ describe('document keys', function () {
       '/leagues/league/player-registrations/player',
       '/leagues/league/player-registrations/player/',
       '/LEAGUES/league/PLAYER-REGISTRATIONS/player/?view=private',
+      // Children on no team, some with their ratings.
+      '/seasons/s/players',
+      '/seasons/s/players?limit=100&forDraft=d',
+      '/users?forSeason=s&q=Aaron',
+      '/users?q=Aaron&poolLeague=league&poolRole=player',
+      '/leagues/league/assessments/a',
+      '/leagues/league/assessments/a/results?assessor=me',
+      '/leagues/league/assessments/a/people?role=player',
+      '/leagues/league/drafts/d',
+      '/leagues/league/drafts/d?since=token',
+      '/leagues/league/drafts/d/choices?kind=player',
       '/videos/v1/playback',
       '/videos/v1/wall-timeline?from=1',
       '/games/g/scoreboard-timeline',
@@ -2407,6 +2418,14 @@ describe('document keys', function () {
     expect(documentKeyOf('/chat/conversations/c1/messages?after=3')).equals(
       '/chat/conversations/c1/messages?after=3'
     )
+    // Neither a season nor its lists of assessments and drafts name a player.
+    for (const path of [
+      '/seasons/s',
+      '/seasons?league=league&limit=20&offset=0',
+      '/leagues/league/assessments?season=s',
+      '/leagues/league/drafts?season=s'
+    ])
+      expect(documentKeyOf(path), path).equals(path)
     // The whole plan is answered only to a team's coaches, and kept.
     expect(networkOnly('/games/g/plans')).equals(false)
     expect(fallbackKeyOf('roster.full.t')).equals('roster.t')
