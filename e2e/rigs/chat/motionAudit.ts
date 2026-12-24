@@ -61,9 +61,17 @@ export interface AuditRow {
 export interface ChangeOptions {
   /** How long the page may take to come to rest. */
   maxMs?: number
-  /** The change's own elements: a flag that names none of them is beside it. */
+  /**
+   * The change's own elements: a flag that names none of them is beside it.
+   * Only of the composer band's changes (1): what a message says is named by
+   * its own words, so of the history's this would hide a word that pops.
+   */
   about?: RegExp
-  /** It is made from a message's menu, whose own coming and going is not judged. */
+  /**
+   * It is made from a message's menu, whose own coming and going is not judged
+   * with the composer band's changes (1), nor a phone's rows under it. A menu
+   * that the history's own change takes away is that change's to ease.
+   */
   menu?: boolean
   /**
    * On a phone another app's screen comes and goes in the same recording (the
@@ -547,6 +555,26 @@ export function paintsNothing(
         )
       })
     )
+  }
+  // A message menu's panel is named after its message for a screen reader
+  // alone: withheld, that says so, and the panel stands as it was.
+  if (flag.kind === 'swap' && flag.tracks.length === 2) {
+    const at = flag.frames.at(-1)!
+    const [was, is] = flag.tracks
+    const [before, after] = [
+      boxesOf(was, samples)[at - 1],
+      boxesOf(is, samples)[at]
+    ]
+    if (
+      samples.tracks[was].label.startsWith('Message from ') &&
+      samples.tracks[is].label === 'Loading…' &&
+      !samples.tracks[was].text &&
+      !samples.tracks[is].text &&
+      before != null &&
+      after != null &&
+      before.every((n, i) => Math.abs(n - after[i]) <= 1)
+    )
+      return true
   }
   // A new name on the same thing: part way through a fade, it reads as one
   // that came.
@@ -1371,7 +1399,11 @@ export interface RecordedChange {
 
 /**
  * A recording's own clock can run this much behind the one a change is timed
- * by. The screen stands still for longer than that before each (`change`).
+ * by, and what a change asks of the server can reach the phone before the
+ * request returns. The screen stands still for longer than that before each
+ * (`change`); what moves there by itself in that time, a caret, a spinner, an
+ * arrival nobody asked for or the last of the change before, is taken for this
+ * one's, and can both fail it and, moving, stand for one that never showed.
  */
 const EARLY_S = 0.2
 

@@ -348,6 +348,55 @@ describe('the motion audit of a web page', () => {
     expect(sinks(20, 12)).to.have.length(2)
   })
 
+  describe('of a hold (3)', () => {
+    const menu = (over: Tracks): MotionSamples =>
+      trace(
+        {
+          ...page,
+          ...rows(() => 0, 2),
+          panel: i => (i < 5 ? [20, 300, 200, 300, 1, 1] : undefined),
+          named: i => (i < 5 ? undefined : [20, 300, 200, 300, 1, 1]),
+          ...over
+        },
+        {
+          panel: { label: 'Message from Harper Hawkins' },
+          named: { label: 'Loading…' },
+          copy: { label: 'Copy text' },
+          words: { label: 'An ordinary note' }
+        }
+      )
+    const judged = (over: Tracks, text = false): string[] => {
+      const samples = menu(over)
+      samples.tracks.named.swapOf = 'panel'
+      samples.tracks.named.text = text
+      return judge(samples, 3, { menu: true, about: /^chat-message/ })
+    }
+
+    it('lets a menu’s panel take another name for a screen reader, never as words or in another place', () => {
+      expect(judged({})).to.deep.equal([])
+      const swapped = ['swap Message from Harper Hawkins,Loading…']
+      expect(judged({}, true)).to.deep.equal(swapped)
+      expect(
+        judged({
+          named: i => (i < 5 ? undefined : [20, 340, 200, 300, 1, 1])
+        })
+      ).to.deep.equal(swapped)
+    })
+
+    it('finds a menu that goes whole in one frame, and words that pop, whatever the change is about', () => {
+      expect(
+        judged({
+          copy: i => (i < 12 ? [30, 320, 100, 40, 1, 1] : undefined)
+        })
+      ).to.deep.equal(['pop-out Copy text'])
+      expect(
+        judged({
+          words: i => (i < 12 ? [20, 120, 100, 20, 1, 1] : undefined)
+        })
+      ).to.deep.equal(['pop-out An ordinary note'])
+    })
+  })
+
   it('judges each of two elements of one name', () => {
     const names = { one: { label: '10:34 PM' }, two: { label: '10:34 PM' } }
     const fading =
@@ -586,6 +635,16 @@ describe('the motion audit of a phone’s recording', () => {
     }
   }
   const change = { start: 0.3, end: 1 }
+
+  it('begins a little before the change is timed, and no more', () => {
+    // A jump in the one frame at 0.33 s.
+    const all = recording({ means: between([30]), tiles: between([30]) })
+    const from = (start: number): string =>
+      judgeChange(all, { start, end: 0.6 }).verdict
+    expect(from(0.3)).to.equal('snaps')
+    expect(from(0.5), 'before the window').to.equal('snaps')
+    expect(from(0.58), 'long before it').to.equal('unseen')
+  })
 
   it('finds a digit by the one place that changed', () => {
     const tiles = between([4, 3, 2, 1, 1])
