@@ -39,7 +39,7 @@ export type EasedBy = 1 | 2 | 3
  * Changes eased by a commit up to this one must move: a snap fails the run.
  * Those after it, and all of them at 0, are only recorded.
  */
-export const GATED_THROUGH: 0 | EasedBy = 2
+export const GATED_THROUGH: 0 | EasedBy = 3
 
 export interface AuditRow {
   step: string
