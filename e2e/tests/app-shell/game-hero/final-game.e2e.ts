@@ -712,13 +712,13 @@ async function followsImported(
     {
       leaving: 'FINAL',
       // A tall table closes fast enough that its edge passes over a whole
-      // line in one frame.
+      // line in one frame. With Reduce Motion on, none closes.
       // The plays have faded out where they stood when the page comes back to
       // its start: none of them moves with it. The hero above does, by itself
       // when it takes its new height in the same frame.
       accepts: (name, { kind, elements }) =>
         name === 'all'
-          ? kind === 'pop-out'
+          ? kind === 'pop-out' && !game.reducedMotion
           : kind === 'snap' &&
             elements.some(label => /^(plays-stream|event-hero)$/.test(label)) &&
             !elements.some(label => /^plays-(half|line|summary)-/.test(label)),

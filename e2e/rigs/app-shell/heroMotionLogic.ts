@@ -9,14 +9,9 @@ const HELD_UP = 40
 /** A frame later than this after the one before it dropped one between, in ms. */
 const DROPPED = 20
 /**
- * A frame that comes as long as this after the one before it can show none of
- * the app's shortest fade, in ms: a view moved with Reduce Motion on fades out
- * in the first fifth of its 160 ms (`useMovedTransition`, on the web).
- */
-const FADES_UNSEEN = 30
-/**
- * When a fade of 70 ms (`MOVE_OUT`) has under a twentieth left, in ms: two
- * frames that take as long between them can miss it.
+ * When the app's shortest fade, of 70 ms (`MOVE_OUT`), has under a twentieth
+ * left, in ms: one frame as long, or two that take longer between them, can
+ * miss it.
  */
 const FADED = 55
 /** What is drawn over fewer square px than this is not seen. */
@@ -35,7 +30,7 @@ const NEAR = 1
 
 /**
  * Whether a machine too slow to draw a fade or a move is why a flag was
- * raised. A fade of 32 to 160 ms on a page that then draws a frame every 60 or
+ * raised. A fade of 70 to 160 ms on a page that then draws a frame every 60 or
  * 100 ms is seen whole in one frame and gone in the next.
  *
  * It is one only once the change it belongs to has been drawn with the element
@@ -65,7 +60,7 @@ export function drawnTooSlowly(
     return (
       // What a frame shows was worked out in the one before it, so a fade's
       // last steps can go with any of the three gaps that end here.
-      Math.max(gap(at), gap(at - 1), gap(at - 2)) >= FADES_UNSEEN ||
+      Math.max(gap(at), gap(at - 1), gap(at - 2)) >= FADED ||
       // Two late frames can miss a whole fade between them.
       gap(at) + gap(at - 1) > FADED ||
       // Seen midway, it is a fade: most of one is over in two frames, or in
