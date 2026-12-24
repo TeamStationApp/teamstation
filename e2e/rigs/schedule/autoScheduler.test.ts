@@ -8,6 +8,7 @@ import * as modalLog from '../../../src/app/scheduling/buildLog'
 import type { WebSession } from '../../core/spec'
 import {
   COUNTS,
+  countsShown,
   DAY_HEADER,
   editDistance,
   FULL_LOG,
@@ -276,6 +277,48 @@ describe('the Auto-Scheduler rig', function () {
         lines
       }).split('\n')
     ).includes('  Saved: 0.8 s (started at 0:11, logged at 0:12)')
+    dom.window.close()
+  })
+
+  it('reads a division’s games once its own teams are listed, and not those fading out', async function () {
+    const dom = new JSDOM('<!doctype html><body></body>', {
+      runScripts: 'outside-only'
+    })
+    const { document } = dom.window
+    const list = (name: string): string =>
+      `<div aria-label="${name} Team 1: ${COUNTS[name]} games · Sat 4"></div>`
+    let tapped = ''
+    let drawn = ''
+    let slow = true
+    const web = {
+      m: {
+        tapOn: async ({ text }: { text: string }) => {
+          if (text !== 'Fairness') tapped = text
+        }
+      },
+      page: {
+        evaluate: async (script: string) => {
+          const read = dom.window.eval(script)
+          // The tapped division is drawn after this read, over the one before.
+          if (tapped !== drawn && slow)
+            document.body.innerHTML = `${list(tapped)}<div aria-hidden="true">${drawn === '' ? '' : list(drawn)}</div>`
+          drawn = tapped
+          return read
+        }
+      }
+    } as unknown as WebSession
+    expect(await countsShown(web)).deep.equals(
+      Object.fromEntries(
+        Object.entries(COUNTS).map(([name, games]) => [name, [games]])
+      )
+    )
+    // A list that never comes is an error, never the one before it.
+    slow = false
+    let message = ''
+    await countsShown(web, 0).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).includes('S6 Team 1 in S1')
     dom.window.close()
   })
 

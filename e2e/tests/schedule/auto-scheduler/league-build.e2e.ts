@@ -29,6 +29,7 @@ import {
   pageApiOk,
   pageText,
   pickTime,
+  pillChosen,
   scrollTo,
   shown,
   signedIn,
@@ -292,6 +293,7 @@ export default defineHarness({
         )
       )
       await tapText(m, team, TAB)
+      await pillChosen(page, 'Teams', team)
       const teamGames = await boxTexts(page)
       const field = String(
         await page.evaluate(
@@ -303,6 +305,7 @@ export default defineHarness({
       // module's "Example Park" was XMPL PRK.
       expect(field).equals(`EP${world.nonce[0].toUpperCase()}/Field 1`)
       await tapText(m, field, TAB)
+      await pillChosen(page, 'Fields', field)
       await ctx.checkpoint(
         'filters',
         {
@@ -998,7 +1001,9 @@ export default defineHarness({
         'placed-again',
         {
           readBack: async () => {
-            await shown(page, 'Publish this option')
+            // The recalculated preview's own words: the one before it, still
+            // drawn until it has loaded, placed every team.
+            await shown(page, 'Some teams placed again')
             expect(await disabled(page, 'Recalculate')).equals(true)
             const again = await storedPreview(sql, recalculated)
             expect(again.options[0].games.length).equals(count)
