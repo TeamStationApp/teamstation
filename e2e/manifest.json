@@ -40504,7 +40504,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -40544,7 +40545,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -40584,7 +40586,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -40624,7 +40627,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -40664,7 +40668,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -40704,7 +40709,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -40744,7 +40750,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -40784,7 +40791,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -40824,7 +40832,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -40864,7 +40873,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -56897,6 +56907,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueTeamRows.ts",
         "src/app/components/ActionRow.tsx",
         "src/app/screens/ParticipationList.tsx",
         "src/app/screens/useBreakParent.tsx"
@@ -56936,6 +56947,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueTeamRows.ts",
         "src/app/components/ActionRow.tsx",
         "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/ParticipationList.tsx",
@@ -56972,6 +56984,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueTeamRows.ts",
         "src/app/components/ActionRow.tsx",
         "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/ParticipationList.tsx",
@@ -57008,6 +57021,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueTeamRows.ts",
         "src/app/components/ActionRow.tsx",
         "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/ParticipationList.tsx",
@@ -57044,6 +57058,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueTeamRows.ts",
         "src/app/components/ActionRow.tsx",
         "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/ParticipationList.tsx",
@@ -57080,6 +57095,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueTeamRows.ts",
         "src/app/components/ActionRow.tsx",
         "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/ParticipationList.tsx",

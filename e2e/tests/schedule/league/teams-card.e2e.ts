@@ -57,6 +57,7 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/screens/LeaguePage.tsx',
+    'src/app/screens/leagueTeamRows.ts',
     'src/app/components/ActionRow.tsx',
     'src/app/screens/ParentOrganizations.tsx',
     'src/app/screens/ParticipationList.tsx',
@@ -112,10 +113,8 @@ export default defineHarness({
               '[data-testid="relationship-action-row"]'
             )
           ]
-          // The separator against its own row: the legacy card listed the
-          // leaving team first, but LeaguePage sorts by name
-          // (`a.name.localeCompare(b.name)`), so here the kept placeholder
-          // team, which has no Leave, comes first.
+          // The separator against its own row: the kept placeholder team,
+          // which has no Leave, may come first (`leagueTeamRows`).
           const owner = divider.closest<HTMLElement>(
             '[data-testid="relationship-action-row"]'
           )

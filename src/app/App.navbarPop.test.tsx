@@ -408,7 +408,7 @@ describe('a navbar press clears that tab', () => {
     try {
       await scrollFrom(control('Open Demo Regular')!, 0, 160)
       expect(expanded(), 'league scroller').equals(false)
-      await pressIn('League sections', 'Teams')
+      await pressIn('League sections', 'Seasons')
       expect(expanded(), 'changing the section of the same group').equals(false)
       await pressIn('League sections', 'Divisions')
       await press('Open Demo Regular', 350)

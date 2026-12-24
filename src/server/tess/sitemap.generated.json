@@ -559,66 +559,6 @@
       "tabs": [
         {
           "param": "tab",
-          "id": "standings",
-          "label": "Standings",
-          "path": "/groups/league/:id?tab=standings"
-        },
-        {
-          "param": "tab",
-          "id": "schedule",
-          "label": "Schedule",
-          "path": "/groups/league/:id?tab=schedule"
-        },
-        {
-          "param": "tab",
-          "id": "stats",
-          "label": "Stats",
-          "path": "/groups/league/:id?tab=stats"
-        },
-        {
-          "param": "tab",
-          "id": "videos",
-          "label": "Videos",
-          "path": "/groups/league/:id?tab=videos"
-        },
-        {
-          "param": "tab",
-          "id": "teams",
-          "label": "Teams",
-          "path": "/groups/league/:id?tab=teams"
-        },
-        {
-          "param": "tab",
-          "id": "people",
-          "label": "People",
-          "path": "/groups/league/:id?tab=people"
-        },
-        {
-          "param": "when",
-          "id": "past",
-          "label": "Past",
-          "path": "/groups/league/:id?when=past"
-        },
-        {
-          "param": "when",
-          "id": "upcoming",
-          "label": "Upcoming",
-          "path": "/groups/league/:id?when=upcoming"
-        },
-        {
-          "param": "when",
-          "id": "all",
-          "label": "All",
-          "path": "/groups/league/:id?when=all"
-        },
-        {
-          "param": "tab",
-          "id": "chats",
-          "label": "Chats",
-          "path": "/groups/league/:id?tab=chats"
-        },
-        {
-          "param": "tab",
           "id": "seasons",
           "label": "Seasons",
           "path": "/groups/league/:id?tab=seasons"
@@ -628,6 +568,24 @@
           "id": "divisions",
           "label": "Divisions",
           "path": "/groups/league/:id?tab=divisions"
+        },
+        {
+          "param": "tab",
+          "id": "teams",
+          "label": "Teams",
+          "path": "/groups/league/:id?tab=teams"
+        },
+        {
+          "param": "tab",
+          "id": "chats",
+          "label": "Chats",
+          "path": "/groups/league/:id?tab=chats"
+        },
+        {
+          "param": "tab",
+          "id": "people",
+          "label": "People",
+          "path": "/groups/league/:id?tab=people"
         }
       ],
       "settings": []
@@ -647,6 +605,7 @@
         "Enter one address, or several separated by commas. Everybody you add gets the roles below. Somebody with an account is added at once; anybody else receives an invitation lasting seven days.",
         "Invalid addresses:",
         "View all team members, see stats, and watch videos.",
+        "View all members, see stats, and watch videos. The league’s People tab lists admins and staff only, so somebody with no other role is not listed there.",
         "View all members, see stats, and watch videos.",
         "Add people",
         "Invite Spectators",
@@ -684,6 +643,7 @@
         "Enter one address, or several separated by commas. Everybody you add gets the roles below. Somebody with an account is added at once; anybody else receives an invitation lasting seven days.",
         "Invalid addresses:",
         "View all team members, see stats, and watch videos.",
+        "View all members, see stats, and watch videos. The league’s People tab lists admins and staff only, so somebody with no other role is not listed there.",
         "View all members, see stats, and watch videos.",
         "Add people",
         "Invite Spectators",
@@ -742,12 +702,15 @@
         "… Details",
         "Name",
         "Save name",
+        "Remove from season",
+        "Add to season",
+        "Reports to its league with no season",
+        "… • Season",
         "Time frame",
         "Use the season’s dates",
-        "From the season. Dates chosen here are this division’s own.",
-        "Editing this reference time frame does not move scheduled games.",
         "Playing Time Rules",
         "Retry settings",
+        "Remove … from …?",
         "Division rules",
         "Overridden for this team",
         "Team rules",
@@ -812,6 +775,10 @@
         "Turn On SafeSport?",
         "Turning this on applies SafeSport's second-adult rule to this league's minors. Direct messages that don't meet it will close, and won't reopen if you turn it off.",
         "Turn On",
+        "Loading seasons…",
+        "The seasons could not load.",
+        "Retry",
+        "No season",
         "Retry pictures",
         "Your photo is selected.",
         "Add Photo",
