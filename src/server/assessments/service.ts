@@ -18,6 +18,7 @@ import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { currentActor, requireGroupAdmin } from '../groups/rights'
+import { leagueSeason } from '../seasons/seasons'
 import {
   eligibleAssessor,
   eligibleAssessorOne,
@@ -101,23 +102,30 @@ export async function createAssessment(
   data: Record<string, unknown>
 ): Promise<{ id: string }> {
   const name = assessmentName(data.name)
-  const id = data.id
+  const { id, seasonId } = data
   if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,90}$/.test(id))
     throw badRequest('A stable assessment ID is required')
+  if (typeof seasonId !== 'string' || seasonId === '')
+    throw badRequest('Choose a season for the assessment')
   const copy = data.copyFrom
   if (copy != null && typeof copy !== 'string')
     throw badRequest('Choose a source assessment')
   return await atomic(db, async trx => {
     await lockKeysShared(trx, ['creation:parent-graph'])
     await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
+    await leagueSeason(trx, leagueId, seasonId)
     await lockKeys(trx, [`assessment-create:${id}`])
     const existing = await trx
       .selectFrom('league_assessments')
-      .select(['league_id', 'name'])
+      .select(['league_id', 'season_id', 'name'])
       .where('id', '=', id)
       .executeTakeFirst()
     if (existing != null) {
-      if (existing.league_id !== leagueId || existing.name !== name)
+      if (
+        existing.league_id !== leagueId ||
+        existing.season_id !== seasonId ||
+        existing.name !== name
+      )
         throw conflict('Assessment ID is already in use')
       return { id }
     }
@@ -128,6 +136,7 @@ export async function createAssessment(
       .values({
         id,
         league_id: leagueId,
+        season_id: seasonId,
         name,
         rubric: JSON.stringify(
           source == null

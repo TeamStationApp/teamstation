@@ -5,8 +5,10 @@ import type { PoolCandidatePage } from '../../common/assessmentEnrollment'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
+  DEMO_SEASON,
   type GroupFixture,
-  groupFixture
+  groupFixture,
+  seasonOfLeagueA
 } from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { searchOnce } from '../search/engine'
@@ -19,6 +21,7 @@ describe('league pool selection in existing collections', function () {
   const out = userIdOfGumbo(102)
   beforeEach(async () => {
     f = await groupFixture()
+    await seasonOfLeagueA(f)
     await f.h.db
       .insertInto('division_teams')
       .values({ division_id: f.divisionA, team_id: f.teamA })
@@ -190,6 +193,8 @@ describe('league pool selection in existing collections', function () {
     await f.h.db
       .updateTable('divisions')
       .set({
+        // A division of no season, so that the team may play in both.
+        season_id: null,
         age_group: '10U',
         starts_on: '2026-02-01',
         ends_on: '2026-05-31',
@@ -268,7 +273,7 @@ describe('league pool selection in existing collections', function () {
         await f.h.request(
           'POST',
           collection,
-          { id: 'merged-assignment', name: 'Spring' },
+          { id: 'merged-assignment', seasonId: DEMO_SEASON, name: 'Spring' },
           101
         )
       ).status
@@ -296,8 +301,9 @@ describe('league pool selection in existing collections', function () {
   })
   it('answers players and assessors from the same population as the league search', async () => {
     const { db } = f.h
-    // A player of a team that only visits a league division is not the
-    // league's, and an adult league member on no team is.
+    // A player of a team that visits a division of the league's season plays
+    // in that season, so they may be a player and not an assessor; an adult
+    // league member on no team may be either.
     await db
       .insertInto('division_teams')
       .values({ division_id: f.divisionA, team_id: f.standaloneTeam })
@@ -345,25 +351,26 @@ describe('league pool selection in existing collections', function () {
         ).results)
           if (row.kind === 'person') searched.add(row.userId)
       expect(new Set(pool.map(p => p.id)), role).deep.eq(searched)
-      expect(searched).not.includes(userIdOfGumbo(105))
+      expect(searched.has(userIdOfGumbo(105)), role).eq(role === 'player')
       expect(searched).not.includes(out)
     }
   })
-  it('finds eligible sign-in users without a coach role and limits draft teams to one league division', async () => {
+  it('finds eligible sign-in users without a coach role and limits draft teams to one season of the league', async () => {
     const path = '/users?poolRole=assessor&poolLeague=' + f.leagueA
     const people = (await get(path)).items.map(p => p.id)
     expect(people).includes(userIdOfGumbo(103))
     expect(people).not.includes(second)
     expect(people).not.includes(out)
-    const teams = '/teams?draftLeague=' + f.leagueA + '&division='
+    const teams = '/teams?draftLeague=' + f.leagueA + '&season='
     expect(
-      (await get(teams + f.divisionA + '&q=hawk')).items.map(t => t.id)
+      (await get(teams + DEMO_SEASON + '&q=hawk')).items.map(t => t.id)
     ).deep.eq([f.teamA])
     expect(
-      (await f.h.request('GET', teams + f.divisionB, undefined, 101)).status
+      (await f.h.request('GET', teams + 'szn_other_league', undefined, 101))
+        .status
     ).eq(404)
     expect(
-      (await f.h.request('GET', teams + f.divisionA, undefined, 102)).status
+      (await f.h.request('GET', teams + DEMO_SEASON, undefined, 102)).status
     ).eq(403)
     await f.h.db
       .updateTable('division_teams')
@@ -371,6 +378,6 @@ describe('league pool selection in existing collections', function () {
       .where('team_id', '=', f.teamA)
       .where('division_id', '=', f.divisionA)
       .execute()
-    expect((await get(teams + f.divisionA)).items).deep.eq([])
+    expect((await get(teams + DEMO_SEASON)).items).deep.eq([])
   })
 })

@@ -824,7 +824,14 @@ describe('the API document', function () {
       players.get.parameters.map(
         (parameter: { name: string }) => parameter.name
       )
-    ).deep.equals(['seasonId', 'q', 'cursor', 'limit'])
+    ).deep.equals([
+      'seasonId',
+      'q',
+      'cursor',
+      'limit',
+      'forAssessment',
+      'forDraft'
+    ])
     expect(
       players.get.responses[200].content['application/json'].schema.required
     ).deep.equals(['items', 'nextCursor', 'prevCursor', 'anchorId', 'counts'])

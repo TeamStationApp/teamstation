@@ -21,6 +21,7 @@ import {
 } from '../groups/noticePolicy'
 import { realClock } from '../groups/requests'
 import { currentActor, requireGroupAdmin } from '../groups/rights'
+import { adminReadsInFull } from '../seasons/players'
 import { addByPolicy, reviewPlayerAdd } from '../teams/addExistingPlayer'
 import { shortNamesOf } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
@@ -101,7 +102,7 @@ async function reviewRows(
   const picks = active.filter(p => teamNames.has(p.team_id))
   if (mode === 'publish' && active.length !== picks.length)
     throw conflict(
-      'A picked team has left this league or division. Review its picks before publishing.'
+      'A picked team has left this season. Review its picks before publishing.'
     )
   await lockPlayerEdits(trx)
   await lockTeams(
@@ -125,7 +126,7 @@ async function reviewRows(
   const names = await shortNamesOf(
     trx,
     persons.map(p => p.userId),
-    { reader: readerOf(actor) }
+    { reader: readerOf(actor), readsFull: adminReadsInFull }
   )
   const samePlacement = new Map<string, string[]>()
   for (const [i, pick] of picks.entries()) {

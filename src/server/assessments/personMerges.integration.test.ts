@@ -6,8 +6,10 @@ import type { DraftBoard } from '../../common/leagueDrafts'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
+  DEMO_SEASON,
   type GroupFixture,
-  groupFixture
+  groupFixture,
+  seasonOfLeagueA
 } from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { deleteAccount, DELETED_NAME } from '../account/deleteAccount'
@@ -60,7 +62,13 @@ describe('assessments and drafts of merged and deleted people', function () {
   }
   /** An open assessment of both records, for these assessors. */
   const assess = async (id: string, assessors: string[]): Promise<void> => {
-    await send('POST', '/assessments', { id, name: id }, 101, 201)
+    await send(
+      'POST',
+      '/assessments',
+      { id, seasonId: DEMO_SEASON, name: id },
+      101,
+      201
+    )
     let version = 0
     const change = async (
       method: string,
@@ -122,6 +130,7 @@ describe('assessments and drafts of merged and deleted people', function () {
 
   beforeEach(async () => {
     f = await groupFixture()
+    await seasonOfLeagueA(f)
     league = f.leagueA
     for (const id of [201, 202])
       await insertFixtureUsers(f.h.db, {
@@ -229,7 +238,7 @@ describe('assessments and drafts of merged and deleted people', function () {
     await send(
       'POST',
       '/drafts',
-      { id: 'draft', name: 'Spring', divisionId: f.divisionA },
+      { id: 'draft', name: 'Spring', seasonId: DEMO_SEASON },
       101,
       201
     )
