@@ -40,34 +40,59 @@ const HOLD = (words: string): string => `(() => {
   look()
 })()`
 
-/** Whether a view held lies over the middle of what `css` names. */
+/**
+ * The middle of the part of what `css` names that a view held, at no opacity,
+ * lies over: null while none does. A part too thin to tap is none.
+ */
 const UNDER_HELD = (css: string): string => `(() => {
   const under = document.querySelector(${JSON.stringify(css)})
-  if (under === null) return false
-  const { left, top, width, height } = under.getBoundingClientRect()
-  return window.__heldMoves.some(move => {
+  if (under === null) return null
+  const target = under.getBoundingClientRect()
+  for (const move of window.__heldMoves) {
+    if (getComputedStyle(move.effect.target).opacity !== '0') continue
     const over = move.effect.target.getBoundingClientRect()
-    const x = left + width / 2, y = top + height / 2
-    return (
-      getComputedStyle(move.effect.target).opacity === '0' &&
-      over.left < x && x < over.right && over.top < y && y < over.bottom
-    )
-  })
+    const left = Math.max(target.left, over.left)
+    const right = Math.min(target.right, over.right)
+    const top = Math.max(target.top, over.top)
+    const bottom = Math.min(target.bottom, over.bottom)
+    if (right - left >= 8 && bottom - top >= 8)
+      return [(left + right) / 2, (top + bottom) / 2]
+  }
+  return null
 })()`
 
-/** The middle of what `css` names; what takes the next tap says its name. */
-const WATCH_TAP = (css: string): string => `(() => {
+/** Where what `css` names stands, and where each view held does, in words. */
+const PLACES = (css: string): string => `(() => {
+  const place = node => {
+    if (node === null) return 'not on the page'
+    const { top, bottom } = node.getBoundingClientRect()
+    return 'at ' + Math.round(top) + ' to ' + Math.round(bottom)
+  }
+  const held = window.__heldMoves
+    .filter(move => move.effect.getComputedTiming().progress !== null)
+    .map(move => move.effect.target)
+  return 'it is ' + place(document.querySelector(${JSON.stringify(css)})) + ', ' +
+    (held.length === 0
+      ? 'and no view is held'
+      : 'and held are ' + held
+          .map(view => JSON.stringify(view.textContent.slice(0, 40)) + ' ' + place(view))
+          .join(', '))
+})()`
+
+/** What takes the next tap says its name. */
+const WATCH_TAP = `(() => {
+  window.__tapped = 'nothing: no tap came'
   document.addEventListener('click', ({ target }) => {
     const named = target.closest('[aria-label]')
     window.__tapped = named === null
       ? 'nothing named: ' + target.textContent
       : named.getAttribute('aria-label')
   }, { capture: true, once: true })
-  const { left, top, width, height } = document
-    .querySelector(${JSON.stringify(css)})
-    .getBoundingClientRect()
-  return [left + width / 2, top + height / 2]
 })()`
+
+const TWO_FRAMES = `new Promise(resolve => {
+  requestAnimationFrame(() => requestAnimationFrame(resolve))
+})`
 
 const LET_GO = `(() => {
   const held = window.__heldMoves
@@ -91,15 +116,28 @@ export async function holdUnseen(
 }
 
 /**
- * Taps the middle of what `css` names, once a view held lies over it, with
- * the mouse itself; answers the name of what took the tap.
+ * Taps what `css` names, with the mouse itself, where a view held lies over
+ * it; answers the name of what took the tap. When none comes to lie over it
+ * no tap is made, and it says so: that is a move the scenario did not bring
+ * about, not a tap the page lost.
  */
 export async function tapUnderHeld(
   web: WebSession,
   css: string
 ): Promise<string> {
-  await web.page.waitForFunction(UNDER_HELD(css), { timeout: 15000 })
-  const [x, y] = (await web.page.evaluate(WATCH_TAP(css))) as number[]
+  try {
+    await web.page.waitForFunction(UNDER_HELD(css), { timeout: 15000 })
+  } catch (error) {
+    throw new Error(
+      `No tap was made: no view held came to lie over ${css}; ${String(await web.page.evaluate(PLACES(css)))}`,
+      { cause: error }
+    )
+  }
+  await web.page.evaluate(WATCH_TAP)
+  // The page looks at its moves once a frame: it finds one that `HOLD` has
+  // just set there with its next look.
+  await web.page.evaluate(TWO_FRAMES)
+  const [x, y] = (await web.page.evaluate(UNDER_HELD(css))) as number[]
   await web.page.mouse.click(x, y)
   return String(await web.page.evaluate('window.__tapped'))
 }
