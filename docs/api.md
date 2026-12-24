@@ -611,6 +611,10 @@ ratings of that draft's own players on its board and nowhere else. `GET
 `GET /seasons/{seasonId}/players` with `forAssessment` or `forDraft` lists whom
 that assessment or draft may still add from the season. A player who is on a team
 of the season, or picked in any of its drafts, is not offered to a draft.
+`POST /leagues/{leagueId}/assessments/{assessmentId}/season-players` adds them:
+`{ version, playerIds }`, or `{ version, all: true, exceptIds }` for
+everybody offered at that moment. Whoever is added to an assessment, by hand or
+from a file too, is added to its season.
 
 ### Assessment rating definitions
 

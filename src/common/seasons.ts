@@ -144,6 +144,13 @@ export const asSeasonPlayer = asObject({
 })
 export type SeasonPlayer = ReturnType<typeof asSeasonPlayer>
 
+/** The line under a season player's name: their teams in it, or that they have none. */
+export function seasonTeamsLine(teams: SeasonPlayer['teams']): string {
+  return teams.length === 0
+    ? 'Not on a team'
+    : teams.map(team => `${team.name} · ${team.division}`).join(', ')
+}
+
 /**
  * A page of a season's players by name (`GET /seasons/:seasonId/players`).
  * It has the shape of every page, and reads forward alone. A page of a search
@@ -159,6 +166,13 @@ export const asSeasonPlayerPage = asObject({
   total: asOptional(asNumber)
 })
 export type SeasonPlayerPage = ReturnType<typeof asSeasonPlayerPage>
+
+/**
+ * Whom to add from a season to one of its assessments or drafts: these
+ * players, or everybody it offers at that moment but these.
+ */
+export type SeasonPlayerChoice =
+  { playerIds: string[] } | { all: true; exceptIds: string[] }
 
 /** The body of `POST /seasons/:seasonId/players`: the person's user id. */
 export function asAddSeasonPlayer(raw: unknown): { userId: string } {

@@ -17,6 +17,7 @@ import {
   readAssessmentResults
 } from '../assessments/results'
 import {
+  addFromSeason,
   autoNumber,
   changeParticipant,
   createAssessment,
@@ -206,6 +207,16 @@ export function registerLeagueAssessmentRoutes(
       const { actor, leagueId, id } = ctx(req)
       res.json(
         await autoNumber(db, actor, leagueId, id, requestBody(req.body).version)
+      )
+    })
+  )
+  router.post(
+    record + '/season-players',
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      res.json(
+        await addFromSeason(db, actor, leagueId, id, requestBody(req.body))
       )
     })
   )
