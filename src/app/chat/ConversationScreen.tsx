@@ -4042,12 +4042,29 @@ export function ConversationScreen(
     settlingAnchor.current?.anchor === restoreAnchor.current
       ? settlingAnchor.current?.anchor.id
       : undefined
+  // A browser shows the jump in the frame it lands in: with the rows that fill
+  // the pane there, or they would pop in below it some frames on.
+  const targetAt =
+    Platform.OS === 'web' && mountedTarget != null
+      ? view.messages.findIndex(message => message.id === mountedTarget)
+      : -1
+  const aroundTarget =
+    targetAt < 0
+      ? mountedTarget == null
+        ? []
+        : [mountedTarget]
+      : view.messages
+          .slice(
+            Math.max(0, targetAt - 3),
+            targetAt + Math.ceil(scrolled.current.height / theme.rem(4)) + 1
+          )
+          .map(message => message.id)
   const alwaysRender = [
     ...new Set([
       ...(currentMenu == null ? [] : [currentMenu.id]),
       ...(mountedTarget == null || mountedTarget === currentMenu?.id
         ? []
-        : [mountedTarget]),
+        : aroundTarget),
       ...(recoveryRow == null || Platform.OS === 'web' ? [] : [recoveryRow])
     ])
   ]

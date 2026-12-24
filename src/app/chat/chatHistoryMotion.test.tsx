@@ -1244,6 +1244,27 @@ describe('chat history motion', () => {
     await settle(100)
   })
 
+  it('makes the rows that fill the pane before it jumps to a message', async () => {
+    const page = conversation({ messages: posts(80), pins: [pin('msg_40')] })
+    await open(page)
+    await page.scrollTo(page.history().scrollHeight)
+    await settle(100)
+    const made = (): number[] =>
+      Array.from({ length: 80 }, (_, i) => i + 1).filter(
+        n => row(`msg_${n}`) != null
+      )
+    expect(made()).does.not.include(40)
+    const start = page.history().scrollTop
+    await press(get('chat-pinned-summary'))
+    let before: number[] = []
+    for (let i = 0; i < 100 && page.history().scrollTop === start; i++) {
+      before = made()
+      await step(5)
+    }
+    // From just above it to the foot of an 844-point pane.
+    expect(before).includes.members([38, 39, 40, 41, 44, 48])
+  })
+
   it('keeps the pins’ own reader when a pinned message arrives with its mark', async () => {
     const page = await following()
     await page.update({ messages: posts(6), pins: [pin('msg_6')] })
