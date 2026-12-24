@@ -390,14 +390,17 @@ export async function readAssessment(
 /**
  * The assessment's results. With `playerIds` (never empty), only those
  * players' rows are read and answered: Add players asks about the few it is
- * removing, not the whole pool's ratings.
+ * removing, not the whole pool's ratings. With `assessorId`, only that
+ * assessor's readings are, and `combined` is made of them alone: Entry draws
+ * nobody else's.
  */
 export async function readAssessmentResults(
   db: Kysely<Database>,
   actor: Actor,
   leagueId: string,
   id: string,
-  playerIds?: readonly string[]
+  playerIds?: readonly string[],
+  assessorId?: string
 ): Promise<AssessmentResults> {
   return await atomic(db, async trx => {
     const assessment = await readAssessment(trx, actor, leagueId, id, playerIds)
@@ -408,6 +411,9 @@ export async function readAssessmentResults(
       .$if(playerIds != null, query =>
         query.where('player_id', 'in', playerIds ?? [])
       )
+      .$if(assessorId != null, query =>
+        query.where('assessor_id', '=', assessorId ?? '')
+      )
       .execute()
     const switches = await trx
       .selectFrom('assessment_inclusions')
@@ -416,10 +422,21 @@ export async function readAssessmentResults(
       .$if(playerIds != null, query =>
         query.where('player_id', 'in', playerIds ?? [])
       )
+      .$if(assessorId != null, query =>
+        query.where('assessor_id', '=', assessorId ?? '')
+      )
       .execute()
+    const assessors =
+      assessorId == null
+        ? assessment.assessors
+        : assessment.assessors.filter(who => who.userId === assessorId)
     return {
       assessment,
-      players: assessmentResultRows(assessment, entries, switches)
+      players: assessmentResultRows(
+        { ...assessment, assessors },
+        entries,
+        switches
+      )
     }
   })
 }
