@@ -73603,6 +73603,9 @@
       "title": "A scorekeeper edits the roster and players' settings from the scoring screen without losing the book",
       "kind": "e2e",
       "covers": [
+        "src/app/field/useFieldSurface.ts",
+        "src/app/navigation/scoringPlayerReturn.ts",
+        "src/app/navigation/useAddressBar.ts",
         "src/app/scoring/ScoringScreen.tsx",
         "src/app/scoring/scoringRosterEdit.ts",
         "src/app/scoring/PlayerEntrySheet.tsx",
@@ -73660,6 +73663,9 @@
       "title": "A scorekeeper edits the roster and players' settings from the scoring screen without losing the book",
       "kind": "e2e",
       "covers": [
+        "src/app/field/useFieldSurface.ts",
+        "src/app/navigation/scoringPlayerReturn.ts",
+        "src/app/navigation/useAddressBar.ts",
         "src/app/scoring/ScoringScreen.tsx",
         "src/app/scoring/scoringRosterEdit.ts",
         "src/app/scoring/PlayerEntrySheet.tsx",
@@ -73717,6 +73723,9 @@
       "title": "A scorekeeper edits the roster and players' settings from the scoring screen without losing the book",
       "kind": "e2e",
       "covers": [
+        "src/app/field/useFieldSurface.ts",
+        "src/app/navigation/scoringPlayerReturn.ts",
+        "src/app/navigation/useAddressBar.ts",
         "src/app/scoring/ScoringScreen.tsx",
         "src/app/scoring/scoringRosterEdit.ts",
         "src/app/scoring/PlayerEntrySheet.tsx",
@@ -73774,6 +73783,9 @@
       "title": "A scorekeeper edits the roster and players' settings from the scoring screen without losing the book",
       "kind": "e2e",
       "covers": [
+        "src/app/field/useFieldSurface.ts",
+        "src/app/navigation/scoringPlayerReturn.ts",
+        "src/app/navigation/useAddressBar.ts",
         "src/app/scoring/ScoringScreen.tsx",
         "src/app/scoring/scoringRosterEdit.ts",
         "src/app/scoring/PlayerEntrySheet.tsx",
@@ -73831,6 +73843,9 @@
       "title": "A scorekeeper edits the roster and players' settings from the scoring screen without losing the book",
       "kind": "e2e",
       "covers": [
+        "src/app/field/useFieldSurface.ts",
+        "src/app/navigation/scoringPlayerReturn.ts",
+        "src/app/navigation/useAddressBar.ts",
         "src/app/scoring/ScoringScreen.tsx",
         "src/app/scoring/scoringRosterEdit.ts",
         "src/app/scoring/PlayerEntrySheet.tsx",
@@ -73888,6 +73903,9 @@
       "title": "A scorekeeper edits the roster and players' settings from the scoring screen without losing the book",
       "kind": "e2e",
       "covers": [
+        "src/app/field/useFieldSurface.ts",
+        "src/app/navigation/scoringPlayerReturn.ts",
+        "src/app/navigation/useAddressBar.ts",
         "src/app/scoring/ScoringScreen.tsx",
         "src/app/scoring/scoringRosterEdit.ts",
         "src/app/scoring/PlayerEntrySheet.tsx",
@@ -73945,6 +73963,9 @@
       "title": "A scorekeeper edits the roster and players' settings from the scoring screen without losing the book",
       "kind": "e2e",
       "covers": [
+        "src/app/field/useFieldSurface.ts",
+        "src/app/navigation/scoringPlayerReturn.ts",
+        "src/app/navigation/useAddressBar.ts",
         "src/app/scoring/ScoringScreen.tsx",
         "src/app/scoring/scoringRosterEdit.ts",
         "src/app/scoring/PlayerEntrySheet.tsx",
@@ -74002,6 +74023,9 @@
       "title": "A scorekeeper edits the roster and players' settings from the scoring screen without losing the book",
       "kind": "e2e",
       "covers": [
+        "src/app/field/useFieldSurface.ts",
+        "src/app/navigation/scoringPlayerReturn.ts",
+        "src/app/navigation/useAddressBar.ts",
         "src/app/scoring/ScoringScreen.tsx",
         "src/app/scoring/scoringRosterEdit.ts",
         "src/app/scoring/PlayerEntrySheet.tsx",
@@ -74059,6 +74083,9 @@
       "title": "A scorekeeper edits the roster and players' settings from the scoring screen without losing the book",
       "kind": "e2e",
       "covers": [
+        "src/app/field/useFieldSurface.ts",
+        "src/app/navigation/scoringPlayerReturn.ts",
+        "src/app/navigation/useAddressBar.ts",
         "src/app/scoring/ScoringScreen.tsx",
         "src/app/scoring/scoringRosterEdit.ts",
         "src/app/scoring/PlayerEntrySheet.tsx",
@@ -74116,6 +74143,9 @@
       "title": "A scorekeeper edits the roster and players' settings from the scoring screen without losing the book",
       "kind": "e2e",
       "covers": [
+        "src/app/field/useFieldSurface.ts",
+        "src/app/navigation/scoringPlayerReturn.ts",
+        "src/app/navigation/useAddressBar.ts",
         "src/app/scoring/ScoringScreen.tsx",
         "src/app/scoring/scoringRosterEdit.ts",
         "src/app/scoring/PlayerEntrySheet.tsx",
@@ -74167,6 +74197,88 @@
       "sendsNoMail": true,
       "spec": "scoring/roster-edit/player-settings",
       "file": "e2e/tests/scoring/roster-edit/player-settings.e2e.ts"
+    },
+    {
+      "id": "scoring/roster-edit/settings-return#pull-keeps-visit",
+      "title": "Back from a player's settings returns a scorekeeper to scoring after a pull down or a reload in Safari",
+      "kind": "e2e",
+      "covers": [
+        "src/app/App.tsx",
+        "src/app/field/useFieldSurface.ts",
+        "src/app/navigation/scoringPlayerReturn.ts",
+        "src/app/navigation/useAddressBar.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "roster-edit"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-edit/settings-return",
+      "file": "e2e/tests/scoring/roster-edit/settings-return.e2e.ts"
+    },
+    {
+      "id": "scoring/roster-edit/settings-return#reload-then-back",
+      "title": "Back from a player's settings returns a scorekeeper to scoring after a pull down or a reload in Safari",
+      "kind": "e2e",
+      "covers": [
+        "src/app/App.tsx",
+        "src/app/field/useFieldSurface.ts",
+        "src/app/navigation/scoringPlayerReturn.ts",
+        "src/app/navigation/useAddressBar.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "roster-edit"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-edit/settings-return",
+      "file": "e2e/tests/scoring/roster-edit/settings-return.e2e.ts"
     },
     {
       "id": "scoring/roster-feedback/drag-ready-pulse#phone-window",

@@ -6,8 +6,13 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { watchOverscroll } from '../../test/overscrollStyle'
 import type { Insets } from '../platform/insets'
-import { useFieldInsets, useFieldSurface } from './useFieldSurface'
+import {
+  useFieldInsets,
+  useFieldSurface,
+  usePullContained
+} from './useFieldSurface'
 
 /**
  * What the browser computes for the probe's `env()` padding: jsdom knows no
@@ -176,6 +181,102 @@ describe('field insets', function () {
     root = undefined
     // Gone with the screen, and deaf to the window.
     expect(document.querySelector('[data-field-insets]')).equals(null)
+  })
+})
+
+describe('a page that contains the pull', function () {
+  let root: Root
+  let host: HTMLElement
+  let overscroll: ReturnType<typeof watchOverscroll>
+  beforeEach(function () {
+    overscroll = watchOverscroll()
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+  })
+  afterEach(async function () {
+    await act(async () => {
+      root.unmount()
+    })
+    host.remove()
+    overscroll.restore()
+  })
+  const render = async (element: React.ReactElement): Promise<void> => {
+    await act(async () => {
+      root.render(element)
+    })
+  }
+  function Page({ active }: { active: boolean }): null {
+    usePullContained(active)
+    return null
+  }
+
+  it('stops the vertical overscroll, and restores it when it ends and on unmount', async function () {
+    document.documentElement.style.overscrollBehaviorY = 'contain'
+    await render(<Page active={false} />)
+    expect(overscroll.axes().y).equals('contain')
+    await render(<Page active />)
+    expect(overscroll.axes().y).equals('none')
+    await render(<Page active={false} />)
+    expect(overscroll.axes().y).equals('contain')
+    await render(<Page active />)
+    expect(overscroll.axes().y).equals('none')
+    await render(<></>)
+    expect(overscroll.axes().y).equals('contain')
+  })
+
+  it('leaves the viewport, the body, the toolbar colour and the horizontal axis alone', async function () {
+    const metas = ['viewport', 'theme-color'].map(name => {
+      const meta = document.createElement('meta')
+      meta.name = name
+      meta.content = `the page's ${name}`
+      document.head.prepend(meta)
+      return meta
+    })
+    const seen = (): unknown => ({
+      metas: metas.map(meta => meta.content),
+      body: document.body.getAttribute('style'),
+      html: document.documentElement.className,
+      background: document.documentElement.style.backgroundColor,
+      touch: document.documentElement.style.touchAction,
+      x: overscroll.axes().x
+    })
+    try {
+      const before = seen()
+      await render(<Page active />)
+      expect(overscroll.axes().y).equals('none')
+      expect(seen()).deep.equals(before)
+    } finally {
+      for (const meta of metas) meta.remove()
+    }
+  })
+
+  it('trades places with the scoring surface, each restoring before the other sets', async function () {
+    function Scoring({ active }: { active: boolean }): null {
+      useFieldSurface('scoring', active)
+      return null
+    }
+    // As in the shell: the page's hook above, the scoring screen beneath it.
+    function Shell({ player }: { player: boolean }): React.ReactElement {
+      usePullContained(player)
+      return <Scoring active={!player} />
+    }
+    await render(<Shell player={false} />)
+    expect(overscroll.axes()).deep.equals({ x: 'none', y: 'none' })
+    overscroll.writes.length = 0
+    await render(<Shell player />)
+    expect(overscroll.writes).deep.equals([
+      ['overscrollBehavior', ''],
+      ['overscrollBehaviorY', 'none']
+    ])
+    expect(overscroll.axes()).deep.equals({ x: '', y: 'none' })
+    overscroll.writes.length = 0
+    await render(<Shell player={false} />)
+    expect(overscroll.writes).deep.equals([
+      ['overscrollBehaviorY', ''],
+      ['overscrollBehavior', 'none']
+    ])
+    expect(overscroll.axes()).deep.equals({ x: 'none', y: 'none' })
   })
 })
 

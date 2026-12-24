@@ -78,9 +78,21 @@ export function previousRoute(): Route | undefined {
  * `replace` corrects the step already there rather than adding one, exactly as
  * it does in a browser: landing on `/` and resolving it, or moving the
  * playhead, must not leave something for Back to walk into.
+ *
+ * The web twin keeps the scoring screen's index in the entry for a reload,
+ * which an app does not have.
  */
-export function showRoute(route: Route, replace = false): void {
+export function showRoute(
+  route: Route,
+  replace = false,
+  _scoringOrigin?: number
+): void {
   history.show(route, replace)
+}
+
+/** Never: an app has no reload to find its way back after. */
+export function savedScoringOrigin(_route: Route): number | undefined {
+  return undefined
 }
 
 /** Drops a straight-line suffix of `frames` when what remains is `rootPath`. */

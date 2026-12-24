@@ -99,6 +99,7 @@ import { ChannelToast, noticeChannel } from './components/SuccessToast'
 import { UpdateRequiredNotice } from './components/UpdateRequiredNotice'
 import { ChatBench } from './dev/chatBench'
 import { StandaloneField } from './field/StandaloneField'
+import { usePullContained } from './field/useFieldSurface'
 import {
   openSearchSocket,
   SearchSocketFactoryContext
@@ -159,6 +160,7 @@ import {
   finishChatChild,
   popRoute,
   previousRoute,
+  savedScoringOrigin,
   scoringOriginHistory,
   showRoute,
   stepBackTo,
@@ -1685,6 +1687,13 @@ function Shell(props: AppProps): React.ReactElement {
     backOverride == null &&
     // One screen over itself (the chat workspace): nothing else to reveal.
     sceneKeyOf(stack.length - 2) !== topKey
+  // The scoring screen under a player's page keeps the roster editor open with
+  // its unsaved changes: a pull down there must not reload the page.
+  usePullContained(
+    top?.name === 'player' &&
+      scoringVisit.current?.actor === signedInAs &&
+      isScoringPlayerChild(top, scoringVisit.current)
+  )
   // Why a create did not open is said on the screen it was pressed on.
   useEffect(() => {
     setCreateRefused(false)
@@ -1773,7 +1782,14 @@ function Shell(props: AppProps): React.ReactElement {
     const before = scoringOriginHistory()
     if (undoing.current !== false)
       undoStep(address, undoing.current === 'chat' ? isChatPath : undefined)
-    else showRoute(address, firstRender.current || inPlace.current)
+    else {
+      const visit = scoringVisit.current
+      showRoute(
+        address,
+        firstRender.current || inPlace.current,
+        isScoringPlayerChild(address, visit) ? visit?.history : undefined
+      )
+    }
     const position = scoringOriginHistory()
     // A new branch of browser history invalidates the old Forward visits.
     if (position > before) discardChatHistoryFrom(position)
@@ -2109,14 +2125,23 @@ function Shell(props: AppProps): React.ReactElement {
       if (season != null) push({ name: 'season', season })
     }
   }
+  /**
+   * Where in the history the scoring screen under a player's page is: the
+   * open visit's, or after a reload, which ends the visit, the entry's own.
+   */
+  const scoringOriginOf = (route: Route): number | undefined =>
+    isScoringPlayerChild(route, scoringVisit.current)
+      ? scoringVisit.current?.history
+      : savedScoringOrigin(route)
   const pop = (): void => {
     if (guardUmpireLeave(pop)) return
-    if (
-      top?.name === 'player' &&
-      isScoringPlayerChild({ ...top, name: 'player' }, scoringVisit.current)
-    ) {
+    const origin =
+      top?.name === 'player'
+        ? scoringOriginOf(routeOf(tab, top, filters))
+        : undefined
+    if (origin != null) {
       intend('back')
-      const synchronous = backFromScoringPlayer(scoringVisit.current?.history)
+      const synchronous = backFromScoringPlayer(origin)
       // Native history has no popstate callback for the header chevron.
       if (synchronous) {
         setStacks(current => ({
@@ -2194,9 +2219,7 @@ function Shell(props: AppProps): React.ReactElement {
     const frame = stacks[tab].at(-1)
     if (frame?.name === 'player' && frame.tab !== next) {
       if (next === 'settings') freshSettings()
-      if (
-        isScoringPlayerChild(routeOf(tab, frame, filters), scoringVisit.current)
-      )
+      if (scoringOriginOf(routeOf(tab, frame, filters)) != null)
         inPlace.current = true
     }
     setStacks(current => {

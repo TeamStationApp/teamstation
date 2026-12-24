@@ -9,6 +9,7 @@ import type { Route } from './routes'
 import {
   backFromScoringPlayer,
   currentRoute,
+  savedScoringOrigin,
   scoringOriginHistory,
   seedRoute,
   showRoute,
@@ -90,12 +91,18 @@ describe('retained scoring native Back', function () {
   it('returns the native header through all child tab steps and flushes real exits', async function () {
     seedRoute('teamstation://games/game_fixture/score')
     const marker = scoringOriginHistory()
-    showRoute({
-      name: 'player',
-      userId: userIdOfGumbo(100),
-      onTeam: 'away',
-      tab: 'settings'
-    })
+    // The scoring screen's index is the web's to keep: the app ignores it.
+    showRoute(
+      {
+        name: 'player',
+        userId: userIdOfGumbo(100),
+        onTeam: 'away',
+        tab: 'settings'
+      },
+      false,
+      marker
+    )
+    expect(savedScoringOrigin(currentRoute())).equals(undefined)
     showRoute({
       name: 'player',
       userId: userIdOfGumbo(100),
