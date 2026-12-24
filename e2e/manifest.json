@@ -57562,6 +57562,156 @@
       "file": "e2e/tests/schedule/rsvp/eligibility.e2e.ts"
     },
     {
+      "id": "schedule/seasons/season-players#hidden-from-others",
+      "title": "A season’s players: its league’s admin lists everybody once, searches, adds a player from the league and takes them back; nobody else sees a name or a count, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/SeasonPlayersScreen.tsx",
+        "src/app/screens/AddSeasonPlayerScene.tsx",
+        "src/app/screens/PersonSearchScene.tsx",
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/components/CandidateCard.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/server/routes/seasons.ts",
+        "src/server/seasons/players.ts",
+        "src/server/users/seasonCandidates.ts",
+        "src/server/users/namePages.ts",
+        "src/migrate/migrations/158seasonPlayers.ts",
+        "src/server/dev/fixtures/seasonPlayers.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "season-players",
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/seasons/season-players",
+      "file": "e2e/tests/schedule/seasons/season-players.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/season-players#list-add-remove",
+      "title": "A season’s players: its league’s admin lists everybody once, searches, adds a player from the league and takes them back; nobody else sees a name or a count, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/SeasonPlayersScreen.tsx",
+        "src/app/screens/AddSeasonPlayerScene.tsx",
+        "src/app/screens/PersonSearchScene.tsx",
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/components/CandidateCard.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/server/routes/seasons.ts",
+        "src/server/seasons/players.ts",
+        "src/server/users/seasonCandidates.ts",
+        "src/server/users/namePages.ts",
+        "src/migrate/migrations/158seasonPlayers.ts",
+        "src/server/dev/fixtures/seasonPlayers.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "season-players",
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/seasons/season-players",
+      "file": "e2e/tests/schedule/seasons/season-players.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/season-players#list-add-remove-motion",
+      "title": "A season’s players: its league’s admin lists everybody once, searches, adds a player from the league and takes them back; nobody else sees a name or a count, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/SeasonPlayersScreen.tsx",
+        "src/app/screens/AddSeasonPlayerScene.tsx",
+        "src/app/screens/PersonSearchScene.tsx",
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/components/CandidateCard.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/server/routes/seasons.ts",
+        "src/server/seasons/players.ts",
+        "src/server/users/seasonCandidates.ts",
+        "src/server/users/namePages.ts",
+        "src/migrate/migrations/158seasonPlayers.ts",
+        "src/server/dev/fixtures/seasonPlayers.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "season-players",
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/seasons/season-players",
+      "file": "e2e/tests/schedule/seasons/season-players.e2e.ts"
+    },
+    {
       "id": "schedule/seasons/seasonless-divisions#add-and-remove-season",
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",

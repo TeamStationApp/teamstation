@@ -180,6 +180,32 @@ describe('success confirmation toast', () => {
     ])
   })
 
+  it('stands above what floats at the foot of its own scene, not above the bar', async () => {
+    controlledDismissals()
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const bottom = async (clear: number): Promise<number> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <SuccessToast
+              notice={{ id: 1, message: 'Added Mookie B' }}
+              clear={clear}
+            />
+          </ThemeProvider>
+        )
+      })
+      return parseFloat(
+        document.querySelector<HTMLElement>('[data-testid="notice-toast"]')!
+          .style.bottom
+      )
+    }
+    const alone = await bottom(0)
+    expect(alone).equals(tsBallpark.rem(1))
+    expect(await bottom(60)).equals(alone + 60)
+  })
+
   it('only fades with Reduce Motion on', async () => {
     const timers = controlledDismissals()
     await prefer(true)

@@ -6,7 +6,7 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { type StyleProp, View, type ViewStyle } from 'react-native'
+import { Platform, type StyleProp, View, type ViewStyle } from 'react-native'
 import Animated, {
   ReduceMotion,
   useAnimatedStyle,
@@ -48,6 +48,14 @@ const FADE_OUT_MS = 120
 /** A few frames more, before a fade in starts. */
 const FRAMES_MS = 50
 
+/**
+ * A copy that fills the box is a whole page, with glass in it, such as a tab
+ * strip's pill. iOS never draws glass made under a transparent parent, not
+ * even once that parent is opaque, so there the new page is never
+ * transparent: it stands at once, and the old one fades out over it.
+ */
+const standsAtOnce = (fill: boolean): boolean => fill && Platform.OS === 'ios'
+
 type Anchor = 'stretch' | 'start' | 'end' | 'center'
 
 /**
@@ -61,11 +69,13 @@ const FadingCopy = React.memo(function FadingCopy({
   copy,
   leaving,
   anchor,
+  fill,
   onGone
 }: {
   copy: Copy
   leaving: boolean
   anchor: Anchor
+  fill: boolean
   onGone: (id: string) => void
 }): React.ReactElement {
   const { id, enters } = copy
@@ -101,8 +111,10 @@ const FadingCopy = React.memo(function FadingCopy({
         if (!leaving) width.current = event.nativeEvent.layout.width
       }}
       style={[
-        leaving && OVER[anchor],
+        fill && (leaving ? OVER_ALL : FILL),
+        leaving && !fill && OVER[anchor],
         leaving &&
+          !fill &&
           anchor !== 'stretch' &&
           width.current != null && {
             width: width.current,
@@ -121,13 +133,15 @@ const FadingCopy = React.memo(function FadingCopy({
  * in growing while they cross: the new copy fades in in the flow while the
  * old one, drawn over it out of the flow (`position: 'absolute'`), fades out.
  * `id` names what is drawn; a new `id` starts the swap. The first draw stands
- * at once unless it `appear`s.
+ * at once unless it `appear`s, and so on iOS does every copy that fills the
+ * box (`standsAtOnce`).
  */
 export function InPlaceFade({
   id,
   appear = false,
   anchor = 'stretch',
   hold = false,
+  fill = false,
   style,
   children
 }: {
@@ -147,16 +161,25 @@ export function InPlaceFade({
    * press, whose handlers would be held back with them.
    */
   hold?: boolean
+  /**
+   * Its copies fill it, for a body with `flex: 1` that scrolls inside; else
+   * each is as tall as what it draws. On iOS a new one stands at once, under
+   * the old one fading out.
+   */
+  fill?: boolean
   style?: StyleProp<ViewStyle>
   children: React.ReactNode
 }): React.ReactElement {
   const now = Date.now()
-  const drawn = (enters: boolean): Copy => ({
-    id,
-    node: children,
-    enters,
-    heldUntil: enters && hold ? now + FADE_IN_MS + FRAMES_MS : 0
-  })
+  const drawn = (joins: boolean): Copy => {
+    const enters = joins && !standsAtOnce(fill)
+    return {
+      id,
+      node: children,
+      enters,
+      heldUntil: enters && hold ? now + FADE_IN_MS + FRAMES_MS : 0
+    }
+  }
   // The copy shown, then those leaving over it, the last to go first.
   const [copies, setCopies] = useState<Copy[]>(() => [drawn(appear)])
   let shown = copies
@@ -187,13 +210,14 @@ export function InPlaceFade({
     }
   }, [current])
   return (
-    <View style={style}>
+    <View style={fill ? [FILL, style] : style}>
       {shown.map((copy, index) => (
         <CopyNode.Provider key={copy.id} value={copy.node}>
           <FadingCopy
             copy={copy}
             leaving={index > 0}
             anchor={anchor}
+            fill={fill}
             onGone={gone}
           />
         </CopyNode.Provider>
@@ -202,6 +226,14 @@ export function InPlaceFade({
   )
 }
 
+const FILL: ViewStyle = { flex: 1 }
+const OVER_ALL: ViewStyle = {
+  position: 'absolute',
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0
+}
 const OVER: Record<Anchor, ViewStyle> = {
   stretch: { position: 'absolute', top: 0, left: 0, right: 0 },
   start: { position: 'absolute', top: 0, left: 0 },

@@ -12,12 +12,12 @@ import {
   GroupEmblem,
   ListCard,
   ListRow,
-  Screen,
   SectionHeader,
   SettingsGear
 } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { KindPill } from '../components/KindPill'
 import {
   useMovedTransition,
@@ -44,6 +44,8 @@ export interface SeasonScreenProps {
   onOpenDivision: (division: GroupRef) => void
   /** Season settings, from the hero's gear. */
   onSettings: (seasonId: string) => void
+  /** The season's players, for its league's admins. */
+  onPlayers?: (seasonId: string) => void
   /** The division form, for a division made in this season of the league. */
   onCreateDivision: (league: GroupRef, seasonId: string) => void
   /** A division with no league, linked into the league and this season. */
@@ -60,8 +62,8 @@ type Menu = 'add' | 'copy'
 
 /**
  * A league's season: its name, dates and league, then its divisions in the
- * season's order. Its admins sort them, add to them, and reach the league's
- * Auto-Scheduler below them.
+ * season's order. Its admins sort them, add to them, and reach the season's
+ * players and the league's Auto-Scheduler below them.
  *
  * It holds no socket scope: it reads when first shown and each time it is
  * shown again (`useNoticedRead`).
@@ -182,24 +184,27 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
   // loaded: a season deleted elsewhere offers nothing to act on.
   if (season == null || error !== '')
     return (
-      <Screen>
-        {error === '' ? (
-          <Text style={styles.muted}>Loading…</Text>
-        ) : (
-          <View style={styles.section}>
-            <Text accessibilityRole="alert" style={styles.error}>
-              {error}
-            </Text>
-            <Button
-              label="Retry season"
-              kind="secondary"
-              onPress={() => {
-                load().catch(() => undefined)
-              }}
-            />
-          </View>
-        )}
-      </Screen>
+      <RosterPage page={page} onScroll={handoff.handleScroll}>
+        {/* The same fade the season comes in by, below. */}
+        <InPlaceFade id={error === '' ? 'loading' : 'failed'}>
+          {error === '' ? (
+            <Text style={styles.muted}>Loading…</Text>
+          ) : (
+            <View style={styles.section}>
+              <Text accessibilityRole="alert" style={styles.error}>
+                {error}
+              </Text>
+              <Button
+                label="Retry season"
+                kind="secondary"
+                onPress={() => {
+                  load().catch(() => undefined)
+                }}
+              />
+            </View>
+          )}
+        </InPlaceFade>
+      </RosterPage>
     )
 
   const league: GroupRef = { kind: 'league', id: season.league.id }
@@ -338,133 +343,155 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
   )
   return (
     <RosterPage page={page} onScroll={handoff.handleScroll}>
-      <View style={styles.page}>
-        <Card style={styles.identity}>
-          <CardThemeScope>
-            <View style={styles.identityTop}>
-              <GroupEmblem {...leagueEmblem} size={2.25} />
-              <View ref={handoff.ref} collapsable={false} style={styles.words}>
-                <Text style={styles.name}>{season.name}</Text>
-              </View>
-              <KindPill label="Season" />
-              {season.canManage && (
-                <SettingsGear
-                  label="Season settings"
-                  onPress={() => {
-                    props.onSettings(seasonId)
-                  }}
-                />
-              )}
-            </View>
-            <Text style={styles.meta}>
-              {seasonPeriodLabel(season.startsOn, season.endsOn)}
-            </Text>
-          </CardThemeScope>
-        </Card>
-        <View style={styles.section}>
-          <SectionHeader title="Parent League" />
-          <ListCard>
-            <ListRow
-              title={season.league.name}
-              group={leagueEmblem}
-              onPress={() => {
-                props.onOpenLeague(league)
-              }}
-            />
-          </ListCard>
-        </View>
-        <View style={styles.section}>
-          <SectionHeader
-            title="Divisions"
-            actions={
-              !season.canManage || busy
-                ? undefined
-                : sorting
-                  ? [
-                      {
-                        label: 'Cancel',
-                        accessibilityLabel: 'Cancel sorting divisions',
-                        onPress: () => {
-                          setActionError('')
-                          setOrder(undefined)
-                        }
-                      },
-                      {
-                        label: 'Done',
-                        accessibilityLabel: 'Done sorting divisions',
-                        onPress: finishSort
-                      }
-                    ]
-                  : [
-                      ...(season.divisions.length > 1
-                        ? [
-                            {
-                              label: 'Sort',
-                              accessibilityLabel: 'Sort divisions',
-                              onPress: startSort
-                            }
-                          ]
-                        : []),
-                      {
-                        label: 'Add Division',
-                        accessibilityLabel: 'Add Division',
-                        onPress: () => {
-                          setActionError('')
-                          setMenu('add')
-                        }
-                      }
-                    ]
-            }
-          />
-          <Reveal shown={actionError !== ''} gapBefore={sectionGap}>
-            <Text accessibilityRole="alert" style={styles.error}>
-              {actionError}
-            </Text>
-          </Reveal>
-          <Reveal shown={busy} gapBefore={sectionGap}>
-            <Text style={styles.muted}>Saving…</Text>
-          </Reveal>
-          {/* The card and the list each come and go in their own Reveal: the
-              first division to join grows the list in as the card collapses,
-              and the last to leave the other way. The list holds a Reveal per
-              row, so it is never in a box that `resizes`. */}
-          <Reveal
-            shown={rows.entries.length === 0}
-            gapBefore={sectionGap}
-            testID="season-no-divisions"
-          >
-            <Card>
-              <Text style={styles.muted}>No divisions yet</Text>
-            </Card>
-          </Reveal>
-          <Reveal
-            shown={rows.entries.length > 0}
-            gapBefore={sectionGap}
-            testID="season-divisions"
-          >
-            {/* Drawn whether or not Sort is on, so its rows never remount. */}
-            <RosterDragGroup pageScroll={page}>
-              <Animated.View style={fade}>{list}</Animated.View>
-            </RosterDragGroup>
-          </Reveal>
-        </View>
-        {season.canManage && props.onAutoScheduler != null && (
-          <View style={styles.autoScheduler}>
+      <InPlaceFade id="season">
+        <View style={styles.page}>
+          <Card style={styles.identity}>
             <CardThemeScope>
-              <ListCard>
-                <ListRow
-                  title="Auto-Scheduler"
-                  subtitle="Fields, division settings and schedules"
-                  emblemIcon="event"
-                  onPress={() => {
-                    props.onAutoScheduler?.(league)
-                  }}
-                />
-              </ListCard>
+              <View style={styles.identityTop}>
+                <GroupEmblem {...leagueEmblem} size={2.25} />
+                <View
+                  ref={handoff.ref}
+                  collapsable={false}
+                  style={styles.words}
+                >
+                  <Text style={styles.name}>{season.name}</Text>
+                </View>
+                <KindPill label="Season" />
+                {season.canManage && (
+                  <SettingsGear
+                    label="Season settings"
+                    onPress={() => {
+                      props.onSettings(seasonId)
+                    }}
+                  />
+                )}
+              </View>
+              <Text style={styles.meta}>
+                {seasonPeriodLabel(season.startsOn, season.endsOn)}
+              </Text>
             </CardThemeScope>
+          </Card>
+          <View style={styles.section}>
+            <SectionHeader title="Parent League" />
+            <ListCard>
+              <ListRow
+                title={season.league.name}
+                group={leagueEmblem}
+                onPress={() => {
+                  props.onOpenLeague(league)
+                }}
+              />
+            </ListCard>
           </View>
-        )}
-      </View>
+          <View style={styles.section}>
+            <SectionHeader
+              title="Divisions"
+              actions={
+                !season.canManage || busy
+                  ? undefined
+                  : sorting
+                    ? [
+                        {
+                          label: 'Cancel',
+                          accessibilityLabel: 'Cancel sorting divisions',
+                          onPress: () => {
+                            setActionError('')
+                            setOrder(undefined)
+                          }
+                        },
+                        {
+                          label: 'Done',
+                          accessibilityLabel: 'Done sorting divisions',
+                          onPress: finishSort
+                        }
+                      ]
+                    : [
+                        ...(season.divisions.length > 1
+                          ? [
+                              {
+                                label: 'Sort',
+                                accessibilityLabel: 'Sort divisions',
+                                onPress: startSort
+                              }
+                            ]
+                          : []),
+                        {
+                          label: 'Add Division',
+                          accessibilityLabel: 'Add Division',
+                          onPress: () => {
+                            setActionError('')
+                            setMenu('add')
+                          }
+                        }
+                      ]
+              }
+            />
+            <Reveal shown={actionError !== ''} gapBefore={sectionGap}>
+              <Text accessibilityRole="alert" style={styles.error}>
+                {actionError}
+              </Text>
+            </Reveal>
+            <Reveal shown={busy} gapBefore={sectionGap}>
+              <Text style={styles.muted}>Saving…</Text>
+            </Reveal>
+            {/* The card and the list each come and go in their own Reveal: the
+                first division to join grows the list in as the card collapses,
+                and the last to leave the other way. The list holds a Reveal per
+                row, so it is never in a box that `resizes`. */}
+            <Reveal
+              shown={rows.entries.length === 0}
+              gapBefore={sectionGap}
+              testID="season-no-divisions"
+            >
+              <Card>
+                <Text style={styles.muted}>No divisions yet</Text>
+              </Card>
+            </Reveal>
+            <Reveal
+              shown={rows.entries.length > 0}
+              gapBefore={sectionGap}
+              testID="season-divisions"
+            >
+              {/* Drawn whether or not Sort is on, so its rows never remount. */}
+              <RosterDragGroup pageScroll={page}>
+                <Animated.View style={fade}>{list}</Animated.View>
+              </RosterDragGroup>
+            </Reveal>
+          </View>
+          {season.canManage && props.onPlayers != null && (
+            <View style={styles.tool}>
+              <CardThemeScope>
+                <ListCard>
+                  <ListRow
+                    title="Players"
+                    subtitle="On a team or added to the season"
+                    emblemIcon="groups"
+                    onPress={() => {
+                      props.onPlayers?.(seasonId)
+                    }}
+                  />
+                </ListCard>
+              </CardThemeScope>
+            </View>
+          )}
+          {season.canManage && props.onAutoScheduler != null && (
+            <View style={styles.tool}>
+              <CardThemeScope>
+                <ListCard>
+                  <ListRow
+                    title="Auto-Scheduler"
+                    subtitle="Fields, division settings and schedules"
+                    emblemIcon="event"
+                    onPress={() => {
+                      props.onAutoScheduler?.(league)
+                    }}
+                  />
+                </ListCard>
+              </CardThemeScope>
+            </View>
+          )}
+        </View>
+      </InPlaceFade>
       {season.canManage && (
         <ChoiceSheet
           visible={menu === 'add'}
@@ -577,8 +604,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
   dragRow: { flexDirection: 'row' },
   cardSurface: { backgroundColor: theme.cardBackgroundColor },
   dragContent: { flex: 1, minWidth: 0 },
-  // The League page's gap above it, where it was: the last thing on show.
-  autoScheduler: { marginTop: theme.rem(theme.spaceMdRem) },
+  // A card of the season's own pages: a card's gap more above it.
+  tool: { marginTop: theme.rem(theme.spaceMdRem) },
   muted: {
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.9375),
