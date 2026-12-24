@@ -3,12 +3,15 @@ import { expect } from 'chai'
 import { isStreamRefusal } from '../../../../src/common/api'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { decodeComplaints } from '../../../core/video'
+import { pause } from '../../../rigs/media/liveCamera'
 import {
   chromeAs,
   chromePlays,
   type CodecWorld,
   filmChrome,
   H264_1080,
+  listedSeconds,
+  lumaAt,
   openCodecWorld,
   safariAsViewer,
   safariPlays
@@ -18,6 +21,12 @@ import {
  * H.264 from an RTMP camera: recorded tagged `avc1`, played live and
  * finished, sent as FFmpeg writes it (FLV codec id 7) and as Enhanced RTMP
  * (`avc1`).
+ * A camera cut off for 20 s comes back onto the same recording, which decodes
+ * cleanly across the cut and plays; where the server packs the recording
+ * itself, the hole is filled with black pictures as an HEVC recording's is. A
+ * stack that publishes recordings to its Space as they are recorded (the
+ * origin) keeps the cut as a discontinuity instead, for either codec, and the
+ * run says it was degraded.
  */
 
 const LABEL = 'Home'
@@ -94,10 +103,60 @@ async function publishAndPlay(ctx: HarnessContext): Promise<void> {
   await finishedDecodes(cw)
 }
 
+async function holeFilled(ctx: HarnessContext): Promise<void> {
+  const cw = await openCodecWorld(ctx, [LABEL])
+  const { cameras } = cw
+  const began = Date.now()
+  const first = await cameras.send(LABEL, { ...H264_1080, seconds: 90 })
+  await cameras.goesLive(LABEL)
+  await pause(began + 30_000 - Date.now())
+  await cameras.stop(first, { drop: true })
+  await pause(20_000)
+  const second = await cameras.send(LABEL, { ...H264_1080, seconds: 30 })
+  await cameras.goesLive(LABEL)
+  await cameras.ended(second, 90_000)
+  await cameras.goesIdle(LABEL)
+  const url = await finishedDecodes(cw)
+  const luma = async (atSec: number): Promise<number> => {
+    const { min, max } = await lumaAt(url, atSec, ctx.artifact(`at-${atSec}`))
+    cameras.log(`picture at ${atSec} s: luma ${min}..${max}`)
+    return max
+  }
+  const listed = await listedSeconds(url)
+  cameras.log(`the finished playlist lists ${listed.toFixed(2)} s`)
+  expect(listed, 'the playlist holds both parts').greaterThan(55)
+  if (listed > 70) {
+    // Packed on the server: the hole is in the file, filled.
+    expect(await luma(15), 'the camera picture is there').greaterThan(60)
+    expect(await luma(40), 'the hole is filled with black').lessThan(25)
+    expect(await luma(65), 'the camera picture is there').greaterThan(60)
+  } else {
+    // Published to the Space as it was recorded: the cut is a discontinuity
+    // between the parts, with nothing to fill.
+    expect(await luma(15), 'the camera picture is there').greaterThan(60)
+    expect(await luma(45), 'the camera picture is there').greaterThan(60)
+    ctx.degrade(
+      'the stack published this recording to its Space live (the origin), which keeps the cut as a discontinuity and fills no hole, whatever the codec: the black filler was not reached here'
+    )
+  }
+  if (ctx.surface === 'web-chromium') {
+    const web = await chromeAs(cw, 'viewer')
+    const { plays, seen } = await chromePlays(web, cw, LABEL)
+    expect(plays, `Chrome plays the finished recording: ${seen}`).equals(true)
+    await web.close()
+    return
+  }
+  const phone = await safariAsViewer(cw, 'safari')
+  const { plays, seen } = await safariPlays(phone, cw, LABEL)
+  expect(plays, `iPhone Safari plays the finished recording: ${seen}`).equals(
+    true
+  )
+}
+
 export default defineHarness({
   id: 'streaming/codecs/h264-camera',
   title:
-    'An RTMP camera streaming H.264 is recorded as avc1 and plays live and finished',
+    'An RTMP camera streaming H.264 is recorded as avc1, plays live and finished, and a recording cut part way plays across the cut',
   kind: 'e2e',
   covers: [
     'e2e/faults/testPatternLive.ts',
@@ -128,5 +187,5 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
-  scenarios: { 'publish-and-play': publishAndPlay }
+  scenarios: { 'publish-and-play': publishAndPlay, 'hole-filled': holeFilled }
 })

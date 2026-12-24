@@ -6,7 +6,7 @@
  */
 
 import { encodeWallClockSei } from '../../common/wallClockSei'
-import { hvcCPath, hvcCWith, initWithHvcC } from './holeFiller'
+import { hvcCPath, hvcCWith, initWithConfig } from './holeFiller'
 
 export function box(type: string, payload: Buffer): Buffer {
   const head = Buffer.alloc(8)
@@ -236,7 +236,7 @@ export function configuredInit(
   sound?: Buffer,
   { timescale = 90_000, soundFirst = false } = {}
 ): Buffer {
-  const init = initWithHvcC(
+  const init = initWithConfig(
     hevcInit(timescale, { soundFirst }),
     hvcCRecord(nals)
   )

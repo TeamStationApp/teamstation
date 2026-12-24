@@ -717,11 +717,21 @@ export async function readFrame(
 /** Fewer frames than this between two looks is no picture playing: a second of the slowest pattern. */
 const PLAYED_FRAMES = 30
 
+/** How long a picture may stand still before the player is started by a tap. */
+const STANDS_STILL_MS = 10_000
+
+/**
+ * How long a player may show no picture before it is: longer than a live one
+ * takes to its first, which a tap would then pause.
+ */
+const NO_PICTURE_MS = 20_000
+
 /**
  * Opens the game's page player on one camera in Safari and answers whether
  * its picture plays: the frame number burned into the pattern, read off the
  * screen, going up by a second's worth or more. A player that stands on its
- * first picture is started by one tap on it, as a person starts it.
+ * first picture, or on none, as a finished recording's does in Safari, is
+ * started by one tap on it, as a person starts it.
  */
 export async function safariPlays(
   phone: PhoneSafari,
@@ -733,6 +743,7 @@ export async function safariPlays(
   const deadline = Date.now() + timeoutMs
   const frames: Array<number | null> = []
   let first: { frame: number; at: number } | undefined
+  let there: number | undefined
   let tapped = false
   for (let look = 1; Date.now() < deadline; look++) {
     const root = await phone.hierarchy()
@@ -742,6 +753,7 @@ export async function safariPlays(
       await pause(1000)
       continue
     }
+    there ??= Date.now()
     const file = cw.ctx.artifact(`safari-${label}-${look}.png`)
     await phone.takeScreenshot({ path: file })
     const scale = pngWidth(readFileSync(file)) / root.bounds.width
@@ -754,10 +766,15 @@ export async function safariPlays(
       else if (frame - first.frame >= PLAYED_FRAMES) {
         cw.cameras.log(`safari ${label}: frames ${frames.join(', ')}`)
         return { plays: true, seen: `frames ${frames.join(', ')}` }
-      } else if (!tapped && Date.now() - first.at > 10_000) {
-        tapped = true
-        await phone.tapOnPoint(tapPoint(centre(player)))
       }
+    }
+    const still =
+      first == null
+        ? Date.now() - there > NO_PICTURE_MS
+        : Date.now() - first.at > STANDS_STILL_MS
+    if (still && !tapped) {
+      tapped = true
+      await phone.tapOnPoint(tapPoint(centre(player)))
     }
     await pause(1500)
   }

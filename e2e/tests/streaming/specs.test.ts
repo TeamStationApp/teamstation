@@ -130,7 +130,7 @@ const TABLE: Record<string, Declared> = {
     fixtures: ['player-layouts']
   },
   'streaming/codecs/h264-camera': {
-    scenario: 'publish-and-play',
+    scenario: ['hole-filled', 'publish-and-play'],
     surfaces: ['web-chromium', 'web-safari-ios'],
     ...ON_THE_STACK,
     codecs: ['h264']
