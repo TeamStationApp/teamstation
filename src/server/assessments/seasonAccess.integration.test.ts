@@ -238,6 +238,39 @@ describe('who sees a season’s assessments', function () {
     }
   })
 
+  it('adds players from the season for the league’s administrators alone', async () => {
+    const add = async (user: number): Promise<Response> => {
+      const { version } = await f.h.db
+        .selectFrom('league_assessments')
+        .select('version')
+        .where('id', '=', 'rule-other')
+        .executeTakeFirstOrThrow()
+      return await f.h.request(
+        'POST',
+        `${root()}/rule-other/season-players`,
+        { version, playerIds: [id(DRAFTED)] },
+        user
+      )
+    }
+    for (const user of [ASSESSOR, HEAD_COACH, OTHER_COACH, STRANGER])
+      expect((await add(user)).status, String(user)).within(403, 404)
+    // Not in the season yet, so not there to be chosen.
+    expect((await add(ADMIN)).status).within(400, 409)
+    await f.h.db
+      .insertInto('season_players')
+      .values({ season_id: season, user_id: id(DRAFTED) })
+      .execute()
+    // In the assessment already, and so not added twice.
+    const answer = await add(ADMIN)
+    const body = (await answer.json()) as { added?: number }
+    expect(answer.status, JSON.stringify(body)).equals(200)
+    expect(body.added).equals(0)
+    await f.h.db
+      .deleteFrom('season_players')
+      .where('season_id', '=', season)
+      .execute()
+  })
+
   it('shows each reader the rows of what they may open', async () => {
     const flags = async (path: string, user: number): Promise<unknown[]> => {
       const read = (await (
