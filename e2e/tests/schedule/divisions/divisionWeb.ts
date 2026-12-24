@@ -360,8 +360,8 @@ export async function fill(
   )
   if (current !== '') {
     await web.m.tapOn({
-      text: `Clear ${label}`,
-      role: 'button',
+      // The app's search field names its own button plainly.
+      css: `${onTop ? '[data-scene-role="top"] ' : ''}:is([aria-label="Clear ${label}"], [aria-label="Clear search"])`,
       timeout: 10000
     })
     await web.page.waitForFunction(

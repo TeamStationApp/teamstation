@@ -172,7 +172,9 @@ async function division(ctx: HarnessContext): Promise<void> {
       page.m
     )
     await page.press('Use this range')
-    await finish(page, 'Create Division')
+    // Made in a league, it shows the league's picture: the range is the last
+    // step, with no photo step after it.
+    await page.press('Create Division')
     await page.text(name)
     await page.present('[aria-label="Division settings"]')
     await ctx.checkpoint(
