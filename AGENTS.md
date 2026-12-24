@@ -79,6 +79,9 @@ reviewed it for what follows and fixed what you found.
 | A secret, code or key                     | A placeholder of the same shape.                                                                                                                                          |
 | Prose about the infrastructure            | The engineering reason without the layout: "behind the reverse proxy, the client address comes from X-Forwarded-For", not where the proxy runs or what it forwards to.    |
 
+A player shipped in the app itself (the placeholder teams of Practice Scoring) is no real person:
+the name joins one MLB player's first name to another's last name.
+
 ### Before every PR or merge
 
 1. **Read every commit on the branch yourself**, in order, with its message:
