@@ -215,7 +215,7 @@ describe('sending schedule changes', () => {
     expect(note.mock.calls.map(c => c.arguments[1])).deep.equals([
       { teamId: 'a' },
       { teamId: 'b' },
-      { divisionId: 'regular' }
+      { divisionId: 'regular', ofGames: true }
     ])
     expect(frozen.mock.callCount()).equals(1)
     expect(stamped).equals(2)

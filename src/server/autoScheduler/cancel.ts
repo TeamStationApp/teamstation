@@ -87,7 +87,7 @@ export async function cancelAsRescheduled(
     noteScopeChange(trx, { teamId: game.home_team_id })
     noteScopeChange(trx, { teamId: game.away_team_id })
     if (game.division_id != null)
-      noteScopeChange(trx, { divisionId: game.division_id })
+      noteScopeChange(trx, { divisionId: game.division_id, ofGames: true })
   }
   await notifyGameChanges(
     trx,

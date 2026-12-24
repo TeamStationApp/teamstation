@@ -14,6 +14,7 @@ import {
   type PlayingTimeRules
 } from '../../common/playingTimeRules'
 import type {
+  GroupBrief,
   GroupDetail,
   PublicGame,
   PublicGroup
@@ -504,6 +505,31 @@ async function playingTimeRulesOf(
   }
 }
 
+/**
+ * A division alone, for a page that already has the rest: its group, its
+ * league, and whether the viewer reads its people, each as `groupDetail` has
+ * it. Its teams and games are not read, so its queries do not grow with them.
+ */
+export async function divisionBrief(
+  db: Kysely<Database>,
+  id: string,
+  space: SpaceSettings,
+  actor?: Actor
+): Promise<GroupBrief> {
+  const ref: GroupRef = { kind: 'division', id }
+  const group = await publicGroup(db, ref, space)
+  return {
+    group,
+    parents:
+      group.leagueId == null
+        ? []
+        : [
+            await publicGroup(db, { kind: 'league', id: group.leagueId }, space)
+          ],
+    canSeePeople: actor != null && (await seesPeopleOf(db, actor, ref))
+  }
+}
+
 export async function groupDetail(
   db: Kysely<Database>,
   ref: GroupRef,
@@ -520,6 +546,7 @@ export async function groupDetail(
   const keptRefs: GroupRef[] = []
   const teamDivisions: GroupDetail['teamDivisions'] = []
   let divisionTeams: GroupDetail['divisionTeams'] = []
+  let teamsCreated: GroupDetail['teamsCreated'] = []
   if (ref.kind === 'team') {
     const team = await db
       .selectFrom('teams')
@@ -569,21 +596,30 @@ export async function groupDetail(
       .where('league_id', '=', ref.id)
       .execute())
       childRefs.push({ kind: 'division', id: row.id })
+    const createdOn = new Map<string, string>()
     for (const row of await db
       .selectFrom('teams')
-      .select('id')
+      .select(['id', 'created_at'])
       .where('league_id', '=', ref.id)
       .where('merged_into', 'is', null)
-      .execute())
+      .execute()) {
       childRefs.push({ kind: 'team', id: row.id })
+      createdOn.set(row.id, row.created_at.toISOString().slice(0, 10))
+    }
     for (const row of await db
       .selectFrom('teams')
-      .select('id')
+      .select(['id', 'created_at'])
       .where('custodian_type', '=', 'league')
       .where('custodian_id', '=', ref.id)
       .where('merged_into', 'is', null)
-      .execute())
+      .execute()) {
       keptRefs.push({ kind: 'team', id: row.id })
+      createdOn.set(row.id, row.created_at.toISOString().slice(0, 10))
+    }
+    teamsCreated = [...createdOn].map(([teamId, day]) => ({
+      teamId,
+      createdOn: day
+    }))
     // How many teams play in each of its divisions, another league's teams
     // too, as a season's divisions are counted (`seasonDivisions`).
     divisionTeams = await db
@@ -782,6 +818,7 @@ export async function groupDetail(
     keptTeams: await load(keptRefs),
     teamDivisions,
     divisionTeams,
+    teamsCreated,
     staff,
     custodian,
     games: await publicGames(db, ref, actor),
