@@ -4,8 +4,9 @@ import type { BoxScore, TeamStationClient } from '../../common/api'
 import { useSceneReveals } from '../components/sceneShown'
 
 /**
- * How long after a notice the box is read again. A post sends two notices, a
- * few ms apart, and one read answers both.
+ * How long after `hear` the box is read again. Two reasons to read it can come
+ * together (a build of the game's figures and a rename), and one read answers
+ * both.
  */
 const BOX_READ_WAIT_MS = 250
 
@@ -16,12 +17,13 @@ const NO_BOX: BoxScore = { batting: [], pitching: [], stats: undefined }
  * when that tab first opens, not with the game, since most people come to
  * watch and the box is a second query against every play.
  *
- * It is read again after a notice, or a name corrected on a screen pushed
- * over this one: a short wait after it while the tab is open, as the tab
- * opens otherwise. The box on show stays meanwhile. One read is out at a
- * time, and however much is heard during it, one more follows. A read that
- * fails is not tried again until the next notice, or until the tab opens
- * again.
+ * It is read again after `hear`, which the page's `makeBoxNews` calls as the
+ * game's figures are built and not as each play arrives, or after a name
+ * corrected on a screen pushed over this one: a short wait after it while the
+ * tab is open, as the tab opens otherwise. The box on show stays meanwhile.
+ * One read is out at a time, and however much is heard during it, one more
+ * follows. A read that fails is not tried again until the next `hear`, or
+ * until the tab opens again.
  */
 export function useGameBox(options: {
   client: TeamStationClient
@@ -30,8 +32,10 @@ export function useGameBox(options: {
   game: unknown
   /** The box's tab is open, on a game whose box this person may read. */
   wanted: boolean
+  /** Told each box read for this game; the same function every render. */
+  answered: (box: BoxScore) => void
 }): { box: BoxScore | undefined; hear: () => void } {
-  const { client, gameId, game, wanted } = options
+  const { client, gameId, game, wanted, answered } = options
   const reveals = useSceneReveals()
   const [box, setBox] = useState<BoxScore | undefined>(undefined)
   /** What has been heard since the last read went out is still to be read. */
@@ -40,10 +44,10 @@ export function useGameBox(options: {
   const reading = useRef<object | null>(null)
   const waiting = useRef<ReturnType<typeof setTimeout> | null>(null)
   // Refs, so that a notice alone draws nothing: the page has other tabs.
-  const latest = useRef({ client, gameId, wanted })
+  const latest = useRef({ client, gameId, wanted, answered })
 
   const readIfDue = useCallback((): void => {
-    const { client, gameId, wanted } = latest.current
+    const { client, gameId, wanted, answered } = latest.current
     if (!wanted || !due.current) return
     if (reading.current != null || waiting.current != null) return
     due.current = false
@@ -53,6 +57,7 @@ export function useGameBox(options: {
       rows => {
         if (reading.current !== mine) return
         reading.current = null
+        answered(rows)
         setBox(rows)
         readIfDue()
       },
@@ -85,7 +90,7 @@ export function useGameBox(options: {
   const held = useRef({ game, reveals })
   const [games, setGames] = useState(0)
   useEffect(() => {
-    latest.current = { client, gameId, wanted }
+    latest.current = { client, gameId, wanted, answered }
     if (held.current.game !== game) {
       // An answer still on its way is the last game's, and is dropped. This
       // one's is read once the page has let the last game go.
@@ -100,7 +105,17 @@ export function useGameBox(options: {
     if (held.current.reveals !== reveals) due.current = true
     held.current = { game, reveals }
     readIfDue()
-  }, [client, gameId, game, games, wanted, reveals, readIfDue, stopWaiting])
+  }, [
+    client,
+    gameId,
+    game,
+    games,
+    wanted,
+    answered,
+    reveals,
+    readIfDue,
+    stopWaiting
+  ])
 
   return { box, hear }
 }
