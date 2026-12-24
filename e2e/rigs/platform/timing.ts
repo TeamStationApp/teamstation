@@ -55,19 +55,25 @@ export function frameTimesMs(
  * The last frame proven drawn before the tap, or -1 when none is: the last
  * frame before the tap by `times` (from the recording's start) whose latest
  * time, placed back from the stop by its presentation time
- * (`stoppedAtMs - (lastPts - pts)`), is also before the tap.
+ * (`stoppedAtMs - (end - pts)`), is also before the tap. `end` is the
+ * recording's length (`endSeconds`, its container's duration) when it runs
+ * past the last frame, else that frame's time: the recording ends by the
+ * time its stop is answered, and an iPhone's adds no frame while the screen
+ * holds still, so its last frame can be well before its end (1.5 s in R5's
+ * run, which proved no frame before the tap).
  */
 export function provenBefore(
   times: number[],
   ptsSeconds: number[],
   stoppedAtMs: number,
-  tapAt: number
+  tapAt: number,
+  endSeconds?: number
 ): number {
   if (ptsSeconds.length !== times.length)
     throw new Error(
       `${times.length} frame times for ${ptsSeconds.length} presentation times`
     )
-  const lastPts = Math.max(...ptsSeconds)
+  const lastPts = Math.max(...ptsSeconds, endSeconds ?? -Infinity)
   for (let i = lastBefore(times, tapAt); i >= 0; i--) {
     if (stoppedAtMs - Math.round((lastPts - ptsSeconds[i]) * 1000) < tapAt)
       return i

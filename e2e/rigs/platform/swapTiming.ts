@@ -2,6 +2,7 @@ import { HarnessError } from '../../core/result'
 import {
   eachGrayFrame,
   frameTimes,
+  recordingSeconds,
   recordScreen,
   videoSize
 } from '../../core/video'
@@ -50,7 +51,7 @@ export interface SwapRead {
  * recording well after its start is answered: the lead gives it time to
  * draw frames that are proven before the tap.
  */
-export const LEAD_MS = 1500
+export const LEAD_MS = 3000
 
 const pause = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -191,7 +192,13 @@ async function readSwap(
 ): Promise<SwapFrame> {
   const pts = frameTimes(file)
   const times = frameTimesMs(recorded.startedAtMs, pts)
-  const proven = provenBefore(times, pts, recorded.stoppedAtMs, tapAt)
+  const proven = provenBefore(
+    times,
+    pts,
+    recorded.stoppedAtMs,
+    tapAt,
+    recordingSeconds(file)
+  )
   const size = videoSize(file)
   const scale = size.width / screenWidth
   const regions: FrameRegion[] = areas.map(area => ({

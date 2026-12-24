@@ -69,6 +69,20 @@ describe('timing', function () {
       expect(provenBefore(times, pts, 4_000, 9_000)).equals(-1)
     })
 
+    it("places frames back from the recording's end when it runs past its last frame", function () {
+      // An iPhone's recording: frames to pts 4, the screen then still, the
+      // container 5.5 s long; stop answered at 15.6 s, tap at 12.3 s.
+      // Anchored on the last frame, frame 4 (pts 2) reads 13.6 s, after the
+      // tap, and only frame 1 is proven; on the end, it reads 12.1 s.
+      expect(provenBefore(times, pts, 15_600, 12_300)).equals(1)
+      expect(provenBefore(times, pts, 15_600, 12_300, 5.5)).equals(4)
+    })
+
+    it('keeps the last frame as the end when the length given is shorter', function () {
+      expect(provenBefore(times, pts, 14_200, 12_300, 3)).equals(4)
+      expect(provenBefore(times, pts, 16_000, 12_000, 3)).equals(-1)
+    })
+
     it('needs one presentation time per frame time', function () {
       expect(() => provenBefore(times, pts.slice(1), 14_000, 12_000)).to.throw(
         '9 frame times for 8 presentation times'

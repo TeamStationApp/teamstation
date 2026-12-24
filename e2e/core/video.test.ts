@@ -358,6 +358,18 @@ describe('the video layer: whole frames and their times', function () {
     expect(() => frameTimes('b.mp4', bad.run)).throws('no such file')
   })
 
+  it('reads a recording’s length from its container, and none from no number', async function () {
+    const { recordingSeconds } = await import('./video')
+    const ok = fakeRun(() => ({ stdout: '29.124084\n' }))
+    expect(recordingSeconds('a.mp4', ok.run)).equals(29.124084)
+    expect(ok.calls[0].file).equals(toolPath('ffprobe'))
+    expect(ok.calls[0].args).includes('format=duration')
+    const none = fakeRun(() => ({ stdout: 'N/A\n' }))
+    expect(recordingSeconds('a.mp4', none.run)).equals(undefined)
+    const bad = fakeRun(() => ({ status: 1, stderr: 'no such file' }))
+    expect(() => recordingSeconds('b.mp4', bad.run)).throws('no such file')
+  })
+
   it('hands each whole gray frame over once, across chunk edges', async function () {
     const { eachGrayFrame } = await import('./video')
     const raw = Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
