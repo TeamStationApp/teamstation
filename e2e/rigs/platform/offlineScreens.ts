@@ -643,8 +643,15 @@ export async function readBanner(phone: OfflinePhone): Promise<BannerRead> {
       phone.inTabBar(n) &&
       n.bounds != null
   )
+  // The app's own bar by its test id where the tree has it: Android's
+  // three-button bar, below the banner, has a Home of its own.
+  const capsule = all.filter(
+    n => n.id?.endsWith('tab-bar-capsule') === true && n.bounds != null
+  )
   const tabBarBottom = Math.max(
-    ...tabs.map(n => n.bounds!.y + n.bounds!.height),
+    ...(capsule.length > 0 ? capsule : tabs).map(
+      n => n.bounds!.y + n.bounds!.height
+    ),
     -1
   )
   if (banner?.bounds == null) return { tabBarBottom }
