@@ -8,15 +8,25 @@ import { HttpError } from '../../common/errors'
 import type { Notification } from '../../common/notifications'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
-import { expectSpacedRows } from '../../test/listGaps'
-import { listProps, reachEnd } from '../../test/PagedListStandIn'
+import {
+  listProps,
+  type PagedListProps,
+  reachEnd,
+  rowsDrawn
+} from '../../test/PagedListStandIn'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { App } from '../App'
 import { DeviceApprovalContext } from '../chat/DeviceApprovalPrompt'
 import {
+  type ApprovalState,
   type DeviceApprovals,
   EMPTY_APPROVAL_STATE
 } from '../chat/deviceApprovals'
+import { b64 } from '../chat/keyRecord'
+import { EasingRow } from '../components/EasingRow'
+import { Expanding } from '../components/Expanding'
+import { HeaderSlotProvider } from '../components/headerSlot'
+import { ENTER_MS, STALL_MS } from '../components/stateMotion'
 import { parseRoute } from '../navigation/routes'
 import { showRoute } from '../navigation/useAddressBar'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -47,6 +57,27 @@ const delay = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
+const wait = async (ms: number): Promise<void> => {
+  await act(async () => {
+    await delay(ms)
+  })
+}
+
+/**
+ * Waits until every ease has ended: nothing on the page has changed for
+ * longer than a card about to collapse waits for its layout, which never
+ * comes here.
+ */
+async function still(): Promise<void> {
+  let was = ''
+  for (let quiet = 0, waited = 0; quiet < 200 && waited < 4000; waited += 20) {
+    await wait(20)
+    const now = document.body.innerHTML
+    quiet = now === was ? quiet + 20 : 0
+    was = now
+  }
+}
+
 async function mount(element: React.ReactElement): Promise<void> {
   const host = document.createElement('div')
   document.body.append(host)
@@ -59,19 +90,32 @@ async function mount(element: React.ReactElement): Promise<void> {
     )
     await delay(20)
   })
+  await still()
 }
 
-async function press(label: string): Promise<void> {
+function button(label: string): HTMLElement {
   const node = [
     ...document.querySelectorAll<HTMLElement>('[role="button"]')
   ].find(
     node => (node.getAttribute('aria-label') ?? node.textContent) === label
   )
   expect(node, label).not.equals(undefined)
+  return node!
+}
+
+/** Presses `label`, and looks before anything it moves has got far. */
+async function tap(label: string): Promise<void> {
+  const node = button(label)
   await act(async () => {
-    node!.click()
+    node.click()
     await delay(20)
   })
+}
+
+/** Presses `label`, and waits for what it moves to come to rest. */
+async function press(label: string): Promise<void> {
+  await tap(label)
+  await still()
 }
 
 const text = (): string => document.body.textContent ?? ''
@@ -248,6 +292,7 @@ describe('guardian notifications', function () {
       release()
       await delay(20)
     })
+    await still()
     expect(decided).deep.equals([`${invitation.requestId}:accept`])
     expect(text()).not.includes(invitation.title)
     expect(text()).not.includes('The request has expired')
@@ -959,6 +1004,7 @@ describe('notifications a page at a time', function () {
       reachEnd()
       await delay(20)
     })
+    await still()
   }
 
   for (const mode of ['pending', 'sent', 'history'] as const)
@@ -1004,10 +1050,23 @@ describe('notifications a page at a time', function () {
     await mount(
       <NotificationsScreen client={client} onOpen={() => undefined} />
     )
-    expectSpacedRows(
-      [...document.querySelectorAll('[data-testid^="notification-row-"]')],
-      1
+    const rows = [
+      ...document.querySelectorAll('[data-testid^="notification-row-"]')
+    ]
+    expect(rows).has.length(5)
+    for (const row of rows) {
+      const gap = row.nextElementSibling!
+      expect(gap.getAttribute('data-testid')).equals('list-gap')
+      expect(getComputedStyle(gap).height).equals('16px')
+    }
+    // The page ends at the last card: the list gives back the gap below it.
+    const ends = [...document.querySelectorAll<HTMLElement>('div')].filter(
+      node =>
+        getComputedStyle(node).marginBottom === '-16px' &&
+        node.contains(rows[0])
     )
+    expect(ends).has.length(1)
+    expect(ends[0].contains(rows[4])).equals(true)
   })
 
   it('keeps the rows shown in place when a later page brings a reminder', async function () {
@@ -1212,6 +1271,7 @@ describe('notifications a page at a time', function () {
       hold.release?.()
       await delay(20)
     })
+    await still()
     expect(busyRows()).equals(0)
     expect(dismissButtons()).has.length(1)
     expect(dismissButtons()[0].getAttribute('aria-disabled')).not.equals('true')
@@ -1223,6 +1283,7 @@ describe('notifications a page at a time', function () {
       hold.release?.()
       await delay(20)
     })
+    await still()
     expect(text()).not.includes(rows[2].title)
   })
 
@@ -1649,5 +1710,590 @@ describe('inbox reload after an approval read', function () {
       await delay(30)
     })
     expect(detailReads).to.be.greaterThan(opened)
+  })
+})
+
+describe('motion on the Notifications list', function () {
+  confirmedChatAgeHooks()
+
+  type Mode = 'pending' | 'sent' | 'history'
+  const row = (
+    key: string,
+    more: Partial<Notification> = {}
+  ): Notification => ({
+    ...invitation,
+    id: `event_${key}`,
+    requestId: key,
+    title: `Title ${key}.`,
+    ...more
+  })
+  const reminder = (key: string): Notification =>
+    row(key, { type: 'recordingUpload' })
+  const rows = (name: string, count: number, from = 0): Notification[] =>
+    Array.from({ length: count }, (_row, at) => row(`${name}_${from + at}`))
+
+  /** An inbox whose answers a test changes, holds and refuses. */
+  class Inbox {
+    rows: Record<Mode, Notification[]> = { pending: [], sent: [], history: [] }
+    page = 25
+    reads = 0
+    dismissed: string[] = []
+    refusal: Error | undefined
+    private gate: Promise<void> | undefined
+    private open: () => void = () => undefined
+
+    hold(): void {
+      this.gate = new Promise(resolve => {
+        this.open = resolve
+      })
+    }
+
+    async release(): Promise<void> {
+      this.gate = undefined
+      await act(async () => {
+        this.open()
+        await delay(20)
+      })
+    }
+
+    client = {
+      notifications: async (query: {
+        history?: boolean
+        sent?: boolean
+        cursor?: string
+      }) => {
+        this.reads++
+        await this.gate
+        if (this.refusal != null) throw this.refusal
+        const mode =
+          query.history === true
+            ? 'history'
+            : query.sent === true
+              ? 'sent'
+              : 'pending'
+        const start = Number(query.cursor ?? 0)
+        const end = start + this.page
+        return {
+          items: this.rows[mode].slice(start, end),
+          hasPending: false,
+          nextCursor: end < this.rows[mode].length ? String(end) : null
+        }
+      },
+      dismissNotification: async (id: string) => {
+        this.dismissed.push(id)
+        await this.gate
+        if (this.refusal != null) throw this.refusal
+        this.rows.pending = this.rows.pending.filter(
+          one => one.requestId !== id
+        )
+      },
+      decideRelationship: async (id: string) => {
+        await this.gate
+        return { id, status: 'accepted' }
+      }
+    } as unknown as TeamStationClient
+  }
+
+  const screen = (inbox: Inbox): React.ReactElement => (
+    <NotificationsScreen client={inbox.client} onOpen={() => undefined} />
+  )
+  const drawn = (id: string): HTMLElement | null =>
+    document.querySelector(`[data-testid="${id}"]`)
+  const card = (key: string): HTMLElement | null =>
+    drawn(`notification-row-${key}`)
+  /** Whether the view with `id` is on its way open or shut. */
+  const moving = (id: string): boolean =>
+    getComputedStyle(drawn(id)!).overflowY === 'hidden'
+  /** The layer of a cross-fade that is leaving around `node`. */
+  const leaving = (node: Element): boolean =>
+    node.closest('[aria-hidden="true"]') != null
+  /** Every `Expanding` around `node`, up to its `EasingRow`. */
+  function expandings(node: Element): number {
+    const at = Object.keys(node).find(key => key.startsWith('__reactFiber'))!
+    let fiber = (node as unknown as Record<string, any>)[at]
+    let count = 0
+    while (fiber != null && fiber.type !== EasingRow) {
+      if (fiber.type === Expanding) count++
+      fiber = fiber.return
+    }
+    return count
+  }
+  const cards = (): string[] =>
+    [...document.querySelectorAll('[data-testid^="notification-row-"]')].map(
+      node =>
+        node.getAttribute('data-testid')!.slice('notification-row-'.length)
+    )
+  const gaps = (): Element[] => [
+    ...document.querySelectorAll('[data-testid="list-gap"]')
+  ]
+  /** What the list holds, as `InboxRow`s. */
+  const held = (): Array<{ key: string; appear: boolean; open: boolean }> => [
+    ...(listProps() as unknown as PagedListProps<any>).data
+  ]
+  async function refresh(): Promise<void> {
+    await act(async () => {
+      notices.notifyNow()
+      await delay(20)
+    })
+  }
+  async function end(): Promise<void> {
+    await act(async () => {
+      reachEnd()
+      await delay(20)
+    })
+  }
+  /** jsdom lays nothing out: tells the view around `node` how wide it is. */
+  function layOut(node: Element, width: number, height: number): void {
+    let at: Element | null = node
+    while (at != null && (at as any).__reactLayoutHandler == null)
+      at = at.parentElement
+    act(() => {
+      ;(at as any).__reactLayoutHandler({
+        nativeEvent: { layout: { x: 0, y: 0, width, height } }
+      })
+    })
+  }
+
+  it('says its title once, as a heading, and hands it to the header', async function () {
+    const inbox = new Inbox()
+    let header: React.ReactNode
+    await mount(
+      <HeaderSlotProvider
+        headerHeight={48}
+        onHandoff={node => {
+          header = node ?? header
+        }}
+      >
+        {screen(inbox)}
+      </HeaderSlotProvider>
+    )
+    const titles = [...document.querySelectorAll('[role="heading"]')]
+    expect(titles.map(node => node.textContent)).deep.equals(['Notifications'])
+    expect(text().split('Notifications')).has.length(2)
+    expect(React.isValidElement(header)).equals(true)
+    await act(async () => root?.unmount())
+    root = undefined
+    document.body.replaceChildren()
+    await mount(<>{header}</>)
+    expect(text()).equals('Notifications')
+  })
+
+  it('fades the pressed pill and the one left out and in, and keeps the focus on it', async function () {
+    const inbox = new Inbox()
+    await mount(screen(inbox))
+    const [pending, sent, history] = ['Pending', 'Sent', 'History'].map(button)
+    const fill = (node: Element): string =>
+      getComputedStyle(node).backgroundColor
+    const [selected, other] = [fill(pending), fill(history)]
+    expect(selected).not.equals(other)
+    history.focus()
+    await tap('History')
+    // Still as they were, both on their way out; Sent does not move.
+    expect([pending, sent, history].map(leaving)).deep.equals([
+      true,
+      false,
+      true
+    ])
+    expect([pending, history].map(fill)).deep.equals([selected, other])
+    await still()
+    expect([pending, sent, history].map(leaving)).deep.equals([
+      false,
+      false,
+      false
+    ])
+    expect([pending, history].map(fill)).deep.equals([other, selected])
+    expect(button('History')).equals(history)
+    expect(document.activeElement).equals(history)
+  })
+
+  it('fades the old list out, then Loading…, then the whole first page in', async function () {
+    const inbox = new Inbox()
+    inbox.rows = { pending: rows('p', 2), sent: [], history: rows('h', 2) }
+    await mount(screen(inbox))
+    inbox.hold()
+    await tap('History')
+    expect(leaving(card('p_0')!)).equals(true)
+    expect(text()).not.includes('Loading…')
+    await still()
+    expect(card('p_0')).equals(null)
+    expect(text()).includes('Loading…')
+    await inbox.release()
+    // Its line is on its way out, and no card shows with it.
+    expect(text()).includes('Loading…')
+    expect(cards()).deep.equals([])
+    await still()
+    expect(text()).not.includes('Loading…')
+    expect(cards()).deep.equals(['h_0', 'h_1'])
+    // A first page comes whole: none of its cards grows in.
+    expect(held().some(one => one.appear)).equals(false)
+    await press('Pending')
+    expect(held().some(one => one.appear)).equals(false)
+  })
+
+  it('grows the error open, holds it until a Retry answers, and collapses it', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = rows('p', 1)
+    await mount(screen(inbox))
+    inbox.refusal = new Error('The inbox went away')
+    await refresh()
+    expect(moving('notifications-error')).equals(true)
+    // A refresh that fails keeps the cards.
+    expect(cards()).deep.equals(['p_0'])
+    await still()
+    expect(moving('notifications-error')).equals(false)
+    inbox.refusal = undefined
+    inbox.hold()
+    await press('Retry notifications')
+    expect(text()).includes('The inbox went away')
+    await inbox.release()
+    expect(moving('notifications-error')).equals(true)
+    expect(text()).includes('The inbox went away')
+    await still()
+    expect(drawn('notifications-error')).equals(null)
+    expect(cards()).deep.equals(['p_0'])
+  })
+
+  it('collapses a dismissed card with its gap, its pressed pill at its width, and takes no second press', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [reminder('a'), reminder('b'), reminder('c')]
+    await mount(screen(inbox))
+    expect(gaps()).has.length(3)
+    const pill = (): HTMLElement =>
+      [...card('b')!.querySelectorAll<HTMLElement>('[role="button"]')].at(-1)!
+    const width = (): string =>
+      pill().parentElement!.style.getPropertyValue('min-width')
+    layOut(pill().parentElement!, 91, 36)
+    expect(width()).equals('')
+    inbox.hold()
+    await act(async () => {
+      pill().click()
+      await delay(20)
+    })
+    expect(pill().getAttribute('aria-busy')).equals('true')
+    expect(width()).equals('91px')
+    await inbox.release()
+    // Kept in its place while it collapses, as it last was.
+    expect(cards()).deep.equals(['a', 'b', 'c'])
+    expect(expandings(card('b')!)).equals(1)
+    expect(getComputedStyle(card('b')!).pointerEvents).equals('none')
+    expect(pill().getAttribute('aria-busy')).equals('true')
+    expect(width()).equals('91px')
+    await act(async () => {
+      pill().click()
+      await delay(5)
+    })
+    expect(inbox.dismissed).deep.equals(['b'])
+    await still()
+    expect(cards()).deep.equals(['a', 'c'])
+    expect(gaps()).has.length(2)
+    // Those that stay are plain, before and after the list lets it go.
+    await wait(ENTER_MS + STALL_MS)
+    expect(held().map(one => one.key)).deep.equals(['a', 'c'])
+    expect(cards().map(key => expandings(card(key)!))).deep.equals([0, 0])
+  })
+
+  it('dismisses a card once, though it stays drawn while it leaves', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('b'), row('a', { type: 'playerAddRejected' })]
+    await mount(screen(inbox))
+    // Taken away elsewhere: its Dismiss is no spinner, and does nothing.
+    inbox.rows.pending = [inbox.rows.pending[0]]
+    await refresh()
+    expect(cards()).deep.equals(['b', 'a'])
+    await tap('Dismiss Title a.')
+    expect(inbox.dismissed).deep.equals([])
+    await still()
+    expect(cards()).deep.equals(['b'])
+  })
+
+  it('keeps Reject where it was while Accept is out', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = rows('p', 1)
+    await mount(screen(inbox))
+    const accept = button('Accept Title p_0.').parentElement!
+    const reject = button('Reject Title p_0.').parentElement!
+    layOut(accept, 84, 36)
+    layOut(reject, 80, 36)
+    inbox.hold()
+    await tap('Accept Title p_0.')
+    expect(accept.style.minWidth).equals('84px')
+    // Held only where it is pressed: Reject keeps its label, and its width.
+    expect(reject.style.minWidth).equals('')
+    expect(reject.textContent).equals('Reject')
+    await inbox.release()
+  })
+
+  it('opens the empty line while the last card is still collapsing', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [reminder('a')]
+    await mount(screen(inbox))
+    expect(drawn('notifications-none')).equals(null)
+    await tap('Dismiss')
+    expect(cards()).deep.equals(['a'])
+    expect(drawn('notifications-none')?.textContent).equals(
+      'No approvals are waiting for you.'
+    )
+    expect(moving('notifications-none')).equals(true)
+    await still()
+    expect(cards()).deep.equals([])
+    expect(moving('notifications-none')).equals(false)
+    // A card arrives: it grows in as the line collapses.
+    inbox.rows.pending = [reminder('b')]
+    await refresh()
+    expect(moving('notifications-none')).equals(true)
+    expect(expandings(card('b')!)).equals(1)
+    await still()
+    expect(drawn('notifications-none')).equals(null)
+  })
+
+  it('grows in the cards a refresh brings, each once', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [reminder('a'), row('b')]
+    await mount(screen(inbox))
+    expect(cards().map(key => expandings(card(key)!))).deep.equals([0, 0])
+    inbox.rows.pending = [reminder('new'), ...inbox.rows.pending, row('last')]
+    await refresh()
+    expect(cards()).deep.equals(['new', 'a', 'b', 'last'])
+    expect(cards().map(key => expandings(card(key)!))).deep.equals([1, 0, 0, 1])
+    // Each brings its gap.
+    expect(gaps().map(expandings)).deep.equals([1, 0, 0, 1])
+    expect(held().map(one => one.appear)).deep.equals([
+      true,
+      false,
+      false,
+      true
+    ])
+    await wait(ENTER_MS + STALL_MS + 100)
+    // Drawn again, as the reader scrolls back to them, they are plain.
+    expect(held().some(one => one.appear)).equals(false)
+    // One that goes and comes back is new again.
+    inbox.rows.pending = inbox.rows.pending.slice(0, 3)
+    await refresh()
+    await wait(STALL_MS + 300)
+    inbox.rows.pending = [...inbox.rows.pending, row('last')]
+    await refresh()
+    expect(held().map(one => one.appear)).deep.equals([
+      false,
+      false,
+      false,
+      true
+    ])
+  })
+
+  it('draws a page read at the end plain, also as it lands with its read’s end', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = rows('p', 40)
+    await mount(screen(inbox))
+    const before = held()
+    const count = rowsDrawn()
+    inbox.hold()
+    await end()
+    // The read on its way redraws no card.
+    expect(rowsDrawn()).equals(count)
+    expect(held()).deep.equals(before)
+    await inbox.release()
+    await still()
+    const after = held()
+    expect(after).has.length(40)
+    expect(after.some(one => one.appear)).equals(false)
+    // Every card already held is the same item, so none is drawn again.
+    before.forEach((one, at) => {
+      expect(after[at], one.key).equals(one)
+    })
+    expect(rowsDrawn()).equals(count + 15)
+    expect(expandings(card('p_39')!)).equals(0)
+  })
+
+  it('leaves its data as it is on a render that changes no card', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = rows('p', 5)
+    await mount(screen(inbox))
+    const { data } = listProps()
+    const count = rowsDrawn()
+    await refresh()
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <NoticesProvider notices={notices}>{screen(inbox)}</NoticesProvider>
+        </ThemeProvider>
+      )
+      await delay(20)
+    })
+    expect(listProps().data).equals(data)
+    expect(rowsDrawn()).equals(count)
+    expect(gaps().map(expandings)).deep.equals([0, 0, 0, 0, 0])
+  })
+
+  it('grows its end open for the spinner and the failure, fades one into the other, and keeps the words as it collapses', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = rows('p', 40)
+    await mount(screen(inbox))
+    expect(drawn('notifications-end')).equals(null)
+    const reads = inbox.reads
+    inbox.hold()
+    await end()
+    expect(moving('notifications-end')).equals(true)
+    await still()
+    expect(moving('notifications-end')).equals(false)
+    inbox.refusal = new Error('The inbox went away')
+    await inbox.release()
+    // Both are drawn while one fades into the other.
+    const spinner = drawn('notifications-end')!.querySelector(
+      '[aria-label="Loading"]'
+    )!
+    expect(leaving(spinner)).equals(true)
+    expect(leaving(drawn('paged-list-end-failed')!)).equals(false)
+    await still()
+    // Its own space below it, which the list has taken back from the cards.
+    expect(
+      [
+        ...drawn('notifications-end')!.querySelectorAll<HTMLElement>('div')
+      ].filter(node => getComputedStyle(node).paddingBottom === '16px')
+    ).has.length(1)
+    // It was asked for once, and its growing height asked for no more.
+    expect(inbox.reads).equals(reads + 1)
+    expect(cards()).has.length(25)
+    expect(text()).not.includes('The inbox went away')
+    inbox.refusal = undefined
+    inbox.hold()
+    await tap('Retry')
+    expect(leaving(drawn('paged-list-end-failed')!)).equals(true)
+    await still()
+    expect(drawn('paged-list-end-failed')).equals(null)
+    await inbox.release()
+    expect(cards()).has.length(40)
+    expect(moving('notifications-end')).equals(true)
+    expect(
+      drawn('notifications-end')!.querySelector('[aria-label="Loading"]')
+    ).not.equals(null)
+    await still()
+    expect(drawn('notifications-end')).equals(null)
+  })
+
+  it('shows a refused reader the refusal alone', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = rows('p', 2)
+    await mount(screen(inbox))
+    inbox.refusal = new HttpError('forbidden', 'You were signed out')
+    await refresh()
+    expect(leaving(card('p_0')!)).equals(true)
+    expect(drawn('notifications-none')).equals(null)
+    await still()
+    expect(cards()).deep.equals([])
+    expect(text()).includes('You were signed out')
+    expect(drawn('notifications-none')).equals(null)
+    // Read again, and empty now: the line comes with the list.
+    inbox.refusal = undefined
+    inbox.rows.pending = []
+    await press('Retry notifications')
+    expect(text()).not.includes('You were signed out')
+    expect(drawn('notifications-none')).not.equals(null)
+  })
+
+  it('leaves a reminder a later page brought where the server has it, through History and back', async function () {
+    const inbox = new Inbox()
+    inbox.rows = {
+      pending: [...rows('p', 30), reminder('late'), ...rows('q', 3)],
+      sent: [],
+      history: rows('h', 1)
+    }
+    await mount(screen(inbox))
+    await end()
+    await still()
+    const order = cards()
+    expect(order.indexOf('late')).equals(30)
+    await press('History')
+    expect(cards()).deep.equals(['h_0'])
+    await press('Pending')
+    expect(cards()).deep.equals(order)
+  })
+
+  it('eases a device approval’s card between what its actions show, and takes their presses', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('link', { type: 'chatDeviceApproval' }), row('b')]
+    let state: ApprovalState = {
+      ...EMPTY_APPROVAL_STATE,
+      dismissed: new Set<string>()
+    }
+    const listeners = new Set<() => void>()
+    const pressed: string[] = []
+    const controller = {
+      snapshot: () => state,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+      refresh: async () => {
+        pressed.push('retry')
+      },
+      decide: async (id: string, how: string) => {
+        pressed.push(`${how} ${id}`)
+      }
+    } as unknown as DeviceApprovals
+    const publish = async (next: Partial<ApprovalState>): Promise<void> => {
+      await act(async () => {
+        state = { ...state, ...next }
+        for (const listener of listeners) listener()
+        await delay(20)
+      })
+    }
+    await mount(
+      <DeviceApprovalContext.Provider value={controller}>
+        {screen(inbox)}
+      </DeviceApprovalContext.Provider>
+    )
+    const actions = (): HTMLElement => drawn('notification-approval')!
+    /** Tells the block its content is now `height` high. */
+    const sized = async (height: number): Promise<void> => {
+      layOut(actions().firstElementChild!, 300, height)
+      await wait(20)
+    }
+    const eases = async (from: number, to: number): Promise<void> => {
+      await sized(to)
+      expect(moving('notification-approval')).equals(true)
+      expect(parseFloat(actions().style.height)).within(
+        Math.min(from, to) + 0.01,
+        Math.max(from, to) - 0.01
+      )
+      await still()
+      expect(actions().style.height).equals(`${to}px`)
+    }
+    expect(actions().textContent).equals('Loading…')
+    await sized(20)
+    await still()
+    expect(moving('notification-approval')).equals(false)
+    await publish({ settled: true, readError: 'The approvals went away' })
+    expect(actions().textContent).includes('The approvals went away')
+    await eases(20, 80)
+    await act(async () => {
+      actions().querySelector<HTMLElement>('[role="button"]')!.click()
+      await delay(20)
+    })
+    await publish({
+      readError: undefined,
+      ready: true,
+      links: [
+        {
+          id: 'link',
+          createdAt: '2026-10-06T12:00:00Z',
+          newDevice: {
+            name: 'Demo phone',
+            platform: 'ios',
+            boxPublicKey: b64(new Uint8Array(32))
+          }
+        } as unknown as ApprovalState['links'][number]
+      ]
+    })
+    await eases(80, 140)
+    await act(async () => {
+      actions().querySelectorAll<HTMLElement>('[role="button"]')[1].click()
+      await delay(20)
+    })
+    expect(pressed).deep.equals(['retry', 'decline link'])
+    // Only its actions rest in one: the card and its neighbour are plain.
+    expect(expandings(card('link')!)).equals(0)
+    expect(expandings(card('b')!)).equals(0)
   })
 })
