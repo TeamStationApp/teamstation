@@ -158,12 +158,13 @@ public final class RTMPClient: @unchecked Sendable {
   /// What a client holds before `configure` gives it a budget of its own.
   static let defaultSendBudgetBytes = 1_500_000
   static let minimumSendBudgetBytes = 512 * 1024
-  static let maximumSendBudgetBytes = 64 * 1024 * 1024
+  static let maximumSendBudgetBytes = 96 * 1024 * 1024
 
   /// The send buffer's size in bytes, a memory ceiling beside its age limit: `sendBufferSeconds` of
   /// the high bitrate, with room for the encoder's one-second spikes to half again the rate. 22 MB
-  /// at 4 Mbps, 34 MB at 6 Mbps, 56 MB at the 10 Mbps top of Settings. `ProgramStreamer` passes its
-  /// configured high bitrate so the budget tracks whatever the operator chose.
+  /// at 4 Mbps, 34 MB at 6 Mbps, and at the top of Settings 56 MB for HEVC's 10 Mbps and 84 MB for
+  /// H.264's 15. `ProgramStreamer` passes its configured high bitrate so the budget tracks whatever
+  /// the operator chose.
   public static func sendBudget(forBitrate bitrate: Int) -> Int {
     let bytes = Int(Double(bitrate) / 8 * sendBufferSeconds * 1.5)
     return min(max(bytes, minimumSendBudgetBytes), maximumSendBudgetBytes)

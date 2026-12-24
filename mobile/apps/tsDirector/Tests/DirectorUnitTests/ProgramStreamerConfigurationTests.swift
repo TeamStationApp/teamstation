@@ -51,9 +51,10 @@ struct ProgramStreamerConfigurationTests {
     #expect(RTMPClient.sendBufferSeconds == 30)
     // 6 Mbps is 750 000 bytes a second: half a minute of it at half again the rate.
     #expect(RTMPClient.sendBudget(forBitrate: 6_000_000) == 33_750_000)
-    // The top of Settings is not clamped: this exact figure is the whole half minute, so the
-    // ceiling really is above it.
+    // The top of Settings is not clamped, in HEVC or in H.264: these exact figures are the whole
+    // half minute, so the ceiling really is above them.
     #expect(RTMPClient.sendBudget(forBitrate: 10_000_000) == 56_250_000)
+    #expect(RTMPClient.sendBudget(forBitrate: 15_000_000) == 84_375_000)
     // Half a minute of even a very low rate is past the floor, so nothing is clamped up to it now.
     #expect(RTMPClient.sendBudget(forBitrate: 100_000) == 562_500)
     // A write is given longer than the buffer before the peer counts as gone, so the buffer is
