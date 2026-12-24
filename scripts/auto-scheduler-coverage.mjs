@@ -276,6 +276,7 @@ const appSuites = [
   // The setting rows those screens hold, and the umpire screen's beside them.
   'src/app/components/settings/settingRows.test.tsx',
   'src/app/umpires/notificationsScreen.test.tsx',
+  'src/app/umpires/management.test.tsx',
   // Their buttons, eased as a write holds them.
   'src/app/components/EasedHolds.test.tsx',
   // The confirmation those screens ask.
