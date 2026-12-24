@@ -439,8 +439,9 @@ export async function caretSeen(
   const field = labelsOf(root)
     .filter(node => node.label === 'Search players')
     .sort((a, b) => a.w * a.h - b.w * b.h)[0]
-  if (field == null) return 0
-  const screen = screenOf(root)
+  // The phone's own screen: Add Player's list, taller than it, is in the tree.
+  const screen = screenBox(flat(root))
+  if (field == null || screen == null) return 0
   let most = 0
   for (let attempt = 0; attempt < 6 && most <= 30; attempt++) {
     const png = (await m.screenshot()) as Buffer
