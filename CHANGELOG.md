@@ -33,6 +33,7 @@
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
 - changed: Test infrastructure: the end-to-end rows that type, paste, tap a point or read the Android keyboard run on Mason 2.0's device driver; a row Mason cannot yet drive finishes blocked naming the missing driver feature
 - changed: Test infrastructure: the last legacy end-to-end rigs are gone, so `e2e validate --strict` passes with no problems; the stacked-layout spec measures the board through Mason, and the sponsor reel is encoded with the FFmpeg the runner hands over
+- changed: A game's replay and Apple TV statistics come back sooner while many people watch it, because the server works them out once for each change of the game; each reader still sees only the full names he may
 - added: A division's schedule and stats include its teams' games filed in another division of the same season.
 - fixed: A live game's box score, on the game's page and on Coach Game, shows the last of a quick run of plays within a few seconds, with nothing more scored: it is read when the game's figures are built, not as each play arrives
 - fixed: A live game's box score fades its tables and key over when the game's rules change their columns, as at a softball game's first pitch, rather than jumping, and a table scrolled sideways stays where it was
