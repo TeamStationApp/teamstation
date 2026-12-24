@@ -77,8 +77,16 @@ export function labelsOf(root: Node): Label[] {
     .filter(node => node.label !== '')
 }
 
-/** The screen's size in points: the widest node's bounds. */
+/**
+ * The screen's size in points: the root's own bounds (the application or
+ * window), else the widest and tallest node's. Not the tallest node's when
+ * the root has bounds: a scroll view's content runs far below the screen
+ * (3228 pt on Add Existing Player on an iPhone), which shrank the caret's
+ * screenshot scale and sampled the wrong pixels.
+ */
 export function screenOf(root: Node): { width: number; height: number } {
+  if ((root.bounds?.width ?? 0) > 0 && (root.bounds?.height ?? 0) > 0)
+    return { width: root.bounds!.width, height: root.bounds!.height }
   let width = 0
   let height = 0
   for (const node of flat(root)) {

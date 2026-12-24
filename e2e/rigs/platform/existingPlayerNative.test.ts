@@ -435,6 +435,23 @@ describe('the existing-player rig', function () {
       expect(await caretSeen(m, [[52, 211, 153]])).equals(90)
     })
 
+    it('scales by the root, not by a scroll view taller than the screen', async function () {
+      // Add Existing Player on an iPhone: the list's content is 3228 pt tall.
+      const shot = png(400, 800, (x, y) =>
+        x >= 25 && x < 28 && y >= 95 && y < 125 ? [52, 211, 153] : [0, 0, 0]
+      )
+      const content = {
+        type: 'Other',
+        bounds: { x: 16, y: 131, width: 361, height: 3228 }
+      }
+      const m = {
+        hierarchy: async () => root([content, PLACEHOLDER, INPUT]),
+        waitForAnimationToEnd: async () => {},
+        screenshot: async () => shot
+      }
+      expect(await caretSeen(m, SCORING_CARET)).equals(90)
+    })
+
     it('blends a colour over the field at each step of its fade', function () {
       expect(fadesOver([52, 211, 153], [36, 59, 48])).deep.equals([
         [40, 97, 74],
