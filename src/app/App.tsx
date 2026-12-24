@@ -5624,9 +5624,11 @@ export function screenTitle(
           ? (named(top.team.name) ?? named(teamNames?.get(top.team.id)))
           : top.name === 'division'
             ? named(top.division.name)
-            : top.name === 'game' || top.name === 'player'
-              ? named(top.title)
-              : undefined) ?? top.name))
+            : top.name === 'notifications'
+              ? 'Notifications'
+              : top.name === 'game' || top.name === 'player'
+                ? named(top.title)
+                : undefined) ?? top.name))
   return title.slice(0, 200)
 }
 
@@ -5650,9 +5652,8 @@ const TAB_TITLES: Record<NavTabId, string> = {
 function titleFor(tab: NavTabId, top: Pushed | undefined): string | undefined {
   if (top != null) {
     if (isCreationRoute(top))
-      return top.name === 'notifications' || top.name === 'notification'
-        ? 'Notifications'
-        : undefined
+      // The list carries its own title, and hands it up as it scrolls away.
+      return top.name === 'notification' ? 'Notifications' : undefined
     if (top.name === 'division') return undefined
     if (top.name === 'teamStationTv') return 'TeamStation TV'
     if (top.name === 'account') return 'Account'

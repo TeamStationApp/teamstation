@@ -826,15 +826,18 @@ describe('creation and organization interface behavior', () => {
       hasPending: true
     })
     await mount(<NotificationsScreen client={api} onOpen={() => {}} />)
+    await settle()
     api.notifications = async () => {
       throw new HttpError('offline', 'Offline read')
     }
     await notices.notify()
+    await settle()
     expect(document.body.textContent).includes(notification.title)
     api.notifications = async () => {
       throw new HttpError('forbidden', 'Access removed')
     }
     await notices.notify()
+    await settle()
     expect(document.body.textContent).not.includes(notification.title)
   })
   it('discards an older private invitation response after a newer refusal and preserves resend retry identity', async () => {
@@ -1578,6 +1581,7 @@ describe('creation and organization interface behavior', () => {
       nextCursor: options?.cursor == null ? 'next' : null
     })
     await press('Retry notifications')
+    await settle()
     await act(async () => {
       reachEnd()
     })
