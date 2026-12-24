@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- fixed: Tests: the Valkey enqueue tests that hold the work to its budget turn their timers by hand, instead of failing on a busy test machine
 - changed: Scoring in a phone's browser: the "Rotate to portrait to continue scoring." cover fades in when the phone is turned sideways and out when it is turned back, instead of appearing and vanishing at once; with Reduce Motion on, its card no longer grows and shrinks as it fades
 - fixed: Scoring in a phone's browser: typing with the phone upright no longer brings up "Rotate to portrait to continue scoring."; turning the phone sideways still does, and puts the keyboard away with the typed text kept
 - changed: Test infrastructure: a test server nobody has used for two hours is shut down at the next cleanup, every 15 minutes, freeing its testing address instead of holding it for a day; a sweep starts one server by default instead of two (`--stacks` asks for more) and says when a scenario that needs a server to itself would make the others wait

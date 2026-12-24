@@ -99,6 +99,23 @@ async function timed<T>(
   }
 }
 
+/**
+ * `timed`, on a clock turned by hand: a stalled worker cannot push a timer past
+ * the budget the case holds the work to.
+ */
+async function onHandTurnedClock<T>(
+  work: (now: () => number) => Promise<T>
+): Promise<{ ms: number; answer?: T; error?: string }> {
+  const clock = installTimerClock()
+  try {
+    return await clock.settle(
+      timed(async () => await work(clock.now), clock.now)
+    )
+  } finally {
+    clock.restore()
+  }
+}
+
 /** What every replay-safe caller asks for: a second try after a lost connection. */
 async function replayable<T>(
   connection: EnqueueConnection,
@@ -220,15 +237,16 @@ describe('enqueueWithin', function () {
   it('answers a ready connection at once, with the whole budget', async function () {
     const connection = new Connection()
     const given: number[] = []
-    const result = await timed(
-      async () =>
+    const result = await onHandTurnedClock(
+      async now =>
         await replayable(
           connection,
           async timeoutMs => {
             given.push(timeoutMs)
             return 'queued'
           },
-          ENQUEUE_TIMEOUT_MS
+          ENQUEUE_TIMEOUT_MS,
+          now
         )
     )
     expect(result.answer).equals('queued')
@@ -242,15 +260,16 @@ describe('enqueueWithin', function () {
   it('gives up on an unanswered try at the budget, and does not try again while connected', async function () {
     const connection = new Connection()
     let tries = 0
-    const result = await timed(
-      async () =>
+    const result = await onHandTurnedClock(
+      async now =>
         await replayable(
           connection,
           async () => {
             tries++
             return await hangs()
           },
-          ENQUEUE_TIMEOUT_MS
+          ENQUEUE_TIMEOUT_MS,
+          now
         )
     )
     expect(result.error).equals('Valkey did not answer in time')
@@ -281,8 +300,8 @@ describe('enqueueWithin', function () {
   it('waits for the reconnect after a try loses the connection, and tries once more in the time left', async function () {
     const connection = new Connection()
     const given: number[] = []
-    const result = await timed(
-      async () =>
+    const result = await onHandTurnedClock(
+      async now =>
         await replayable(
           connection,
           async timeoutMs => {
@@ -294,7 +313,8 @@ describe('enqueueWithin', function () {
             }
             return 'queued'
           },
-          ENQUEUE_TIMEOUT_MS
+          ENQUEUE_TIMEOUT_MS,
+          now
         )
     )
     expect(result.answer).equals('queued')
@@ -361,8 +381,8 @@ describe('enqueueWithin', function () {
   it('keeps a late reconnect and its retry within the budget', async function () {
     const connection = new Connection()
     const given: number[] = []
-    const result = await timed(
-      async () =>
+    const result = await onHandTurnedClock(
+      async now =>
         await replayable(
           connection,
           async timeoutMs => {
@@ -374,7 +394,8 @@ describe('enqueueWithin', function () {
             }
             return await hangs()
           },
-          ENQUEUE_TIMEOUT_MS
+          ENQUEUE_TIMEOUT_MS,
+          now
         )
     )
     expect(result.error).equals('Valkey did not answer in time')
@@ -386,8 +407,8 @@ describe('enqueueWithin', function () {
   it('gives up on a reconnect that has not come by the budget', async function () {
     const connection = new Connection()
     let tries = 0
-    const result = await timed(
-      async () =>
+    const result = await onHandTurnedClock(
+      async now =>
         await replayable(
           connection,
           async () => {
@@ -395,7 +416,8 @@ describe('enqueueWithin', function () {
             connection.lose()
             throw new SocketClosedUnexpectedlyError()
           },
-          ENQUEUE_TIMEOUT_MS
+          ENQUEUE_TIMEOUT_MS,
+          now
         )
     )
     expect(result.error).equals('Valkey did not reconnect in time')
