@@ -25,6 +25,9 @@ const first = { rowKey: '1', firstName: 'Tim', lastName: 'Raines', number: 0 }
 const next = { rowKey: '2', firstName: 'Rod', lastName: 'Carew', number: 10 }
 describe('assessment registration review and decision rules', () => {
   let namesShown: Map<string, string>
+  // One mock per test: a second `mock.method` on it would leave this one in
+  // place after `restoreAll`, leaking into every later test file.
+  let shortNames: ReturnType<typeof mock.method>
   let committed: Array<{ id: string; number: number | null }>
   beforeEach(() => {
     committed = []
@@ -35,7 +38,7 @@ describe('assessment registration review and decision rules', () => {
     mock.method(access, 'lockedAssessment', async () => ({ version: 10 }))
     mock.method(locks, 'lockKeys', async () => {})
     mock.method(locks, 'lockKeysShared', async () => {})
-    mock.method(names, 'shortNamesOf', async () => namesShown)
+    shortNames = mock.method(names, 'shortNamesOf', async () => namesShown)
     mock.method(
       peopleIds,
       'survivorsOf',
@@ -221,9 +224,7 @@ describe('assessment registration review and decision rules', () => {
     const userQueries: Array<{ sql: string; parameters: readonly unknown[] }> =
       []
     const nameCalls: string[][] = []
-    mock.method(
-      names,
-      'shortNamesOf',
+    shortNames.mock.mockImplementation(
       async (_db: unknown, wanted: Iterable<string>) => {
         const ids = [...wanted]
         nameCalls.push(ids)
