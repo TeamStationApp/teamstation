@@ -29,6 +29,17 @@ export interface ListRowProps {
   detailContent?: React.ReactNode
   testID?: string
   accessibilityLabel?: string
+  /**
+   * What the row shows that `accessibilityLabel`, read in place of all it
+   * holds, leaves out. A phone reads it as the row's hint; on the web the row
+   * is tied by id (`describedBy`) to the texts that show it, as a
+   * `ChoiceSheet` choice is to its detail.
+   */
+  accessibilityHint?: string
+  /** The ids of those texts, a space between them. */
+  describedBy?: string
+  /** The subtitle's id, for `describedBy` to name. */
+  subtitleID?: string
   selected?: boolean
   disabled?: boolean
   /** Opt-in muted text and navigation marks for unavailable rows. */
@@ -117,13 +128,18 @@ export function ListRow(props: ListRowProps): React.ReactElement {
         ))}
       <View style={props.keepTitle === true ? styles.keptText : styles.text}>
         <Text
-          style={[styles.title, props.muted === true && styles.muted]}
+          style={[
+            styles.title,
+            props.keepTitle === true && styles.keptTitle,
+            props.muted === true && styles.muted
+          ]}
           numberOfLines={props.titleNumberOfLines ?? 1}
         >
           {title}
         </Text>
         {subtitle != null && (
           <Text
+            id={props.subtitleID}
             style={[styles.subtitle, props.muted === true && styles.muted]}
             numberOfLines={subtitleNumberOfLines}
           >
@@ -177,6 +193,8 @@ export function ListRow(props: ListRowProps): React.ReactElement {
         props.accessibilityLabel ??
         (subtitle == null ? title : `${title}, ${subtitle}`)
       }
+      accessibilityHint={props.accessibilityHint}
+      aria-describedby={props.describedBy}
       onPress={onPress}
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
     >
@@ -227,6 +245,9 @@ export const getListRowStyles = cacheStyles((theme: Theme) => ({
     maxWidth: '50%',
     gap: theme.rem(0.125)
   },
+  // As wide as its words, not its column, which the value beside it narrows
+  // and widens: the title itself never changes size.
+  keptTitle: { alignSelf: 'flex-start', maxWidth: '100%' },
   title: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(1),

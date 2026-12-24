@@ -6,12 +6,13 @@ import {
   withTiming
 } from 'react-native-reanimated'
 
-import { EASE_OUT } from './presenceMotion'
+import { SIZE_EASE } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
+// As `Reveal` eases, beside which it moves.
 const SIZE = {
   duration: 220,
-  easing: EASE_OUT,
+  easing: SIZE_EASE,
   reduceMotion: ReduceMotion.Never
 }
 

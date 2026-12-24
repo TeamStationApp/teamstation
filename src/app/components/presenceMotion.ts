@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef
+} from 'react'
 import { Platform } from 'react-native'
 import {
   type BaseAnimationBuilder,
@@ -6,6 +12,7 @@ import {
   FadeIn,
   FadeOut,
   FadingTransition,
+  LinearTransition,
   ReduceMotion,
   type SharedValue,
   useAnimatedStyle,
@@ -23,7 +30,7 @@ const easeOut = Easing.bezierFn(0.2, 0.9, 0.3, 1)
 /**
  * Eases to a stop, with no overshoot: the app's screen transitions' curve,
  * for `withTiming`. The web plays a layout animation's builder only at a
- * constant rate or speeding up, so the builders here only fade.
+ * constant rate or speeding up, so the builders here fade, but for `WEB_SLIDE`.
  */
 export const EASE_OUT = (progress: number): number => {
   'worklet'
@@ -43,6 +50,33 @@ export const EASE_OUT_CSS = 'cubic-bezier(0.2, 0.9, 0.3, 1)'
 export const GROW_FROM = 0.3
 export const GROW_IN_MS = 160
 export const GROW_OUT_MS = 120
+
+/** `progress` from 0 to 1, for a curve that would run backwards before 0. */
+const within = (progress: number): number => {
+  'worklet'
+  return Math.min(1, Math.max(0, progress))
+}
+
+/**
+ * A fade's curve, for `withTiming`: it eases out gently, so a slow frame
+ * (many rows drawn at once) still shows what fades part of the way.
+ */
+export const FADE_EASE = (progress: number): number => {
+  'worklet'
+  const left = 1 - within(progress)
+  return 1 - left * left
+}
+
+/**
+ * The curve what grows, shrinks or moves what is below it takes: a cubic ease
+ * out, gentler at its start than `EASE_OUT`, so a slow frame does not take a
+ * whole row away.
+ */
+export const SIZE_EASE = (progress: number): number => {
+  'worklet'
+  const left = 1 - within(progress)
+  return 1 - left * left * left
+}
 
 // Each builder here is the motion the viewer's Reduce Motion setting already
 // chose (`useMotionPreference`), so Reanimated's own reading of that setting
@@ -147,4 +181,97 @@ export function useMovedTransition(
   }, [arrangement])
   if (!reduced) return undefined
   return Platform.OS !== 'web' || changed ? CROSS_FADE : undefined
+}
+
+// `EASE_OUT` itself on the phones, not its curve alone: a first frame that came
+// before the start time put every row beyond where it stood. The web reads only
+// a curve, and plays it at a constant rate.
+const SLIDE = LinearTransition.duration(200)
+  .easing(EASE_OUT)
+  .reduceMotion(ReduceMotion.Never)
+const WEB_SLIDE = LinearTransition.duration(200)
+  .easing(Easing.bezier(0.2, 0.9, 0.3, 1))
+  .reduceMotion(ReduceMotion.Never)
+
+/** Whether the keys two orders share (each a line of them) changed places. */
+function reordered(before: string, after: string): boolean {
+  if (before === after) return false
+  const was = before.split(' ')
+  const is = after.split(' ')
+  const held = new Set(is)
+  const had = new Set(was)
+  return (
+    was.filter(key => held.has(key)).join(' ') !==
+    is.filter(key => had.has(key)).join(' ')
+  )
+}
+
+/** The rows, those `order` names in the order it names them; any other keeps its place. */
+function inOrder<T extends { key: string }>(
+  rows: readonly T[],
+  order: string
+): readonly T[] {
+  const byKey = new Map(rows.map(row => [row.key, row]))
+  const held = order.split(' ').filter(key => byKey.has(key))
+  const named = new Set(held)
+  let next = 0
+  return rows.map(row => (named.has(row.key) ? byKey.get(held[next++])! : row))
+}
+
+/**
+ * The rows of a list to draw, and their `layout` in the render in which they
+ * changed places other than by the reader's own drop: a Cancel putting the
+ * rows back slides each to its place, or with Reduce Motion fades it out where
+ * it was and in where it goes. Rows that only join or leave move none: their
+ * own `Reveal`s do. A drop lands in its own gap, so it is given none: its
+ * handler turns `dropped` on, and the commit that draws it turns it off. Not
+ * the render, which React may run again before that commit.
+ *
+ * Android works out what a commit moves before the views it drew have told
+ * Reanimated of their `layout`, so one given with the move comes too late and
+ * the rows jump. There they are drawn once more in the order they had, with
+ * the slide, and take their new places a frame later.
+ */
+export function useReorderedRows<T extends { key: string; shown: boolean }>(
+  rows: readonly T[],
+  dropped: { current: boolean }
+): { rows: readonly T[]; layout: BaseAnimationBuilder | undefined } {
+  const reduced = useMotionPreference(true)
+  const order = rows
+    .filter(row => row.shown)
+    .map(row => row.key)
+    .join(' ')
+  const last = useRef(order)
+  // Whether the views have been told of the slide, and the frame that waits
+  // for that.
+  const told = useRef(false)
+  const frame = useRef<number>(undefined)
+  const [, drawAgain] = useReducer((count: number) => count + 1, 0)
+  const moves = reordered(last.current, order) && !dropped.current
+  const holds = moves && !reduced && Platform.OS === 'android' && !told.current
+  useEffect(() => {
+    if (holds) {
+      frame.current ??= requestAnimationFrame(() => {
+        frame.current = undefined
+        told.current = true
+        drawAgain()
+      })
+      return
+    }
+    last.current = order
+    dropped.current = false
+    told.current = false
+  })
+  useEffect(
+    () => () => {
+      if (frame.current != null) cancelAnimationFrame(frame.current)
+      frame.current = undefined
+    },
+    []
+  )
+  const slide = Platform.OS === 'web' ? WEB_SLIDE : SLIDE
+  return {
+    rows: holds ? inOrder(rows, last.current) : rows,
+    layout: !moves ? undefined : reduced ? CROSS_FADE : slide
+  }
 }
