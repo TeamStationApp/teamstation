@@ -201,8 +201,11 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
           'import',
           'mappings',
           'addPlayer',
+          'addFromSeason',
           'removePlayer'
-        ]
+        ],
+        description:
+          '`addFromSeason` adds players of the draft’s season: `playerIds`, or everybody `GET /seasons/{seasonId}/players?forDraft=` offers at that moment with `all`, but `exceptIds`. Answers how many as `added`. Whoever is added to the pool, by any action, joins the season.'
       },
       pickOrder,
       teamIds: strings,
@@ -210,6 +213,8 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
       assessmentIds: strings,
       sourceVersions: { type: 'object', additionalProperties: version },
       playerIds: strings,
+      all: { type: 'boolean' },
+      exceptIds: strings,
       mappings: {
         type: 'array',
         items: {

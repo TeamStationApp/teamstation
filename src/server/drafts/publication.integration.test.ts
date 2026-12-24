@@ -106,6 +106,15 @@ describe('reviewed draft publication through the league API', function () {
         .insertInto('draft_players')
         .values({ draft_id: id, user_id: userIdOfGumbo(user) })
         .execute()
+    await f.h.db
+      .insertInto('season_players')
+      .values(
+        [...picked, 104].map(user => ({
+          season_id: DEMO_SEASON,
+          user_id: userIdOfGumbo(user)
+        }))
+      )
+      .execute()
     const people = [...picked.map(userIdOfGumbo), manual.user_id]
     for (const [index, user] of people.entries())
       await f.h.db

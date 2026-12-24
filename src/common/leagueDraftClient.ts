@@ -67,6 +67,10 @@ const board: Cleaner<DraftBoard> = asObject({
   ...summary,
   canAdmin: asBoolean,
   unavailablePlayerIds: asOptional(asArray(asString), () => []),
+  pickedElsewhere: asOptional(
+    asArray(asObject({ userId: asString, draft: asSeasonRef })),
+    () => []
+  ),
   mappingWarnings: asOptional(asArray(asString), () => []),
   seasonYear: asOptional(asNumber),
   leagueAgeCutoff: asEither(asNull, asOptional(asLeagueAgeCutoff)),
