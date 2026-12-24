@@ -106,7 +106,9 @@ describe('a page’s side of Android’s keyboard', function () {
     const height = parseFloat(room()?.style.height ?? '')
     return Number.isNaN(height) ? 0 : height
   }
+  /** The view the hook puts the column in, or off Android the column. */
   const columnNode = (): HTMLElement =>
+    host.querySelector<HTMLElement>('[data-testid="page-keyboard-column"]') ??
     host.querySelector<HTMLElement>('[data-breakpoint]')!
   const scroller = (): HTMLElement => columnNode().parentElement!.parentElement!
   const opacity = (): number => {
