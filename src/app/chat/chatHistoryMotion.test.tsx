@@ -38,6 +38,7 @@ import {
 } from './chatMotion.test.helpers'
 import { ChatSlide } from './ChatSlide'
 import { chat, member, message, view } from './chatViews.test.helpers'
+import { HistoryBubble } from './HistoryBubble'
 import { MessageActions } from './MessageActions'
 import { MessageBubble, type MessageBubbleProps } from './MessageBubble'
 import { SwipeToReply } from './SwipeToReply'
@@ -595,6 +596,62 @@ describe('chat history motion', () => {
         await settle(100)
         expect(frame().style.overflowY).not.equals('hidden')
       }
+    })
+
+    it('is drawn in a phone’s history by plain views until it changes, which eases as any', async () => {
+      platform('ios')
+      layWidths()
+      const drawn = (
+        over: Parameters<typeof bubble>[0] = {},
+        props: Parameters<typeof bubble>[1] = {}
+      ): React.ReactElement => (
+        <HistoryBubble
+          {...(bubble({ mine: true, ...over }, props)
+            .props as MessageBubbleProps)}
+        />
+      )
+      const plain = (): boolean =>
+        [frame(), ...frame().querySelectorAll<HTMLElement>('*')].every(
+          node => node.style.opacity === '' && node.style.height === ''
+        )
+      await render(drawn())
+      expect(plain()).equals(true)
+      // What it says is the same: drawn again as it is.
+      await render(drawn({}, { userId: userIdOfGumbo(2) }))
+      await render(drawn({}, { highlighted: true }))
+      await settle(100)
+      expect(plain()).equals(true)
+      const long = 'Bring water and the green bases'
+      await render(drawn({ body: long, edited: true }))
+      const seenAt = await watch(
+        () => ({
+          wide: wide(),
+          old: saying('Bring water').length,
+          next: saying(long).length
+        }),
+        500
+      )
+      expect(plain()).equals(false)
+      // Never neither, and both for as long as they crossfade.
+      expect(seenAt.every(at => at.old + at.next > 0)).equals(true)
+      expect(seenAt.some(at => at.old > 0 && at.next > 0)).equals(true)
+      const to = 8 * long.length + 24
+      rises(seenAt.map(at => at.wide).filter(at => at > 0 && at <= to))
+      expect(seenAt.at(-1)).deep.include({ wide: to, old: 0, next: 1 })
+      // Out of sight, it changes at once and stays as it was.
+      await render(
+        <RevealAtRest.Provider value>
+          {React.cloneElement(drawn(), { key: 'rest' })}
+        </RevealAtRest.Provider>
+      )
+      await render(
+        <RevealAtRest.Provider value>
+          {React.cloneElement(drawn({ body: long }), { key: 'rest' })}
+        </RevealAtRest.Provider>
+      )
+      expect(saying(long)).has.length(1)
+      expect(saying('Bring water')).deep.equals([])
+      expect(plain()).equals(true)
     })
 
     it('draws what stands beside it on a phone with no motion until that changes', async () => {

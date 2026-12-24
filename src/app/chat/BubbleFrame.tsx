@@ -18,7 +18,12 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
-import { Reveal, useRevealAtRest } from '../components/Reveal'
+import {
+  Reveal,
+  RevealLife,
+  useRevealAtRest,
+  useStill
+} from '../components/Reveal'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { eased } from './chatMotion'
@@ -116,13 +121,19 @@ export function useLaneStands(): boolean {
  * bubble eases there, and stays at the bubble's left edge, or its right one
  * (`end`).
  */
-export function BubbleLane(props: {
+export function BubbleLane(props: LaneProps): React.ReactElement {
+  return useStill() ? <>{props.children}</> : <LaidLane {...props} />
+}
+
+interface LaneProps {
   end?: boolean
   inset?: number
   /** A render can change its height, which eases. */
   eases?: boolean
   children: React.ReactNode
-}): React.ReactElement {
+}
+
+function LaidLane(props: LaneProps): React.ReactElement {
   const { end = false, inset = 0, eases = false, children } = props
   const lanes = useContext(LanesContext)
   const web = Platform.OS === 'web'
@@ -195,7 +206,11 @@ function pinLane(lane: Lane, width: number | undefined): void {
  * new, from the side the bubble is aligned to, and its fill to or from the
  * muted one.
  */
-export function BubbleFrame(props: {
+export function BubbleFrame(props: FrameProps): React.ReactElement {
+  return useStill() ? <StillFrame {...props} /> : <EasingFrame {...props} />
+}
+
+interface FrameProps {
   /** Names what it holds: its width eases as this changes. */
   content: string
   mine: boolean
@@ -206,7 +221,33 @@ export function BubbleFrame(props: {
   /** The width it came to rest at. */
   onWidth: (width: number) => void
   children: React.ReactNode
-}): React.ReactElement {
+}
+
+function StillFrame(
+  props: Pick<FrameProps, 'mine' | 'muted' | 'children'>
+): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  return (
+    <View
+      style={[
+        styles.bubble,
+        !props.mine && styles.theirs,
+        {
+          backgroundColor: props.muted
+            ? theme.containerBackgroundColor
+            : props.mine
+              ? theme.winBadgeBackground
+              : theme.cardBackgroundColor
+        }
+      ]}
+    >
+      {props.children}
+    </View>
+  )
+}
+
+function EasingFrame(props: FrameProps): React.ReactElement {
   const { content, mine, muted, maxWidth, fixed, onWidth } = props
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -371,6 +412,15 @@ export function BubbleFrame(props: {
     },
     []
   )
+  // Drawn anew for a change about to come, it takes them at once.
+  const woken = useContext(RevealLife) === 'woken'
+  useLayoutEffect(() => {
+    const at = woken && !web ? widthOf(node.current) : 0
+    if (at <= 0 || laid.current != null) return
+    target.current = at
+    laid.current = { max: maxWidth, width: at }
+    settle()
+  }, [])
   const room = base == null ? undefined : maxWidth - sides
   // Measured with nothing holding it: a shorter text makes a narrower bubble.
   const filled = changed ? undefined : least

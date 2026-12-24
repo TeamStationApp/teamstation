@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react'
 import { View } from 'react-native'
 
-import { Reveal, type RevealProps } from '../components/Reveal'
+import { Reveal, type RevealProps, useStill } from '../components/Reveal'
 import { OutOfLanes } from './BubbleFrame'
 import { useDrawn } from './chatMotion'
 
@@ -14,21 +14,28 @@ const FADED_MS = 200
  * A `Reveal` made only once there is something to show: what is on show when
  * this first draws stands there, and later it comes and goes.
  */
-export function ChatPresence({
-  shown,
-  outgoing = false,
-  onGone,
-  gapBefore = 0,
-  children,
-  ...rest
-}: RevealProps & {
+export function ChatPresence(props: PresenceProps): React.ReactElement | null {
+  if (!useStill()) return <Coming {...props} />
+  return props.shown ? <Reveal {...props} /> : null
+}
+
+interface PresenceProps extends RevealProps {
   shown: boolean
   /**
    * While it goes it keeps the width it had and asks its parent for none, for
    * a parent as wide as what it holds.
    */
   outgoing?: boolean
-}): React.ReactElement | null {
+}
+
+function Coming({
+  shown,
+  outgoing = false,
+  onGone,
+  gapBefore = 0,
+  children,
+  ...rest
+}: PresenceProps): React.ReactElement | null {
   const { drawn, gone } = useDrawn(shown)
   const first = useRef(true)
   useEffect(() => {

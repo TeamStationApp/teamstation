@@ -9,7 +9,12 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets'
 
 import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
-import { Reveal, useLeaving, useRevealAtRest } from '../components/Reveal'
+import {
+  Reveal,
+  useLeaving,
+  useRevealAtRest,
+  useStill
+} from '../components/Reveal'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { eased } from './chatMotion'
 
@@ -29,11 +34,14 @@ interface CrossfadeProps {
  * nothing. What it first draws stands there at once. A change of height is
  * its parent's to ease (`Reveal`).
  */
-export function ChatCrossfade({
-  inTurn = false,
-  layout,
-  ...props
-}: CrossfadeProps & {
+export function ChatCrossfade(props: FadeProps): React.ReactElement | null {
+  if (!useStill()) return <Fading {...props} />
+  return props.id == null ? null : (
+    <View style={props.style}>{props.children}</View>
+  )
+}
+
+interface FadeProps extends CrossfadeProps {
   /**
    * With Reduce Motion on, the new comes once the old has gone: for what
    * holds them cutting off all beyond it, and taking the new one's height at
@@ -42,7 +50,13 @@ export function ChatCrossfade({
   inTurn?: boolean
   /** On a phone, its own move as what is beside it comes or goes. */
   layout?: BaseAnimationBuilder
-}): React.ReactElement {
+}
+
+function Fading({
+  inTurn = false,
+  layout,
+  ...props
+}: FadeProps): React.ReactElement {
   const reduced = useMotionPreference(true)
   if (inTurn && reduced) return <InTurn {...props} />
   if (Platform.OS === 'web') return <AtOnce {...props} />

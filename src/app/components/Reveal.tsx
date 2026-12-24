@@ -36,6 +36,19 @@ export function useRevealAtRest(): boolean {
   return useContext(RevealAtRest)
 }
 
+/**
+ * Whether what is drawn under it has yet to change (`still`), so that every
+ * view that eases is a plain one there, laid out the same: a phone draws a
+ * row's dozen of those slowly while a list is flung. It is `woken` for its
+ * first change, drawn as it stands by the views that then ease it.
+ */
+export type RowLife = 'still' | 'woken' | undefined
+export const RevealLife = createContext<RowLife>(undefined)
+
+export function useStill(): boolean {
+  return useContext(RevealLife) === 'still'
+}
+
 /** The height of a view that stands at its children's own. */
 const AUTO = -1
 
@@ -237,7 +250,35 @@ export interface RevealProps {
  * they stand, and fade out over the page while what was below them takes
  * their place.
  */
-export function Reveal({
+export function Reveal(props: RevealProps): React.ReactElement | null {
+  return useStill() ? <Plain {...props} /> : <Moving {...props} />
+}
+
+function Plain({
+  shown = true,
+  gapBefore = 0,
+  gapAfter = 0,
+  style,
+  testID,
+  children
+}: Pick<
+  RevealProps,
+  'shown' | 'gapBefore' | 'gapAfter' | 'style' | 'testID' | 'children'
+>): React.ReactElement | null {
+  if (!shown) return null
+  return (
+    <View
+      testID={testID}
+      style={{ marginTop: -gapBefore, marginBottom: -gapAfter }}
+    >
+      <View style={[{ paddingTop: gapBefore, paddingBottom: gapAfter }, style]}>
+        {children}
+      </View>
+    </View>
+  )
+}
+
+function Moving({
   shown = true,
   appear = false,
   still = false,

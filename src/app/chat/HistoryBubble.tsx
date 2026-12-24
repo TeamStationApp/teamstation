@@ -1,5 +1,7 @@
-import { memo } from 'react'
+import React, { memo, useEffect, useRef, useState } from 'react'
+import { Platform } from 'react-native'
 
+import { RevealLife, type RowLife, useRevealAtRest } from '../components/Reveal'
 import { MessageBubble, type MessageBubbleProps } from './MessageBubble'
 
 const written = new WeakMap<object, string>()
@@ -10,6 +12,21 @@ function wordsOf(value: object): string {
   const words = JSON.stringify(value)
   written.set(value, words)
   return words
+}
+
+/** Whether two renders of a row's bubble would say the same, whatever it does. */
+function saysTheSame(
+  one: MessageBubbleProps,
+  other: MessageBubbleProps
+): boolean {
+  return (
+    one.pinned === other.pinned &&
+    one.showSenderAvatar === other.showSenderAvatar &&
+    one.conversation.kind === other.conversation.kind &&
+    one.conversation.memberCount === other.conversation.memberCount &&
+    wordsOf(one.message) === wordsOf(other.message) &&
+    wordsOf(one.members) === wordsOf(other.members)
+  )
 }
 
 /** Whether two renders of a row's bubble would draw the same. */
@@ -24,17 +41,55 @@ export function sameBubble(
     'swipe',
     'swipes',
     'userId',
-    'pinned',
-    'highlighted',
-    'showSenderAvatar'
+    'highlighted'
   ] as const)
     if (one[key] !== other[key]) return false
   return (
-    one.conversation.kind === other.conversation.kind &&
-    one.conversation.memberCount === other.conversation.memberCount &&
-    one.actions?.join() === other.actions?.join() &&
-    wordsOf(one.message) === wordsOf(other.message) &&
-    wordsOf(one.members) === wordsOf(other.members)
+    one.actions?.join() === other.actions?.join() && saysTheSame(one, other)
+  )
+}
+
+/**
+ * A bubble that a phone draws of plain views until what it says first
+ * changes: most rows of a history are only scrolled past. It is then drawn as
+ * it was by the views that ease, and changes once those stand, two frames on.
+ * One with a picture has them from the start, so as not to load it again.
+ */
+function RowBubble(props: MessageBubbleProps): React.ReactElement {
+  const rest = useRevealAtRest()
+  const [life, setLife] = useState<RowLife>(() =>
+    Platform.OS === 'web' ||
+    props.message.attachments.length > 0 ||
+    props.message.preview != null
+      ? undefined
+      : 'still'
+  )
+  const [waking, setWaking] = useState(false)
+  const last = useRef(props)
+  const wakes = life === 'still' && !rest && !saysTheSame(last.current, props)
+  if (wakes) {
+    setLife('woken')
+    setWaking(true)
+  }
+  const drawn = wakes || waking ? last.current : props
+  useEffect(() => {
+    last.current = drawn
+  })
+  useEffect(() => {
+    if (!waking) return
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        setWaking(false)
+      })
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+    }
+  }, [waking])
+  return (
+    <RevealLife.Provider value={life}>
+      <MessageBubble {...drawn} />
+    </RevealLife.Provider>
   )
 }
 
@@ -43,4 +98,4 @@ export function sameBubble(
  * each view of the engine's renders every mounted row. So what its callbacks
  * do must not depend on the render that made them.
  */
-export const HistoryBubble = memo(MessageBubble, sameBubble)
+export const HistoryBubble = memo(RowBubble, sameBubble)

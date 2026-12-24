@@ -8,7 +8,7 @@ import {
 } from 'react-native'
 import Animated from 'react-native-reanimated'
 
-import { useRevealAtRest } from '../components/Reveal'
+import { useRevealAtRest, useStill } from '../components/Reveal'
 import { useLaneStands } from './BubbleFrame'
 import { ChatCrossfade } from './ChatCrossfade'
 import { useSlide } from './chatMotion'
@@ -20,7 +20,16 @@ import { ChatSlide } from './ChatSlide'
  * its parts are placed from there (`end`): the bubble easing to a new width
  * moves none of them by itself.
  */
-export function ChatFooterPart(props: {
+export function ChatFooterPart(props: PartProps): React.ReactElement | null {
+  if (!useStill()) return <Sliding {...props} />
+  return props.shown === false ? null : (
+    <Text style={props.style} accessibilityLabel={props.label}>
+      {props.children}
+    </Text>
+  )
+}
+
+interface PartProps {
   end: React.RefObject<React.ComponentRef<typeof View> | null>
   /** Names what it stands beside. */
   beside: string
@@ -30,7 +39,9 @@ export function ChatFooterPart(props: {
   /** Said in place of its words by a screen reader. */
   label?: string
   children: string
-}): React.ReactElement {
+}
+
+function Sliding(props: PartProps): React.ReactElement {
   const slide = useSlide(props.beside)
   const rest = useRevealAtRest()
   // Until the lane has its lasting width, a new place in it is no move.
