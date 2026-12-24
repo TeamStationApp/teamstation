@@ -91,7 +91,11 @@ const tsSuites = [
   'src/common/hardHit.test.ts',
   'src/server/groups/hardHitSpeed.integration.test.ts',
   'src/server/groups/publicSummary.integration.test.ts',
-  'src/server/routes/seasons.integration.test.ts'
+  'src/server/routes/seasons.integration.test.ts',
+  // A finished build tells the game's viewers.
+  'src/common/gameSocket.test.ts',
+  'src/server/socket/fanout.integration.test.ts',
+  'src/server/statsBuilder/main.integration.test.ts'
 ]
 
 /** The `.test.tsx` suites, each bundled alone. */
