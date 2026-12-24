@@ -336,8 +336,10 @@ describe('signing in on a phone browser', function () {
    * The sign-in form in a phone's browser, signed out: Safari's fields by
    * their labels, Chrome's where they are drawn. Each typing goes to the
    * field the last tap focused, and the form sends from the keyboard or
-   * its button. `keepsFirstKey`: the empty password field keeps only the
-   * first key of a whole string typed into it, as an iPhone on iOS 27 did.
+   * its button. It opens on the e-mail code, with no password field, until
+   * "Use a password instead" is tapped. `keepsFirstKey`: the empty password
+   * field keeps only the first key of a whole string typed into it, as an
+   * iPhone on iOS 27 did.
    */
   function signInForm(
     platform: 'ios' | 'android',
@@ -347,6 +349,7 @@ describe('signing in on a phone browser', function () {
     const held = { email: '', password: '' }
     let focus: 'address' | 'email' | 'password' | undefined
     let signedIn = false
+    let passwordForm = false
     const send = (): void => {
       signedIn =
         held.email === ACCOUNT.email && held.password === ACCOUNT.password
@@ -372,15 +375,16 @@ describe('signing in on a phone browser', function () {
       openLink: async ({ link }: { link: string }) => {
         steps.push(`openLink ${link}`)
       },
-      hierarchy: async () =>
-        platform === 'ios'
-          ? { children: [{ id: 'E-mail address' }, { id: 'Password' }] }
-          : {
-              children: [300, 400].map(y => ({
-                type: 'android.widget.EditText',
-                bounds: { x: 0, y, width: 300, height: 40 }
-              }))
-            },
+      hierarchy: async () => ({
+        children: ['E-mail address', 'Password']
+          .slice(0, passwordForm ? 2 : 1)
+          .map((name, i) => ({
+            ...(platform === 'ios'
+              ? { type: i === 0 ? 'TextField' : 'SecureTextField', id: name }
+              : { type: 'android.widget.EditText' }),
+            bounds: { x: 0, y: 300 + 100 * i, width: 300, height: 40 }
+          }))
+      }),
       ...(platform === 'ios'
         ? {
             hierarchyRaw: async () =>
@@ -391,6 +395,10 @@ describe('signing in on a phone browser', function () {
       tapOn: async (selector: Record<string, unknown>) => {
         if (selector.text === 'Sign in') {
           send()
+          return
+        }
+        if (selector.text === 'Use a password instead') {
+          passwordForm = true
           return
         }
         const tapped = field(selector)
@@ -423,7 +431,11 @@ describe('signing in on a phone browser', function () {
         if (text === 'Sign in to TeamStation' && !signedIn) return
         throw new Error('not shown')
       },
-      assertNotVisible: async () => {
+      assertNotVisible: async ({ text }: { text?: string }) => {
+        if (text === 'Use a password instead') {
+          if (!passwordForm) throw new Error('still shown')
+          return
+        }
         if (!signedIn) throw new Error('Sign in to TeamStation is shown')
       }
     }
@@ -488,6 +500,116 @@ describe('signing in on a phone browser', function () {
     expect(failure).matches(/^Password never took the text typed into it: /)
     expect(failure).not.contains(ACCOUNT.password)
     expect(signedIn()).equals(false)
+  })
+
+  /** `m`'s page passes over the first `misses` taps on "Use a password instead". */
+  function missesPasswordButton(m: any, misses: number): () => number {
+    const tap = m.tapOn
+    let taps = 0
+    m.tapOn = async (selector: Record<string, unknown>) => {
+      if (selector.text === 'Use a password instead' && ++taps <= misses) return
+      await tap(selector)
+    }
+    return () => taps
+  }
+
+  it('taps for the password form again when the page did not take the tap', async function () {
+    const { m, signedIn } = signInForm('ios')
+    const taps = missesPasswordButton(m, 1)
+    const failure = await onMockedClock(signInOnPhone(m, ACCOUNT, ORIGIN, true))
+    expect(failure).equals('no failure')
+    expect(taps()).equals(2)
+    expect(signedIn()).equals(true)
+  })
+
+  it("puts Safari's keyboard away before it taps for the password form", async function () {
+    const { m, signedIn } = signInForm('ios')
+    // The keyboard's toolbar takes every tap on the button it covers.
+    const page = m.hierarchy
+    const tap = m.tapOn
+    let keyboard = true
+    m.hierarchy = async () => {
+      const { children } = await page()
+      const toolbar = ['Previous', 'Next', 'Done'].map(id => ({ id }))
+      return { children: [...children, ...(keyboard ? toolbar : [])] }
+    }
+    m.tapOn = async (selector: Record<string, unknown>) => {
+      if (selector.id === 'Done') keyboard = false
+      else if (selector.text !== 'Use a password instead' || !keyboard)
+        await tap(selector)
+    }
+    const failure = await onMockedClock(signInOnPhone(m, ACCOUNT, ORIGIN, true))
+    expect(failure).equals('no failure')
+    expect(signedIn()).equals(true)
+  })
+
+  it('types nothing when the password form never opens', async function () {
+    const { m, steps } = signInForm('ios')
+    missesPasswordButton(m, 3)
+    const failure = await onMockedClock(signInOnPhone(m, ACCOUNT, ORIGIN, true))
+    expect(failure).equals(
+      'the password form did not open after 3 taps on "Use a password instead"'
+    )
+    expect(steps.filter(step => step.startsWith('type '))).deep.equals([])
+  })
+
+  it("types nothing when the button is out of view and the form is still the code's, and says why the tap failed", async function () {
+    const { m, steps } = signInForm('ios')
+    const tap = m.tapOn
+    m.tapOn = async (selector: Record<string, unknown>) => {
+      if (selector.text === 'Use a password instead')
+        throw new Error('Element not found: Use a password instead')
+      await tap(selector)
+    }
+    // Out of view, the button is "not visible" though the form never turned.
+    m.assertNotVisible = async () => undefined
+    const failure = await onMockedClock(signInOnPhone(m, ACCOUNT, ORIGIN, true))
+    expect(failure).equals(
+      'the password form did not open after 3 taps on "Use a password instead": Element not found: Use a password instead'
+    )
+    expect(steps.filter(step => step.startsWith('type '))).deep.equals([])
+  })
+
+  it("fails with the device's own error when it cannot be asked for the password form", async function () {
+    for (const platform of ['ios', 'android'] as const) {
+      const { m, steps } = signInForm(platform)
+      const tap = m.tapOn
+      let lost = false
+      const page = m.hierarchy
+      m.tapOn = async (selector: Record<string, unknown>) => {
+        if (selector.text === 'Use a password instead') lost = true
+        if (lost) throw new Error('the device is gone')
+        await tap(selector)
+      }
+      m.hierarchy = async () => {
+        if (lost) throw new Error('no tree')
+        return await page()
+      }
+      const failure = await onMockedClock(
+        signInOnPhone(m, ACCOUNT, ORIGIN, platform === 'ios')
+      )
+      expect(failure).equals(
+        'the password form did not open after 3 taps on "Use a password instead": the device is gone'
+      )
+      expect(steps.filter(step => step.startsWith('type '))).deep.equals([])
+    }
+  })
+
+  it('goes on when the page took the first tap late, though the button is gone for the second', async function () {
+    const { m, signedIn } = signInForm('ios')
+    const tap = m.tapOn
+    let taps = 0
+    m.tapOn = async (selector: Record<string, unknown>) => {
+      if (selector.text !== 'Use a password instead') await tap(selector)
+      else if (++taps === 2) {
+        await tap(selector)
+        throw new Error('Element not found: Use a password instead')
+      }
+    }
+    const failure = await onMockedClock(signInOnPhone(m, ACCOUNT, ORIGIN, true))
+    expect(failure).equals('no failure')
+    expect(taps).equals(2)
+    expect(signedIn()).equals(true)
   })
 
   it("keeps Chrome's sign-in as it was: each field tapped where it is drawn and typed whole", async function () {
