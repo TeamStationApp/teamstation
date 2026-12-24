@@ -533,12 +533,30 @@ describe('GameHeroCard', function () {
         }
       })
 
+    /** The room it keeps, in its own font's line, and the star itself. */
+    const STAR = '\u00a0★\u00a0★'
+
+    it('draws one star, on the baseline of the gap before it', async function () {
+      const container = await show(final)
+      const home = container.querySelectorAll<HTMLElement>(
+        '[data-testid="game-hero-star"]'
+      )[1]
+      const drawn = [...home.querySelectorAll<HTMLElement>('*')].filter(
+        node =>
+          node.children.length === 0 && getComputedStyle(node).opacity !== '0'
+      )
+      expect(drawn.map(node => node.textContent)).deep.equals(['\u00a0', '★'])
+      expect(getComputedStyle(drawn[0].parentElement!).alignItems).equals(
+        'baseline'
+      )
+    })
+
     it('fades the star in its slot, says it with the name, and eases the score to its colour', async function () {
       const container = await show(final)
       const [away, home] = container.querySelectorAll<HTMLElement>(
         '[data-testid="game-hero-star"]'
       )
-      expect([away.textContent, home.textContent]).deep.equals(['', ' ★'])
+      expect([away.textContent, home.textContent]).deep.equals(['', STAR])
       expect(
         leaf(container, 'Amber Gardens')!.getAttribute('aria-label')
       ).equals('Amber Gardens ★')
@@ -552,7 +570,7 @@ describe('GameHeroCard', function () {
         getComputedStyle(score).color.replace(/\s|rgba?|,1\)|\)|\(/g, '')
       expect(drawn()).equals(color(tsBallpark.activeColor))
       await show(open)
-      expect(home.textContent).equals(' ★')
+      expect(home.textContent).equals(STAR)
       expect(
         leaf(container, 'Amber Gardens')!.getAttribute('aria-label')
       ).equals(null)
@@ -562,7 +580,7 @@ describe('GameHeroCard', function () {
       expect(leaf(container, '14')).equals(score)
       await show(final)
       await wait(300)
-      expect(home.textContent).equals(' ★')
+      expect(home.textContent).equals(STAR)
       expect(drawn()).equals(color(tsBallpark.activeColor))
     })
 
@@ -577,7 +595,7 @@ describe('GameHeroCard', function () {
         const star = host!.querySelectorAll<HTMLElement>(
           '[data-testid="game-hero-star"]'
         )[1]
-        expect(star.textContent).equals(' ★')
+        expect(star.textContent).equals(STAR)
         const leaving = star.querySelector<HTMLElement>('[aria-hidden="true"]')!
         const held = getComputedStyle(leaving)
         expect([held.left, held.right]).deep.equals(

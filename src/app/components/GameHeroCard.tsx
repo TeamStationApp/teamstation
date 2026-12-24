@@ -542,12 +542,10 @@ function ScoreLine(props: {
         id={won ? 'star' : null}
         pinned={alignEnd && reduced ? 'end' : 'start'}
         room={STAR_ROOM_REM}
+        style={!stacked && styles.starAcross}
         testID="game-hero-star"
       >
-        {/* Said with the name. */}
-        <Text aria-hidden style={styles.sideName}>
-          {' ★'}
-        </Text>
+        <Star />
       </CrossFade>
     </View>
   )
@@ -588,6 +586,25 @@ function ScoreLine(props: {
       >
         {noteText}
       </CrossFade>
+    </View>
+  )
+}
+
+/**
+ * The winner's star, which is said with the name. The app's font has none, so
+ * it comes from one of the device's, whose taller line has its baseline lower
+ * than the name's. A star that is not seen keeps the room of that line, and
+ * the one that is stands on the baseline of a gap in the name's font.
+ */
+function Star(): React.ReactElement {
+  const styles = getStyles(useTheme())
+  return (
+    <View aria-hidden>
+      <Text style={[styles.sideName, styles.starRoom]}>{'\u00a0★'}</Text>
+      <View style={styles.starLine}>
+        <Text style={styles.sideName}>{'\u00a0'}</Text>
+        <Text style={[styles.sideName, styles.star]}>★</Text>
+      </View>
     </View>
   )
 }
@@ -799,6 +816,27 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   sideNameBox: {
     flexShrink: 1
+  },
+  // Beside the mark the name stands in the middle of the row, so the star's
+  // taller line must not count, or the name would move as the star came.
+  starAcross: {
+    marginBottom: -theme.rem(1)
+  },
+  starRoom: {
+    opacity: 0
+  },
+  starLine: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    flexDirection: 'row',
+    alignItems: 'baseline'
+  },
+  // Out of the way of the gap, which is then the first in its line and stays
+  // where the name's line starts.
+  star: {
+    flexShrink: 0,
+    marginTop: -theme.rem(1)
   },
   // Stacked, one side per line, and a style of its own rather than `side`
   // with overrides. `flex: 1` is a basis of 0, and React Native keeps that

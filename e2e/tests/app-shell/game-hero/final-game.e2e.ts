@@ -22,6 +22,7 @@ import {
   type Accepts,
   comesTo,
   crossSections,
+  expectNamesStill,
   has,
   type HeroSays,
   heroSays,
@@ -29,7 +30,8 @@ import {
   rightEdgeDrift,
   sectionOn,
   watchChange,
-  type Watched
+  type Watched,
+  watchNames
 } from '../../../rigs/app-shell/heroMotion'
 import { latestShown, pagePosition } from '../../../rigs/plays/playsApp'
 import { apiAs } from '../../../rigs/scoring/phoneScorer'
@@ -226,6 +228,14 @@ class OpenGame {
         }
       })
     )
+    const names = await Promise.all(
+      this.viewers.map(async ({ name, session: { page } }) => ({
+        name,
+        // One it says now is one it lost, or keeps.
+        starred: (await heroSays(page))?.star != null,
+        stop: await watchNames(page)
+      }))
+    )
     const reports = await watchChange(
       `${this.label} ${step}`,
       watched,
@@ -243,6 +253,12 @@ class OpenGame {
       },
       { accepts: more.accepts, faults: this.faults }
     )
+    for (const { name, starred, stop } of names)
+      expectNamesStill(
+        `${this.label} ${step}: ${name}`,
+        await stop(),
+        starred || says[name].star != null
+      )
     const { leaving } = more
     if (leaving != null)
       for (const [name, report] of reports)
@@ -1010,6 +1026,7 @@ export default defineHarness({
             async () => await heroSays(page),
             final(false, 'home', false)
           )
+          const names = await watchNames(page)
           const reports = await watchChange(
             `home ${window.name}`,
             [
@@ -1044,6 +1061,7 @@ export default defineHarness({
               ]
             }
           )
+          expectNamesStill(`home ${window.name}`, await names(), true)
           expect(rightEdgeDrift(reports.get('member')!, 'FINAL')).at.most(1)
           await ctx.checkpoint(`home-${window.name}`, {
             expect: [{ text: 'live' }]

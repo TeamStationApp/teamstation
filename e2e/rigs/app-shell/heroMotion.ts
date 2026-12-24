@@ -50,7 +50,7 @@ export async function heroSays(page: Page): Promise<HeroSays | null> {
     const buttons = test => Array.from(document.querySelectorAll('[data-testid="' + test + '"] [role="button"]')).map(text);
     const scores = Array.from(card.querySelectorAll('div'))
       .filter(node => node.children.length === 0 && /^(\\d+|–)$/.test(text(node)));
-    const starred = stars.findIndex(node => text(node) === '★');
+    const starred = stars.findIndex(node => text(node).includes('★'));
     return {
       actions: buttons('game-hero-actions'),
       replay: buttons('game-hero-replay-row').join(),
@@ -216,6 +216,79 @@ export function rightEdgeDrift(report: MotionReport, text: string): number {
         )
   }
   return drift
+}
+
+/** What `watchNames` saw of the two names of a hero, in px. */
+export interface NamesSeen {
+  /** Whether a star was drawn at any time. */
+  starred: boolean
+  /** The furthest a star's baseline was from its name's. */
+  apart: number
+  /** The furthest a name went up or down from where it first stood in its row. */
+  moved: number
+}
+
+/**
+ * Reads the first hero's two names and their stars in every frame, until the
+ * function it answers is called. The name and its star are in one font and
+ * size, whose text boxes a browser measures by that font alone, whichever font
+ * draws the star: their tops are as far apart as their baselines.
+ */
+export async function watchNames(
+  page: Page
+): Promise<() => Promise<NamesSeen>> {
+  await page.evaluate(`(() => {
+    const seen = { starred: false, apart: 0, moved: 0 };
+    const first = [];
+    window.__names = { seen, on: true };
+    const lineTop = node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const [line] = range.getClientRects();
+      return line === undefined ? null : line.top;
+    };
+    const drawn = (node, star) => {
+      for (let up = node; up !== star; up = up.parentElement)
+        if (Number(getComputedStyle(up).opacity) === 0) return false;
+      return true;
+    };
+    const look = () => {
+      if (!window.__names.on) return;
+      const stars = Array.from(document.querySelectorAll('[data-testid="game-hero-star"]')).slice(0, 2);
+      stars.forEach((star, index) => {
+        const name = star.previousElementSibling;
+        // Where it stood, on its way out with Reduce Motion on.
+        if (getComputedStyle(name).transform !== 'none') return;
+        const top = lineTop(name);
+        if (top === null) return;
+        const place = top - star.parentElement.parentElement.getBoundingClientRect().top;
+        first[index] ??= place;
+        seen.moved = Math.max(seen.moved, Math.abs(place - first[index]));
+        for (const mark of star.querySelectorAll('*')) {
+          if (mark.children.length > 0 || !mark.textContent.includes('★') || !drawn(mark, star)) continue;
+          seen.starred = true;
+          seen.apart = Math.max(seen.apart, Math.abs(lineTop(mark) - top));
+        }
+      });
+      requestAnimationFrame(look);
+    };
+    look();
+  })()`)
+  return async () =>
+    (await page.evaluate(
+      `(() => { window.__names.on = false; return window.__names.seen; })()`
+    )) as NamesSeen
+}
+
+/** Fails if a name moved up or down, or was off its star's baseline, in any frame. */
+export function expectNamesStill(
+  what: string,
+  { starred, apart, moved }: NamesSeen,
+  star: boolean
+): void {
+  if (star) expect(starred, `${what}: a star was drawn`).equals(true)
+  expect(apart, `${what}: a star off its name's baseline`).at.most(1)
+  expect(moved, `${what}: a name moved up or down`).at.most(1)
 }
 
 /** Opens the game's `label` section from its pill. */

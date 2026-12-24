@@ -186,7 +186,7 @@ describe('HomeScreen', function () {
         .map(node => node.textContent)
         .join('')
     expect(leaf(container, 'FINAL')).not.equals(undefined)
-    expect(star()).equals(' ★')
+    expect(star()).includes('★')
     game = { ...final, status: 'inProgress', isGameLive: true }
     await notices.notify()
     await settle()
@@ -197,7 +197,7 @@ describe('HomeScreen', function () {
     await notices.notify()
     await settle()
     expect(leaf(container, 'FINAL')).not.equals(undefined)
-    expect(star()).equals(' ★')
+    expect(star()).includes('★')
     // The same card throughout, so what changed eased in its place.
     expect(leaf(container, 'Amber Gardens')).equals(name)
   })
