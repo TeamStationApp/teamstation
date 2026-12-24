@@ -198,6 +198,20 @@ describe('a cross-fade', function () {
     expect(node('Beta')).equals(undefined)
   })
 
+  it('starts its fades at the first frame that draws them, so a render that holds the page up costs them nothing', async function () {
+    await render('a', 'Alpha')
+    await render('b', 'Beta')
+    // Longer than either fade, before the page's next frame.
+    const until = Date.now() + 200
+    while (Date.now() < until);
+    await wait(20)
+    expect(copyOf(node('Alpha')!).opacity).greaterThan(0.5)
+    expect(copyOf(node('Beta')!).opacity).lessThan(0.5)
+    await wait(300)
+    expect(node('Alpha')).equals(undefined)
+    expect(copyOf(node('Beta')!).opacity).equals(1)
+  })
+
   it('fades the old copy out in its box, though a frame moves the box right after the swap', async function () {
     // Where the box stands on screen: a card above it that grows moves it.
     let top = 100
