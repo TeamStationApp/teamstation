@@ -35,6 +35,7 @@
 - changed: Test infrastructure: the last legacy end-to-end rigs are gone, so `e2e validate --strict` passes with no problems; the stacked-layout spec measures the board through Mason, and the sponsor reel is encoded with the FFmpeg the runner hands over
 - added: A division's schedule and stats include its teams' games filed in another division of the same season.
 - fixed: A live game's box score, on the game's page and on Coach Game, shows the last of a quick run of plays within a few seconds, with nothing more scored: it is read when the game's figures are built, not as each play arrives
+- fixed: A live game's box score fades its tables and key over when the game's rules change their columns, as at a softball game's first pitch, rather than jumping, and a table scrolled sideways stays where it was
 - fixed: A box score's division batting average and the Player screen a name opens read the same division: in a game between teams of two divisions of a season, each side's own. A team's page reads its stats and standings in the division its newest game counts in for it.
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
 - changed: Builds: a commit no longer runs lint, typecheck and the tests on the computer making it; the pre-commit hook accepts a commit whose tree the commit gate has passed on a test machine, and otherwise refuses it and names the gate to run; a contributor without the gate commits with `TS_NO_COMMIT_GATE=1` and CI checks the pull request

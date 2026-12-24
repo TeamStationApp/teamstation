@@ -17,7 +17,11 @@ import {
   type TeamLine,
   TeamStationClient
 } from '../../common/api'
-import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
+import {
+  BASEBALL_STAT_FLAGS,
+  type StatFlags,
+  statFlagsOf
+} from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { drawnFade, fadeDone } from '../../test/drawnFade'
 import { layoutAbove, motionAbove, propsAbove } from '../../test/fiberProps'
@@ -1446,6 +1450,225 @@ describe('the box score as the game moves on', function () {
     await draw({ game: gameWith([1, 0], [0]) })
     await layOut(innings(), 80)
     expect(innings().scrollLeft).equals(0)
+  })
+
+  describe('when the game’s rules change its columns', function () {
+    const SLOWPITCH = statFlagsOf({
+      hitBatter: 'ballOrStrike',
+      infraction: 'illegalPitch',
+      stealing: false,
+      bunting: false,
+      wildPitchPassedBall: false,
+      homeRunLimit: 5
+    })
+    const reliever = (teamId: string, id: number, name: string): PitchingRow =>
+      asPitchingRow({
+        ...BLAIR,
+        userId: userIdOfGumbo(id),
+        gumboId: id,
+        shortName: name,
+        teamId
+      })
+    /** Two sides who have each batted and pitched. */
+    const both: BoxScoreData = {
+      ...full,
+      pitching: [...full.pitching, reliever('home', 4, 'Drew P')]
+    }
+    /** The four tables by their Reveals, with a name in each. */
+    const TABLES = {
+      'box-batting-away': 'Alex L',
+      'box-batting-home': 'Casey M',
+      'box-pitching-away': 'Blair',
+      'box-pitching-home': 'Drew P'
+    }
+    const ids = Object.keys(TABLES) as Array<keyof typeof TABLES>
+    const drawn = (id: string): HTMLElement[] =>
+      Array.from(
+        at(id)!.querySelectorAll<HTMLElement>('[data-testid="frozen-figures"]')
+      ).map(figures => figures.parentElement!)
+    const keys = (): HTMLElement[] =>
+      Array.from(
+        host!.querySelectorAll<HTMLElement>('[data-testid="box-stats-key"]')
+      )
+    const head = (id: keyof typeof TABLES): string[] =>
+      rowAcross(at(id)!, TABLES[id], 0)
+    const under = (flags: StatFlags, box = both): BoxScoreData => ({
+      ...box,
+      statFlags: flags
+    })
+    /**
+     * Draws `props`, checking in the commit that swaps them that each table
+     * and the key stand twice: the old out of the flow, about to fade out,
+     * and the new.
+     */
+    async function crosses(
+      props: Partial<React.ComponentProps<typeof BoxScore>>
+    ): Promise<void> {
+      const old = [...ids.map(id => drawn(id)[0]), keys()[0]]
+      let crossed = false
+      await draw(props, () => {
+        const now = [...ids.map(drawn), keys()]
+        if (crossed || now.some(copies => copies.length !== 2)) return
+        crossed = true
+        now.forEach((copies, index) => {
+          expect(copies).includes(old[index])
+          const going = crossOf(old[index])
+          expect(going.exiting).instanceOf(FadeOut)
+          expect(going.style).deep.include({ position: 'absolute' })
+        })
+      })
+      expect(crossed, 'both copies stood').equals(true)
+      const now = [...ids.map(drawn), keys()]
+      now.forEach((copies, index) => {
+        expect(copies).has.length(1)
+        expect(copies[0]).not.equals(old[index])
+        expect(old[index].isConnected).equals(false)
+        expect(crossOf(copies[0]).entering).equals(FADE_IN)
+      })
+    }
+    /** The props of the copy of a cross-fade that `node` stands in. */
+    const crossOf = (
+      node: HTMLElement
+    ): ReturnType<typeof motionAbove>['props'] => motionAbove(node).props
+
+    for (const reduced of [false, true])
+      it(`cross-fades each table and the key, there and back${reduced ? ', with Reduce Motion on too' : ''}`, async function () {
+        await prefer(reduced)
+        await draw({ box: under(BASEBALL_STAT_FLAGS) })
+        const tables = at('box-tables')
+        const line = lineScore()
+        for (const id of ids) {
+          expect(head(id)).includes('HBP').and.not.includes('ILP')
+          expect(crossOf(drawn(id)[0]).entering).equals(undefined)
+        }
+        await crosses({ box: under(SLOWPITCH) })
+        for (const id of ids) expect(head(id)).not.includes('HBP')
+        expect(head('box-pitching-away')).includes('ILP')
+        expect(keys()[0].textContent)
+          .includes('ILP - Illegal pitches')
+          .and.not.includes('HBP')
+        // Rules released by an undo go the same way.
+        await crosses({ box: under(BASEBALL_STAT_FLAGS) })
+        for (const id of ids) expect(head(id)).includes('HBP')
+        // Nothing around them is drawn anew, nor moves.
+        expect(at('box-tables')).equals(tables)
+        expect(lineScore()).equals(line)
+        for (const id of ids) {
+          expect(at(id)!.style.height).oneOf(['', 'auto'])
+          expect(opacityOf(at(id)!)).equals(1)
+        }
+      })
+
+    it('cross-fades the key alone when only what a label means changes', async function () {
+      await prefer(false)
+      await draw({ box: under(BASEBALL_STAT_FLAGS) })
+      const old = ids.map(id => drawn(id)[0])
+      const [key] = keys()
+      await draw({ box: under({ ...BASEBALL_STAT_FLAGS, homeRunLimit: true }) })
+      expect(ids.map(id => drawn(id)[0])).deep.equals(old)
+      expect(keys()).has.length(1)
+      expect(keys()[0]).not.equals(key)
+      expect(keys()[0].textContent).includes('a home run over the limit')
+    })
+
+    it('keeps each table, and its row motion, as a batter and a pitcher join under the same rules', async function () {
+      await prefer(false)
+      await draw({ box: under(SLOWPITCH) })
+      const old = ids.map(id => drawn(id)[0])
+      const [key] = keys()
+      await draw({
+        box: under(SLOWPITCH, {
+          ...both,
+          batting: [...both.batting, batter(6, 'Remy B', 'away', 1)],
+          pitching: [...both.pitching, reliever('home', 5, 'Sky R')]
+        })
+      })
+      expect(ids.map(id => drawn(id)[0])).deep.equals(old)
+      expect(keys()).deep.equals([key])
+      for (const name of ['Remy B', 'Sky R']) {
+        const [joined] = frozen(host!, name)
+        expect(motionAbove(joined).props.entering, name).equals(FADE_IN)
+        expect(motionAbove(joined).props.exiting, name).instanceOf(FadeOut)
+      }
+      expect(
+        layoutAbove(frozen(at('box-batting-away')!, 'Totals')[0])
+      ).not.equals(undefined)
+    })
+
+    it('leaves no row fading over the page when rows and columns change together', async function () {
+      await prefer(false)
+      // jsdom lays out nothing; the web's fading copies go in the parent.
+      const proto = window.HTMLElement.prototype
+      const old = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
+      Object.defineProperty(proto, 'offsetParent', {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.parentElement
+        }
+      })
+      try {
+        await draw({ box: under(BASEBALL_STAT_FLAGS) })
+        await wait(50)
+        await draw({
+          box: under(SLOWPITCH, {
+            ...both,
+            batting: [batter(6, 'Remy B', 'away', 1), both.batting[1]]
+          })
+        })
+        // The old table fades out whole: no row of it does so by itself,
+        // and none of the new one's comes in by itself.
+        const batting = at('box-batting-away')!
+        const [remy] = frozen(batting, 'Remy B')
+        const row = tableOf(remy).names.find(each => each.contains(remy))!
+        expect(motionAbove(row).props.entering).equals(undefined)
+        const leaving = frozen(batting, 'Alex L')
+        expect(leaving.length).most(1)
+        for (const cell of leaving)
+          expect(tableOf(cell).names.map(each => each.textContent)).deep.equals(
+            ['Player', 'Alex L', 'Totals']
+          )
+        await wait(400)
+        expect(host!.textContent).not.includes('Alex L')
+        for (const id of ids) expect(drawn(id)).has.length(1)
+        expect(keys()).has.length(1)
+      } finally {
+        Object.defineProperty(proto, 'offsetParent', old)
+      }
+    })
+
+    it('scrolls each new table to where its own old one stood, and those of a box just opened to their start', async function () {
+      await prefer(false)
+      const figures = (id: string): HTMLElement =>
+        drawn(id)[0].querySelector<HTMLElement>(
+          '[data-testid="frozen-figures"]'
+        )!
+      const places = { 'box-batting-home': 60, 'box-pitching-away': 120 }
+      const across = (): number[] => ids.map(id => figures(id).scrollLeft)
+      const layAll = async (): Promise<void> => {
+        for (const id of ids) await layOut(figures(id), 80)
+      }
+      await draw({ box: under(BASEBALL_STAT_FLAGS) })
+      await layAll()
+      expect(across()).deep.equals([0, 0, 0, 0])
+      await act(async () => {
+        for (const [id, left] of Object.entries(places)) {
+          figures(id).scrollLeft = left
+          figures(id).dispatchEvent(new window.Event('scroll'))
+        }
+        await new Promise(resolve => setTimeout(resolve, 150))
+      })
+      await draw({ box: under(SLOWPITCH) })
+      await layAll()
+      expect(across()).deep.equals([0, 60, 120, 0])
+      await act(async () => {
+        root!.unmount()
+      })
+      root = undefined
+      host!.remove()
+      await draw({ box: under(SLOWPITCH) })
+      await layAll()
+      expect(across()).deep.equals([0, 0, 0, 0])
+    })
   })
 
   it('keeps a non-member’s line score when he becomes a member, his message fading once the box is there', async function () {
