@@ -190,6 +190,20 @@ function setup() {
   const client = {
     baseUrl: 'https://example.test/api/v1',
     assessments: api,
+    seasons: async () => ({
+      seasons: [
+        {
+          id: 'fall',
+          name: 'Fall',
+          startsOn: '2031-09-01',
+          endsOn: '2031-11-30',
+          timezone: 'UTC',
+          leagueId: 'league',
+          divisions: []
+        }
+      ],
+      more: false
+    }),
     // Draft setup's Add teams reads the draft team search.
     drafts: { teams: async () => await api.teams() },
     group: async () => ({
@@ -527,9 +541,17 @@ describe('league assessment management', () => {
     await click('Create assessment')
     expect(stackGap('Assessment name', 'Create')).eq('16px')
     await changeField('Assessment name', 'Sunday skills')
+    // An assessment needs a season, chosen on a page over the dialog.
+    expect(button('Create').getAttribute('aria-disabled')).eq('true')
+    await click('Season, Choose a season')
+    await click('Fall')
+    expect(button('Season, Fall')).not.eq(null)
     await click('Create')
     expect(f.calls[0][0]).eq('create')
-    expect(f.calls[0][1][1]).deep.include({ name: 'Sunday skills' })
+    expect(f.calls[0][1][1]).deep.include({
+      name: 'Sunday skills',
+      seasonId: 'fall'
+    })
     expect(f.opens).deep.eq([['new', 'overview']])
     await close!()
     await f.mount('overview')
@@ -537,7 +559,9 @@ describe('league assessment management', () => {
     await click('Create')
     expect(f.calls.at(-1)?.[1][1]).deep.include({
       name: 'Saturday tryouts copy',
-      copyFrom: 'sat'
+      copyFrom: 'sat',
+      // Its own season, until another is chosen.
+      seasonId: 'season'
     })
   })
 
@@ -1780,7 +1804,7 @@ describe('adding league players and assessors', () => {
       <PoolSearch
         client={f.client}
         leagueId="league"
-        divisionId="division"
+        seasonId="season"
         role="team"
         selected={[{ id: 'comets', name: 'Comets' }]}
         removable={false}
@@ -2021,7 +2045,7 @@ describe('adding league players and assessors', () => {
         <PoolSearch
           client={f.client}
           leagueId="league"
-          divisionId="division"
+          seasonId="season"
           role="team"
           selected={[]}
           onBack={() => {}}
@@ -2444,6 +2468,8 @@ describe('reviewed enrollment in the league player pool', () => {
       show(true)
     })
     expect(text()).contains('Access removed')
+    // What it showed fades out, and is then gone.
+    await pause(600)
     expect(text()).not.contains('Ted Williams')
     expect(text()).not.contains('Clean throw')
   })

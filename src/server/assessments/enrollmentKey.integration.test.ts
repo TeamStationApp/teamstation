@@ -3,7 +3,11 @@ import { describe, it } from 'mocha'
 
 import { type ApiKeyPermission, asApiKey } from '../../common/apiKeys'
 import type { EnrollmentReview } from '../../common/assessmentEnrollment'
-import { groupFixture } from '../../test/groupFixtures'
+import {
+  DEMO_SEASON,
+  groupFixture,
+  seasonOfLeagueA
+} from '../../test/groupFixtures'
 import { apiKeyRoutes } from '../routes/apiKeys'
 
 describe('personal API keys for league registration', function () {
@@ -16,6 +20,7 @@ describe('personal API keys for league registration', function () {
       )
     })
     try {
+      await seasonOfLeagueA(f)
       const key = async (
         person: number,
         permissions: ApiKeyPermission[]
@@ -38,7 +43,11 @@ describe('personal API keys for league registration', function () {
           await f.h.request(
             'POST',
             collection,
-            { id: 'registration-key', name: 'Registrations' },
+            {
+              id: 'registration-key',
+              name: 'Registrations',
+              seasonId: DEMO_SEASON
+            },
             write
           )
         ).status

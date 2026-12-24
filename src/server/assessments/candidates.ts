@@ -13,6 +13,7 @@ import { lockKeysShared } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { requireGroupAdmin } from '../groups/rights'
+import { adminReadsInFull } from '../seasons/players'
 import { shortNamesOf } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
 import { shownMatches } from '../users/rosterCandidates'
@@ -34,7 +35,7 @@ function parameter(query: Query, name: string): string | undefined {
 
 interface Filter {
   leagueId: string
-  division?: string
+  season?: string
   role?: string
   sourceTeam?: string
   sourceDivision?: string
@@ -44,7 +45,7 @@ interface Filter {
 }
 export function selectionQuery(query: Query, teams: boolean): Filter {
   const allowed = teams
-    ? ['draftLeague', 'division', 'q', 'after', 'limit']
+    ? ['draftLeague', 'season', 'q', 'after', 'limit']
     : [
         'poolLeague',
         'poolRole',
@@ -59,15 +60,15 @@ export function selectionQuery(query: Query, teams: boolean): Filter {
       'Pool search cannot be combined with other collection filters'
     )
   const leagueId = parameter(query, teams ? 'draftLeague' : 'poolLeague')
-  const division = parameter(query, 'division')
+  const season = parameter(query, 'season')
   const role = parameter(query, 'poolRole')
   if (
     leagueId == null ||
-    (teams ? division == null : role !== 'player' && role !== 'assessor')
+    (teams ? season == null : role !== 'player' && role !== 'assessor')
   )
     throw badRequest(
       teams
-        ? 'draftLeague requires one division'
+        ? 'draftLeague requires one season'
         : 'poolLeague requires poolRole=player or assessor'
     )
   const sourceTeam = parameter(query, 'sourceTeam')
@@ -79,7 +80,7 @@ export function selectionQuery(query: Query, teams: boolean): Filter {
     throw badRequest('limit must be 1 to 100')
   return {
     leagueId,
-    division,
+    season,
     role,
     sourceTeam,
     sourceDivision,
@@ -89,14 +90,17 @@ export function selectionQuery(query: Query, teams: boolean): Filter {
   }
 }
 
-/** Share the league and division eligibility test between discovery and the draft setup write. */
+/**
+ * Whether `teams` may draft in the season: active in any division of it. The
+ * one test for draft setup's Add teams, its write, and every later read.
+ */
 export function draftTeamEligible(
   leagueId: string,
-  divisionId: string | RawBuilder<string>
+  seasonId: string | RawBuilder<string>
 ): RawBuilder<boolean> {
   return sql<boolean>`teams.kind='full' and teams.merged_into is null and exists (
     select 1 from division_teams st join divisions s on s.id = st.division_id
-    where st.team_id = teams.id and st.active and s.id = ${divisionId} and s.league_id = ${leagueId}
+    where st.team_id = teams.id and st.active and s.season_id = ${seasonId} and s.league_id = ${leagueId}
       and (teams.league_id = ${leagueId} or exists (
         select 1 from division_team_parents p where p.team_id=teams.id and p.division_id=s.id)))`
 }
@@ -113,19 +117,19 @@ export async function draftTeamCandidates(
   actor: Actor,
   query: Query
 ): Promise<PoolCandidatePage> {
-  const { leagueId, division, q, after, limit } = selectionQuery(query, true)
+  const { leagueId, season, q, after, limit } = selectionQuery(query, true)
   await requireGroupAdmin(db, actor, { kind: 'league', id: leagueId })
   const record = await db
-    .selectFrom('divisions')
+    .selectFrom('seasons')
     .select('id')
-    .where('id', '=', division!)
+    .where('id', '=', season!)
     .where('league_id', '=', leagueId)
     .executeTakeFirst()
   if (record == null) throw notFound()
   const rows = await db
     .selectFrom('teams')
     .select(['id', 'name'])
-    .where(draftTeamEligible(leagueId, division!))
+    .where(draftTeamEligible(leagueId, season!))
     .$if(after != null, b => b.where('id', '>', after!))
     .where(sql<boolean>`strpos(lower(teams.name), ${q}) > 0`)
     .orderBy('id')
@@ -228,7 +232,8 @@ export async function assessmentCandidates(
     db,
     inspected.map(r => r.id),
     {
-      reader: readerOf(actor)
+      reader: readerOf(actor),
+      ...(f.role === 'player' && { readsFull: adminReadsInFull })
     }
   )
   const words = wordsOf(f.q)
@@ -294,7 +299,10 @@ export async function registrationMatches(
   if (rows.length > budget)
     throw badRequest('Too many matches. Choose a player from the pool search.')
   const ids = rows.map(row => row.id)
-  const names = await shortNamesOf(db, ids, { reader: readerOf(actor) })
+  const names = await shortNamesOf(db, ids, {
+    reader: readerOf(actor),
+    readsFull: adminReadsInFull
+  })
   const matched = partial
     ? ids.filter(id => names.get(id)?.toLowerCase() === entered.toLowerCase())
     : ids

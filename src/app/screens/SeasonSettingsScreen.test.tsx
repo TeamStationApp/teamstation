@@ -205,9 +205,12 @@ describe('Season settings', () => {
     // One tap only asks; Cancel deletes nothing.
     await press('Delete season')
     expect(text()).includes('Delete Spring 2027?')
+    expect(text()).includes('the players added to it go with it')
     expect(text()).includes('This cannot be undone.')
     expect(f.calls).deep.equals([])
     await press('Cancel')
+    // The sheet slides back down before it goes.
+    await settle(500)
     expect(text()).not.includes('Delete Spring 2027?')
     expect(f.calls).deep.equals([])
     // A refusal is said in the confirmation, which stays to try again.
@@ -273,11 +276,15 @@ describe('Season settings', () => {
     f.fail.read = true
     await showAgain(f)
     expect(text()).includes('No such season')
+    // The form fades out under it, and is then gone.
+    await settle(500)
     expect(nameField()).equals(null)
     expect(button('Delete season')).equals(undefined)
     f.fail.read = false
     await press('Retry season')
     expect(nameField()?.value).equals('Spring 2027')
+    // The line above the form closes as the form fades in.
+    await settle(500)
     expect(text()).not.includes('No such season')
   })
 })

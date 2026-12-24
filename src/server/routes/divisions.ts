@@ -933,6 +933,14 @@ export function valuesAmong<T extends string>(
   return values as T[] | undefined
 }
 
+/** The `season` filter of a league's assessments and drafts: one id, or none. */
+export function seasonAsked(asked: unknown): string | undefined {
+  if (asked === undefined) return undefined
+  if (typeof asked !== 'string' || asked === '')
+    throw badRequest('season must be one season id')
+  return asked
+}
+
 /** The `externalId` filter of `GET /events`, `GET /users` and `GET /teams`. */
 export function externalIdsAsked(asked: unknown): string[] | undefined {
   return valuesAsked(asked, 'externalId')

@@ -23,6 +23,7 @@ import type {
   AssessmentState,
   AssessmentSummary
 } from './leagueAssessments'
+import { asSeasonRef } from './seasons'
 
 type Request = <T>(
   method: string,
@@ -42,6 +43,7 @@ const player = {
 const summary = {
   id: asString,
   leagueId: asString,
+  season: asSeasonRef,
   name: asString,
   state: asLiteral('setup', 'open', 'closed'),
   version: asNumber,
@@ -144,24 +146,37 @@ const collection = (league: string): string =>
   '/leagues/' + enc(league) + '/assessments'
 const record = (league: string, id: string): string =>
   collection(league) + '/' + enc(id)
-/** `?state=a&state=b`, one per state asked for; nothing with none. */
-export function stateQuery(state: readonly string[] | undefined): string {
-  if (state == null || state.length === 0) return ''
-  return '?' + state.map(each => 'state=' + enc(each)).join('&')
+/** What narrows a list of a league's assessments or drafts. */
+export interface ProgramFilter<State extends string> {
+  /** Only those in this season. */
+  season?: string
+  /** Only those in one of these states. */
+  state?: readonly State[]
+}
+/** `?season=s&state=a&state=b`, one state each asked for; nothing with none. */
+export function programQuery({
+  season,
+  state = []
+}: ProgramFilter<string>): string {
+  const asked = [
+    ...(season == null ? [] : ['season=' + enc(season)]),
+    ...state.map(each => 'state=' + enc(each))
+  ]
+  return asked.length === 0 ? '' : '?' + asked.join('&')
 }
 
 // The request cleaners supply each endpoint's return type.
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
 export function leagueAssessmentClient(request: Request) {
   return {
-    /** The league's assessments; with `state`, only those in these states. */
+    /** The league's assessments, or those of them `filter` keeps. */
     list: async (
       league: string,
-      filter: { state?: readonly AssessmentState[] } = {}
+      filter: ProgramFilter<AssessmentState> = {}
     ): Promise<{ canAdmin: boolean; assessments: AssessmentSummary[] }> =>
       await request(
         'GET',
-        collection(league) + stateQuery(filter.state),
+        collection(league) + programQuery(filter),
         asObject({
           canAdmin: asBoolean,
           assessments: asArray(asObject(summary))
@@ -169,7 +184,7 @@ export function leagueAssessmentClient(request: Request) {
       ),
     create: async (
       league: string,
-      data: { id: string; name: string; copyFrom?: string }
+      data: { id: string; seasonId: string; name: string; copyFrom?: string }
     ) =>
       await request(
         'POST',
@@ -324,10 +339,10 @@ export function leagueAssessmentClient(request: Request) {
         '/teams?poolLeague=' + enc(league),
         asArray(asObject({ id: asString, name: asString }))
       ),
-    teams: async (league: string, division: string, query: URLSearchParams) => {
+    teams: async (league: string, season: string, query: URLSearchParams) => {
       const q = new URLSearchParams(query.toString())
       q.set('draftLeague', league)
-      q.set('division', division)
+      q.set('season', season)
       return await request('GET', '/teams?' + q.toString(), page)
     }
   }

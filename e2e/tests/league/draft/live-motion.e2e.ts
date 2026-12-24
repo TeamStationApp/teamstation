@@ -26,6 +26,10 @@ import {
   undoByApi
 } from '../../../rigs/league/draftMotion'
 import { turnIs } from '../../../rigs/league/draftTurn'
+import {
+  PROGRAM_SEASON,
+  programSeason
+} from '../../../rigs/league/programSeason'
 import { insert, newId, stackSql } from '../../../rigs/umpires/seed'
 import { NARROW, signedIn, SMALLEST, WIDE } from '../../../rigs/umpires/session'
 import {
@@ -1173,7 +1177,7 @@ async function cutoffStep(ctx: HarnessContext): Promise<void> {
           run,
           'the cutoff step collapses',
           async () => {
-            answers.set({ divisionYear: null })
+            answers.set({ seasonYear: null })
             await contains(run.web, 'Step 1: Choose players')
             await element(run.web, step, true)
           },
@@ -1198,11 +1202,12 @@ async function cutoffStep(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * The create dialog's form and its division page swap, the dialog's height
- * easing, and a failed create's error grows in and collapses.
+ * The seasons slide up over the create dialog and back down, and a failed
+ * create's error grows in and collapses.
  */
 async function createDialog(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
+  await programSeason(ctx, world)
   await bothModes(
     ctx,
     SPEC,
@@ -1217,28 +1222,13 @@ async function createDialog(ctx: HarnessContext): Promise<void> {
       const run: MotionRun = { ctx, web, reduced, log, file, sweep: null }
       await tap(run, '^Create draft$')
       await element(web, '[data-testid="draft-create-form"]')
-      // The division control reads the division's name when the league has one,
-      // else Choose division: the form's first button.
-      const division = await web.web.evaluate(() => {
-        const form = document.querySelector('[data-testid="draft-create-form"]')
-        const button =
-          form === null ? null : form.querySelector('[role="button"]')
-        return button === null ? '' : String(button.textContent).trim()
+      await eased(run, 'the seasons slide up over the form', async () => {
+        await tap(run, '^Season, Choose a season$')
+        await element(web, '[data-testid="season-choices"]')
       })
-      expect(division, 'the division control').not.eq('')
-      await eased(run, 'the division page swaps in', async () => {
-        await web.m.tapOn({
-          text: '^' + division.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$',
-          timeout: 15000
-        })
-        await element(web, '[data-testid="draft-create-divisions"]')
-        await element(web, '[data-testid="draft-create-form"]', true)
-      })
-      await eased(run, 'the form swaps back', async () => {
-        // The dialog's own Back: the page's header has one too, under it.
-        await tapCss(run, '[data-testid="draft-create-division-back"]')
-        await element(web, '[data-testid="draft-create-form"]')
-        await element(web, '[data-testid="draft-create-divisions"]', true)
+      await eased(run, 'the seasons slide back down', async () => {
+        await tapCss(run, '[data-testid="season-choices-cancel"]')
+        await element(web, '[data-testid="season-choices"]', true)
       })
       // A failed create's error grows the dialog, and the next collapses it.
       const error = '[data-testid="draft-dialog-error"]'
@@ -1247,16 +1237,12 @@ async function createDialog(ctx: HarnessContext): Promise<void> {
         '[data-testid="draft-create-form"] input',
         reduced ? 'Quiet draft' : 'Moving draft'
       )
-      await web.m.tapOn({
-        text: '^' + division.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$',
-        timeout: 15000
-      })
-      await element(web, '[data-testid="draft-create-form"]', true)
+      await tap(run, '^Season, Choose a season$')
       await tapCss(
         run,
-        '[data-testid="draft-create-divisions"] [role="button"]'
+        `[data-testid="season-choices"] [aria-label="${PROGRAM_SEASON}"]`
       )
-      await element(web, '[data-testid="draft-create-divisions"]', true)
+      await element(web, '[data-testid="season-choices"]', true)
       await new Promise(resolve => setTimeout(resolve, 600))
       const creates = await holdRequests(web, '*/drafts', 'POST')
       try {

@@ -77,6 +77,7 @@ function source(
       id,
       name: id,
       leagueId: 'league',
+      season: { id: 'season', name: 'Spring' },
       state,
       version: 1,
       closedAt: null,
