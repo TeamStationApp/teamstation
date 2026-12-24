@@ -88,7 +88,9 @@ async function sideways(
       deviceScaleFactor: 1,
       mobile: false,
       screenWidth,
-      screenHeight
+      screenHeight,
+      // How the phone is held, whichever way up the host's own display is.
+      screenOrientation: { type: 'landscapePrimary', angle: 90 }
     })
     await announceResize(m)
     await page.waitForSelector(cover, { visible: true, timeout: 15000 })
@@ -160,7 +162,8 @@ async function sideways(
     deviceScaleFactor: 1,
     mobile: false,
     screenWidth: 393,
-    screenHeight: 852
+    screenHeight: 852,
+    screenOrientation: { type: 'portraitPrimary', angle: 0 }
   })
   await announceResize(m)
   await page.waitForSelector(cover, { hidden: true, timeout: 15000 })

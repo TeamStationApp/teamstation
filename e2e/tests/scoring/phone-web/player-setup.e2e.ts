@@ -1,3 +1,4 @@
+import { keyboardShowing } from '../../../core/keyboard'
 import { defineHarness } from '../../../core/spec'
 import {
   center,
@@ -17,10 +18,21 @@ async function field(s: PhoneScorer, label: string): Promise<void> {
   await s.touch(center(node.bounds))
 }
 
+/** Waits for Safari's keyboard to be up, or away. */
+async function keyboard(s: PhoneScorer, up: boolean): Promise<void> {
+  for (let read = 0; read < 10; read++) {
+    if ((await keyboardShowing(s.m)) === up) return
+    await new Promise(resolve => setTimeout(resolve, 300))
+  }
+  throw new Error(`The keyboard never ${up ? 'came up' : 'went away'}`)
+}
+
 /**
  * Setting players up from the scoring screen in Safari on an iPhone: the
  * player form focuses its first field, keeps the hands and positions chosen,
- * saves and resets for another, the new player is offered to the lineup
+ * saves and resets for another, typing upright never asks for the phone to be
+ * turned while turning it sideways does and puts the keyboard away with the
+ * text kept, the new player is offered to the lineup
  * until the roster is cancelled, placeholder players are cancelled, added
  * one and then three at a time from the count wheel, the rosters save and
  * undo, and the sheet opens full screen in landscape.
@@ -45,7 +57,7 @@ export default defineHarness({
   services: [],
   apps: [],
   secrets: [],
-  costUsd: 0,
+  costUsd: 0.05,
   minutes: 8,
   guards: [],
   faults: [],
@@ -91,7 +103,35 @@ export default defineHarness({
         await s.tap('Save and Create Another Player')
         await s.visible('^First Name$')
         await s.shot('player-form-reset')
-        await m.hideKeyboard()
+        // Upright, the keyboard leaves the page wider than tall: still no
+        // request to turn the phone.
+        await field(s, 'First Name')
+        for (const key of 'Mookie') {
+          await m.inputText(key)
+          await new Promise(resolve => setTimeout(resolve, 150))
+        }
+        await keyboard(s, true)
+        await s.shot('typed-upright')
+        await s.absent('^Rotate to portrait')
+        // Turned with the keyboard up, it goes away so the words can be read.
+        await s.orient('landscape')
+        await s.visible('^Rotate to portrait')
+        await keyboard(s, false)
+        await s.shot('typed-landscape')
+        await s.orient('portrait')
+        await s.absent('^Rotate to portrait')
+        await s.shot('typed-upright-again')
+        // Safari's tree gives no field's value: judged on the screen.
+        await ctx.checkpoint(
+          'typed-name-kept',
+          {
+            expect: [{ text: '^First Name$' }],
+            compare: 'ai',
+            prompt:
+              'In the Create Player sheet, the First Name field reads Mookie, and the Last Name and Jersey Number fields are empty.'
+          },
+          s.m
+        )
         await s.tap('Cancel')
         // Players join the lineup from the Lineup tab.
         await s.tap('Lineup')
