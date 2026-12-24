@@ -42,7 +42,11 @@ export interface ChatHistoryHandle {
   scrollToEnd: (options?: { animated?: boolean }) => void
   /** Scrolls to the end with an animation, and settles when it is over. */
   scrollToLatest?: () => Promise<void>
-  /** A row's own measured height, before the list's observer may report it. */
+  /**
+   * A row's measured height with the gap it carries, before the list's observer
+   * may report it; 0 for one about to grow in, which the list would else give
+   * its estimate.
+   */
   reportRowHeight: (key: string, height: number) => void
   /** The scroll viewport's host view (the scroll element on the web). */
   getNativeScrollRef: () => HostView | null | undefined
@@ -86,6 +90,14 @@ export interface ChatHistoryListProps<T> {
   onContentSizeChange: (width: number, height: number) => void
   /** Item positions were recalculated (a row above grew, data changed). */
   onPositions?: () => void
+  /**
+   * On the web: the rows on show, or below them, are taller by this, and it is
+   * not painted yet.
+   */
+  onExtent?: (by: number) => void
+  /** On the web: the rows have been placed anew, and it is not painted yet. */
+  onPlaced?: () => void
+
   /** Native keyboard coordination from `useChatHistoryKeyboard`. */
   keyboard?: unknown
 }

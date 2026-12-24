@@ -441,6 +441,33 @@ export async function pollNotVisible(
 }
 
 /**
+ * Reads the whole screen until `text` is nowhere on it, or throws once
+ * `timeout` ms have passed. Android's assertNotVisible first finds an element
+ * and then asks for its text and its place: one that goes in between costs
+ * about 10 s for each, so words just removed are told as gone 20 s late. Only
+ * a read that shows `screen`, an id or a text, can say that `text` has gone.
+ */
+export async function readUntilGone(
+  read: () => Promise<unknown>,
+  { text, screen, timeout }: { text: string; screen: string; timeout: number }
+): Promise<void> {
+  const until = Date.now() + timeout
+  let shown = false
+  for (;;) {
+    const tree = JSON.stringify(await read()) ?? ''
+    if (tree.includes(screen)) {
+      if (!tree.includes(JSON.stringify(text).slice(1, -1))) return
+      shown = true
+    }
+    if (Date.now() >= until)
+      throw new Error(
+        shown ? `${text} is still on the screen` : `${screen} is not shown`
+      )
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+}
+
+/**
  * The iOS simulator's snapshot stops at a node cap, so a long history can
  * leave an exact-text element out, and the driver resolves only a selector
  * without pattern characters through its uncapped element query. An exact
