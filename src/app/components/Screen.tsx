@@ -295,10 +295,8 @@ export function Screen(props: ScreenProps): React.ReactElement {
     )
   }
 
-  const { Column, column, room } = keyboard
   const inner = (
-    <Column
-      {...(scroll ? column : undefined)}
+    <View
       // `data-breakpoint` on the web: the width this screen laid out at,
       // which tests read beside Tess's chat.
       dataSet={{ breakpoint }}
@@ -308,15 +306,14 @@ export function Screen(props: ScreenProps): React.ReactElement {
         { paddingLeft: side.left, paddingRight: side.right },
         { paddingBottom: bottom },
         wide && styles.columnFull,
-        contentStyle,
-        scroll && column.style
+        contentStyle
       ]}
     >
       {/* A pill strip in here runs back out through this padding. */}
       <ContentInsetContext.Provider value={side}>
         {children}
       </ContentInsetContext.Provider>
-    </Column>
+    </View>
   )
 
   if (!scroll) {
@@ -381,8 +378,8 @@ export function Screen(props: ScreenProps): React.ReactElement {
         { paddingTop: headerHeight }
       ]}
     >
-      {inner}
-      {room}
+      {keyboard.frame(inner)}
+      {keyboard.room}
     </Scroller>
   )
 }
