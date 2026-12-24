@@ -2422,6 +2422,25 @@ export interface UmpirePageAsk {
   limit?: number
 }
 
+/** A page of seasons: how many, past how many. */
+export interface SeasonPaging {
+  limit?: number
+  offset?: number
+}
+
+/** The read of a page of a league's seasons. */
+export function seasonsPath(leagueId: string, page: SeasonPaging = {}): string {
+  const params = new URLSearchParams({ league: leagueId })
+  if (page.limit != null) params.set('limit', String(page.limit))
+  if (page.offset != null) params.set('offset', String(page.offset))
+  return `/seasons?${params.toString()}`
+}
+
+/** The read of a season's page. */
+export function seasonPath(id: string): string {
+  return `/seasons/${encodeURIComponent(id)}`
+}
+
 /** The read of a league's, division's or team's page. */
 export function groupPath(ref: GroupRef): string {
   const collection =
@@ -7248,16 +7267,9 @@ export class TeamStationClient {
   /** A page of a league's seasons, newest-ending first, each with its divisions. */
   async seasons(
     leagueId: string,
-    page: { limit?: number; offset?: number } = {}
+    page: SeasonPaging = {}
   ): Promise<SeasonPage> {
-    const params = new URLSearchParams({ league: leagueId })
-    if (page.limit != null) params.set('limit', String(page.limit))
-    if (page.offset != null) params.set('offset', String(page.offset))
-    return await this.request(
-      'GET',
-      `/seasons?${params.toString()}`,
-      asSeasonPage
-    )
+    return await this.request('GET', seasonsPath(leagueId, page), asSeasonPage)
   }
 
   /**
@@ -7273,11 +7285,7 @@ export class TeamStationClient {
   }
 
   async season(id: string): Promise<SeasonDetail> {
-    return await this.request(
-      'GET',
-      `/seasons/${encodeURIComponent(id)}`,
-      asSeasonDetail
-    )
+    return await this.request('GET', seasonPath(id), asSeasonDetail)
   }
 
   async createSeason(body: CreateSeason): Promise<SeasonDetail> {

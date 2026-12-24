@@ -2,9 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
-import type { TeamStationClient } from '../../common/api'
+import { seasonPath, type TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
-import type { SeasonDetail, SeasonDivision } from '../../common/seasons'
+import {
+  asSeasonDetail,
+  type SeasonDetail,
+  type SeasonDivision
+} from '../../common/seasons'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
 import {
   Button,
@@ -34,6 +38,7 @@ import { RosterDrag, RosterDragGroup } from '../scoring/RosterDrag'
 import { useRosterPageScroll } from '../scoring/RosterDragContext'
 import { RosterPage } from '../scoring/RosterPage'
 import { SortGrip } from '../scoring/SortGrip'
+import { StoredFirst } from '../sync/storedFirst'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { moveDivision } from '../umpires/UmpireRequirementsScreen'
 import type { GroupLinkChoice } from './GroupScreen'
@@ -101,12 +106,30 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
   const load = useCallback(
     async (quiet = false): Promise<void> => {
       const current = begin()
+      // What the phone stored for the season paints at once while nothing is
+      // shown: with no signal the read answers the same, but only once its
+      // deadline has passed.
+      const stored = new StoredFirst()
+      stored
+        .paint(
+          client,
+          seasonPath(seasonId),
+          asSeasonDetail,
+          value => {
+            setSeason(shown => shown ?? value)
+          },
+          current
+        )
+        .catch(() => undefined)
       try {
         const read = await client.season(seasonId)
+        stored.answered()
         if (!current()) return
         setSeason(read)
         setError('')
       } catch (caught) {
+        // The server said why: that is shown, not the stored copy.
+        stored.answered()
         if (!current() || quiet) return
         setError(
           caught instanceof Error
