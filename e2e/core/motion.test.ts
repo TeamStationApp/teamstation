@@ -482,6 +482,47 @@ describe('analyzeMotion', () => {
     })
   })
 
+  it('takes no place for a wrong way that an element holds while it is not drawn', () => {
+    // Up 100 px in the end, by way of 85 px down.
+    const by = (away: (y: number) => Box): number =>
+      analyzeMotion(
+        samples({
+          row: [
+            at(500),
+            at(500, 0.5),
+            away(585),
+            away(585),
+            at(400, 0.5),
+            at(400)
+          ]
+        })
+      ).filter(flag => flag.kind === 'backwards').length
+    expect(
+      by(y => at(y, 0)),
+      'clear'
+    ).to.equal(0)
+    expect(
+      by(y => at(y, 1, 20, 0)),
+      'cut off by what holds it'
+    ).to.equal(0)
+    expect(
+      by(y => at(y, 0.1)),
+      'faint'
+    ).to.equal(1)
+    expect(
+      by(y => at(y, 1, 20, 0.1)),
+      'cut but for its edge'
+    ).to.equal(1)
+    expect(
+      by(y => at(y, 1, 0, 0)),
+      'of no height'
+    ).to.equal(1)
+    expect(
+      by(() => at(900, 1, 20, 0)),
+      'gone off the window'
+    ).to.equal(1)
+  })
+
   it('flags a text leaf drawn squashed or stretched', () => {
     const flags = analyzeMotion(
       samples(

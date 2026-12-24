@@ -148,6 +148,15 @@ function seen(b: Box | undefined, v: MotionSamples['viewport']): b is Box {
   )
 }
 
+/**
+ * Whether a box is not drawn, by its own doing: clear, or cut off whole by what
+ * holds it, where it would else be seen. Off the viewport is no proof: it can
+ * have gone there in sight. Nor is a box of no size, which is about to grow.
+ */
+function undrawn(b: Box, v: MotionSamples['viewport']): boolean {
+  return b[4] <= GONE || (b[5] === 0 && b[2] * b[3] > 0 && inViewport(b, v))
+}
+
 /** The part of a box inside the viewport. */
 function inViewShare(b: Box, v: MotionSamples['viewport']): number {
   const w = Math.max(0, Math.min(v.width, b[0] + b[2]) - Math.max(0, b[0]))
@@ -350,6 +359,8 @@ export function analyzeMotion(
         const i = present.find(
           k =>
             (start - edgeOf(box(k), edge)) * dir > jump &&
+            // A place it takes while nobody can see it there is no move.
+            !undrawn(box(k), v) &&
             (seen(series[k], v) || seen(first, v))
         )
         if (i !== undefined) {
