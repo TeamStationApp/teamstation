@@ -695,18 +695,26 @@ const HOLD_UNSEEN = `(() => {
   const look = () => {
     if (window.__heldMoves === undefined) return
     for (const move of document.getAnimations()) {
-      const node = move.effect.target
       if (
-        window.__heldMoves.includes(move) ||
         !String(move.animationName).startsWith('REA-LAYOUT') ||
-        !String(node.textContent).startsWith('In this schedule') ||
-        getComputedStyle(node).opacity !== '0'
+        !String(move.effect.target.textContent).startsWith('In this schedule')
       )
         continue
+      // At every frame: what paces the move would play it on.
       move.pause()
       const { duration, delay } = move.effect.getComputedTiming()
       move.currentTime = delay + duration * 0.21
+      if (window.__heldMoves.includes(move)) continue
       window.__heldMoves.push(move)
+      // Reanimated takes a move's keyframes away once it should be over,
+      // which would end this one: it goes on by a copy of them.
+      const frames = [...document.styleSheets]
+        .flatMap(sheet => [...sheet.cssRules])
+        .find(rule => rule.name === move.animationName)
+      const copy = document.createElement('style')
+      copy.textContent = frames.cssText
+      copy.className = 'held-move'
+      document.head.append(copy)
     }
     requestAnimationFrame(look)
   }
@@ -732,6 +740,10 @@ const LET_GO = `(() => {
   const held = window.__heldMoves
   window.__heldMoves = undefined
   for (const move of held) move.play()
+  // Past the end of what is left of them.
+  setTimeout(() => {
+    for (const copy of document.querySelectorAll('.held-move')) copy.remove()
+  }, 2000)
 })()`
 
 async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
