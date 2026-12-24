@@ -1816,4 +1816,26 @@ describe('GameSocket user topics, outages and team and group scopes', function (
     ])
     socket.close()
   })
+
+  it('passes a game its box score’s builds, and drops a kind it does not know', function () {
+    const { socket } = makeSocket()
+    const heard: GameSocketEvent[] = []
+    const others: GameSocketEvent[] = []
+    socket.subscribe('g1', event => heard.push(event))
+    socket.subscribe('g2', event => others.push(event))
+    last().open()
+    const built = {
+      type: 'change',
+      gameId: 'g1',
+      kind: 'boxScore',
+      at: new Date(0).toISOString(),
+      data: {}
+    }
+    last().receive({ ...built, kind: 'weather' })
+    expect(heard).deep.equals([])
+    last().receive(built)
+    expect(heard).deep.equals([built])
+    expect(others).deep.equals([])
+    socket.close()
+  })
 })

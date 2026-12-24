@@ -12,6 +12,7 @@ import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
+import { listenToGames } from '../../test/gameNotices'
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { until } from '../../test/scoreboardKit'
@@ -19,7 +20,7 @@ import { FEED_APPLICATION_NAME, PostgresFeed } from '../changeFeed/postgresFeed'
 import type { Database } from '../db/database'
 import { attachInt8Parser } from '../db/int8'
 import { replaceGameEvents } from '../events/eventWrite'
-import { type AfterReadHook, drain } from './builder'
+import { type AfterReadHook, BUILD_GAP_MS, drain } from './builder'
 import { runMain, runStatsBuilder } from './main'
 import { requestGameStats, wakeGameStats } from './request'
 
@@ -503,6 +504,70 @@ describe('statsBuilder main', function () {
     } finally {
       await handle.stop('SIGTERM')
       console.log = originalLog
+    }
+  })
+
+  it("announces a play inside a live game's gap from its own timer, with nothing after the play", async function () {
+    const gameId = makeId('game')
+    await db
+      .insertInto('games')
+      .values({
+        id: gameId,
+        home_team_id: home,
+        away_team_id: away,
+        start_at: new Date(),
+        status: 'inProgress'
+      })
+      .execute()
+    const post = async (plays: GumboPlay[]): Promise<void> => {
+      await replaceGameEvents(db, {
+        gameId,
+        homeTeamId: home,
+        awayTeamId: away,
+        plays: plays.map(gumbo => ({ gumbo, source: 'manual' as const }))
+      })
+    }
+    const batted = async (): Promise<number | undefined> =>
+      (
+        await db
+          .selectFrom('game_player_stats')
+          .select('pa')
+          .where('game_id', '=', gameId)
+          .where('gumbo_id', '=', batter.userId)
+          .executeTakeFirst()
+      )?.pa
+    const builtAt = async (): Promise<number> => {
+      const { built_at: at } = await db
+        .selectFrom('game_stats_state')
+        .select('built_at')
+        .where('game_id', '=', gameId)
+        .executeTakeFirstOrThrow()
+      return new Date(at!).getTime()
+    }
+    const notices = await listenToGames(scratchUrl)
+    const builds = (): number =>
+      notices.heard(gameId).filter(({ kind }) => kind === 'boxScore').length
+    // The clock and the timers are the builder's own: nothing here wakes it.
+    const handle = await runStatsBuilder({
+      databaseUrl: scratchUrl,
+      signals: new EventEmitter()
+    })
+    try {
+      await post([play()])
+      await until('the first build', () => builds() === 1)
+      const first = await builtAt()
+      const second = play()
+      second.about.atBatIndex = 1
+      await post([play(), second])
+      expect(Date.now() - first).below(BUILD_GAP_MS)
+      expect(await batted()).equals(1)
+
+      await until('the second build', () => builds() === 2, 10_000)
+      expect(await batted()).equals(2)
+      expect((await builtAt()) - first).least(BUILD_GAP_MS)
+    } finally {
+      await handle.stop('SIGTERM')
+      await notices.close()
     }
   })
 
