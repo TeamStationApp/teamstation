@@ -7,6 +7,7 @@
 // SCHEDULER_PACKED_SOFT_REQUEST.
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
@@ -143,6 +144,17 @@ TEST_CASE("a session: one deadline, paused time left out, a fresh deadline after
   CHECK(timed.remainingMs() == 1000);
   CHECK(timed.pause(Stage::Placement, 330, 338) == Decision::Cancel);
   CHECK(timed.canceled());
+  // Time left is kept, never cut; a session with no deadline yet has none.
+  CHECK(timed.remainingMs() == 0);
+  timed.leave(400);
+  CHECK(timed.remainingMs() == 400);
+  timed.leave(100);
+  CHECK(timed.remainingMs() == 400);
+  timed.leave(2500);
+  CHECK(timed.remainingMs() == 2500);
+  Session unstarted(nullptr, 1000, [&clock] { return clock; });
+  unstarted.leave(500);
+  CHECK(unstarted.remainingMs() == 0);
   const auto limits = heard.limits();
   REQUIRE(limits.size() == 3);
   CHECK(fixtures::text(limits[0]->find("stage")) == "targets");
@@ -168,7 +180,12 @@ TEST_CASE("a session: one deadline, paused time left out, a fresh deadline after
   session.progress(12, 10);
   session.phaseStart("cause", cause);
   session.phaseStart("polish");
-  REQUIRE(heard.events.size() == 8);
+  PhaseDetail unfinished;
+  unfinished.unfinished = true;
+  session.phase("fieldPriority", 7, unfinished);
+  REQUIRE(heard.events.size() == 9);
+  CHECK(heard.events[8].find("detail")->find("unfinished")->boolean);
+  CHECK(heard.events[6].find("detail")->find("unfinished") == nullptr);
   CHECK(fixtures::text(heard.events[6].find("kind")) == "phase-start");
   CHECK(fixtures::text(heard.events[6].find("phase")) == "cause");
   CHECK(heard.events[6].find("ms") == nullptr);
@@ -319,10 +336,8 @@ namespace {
 struct SoftBuild {
   Heard heard;
   int fewest = 0;
-  // The time limit the solve for the fewest was given, and the session's
-  // time left as it began, in seconds.
+  // The time limit the solve for the fewest was given, in seconds.
   double fewestSeconds = 0;
-  double leftSeconds = 0;
   // The placement reaches the limit holding its schedule. HiGHS finds this
   // league's only as it proves it, so the solve is let finish, then pauses
   // as one stopped just before that does.
@@ -352,7 +367,6 @@ struct SoftBuild {
       }
       ++fewest;
       fewestSeconds = limits.seconds;
-      leftSeconds = session.remainingMs() / 1000;
       return highs(model, kCauseMinimumMs / 1000);
     };
     ExactOptions options;
@@ -373,15 +387,12 @@ TEST_CASE("the packed league with soft bookings: every game placed, then one mor
   CHECK(built.result.find("options")->array[0].find("games")->array.size() == 338);
   CHECK(built.result.find("provenOptimal")->boolean);
   CHECK(built.fewest == 1);
-  // A third of what is left of the 300 s session, beside two causes, less the
-  // moments the clock moved before the solve began: never past the deadline.
-  CHECK(built.fewestSeconds > 5);
-  CHECK(built.fewestSeconds < built.leftSeconds);
-  CHECK(built.fewestSeconds == doctest::Approx(built.leftSeconds / 3).epsilon(0.01));
+  // With no limit but the session's, which it is stopped well before here.
+  CHECK(std::isinf(built.fewestSeconds));
   const std::vector<int> over = bookedOver(built.result);
   CHECK(over.front() > 0);
   for (const int games : over) CHECK(games == over.front());
-  // The second solve is a step of its own, and asks nothing.
+  // The second solve is a step of its own, and asks nothing before the limit.
   CHECK(built.heard.asked == 0);
   CHECK(built.heard.steps() ==
         std::vector<std::string>{"+model", "-model", "+targets", "-targets", "+placement",

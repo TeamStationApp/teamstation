@@ -84,6 +84,12 @@ const PHASES: Record<PhaseName, string> = {
   upload: 'Saved'
 }
 
+/** What a pass that ended before its solve did says instead. */
+const UNFINISHED: Record<'bookedOver' | 'fieldPriority', string> = {
+  bookedOver: 'Booking over other leagues’ time not finished',
+  fieldPriority: 'Field priorities not finished'
+}
+
 const count = (n: number): string => n.toLocaleString('en-US')
 
 /** `0:03`, `2:00`, `12:05`: minutes and seconds. */
@@ -100,8 +106,8 @@ export function leaguesText(leagues: number, groups: number): string {
   return `${some(leagues, 'league')}, ${some(groups, 'division group')}`
 }
 
-/** What a game build had at its time limit. */
-export type GamesReached = Omit<EngineLimit, 'kind' | 'stage'>
+/** What a game build had at its time limit, and what it was doing. */
+export type GamesReached = Omit<EngineLimit, 'kind'>
 /** What a practice build had at its time limit. */
 export type PracticeReached = Omit<PracticeLimit, 'kind' | 'stage'>
 
@@ -115,18 +121,38 @@ const practicesText = ({
 
 /** What a build had at its time limit, for the modal to ask about. */
 export function reachedAt(limit: BuildLimit): GamesReached | PracticeReached {
-  const { kind: _kind, stage: _stage, ...reached } = limit
+  if (limit.stage === 'practices') {
+    const { kind: _kind, stage: _stage, ...reached } = limit
+    return reached
+  }
+  const { kind: _kind, ...reached } = limit
   return reached
 }
 
 /**
  * What the modal says at a time limit: a game build's timed by the solve so
  * far (not the time spent waiting for an answer), a practice build's by the
- * week it had come to.
+ * week it had come to. Once a game build's games are all placed, it says so,
+ * and what using the schedule now leaves undone.
  */
 export function limitText(limit: GamesReached | PracticeReached): string {
   if ('placed' in limit) return `Placed ${practicesText(limit)}.`
-  const after = `After ${clockText(limit.solvedMs)} the solver`
+  const time = `After ${clockText(limit.solvedMs)}`
+  if (limit.stage === 'bookedOver' || limit.stage === 'fieldPriority') {
+    const n = limit.bestGames ?? 0
+    const games =
+      n === 1 ? 'the 1 possible game is' : `all ${count(n)} possible games are`
+    const keeping = 'finished keeping them off other leagues’ time'
+    const giving = 'giving fields to the divisions with the higher numbers'
+    const undone =
+      limit.stage === 'fieldPriority'
+        ? `finished ${giving}`
+        : limit.prioritiesWait === true
+          ? `${keeping}, or started ${giving}`
+          : keeping
+    return `${time} ${games} placed, but the solver hasn’t ${undone}.`
+  }
+  const after = `${time} the solver`
   return limit.bestGames == null
     ? `${after} hasn’t found a schedule yet; at most ${count(limit.boundGames)} games possible.`
     : `${after} hasn’t proven this is the best schedule. Best found: ${count(limit.bestGames)} games; at most ${count(limit.boundGames)} possible.`
@@ -139,11 +165,19 @@ export function eventText(event: BuildEvent): string {
     return `Found a schedule with ${count(event.incumbentGames)} games — at most ${count(event.boundGames)} possible (${(event.gap * 100).toFixed(1)}%)`
   if (event.kind === 'limit' && event.stage === 'practices')
     return `Time limit reached: placed ${practicesText(event)}`
+  if (event.kind === 'limit' && event.stage === 'bookedOver')
+    return `Time limit reached: ${some(event.bestGames ?? 0, 'game')} placed; still keeping them off other leagues’ time`
+  if (event.kind === 'limit' && event.stage === 'fieldPriority')
+    return `Time limit reached: ${some(event.bestGames ?? 0, 'game')} placed; still giving fields to the higher numbers`
   if (event.kind === 'limit')
     return event.bestGames == null
       ? `Time limit reached: no schedule yet; at most ${count(event.boundGames)} games possible`
       : `Time limit reached: best ${count(event.bestGames)} games; at most ${count(event.boundGames)} possible`
-  const label = PHASES[event.phase]
+  const label =
+    (event.phase === 'bookedOver' || event.phase === 'fieldPriority') &&
+    event.detail?.unfinished === true
+      ? UNFINISHED[event.phase]
+      : PHASES[event.phase]
   const took = `${(event.ms / 1000).toFixed(1)} s`
   if (event.phase === 'model' && event.detail?.columns != null)
     return `${label}: ${count(event.detail.columns)} possible games, ${count(event.detail.rows ?? 0)} rules (${took})`

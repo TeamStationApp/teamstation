@@ -34,9 +34,10 @@ export interface EngineRequest {
   input: EngineInput
   /**
    * The session's time limit, from the first solve's start; 45 s by
-   * default. At it the build pauses for the session's `onLimit`. The solve
-   * that takes games off other leagues' time gets a share of what is left,
-   * never past it; causes get what is left then, at least 5 s each.
+   * default. At it the build pauses for the session's `onLimit`, wherever it
+   * is, and goes on from there. Causes never pause: they get what was left of
+   * it once the games were placed, whatever the passes after that took, and
+   * at least 5 s each.
    */
   limitMs?: number
   /** The most columns a model may have; 400,000 by default. */
@@ -372,13 +373,20 @@ export type EnginePhaseName =
 /**
  * A step of the build has finished, taking `ms` of the engine's time (time
  * paused at the limit is not counted). `model` gives the first model's
- * size; each short division's `cause` names the division.
+ * size; each short division's `cause` names the division. A `bookedOver` or
+ * `fieldPriority` that ended before its solve did, as when the admin used the
+ * schedule at the limit, is `unfinished`.
  */
 export interface EnginePhase {
   kind: 'phase'
   phase: EnginePhaseName
   ms: number
-  detail?: { columns?: number; rows?: number; divisionName?: string }
+  detail?: {
+    columns?: number
+    rows?: number
+    divisionName?: string
+    unfinished?: boolean
+  }
 }
 
 /**
@@ -408,14 +416,18 @@ export interface EngineProgress {
  * The build reached its time limit without a proof, and waits for the
  * session's answer. `bestGames` is the best schedule's new games, or null
  * while none with games has been found; `solvedMs` is the solve time so
- * far, not counting time spent paused.
+ * far, not counting time spent paused. At `bookedOver` and `fieldPriority`
+ * every game is placed, the most there can be, and using the schedule skips
+ * what is left of that pass and those after it: `prioritiesWait` when the
+ * field priorities are still to come.
  */
 export interface EngineLimit {
   kind: 'limit'
-  stage: 'targets' | 'placement'
+  stage: 'targets' | 'placement' | 'bookedOver' | 'fieldPriority'
   bestGames: number | null
   boundGames: number
   solvedMs: number
+  prioritiesWait?: boolean
 }
 
 /** One event the engine reports during a build. */
@@ -426,7 +438,8 @@ export type EngineEvent =
  * The answer at the time limit. `continue`: the same solve carries on, with
  * a new limit from now. `use`: the build takes the best schedule found (or,
  * with none yet, the first it finds), and the placement after it gets its
- * own limit. `cancel`: the build ends with the `canceled` failure.
+ * own limit; once every game is placed, nothing more is asked. `cancel`: the
+ * build ends with the `canceled` failure.
  */
 export type EngineDecision = 'continue' | 'use' | 'cancel'
 
