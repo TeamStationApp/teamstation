@@ -37,6 +37,7 @@ import { SCREEN_NOTICE_SPREAD_MS } from './spread'
 import {
   announceNotedScopes,
   noteGameFigures,
+  noteScopeChange,
   SCREEN_SCOPES_CHANNEL,
   type ScreenScopePayload
 } from './syncRevision'
@@ -518,7 +519,7 @@ describe('screen scopes on the game socket', function () {
     ])
   })
 
-  it('passes on a window’s notices as a post’s only when every one was (Coalesce)', async function () {
+  it('passes on a window’s notices as a post’s, or as a division’s games’, only when every one was (Coalesce)', async function () {
     const delivered: unknown[] = []
     const feed = new PostgresFeed({
       databaseUrl: scratchUrl,
@@ -542,16 +543,20 @@ describe('screen scopes on the game socket', function () {
     notice({ gameId: 'gam_post_first' })
     notice({ gameId: 'gam_post_last' })
     notice({ gameId: 'gam_post_last', byPost: true })
+    notice({ divisionId: 'sea_games', ofGames: true })
+    notice({ divisionId: 'sea_games', ofGames: true })
+    notice({ divisionId: 'sea_left', ofGames: true })
+    notice({ divisionId: 'sea_left' })
     await wait(150)
     expect(
-      delivered
-        .map(payload => JSON.stringify(payload, ['gameId', 'byPost']))
-        .sort()
+      delivered.map(payload => JSON.stringify(payload)).sort()
     ).deep.equals(
       [
         { gameId: 'gam_post_first' },
         { gameId: 'gam_post_last' },
-        { gameId: 'gam_posts', byPost: true }
+        { gameId: 'gam_posts', byPost: true },
+        { divisionId: 'sea_games', ofGames: true },
+        { divisionId: 'sea_left' }
       ]
         .map(payload => JSON.stringify(payload))
         .sort()
@@ -942,6 +947,37 @@ describe('screen scopes on the game socket', function () {
           })
         })
       ).deep.equals(['B', 'C', 'c1', 'league'])
+    })
+
+    it('tells a division’s page which notices are of its games alone', async function () {
+      const page = screens.get('B')!
+      const heard = async (
+        write: (trx: Kysely<Database>) => Promise<void>
+      ): Promise<unknown[]> => {
+        const from = page.frames.length
+        await atomic(db, write)
+        await page.next(frame => frame.type === 'changed', from)
+        await wait(250)
+        return changes(page, from).map(frame => [
+          'gameId' in frame && frame.gameId != null,
+          'ofGames' in frame && frame.ofGames === true
+        ])
+      }
+      // A final score or a video: the game's own notice, and the division's.
+      expect(
+        await heard(async trx => {
+          await noteGameFigures(trx, world.games.cbInB)
+        })
+      ).to.have.deep.members([
+        [true, false],
+        [false, true]
+      ])
+      // Leave, Join, Add to and Remove from season.
+      expect(
+        await heard(async trx => {
+          noteScopeChange(trx, { divisionId: world.b })
+        })
+      ).deep.equals([[false, false]])
     })
 
     it('tells them of an edit whose notice names only the game', async function () {

@@ -83,6 +83,7 @@
 - changed: Test infrastructure: the dictation pipeline tests, and two Overrides sheet tests that count every save the app sends and read back the stored game, run on the shared mesh browsers; a watch inside the page follows the app's saves, and a save it misses fails the test
 - added: Every Android build of TeamStation and TS Cameraman, production included, reports its crashes and app errors to Sentry, where Mason's uploaded R8 mapping turns their Java frames back into readable source
 - changed: Scoring screen: the Undo button fades between its states, and its words cross-fade
+- added: API: `GET /divisions/{id}?view=brief` answers a division alone, with its league and season and whether you read its people, without its teams and games
 - added: Scoring: Double Play in Swing in Play and Bunt in Play lists 1-2-3 with the bases loaded, and 5-4 with runners on first and second: the third baseman tags third, throws to second, and the batter is safe at first
 - added: Dictation: "5-4 double play" and "1-2-3 double play" score the plays the Double Play menu does, a 5-4 with the batter safe at first
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
