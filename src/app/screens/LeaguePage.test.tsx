@@ -1869,6 +1869,8 @@ describe('the league page', () => {
       `/seasons?league=${league.id}&limit=50&offset=0`,
       `/seasons?league=${league.id}&limit=20&offset=0`
     ])
+    // The loading words have faded, and the read is still out.
+    await settle(400)
     const words = text()
     expect(words).not.includes('Loading…')
     expect(words).includes('Demo League')
