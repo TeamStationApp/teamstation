@@ -936,6 +936,51 @@ describe('the composer’s lift, on either phone', function () {
     })
   }
 
+  /** Where the last row ends, above the composer's own foot. */
+  const rowsOver = (steps: Step[]): number[] =>
+    steps.map(step => step.rows - step.foot)
+  for (const os of ['android', 'ios'] as const) {
+    it(`eases the rows to a step of the composer’s height, on from one still under way: ${os}`, async function () {
+      phone = await openPhone({ os })
+      const [apart] = rowsOver([phone.step()])
+      await phone.set({ controls: 112 })
+      const up = rowsOver([phone.step(), ...(await phone.run(60))])
+      await phone.set({ controls: 92 })
+      const on = rowsOver([phone.step(), ...(await phone.run(300))])
+      const all = [apart, ...up, ...on]
+      const moves = all.slice(1).map((at, index) => at - all[index])
+      expect(Math.max(...moves.map(Math.abs)), 'in one frame').lessThan(20)
+      expect(up.at(-1)).within(apart + 20, apart + 60)
+      expect(on.at(-1)).closeTo(apart + 40, 0.05)
+      expect(phone.insets.at(-1)).closeTo(phone.lift().contentBottom, 0.05)
+    })
+
+    it(`takes a large step, and any with Reduce Motion on, at once: ${os}`, async function () {
+      phone = await openPhone({ os })
+      const [apart] = rowsOver([phone.step()])
+      await phone.set({ controls: 252 })
+      expect(rowsOver(await phone.run(30)).at(-1)).closeTo(apart + 200, 0.05)
+      await phone.reduce(true)
+      await phone.set({ controls: 172 })
+      expect(rowsOver(await phone.run(30)).at(-1)).closeTo(apart + 120, 0.05)
+    })
+
+    it(`has the rows over a bar that grows step by step under a keyboard on its way: ${os}`, async function () {
+      phone = await openPhone({ os })
+      const [apart] = rowsOver([phone.step()])
+      await phone.keyboard('onStart', 300)
+      await phone.set({ keyboard: 300, dock: 300 })
+      for (const [step, controls] of [56, 68, 80, 90, 97, 102].entries()) {
+        await phone.keyboard('onMove', 50 * (step + 1), (step + 1) / 6)
+        await phone.set({ controls })
+      }
+      await phone.keyboard('onEnd', 300)
+      await phone.run(500)
+      expect(phone.step().foot).closeTo(RAISED, 0.01)
+      expect(rowsOver([phone.step()])[0]).closeTo(apart + 50, 0.05)
+    })
+  }
+
   it('asks nothing of Android’s keyboard or a browser’s, which come at once', async function () {
     phone = await openPhone({ os: 'android' })
     let asked = 0

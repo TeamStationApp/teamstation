@@ -41,8 +41,9 @@ afterEach(async function () {
   await act(async () => {
     root?.unmount()
   })
+  // The coverage bundle runs this after other files' tests too: no host then.
+  if (root != null) host.remove()
   root = undefined
-  host.remove()
   for (const run of undo.reverse()) run()
   undo = []
 })

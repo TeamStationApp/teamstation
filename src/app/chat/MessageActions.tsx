@@ -1,9 +1,16 @@
-import React, { useEffect, useRef } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, { useEffect, useLayoutEffect, useRef } from 'react'
+import { Pressable, Text, type View } from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
 import { ButtonIcon } from '../components/ButtonIcon'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
+import { ChatAside } from './ChatAside'
+import { eased } from './chatMotion'
 import { bindMessageTooltips, messageTooltipProps } from './chatWebInteractions'
 
 export function MessageActions(props: {
@@ -20,6 +27,16 @@ export function MessageActions(props: {
     () => bindMessageTooltips(controls.current),
     [props.reply, props.react]
   )
+  const { visible } = props
+  const opacity = useSharedValue(visible ? 1 : 0)
+  const seen = useRef(visible)
+  useLayoutEffect(() => {
+    if (seen.current === visible) return
+    seen.current = visible
+    opacity.value = withTiming(visible ? 1 : 0, eased(visible ? 160 : 120))
+  }, [visible, opacity])
+  const fades = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  const gap = theme.rem(0.125)
   const button = (
     label: string,
     content: React.ReactNode,
@@ -42,16 +59,13 @@ export function MessageActions(props: {
     </Pressable>
   )
   return (
-    <View
+    <Animated.View
       ref={controls}
-      style={{
-        flexDirection: 'row',
-        gap: theme.rem(0.125),
-        opacity: props.visible ? 1 : 0
-      }}
+      testID="chat-hover-actions"
+      style={[{ flexDirection: 'row', gap }, fades]}
     >
-      {props.reply &&
-        button(
+      <ChatAside shown={props.reply} gap={gap} side="right">
+        {button(
           lstrings.chat_reply,
           <ButtonIcon name="reply">
             <Text
@@ -62,12 +76,14 @@ export function MessageActions(props: {
           </ButtonIcon>,
           props.onReply
         )}
-      {props.react &&
-        button(
+      </ChatAside>
+      <ChatAside shown={props.react} gap={gap} side="right">
+        {button(
           lstrings.chat_send_emoji,
           <ButtonIcon name="mood" size={1} color={theme.primaryTextColor} />,
           props.onReact
         )}
+      </ChatAside>
       {button(
         lstrings.chat_more_message_actions,
         <ButtonIcon name="more">
@@ -75,6 +91,6 @@ export function MessageActions(props: {
         </ButtonIcon>,
         props.onMore
       )}
-    </View>
+    </Animated.View>
   )
 }

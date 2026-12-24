@@ -616,7 +616,7 @@ describe('the Android history’s end', function () {
   it('writes a step again once its new range is there', async function () {
     await open()
     await phone.set({ controls: 92 })
-    await phone.run(20)
+    await phone.run(300)
     expect(writes().length).at.least(2)
     expect(phone.step().rows).closeTo(REST + 92 + 16, 0.01)
     await phone.set({ rest: 140 })
