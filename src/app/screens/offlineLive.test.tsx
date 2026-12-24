@@ -8,14 +8,22 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
-import { asDivisionGame, asLiveNow, asTeamSummary } from '../../common/api'
+import {
+  asDivisionGame,
+  asDivisionSummary,
+  asLiveNow,
+  asTeamSummary
+} from '../../common/api'
+import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { pageOf } from '../../test/pageOf'
 import { cacheFileName, openCacheStore } from '../sync/cacheStore'
 import { CachingClient } from '../sync/cachingClient'
 import { OFFLINE_UNPLAYABLE } from '../sync/useOffline'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { DivisionPresentation } from './DivisionPresentation'
 import { GamesFeedScreen } from './GamesFeedScreen'
+import { GroupScreen } from './GroupScreen'
 import { HomeScreen } from './HomeScreen'
 
 let root: Root | undefined
@@ -81,12 +89,14 @@ async function draw(element: React.ReactElement): Promise<void> {
 const text = (): string => host?.textContent ?? ''
 
 /**
- * A phone whose file holds the `/me/home` answer it read with signal, the
- * signal now gone: every request fails to leave the device.
+ * A phone with a file of its own, whose server answers `routes`, until its
+ * signal is gone (`net.offline`): every request then fails to leave it.
  */
-async function storedHomePhone(
-  home: unknown
-): Promise<{ client: CachingClient; done: () => Promise<void> }> {
+function phoneOf(routes: Record<string, unknown>): {
+  client: CachingClient
+  net: { offline: boolean }
+  done: () => Promise<void>
+} {
   const dir = mkdtempSync(join(tmpdir(), 'teamstation-home-'))
   const executors: Array<ReturnType<typeof nodeSqliteExecutor>> = []
   const net = { offline: false }
@@ -95,8 +105,8 @@ async function storedHomePhone(
     fetch: async (url: unknown) => {
       if (net.offline) throw new TypeError('Load failed')
       const path = String(url).replace('http://x/api/v1', '')
-      return path === '/me/home'
-        ? new Response(JSON.stringify(home), { status: 200 })
+      return path in routes
+        ? new Response(JSON.stringify(routes[path]), { status: 200 })
         : new Response(JSON.stringify({ code: 'notFound', message: 'No' }), {
             status: 404
           })
@@ -116,10 +126,9 @@ async function storedHomePhone(
     }
   })
   client.openFor('usr_1')
-  await client.home()
-  net.offline = true
   return {
     client,
+    net,
     done: async () => {
       for (const executor of executors) await executor.close()
       rmSync(dir, { recursive: true, force: true })
@@ -223,11 +232,15 @@ describe('a live game the phone read before it lost signal', function () {
       logoPath: null,
       logoUrl: null
     })
-    const phone = await storedHomePhone({
-      teams: [{ ...sox, direct: true, source: 'member' }],
-      divisions: [],
-      leagues: []
+    const phone = phoneOf({
+      '/me/home': {
+        teams: [{ ...sox, direct: true, source: 'member' }],
+        divisions: [],
+        leagues: []
+      }
     })
+    await phone.client.home()
+    phone.net.offline = true
     try {
       await draw(
         <HomeScreen
@@ -247,4 +260,103 @@ describe('a live game the phone read before it lost signal', function () {
       await phone.done()
     }
   })
+})
+
+describe('a division the phone read before it lost signal', function () {
+  const group = {
+    id: 'sea_12u',
+    kind: 'division',
+    name: '12U',
+    imageUrl: null,
+    locality: null,
+    leagueId: 'lea_al'
+  }
+  const brief = {
+    group: asPublicGroup(group),
+    parents: [
+      asPublicGroup({
+        id: 'lea_al',
+        kind: 'league',
+        name: 'Lakeside LL',
+        imageUrl: null,
+        locality: null
+      })
+    ],
+    canSeePeople: true
+  }
+  const whole = asGroupDetail({
+    ...brief,
+    children: [],
+    participatingDivisions: [],
+    competingTeams: [],
+    staff: [],
+    games: [],
+    nonMemberView: false,
+    canViewPrivate: true,
+    canManage: false
+  })
+  const routes = {
+    '/divisions/sea_12u?view=brief': brief,
+    '/divisions/sea_12u': whole
+  }
+  /** As Home opens it, for somebody who belongs to it. */
+  const fromHome = (client: CachingClient): React.ReactElement => (
+    <DivisionPresentation
+      client={client}
+      division={asDivisionSummary({
+        id: 'sea_12u',
+        leagueId: null,
+        name: '12U',
+        year: 2027,
+        term: null,
+        ageGroup: null,
+        teams: 0,
+        games: 0,
+        videos: 0
+      })}
+      onOpenGame={() => undefined}
+      onOpenTeam={() => undefined}
+    />
+  )
+  /** As a season's or a league's page opens it. */
+  const fromLeague = (client: CachingClient): React.ReactElement => (
+    <GroupScreen
+      client={client}
+      groupRef={{ kind: 'division', id: 'sea_12u' }}
+      onOpen={() => undefined}
+      onCreate={() => undefined}
+      onSettings={() => undefined}
+      onLink={() => undefined}
+      onPrivate={() => undefined}
+    />
+  )
+  const tabs = (): Array<string | null> =>
+    [...(host?.querySelectorAll('[role="tab"]') ?? [])].map(tab =>
+      tab.getAttribute('aria-label')
+    )
+
+  for (const [seen, first, opened, then] of [
+    ['Home', fromHome, 'its season or league', fromLeague],
+    ['its season or league', fromLeague, 'Home', fromHome]
+  ] as const)
+    it(`opened from ${seen}, draws from ${opened} with none`, async function () {
+      const phone = phoneOf(routes)
+      try {
+        await draw(first(phone.client))
+        // The page is left, and what it reads behind it lands.
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 50))
+          root?.unmount()
+        })
+        host?.remove()
+        phone.net.offline = true
+        await draw(then(phone.client))
+        expect(phone.client.offline).equals(true)
+        expect(text()).includes('12U')
+        expect(text()).not.includes('Retry group')
+        expect(tabs()).include.members(['Schedule', 'People', 'Orgs'])
+      } finally {
+        await phone.done()
+      }
+    })
 })

@@ -265,7 +265,7 @@ async function mount(setup: Setup = {}): Promise<Calls> {
     // A public visitor's Follow asks what they follow; nothing here.
     follows: async () => [],
     // Whether the People tab shows; App.teamRoutes.test.tsx covers it.
-    group: async () => ({ canSeePeople: false }),
+    divisionBrief: async () => ({ canSeePeople: false }),
     ...setup.patch
   } as unknown as TeamStationClient
   calls.client = client
