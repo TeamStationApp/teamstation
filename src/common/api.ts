@@ -3966,6 +3966,11 @@ export interface RequestOptions {
    */
   fromServer?: boolean
   /**
+   * Called before a read is answered with what the phone stored in place of
+   * the server's answer. The web keeps nothing, and never calls it.
+   */
+  onStored?: () => void
+  /**
    * `swap`: the phone queues a swap of home and away and answers it from
    * its own copy of the game (`CachingClient.queueSwap`). Without it the
    * swap goes to the server.
@@ -4079,11 +4084,16 @@ export const UPLOAD_BODY_CHARS = 64 * 1024
  */
 export type StoredChange = 'game' | 'details'
 
-/** How a read takes `storedFirst`, `offlineFirst` or `storedOrNothing`, for the screens that ask for one. */
+/**
+ * How a read takes `storedFirst`, `offlineFirst` or `storedOrNothing`, for the
+ * screens that ask for one, and `onStored`, for one that must tell the phone's
+ * copy from the server's answer.
+ */
 export interface ReadOptions {
   storedFirst?: boolean
   offlineFirst?: boolean
   storedOrNothing?: { gameId: string; waitMs?: number }
+  onStored?: () => void
 }
 
 function readOptions(options: ReadOptions | undefined): RequestOptions {
@@ -4092,7 +4102,8 @@ function readOptions(options: ReadOptions | undefined): RequestOptions {
     ...(options?.offlineFirst === true ? { offlineFirst: true } : {}),
     ...(options?.storedOrNothing == null
       ? {}
-      : { storedOrNothing: options.storedOrNothing })
+      : { storedOrNothing: options.storedOrNothing }),
+    ...(options?.onStored == null ? {} : { onStored: options.onStored })
   }
 }
 

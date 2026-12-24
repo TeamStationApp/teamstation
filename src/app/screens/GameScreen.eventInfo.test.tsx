@@ -17,7 +17,7 @@ import {
 import { HttpError } from '../../common/errors'
 import { asEventInfo } from '../../common/eventInfo'
 import { eventArrivalTime, eventHeroLines } from '../../common/eventTime'
-import type { GameSocketEvent } from '../../common/gameSocket'
+import type { GameSocketEvent, PlayEditsData } from '../../common/gameSocket'
 import { ACK_GIVE_UP_MS, COALESCE_MS } from '../../common/screenScope'
 import { userIdOfGumbo } from '../../common/userId'
 import {
@@ -38,6 +38,7 @@ import { Reveal } from '../components/Reveal'
 import { ScreenScopeProvider } from '../hooks/useScreenScope'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { BOX_LATE_MS } from './boxNews'
 import { GameScreen } from './GameScreen'
 
 const notices = new ScreenNotices()
@@ -1118,14 +1119,18 @@ describe('the box score tab as its game is played', () => {
     gameId: string
     resolve: (box: BoxScore) => void
     reject: (error: Error) => void
+    /** Says that the answer is the phone's stored copy. */
+    onStored?: () => void
   }
   /**
    * The game on its Box Score tab, each read of the box answered by hand.
    * `renders` counts the times the page has been drawn, and `holdGame` leaves
    * every later read of the game itself without an answer.
    */
-  async function boxPage(): Promise<{
+  async function boxPage({ noSocket = false } = {}): Promise<{
     reads: Read[]
+    /** How many times the game itself has been read. */
+    gameReads: () => number
     hear: (event: Partial<GameSocketEvent>) => Promise<void>
     show: (gameId: string) => Promise<void>
     renders: () => number
@@ -1133,8 +1138,10 @@ describe('the box score tab as its game is played', () => {
   }> {
     const { client, game } = fixture()
     let held = false
-    client.game = async id =>
-      held
+    let gamesRead = 0
+    client.game = async id => {
+      gamesRead++
+      return held
         ? await new Promise(() => undefined)
         : {
             ...game,
@@ -1143,14 +1150,16 @@ describe('the box score tab as its game is played', () => {
             hasScoringEvents: true,
             linescore: { away: side([1]), home: side([0]) }
           }
+    }
     const reads: Read[] = []
-    client.boxScore = async gameId =>
+    client.boxScore = async (gameId, options) =>
       await new Promise((resolve, reject) => {
-        reads.push({ gameId, resolve, reject })
+        reads.push({ gameId, resolve, reject, onStored: options?.onStored })
       })
     const listeners = new Map<string, (event: GameSocketEvent) => void>()
     const socket = {
       subscribe: (id: string, receive: (event: GameSocketEvent) => void) => {
+        if (noSocket) throw new Error('This platform has no WebSocket')
         listeners.set(id, receive)
         return () => {
           listeners.delete(id)
@@ -1185,6 +1194,7 @@ describe('the box score tab as its game is played', () => {
     await show('g1')
     return {
       reads,
+      gameReads: () => gamesRead,
       show,
       renders: () => drawn,
       holdGame: () => {
@@ -1234,13 +1244,50 @@ describe('the box score tab as its game is played', () => {
   const says = (words: string): boolean =>
     document.body.textContent!.includes(words)
 
+  /** A `playEdits` that names no edit: the game is to be read again. */
+  const readAgain = (
+    marks: Partial<PlayEditsData> = {}
+  ): Partial<GameSocketEvent> => ({
+    type: 'change',
+    kind: 'playEdits',
+    data: {
+      generation: 0,
+      fromDigest: null,
+      digest: null,
+      namesDigest: null,
+      edits: null,
+      ...marks
+    }
+  })
+  const built: Partial<GameSocketEvent> = {
+    type: 'change',
+    kind: 'boxScore',
+    data: {}
+  }
   /** What one post of a play sends, a few ms apart. */
   const post: Array<Partial<GameSocketEvent>> = [
-    { type: 'change', kind: 'playEdits' },
-    { type: 'change', kind: 'game' }
+    {
+      type: 'change',
+      kind: 'playEdits',
+      data: {
+        generation: 0,
+        fromDigest: 'd0',
+        digest: 'd1',
+        namesDigest: 'n0',
+        edits: [{ op: 'remove', atBatIndex: 3 }],
+        currentPlay: null
+      }
+    },
+    {
+      type: 'change',
+      kind: 'game',
+      data: { status: 'inProgress', awayScore: 1, homeScore: 0 }
+    }
   ]
   const news: Array<[string, Array<Partial<GameSocketEvent>>]> = [
-    ['posted play', post],
+    ['build', [built]],
+    ['rename', [readAgain()]],
+    ['build and a rename at once', [built, readAgain()]],
     ['resync', [{ type: 'resync' }]]
   ]
   for (const [name, events] of news)
@@ -1261,7 +1308,7 @@ describe('the box score tab as its game is played', () => {
         await waitOut()
       }
       await heard()
-      expect(reads, 'one read a post').length(2)
+      expect(reads, 'one read for them all').length(2)
       for (let more = 0; more < 3; more++) await heard()
       expect(reads, 'one read at a time').length(2)
       expect(parts()).deep.equals(shown)
@@ -1280,22 +1327,209 @@ describe('the box score tab as its game is played', () => {
       expect(parts()).deep.equals(shown)
     })
 
-  it('reads once for a post whose second notice comes as a read ends', async () => {
+  it('reads once for a build and a rename whose notices stand either side of an answer', async () => {
     const { reads, hear } = await boxPage()
     await answer(reads[0], boxOf(starter))
-    await hear(post[0])
+    await hear(built)
     await waitOut()
     expect(reads).length(2)
-    // The next post's first notice, the answer, then its second.
-    await hear(post[0])
+    // The next build's notice, the answer, then the rename's.
+    await hear(built)
     await answer(reads[1], boxOf(starter))
-    await hear(post[1])
+    await hear(readAgain())
     expect(reads).length(2)
     await waitOut()
     expect(reads).length(3)
     await answer(reads[2], boxOf(starter))
     await waitOut()
     expect(reads).length(3)
+  })
+
+  it('reads the game and not the box as a play arrives, and the box once when its figures are built', async () => {
+    const { reads, gameReads, hear } = await boxPage()
+    await answer(reads[0], boxOf(starter))
+    const before = gameReads()
+    for (const event of post) await hear(event)
+    await waitOut()
+    expect(gameReads()).equals(before + 2)
+    expect(reads).length(1)
+    await hear(built)
+    await waitOut()
+    expect(reads).length(2)
+    expect(gameReads(), 'a build changes only the box').equals(before + 2)
+    await answer(reads[1], boxOf(starter, reliever))
+    expect(says('Remy')).equals(true)
+    await waitOut()
+    expect(reads).length(2)
+  })
+
+  it('reads the game and never the box for a run of radar corrections', async () => {
+    const { reads, gameReads, hear } = await boxPage()
+    await answer(reads[0], boxOf(starter))
+    const before = gameReads()
+    for (let pitch = 0; pitch < 10; pitch++)
+      await hear(readAgain({ speedsOnly: true }))
+    await waitOut()
+    expect(gameReads()).equals(before + 10)
+    expect(reads).length(1)
+  })
+
+  it('reads a box answered as pending again after the late wait, once, when no build is announced', async () => {
+    const late = heldTimers(BOX_LATE_MS)
+    try {
+      const { reads } = await boxPage()
+      const pending: BoxScore = {
+        ...boxOf(starter),
+        stats: { status: 'pending', detail: null, builtAt: null }
+      }
+      await answer(reads[0], pending)
+      expect(late.pending()).equals(1)
+      await act(async () => {
+        late.fire()
+      })
+      await waitOut()
+      expect(reads).length(2)
+      await answer(reads[1], pending)
+      expect(late.pending()).equals(0)
+      await waitOut()
+      expect(reads).length(2)
+    } finally {
+      late.restore()
+    }
+  })
+
+  it('starts the late wait for a pending box when the tab closed before the late read went out', async () => {
+    const late = heldTimers(BOX_LATE_MS)
+    try {
+      const { reads } = await boxPage()
+      const pending: BoxScore = {
+        ...boxOf(starter),
+        stats: { status: 'pending', detail: null, builtAt: null }
+      }
+      await answer(reads[0], pending)
+      await act(async () => {
+        late.fire()
+      })
+      await choose('Info')
+      await waitOut()
+      expect(reads, 'the tab is closed').length(1)
+      await choose('Box score')
+      expect(reads).length(2)
+      await answer(reads[1], pending)
+      expect(late.pending()).equals(1)
+    } finally {
+      late.restore()
+    }
+  })
+
+  /** The box built at `second`, as these have pitched. */
+  const builtBox = (
+    second: number,
+    ...pitching: BoxScore['pitching']
+  ): BoxScore => ({
+    ...boxOf(...pitching),
+    stats: {
+      status: 'built',
+      detail: null,
+      builtAt: `2027-04-10T18:00:0${second}.000Z`
+    }
+  })
+  for (const [how, end] of [
+    [
+      'fails',
+      async (read: Read) => {
+        await act(async () => {
+          read.reject(new Error('No signal'))
+        })
+      }
+    ],
+    [
+      'answers the phone’s stored copy',
+      async (read: Read) => {
+        read.onStored?.()
+        await answer(read, builtBox(1, starter))
+      }
+    ],
+    [
+      'answers the box on show',
+      async (read: Read) => {
+        await answer(read, builtBox(1, starter))
+      }
+    ]
+  ] as const)
+    it(`reads once more, late, when the read a build called for ${how}`, async () => {
+      const late = heldTimers(BOX_LATE_MS)
+      try {
+        const { reads, hear } = await boxPage()
+        await answer(reads[0], builtBox(1, starter))
+        await hear(built)
+        await waitOut()
+        expect(reads).length(2)
+        expect(late.pending(), 'while the read is out').equals(0)
+        await end(reads[1])
+        expect(says('Blair')).equals(true)
+        expect(late.pending()).equals(1)
+        await act(async () => {
+          late.fire()
+        })
+        await waitOut()
+        expect(reads).length(3)
+        await end(reads[2])
+        await waitOut()
+        expect(late.pending(), 'no server is polled').equals(0)
+        expect(reads).length(3)
+        // The next build is read, and has nothing read late.
+        await hear(built)
+        await waitOut()
+        await answer(reads[3], builtBox(2, starter, reliever))
+        expect(says('Remy')).equals(true)
+        expect(late.pending()).equals(0)
+      } finally {
+        late.restore()
+      }
+    })
+
+  it('reads again as the tab opens after an answer that was the phone’s stored copy, the first one too', async () => {
+    const { reads, hear } = await boxPage()
+    for (const [at, box] of [
+      [0, builtBox(1, starter)],
+      [1, builtBox(1, starter)]
+    ] as const) {
+      expect(reads).length(at + 1)
+      reads[at].onStored?.()
+      await answer(reads[at], box)
+      expect(says('Blair'), 'the copy is drawn').equals(true)
+      await choose('Info')
+      await choose('Box score')
+    }
+    expect(reads).length(3)
+    await answer(reads[2], builtBox(2, starter, reliever))
+    expect(says('Remy')).equals(true)
+    await choose('Info')
+    await choose('Box score')
+    expect(reads, 'the server has answered').length(3)
+    await hear({ type: 'subscribed' })
+    await waitOut()
+    expect(reads, 'read before the subscription').length(4)
+  })
+
+  it('stops its late wait as it goes, where no socket can be had', async () => {
+    const late = heldTimers(BOX_LATE_MS)
+    try {
+      const { reads } = await boxPage({ noSocket: true })
+      await answer(reads[0], {
+        ...boxOf(starter),
+        stats: { status: 'pending', detail: null, builtAt: null }
+      })
+      expect(late.pending()).equals(1)
+      await act(async () => {
+        root!.unmount()
+      })
+      root = undefined
+      expect(late.pending()).equals(0)
+    } finally {
+      late.restore()
+    }
   })
 
   it('keeps the box when a read again fails, and reads at the next notice', async () => {
@@ -1356,7 +1590,7 @@ describe('the box score tab as its game is played', () => {
     const { reads, hear } = await boxPage()
     await answer(reads[0], boxOf(starter))
     await choose('Info')
-    await hear({ type: 'resync' })
+    await hear(built)
     expect(reads).length(1)
     await choose('Box score')
     expect(reads).length(2)
@@ -1370,14 +1604,14 @@ describe('the box score tab as its game is played', () => {
     expect(reads).length(2)
   })
 
-  it('draws nothing for a post heard on another tab, but for the game read it asks for', async () => {
+  it('draws nothing for a post and its build heard on another tab, but for the game read it asks for', async () => {
     const { reads, hear, renders, holdGame } = await boxPage()
     await answer(reads[0], boxOf(starter))
     await choose('Info')
     await waitOut()
     holdGame()
     const before = renders()
-    for (const event of post) await hear(event)
+    for (const event of [...post, built]) await hear(event)
     await waitOut()
     expect(renders() - before).equals(0)
     expect(reads).length(1)
@@ -1386,7 +1620,7 @@ describe('the box score tab as its game is played', () => {
   it('clears the box at another game’s address, and never draws the first game’s late answer', async () => {
     const { reads, hear, show } = await boxPage()
     await answer(reads[0], boxOf(starter))
-    await hear({ type: 'resync' })
+    await hear(built)
     await waitOut()
     expect(reads.map(read => read.gameId)).deep.equals(['g1', 'g1'])
     // Heard and not yet read for: that read is not made of the next game.
