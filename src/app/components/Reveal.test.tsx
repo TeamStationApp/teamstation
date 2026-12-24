@@ -262,7 +262,10 @@ describe('Reveal, moving', () => {
     expect(outer()!.style.marginBottom).equals('-16px')
     await layOut(30)
     await wait(60)
+    const before = parseFloat(heightOf())
     await layOut(60)
+    // Not a frame of it stands still as it is sent further.
+    expect(parseFloat(heightOf())).greaterThan(before + (60 - before) * 0.25)
     await wait(80)
     expect(parseFloat(heightOf())).greaterThan(30)
     await wait(300)
