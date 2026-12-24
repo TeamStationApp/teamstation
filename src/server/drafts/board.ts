@@ -5,7 +5,7 @@ import {
   type DraftRatings,
   draftRatings
 } from '../../common/draftRatings'
-import { notFound } from '../../common/errors'
+import { badRequest, notFound } from '../../common/errors'
 import { leagueAgeOn } from '../../common/leagueAge'
 import {
   type DraftBoard,
@@ -32,8 +32,15 @@ import { adminReadsInFull } from '../seasons/players'
 import { leagueSeason } from '../seasons/seasons'
 import { rowsOfPeople } from '../teams/teamStaff'
 import { shortNamesOf } from '../users/nameBook'
-import { readerOf } from '../users/readerNames'
+import { isSpoken, readerOf } from '../users/readerNames'
 import { survivorsOf } from '../users/survivors'
+import {
+  boardToken,
+  ratingsToken,
+  sentToken,
+  sharedRatings,
+  stands
+} from './boardToken'
 import { teamLines } from './teamLines'
 import {
   type DraftRow,
@@ -41,6 +48,7 @@ import {
   lockedDraft,
   poolIds,
   poolStanding,
+  readDraft,
   representativeRows
 } from './turns'
 
@@ -169,7 +177,8 @@ export function draftFieldKeys(pool: DraftRatings): Set<string> {
 /**
  * The pool with its ratings. `admin`, whom the pool's names are for: a
  * league's administrator reads them in full, a head coach as their own
- * grants say.
+ * grants say. With `token` (`ratingsToken`), the ratings are those every
+ * board of the draft shares while it stands.
  */
 export async function projectPool(
   trx: Transaction<Database>,
@@ -177,7 +186,8 @@ export async function projectPool(
   draft: DraftRow,
   mappings?: DraftMetricMapping[],
   projectedRows?: Map<string, string>,
-  admin = false
+  admin = false,
+  token?: string
 ): Promise<DraftRatings> {
   await lockPlayerEdits(trx)
   const representatives =
@@ -189,6 +199,33 @@ export async function projectPool(
     ...(admin && { readsFull: adminReadsInFull })
   })
   const pool = ids.map(userId => ({ userId, name: names.get(userId) ?? '' }))
+  const work = async (people: typeof pool): Promise<DraftRatings> =>
+    await rate(trx, actor, draft, people, representatives, mappings)
+  // Speech reads an assessor's short name, so its ratings are its own.
+  if (token == null || isSpoken()) return await work(pool)
+  const shared = await sharedRatings(
+    draft.id,
+    JSON.stringify([token, [...representatives]]),
+    async () => await work(ids.map(userId => ({ userId, name: '' })))
+  )
+  return {
+    ...shared,
+    players: shared.players.map(player => ({
+      ...player,
+      name: names.get(player.userId) ?? ''
+    }))
+  }
+}
+
+/** The pool's ratings, from every assessment its players were imported from. */
+async function rate(
+  trx: Transaction<Database>,
+  actor: Actor,
+  draft: DraftRow,
+  pool: Array<{ userId: string; name: string }>,
+  representatives: Map<string, string>,
+  mappings?: DraftMetricMapping[]
+): Promise<DraftRatings> {
   const links = await trx
     .selectFrom('draft_player_sources')
     .select(['assessment_id', 'user_id'])
@@ -219,6 +256,61 @@ export async function projectPool(
   })
 }
 
+/**
+ * The board, or that nothing changed since the one its reader holds, whose
+ * token `since` is. Saying so takes no transaction and no lock, and still
+ * checks that the reader may see the board. While somebody is writing to the
+ * draft, as a publish does for seconds, nothing has changed yet: the reader
+ * keeps the board they hold and asks again, rather than wait behind the write.
+ */
+export async function pollDraftBoard(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  id: string,
+  since: unknown
+): Promise<DraftBoard | { unchanged: true }> {
+  if (since !== undefined) {
+    if (typeof since !== 'string' || since === '')
+      throw badRequest('Send the token of the board you hold')
+    const draft = await readDraft(db, leagueId, id)
+    const canAdmin = await requireBoard(db, actor, draft)
+    const ratings = await ratingsToken(db, draft)
+    if (stands(since, await boardToken(db, actor, draft, canAdmin, ratings)))
+      return { unchanged: true }
+    const free = await db
+      .selectFrom('league_drafts')
+      .select('id')
+      .where('id', '=', id)
+      .forShare()
+      .skipLocked()
+      .executeTakeFirst()
+    if (free == null) return { unchanged: true }
+  }
+  return await readDraftBoard(db, actor, leagueId, id)
+}
+
+/** 404 unless the actor may see the draft's board; whether they administer it. */
+async function requireBoard(
+  db: Kysely<Database>,
+  actor: Actor,
+  draft: DraftRow,
+  teams?: ReadonlyArray<{ managerId: string | null }>
+): Promise<boolean> {
+  const canAdmin = await canAdminister(db, actor, {
+    kind: 'league',
+    id: draft.league_id
+  })
+  if (
+    !canAdmin &&
+    !(teams ?? (await draftTeams(db, draft))).some(
+      team => team.managerId === actor.userId
+    )
+  )
+    throw notFound()
+  return canAdmin
+}
+
 export async function readDraftBoard(
   db: Kysely<Database>,
   actor: Actor,
@@ -228,13 +320,11 @@ export async function readDraftBoard(
   return await atomic(db, async trx => {
     await lockKeysShared(trx, ['creation:parent-graph'])
     const draft = await lockedDraft(trx, leagueId, id)
-    const canAdmin = await canAdminister(trx, actor, {
-      kind: 'league',
-      id: leagueId
-    })
     const teams = await draftTeams(trx, draft)
-    if (!canAdmin && !teams.some(team => team.managerId === actor.userId))
-      throw notFound()
+    const canAdmin = await requireBoard(trx, actor, draft, teams)
+    // Before what they stand for: a change in between is read twice, not missed.
+    const ratings = await ratingsToken(trx, draft)
+    const token = await boardToken(trx, actor, draft, canAdmin, ratings)
     await lockPlayerEdits(trx)
     const ids = await poolIds(trx, id)
     const survivors = await survivorsOf(trx, ids)
@@ -245,7 +335,8 @@ export async function readDraftBoard(
       draft,
       undefined,
       representatives,
-      canAdmin
+      canAdmin,
+      ratings
     )
     const history = await trx
       .selectFrom('draft_picks')
@@ -326,6 +417,7 @@ export async function readDraftBoard(
     return {
       ...summary(draft, season.name),
       ...pool,
+      token: sentToken(token),
       leagueAgeCutoff: season.cutoff,
       seasonYear: season.year,
       players: pool.players.map(p => ({

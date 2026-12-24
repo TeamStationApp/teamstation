@@ -501,7 +501,9 @@ export async function poolRows(
 /**
  * Changes what the page's reads of `board` answer: `set` merges its fields
  * into every answer from the next poll on, so a warning the board draws
- * comes and goes on its own, with nothing else on the board changing.
+ * comes and goes on its own, with nothing else on the board changing. A poll
+ * asks only for what changed since its board (`since`), and an unchanged one
+ * is answered with no board to merge into, so each asks for the whole board.
  */
 export async function changeBoard(
   web: WebSession,
@@ -516,9 +518,20 @@ export async function changeBoard(
     requestId: string
     request: { url: string; method: string }
     responseStatusCode?: number
+    responseErrorReason?: string
   }): Promise<void> => {
     const { requestId } = event
-    const { pathname } = new URL(event.request.url)
+    const asked = new URL(event.request.url)
+    const { pathname } = asked
+    if (
+      event.responseStatusCode === undefined &&
+      event.responseErrorReason === undefined
+    ) {
+      // On its way out, before any answer.
+      asked.searchParams.delete('since')
+      await cdp.send('Fetch.continueRequest', { requestId, url: asked.href })
+      return
+    }
     if (
       event.request.method !== 'GET' ||
       event.responseStatusCode !== 200 ||
@@ -548,7 +561,10 @@ export async function changeBoard(
   // Whole answers only: a 304 has no body to change.
   await cdp.send('Network.setCacheDisabled', { cacheDisabled: true })
   await cdp.send('Fetch.enable', {
-    patterns: [{ urlPattern: '*' + board + '*', requestStage: 'Response' }]
+    patterns: [
+      { urlPattern: '*' + board + '?since=*', requestStage: 'Request' },
+      { urlPattern: '*' + board + '*', requestStage: 'Response' }
+    ]
   })
   return {
     set: next => {
