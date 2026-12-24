@@ -38,6 +38,9 @@ export type ChatScreenEngine = Pick<
       | 'openPreviewThumbnail'
       | 'setBlocked'
       | 'isBlocked'
+      /** An engine without these two never holds a conversation back. */
+      | 'doubtOf'
+      | 'settled'
     >
   > & {
     /**

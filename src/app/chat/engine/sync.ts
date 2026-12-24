@@ -2,7 +2,7 @@ import type { ChatMessage } from '../../../common/api'
 import { epochKeyOf } from '../keyRecord'
 import { ChatEngineError, type EngineContext, isGone } from './context'
 import { openEnvelope, openEpochKeys, pinCurrent, takeEpochs } from './decrypt'
-import type { ConversationState } from './store'
+import type { ChatMemory, ConversationState } from './store'
 
 /**
  * Reading a chat from the server: its epochs (by `after`), its messages
@@ -354,6 +354,34 @@ export async function openPending(
   return changed
 }
 
+/** What stood of the block list as something was asked for. */
+interface Asked {
+  revision: number
+  settled: number | undefined
+}
+export const askedNow = (memory: ChatMemory): Asked => ({
+  revision: memory.blockRevision,
+  settled: memory.settled()
+})
+
+/**
+ * Whether an answer must be asked for again: the block list changed on its
+ * way, or a doubt about it ended. In a doubt that goes on it is taken, and
+ * what it may lack, from `from` on, is noted (`ConversationState.unsure`).
+ */
+export function overtaken(
+  memory: ChatMemory,
+  state: ConversationState,
+  asked: Asked,
+  from: number
+): boolean {
+  const now = askedNow(memory)
+  if (now.revision !== asked.revision) return true
+  if (now.settled != null) return now.settled !== asked.settled
+  state.unsure = Math.min(state.unsure ?? from, from)
+  return false
+}
+
 /**
  * Reads the chat's messages: the latest page on the first look, then
  * every message after the newest read, a page at a time. Answers how many
@@ -366,13 +394,13 @@ export async function syncMessages(
 ): Promise<number> {
   const state = await stateOf(ctx, conversationId)
   let arrived = 0
-  const revision = ctx.memory.blockRevision
+  const asked = askedNow(ctx.memory)
   if (!state.synced) {
     const page = await ctx.client.chatMessages(conversationId, {
       before: (through ?? Math.max(state.summary.lastSeq, state.newestSeq)) + 1,
       limit: ctx.pageSize
     })
-    if (revision !== ctx.memory.blockRevision)
+    if (overtaken(ctx.memory, state, asked, 0))
       return await syncMessages(ctx, conversationId, through)
     keep(ctx, state, page)
     arrived += page.length
@@ -389,7 +417,7 @@ export async function syncMessages(
         before: state.oldestSeq,
         limit: ctx.pageSize
       })
-      if (revision !== ctx.memory.blockRevision)
+      if (overtaken(ctx.memory, state, asked, 0))
         return await syncMessages(ctx, conversationId, through)
       keep(ctx, state, older)
       arrived += older.length
@@ -404,7 +432,7 @@ export async function syncMessages(
       before: through == null ? undefined : through + 1,
       limit: ctx.pageSize
     })
-    if (revision !== ctx.memory.blockRevision)
+    if (overtaken(ctx.memory, state, asked, state.newestSeq))
       return await syncMessages(ctx, conversationId, through)
     keep(ctx, state, page)
     arrived += page.length
@@ -430,12 +458,12 @@ export async function loadEarlier(
   const state = await stateOf(ctx, conversationId)
   if (!state.synced) return await syncMessages(ctx, conversationId)
   if (!state.hasEarlier || state.oldestSeq == null) return 0
-  const revision = ctx.memory.blockRevision
+  const asked = askedNow(ctx.memory)
   const page = await ctx.client.chatMessages(conversationId, {
     before: state.oldestSeq,
     limit: ctx.pageSize
   })
-  if (revision !== ctx.memory.blockRevision)
+  if (overtaken(ctx.memory, state, asked, 0))
     return await syncMessages(ctx, conversationId)
   keep(ctx, state, page)
   if (page.length > 0) state.oldestSeq = page[0].seq

@@ -21,6 +21,7 @@ import { memberIdentity } from './chatIdentityModel'
 import { ChatOverlayHost } from './ChatOverlayHost'
 import { ChatRow } from './ChatRow'
 import { getChatStyles } from './chatStyles'
+import { uncertainDelivery, UnconfirmedChatBlock } from './engine/context'
 
 const NOBODY: ChatBlock[] = []
 
@@ -87,7 +88,6 @@ export function BlockedPeople(props: {
     if (leaving.current && Platform.OS !== 'android') props.onClose()
   }
   const people = useLeaving(blocks ?? NOBODY, keyOf)
-  const firstLeaving = people.entries.findIndex(entry => !entry.shown)
   const listed = phase === 'read' && blocks != null && blocks.length > 0
   const empty = phase === 'read' && blocks?.length === 0
   // People who come with the card come as part of it.
@@ -95,15 +95,7 @@ export function BlockedPeople(props: {
   useEffect(() => {
     cardWas.current = listed
   })
-  // The rows on their way out that have given up their room. Until it does, a
-  // row has it: named as gone from the first, it would have what is below fade
-  // then, and move with no fade as the room goes. The last ones go with their
-  // card, and its room at once.
-  const [faded, setFaded] = useState<readonly string[]>([])
-  const rows = people.entries.filter(
-    ({ key, shown }) => shown || !faded.includes(key)
-  )
-  const arrangement = `${phase} ${listed} ${rows.map(({ key }) => key).join(' ')}`
+  const arrangement = `${phase} ${listed} ${people.entries.map(({ key }) => key).join(' ')}`
   const moved = useMovedTransition(arrangement)
   const gap = columnSpace(theme)
   const reduced = useMotionPreference(true)
@@ -142,20 +134,15 @@ export function BlockedPeople(props: {
           </Reveal>
           <Reveal brisk shown={listed} gapBefore={gap}>
             <ActionList bounded>
-              {people.entries.map(({ key, item: person, shown, fresh }, at) => (
+              {people.entries.map(({ key, item: person, shown, fresh }) => (
                 <ChatRow
                   key={key}
                   shown={shown}
                   appear={fresh && cardWas.current}
                   resizes
                   layout={moved}
-                  follows={firstLeaving >= 0 && at > firstLeaving}
-                  onFaded={() => {
-                    setFaded(keys => [...keys, key])
-                  }}
                   onGone={() => {
                     people.gone(key)
-                    setFaded(keys => keys.filter(one => one !== key))
                   }}
                 >
                   <ChatCrossfade id={person.shortName}>
@@ -198,7 +185,19 @@ export function BlockedPeople(props: {
               onConfirm={async () => {
                 const owner = lifetime.current
                 const version = ++generation.current
-                const rows = await client.setChatBlock(selected.userId, false)
+                const rows = await client
+                  .setChatBlock(selected.userId, false)
+                  .catch((error: unknown) => {
+                    if (!uncertainDelivery(error)) throw error
+                    // The list says whether it was saved, here as in the card.
+                    if (owner === lifetime.current) refresh()
+                    throw new UnconfirmedChatBlock(error, async () => {
+                      const people = await client.chatBlocks()
+                      return !people.some(
+                        person => person.userId === selected.userId
+                      )
+                    })
+                  })
                 if (owner !== lifetime.current) return
                 // One overtaken by another read asks again, the list staying
                 // until the answer comes.
