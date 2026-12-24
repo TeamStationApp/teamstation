@@ -3032,6 +3032,7 @@ function Shell(props: AppProps): React.ReactElement {
         key={`teamCreatePlayer:${top.id}`}
         client={client}
         teamId={top.id}
+        covered={tessLayer || headerMenuOpen || updateRequired}
         onCreated={(name, another) => {
           setSuccessNotice({ id: Date.now(), message: `Created ${name}` })
           freshSettings(sceneKeyOf(stack.length - 2))

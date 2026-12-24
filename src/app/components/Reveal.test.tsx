@@ -596,6 +596,51 @@ describe('Reveal, on the phones', () => {
     expect(heightOf()).equals('160px')
   })
 
+  it('comes from and goes to nothing on a phone, moving nothing below it, from the commit that brings it', async () => {
+    await prefer(false)
+    restore = onPhone()
+    const gap = 20
+    /** What it adds to the page, with the gap its parent leaves before it. */
+    const added = (): number => {
+      const { height, marginTop, marginBottom } = outer()!.style
+      return (
+        gap +
+        [height, marginTop, marginBottom].reduce(
+          (sum, side) => sum + parseFloat(side),
+          0
+        )
+      )
+    }
+    const commits: Array<[number, string]> = []
+    const Line = (): React.ReactElement => {
+      React.useLayoutEffect(() => {
+        commits.push([added(), outer()!.style.opacity])
+      }, [])
+      return <Text>Enter a player name.</Text>
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown} resizes gapBefore={gap}>
+        <Line />
+      </Reveal>
+    )
+    await render(view(false))
+    await render(view(true))
+    // Never whole for a frame first.
+    expect(commits).deep.equals([[0, '0']])
+    await layOut(53)
+    await wait(400)
+    expect(heightOf()).equals('53px')
+    expect(opacityOf()).equals(1)
+    await render(view(false))
+    const going: number[] = []
+    for (let n = 0; n < 100 && outer() != null; n++) {
+      going.push(added())
+      await wait(8)
+    }
+    expect(outer()).equals(null)
+    expect(Math.min(...going)).within(0, 4)
+  })
+
   it('not asked to resize, stays as tall as its children through a render that changes them, as it grows and shrinks', async () => {
     await prefer(false)
     const heights: Record<string, number> = { r: 40 }
@@ -702,12 +747,15 @@ describe('Reveal, under a pinned head on the phones', () => {
       </ContentEase.Provider>
     )
     for (const resizes of [false, true]) {
+      // Asked to resize, it has 8 px of room on each side that its margins
+      // take off the page: that much of its height never moves the page.
+      const room = resizes ? 16 : 0
       heights.r = 52
       told = []
       await render(view(false, resizes))
       expect(told).deep.equals([])
       await render(view(true, resizes))
-      expect(told).deep.equals([[52, 220]])
+      expect(told).deep.equals([[52 - room, 220]])
       await layOut(52)
       await pass(320)
       expect(told).to.have.length(1)
@@ -721,7 +769,7 @@ describe('Reveal, under a pinned head on the phones', () => {
       }
       told = []
       await render(view(false, resizes))
-      expect(told).deep.equals([[-heights.r, 220]])
+      expect(told).deep.equals([[room - heights.r, 220]])
       await pass(320)
       expect(outer()).equals(null)
       expect(told).to.have.length(1)

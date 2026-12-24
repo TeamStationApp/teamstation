@@ -57,6 +57,8 @@ export interface TessOverlaySlot {
    * chat goes to a page the layer would otherwise hide.
    */
   dismiss: () => void
+  /** Whether a layer is open over the pane, asked outside render. */
+  isOpen: () => boolean
 }
 
 const SlotContext = createContext<TessOverlaySlot | null>(null)
@@ -99,7 +101,8 @@ export function TessOverlayProvider({
       },
       dismiss: () => {
         open.current?.close()
-      }
+      },
+      isOpen: () => open.current != null
     }),
     []
   )

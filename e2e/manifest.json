@@ -40938,6 +40938,7 @@
         "src/app/scoring/PlayerEntrySheet.tsx",
         "src/app/scoring/RosterEditor.tsx",
         "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/CreatePlayerScreen.tsx",
         "src/server/teams/addExistingPlayer.ts",
         "src/server/users/rosterCandidates.ts"
       ],
@@ -41002,6 +41003,7 @@
         "src/app/scoring/PlayerEntrySheet.tsx",
         "src/app/scoring/RosterEditor.tsx",
         "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/CreatePlayerScreen.tsx",
         "src/server/teams/addExistingPlayer.ts",
         "src/server/users/rosterCandidates.ts"
       ],
@@ -41066,6 +41068,7 @@
         "src/app/scoring/PlayerEntrySheet.tsx",
         "src/app/scoring/RosterEditor.tsx",
         "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/CreatePlayerScreen.tsx",
         "src/server/teams/addExistingPlayer.ts",
         "src/server/users/rosterCandidates.ts"
       ],
@@ -41130,6 +41133,7 @@
         "src/app/scoring/PlayerEntrySheet.tsx",
         "src/app/scoring/RosterEditor.tsx",
         "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/CreatePlayerScreen.tsx",
         "src/server/teams/addExistingPlayer.ts",
         "src/server/users/rosterCandidates.ts"
       ],

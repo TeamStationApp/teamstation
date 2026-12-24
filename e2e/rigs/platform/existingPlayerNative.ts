@@ -8,6 +8,7 @@ import { readJson } from '../../core/readback'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
 import { navTab } from '../app/navTab'
+import { screenBox } from '../app-shell/screenBox'
 
 /**
  * The existing-player specs' navigation on the TeamStation app, as
@@ -45,6 +46,7 @@ export interface Label {
 }
 
 export interface Node {
+  type?: string
   text?: string
   accessibilityText?: string
   id?: string
@@ -70,14 +72,13 @@ export function labelsOf(root: Node): Label[] {
     .filter(node => node.label !== '')
 }
 
-/** The screen's size in points: the widest node's bounds. */
+/**
+ * The screen's size in points, as `screenBox` finds it: a list's content can
+ * be far taller than the screen, and a tree can start at a root that has no
+ * bounds.
+ */
 export function screenOf(root: Node): { width: number; height: number } {
-  let width = 0
-  let height = 0
-  for (const node of flat(root)) {
-    width = Math.max(width, node.bounds?.width ?? 0)
-    height = Math.max(height, node.bounds?.height ?? 0)
-  }
+  const { width, height } = screenBox(flat(root)) ?? { width: 0, height: 0 }
   return { width, height }
 }
 
@@ -91,6 +92,11 @@ export function phoneScreen(root: Node): Node['bounds'] {
   const area = ({ bounds }: Node): number =>
     bounds == null ? 0 : bounds.width * bounds.height
   return [...(root.children ?? [])].sort((a, b) => area(b) - area(a))[0]?.bounds
+}
+
+/** Every node on screen, from one read of the tree. */
+export async function nodesOn(m: any): Promise<Node[]> {
+  return flat((await m.hierarchy()) as Node)
 }
 
 export async function labels(m: any): Promise<Label[]> {
