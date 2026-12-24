@@ -7,6 +7,7 @@ import { passwordBytes } from '../../../../src/common/passwordProtocol'
 import { nativeArgon } from '../../../../src/server/auth/passwords'
 import { tessEnrollmentJourney } from '../../../../src/test/tessEnrollmentJourney'
 import { defineHarness } from '../../../core/spec'
+import { programSeason } from '../../../rigs/league/programSeason'
 import { insert, newId, stackSql } from '../../../rigs/umpires/seed'
 
 export default defineHarness({
@@ -48,6 +49,7 @@ export default defineHarness({
       const client = new TeamStationClient({ baseUrl, token })
       const { id } = await client.assessments.create(world.ids.league, {
         id: newId('assessment'),
+        seasonId: await programSeason(ctx, world),
         name: 'Spring registration'
       })
       const users = await tessEnrollmentJourney(client, world.ids.league, id)

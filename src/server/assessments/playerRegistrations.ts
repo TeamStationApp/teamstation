@@ -12,6 +12,7 @@ import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { requireGroupAdmin } from '../groups/rights'
+import { adminReadsInFull } from '../seasons/players'
 import { shortNamesOf } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
 import { survivorsOf } from '../users/survivors'
@@ -233,7 +234,8 @@ export async function leaguePlayerRegistration(
       ).get(survivor)!
       if (!includePlayer) return current
       const names = await shortNamesOf(trx, [survivor], {
-        reader: readerOf(actor)
+        reader: readerOf(actor),
+        readsFull: adminReadsInFull
       })
       return { ...current, playerName: names.get(survivor)! }
     }

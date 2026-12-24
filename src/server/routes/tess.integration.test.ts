@@ -101,8 +101,21 @@ describe("Tess's routes", function () {
         granted_by: user
       })
       .execute()
+    const seasonId = 'szn_' + leagueId
+    await w.h.db
+      .insertInto('seasons')
+      .values({
+        id: seasonId,
+        league_id: leagueId,
+        name: 'Demo Spring',
+        starts_on: '2027-03-01',
+        ends_on: '2027-06-30',
+        timezone: 'UTC'
+      })
+      .execute()
     await client().assessments.create(leagueId, {
       id: assessmentId,
+      seasonId,
       name: 'Spring registration'
     })
   }

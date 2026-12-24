@@ -7,7 +7,6 @@ import {
 } from 'kysely'
 
 import { badRequest, conflict, notFound } from '../../common/errors'
-import { roleScopes } from '../access'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { canAdminister, currentActor } from '../groups/rights'
@@ -34,7 +33,9 @@ export function leagueTeams(leagueId: string): RawBuilder<unknown> {
  */
 export function leagueAssociated(
   leagueId: string,
-  user = 'users'
+  user = 'users',
+  /** More ids, as `union select …`, for `eligiblePoolPlayer`. */
+  others: RawBuilder<unknown> = sql``
 ): RawBuilder<boolean> {
   const column = (name: string): RawBuilder<unknown> =>
     sql.ref(`${user}.${name}`)
@@ -56,6 +57,7 @@ export function leagueAssociated(
           join league_assessments a on a.id = p.assessment_id where a.league_id = ${leagueId}
         union select p.user_id from draft_players p
           join league_drafts d on d.id = p.draft_id where d.league_id = ${leagueId}
+        ${others}
       ), resolved(id) as (
         select id from associated
         union select u.merged_into from users u join resolved r on r.id = u.id
@@ -78,7 +80,9 @@ export function leagueAssociated(
  */
 export function leagueAssociatedOne(
   leagueId: string,
-  user = 'users'
+  user = 'users',
+  /** More of the person's rows `i`, as `or exists (…)`, for `eligiblePoolPlayerOne`. */
+  others: RawBuilder<unknown> = sql``
 ): RawBuilder<boolean> {
   const column = (name: string): RawBuilder<unknown> =>
     sql.ref(`${user}.${name}`)
@@ -116,19 +120,33 @@ export function leagueAssociatedOne(
         or exists (select 1 from league_drafts ld
           join draft_players dp on dp.draft_id = ld.id and dp.user_id = i.id
           where ld.league_id = ${leagueId})
+        ${others}
     ))`
 }
 
 /**
- * Who may be in the league's player pool: anybody associated with it, with
- * no age or account condition. Pool search, enrollment, registration
- * matching and the draft's manual add all use it.
+ * Who may be in the league's player pool: anybody associated with it, and
+ * everybody in one of its seasons (a player of a visiting team that plays in
+ * one, somebody added straight to one), with no age or account condition.
+ * Pool search, enrollment, registration matching and the draft's manual add
+ * all use it. Being in a season gives nobody a role: `eligibleAssessor`
+ * leaves its people out.
  */
 export function eligiblePoolPlayer(
   leagueId: string,
   user = 'users'
 ): RawBuilder<boolean> {
-  return leagueAssociated(leagueId, user)
+  return leagueAssociated(
+    leagueId,
+    user,
+    sql`union select sp.user_id from season_players sp
+          join seasons ps on ps.id = sp.season_id where ps.league_id = ${leagueId}
+        union select pm.user_id from divisions pd
+          join division_teams pt on pt.division_id = pd.id and pt.active
+          join teams t on t.id = pt.team_id and t.merged_into is null
+          join memberships pm on pm.team_id = t.id and pm.is_player
+          where pd.league_id = ${leagueId} and pd.season_id is not null`
+  )
 }
 
 /**
@@ -148,7 +166,19 @@ export function eligiblePoolPlayerOne(
   leagueId: string,
   user = 'users'
 ): RawBuilder<boolean> {
-  return leagueAssociatedOne(leagueId, user)
+  return leagueAssociatedOne(
+    leagueId,
+    user,
+    sql`or exists (select 1 from season_players sp
+          join seasons ps on ps.id = sp.season_id
+          where sp.user_id = i.id and ps.league_id = ${leagueId})
+        or exists (select 1 from memberships pm
+          join teams t on t.id = pm.team_id and t.merged_into is null
+          join division_teams pt on pt.team_id = t.id and pt.active
+          join divisions pd on pd.id = pt.division_id
+          where pm.user_id = i.id and pm.is_player
+            and pd.league_id = ${leagueId} and pd.season_id is not null)`
+  )
 }
 
 /**
@@ -163,39 +193,33 @@ export function eligibleAssessorOne(
   return sql<boolean>`(${leagueAssociatedOne(leagueId, user)} and ${fullAccount(user)})`
 }
 
-export async function leagueAssessmentAccess(
+/** Where an assessment is asked about: its league, and its season and id when known. */
+export interface AssessmentScope {
+  leagueId: string
+  seasonId?: string
+  assessmentId?: string
+}
+
+/**
+ * Who sees assessments, the one place that says so: for the Season screen's
+ * row, the list and every read of a record. Administrators of the league see
+ * all of them; an assessor sees those they are assigned to, and no other of
+ * the season; nobody else sees any, coaches of the league included. As few
+ * people as can be read children's ratings: a head coach reads them for the
+ * players of their own draft, on its board.
+ *
+ * `view` is about the assessment named, or, with none named, about whether
+ * there is any to see in the season (in the league with no season): a list
+ * still keeps to the reader's own unless they are its `admin`.
+ */
+export async function seasonAssessmentAccess(
   db: Kysely<Database>,
   actor: Actor,
-  leagueId: string
+  { leagueId, seasonId, assessmentId }: AssessmentScope
 ): Promise<{ admin: boolean; view: boolean }> {
   const fresh = await currentActor(db, actor)
   const admin = await canAdminister(db, fresh, { kind: 'league', id: leagueId })
   if (admin) return { admin, view: true }
-  const scopes = await roleScopes(db, fresh.userId, false)
-  const teamIds = [
-    ...new Set([...scopes.coach.teamIds, ...scopes.assistant.teamIds])
-  ]
-  const divisionIds = [
-    ...new Set([...scopes.coach.divisionIds, ...scopes.assistant.divisionIds])
-  ]
-  const coach =
-    scopes.coach.leagueIds.has(leagueId) ||
-    scopes.assistant.leagueIds.has(leagueId) ||
-    (teamIds.length > 0 &&
-      (await db
-        .selectFrom('teams')
-        .select('id')
-        .where('id', 'in', teamIds)
-        .where(sql<boolean>`id in (${leagueTeams(leagueId)})`)
-        .executeTakeFirst()) != null) ||
-    (divisionIds.length > 0 &&
-      (await db
-        .selectFrom('divisions')
-        .select('id')
-        .where('league_id', '=', leagueId)
-        .where('id', 'in', divisionIds)
-        .executeTakeFirst()) != null)
-  if (coach) return { admin, view: true }
   const assessor = await db
     .selectFrom('assessment_assessors as x')
     .innerJoin('league_assessments as a', 'a.id', 'x.assessment_id')
@@ -203,7 +227,10 @@ export async function leagueAssessmentAccess(
     .select('x.user_id')
     .where('x.user_id', '=', fresh.userId)
     .where('a.league_id', '=', leagueId)
+    .$if(seasonId != null, query => query.where('a.season_id', '=', seasonId!))
+    .$if(assessmentId != null, query => query.where('a.id', '=', assessmentId!))
     .where(eligibleAssessorOne(leagueId))
+    .limit(1)
     .executeTakeFirst()
   return { admin, view: assessor != null }
 }

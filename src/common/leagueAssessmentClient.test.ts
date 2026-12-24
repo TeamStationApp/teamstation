@@ -116,9 +116,13 @@ describe('league assessment client', () => {
     })
     expect(refused).instanceOf(TypeError)
     response = { id: 'new' }
-    expect(await api.create(league, { id: 'new', name: 'Sunday' })).deep.eq(
-      response
-    )
+    expect(
+      await api.create(league, {
+        id: 'new',
+        seasonId: 'season',
+        name: 'Sunday'
+      })
+    ).deep.eq(response)
     response = { rows: [] }
     await api.preview(league, record, [])
     response = { csv: 'Player #' }
@@ -134,12 +138,12 @@ describe('league assessment client', () => {
     expect(
       (await api.search(league, 'player', search)).items[0].sources
     ).deep.eq(['Fall'])
-    await api.teams(league, 'division', search)
+    await api.teams(league, 'season', search)
     expect(captured.at(-2)?.path).eq(
       '/users?q=Frank+Thomas&poolLeague=my%2Fleague&poolRole=player'
     )
     expect(captured.at(-1)?.path).eq(
-      '/teams?q=Frank+Thomas&draftLeague=my%2Fleague&division=division'
+      '/teams?q=Frank+Thomas&draftLeague=my%2Fleague&season=season'
     )
     // Q1: a React Native URLSearchParams is copied by its string, so its own
     // pairs field never becomes a query key.
@@ -148,9 +152,9 @@ describe('league assessment client', () => {
     expect(captured.at(-1)?.path).eq(
       '/users?q=Frank+Thomas&limit=20&after=p&poolLeague=my%2Fleague&poolRole=player'
     )
-    await api.teams(league, 'division', native)
+    await api.teams(league, 'season', native)
     expect(captured.at(-1)?.path).eq(
-      '/teams?q=Frank+Thomas&limit=20&after=p&draftLeague=my%2Fleague&division=division'
+      '/teams?q=Frank+Thomas&limit=20&after=p&draftLeague=my%2Fleague&season=season'
     )
     response = [{ id: 'winter', name: 'Winter team' }]
     expect(await api.priorTeams(league)).deep.eq(response)

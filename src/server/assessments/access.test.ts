@@ -10,7 +10,7 @@ import {
   eligibleAssessor,
   eligibleAssessorOne,
   eligiblePoolPlayerOne,
-  leagueAssessmentAccess
+  seasonAssessmentAccess
 } from './access'
 
 const actor = { userId: 'assessor', isAdmin: false, scopes: [] }
@@ -92,12 +92,16 @@ describe('league association for one user', () => {
         return assigned
       },
       async db => {
-        expect(await leagueAssessmentAccess(db, actor, 'league')).deep.eq({
+        expect(
+          await seasonAssessmentAccess(db, actor, { leagueId: 'league' })
+        ).deep.eq({
           admin: false,
           view: true
         })
         assigned = []
-        expect(await leagueAssessmentAccess(db, actor, 'league')).deep.eq({
+        expect(
+          await seasonAssessmentAccess(db, actor, { leagueId: 'league' })
+        ).deep.eq({
           admin: false,
           view: false
         })

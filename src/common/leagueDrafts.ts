@@ -1,4 +1,5 @@
 import type { DraftMetricMapping, DraftRatings } from './draftRatings'
+import type { SeasonRef } from './seasons'
 
 export type DraftState = 'setup' | 'live' | 'paused' | 'finished' | 'published'
 /** Every state, in order: the values the list's `state` filter takes. */
@@ -18,7 +19,7 @@ export const draftPickOrders: readonly DraftPickOrder[] = [
 export interface DraftSummary {
   id: string
   leagueId: string
-  divisionId: string
+  season: SeasonRef
   name: string
   state: DraftState
   version: number
@@ -46,8 +47,8 @@ export interface DraftPick {
 }
 export interface DraftBoard extends DraftSummary, DraftRatings {
   canAdmin: boolean
-  divisionName: string
-  divisionYear?: number
+  /** The year its season starts in. */
+  seasonYear?: number
   leagueAgeCutoff?: string | null
   teams: DraftTeam[]
   picks: DraftPick[]
@@ -104,7 +105,7 @@ export function mayPickOnTurn(
 }
 
 /**
- * A team draft setup's Add teams lists: one of the division's eligible teams,
+ * A team draft setup's Add teams lists: one of the season's eligible teams,
  * with what the Search screen draws a team with.
  */
 export interface DraftTeamCandidate {

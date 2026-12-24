@@ -19,6 +19,7 @@ import type {
   SeasonSummary,
   UpdateSeason
 } from '../../common/seasons'
+import { programsOpen } from '../assessments/programs'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { leaguePictures } from '../groups/leaguePictures'
@@ -285,6 +286,11 @@ export async function seasonDetail(
   if (row == null) throw notFound()
   const { leagueName, logo_path: logoPath, ...season } = row
   const [summary] = await summaries(db, space, [season])
+  // A machine opens none of its screens.
+  const person = actor?.apiTokenId == null ? actor : undefined
+  const canManage =
+    person != null &&
+    (await canAdminister(db, person, { kind: 'league', id: season.leagueId }))
   return {
     ...summary,
     league: {
@@ -292,14 +298,36 @@ export async function seasonDetail(
       name: leagueName,
       logoUrl: imageUrl(space, logoPath, PROFILE_SIZE)
     },
-    canManage:
-      actor == null || actor.apiTokenId != null
-        ? false
-        : await canAdminister(db, actor, {
-            kind: 'league',
-            id: season.leagueId
-          })
+    canManage,
+    ...(person == null
+      ? { canOpenAssessments: false, canOpenDrafts: false }
+      : await programsOpen(
+          db,
+          person,
+          { leagueId: season.leagueId, seasonId },
+          canManage
+        ))
   }
+}
+
+/**
+ * One of the league's seasons, for a write that puts something in it: 404
+ * for another league's. The caller holds the parent graph's shared lock, so
+ * the season is not deleted under it.
+ */
+export async function leagueSeason(
+  db: Kysely<Database>,
+  leagueId: string,
+  seasonId: string
+): Promise<{ id: string; name: string }> {
+  const season = await db
+    .selectFrom('seasons')
+    .select(['id', 'name'])
+    .where('id', '=', seasonId)
+    .where('league_id', '=', leagueId)
+    .executeTakeFirst()
+  if (season == null) throw notFound('Choose a season of this league')
+  return season
 }
 
 /**
@@ -436,8 +464,9 @@ export async function updateSeason(
 }
 
 /**
- * Deletes the season once it holds no division: 409 while it holds any. A
- * division moved out leaves its old season here, empty, for this.
+ * Deletes the season once it holds nothing: 409 while it holds a division, an
+ * assessment or a draft. A division moved out leaves its old season here,
+ * empty, for this. The players added straight to it go with it.
  */
 export async function deleteSeason(
   trx: Transaction<Database>,
@@ -450,6 +479,19 @@ export async function deleteSeason(
     .limit(1)
     .executeTakeFirst()
   if (held != null) throw conflict('Move or remove its divisions first')
+  for (const [table, what] of [
+    ['league_assessments', 'an assessment'],
+    ['league_drafts', 'a draft']
+  ] as const) {
+    const kept = await trx
+      .selectFrom(table)
+      .select('id')
+      .where('season_id', '=', seasonId)
+      .limit(1)
+      .executeTakeFirst()
+    if (kept != null)
+      throw conflict(`A season that has ${what} cannot be deleted`)
+  }
   await trx.deleteFrom('seasons').where('id', '=', seasonId).execute()
 }
 
