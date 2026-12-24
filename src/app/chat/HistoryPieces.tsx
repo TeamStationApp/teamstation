@@ -1,8 +1,9 @@
 import React, { useState } from 'react'
-import { View } from 'react-native'
+import { type StyleProp, View, type ViewStyle } from 'react-native'
 
 import { Reveal, RevealAtRest, useLeaving } from '../components/Reveal'
 import { ChatPresence } from './ChatPresence'
+import { HeldRow } from './HeldContent'
 
 /**
  * A row of the history. One that `arrives` as it is first drawn grows in from
@@ -14,11 +15,18 @@ export function HistoryRow(props: {
   /** The room above it. The list leaves none: a row could not grow into it. */
   gap: number
   onStanding: () => void
-  children: React.ReactNode
+  /** The number of the view the row was drawn from. */
+  from: number | undefined
+  /** Given the style of the row's own view while the chat is held back. */
+  children: (hides: StyleProp<ViewStyle>) => React.ReactNode
 }): React.ReactElement {
   const [arrives] = useState(props.arrives)
   const [stands, setStands] = useState(false)
-  const row = <View style={{ paddingTop: props.gap }}>{props.children}</View>
+  const row = (
+    <HeldRow from={props.from} style={{ paddingTop: props.gap }}>
+      {props.children}
+    </HeldRow>
+  )
   if (!arrives) return row
   return (
     <Reveal
