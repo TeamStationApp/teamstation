@@ -158,7 +158,7 @@ import {
   rosterPlayerBody
 } from './playerDraft'
 import { usePriorRunnerCorrection } from './priorRunnerCorrection'
-import { useDictationHandover } from './rosterDictation'
+import { PRACTICE_TARGET, useDictationHandover } from './rosterDictation'
 import { sameValue } from './rosterDirty'
 import {
   RosterEditor,
@@ -278,6 +278,12 @@ export interface ScoringScreenProps {
   socket?: GameChanges
   /** How long the swap notice stays up once drawn; for tests. */
   swapNoticeMs?: number
+  /**
+   * A practice game, which the server does not have. It takes voice scoring,
+   * everybody in it may be edited here, and the browser's Back lands on
+   * `returnTo`.
+   */
+  practice?: { returnTo: Route }
 }
 /** How long the notice that home and away were swapped stays up. */
 const SWAP_NOTICE_MS = 8000
@@ -437,6 +443,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     heldBefore.current = { gameId: props.gameId, held: heldHere }
   }, [props.gameId, heldHere, props.active])
   const surface = useFieldSurface('scoring', props.active !== false)
+  const practising = props.practice != null
   const fallback = useMemo(() => new DevelopmentScoringSource(), [])
   const source: ScoringSource = props.source ?? fallback
   // A game that saves goes through the queue, on the web as on the phone.
@@ -516,7 +523,11 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
       source,
       session: value
     }
-    setRosters({ [game.awayTeamId]: away, [game.homeTeamId]: home })
+    // A practice game's players are its own from here on: no roster is held
+    // that could say otherwise of one the scorer has changed.
+    setRosters(
+      practising ? {} : { [game.awayTeamId]: away, [game.homeTeamId]: home }
+    )
     setGuests([...game.guestPlayers.away, ...game.guestPlayers.home])
     setVisibleDefaults(defaults)
     setCopyPending(false)
@@ -568,9 +579,12 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
       // its rosters and defaults; a stalled server costs no more than that.
       const alone = { gameId: props.gameId, waitMs: DEFAULT_LINEUP_WAIT_MS }
       const game = await props.client.game(props.gameId, { storedFirst: true })
-      const roles = await props.client
-        .myRoles({ storedOrNothing: alone })
-        .catch(() => undefined)
+      // A practice game is anybody's to change: no role is read for it.
+      const roles = practising
+        ? undefined
+        : await props.client
+            .myRoles({ storedOrNothing: alone })
+            .catch(() => undefined)
       const standInSides: Side[] = []
       const notStored = (caught: unknown): boolean =>
         caught instanceof HttpError && caught.code === 'notStored'
@@ -698,7 +712,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     }
     // `showOpened` sets state and reads refs, the same each draw.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.client, props.gameId, props.userId, source, retry])
+  }, [props.client, props.gameId, props.userId, source, retry, practising])
   /**
    * Reads the person's roles and both teams' rosters again. `quiet`, behind
    * a roster sheet that already lists them: what is shown stays, with the
@@ -706,7 +720,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
    */
   const refreshDetails = useCallback(
     async (quiet = false): Promise<void> => {
-      if (opened == null) return
+      if (opened == null || practising) return
       let revision = ++rosterRevision.current
       const authorization = ++authorizationRevision.current
       const teams = Object.values(opened.resumable().state.gameData.teams).map(
@@ -845,7 +859,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
         }
       }
     },
-    [opened, props.client]
+    [opened, props.client, practising]
   )
   const wasActive = useRef(props.active !== false)
   const returning = props.active !== false && !wasActive.current
@@ -1359,6 +1373,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
         onOverlay={setOverlay}
         walkUpOpen={readiness.covering}
         socket={props.socket}
+        practice={props.practice}
       />
       {props.active !== false && (
         <WalkUpReadinessModals readiness={readiness} />
@@ -1507,6 +1522,7 @@ function ScoringPanel(props: {
   client: TeamStationClient
   gameId: string
   persistent: boolean
+  practice?: ScoringScreenProps['practice']
   source: ScoringSource
   onExit: () => void
   userId: string
@@ -2337,7 +2353,10 @@ function ScoringPanel(props: {
   const { client } = props
   const health = useCallback(async () => await client.health(), [client])
   const socketUrl = useMemo(() => dictationUrl(client.baseUrl), [client])
-  // A development game has no server to dictate to.
+  const practising = props.practice != null
+  const dictates = props.persistent || practising
+  // An unsaved game has no server to dictate to, but for a practice game,
+  // which the server lets anybody signed in speak about.
   const noDictation = useCallback(
     async () => ({
       status: 'ok' as const,
@@ -2624,10 +2643,11 @@ function ScoringPanel(props: {
   // and the Space key.
   const dictation = useDictationControls({
     suspended: !props.active || sheet === 'rosters',
-    health: props.persistent ? health : noDictation,
+    health: dictates ? health : noDictation,
     url: socketUrl,
     token: props.client.token,
     gameId: props.gameId,
+    ...(practising ? { target: PRACTICE_TARGET } : {}),
     model: dictationModel,
     session,
     log: state.log,
@@ -2706,8 +2726,15 @@ function ScoringPanel(props: {
   const shownNames = gamePlayerNames(
     Object.values(displaySession.gameData.players)
   )
-  const scoredHere = useRef(state.past.length)
-  scoredHere.current = state.past.length
+  // What leaving an unsaved game would lose: any step taken here, and in
+  // practice the plays, not a lineup set with none scored.
+  const losesPlays = practising
+    ? state.log.some(action => action.type !== 'lineup')
+    : state.past.length > 0
+  const scoredHere = useRef({ losesPlays, log: state.log })
+  scoredHere.current = { losesPlays, log: state.log }
+  /** The plays the scorer has said to discard, asked about no more. */
+  const discarded = useRef<readonly ScoringAction[]>(undefined)
   // The walk-up song stops the moment the scorer leaves, not once the save
   // the exit waits on has finished.
   const stopWalkUp = useRef<() => void>(() => undefined)
@@ -2864,8 +2891,12 @@ function ScoringPanel(props: {
       if (props.persistent) {
         // Changes the server will never take are the only ones to ask about.
         return !(game.readOnly || game.stopped) || (await requestConfirmation())
-      } else if (scoredHere.current === 0) return true
-      return await requestConfirmation()
+      }
+      const { losesPlays, log } = scoredHere.current
+      if (!losesPlays || discarded.current === log) return true
+      const discards = await requestConfirmation()
+      if (discards) discarded.current = scoredHere.current.log
+      return discards
     })()
     leaving.current = decision
     try {
@@ -2876,12 +2907,13 @@ function ScoringPanel(props: {
   }, [props.game, props.persistent, requestConfirmation, askOverRosters])
   const exit = useScoringExit(
     session.gamePk,
-    props.persistent ? status.pending > 0 : state.past.length > 0,
+    props.persistent ? status.pending > 0 : losesPlays,
     props.onExit,
     leave,
     true,
     props.allowNavigation,
-    props.onNavigationApproved
+    props.onNavigationApproved,
+    props.practice?.returnTo
   )
   const { onBeforeLeave } = props
   useEffect(() => onBeforeLeave?.(leave), [onBeforeLeave, leave])
@@ -3505,7 +3537,7 @@ function ScoringPanel(props: {
         { background: true }
       )
       return current => {
-        addRosteredPlayer(current, side, entry, player)
+        addRosteredPlayer(current, side, entry, player, { local: practising })
       }
     })
   }
@@ -4687,7 +4719,9 @@ function ScoringPanel(props: {
                 >
                   {props.persistent
                     ? `${status.pending} ${status.pending === 1 ? 'change has' : 'changes have'} not reached the server yet and will be lost.`
-                    : 'Your local development scoring will be discarded.'}
+                    : practising
+                      ? lstrings.practice_exit
+                      : 'Your local development scoring will be discarded.'}
                 </Text>
                 <ScoringButton
                   label="Discard and Exit"
@@ -4763,14 +4797,15 @@ function ScoringPanel(props: {
                     createdGuests.current.push(answer.entry)
                   return answer
                 }}
-                canEditTeams={props.rosterRights}
+                practice={practising}
+                canEditTeams={practising ? undefined : props.rosterRights}
                 rosterLoading={props.detailsLoading}
                 rosterError={props.detailsProblem}
                 onRetryRoster={() => {
                   props.onRefreshDetails()
                 }}
                 dictate={{
-                  health: props.persistent ? health : noDictation,
+                  health: dictates ? health : noDictation,
                   url: socketUrl,
                   token: props.client.token,
                   gameId: props.gameId,

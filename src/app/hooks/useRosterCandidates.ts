@@ -397,6 +397,8 @@ function useHttpSource({
 
   const [answer, setAnswer] = useState<Answer>()
   const [loading, setLoading] = useState(false)
+  /** The last search asked: a settled one is asked only after it is drawn. */
+  const [asked, setAsked] = useState<string>()
   const [error, setError] = useState<string>()
   const [attempt, setAttempt] = useState(0)
 
@@ -404,6 +406,7 @@ function useHttpSource({
     if (!enabled || offline) return
     if (cacheFirst && phoneOffline) {
       // The phone's people are the whole list until the signal is back.
+      setAsked(undefined)
       setAnswer(undefined)
       setLoading(false)
       setError(undefined)
@@ -411,6 +414,7 @@ function useHttpSource({
     }
     const controller = new AbortController()
     let current = true
+    setAsked(settled)
     setLoading(true)
     setError(undefined)
     setAnswer(undefined)
@@ -478,13 +482,15 @@ function useHttpSource({
   return {
     // The rows of an older search are not this one's (#210).
     answer: answer?.query === typed ? answer : undefined,
-    // Typing not settled yet is a search on its way too.
+    // Typing not settled yet, or settled but not asked yet, is a search on
+    // its way too: drawn as answered, it would say for a frame that nobody
+    // matches.
     pending:
       loading ||
       (enabled &&
         !offline &&
         !(cacheFirst && phoneOffline) &&
-        settled !== typed),
+        (settled !== typed || asked !== settled)),
     error,
     offline,
     query: settled,

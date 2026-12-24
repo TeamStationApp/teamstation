@@ -269,6 +269,7 @@ export function RosterEditor({
   dictation,
   dictate,
   dictationAvailable = false,
+  practice = false,
   lineupScanner,
   initialDraft,
   defaultSide,
@@ -329,6 +330,11 @@ export function RosterEditor({
    * microphone's glyph only when it does.
    */
   dictationAvailable?: boolean
+  /**
+   * A practice game: everybody in it, the players added here too, belongs
+   * to this game alone, so each is edited in this sheet, name and hands too.
+   */
+  practice?: boolean
   /**
    * The camera Share Lineup's scan step uses, and whether it can scan: the
    * platform's own by default (none on the web).
@@ -549,6 +555,14 @@ export function RosterEditor({
     setImportNote({ draft, ...held })
   }, [draft])
   const [created, setCreated] = useState<Record<string, RosterEntry[]>>({})
+  /** Lists a player added here; practice reads them from the game itself. */
+  const listCreated = (teamId: string, entry: RosterEntry): void => {
+    if (practice) return
+    setCreated(held => ({
+      ...held,
+      [teamId]: [...(held[teamId] ?? []), entry]
+    }))
+  }
   // The game-only player whose sheet is open, with the draft it opened on
   // and, if that was his public label, that label: the sheet keeps what
   // it opened on, though his name may be read in full or hidden since.
@@ -839,11 +853,7 @@ export function RosterEditor({
         const { gumboId } = entry
         setPooled(held => new Map(held).set(gumboId, candidate.bats))
       }
-      if (!pool)
-        setCreated(held => ({
-          ...held,
-          [teamId]: [...(held[teamId] ?? []), entry]
-        }))
+      if (!pool) listCreated(teamId, entry)
       // Asked for before a Cancel: a row on the roster, and not on the draft.
       if (under !== drafts.current) return 'added'
       // Onto the draft as it stands now, not as it was before the request:
@@ -859,7 +869,7 @@ export function RosterEditor({
       }
       edit(next => {
         if (pool) addPlayerDraft(next, side, player, entry.gumboId!)
-        else addRosteredPlayer(next, side, entry, player)
+        else addRosteredPlayer(next, side, entry, player, { local: practice })
       })
       return 'added'
     }
@@ -1049,6 +1059,7 @@ export function RosterEditor({
   const spoken = useRosterDictation({
     onCreateGuest,
     options: dictate,
+    practice,
     game: state.session,
     draft,
     fixedSide,
@@ -1066,10 +1077,7 @@ export function RosterEditor({
             const under = drafts.current.redraws
             const entry = await onCreatePlayer(teamId, player)
             if (under !== drafts.current.redraws) return entry
-            setCreated(held => ({
-              ...held,
-              [teamId]: [...(held[teamId] ?? []), entry]
-            }))
+            listCreated(teamId, entry)
             return entry
           },
     onStage: staged => {
@@ -1638,14 +1646,13 @@ export function RosterEditor({
               const under = drafts.current
               const entry = await onCreatePlayer(teamId, player)
               if (under.redraws !== drafts.current.redraws) return
-              setCreated(held => ({
-                ...held,
-                [teamId]: [...(held[teamId] ?? []), entry]
-              }))
+              listCreated(teamId, entry)
               // Cancelled since: on the roster, and not on the draft.
               if (under !== drafts.current) return
               edit(next => {
-                addRosteredPlayer(next, side, entry, player)
+                addRosteredPlayer(next, side, entry, player, {
+                  local: practice
+                })
               })
             }}
           />
@@ -1656,11 +1663,12 @@ export function RosterEditor({
           <PlayerEntrySheet
             key={`edit:${side}:${editingLocal.id}`}
             ownIdentity={
-              pooled.has(editingLocal.id) ||
-              guests.some(
-                guest =>
-                  guest.pool === true && guest.gumboId === editingLocal.id
-              )
+              !practice &&
+              (pooled.has(editingLocal.id) ||
+                guests.some(
+                  guest =>
+                    guest.pool === true && guest.gumboId === editingLocal.id
+                ))
             }
             ownBats={
               pooled.get(editingLocal.id) ??

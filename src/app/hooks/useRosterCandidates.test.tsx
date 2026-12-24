@@ -34,6 +34,8 @@ import {
 let root: Root | undefined
 let timers: ReturnType<typeof heldTimers> | undefined
 let state: RosterCandidates
+/** What each draw said, in order: some last only until the effects run. */
+let draws: RosterCandidates[] = []
 
 function Probe({
   client,
@@ -53,6 +55,7 @@ function Probe({
     query,
     ...(cacheFirst == null ? {} : { cacheFirst })
   })
+  draws.push(state)
   return null
 }
 
@@ -116,6 +119,7 @@ describe('useRosterCandidates', function () {
     timers?.restore()
     timers = undefined
     factory = undefined
+    draws = []
   })
   const open = async (
     fake = new FakeCandidateClient(),
@@ -208,6 +212,47 @@ describe('useRosterCandidates', function () {
     expect(first.signal?.aborted).equals(true)
     expect(state.query).equals('Betts')
   })
+
+  for (const cacheFirst of [false, true])
+    describe(`before the server has answered${cacheFirst ? ', cache first' : ''}`, function () {
+      /** Which draws said that nobody matches. */
+      const nobody = (): boolean[] =>
+        draws.map(
+          drawn =>
+            drawn.rows.length === 0 && !drawn.loading && drawn.error == null
+        )
+      const begin = async (): Promise<FakeCandidateClient> => {
+        const fake = new FakeCandidateClient()
+        timers = heldTimers(500)
+        root = createRoot(document.createElement('div'))
+        await show(fake, '', undefined, cacheFirst)
+        return fake
+      }
+
+      it('never says nobody matches as it opens', async () => {
+        await begin()
+        expect(draws).not.deep.equals([])
+        expect(nobody()).not.include(true)
+      })
+
+      it('never says nobody matches once typing settles, only when the answer is empty', async () => {
+        const fake = await begin()
+        await answer(fake.last(), page(3))
+        draws = []
+        await show(fake, 'Springer', undefined, cacheFirst)
+        await settle()
+        expect(fake.last().q).equals('Springer')
+        expect(nobody()).not.include(true)
+        await answer(fake.last(), [candidate('George Springer')])
+        expect(nobody()).not.include(true)
+        expect(state.rows).has.length(1)
+        await show(fake, 'Nobody', undefined, cacheFirst)
+        await settle()
+        expect(nobody()).not.include(true)
+        await answer(fake.last(), [])
+        expect(nobody().at(-1)).equals(true)
+      })
+    })
 
   it('drops an older answer that arrives last, and returns to the unfiltered search when cleared', async () => {
     const fake = await open()

@@ -86,6 +86,9 @@ export function useDictationHandover(
   return handed.current
 }
 
+/** What a sentence said in a practice game speaks about. */
+export const PRACTICE_TARGET = { practice: true }
+
 const NO_DICTATION = async (): Promise<Health> => ({
   status: 'ok',
   version: '',
@@ -116,6 +119,7 @@ export function useRosterDictation({
   question: asked,
   pending,
   redraws = 0,
+  practice = false,
   onCreatePlayer,
   onCreateGuest,
   onStage
@@ -140,6 +144,11 @@ export function useRosterDictation({
    * was said before it stages and shows nothing.
    */
   redraws?: number
+  /**
+   * A practice game, which the server does not have: the sentence names the
+   * practice target, and a player it creates belongs to this game alone.
+   */
+  practice?: boolean
   onCreatePlayer?: CreateRosterPlayer
   onCreateGuest?: (side: Side, player: PlayerDraft) => Promise<RosterEntry>
   onStage: (staged: StagedRoster) => void
@@ -282,7 +291,8 @@ export function useRosterDictation({
         onCreatePlayer,
         stillCurrent,
         completed,
-        onCreateGuest
+        onCreateGuest,
+        { local: practice }
       )
       if (!stillCurrent()) return
       if ('problem' in staged)
@@ -334,10 +344,10 @@ export function useRosterDictation({
     openSocket: options?.openSocket,
     openMicrophone: options?.openMicrophone,
     scope: 'roster',
-    target:
-      fixedSide == null
-        ? { gameId: options?.gameId ?? '' }
-        : { gameId: options?.gameId ?? '', side: fixedSide },
+    target: {
+      ...(practice ? PRACTICE_TARGET : { gameId: options?.gameId ?? '' }),
+      ...(fixedSide == null ? {} : { side: fixedSide })
+    },
     contextOf: () => rosterDictationContext(game, draft, sides),
     session: draft,
     log: options?.log ?? [],
