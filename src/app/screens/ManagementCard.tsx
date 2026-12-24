@@ -44,8 +44,9 @@ export function ManagementCard({
   ): React.ReactElement => (
     <ListRow
       title={title}
+      disabled={disabled}
       onPress={
-        disabled || open == null
+        open == null
           ? undefined
           : () => {
               open(ref.id)
@@ -66,8 +67,9 @@ export function ManagementCard({
         {detail.group.external ? (
           <ListRow
             title="Invite team administrator"
+            disabled={disabled}
             onPress={
-              disabled || onPromote == null
+              onPromote == null
                 ? undefined
                 : () => {
                     onPromote(ref)
@@ -80,8 +82,9 @@ export function ManagementCard({
               <>
                 <ListRow
                   title={`Add Person to ${noun}`}
+                  disabled={disabled}
                   onPress={
-                    disabled || onAddPeople == null
+                    onAddPeople == null
                       ? undefined
                       : () => {
                           onAddPeople(ref)
@@ -90,8 +93,9 @@ export function ManagementCard({
                 />
                 <ListRow
                   title="Create Invite Link"
+                  disabled={disabled}
                   onPress={
-                    disabled || onInvites == null
+                    onInvites == null
                       ? undefined
                       : () => {
                           onInvites(ref)

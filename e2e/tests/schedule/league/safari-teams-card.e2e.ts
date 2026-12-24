@@ -20,6 +20,7 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/screens/LeaguePage.tsx',
+    'src/app/screens/leagueTeamRows.ts',
     'src/app/components/ActionRow.tsx',
     'src/app/screens/ParticipationList.tsx',
     'src/app/screens/useBreakParent.tsx'

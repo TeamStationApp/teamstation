@@ -25,7 +25,8 @@ export function GroupRelationshipRow({
   label?: string
   action?: string
   detail?: string
-  links?: Array<{ label: string; onPress: () => void }>
+  /** `id`: what each opens, told apart by it when two are named alike. */
+  links?: Array<{ id: string; label: string; onPress: () => void }>
   disabled?: boolean
   onLeave?: () => void
   onOpen?: () => void
@@ -67,7 +68,7 @@ export function GroupRelationshipRow({
             )}
             {links.map(link => (
               <Button
-                key={link.label}
+                key={link.id}
                 label={link.label}
                 accessibilityLabel={`Open ${link.label}`}
                 kind="text"
