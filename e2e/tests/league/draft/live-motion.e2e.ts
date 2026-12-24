@@ -1202,12 +1202,12 @@ async function cutoffStep(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * The seasons slide up over the create dialog and back down, and a failed
- * create's error grows in and collapses.
+ * The create dialog names the season the list is of, and a failed create's
+ * error grows in and collapses.
  */
 async function createDialog(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
-  await programSeason(ctx, world)
+  const season = await programSeason(ctx, world)
   await bothModes(
     ctx,
     SPEC,
@@ -1216,20 +1216,21 @@ async function createDialog(ctx: HarnessContext): Promise<void> {
     async (reduced, log, file) => {
       const web = await signedIn(ctx, world, 'ada', NARROW, {
         clock: false,
-        path: '/groups/league/' + world.ids.league + '/drafts',
+        path: `/groups/league/${world.ids.league}/drafts?season=${season}`,
         reducedMotion: reduced
       })
       const run: MotionRun = { ctx, web, reduced, log, file, sweep: null }
       await tap(run, '^Create draft$')
       await element(web, '[data-testid="draft-create-form"]')
-      await eased(run, 'the seasons slide up over the form', async () => {
-        await tap(run, '^Season, Choose a season$')
-        await element(web, '[data-testid="season-choices"]')
-      })
-      await eased(run, 'the seasons slide back down', async () => {
-        await tapCss(run, '[data-testid="season-choices-cancel"]')
-        await element(web, '[data-testid="season-choices"]', true)
-      })
+      expect(
+        await web.web.evaluate(() => {
+          const form = document.querySelector<HTMLElement>(
+            '[data-testid="draft-create-form"]'
+          )
+          return form === null ? '' : form.innerText
+        }),
+        'the season is named'
+      ).contains(PROGRAM_SEASON)
       // A failed create's error grows the dialog, and the next collapses it.
       const error = '[data-testid="draft-dialog-error"]'
       const lines = [error, '[data-testid="draft-error"]']
@@ -1237,12 +1238,6 @@ async function createDialog(ctx: HarnessContext): Promise<void> {
         '[data-testid="draft-create-form"] input',
         reduced ? 'Quiet draft' : 'Moving draft'
       )
-      await tap(run, '^Season, Choose a season$')
-      await tapCss(
-        run,
-        `[data-testid="season-choices"] [aria-label="${PROGRAM_SEASON}"]`
-      )
-      await element(web, '[data-testid="season-choices"]', true)
       await new Promise(resolve => setTimeout(resolve, 600))
       const creates = await holdRequests(web, '*/drafts', 'POST')
       try {

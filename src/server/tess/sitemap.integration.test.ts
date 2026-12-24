@@ -174,6 +174,15 @@ describe('Tess sitemap', function () {
     })
   })
 
+  it('gives the assessment and draft lists the season they need', function () {
+    expect(routeOf(sitemap, 'leagueAssessments').path).equals(
+      '/groups/league/:leagueId/assessments?season=:seasonId'
+    )
+    expect(routeOf(sitemap, 'leagueDrafts').path).equals(
+      '/groups/league/:leagueId/drafts?season=:seasonId'
+    )
+  })
+
   it('gives the game its section tabs and none of its actions', function () {
     expect(
       routeOf(sitemap, 'game').tabs.map(tab => [tab.param, tab.id, tab.label])

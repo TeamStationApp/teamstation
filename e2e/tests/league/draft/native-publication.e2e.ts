@@ -12,6 +12,7 @@ import { seedRoom } from '../../../rigs/league/draftRoom'
 import { tapRow, turnOnPhone } from '../../../rigs/league/draftTurn'
 import { seedAgeRoom } from '../../../rigs/league/leagueAgeDraft'
 import { checkNativeAgeOrder } from '../../../rigs/league/nativeAgeOrder'
+import { programSeason } from '../../../rigs/league/programSeason'
 import { stackSql } from '../../../rigs/umpires/seed'
 
 async function managerToFamily(ctx: HarnessContext): Promise<void> {
@@ -23,14 +24,14 @@ async function managerToFamily(ctx: HarnessContext): Promise<void> {
   const ageRoom = await seedAgeRoom(ctx, world)
   const appId = ctx.app('teamstation-android')
   const m = await ctx.attach('phone', { platform: 'android', appId })
-  const league = '/groups/league/' + world.ids.league
+  const season = '/seasons/' + (await programSeason(ctx, world))
   const signIn = async (role: string): Promise<void> => {
     await launchAppFresh(m, { appId })
     await pointAtStack(m, ctx.stack.origin, appId)
     await ctx.signIn(role, m)
   }
   const openDraft = async (): Promise<void> => {
-    await openInApp(m, appId, appLink(league))
+    await openInApp(m, appId, appLink(season))
     await tapRow(m, '^Draft$')
     await m.tapOn({ text: 'Spring draft.*', timeout: 20000 })
   }

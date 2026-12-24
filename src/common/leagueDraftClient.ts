@@ -16,6 +16,7 @@ import { type ProgramFilter, programQuery } from './leagueAssessmentClient'
 import type {
   DraftBoard,
   DraftChoices,
+  DraftList,
   DraftPickOrder,
   DraftSummary,
   DraftTeamPage,
@@ -260,7 +261,7 @@ interface LeagueDraftClient {
   list: (
     leagueId: string,
     filter?: ProgramFilter<DraftSummary['state']>
-  ) => Promise<{ canAdmin: boolean; drafts: DraftSummary[] }>
+  ) => Promise<DraftList>
   create: (
     leagueId: string,
     id: string,
@@ -333,7 +334,11 @@ export function leagueDraftClient(request: Request): LeagueDraftClient {
       await request(
         'GET',
         root(leagueId) + programQuery(filter),
-        asObject({ canAdmin: asBoolean, drafts: asArray(asObject(summary)) })
+        asObject({
+          canAdmin: asBoolean,
+          season: asOptional(asSeasonRef),
+          drafts: asArray(asObject(summary))
+        })
       ),
     create: async (leagueId, id, name, seasonId, pickOrder) =>
       await request('POST', root(leagueId), asObject({ id: asString }), {

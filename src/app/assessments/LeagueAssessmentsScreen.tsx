@@ -11,8 +11,9 @@ import type {
 import { HttpError } from '../../common/errors'
 import type {
   AssessmentDetail,
+  AssessmentList,
   AssessmentResults,
-  AssessmentSummary,
+  AssessmentState,
   ResultQuery
 } from '../../common/leagueAssessments'
 import type { SeasonRef } from '../../common/seasons'
@@ -33,7 +34,6 @@ import { useHeld, usePresence, useStateMotion } from '../components/stateMotion'
 import { TextField } from '../components/TextField'
 import { useRunPage } from '../screens/runPages'
 import { searchFieldOnTop } from '../screens/SearchFieldDock'
-import { SeasonChoicePage } from '../screens/SeasonPicker'
 import { SeasonPoolPicker } from '../screens/SeasonPoolPicker'
 import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
@@ -134,18 +134,24 @@ export function numberedMessage(count: number): string {
 interface Props {
   client: TeamStationClient
   leagueId: string
+  /** The season whose assessments are listed, with no `recordId`. */
+  seasonId?: string
   recordId?: string
   page: AssessmentPage
   userId: string
+  /** The season of the assessment, once it is read. */
+  onSeason?: (seasonId: string) => void
   onOpen: (id: string, page: AssessmentPage) => void
   onBack: () => void
 }
 export function LeagueAssessmentsScreen({
   client,
   leagueId,
+  seasonId,
   recordId,
   page,
   userId,
+  onSeason,
   onOpen,
   onBack
 }: Props): React.ReactElement {
@@ -154,10 +160,7 @@ export function LeagueAssessmentsScreen({
   const s = useUmpireStyles()
   const theme = useTheme()
   const shown = useSceneShown()
-  const [list, setList] = useState<{
-    canAdmin: boolean
-    assessments: AssessmentSummary[]
-  } | null>(null)
+  const [list, setList] = useState<AssessmentList | null>(null)
   const [data, setData] = useState<AssessmentResults | null>(null)
   const [detail, setDetail] = useState<AssessmentDetail | null>(null)
   const info =
@@ -166,9 +169,8 @@ export function LeagueAssessmentsScreen({
     id: string
     name: string
     copyFrom?: string
-    season?: SeasonRef
+    season: SeasonRef
   } | null>(null)
-  const [chooseSeason, setChooseSeason] = useState(false)
   const [remove, setRemove] = useState<{
     kind: 'players' | 'assessors'
     id: string
@@ -247,7 +249,7 @@ export function LeagueAssessmentsScreen({
           )
     try {
       if (recordId == null) {
-        const collection = await api.list(leagueId)
+        const collection = await api.list(leagueId, { season: seasonId })
         if (alive.current && seq.current === generation) setList(collection)
       } else if (page === 'results' || page === 'entry') {
         // Entry draws the reader's own readings alone.
@@ -302,7 +304,6 @@ export function LeagueAssessmentsScreen({
         setDetail(null)
         setData(null)
         setCreate(null)
-        setChooseSeason(false)
         setRemove(null)
         setRename(null)
         setClosing(false)
@@ -313,7 +314,13 @@ export function LeagueAssessmentsScreen({
       }
       throw e
     }
-  }, [api, leagueId, recordId, page, listRole])
+  }, [api, leagueId, seasonId, recordId, page, listRole])
+  const readSeason = info?.season.id
+  useEffect(() => {
+    if (readSeason != null) onSeason?.(readSeason)
+    // Told once for each season read, not for each new callback.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readSeason])
   const writeEntry = useMemo(
     () =>
       recordId == null
@@ -530,7 +537,7 @@ export function LeagueAssessmentsScreen({
   const dismissStart = (): void => {
     if (!saving.current) setStarting(false)
   }
-  const state = async (next: AssessmentSummary['state']): Promise<void> => {
+  const state = async (next: AssessmentState): Promise<void> => {
     if (info == null) return
     await api.update(leagueId, info.id, { version: info.version, state: next })
     setClosing(false)
@@ -682,37 +689,63 @@ export function LeagueAssessmentsScreen({
         contentContainerStyle={{ gap: theme.rem(0.7) }}
       >
         <UmpireHeading>Player Assessments</UmpireHeading>
-        {list != null && list.assessments.length > 0 && (
-          <ListCard>
-            {list.assessments.map(item => (
-              <ListRow
-                key={item.id}
-                title={item.name}
-                subtitle={
-                  item.playerCount +
-                  ' players · ' +
-                  item.assessorCount +
-                  ' assessors'
-                }
-                badgeLabel={item.state}
-                onPress={() => {
-                  onOpen(item.id, 'overview')
-                }}
-              />
-            ))}
-          </ListCard>
-        )}
-        {list?.assessments.length === 0 && (
-          <Text style={s.hint}>No assessments yet.</Text>
-        )}
-        {list?.canAdmin === true && (
-          <TextWidthButton
-            label="Create assessment"
-            onPress={() => {
-              setCreate({ id: randomUuid(), name: '' })
-            }}
-          />
-        )}
+        <StateCrossFade
+          id={
+            list == null
+              ? 'loading' + error
+              : list.assessments.length === 0
+                ? 'none'
+                : 'list'
+          }
+        >
+          <View style={{ gap: theme.rem(0.7) }}>
+            {list == null ? (
+              <Text style={s.hint}>
+                {error === '' ? 'Loading assessments…' : ''}
+              </Text>
+            ) : (
+              <>
+                {list.season != null && (
+                  <Text style={s.hint}>{list.season.name}</Text>
+                )}
+                {list.assessments.length === 0 ? (
+                  <Text style={s.hint}>No assessments yet.</Text>
+                ) : (
+                  <ListCard>
+                    {list.assessments.map(item => (
+                      <ListRow
+                        key={item.id}
+                        title={item.name}
+                        subtitle={
+                          item.playerCount +
+                          ' players · ' +
+                          item.assessorCount +
+                          ' assessors'
+                        }
+                        badgeLabel={item.state}
+                        onPress={() => {
+                          onOpen(item.id, 'overview')
+                        }}
+                      />
+                    ))}
+                  </ListCard>
+                )}
+                {list.canAdmin && list.season != null && (
+                  <TextWidthButton
+                    label="Create assessment"
+                    onPress={() => {
+                      setCreate({
+                        id: randomUuid(),
+                        name: '',
+                        season: list.season!
+                      })
+                    }}
+                  />
+                )}
+              </>
+            )}
+          </View>
+        </StateCrossFade>
       </ScrollView>
     )
   } else if (info == null) {
@@ -1179,25 +1212,8 @@ away once the assessment is closed. */}
         <PickerDialog
           visible={create != null}
           onClose={() => {
-            if (chooseSeason) setChooseSeason(false)
-            else setCreate(null)
+            setCreate(null)
           }}
-          cover={
-            create != null && chooseSeason ? (
-              <SeasonChoicePage
-                client={client}
-                leagueId={leagueId}
-                title="Choose a season"
-                empty="Add a season to this league first."
-                onChoose={({ id, name }) => {
-                  setCreate({ ...create, season: { id, name } })
-                }}
-                onClose={() => {
-                  setChooseSeason(false)
-                }}
-              />
-            ) : undefined
-          }
         >
           <DialogStack>
             <UmpireHeading>
@@ -1205,6 +1221,7 @@ away once the assessment is closed. */}
                 ? 'Create assessment'
                 : 'Duplicate setup'}
             </UmpireHeading>
+            <Text style={s.hint}>{shownCreate.season.name}</Text>
             <TextField
               label="Assessment name"
               value={shownCreate.name}
@@ -1212,26 +1229,13 @@ away once the assessment is closed. */}
                 setCreate({ ...shownCreate, name })
               }}
             />
-            <ListCard>
-              <ListRow
-                title="Season"
-                subtitle={shownCreate.season?.name ?? 'Choose a season'}
-                disabled={busy}
-                onPress={() => {
-                  setChooseSeason(true)
-                }}
-              />
-            </ListCard>
             {dialogError()}
             <Button
               label="Create"
-              disabled={
-                shownCreate.season == null || shownCreate.name.trim() === ''
-              }
+              disabled={shownCreate.name.trim() === ''}
               busy={busy}
               onPress={() => {
                 const { season, ...setup } = shownCreate
-                if (season == null) return
                 act(async () => {
                   const made = await api.create(leagueId, {
                     ...setup,

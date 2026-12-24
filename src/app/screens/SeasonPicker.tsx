@@ -8,7 +8,6 @@ import {
 } from '../../common/seasons'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
 import { Button } from '../components/Button'
-import { ChoicePage } from '../components/ChoiceScene'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { ListCard } from '../components/ListCard'
 import { ListRow } from '../components/ListRow'
@@ -83,39 +82,6 @@ export function SeasonPicker(props: SeasonPickerProps): React.ReactElement {
     >
       <Seasons key={opened.times} {...rest} closable={!ios || opened.up} />
     </PickerScene>
-  )
-}
-
-/**
- * A league's seasons on a full page of their own, to be a dialog's `cover`:
- * iOS drops a scene presented while a dialog is up. They are read as it is
- * first drawn, so its host draws it only while it is open.
- */
-export function SeasonChoicePage(props: {
-  client: SeasonReader
-  leagueId: string
-  title: string
-  empty: string
-  onChoose: (season: SeasonSummary) => void
-  onClose: () => void
-}): React.ReactElement {
-  const { client, leagueId, title, empty, onChoose, onClose } = props
-  return (
-    <ChoicePage title={title} testID="season-choices" onClose={onClose}>
-      <View testID="season-choices">
-        <Seasons
-          visible
-          closable
-          client={client}
-          leagueId={leagueId}
-          empty={empty}
-          onClose={onClose}
-          onChoose={season => {
-            if (season != null) onChoose(season)
-          }}
-        />
-      </View>
-    </ChoicePage>
   )
 }
 

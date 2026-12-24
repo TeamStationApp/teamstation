@@ -9,6 +9,7 @@ import { withQueryReplies } from '../../test/queryReplies'
 import * as access from '../access'
 import * as identity from '../admin/people'
 import * as assessments from '../assessments/access'
+import { programsOpen } from '../assessments/programs'
 import { readEventInfo } from '../events/eventInfo'
 import * as privacy from '../groups/playerNamePrivacy'
 import { groupDetail } from '../groups/publicSummary'
@@ -145,18 +146,18 @@ describe('team-scoped manager projections', () => {
         return []
       },
       async db => {
-        const detail = async (): Promise<boolean | undefined> =>
+        const draftOpens = async (): Promise<boolean> =>
           (
-            await groupDetail(
+            await programsOpen(
               db,
-              { kind: 'league', id: 'league' },
-              space,
-              actor
+              actor,
+              { leagueId: 'league', seasonId: 'szn_spring' },
+              false
             )
           ).canOpenDrafts
-        expect(await detail()).eq(true)
+        expect(await draftOpens()).eq(true)
         affiliated = false
-        expect(await detail()).eq(false)
+        expect(await draftOpens()).eq(false)
       }
     )
   })
