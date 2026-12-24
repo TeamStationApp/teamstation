@@ -29,6 +29,7 @@ import {
   glassFloor,
   glassGrowth,
   type HeadState,
+  leading,
   pillsOffset,
   type PinnedHead,
   type PinnedHeadOptions,
@@ -137,6 +138,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
    */
   const keyboardHeld = useSharedValue(0)
   const keyboardShrinking = useSharedValue(false)
+  /** Where that room, closing, takes the page next (`KeyboardRoom`). */
+  const lead = useSharedValue<number | undefined>(undefined)
 
   /** The head as a tab was selected, until that tab has been anchored. */
   const pending = useRef<HeadState | undefined>(AT_REST)
@@ -444,7 +447,11 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
 
   const cardStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateY: cardOffset({ y: y.value, collapse: collapse.value }) }
+      {
+        translateY: cardOffset(
+          leading({ y: y.value, collapse: collapse.value }, lead.value)
+        )
+      }
     ]
   }))
   // Whether the band carries the header's glass (`glassCarried`,
@@ -496,9 +503,10 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     () => ({
       held: keyboardHeld,
       shrinking: keyboardShrinking,
+      lead,
       pinned: bandHeight
     }),
-    [bandHeight, keyboardHeld, keyboardShrinking]
+    [bandHeight, keyboardHeld, keyboardShrinking, lead]
   )
   const headerHeight = useSharedValue(options.headerHeight)
   useEffect(() => {
@@ -507,7 +515,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   useAnimatedReaction(
     () =>
       glassCarried(
-        { y: y.value, collapse: collapse.value },
+        leading({ y: y.value, collapse: collapse.value }, lead.value),
         pinAt.value,
         bandHeight.value
       ),
@@ -521,7 +529,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const glassStyle = useAnimatedStyle(() => {
     const band = bandHeight.value
     const { reach, progress } = glassGrowth(
-      { y: y.value, collapse: collapse.value },
+      leading({ y: y.value, collapse: collapse.value }, lead.value),
       pinAt.value,
       band
     )
@@ -536,7 +544,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     return {
       top: glassFloor(
         glassGrowth(
-          { y: y.value, collapse: collapse.value },
+          leading({ y: y.value, collapse: collapse.value }, lead.value),
           pinAt.value,
           band
         ),
@@ -548,7 +556,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     transform: [
       {
         translateY: pillsOffset(
-          { y: y.value, collapse: collapse.value },
+          leading({ y: y.value, collapse: collapse.value }, lead.value),
           pinAt.value
         )
       }

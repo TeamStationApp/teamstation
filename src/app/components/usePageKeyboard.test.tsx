@@ -764,10 +764,19 @@ describe('a page’s side of Android’s keyboard', function () {
 
     it('tells a pinned head of the room, and of its closing until it has settled', async () => {
       const shared = <T,>(value: T): { value: T } => ({ value })
+      const leads: Array<number | undefined> = []
       const told = {
         held: shared(0),
         shrinking: shared(false),
-        pinned: shared(60)
+        pinned: shared(60),
+        lead: {
+          get value() {
+            return leads.at(-1)
+          },
+          set value(next: number | undefined) {
+            leads.push(next)
+          }
+        }
       }
       content = 1000
       await mount(
@@ -784,6 +793,11 @@ describe('a page’s side of Android’s keyboard', function () {
       await run(400)
       expect(told.shrinking.value).equals(false)
       expect(told.held.value).equals(0)
+      // Each place it took the page to on the way, and none once there.
+      const places = leads.filter(at => at != null)
+      expect(places).length.greaterThan(1)
+      expect(places).deep.equals([...places].sort((a, b) => b - a))
+      expect(told.lead.value).equals(undefined)
       // A room whose last layout never comes is let go all the same.
       await show(500)
       laying = false
@@ -810,7 +824,8 @@ describe('a page’s side of Android’s keyboard', function () {
       keyboardRoom: {
         held: { value: 0 },
         shrinking: { value: false },
-        pinned: { value: 60 }
+        pinned: { value: 60 },
+        lead: { value: undefined }
       } as unknown as KeyboardRoom
     })
 
