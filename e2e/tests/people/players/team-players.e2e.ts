@@ -7,13 +7,18 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
+import { expression } from '../../../core/webReads'
+import { setAnswers } from '../../../rigs/app/pageAnswers'
+import { scriptLiteral } from '../../../rigs/pageScript'
 
 /**
  * A team's players in the app theme, in a desktop browser on the stack's
  * web build: Player Settings on the shared player form, Team management's
- * rows for a coach and for a scorekeeper, Create Player and Create Player
- * and Add Another, and Add Player with no connection. Adding an existing
- * player from Add Player is `people/add-existing/engine#team-settings`.
+ * rows for a coach, for a scorekeeper and while a save runs, Create Player
+ * and Create Player and Add Another, and Add Player with no connection. Adding
+ * an existing player from Add Player is
+ * `people/add-existing/engine#team-settings`.
  */
 
 const DESKTOP = { width: 1280, height: 900 }
@@ -27,9 +32,9 @@ async function tap(session: WebSession, name: string): Promise<void> {
   await session.m.tapOn({ css: label(name), timeout: 15000 })
 }
 
-/** Reads a value out of the page. Only reads. */
+/** Reads a value out of the page, by Mason's own step. Only reads. */
 async function probe<T>(session: WebSession, script: string): Promise<T> {
-  return (await session.page.evaluate(script)) as T
+  return await expression<T>(session, script)
 }
 
 /** The world's `role`, signed in through the real form, on `path`. */
@@ -46,12 +51,12 @@ async function openAs(
   return session
 }
 
-/** The API as the world's `role`: the team's roster as they read it. */
-async function rosterReader(
+/** The API as the world's `role`: what they read at a path under `/api/v1`. */
+async function apiReader(
   ctx: HarnessContext,
   world: FixtureManifest,
   role: string
-): Promise<(teamId: string) => Promise<any[]>> {
+): Promise<(path: string) => Promise<any>> {
   const { signInTestAccount } =
     await import('../../../../src/test/passwordFixtures')
   const origin = ctx.stack.origin.replace(/\/+$/, '')
@@ -59,10 +64,20 @@ async function rosterReader(
     `${origin}/api/v1`,
     world.accounts[role]
   )
-  return async teamId =>
-    (await readJson(origin, `/api/v1/teams/${teamId}/roster`, {
+  return async path =>
+    await readJson(origin, `/api/v1${path}`, {
       headers: { authorization: `Bearer ${token}` }
-    })) as any[]
+    })
+}
+
+/** The API as the world's `role`: the team's roster as they read it. */
+async function rosterReader(
+  ctx: HarnessContext,
+  world: FixtureManifest,
+  role: string
+): Promise<(teamId: string) => Promise<any[]>> {
+  const read = await apiReader(ctx, world, role)
+  return async teamId => (await read(`/teams/${teamId}/roster`)) as any[]
 }
 
 /** The titles of Team management's rows, in order. */
@@ -71,6 +86,141 @@ async function managementRows(session: WebSession): Promise<string[]> {
     session,
     `['Add Person to Team', 'Create Invite Link', 'Add Player', 'Create Player'].filter(title => document.body.innerText.split('\\n').some(line => line.trim() === title))`
   )
+}
+
+/** The least a row may be tall, in pixels: a comfortable press. */
+const ROW_HEIGHT = 48
+
+/**
+ * The page's side of the management checks: `managementCard()` is the card
+ * holding Create Player's row, a title's column sitting straight in its row.
+ */
+const MANAGEMENT_CARD = `const managementCard = () => {
+  const title = [...document.querySelectorAll('*')].find(
+    node => node.childElementCount === 0 && node.textContent === 'Create Player'
+  )
+  return title.parentElement.parentElement.parentElement
+}`
+
+/** What Team management's card holds, top to bottom: a row's title, or '' for a divider. */
+async function managementParts(
+  session: WebSession
+): Promise<Array<{ title: string; height: number; drawn: boolean }>> {
+  return await probe(
+    session,
+    `(() => { ${MANAGEMENT_CARD}
+      return [...managementCard().children].map(node => ({
+        title: node.textContent.replace('chevron_right', ''),
+        height: node.getBoundingClientRect().height,
+        drawn: getComputedStyle(node).backgroundColor !== 'rgba(0, 0, 0, 0)'
+      })) })()`
+  )
+}
+
+/** One hairline between each two of `titles`, none after the last, and each row tall enough. */
+async function expectDivided(
+  session: WebSession,
+  titles: string[]
+): Promise<void> {
+  const parts = await managementParts(session)
+  expect(parts.map(part => part.title)).deep.equals(
+    titles.flatMap((title, index) => (index === 0 ? [title] : ['', title]))
+  )
+  for (const { title, height, drawn } of parts)
+    if (title === '') {
+      expect(height, 'a divider').within(0.5, 1.5)
+      expect(drawn, 'a divider has its colour').equals(true)
+    } else expect(height, title).at.least(ROW_HEIGHT)
+}
+
+/** Team management's rows at one moment: how many have a chevron, and how many are locked. */
+interface RowsSeen {
+  chevrons: number
+  locked: number
+}
+
+/**
+ * Notes Team management's rows now and at every change of the page, until
+ * `rowsSeen` reads them: a chevron missing for one frame is in the list.
+ */
+async function watchRows(session: WebSession): Promise<void> {
+  await session.m.evalBrowserScript({
+    script: `${MANAGEMENT_CARD}
+      const seen = (window.managementRowsSeen = [])
+      const note = () => {
+        const card = managementCard()
+        const now = {
+          chevrons: card.textContent.split('chevron_right').length - 1,
+          locked: card.querySelectorAll('[role="button"][aria-disabled="true"]').length
+        }
+        const last = seen[seen.length - 1]
+        if (last === undefined || last.chevrons !== now.chevrons || last.locked !== now.locked)
+          seen.push(now)
+      }
+      note()
+      new MutationObserver(note).observe(document.body, {
+        attributes: true, childList: true, characterData: true, subtree: true
+      })
+      return 'watching'`
+  })
+}
+
+async function rowsSeen(session: WebSession): Promise<RowsSeen[]> {
+  return await probe<RowsSeen[]>(session, 'window.managementRowsSeen')
+}
+
+/** A second of the page as it is, for the film. */
+const rest = async (): Promise<void> => {
+  await new Promise(resolve => setTimeout(resolve, 1000))
+}
+
+/**
+ * Renames the team and saves, on film, with the answer held for a second: the
+ * rows lock and open again, and keep their chevrons throughout.
+ */
+async function saveName(
+  ctx: HarnessContext,
+  session: WebSession,
+  before: string,
+  added: string
+): Promise<void> {
+  const { m } = session
+  await tap(session, 'Name')
+  await m.pressKey({ key: 'End' })
+  await m.inputText({ text: added })
+  expect(
+    await probe<string>(
+      session,
+      `document.querySelector(${scriptLiteral(label('Name'))}).value`
+    )
+  ).equals(before + added)
+  // Save name and the rows, both in the window.
+  await m.evalBrowserScript({
+    script: `${MANAGEMENT_CARD}
+      managementCard().scrollIntoView({ block: 'end' })
+      return 'scrolled'`
+  })
+  await m.waitForAnimationToEnd()
+  await watchRows(session)
+  await setAnswers(session.web, [{ url: '.', how: 'hold' }])
+  await recordScreen(m, ctx.runDir, 'team-management-save', async () => {
+    await rest()
+    await m.tapOn({ text: 'Save name', timeout: 15000 })
+    await rest()
+    // Still saving: the answer is held, so the rows wait on film.
+    expect((await rowsSeen(session)).at(-1)).deep.equals({
+      chevrons: 4,
+      locked: 4
+    })
+    await setAnswers(session.web, [])
+    await m.assertVisible({ text: 'Name saved', timeout: 30000 })
+    await rest()
+  })
+  expect(await rowsSeen(session), 'the rows, through the save').deep.equals([
+    { chevrons: 4, locked: 0 },
+    { chevrons: 4, locked: 4 },
+    { chevrons: 4, locked: 0 }
+  ])
 }
 
 export default defineHarness({
@@ -172,7 +322,8 @@ export default defineHarness({
     },
 
     // W8: the coach sees all four Team management rows, the scorekeeper
-    // only the player rows.
+    // only the player rows, each with a divider between its rows; and the
+    // rows keep their chevrons while a name is saved.
     'management-rows': async ctx => {
       const world = await ctx.fixture('team-players')
       const settings = `/groups/team/${world.ids.team}/settings`
@@ -186,7 +337,32 @@ export default defineHarness({
       ])
       await ctx.checkpoint(
         'team-management-coach',
-        { expect: [{ text: 'Create Invite Link' }] },
+        {
+          expect: [{ text: 'Create Invite Link' }],
+          readBack: async () => {
+            await expectDivided(coach, [
+              'Add Person to Team',
+              'Create Invite Link',
+              'Add Player',
+              'Create Player'
+            ])
+          }
+        },
+        coach.m
+      )
+      const read = await apiReader(ctx, world, 'coach')
+      const nameNow = async (): Promise<string> =>
+        (await read(`/teams/${world.ids.team}`)).group.name
+      const before = await nameNow()
+      await saveName(ctx, coach, before, ' II')
+      await ctx.checkpoint(
+        'team-name-saved',
+        {
+          expect: [{ text: 'Create Invite Link' }],
+          readBack: async () => {
+            expect(await nameNow()).equals(before + ' II')
+          }
+        },
         coach.m
       )
       const scorer = await openAs(ctx, 'scorer', settings)
@@ -204,7 +380,10 @@ export default defineHarness({
           expect: [
             { text: 'Create Player' },
             { text: 'Create Invite Link', absent: true }
-          ]
+          ],
+          readBack: async () => {
+            await expectDivided(scorer, ['Add Player', 'Create Player'])
+          }
         },
         scorer.m
       )
