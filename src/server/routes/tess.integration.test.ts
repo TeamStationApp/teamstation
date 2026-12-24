@@ -64,6 +64,7 @@ describe("Tess's routes", function () {
       'tess_attachments',
       'tess_conversations',
       'tess_changes',
+      'tess_chat_asks',
       'tess_usage_weeks'
     ] as const)
       await w.h.db.deleteFrom(table).execute()
@@ -84,6 +85,10 @@ describe("Tess's routes", function () {
       ['POST', '/me/tess/attachments'],
       ['POST', '/me/tess/changes/00000000-0000-4000-8000-000000000001/confirm'],
       ['POST', '/me/tess/changes/confirm'],
+      [
+        'POST',
+        '/me/tess/chat-asks/00000000-0000-4000-8000-000000000001/answer'
+      ],
       ['POST', '/me/tess/stop'],
       ['GET', '/me/tess/usage']
     ] as const) {
@@ -104,6 +109,10 @@ describe("Tess's routes", function () {
       ['POST', '/me/tess/attachments'],
       ['POST', '/me/tess/changes/00000000-0000-4000-8000-000000000001/confirm'],
       ['POST', '/me/tess/changes/confirm'],
+      [
+        'POST',
+        '/me/tess/chat-asks/00000000-0000-4000-8000-000000000001/answer'
+      ],
       ['POST', '/me/tess/stop'],
       ['GET', '/me/tess/usage']
     ] as const) {
@@ -821,7 +830,7 @@ describe("Tess's routes", function () {
 
   it('answers JSON as before without the Accept, and refuses before a turn as JSON with it', async () => {
     w.model.reply(
-      callTools([{ name: 'api_get', input: { path: '/me/account' } }]),
+      callTools([{ name: 'api_get', input: { path: '/me/api-keys' } }]),
       say('I may not read that.')
     )
     const plain = await w.h.request('POST', '/me/tess/messages', {
@@ -835,8 +844,7 @@ describe("Tess's routes", function () {
     // A refused step shows as failed, and a reply without thinking has none.
     expect(messages[1].steps).deep.equals([
       {
-        label:
-          'Not allowed: Tess may not use sign-in, account, API key, device key, test build, OAuth, dictation or Tess routes.',
+        label: 'Not allowed: Tess may not read, make or revoke API keys.',
         status: 'failed'
       }
     ])

@@ -264,6 +264,37 @@ describe('the GraphQL route', function () {
     ).equals(true)
   })
 
+  it('tells the caller which variable is of the wrong type, and logs nothing of its value', async function () {
+    const url = await serve(async () => Response.json([]))
+    const logged: string[] = []
+    const original = console.error
+    console.error = (...args: unknown[]) => {
+      logged.push(args.map(String).join(' '))
+    }
+    let response
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          query:
+            'query ($year: Int) { player(id: "usr_1") { stats(year: $year) { __typename } } }',
+          variables: { year: 'the spring one' }
+        })
+      })
+    } finally {
+      console.error = original
+    }
+    expect(response.status).equals(400)
+    const { errors } = (await response.json()) as {
+      errors: Array<{ message: string }>
+    }
+    expect(errors[0].message).equals(
+      'Variable "$year" got invalid value "the spring one"; Int cannot represent non-integer value: "the spring one"'
+    )
+    expect(logged).deep.equals([])
+  })
+
   it('refuses a query whose variables are wrong, as the request’s fault', async function () {
     const url = await serve(async () => Response.json([]))
     const response = await fetch(url, {

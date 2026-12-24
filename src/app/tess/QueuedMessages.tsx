@@ -1,7 +1,9 @@
-import React from 'react'
+import React, { useEffect, useRef } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 
 import { ButtonIcon } from '../components/ButtonIcon'
+import { useMovedTransition } from '../components/presenceMotion'
+import { Reveal, useLeaving } from '../components/Reveal'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { AttachmentChip } from './TessMessage'
@@ -15,7 +17,14 @@ export interface QueuedMessagesProps {
   onRemove: (id: string) => void
   /** A press anywhere else: into the field, to edit. */
   onEdit: (id: string) => void
+  /** The height there is for it above the composer. */
+  room?: number
 }
+
+/** The most the list takes, in rem, before it scrolls. */
+export const QUEUE_MAX_REM = 16
+
+const queuedKey = (message: QueuedMessage): string => message.id
 
 /**
  * The messages waiting for Tess, between the conversation and the composer,
@@ -25,104 +34,145 @@ export interface QueuedMessagesProps {
  * at its bottom right that sends it now; a press anywhere else moves it into
  * the field to edit. One that failed going out says why, in red. Outlined
  * rather than filled, so a message waiting reads apart from one sent.
+ *
+ * A message that joins the queue grows in, and one that goes out or is
+ * removed shrinks away and takes no press meanwhile. Why one failed grows in
+ * under its words, if it stands there already. The list and its padding
+ * come with the first and go with the last; a queue there as the chat opens
+ * stands at once. Where there is little room (a small phone, its keyboard up,
+ * a long draft) the list is only as tall as that, and scrolls.
  */
-export function QueuedMessages({
+export const QueuedMessages = React.memo(function QueuedMessages({
   queued,
   onSendNow,
   onRemove,
-  onEdit
-}: QueuedMessagesProps): React.ReactElement | null {
+  onEdit,
+  room = Infinity
+}: QueuedMessagesProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
-  if (queued.length === 0) return null
+  const { entries, gone } = useLeaving(queued, queuedKey)
+  const moved = useMovedTransition(queued.map(queuedKey).join(' '))
+  // The first bubble comes as part of the list; only one that joins a list
+  // already drawn grows in on its own.
+  const listed = queued.length > 0
+  const wasListed = useRef(listed)
+  useEffect(() => {
+    wasListed.current = listed
+  })
   return (
-    <ScrollView
-      testID="Tess queue"
-      style={styles.list}
-      contentContainerStyle={styles.stack}
-      keyboardShouldPersistTaps="handled"
-    >
-      {queued.map(message => (
-        <View key={message.id} testID="Tess queued" style={styles.bubble}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={sprintf(
-              lstrings.tess_queue_edit,
-              message.text === ''
-                ? message.attachments.map(file => file.name).join(', ')
-                : message.text
-            )}
-            onPress={() => {
-              onEdit(message.id)
+    <Reveal shown={listed}>
+      <ScrollView
+        testID="Tess queue"
+        style={[
+          styles.list,
+          { maxHeight: Math.min(theme.rem(QUEUE_MAX_REM), room) }
+        ]}
+        contentContainerStyle={styles.stack}
+        keyboardShouldPersistTaps="handled"
+      >
+        {entries.map(({ key, item: message, shown, fresh }) => (
+          <Reveal
+            key={key}
+            shown={shown}
+            appear={fresh && wasListed.current}
+            layout={moved}
+            style={styles.place}
+            onGone={() => {
+              gone(key)
             }}
-            style={({ pressed }) => [styles.body, pressed && styles.pressed]}
           >
-            {message.attachments.length > 0 && (
-              <View style={styles.chips}>
-                {message.attachments.map(attachment => (
-                  <AttachmentChip key={attachment.id} attachment={attachment} />
-                ))}
-              </View>
-            )}
-            {message.text !== '' && (
-              <Text testID="Tess queued text" style={styles.text}>
-                {message.text}
-              </Text>
-            )}
-            {message.error != null && (
-              <Text
-                testID="Tess queued error"
-                accessibilityLiveRegion="polite"
-                style={styles.error}
+            <View testID="Tess queued" style={styles.bubble}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={sprintf(
+                  lstrings.tess_queue_edit,
+                  message.text === ''
+                    ? message.attachments.map(file => file.name).join(', ')
+                    : message.text
+                )}
+                onPress={() => {
+                  onEdit(message.id)
+                }}
+                style={({ pressed }) => [
+                  styles.body,
+                  pressed && styles.pressed
+                ]}
               >
-                {message.error}
-              </Text>
-            )}
-            <Text style={styles.label}>{lstrings.tess_queued}</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={lstrings.tess_queue_remove}
-            hitSlop={ICON_SLOP}
-            onPress={() => {
-              onRemove(message.id)
-            }}
-            style={({ pressed }) => [
-              styles.icon,
-              styles.remove,
-              pressed && styles.pressed
-            ]}
-          >
-            <ButtonIcon
-              name="close"
-              size={1}
-              color={theme.secondaryTextColor}
-            />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={lstrings.tess_queue_send_now}
-            hitSlop={ICON_SLOP}
-            onPress={() => {
-              onSendNow(message.id)
-            }}
-            style={({ pressed }) => [
-              styles.icon,
-              styles.arrow,
-              pressed && styles.pressed
-            ]}
-          >
-            <ButtonIcon
-              name="arrow_upward"
-              size={1}
-              color={theme.primaryButtonColor}
-            />
-          </Pressable>
-        </View>
-      ))}
-    </ScrollView>
+                {message.attachments.length > 0 && (
+                  <View style={styles.chips}>
+                    {message.attachments.map(attachment => (
+                      <AttachmentChip
+                        key={attachment.id}
+                        attachment={attachment}
+                      />
+                    ))}
+                  </View>
+                )}
+                {message.text !== '' && (
+                  <Text testID="Tess queued text" style={styles.text}>
+                    {message.text}
+                  </Text>
+                )}
+                <Reveal
+                  shown={message.error != null}
+                  gapBefore={theme.rem(theme.spaceXsRem)}
+                >
+                  <Text
+                    testID="Tess queued error"
+                    accessibilityLiveRegion="polite"
+                    style={styles.error}
+                  >
+                    {message.error}
+                  </Text>
+                </Reveal>
+                <Text style={styles.label}>{lstrings.tess_queued}</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={lstrings.tess_queue_remove}
+                hitSlop={ICON_SLOP}
+                onPress={() => {
+                  onRemove(message.id)
+                }}
+                style={({ pressed }) => [
+                  styles.icon,
+                  styles.remove,
+                  pressed && styles.pressed
+                ]}
+              >
+                <ButtonIcon
+                  name="close"
+                  size={1}
+                  color={theme.secondaryTextColor}
+                />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={lstrings.tess_queue_send_now}
+                hitSlop={ICON_SLOP}
+                onPress={() => {
+                  onSendNow(message.id)
+                }}
+                style={({ pressed }) => [
+                  styles.icon,
+                  styles.arrow,
+                  pressed && styles.pressed
+                ]}
+              >
+                <ButtonIcon
+                  name="arrow_upward"
+                  size={1}
+                  color={theme.primaryButtonColor}
+                />
+              </Pressable>
+            </View>
+          </Reveal>
+        ))}
+      </ScrollView>
+    </Reveal>
   )
-}
+})
 
 // Each icon is 24 points; its touch target is 44.
 const ICON_SLOP = 10
@@ -133,12 +183,14 @@ const getStyles = cacheStyles((theme: Theme) => {
   return {
     // A long queue scrolls in its own space rather than push the
     // conversation off the screen.
-    list: { flexGrow: 0, maxHeight: theme.rem(16) },
+    list: { flexGrow: 0 },
     stack: {
-      gap: theme.rem(theme.spaceSmRem),
       paddingHorizontal: theme.rem(theme.spaceMdRem),
-      paddingVertical: theme.rem(theme.spaceSmRem)
+      paddingTop: theme.rem(theme.spaceSmRem)
     },
+    // The gap under a bubble comes and goes with it: the last one's is the
+    // stack's own space at its foot.
+    place: { paddingBottom: theme.rem(theme.spaceSmRem) },
     bubble: {
       alignSelf: 'flex-end',
       maxWidth: '85%',

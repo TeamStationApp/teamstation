@@ -1,4 +1,5 @@
 import { lstrings, sprintf } from '../locales/strings'
+import type { ChatWords } from './tessChats'
 import type { TessChange, TessChangeStatus, TessMessage } from './tessTypes'
 
 /**
@@ -14,7 +15,23 @@ import type { TessChange, TessChangeStatus, TessMessage } from './tessTypes'
  * is one table of three rows. A change without details is a row of its
  * summary, under a "Change" column. Once any change of the batch has ended,
  * every table gains a Status column.
+ *
+ * A change to a chat has columns of the app's own for each action, filled in
+ * on this device (`ChatWords`): the server can neither name a direct
+ * message nor read the message a change is about.
  */
+
+/** What the app can show of a chat change's conversation and message. */
+export type ChatWordsOf = (change: TessChange) => ChatWords
+
+/** One cell of plain words. */
+export interface ChangeCell {
+  text: string
+  /** A chat message, shown whole: every line of it, however long. */
+  whole?: boolean
+  /** Its words are on their way. */
+  waiting?: boolean
+}
 
 /** One table of a batch: its columns, and a row for each change. */
 export interface ChangeTable {
@@ -23,24 +40,48 @@ export interface ChangeTable {
   changes: TessChange[]
 }
 
-/** The labels a change's details give, in order. */
-function labelsOf(change: TessChange): string[] {
-  return (change.details ?? []).map(detail => detail.label)
+/** The labels a change's details give, in order, or a chat change's own. */
+function labelsOf({ chat, details = [] }: TessChange): string[] {
+  switch (chat?.action) {
+    case undefined:
+      return details.map(detail => detail.label)
+    case 'send':
+      return [lstrings.tess_change_chat, lstrings.tess_change_send]
+    case 'edit':
+      return [
+        lstrings.tess_change_chat,
+        lstrings.tess_change_now,
+        lstrings.tess_change_to
+      ]
+    case 'delete':
+      return [lstrings.tess_change_chat, lstrings.tess_change_delete]
+    case 'react':
+      return [
+        lstrings.tess_change_chat,
+        lstrings.tess_change_message,
+        lstrings.tess_change_reaction
+      ]
+  }
 }
 
-function sameLabels(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((label, at) => label === b[at])
+/** Whether two changes are rows of one table: of a kind, with one's labels. */
+function sameTable(a: TessChange, b: TessChange): boolean {
+  const labels = labelsOf(b)
+  return (
+    a.chat?.action === b.chat?.action &&
+    labelsOf(a).length === labels.length &&
+    labelsOf(a).every((label, at) => label === labels[at])
+  )
 }
 
 /** A batch's tables: a run of changes with the same labels shares one. */
 export function changeTables(changes: readonly TessChange[]): ChangeTable[] {
   const tables: ChangeTable[] = []
   for (const change of changes) {
-    const labels = labelsOf(change)
     const last = tables.at(-1)
-    if (last != null && sameLabels(last.labels, labels))
+    if (last != null && sameTable(last.changes[0], change))
       last.changes.push(change)
-    else tables.push({ labels, changes: [change] })
+    else tables.push({ labels: labelsOf(change), changes: [change] })
   }
   return tables
 }
@@ -56,31 +97,91 @@ export function columnsOf(table: ChangeTable, withStatus: boolean): string[] {
 }
 
 /** A change's cells under `columnsOf`'s headings, before its status. */
-export function cellsOf(change: TessChange): string[] {
+export function cellsOf(change: TessChange, words?: ChatWordsOf): ChangeCell[] {
+  if (change.chat != null)
+    return chatCells(change.chat, words?.(change) ?? { state: 'ended' })
   return change.details == null || change.details.length === 0
-    ? [change.summary]
-    : change.details.map(detail => detail.value)
+    ? [{ text: change.summary }]
+    : change.details.map(detail => ({ text: detail.value }))
+}
+
+/**
+ * A chat change's cells: its chat's title, the message it is about, after
+ * its sender's name when it reacts to it, and what it sends. One on its way
+ * is empty and waits; one gone with a change that ended says so.
+ */
+function chatCells(
+  { action, text }: NonNullable<TessChange['chat']>,
+  words: ChatWords
+): ChangeCell[] {
+  const waiting = words.state === 'waiting'
+  const ended = words.state === 'ended'
+  const cell = (known: string | undefined, gone: string): ChangeCell =>
+    known != null
+      ? { text: known }
+      : waiting
+        ? { text: '', waiting }
+        : { text: ended ? gone : '' }
+  const notKept = lstrings.tess_change_not_kept
+  const chat = cell(words.title, lstrings.tess_change_a_chat)
+  const message = {
+    ...cell(
+      action === 'react' && words.message != null
+        ? sprintf(
+            lstrings.tess_change_said,
+            words.from ?? lstrings.chat_former_member,
+            words.message
+          )
+        : words.message,
+      notKept
+    ),
+    whole: true
+  }
+  // Its own words are the change's: they are never waited for.
+  const own = { text: text ?? (ended ? notKept : '') }
+  switch (action) {
+    case 'send':
+      return [chat, { ...own, whole: true }]
+    case 'edit':
+      return [chat, message, { ...own, whole: true }]
+    case 'delete':
+      return [chat, message]
+    case 'react':
+      return [chat, message, own]
+  }
+}
+
+/** The share of a column of whole messages: that of a text this long. */
+const MESSAGE_CHARS = 40
+
+/** As wide as a text's longest word, or half of it, whichever is more. */
+function weightOf(text: string): number {
+  return Math.max(
+    ...text.split(/\s+/).map(word => word.length),
+    Math.ceil(text.length / 2)
+  )
 }
 
 /**
  * How wide each column of plain words is, relative to the others, so every
  * row lays its cells out alike and the columns line up: as wide as the
  * longest word in it, or half its longest text, whichever is more, since a
- * cell wraps onto two lines. In characters.
+ * cell wraps onto two lines. In characters. A column of whole messages has
+ * one share whatever is in it, so no column moves as a message arrives.
  */
-export function columnWeights(table: ChangeTable): number[] {
-  const rows = table.changes.map(cellsOf)
+export function columnWeights(
+  table: ChangeTable,
+  words?: ChatWordsOf
+): number[] {
+  const rows = table.changes.map(change => cellsOf(change, words))
   const heads = columnsOf(table, false)
   return heads.map((head, at) =>
-    Math.max(
-      1,
-      ...[head, ...rows.map(row => row[at] ?? '')].map(text =>
-        Math.max(
-          ...text.split(/\s+/).map(word => word.length),
-          Math.ceil(text.length / 2)
+    rows.some(row => row[at]?.whole === true)
+      ? Math.ceil(MESSAGE_CHARS / 2)
+      : Math.max(
+          1,
+          ...[head, ...rows.map(row => row[at]?.text ?? '')].map(weightOf)
         )
-      )
-    )
   )
 }
 
@@ -147,13 +248,16 @@ export function escapeHtml(text: string): string {
 
 /**
  * A batch's tables as HTML, to expand over the pane (`RichViewer`). Every
- * word is escaped: the labels, values and summaries are Tess's. The frame
+ * word is escaped: the labels, values and summaries are Tess's, and a chat
+ * message anyone's. A message keeps its line breaks, and one on its way says
+ * that it is. The frame
  * styles the cells in the app's colours, so the page needs no colour of its
  * own and reads in either theme.
  */
 export function changeTableHtml(
   changes: readonly TessChange[],
-  waitSeconds?: (id: string) => number
+  waitSeconds?: (id: string) => number,
+  words?: ChatWordsOf
 ): string {
   const statusOf = (change: TessChange): string | undefined =>
     outcomeOf(change.status, waitSeconds?.(change.id))
@@ -166,10 +270,12 @@ export function changeTableHtml(
       const rows = table.changes
         .map(change => {
           const cells = [
-            ...cellsOf(change),
+            ...cellsOf(change, words).map(cell =>
+              cell.waiting === true ? lstrings.common_loading : cell.text
+            ),
             ...(withStatus ? [statusOf(change) ?? ''] : [])
           ]
-          return `<tr>${cells.map(cell => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`
+          return `<tr>${cells.map(cell => `<td>${escapeHtml(cell).replaceAll('\n', '<br>')}</td>`).join('')}</tr>`
         })
         .join('')
       return `<table style="margin:0 0 16px"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`

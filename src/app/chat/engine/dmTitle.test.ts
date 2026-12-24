@@ -287,9 +287,13 @@ describe('public chat engine list summaries', () => {
     try {
       await called
       expect(chat.conversations()[0].people).deep.equals(listed.people)
+      const titles = (): Array<[string, string]> =>
+        chat.conversations().map(({ id, title }) => [id, title])
+      expect([...chat.titles()]).deep.equals(titles())
       complete([member(me, 'Juan S'), member(currentId, 'Aaron J')])
       const [item] = await refresh
       expect(item.title).equals('Aaron J')
+      expect([...chat.titles()]).deep.equals(titles())
       expect(item.people).deep.equals([
         {
           userId: currentId,
@@ -614,6 +618,28 @@ describe('public chat engine list summaries', () => {
       expect(item.lastPostSeq).equals(2)
       expect(item.lastSeq).equals(4)
       expect(f.readCalls()).equals(0)
+    } finally {
+      f.chat.stop()
+      await f.chat.idle()
+    }
+  })
+
+  it('reads titles alone without a look at any message', async () => {
+    const f = previewFixture()
+    try {
+      expect(await f.chat.start()).equals('ready')
+      await f.chat.loadPreview(conversationId)
+      const [{ title }] = f.chat.conversations()
+      const { memory } = f.chat as unknown as {
+        memory: { state: (id: string) => object }
+      }
+      Object.defineProperty(memory.state(conversationId), 'envelopes', {
+        get: () => {
+          throw new Error('Read a message')
+        }
+      })
+      expect(() => f.chat.conversations()).throws('Read a message')
+      expect([...f.chat.titles()]).deep.equals([[conversationId, title]])
     } finally {
       f.chat.stop()
       await f.chat.idle()

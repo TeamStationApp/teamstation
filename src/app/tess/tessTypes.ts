@@ -37,7 +37,8 @@ export type TessUpload = TessAttachmentBody
 /**
  * The part of `TeamStationClient` the chat calls. Messages and confirms are
  * streamed, so the chat shows Tess's work as it happens, and either can be
- * stopped. A turn's changes are confirmed together, by one hold.
+ * stopped. A turn's changes are confirmed together, by one hold. What she asks
+ * of the person's chats during either is answered by this app.
  */
 export type TessApi = Pick<
   TeamStationClient,
@@ -46,5 +47,6 @@ export type TessApi = Pick<
   | 'uploadTessAttachment'
   | 'streamTessConfirmAll'
   | 'stopTess'
+  | 'answerTessChatAsk'
   | 'tessUsage'
 >

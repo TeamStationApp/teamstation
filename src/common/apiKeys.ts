@@ -1,4 +1,4 @@
-import { asArray, asObject, asString, asValue } from 'cleaners'
+import { asArray, asObject, asString, asUnknown, asValue } from 'cleaners'
 
 /**
  * API keys a person makes under Account. A key calls the same API the app
@@ -14,7 +14,14 @@ export const API_KEY_AREAS = [
   'league',
   'season',
   'team',
-  'umpire'
+  'umpire',
+  'people',
+  'venue',
+  'live',
+  'video',
+  'sponsor',
+  'social',
+  'merge'
 ] as const
 export type ApiKeyArea = (typeof API_KEY_AREAS)[number]
 export type ApiKeyAccess = 'read' | 'write'
@@ -27,11 +34,12 @@ export const API_KEY_AREA_LABELS: Record<
 > = {
   account: {
     title: 'Account settings',
-    subtext: 'Name, email, photo, and memberships'
+    subtext: 'Name, email, photo, home, onboarding, and memberships'
   },
   gameEvents: {
     title: 'Game events',
-    subtext: 'Scoring, roster, stats, and RSVPs'
+    subtext:
+      'Scoring, lineups, roster, stats, RSVPs, game plans, guests, walk-up songs, and narration'
   },
   schedule: {
     title: 'Schedule',
@@ -40,7 +48,32 @@ export const API_KEY_AREA_LABELS: Record<
   league: { title: 'League details' },
   season: { title: 'Season details' },
   team: { title: 'Team details' },
-  umpire: { title: 'Umpire management' }
+  umpire: { title: 'Umpire management' },
+  people: {
+    title: 'People and roles',
+    subtext: 'Add or remove people, roles, and invites'
+  },
+  venue: {
+    title: 'Venues and fields',
+    subtext: 'Venues, field claims, and places'
+  },
+  live: {
+    title: 'Live streaming',
+    subtext: 'Stream keys and cameras for a game'
+  },
+  video: {
+    title: 'Recorded video',
+    subtext: 'Watch, upload, download, and delete recordings'
+  },
+  sponsor: {
+    title: 'Sponsors',
+    subtext: 'League logos, reels, and sponsor rows'
+  },
+  social: { title: 'Follows and notifications' },
+  merge: {
+    title: 'Merge accounts',
+    subtext: 'Combine another account with yours, or two player records'
+  }
 }
 
 /** The longest name a key may have. */
@@ -76,6 +109,13 @@ export function normalizePermissions(
   return PERMISSIONS.filter(permission => held.has(permission))
 }
 
+/** Whether a key holds every permission there is now, read and write. */
+export function holdsEveryPermission(
+  permissions: readonly ApiKeyPermission[]
+): boolean {
+  return PERMISSIONS.every(permission => permissions.includes(permission))
+}
+
 /** A key's name: trimmed, 1 to 80 characters. */
 export function asApiKeyName(raw: unknown): string {
   const name = asString(raw).trim()
@@ -98,6 +138,15 @@ export const asApiKeyCreate = asObject({
 })
 export type ApiKeyCreate = ReturnType<typeof asApiKeyCreate>
 
+/**
+ * A listed key's permissions, without any this build does not know: a newer
+ * server's areas must not cost Account its whole list of keys.
+ */
+function asKnownPermissions(raw: unknown): ApiKeyPermission[] {
+  const listed = asArray(asUnknown)(raw)
+  return PERMISSIONS.filter(permission => listed.includes(permission))
+}
+
 /** One key as Account lists it. */
 export const asApiKey = asObject({
   id: asString,
@@ -106,7 +155,7 @@ export const asApiKey = asObject({
   secret: (raw: unknown): string | null =>
     raw === null ? null : asString(raw),
   createdAt: asString,
-  permissions: asArray(asApiKeyPermission)
+  permissions: asKnownPermissions
 })
 export type ApiKey = ReturnType<typeof asApiKey>
 

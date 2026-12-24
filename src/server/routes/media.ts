@@ -1,15 +1,24 @@
-import { type Response, Router } from 'express'
+import { type Request, type Response, Router } from 'express'
 import type { Kysely } from 'kysely'
 
 import {
   badRequest,
   membersOnly,
   notFound,
-  unauthorized
+  unauthorized,
+  unavailable
 } from '../../common/errors'
 import { adminScopes, canSeeGame, visibleScopes } from '../access'
 import type { Database } from '../db/database'
 import { deleteVideo } from '../media/deleteVideo'
+import {
+  type DownloadableVideo,
+  type DownloadDeps,
+  downloadedBy,
+  joinedDownload,
+  videoDownload
+} from '../media/downloadVideo'
+import { sendJoined } from '../media/joinedRecording'
 import { videoFrameSource } from '../media/locations'
 import type { FeedHolder, MediaContext } from '../media/mediaContext'
 import {
@@ -17,7 +26,11 @@ import {
   verifyMediaPath,
   verifyQueryToken
 } from '../media/mediaTokens'
-import { hlsSubject, playbackAnswer } from '../media/playbackAnswer'
+import {
+  hlsSubject,
+  playbackAnswer,
+  type PlaybackVideo
+} from '../media/playbackAnswer'
 import {
   mediaVariant,
   PlaylistCache,
@@ -33,9 +46,59 @@ import {
 } from '../media/stills'
 import type { VideoPath } from '../media/videoPrefix'
 import { readWallTimeline } from '../media/wallTimeline'
-import { setAudit } from '../middleware/withAudit'
+import { auditInTransaction, setAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+
+/**
+ * How many joined recordings a worker sends at once. Each holds a stretch or
+ * two in memory, a few megabytes, for as long as its transfer takes.
+ */
+const JOINED_DOWNLOADS_AT_ONCE = 16
+
+/** How many of those one account may have, so nobody takes them all. */
+const JOINED_DOWNLOADS_EACH = 4
+
+/** A video somebody may watch, as playback and a download read it. */
+interface WatchableVideo extends DownloadableVideo, PlaybackVideo {}
+
+/**
+ * The video a request names, once whoever sent it may watch it.
+ *
+ * A video that is not there, or hidden, is 404. Anybody else signed in reads
+ * its game, as a member or in the non-member view, and so is told the video
+ * is for members when they are not one.
+ */
+async function watchableVideo(
+  db: Kysely<Database>,
+  req: Request
+): Promise<WatchableVideo> {
+  const actor = req.actor
+  if (actor == null) throw unauthorized()
+  const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
+  const video = await db
+    .selectFrom('videos')
+    .innerJoin('games', 'games.id', 'videos.game_id')
+    .select([
+      'videos.id as id',
+      'videos.title as title',
+      'videos.storage as storage',
+      'videos.kind as kind',
+      'videos.status as status',
+      'videos.duration_sec as durationSec',
+      'videos.hidden as hidden',
+      'videos.space_secret as spaceSecret',
+      'videos.spaces_verified_at as spacesVerifiedAt',
+      'games.home_team_id as homeTeamId',
+      'games.away_team_id as awayTeamId',
+      'games.season_id as seasonId'
+    ])
+    .where('videos.id', '=', pathParam(req.params.videoId))
+    .executeTakeFirst()
+  if (video == null || video.hidden) throw notFound()
+  if (!canSeeGame(scopes, video)) throw membersOnly()
+  return { ...video, verified: video.spacesVerifiedAt != null }
+}
 
 /**
  * Playback URLs, and the check behind them.
@@ -76,39 +139,22 @@ export function mediaRoutes(
     expiresSec: MEDIA_TOKEN_TTL_SEC
   })
   const hlsRows = hlsRowCache(db, liveFeed)
+  const downloads: DownloadDeps = {
+    mediaRoot,
+    mediaSecret,
+    publicUrl,
+    space,
+    playlists: playback
+  }
+  let joining = 0
+  /** How many of them each account has, by the mark its links carry. */
+  const joiningBy = new Map<string, number>()
 
   router.get(
     '/videos/:videoId/playback',
     requireActor,
     withAsync(async (req, res) => {
-      const actor = req.actor
-      if (actor == null) throw unauthorized()
-      const videoId = pathParam(req.params.videoId)
-      const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
-
-      const video = await db
-        .selectFrom('videos')
-        .innerJoin('games', 'games.id', 'videos.game_id')
-        .select([
-          'videos.id as id',
-          'videos.storage as storage',
-          'videos.kind as kind',
-          'videos.status as status',
-          'videos.duration_sec as durationSec',
-          'videos.hidden as hidden',
-          'videos.space_secret as spaceSecret',
-          'games.home_team_id as homeTeamId',
-          'games.away_team_id as awayTeamId',
-          'games.season_id as seasonId'
-        ])
-        .where('videos.id', '=', videoId)
-        .executeTakeFirst()
-      // A video that is not there, or hidden, is 404. Anybody else signed in
-      // reads its game, as a member or in the non-member view, and so is
-      // told the video is for members when they are not one.
-      if (video == null || video.hidden) throw notFound()
-      if (!canSeeGame(scopes, video)) throw membersOnly()
-
+      const video = await watchableVideo(db, req)
       res.json(
         await playbackAnswer(
           {
@@ -122,6 +168,93 @@ export function mediaRoutes(
           Date.now()
         )
       )
+    })
+  )
+
+  /**
+   * A link to the whole recording, for whoever may play it. `withAudit` skips
+   * a read, so the route writes its own row, without the URL.
+   */
+  router.get(
+    '/videos/:videoId/download',
+    requireActor,
+    withAsync(async (req, res) => {
+      const actor = req.actor
+      if (actor == null) throw unauthorized()
+      const video = await watchableVideo(db, req)
+      const answer = await videoDownload(
+        downloads,
+        video,
+        actor.userId,
+        Date.now()
+      )
+      await auditInTransaction(db, req, res.locals, {
+        entityType: 'video',
+        entityId: video.id,
+        after: { filename: answer.filename, sizeBytes: answer.sizeBytes }
+      })
+      res.set('cache-control', 'no-store')
+      res.json(answer)
+    })
+  )
+
+  /**
+   * A recording kept as segments, sent as one file: the URL `/download`
+   * answers for one.
+   *
+   * Not behind `requireActor`: a browser fetches the link by itself, so the
+   * token in the query is the check, minted once whoever asked was let in, and
+   * the mark beside it says which account that was.
+   * Its bytes pass through this process, which live games share, so a worker
+   * sends only so many at once, and fewer to one account.
+   */
+  router.get(
+    '/videos/:videoId/download/file',
+    withAsync(async (req, res) => {
+      const videoId = pathParam(req.params.videoId)
+      const by = downloadedBy(mediaSecret, videoId, req.query, Date.now())
+      if (by == null) {
+        res.status(403).end()
+        return
+      }
+      const video = await db
+        .selectFrom('videos')
+        .select([
+          'id',
+          'title',
+          'storage',
+          'status',
+          'hidden',
+          'space_secret as spaceSecret',
+          'spaces_verified_at as spacesVerifiedAt'
+        ])
+        .where('id', '=', videoId)
+        .executeTakeFirst()
+      if (video == null || video.hidden) throw notFound()
+      const own = joiningBy.get(by) ?? 0
+      if (own >= JOINED_DOWNLOADS_EACH || joining >= JOINED_DOWNLOADS_AT_ONCE) {
+        res.set('retry-after', '60')
+        throw unavailable(
+          own >= JOINED_DOWNLOADS_EACH
+            ? 'You are downloading several recordings already. Please wait for one to finish'
+            : 'Too many recordings are being downloaded. Please try again in a minute'
+        )
+      }
+      joining += 1
+      joiningBy.set(by, own + 1)
+      try {
+        const { recording, filename } = await joinedDownload(
+          downloads,
+          { ...video, verified: video.spacesVerifiedAt != null },
+          Date.now()
+        )
+        await sendJoined(req, res, recording, filename)
+      } finally {
+        joining -= 1
+        const left = (joiningBy.get(by) ?? 1) - 1
+        if (left > 0) joiningBy.set(by, left)
+        else joiningBy.delete(by)
+      }
     })
   )
 

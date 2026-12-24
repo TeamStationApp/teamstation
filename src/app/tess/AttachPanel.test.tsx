@@ -7,6 +7,7 @@ import {
   byLabel,
   byTestId,
   click,
+  motionStage,
   render,
   settle,
   unmount
@@ -91,25 +92,53 @@ describe('AttachPanel', function () {
       }
     ])
     expect(errors).deep.equals([
-      'Tess reads images, CSV, plain text and Markdown files.'
+      'Tess reads images, CSV, plain text, Markdown and JSON files.'
     ])
     expect(closed).deep.equals([1])
   })
 
-  it('lights the zone while a file is over it', async function () {
-    await panel()
-    const zone = byTestId('Tess drop zone')!
-    const before = getComputedStyle(zone).borderColor
-    await act(async () => {
-      zone.dispatchEvent(
-        new window.Event('dragover', { bubbles: true, cancelable: true })
-      )
-    })
-    expect(getComputedStyle(zone).borderColor).not.equals(before)
-    await act(async () => {
-      zone.dispatchEvent(new window.Event('dragleave', { bubbles: true }))
-    })
-    expect(getComputedStyle(zone).borderColor).equals(before)
+  it('lights the zone while a file is over it, and lets it go out, from where it is', async function () {
+    const stage = await motionStage()
+    try {
+      await panel()
+      const zone = byTestId('Tess drop zone')!
+      const look = (): string => {
+        const { borderColor, backgroundColor } = getComputedStyle(zone)
+        return `${borderColor} ${backgroundColor}`
+      }
+      const send = async (name: string): Promise<void> => {
+        await act(async () => {
+          zone.dispatchEvent(
+            new window.Event(name, { bubbles: true, cancelable: true })
+          )
+        })
+      }
+      await stage.advance(200)
+      const before = look()
+      await send('dragover')
+      expect(look()).equals(before)
+      await stage.advance(48)
+      const part = look()
+      await stage.advance(200)
+      const lit = look()
+      expect(new Set([before, part, lit]).size).equals(3)
+      await send('dragleave')
+      expect(look()).equals(lit)
+      await stage.advance(48)
+      expect([before, lit]).not.includes(look())
+      // Over it again on the way: on from there.
+      const back = look()
+      await send('dragover')
+      expect(look()).equals(back)
+      await stage.advance(200)
+      expect(look()).equals(lit)
+      await send('dragleave')
+      await stage.advance(200)
+      expect(look()).equals(before)
+    } finally {
+      await unmount()
+      stage.restore()
+    }
   })
 
   it('ignores a drop with no files', async function () {
@@ -125,7 +154,7 @@ describe('AttachPanel', function () {
       document.body.querySelector<HTMLInputElement>('input[type="file"]')!
     expect(input.multiple).equals(true)
     expect(input.accept).equals(
-      'image/*,.csv,.txt,.md,.markdown,text/csv,text/plain,text/markdown'
+      'image/*,.csv,.txt,.json,.md,.markdown,text/csv,text/plain,text/markdown,application/json'
     )
     expect(input.style.display).equals('none')
     let opened = 0

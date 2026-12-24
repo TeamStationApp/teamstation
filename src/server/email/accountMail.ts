@@ -8,7 +8,8 @@ import type { Database } from '../db/database'
 export const accountMailKey = 'mail.accountMessages'
 
 /**
- * Whether invitations and "you were added" notices are mailed.
+ * Whether invitations, "you were added" notices and the notices of a merge,
+ * to the owner of each of its two accounts, are mailed.
  *
  * Sign-in codes are not this setting. Anything other than `true` — a missing
  * row included — means off.
@@ -55,8 +56,9 @@ export async function setAccountMailEnabled(
 /**
  * Sends one account message when the setting allows it.
  *
- * When the setting is off the send is skipped. The invitation or the grant
- * has already been saved; this only decides whether mail goes with it.
+ * When the setting is off the send is skipped. The invitation, the grant or
+ * the merge has already been saved; this only decides whether mail goes with
+ * it.
  */
 export async function deliverAccountMail(
   db: Kysely<Database>,

@@ -218,7 +218,7 @@ function fixture(
       apiKeys.push(made)
       return new Response(JSON.stringify(made), { status: 201 })
     }
-    if (route === '/me/api-keys')
+    if (route.startsWith('/me/api-keys?areas='))
       return new Response(JSON.stringify({ keys: apiKeys }))
     if (route === '/me/roles')
       return new Response(JSON.stringify({ teams: {} }))
@@ -1423,9 +1423,9 @@ describe('Account settings screen', () => {
     await press('Back')
     expect(window.location.pathname).equals('/account')
     expect(text()).includes('API KEYS')
-    expect(f.calls.filter(call => call === '/me/api-keys').length).greaterThan(
-      0
-    )
+    expect(
+      f.calls.filter(call => call.startsWith('/me/api-keys?areas=')).length
+    ).greaterThan(0)
     await press('Create API key')
     expect(window.location.pathname).equals('/account/api-keys/new')
     await change('Name', 'Agent')

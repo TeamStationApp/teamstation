@@ -47,13 +47,16 @@ export const TURN_RUNNING =
  * Runs `turn` holding the person's conversation, or refuses with 409 while
  * another turn holds it, and with 410 once their account is deleted.
  * `clientId` is the app's id for the turn; its signal is aborted when a stop
- * names it. A turn from an older app, which sends none, cannot be stopped.
+ * names it, and a turn from an older app, which sends none, cannot be
+ * stopped. `turn` is also told when it began, by the database's clock and as
+ * text, which keeps the microseconds a Date drops, and the id its claim
+ * holds the conversation by.
  */
 export async function withTurn<T>(
   db: Kysely<Database>,
   userId: string,
   clientId: string | undefined,
-  turn: (signal: AbortSignal) => Promise<T>,
+  turn: (signal: AbortSignal, startedAt: string, owner: string) => Promise<T>,
   { renewMs = TURN_RENEW_MS, pollMs = TURN_STOP_POLL_MS } = {}
 ): Promise<T> {
   const owner = randomUUID()
@@ -78,7 +81,7 @@ export async function withTurn<T>(
           eb('turn_until', '<', sql<Date>`now()`)
         ])
       )
-      .returning('turn_stop')
+      .returning(['turn_stop', sql<string>`now()::text`.as('started_at')])
       .executeTakeFirst()
   })
   if (claimed == null) throw conflict(TURN_RUNNING)
@@ -131,7 +134,7 @@ export async function withTurn<T>(
       })
   }, renewMs)
   try {
-    return await turn(stop.signal)
+    return await turn(stop.signal, claimed.started_at, owner)
   } finally {
     clearInterval(renew)
     clearInterval(poll)

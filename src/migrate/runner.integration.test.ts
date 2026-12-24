@@ -30,7 +30,10 @@ const practiceMigrations = [
   '139scheduleSends',
   '140scheduleSummaryTeams',
   '141venueMainFields',
-  '142openByDefault'
+  '142openByDefault',
+  '145accountMerges',
+  '146tessClearing',
+  '147tessChat'
 ]
 
 /**

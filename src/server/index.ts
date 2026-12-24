@@ -9,7 +9,11 @@ import path from 'node:path'
 import express from 'express'
 
 import { defaultTvAppOrigin } from '../common/tvLogin'
-import { accountCodeSender, deliverSignInCode } from './auth/codeDelivery'
+import {
+  accountCodeSender,
+  deliverSignInCode,
+  mergeCodeSender
+} from './auth/codeDelivery'
 import { deviceEventControlSecretProblem } from './auth/deviceEventControl'
 import { actorForToken } from './auth/sessions'
 import { sessionToken } from './auth/tokens'
@@ -42,6 +46,7 @@ import {
   type GuardianInvitation,
   guardianInviteSender,
   mailConfigured,
+  mergedNoticeSender,
   sendInvitation
 } from './email/sendMail'
 import { jsonBody } from './jsonBody'
@@ -116,6 +121,7 @@ import { locationRoutes } from './routes/location'
 import { manageRoutes } from './routes/manage'
 import { meRoutes } from './routes/me'
 import { mediaAuthRoute, mediaRoutes } from './routes/media'
+import { mergeRoutes } from './routes/merges'
 import { narrationRoutes } from './routes/narrations'
 import { nodeAdministrationRoutes } from './routes/nodeAdministration'
 import { nodeSampleVideoRoutes } from './routes/nodeSampleVideo'
@@ -177,6 +183,7 @@ import {
 } from './statsBuilder/supervisor'
 import { stopWorker } from './stopWorker'
 import { rosterCacheOn, startRosterBumpPrune } from './teams/rosterCore'
+import { startTessClearing } from './tess/changes'
 import { loopbackOrigin } from './tess/loopback'
 import { startUmpireDigests } from './umpires/notices'
 import { sharedBudgets } from './valkey/apiBudgets'
@@ -547,6 +554,11 @@ function jobsOn(
     },
     startRosterBumpPrune: () => {
       startRosterBumpPrune(db, message => {
+        console.log(message)
+      })
+    },
+    startTessClearing: () => {
+      startTessClearing(db, message => {
         console.log(message)
       })
     },
@@ -1060,6 +1072,18 @@ function runWorker(): void {
     accountRoutes(db, {
       ...mediaContext,
       sendCode: accountCodeSender(serverConfig.smtp)
+    })
+  )
+  const sendMergedMail = mergedNoticeSender(serverConfig.smtp)
+  app.use(
+    '/api/v1',
+    mergeRoutes(db, {
+      sendMergeCode: mergeCodeSender(serverConfig.smtp),
+      sendMerged: async (email, account) => {
+        await deliverAccountMail(db, email, async () => {
+          await sendMergedMail(email, account)
+        })
+      }
     })
   )
   app.use(

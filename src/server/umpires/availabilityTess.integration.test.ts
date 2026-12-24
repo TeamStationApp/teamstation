@@ -44,7 +44,8 @@ describe('Tess reads umpire availability and commitments', function () {
         origin: f.h.origin,
         credentials: { authorization: `Bearer ${f.h.tokens.get(user)!}` },
         now: new Date(),
-        proposals: { count: 0 }
+        proposals: { count: 0 },
+        startedAt: new Date().toISOString()
       },
       {
         type: 'tool_use',

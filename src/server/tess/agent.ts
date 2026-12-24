@@ -1,12 +1,15 @@
-import type { TessChange, TessScreen } from '../../common/api'
+import type { TessChange, TessChatAsk, TessScreen } from '../../common/api'
 import { badRequest, HttpError, tooLarge } from '../../common/errors'
 import { ownedAttachments, pruneAttachments } from './attachments'
 import {
+  clearExpiredChanges,
   expirePendingChanges,
   restoreExpiredChanges,
   runChange,
   runChanges
 } from './changes'
+import type { ChatApp } from './chatAsks'
+import { ChatRead, chatRead, idsOf } from './chatTools'
 import {
   compact,
   contextLimits,
@@ -27,6 +30,7 @@ import {
   type StoredBlock,
   TOOL_LIMIT_NOTICE
 } from './conversation'
+import { whileLive } from './liveUser'
 import type { Credentials } from './loopback'
 import {
   type ContentBlock,
@@ -45,6 +49,7 @@ import {
   type ToolUseBlock
 } from './messagesApi'
 import { systemBlocks } from './prompt'
+import { Secrets, secretsGiven } from './secrets'
 import { openSourceIndex, sourceIndexPath } from './sourceTools'
 import { stepLabel } from './stepLabels'
 import { runTool, type ToolOutcome, TOOLS } from './tools'
@@ -57,6 +62,12 @@ import { userContext } from './userContext'
  * answers in text. Every request and response is stored as it goes, a tool
  * call always with its result, so the stored conversation is always one the
  * model accepts next time.
+ *
+ * Chat is encrypted between the person's devices, so once a turn has read one
+ * (`chat_read`) it stores nothing that may quote it: the messages, what she
+ * writes and thinks from then on, what she asks tools and what they answer
+ * are all in this worker's memory alone, for the rest of the turn
+ * (`unquoted`, `storedResult`).
  */
 
 /** How many responses of one turn may ask for tools. */
@@ -81,18 +92,25 @@ export interface TessUser {
   userId: string
   isAdmin: boolean
   credentials: Credentials
+  /**
+   * Set when their app does what Tess asks of their chats and has this
+   * turn's stream open: aborted when that stream closes.
+   */
+  chat?: AbortSignal
 }
 
 /**
  * What a turn tells as it happens, for the app to show: each piece of the
  * summary of Tess's thinking and of her text, a separate block's starting
  * on a new paragraph; each tool call as a step, labelled (`stepLabels.ts`),
- * when it starts and when it ends; once the person's message (or the note
- * of the changes they confirmed) is stored, the id it was stored with, and
- * the change, or the batch of changes, as each ended; before the message is stored, `preparing`
- * when the conversation is to be made fit for it first (pictures described,
- * or the conversation compacted), model calls that may take a while, and
- * before a batch of changes runs, its requests one after another; and,
+ * when it starts and when it ends, with the chat it reads; what the app is
+ * asked to do with the person's chats (`chatAsks.ts`); once the person's
+ * message (or the note of the changes they confirmed) is stored, the id it
+ * was stored with, and the change, or the batch of changes, as each ended;
+ * before the message is stored, `preparing` when the conversation is to be
+ * made fit for it first (pictures described, or the conversation compacted),
+ * model calls that may take a while, and before a batch of changes runs, its
+ * requests one after another; and,
  * when the turn fails before anything of her answer is stored, `takenBack`
  * once the stored message is deleted again, just before the turn throws.
  */
@@ -105,7 +123,9 @@ export type TurnEvent =
       id: string
       label: string
       status: 'running' | 'done' | 'failed'
+      conversationId?: string
     }
+  | ({ type: 'chatAsk' } & TessChatAsk)
   | {
       type: 'stored'
       fromId: number
@@ -117,7 +137,7 @@ export type TurnEvent =
 
 /**
  * Told each `TurnEvent`; the turn waits for what it answers to `stored`,
- * `preparing`, `step` and `takenBack`.
+ * `preparing`, `step`, `chatAsk` and `takenBack`.
  */
 export type TurnEvents = (event: TurnEvent) => void | Promise<void>
 
@@ -164,9 +184,46 @@ export async function runTurn(
     deps.db,
     user.userId,
     input.clientId,
-    async signal =>
-      await turn(deps, user, input, text, attachments, signal, onEvent)
+    async (signal, startedAt, owner) =>
+      await turn(
+        deps,
+        user,
+        input,
+        text,
+        attachments,
+        { signal, startedAt, chat: chatAppOf(user, owner, signal, onEvent) },
+        onEvent
+      )
   )
+}
+
+/** The claim a turn runs under: what stops it, and when it began. */
+interface Claim {
+  signal: AbortSignal
+  startedAt: string
+  /** The app streaming it, when it can do chat. */
+  chat?: ChatApp
+  /** It answers a confirmation, which is never taken back. */
+  confirms?: boolean
+}
+
+/** The app a turn may ask about the person's chats: the one streaming it. */
+function chatAppOf(
+  user: TessUser,
+  turn: string,
+  stopped: AbortSignal,
+  onEvent: TurnEvents | undefined
+): ChatApp | undefined {
+  return user.chat == null || onEvent == null
+    ? undefined
+    : {
+        turn,
+        closed: user.chat,
+        stopped,
+        send: async ask => {
+          await onEvent({ type: 'chatAsk', ...ask })
+        }
+      }
 }
 
 async function turn(
@@ -175,7 +232,7 @@ async function turn(
   input: TurnInput,
   text: string,
   attachments: ReadonlyArray<{ id: string }>,
-  signal: AbortSignal,
+  claim: Claim,
   onEvent?: TurnEvents
 ): Promise<number> {
   await pruneAttachments(
@@ -199,16 +256,24 @@ async function turn(
   const [id] = await appendMessages(deps.db, user.userId, [
     { role: 'user', content }
   ])
+  // Once the message stands, what it expired stays so. The sweep clears what
+  // this could not.
+  const clear = async (): Promise<void> => {
+    await clearExpiredChanges(deps.db, user.userId, expired).catch(
+      () => undefined
+    )
+  }
   try {
     await onEvent?.({ type: 'stored', fromId: id })
-    await respond(deps, user, system, signal, onEvent)
+    await respond(deps, user, system, claim, onEvent)
   } catch (error) {
     if (await takeBack(deps, user.userId, id)) {
       await restoreExpiredChanges(deps.db, user.userId, expired)
       await onEvent?.({ type: 'takenBack' })
-    }
+    } else await clear()
     throw error
   }
+  await clear()
   return id
 }
 
@@ -253,27 +318,39 @@ export async function confirmTurn(
   onEvent?: TurnEvents,
   clientId?: string
 ): Promise<{ change: TessChange; fromId: number }> {
-  return await withTurn(deps.db, user.userId, clientId, async signal => {
-    const { change, note } = await runChange(
-      deps,
-      user.userId,
-      user.credentials,
-      changeId
-    )
-    const [fromId] = await appendMessages(deps.db, user.userId, [
-      {
-        role: 'user',
-        content: [{ type: 'confirmation', changeId, text: note }]
+  return await withTurn(
+    deps.db,
+    user.userId,
+    clientId,
+    async (signal, startedAt, owner) => {
+      const chat = chatAppOf(user, owner, signal, onEvent)
+      const { change, note } = await runChange(
+        { ...deps, chat },
+        user.userId,
+        user.credentials,
+        changeId
+      )
+      const [fromId] = await appendMessages(deps.db, user.userId, [
+        {
+          role: 'user',
+          content: [{ type: 'confirmation', changeId, text: note }]
+        }
+      ])
+      try {
+        await onEvent?.({ type: 'stored', fromId, change })
+        await respond(
+          deps,
+          user,
+          await systemFor(deps, user),
+          { signal, startedAt, chat, confirms: true },
+          onEvent
+        )
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error
       }
-    ])
-    try {
-      await onEvent?.({ type: 'stored', fromId, change })
-      await respond(deps, user, await systemFor(deps, user), signal, onEvent)
-    } catch (error) {
-      if (!(error instanceof HttpError)) throw error
+      return { change, fromId }
     }
-    return { change, fromId }
-  })
+  )
 }
 
 /**
@@ -297,30 +374,47 @@ export async function confirmAllTurn(
   onEvent?: TurnEvents,
   clientId?: string
 ): Promise<{ changes: TessChange[]; fromId: number }> {
-  return await withTurn(deps.db, user.userId, clientId, async signal => {
-    // Up to `MAX_BATCH` requests run before the note is stored: the stream
-    // opens first, so its keep-alive covers them.
-    await onEvent?.({ type: 'preparing' })
-    const ran = await runChanges(deps, user.userId, user.credentials, changeIds)
-    const changes = ran.map(({ change }) => change)
-    const [fromId] = await appendMessages(deps.db, user.userId, [
-      {
-        role: 'user',
-        content: ran.map(({ change, note }) => ({
-          type: 'confirmation' as const,
-          changeId: change.id,
-          text: note
-        }))
+  return await withTurn(
+    deps.db,
+    user.userId,
+    clientId,
+    async (signal, startedAt, owner) => {
+      const chat = chatAppOf(user, owner, signal, onEvent)
+      // Up to `MAX_BATCH` requests run before the note is stored: the stream
+      // opens first, so its keep-alive covers them.
+      await onEvent?.({ type: 'preparing' })
+      const ran = await runChanges(
+        { ...deps, chat },
+        user.userId,
+        user.credentials,
+        changeIds
+      )
+      const changes = ran.map(({ change }) => change)
+      const [fromId] = await appendMessages(deps.db, user.userId, [
+        {
+          role: 'user',
+          content: ran.map(({ change, note }) => ({
+            type: 'confirmation' as const,
+            changeId: change.id,
+            text: note
+          }))
+        }
+      ])
+      try {
+        await onEvent?.({ type: 'stored', fromId, changes })
+        await respond(
+          deps,
+          user,
+          await systemFor(deps, user),
+          { signal, startedAt, chat, confirms: true },
+          onEvent
+        )
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error
       }
-    ])
-    try {
-      await onEvent?.({ type: 'stored', fromId, changes })
-      await respond(deps, user, await systemFor(deps, user), signal, onEvent)
-    } catch (error) {
-      if (!(error instanceof HttpError)) throw error
+      return { changes, fromId }
     }
-    return { changes, fromId }
-  })
+  )
 }
 
 async function systemFor(
@@ -337,22 +431,28 @@ async function systemFor(
  * The request for the stored conversation, with `extra` as a last message,
  * or with `alone`, for that message and nothing before it. The conversation
  * is cached up to its last block, since every tool round and the next turn
- * send it again.
+ * send it again. `whole` has, by message, what the turn running holds of its
+ * own messages that was not stored.
  */
 async function buildRequest(
   deps: TessDeps,
   userId: string,
   system: SystemBlock[],
   extra?: StoredBlock[],
-  alone = false
+  alone = false,
+  whole?: ReadonlyMap<number, StoredBlock[]>
 ): Promise<MessagesRequest> {
   const conversation = alone
     ? { summary: null, messages: [] }
     : await loadConversation(deps.db, userId)
+  const known = conversation.messages.map(message => ({
+    role: message.role,
+    content: whole?.get(message.id) ?? message.content
+  }))
   const messages =
     extra == null
-      ? conversation.messages
-      : [...conversation.messages, { role: 'user' as const, content: extra }]
+      ? known
+      : [...known, { role: 'user' as const, content: extra }]
   return {
     system,
     messages: requestMessages(
@@ -450,12 +550,16 @@ async function guard(
  * not yet run are answered as not run. What she was saying when stopped is
  * dropped, and a reply that is only the mark of a stop takes its place, so
  * the turn ends as one that answered, and is never taken back.
+ *
+ * A code or a key she proposes a change with, refused or not, is in the
+ * requests of this turn alone: what is stored of it has it hidden
+ * (`secrets.ts`). So is whatever may quote a chat she read (`chatTools.ts`).
  */
 async function respond(
   deps: TessDeps,
   user: TessUser,
   system: SystemBlock[],
-  signal: AbortSignal,
+  { signal, startedAt, chat, confirms }: Claim,
   onEvent?: TurnEvents
 ): Promise<void> {
   const { db, settings } = deps
@@ -463,17 +567,25 @@ async function respond(
   const { userId } = user
   const relay = relayOf(onEvent)
   const step = async (
-    id: string,
-    label: string,
+    call: ToolUseBlock,
     status: 'running' | 'done' | 'failed'
   ): Promise<void> => {
-    await onEvent?.({ type: 'step', id, label, status })
-  }
-  const measure = async (): Promise<number> =>
-    await countTokens(settings, await buildRequest(deps, userId, system), {
-      fetch: deps.fetch
+    const conversationId = chatRead(call)
+    await onEvent?.({
+      type: 'step',
+      id: call.id,
+      label: stepLabel(call),
+      status,
+      ...(conversationId == null ? {} : { conversationId })
     })
-  let request = await buildRequest(deps, userId, system)
+  }
+  // The turn's own messages whole, by id, where less of them was stored.
+  const whole = new Map<number, StoredBlock[]>()
+  const build = async (): Promise<MessagesRequest> =>
+    await buildRequest(deps, userId, system, undefined, false, whole)
+  const measure = async (): Promise<number> =>
+    await countTokens(settings, await build(), { fetch: deps.fetch })
+  let request = await build()
   // What the stored conversation comes to, once a round of it is stored.
   let known = 0
   let compacted = false
@@ -503,14 +615,30 @@ async function respond(
       if (isTooLong(error)) {
         known = await compact(deps, userId, measure)
       } else await describeAttachments(deps, userId)
-      request = await buildRequest(deps, userId, system)
+      request = await build()
       return await once(toolChoice)
     }
   }
   let last: MessagesResponse
   // The changes the turn has proposed, which one hold confirms together.
   const proposals = { count: 0 }
+  const secrets = new Secrets()
+  const read = new ChatRead()
   const source = openSourceIndex(deps.sourceIndex ?? sourceIndexPath())
+  // However the turn ends: a change that was refused stored nothing, so it
+  // hid nothing. Until then she may try again with what the person gave.
+  // Failing, it changes nothing of how the turn ended.
+  const hideGiven = async (): Promise<void> => {
+    if (secrets.empty) return
+    await whileLive(db, userId, async trx => {
+      await secrets.hideStored(trx, userId)
+    }).catch((error: unknown) => {
+      // By its name alone: a database's words may quote what it was sent.
+      console.error(
+        `Tess could not hide what a turn was given: ${error instanceof Error ? error.name : 'unknown'}`
+      )
+    })
+  }
   try {
     for (let round = 1; ; round += 1) {
       const response = await call(round > MAX_TOOL_ROUNDS ? 'none' : undefined)
@@ -518,8 +646,10 @@ async function respond(
       const calls = response.content.filter(
         (block): block is ToolUseBlock => block.type === 'tool_use'
       )
+      // Of every call, run or not, since every call is stored.
+      secrets.add(calls.flatMap(secretsGiven))
       if (response.stopReason !== 'tool_use' || calls.length === 0) {
-        await storeAnswer(deps, userId, response)
+        await storeAnswer(deps, userId, response, secrets, read)
         break
       }
       if (round > MAX_TOOL_ROUNDS) {
@@ -530,16 +660,24 @@ async function respond(
           content: TOOL_LIMIT,
           is_error: true
         }))
-        for (const call of calls) await step(call.id, stepLabel(call), 'failed')
+        for (const call of calls) await step(call, 'failed')
         await appendMessages(db, userId, [
-          { role: 'assistant', content: response.content },
-          { role: 'user', content: results }
+          {
+            role: 'assistant',
+            content: storedContent(response.content, secrets, read.used)
+          },
+          {
+            role: 'user',
+            content: results.map((result, at) =>
+              storedResult(calls[at], result, { quotes: read.used })
+            )
+          }
         ])
         known = sizeAfter(response, results)
         request = withExchange(request, response.content, results)
         const closing = await call('none')
         last = closing
-        await storeAnswer(deps, userId, closing)
+        await storeAnswer(deps, userId, closing, secrets, read)
         break
       }
       const context = {
@@ -549,15 +687,20 @@ async function respond(
         origin: deps.origin(),
         now: deps.now?.() ?? new Date(),
         proposals,
-        source
+        startedAt,
+        source,
+        chat,
+        read
       }
-      const outcomes: ToolOutcome[] = []
+      // Written once a chat had been read, so it may quote one.
+      const quotes = read.used
+      const outcomes: Array<ToolOutcome & { quotes: boolean }> = []
       for (const call of calls) {
-        const label = stepLabel(call)
         if (signal.aborted) {
           // Every call is answered, so the stored round stays one the model
           // accepts.
           outcomes.push({
+            quotes: read.used,
             result: {
               type: 'tool_result',
               tool_use_id: call.id,
@@ -565,17 +708,14 @@ async function respond(
               is_error: true
             }
           })
-          await step(call.id, label, 'failed')
+          await step(call, 'failed')
           continue
         }
-        await step(call.id, label, 'running')
+        await step(call, 'running')
+        const before = read.used
         const outcome = await runTool(context, call)
-        outcomes.push(outcome)
-        await step(
-          call.id,
-          label,
-          outcome.result.is_error === true ? 'failed' : 'done'
-        )
+        outcomes.push({ ...outcome, quotes: before })
+        await step(call, outcome.result.is_error === true ? 'failed' : 'done')
       }
       const results = await fitted(
         deps,
@@ -585,8 +725,7 @@ async function respond(
       )
       // A result too large to keep failed after all.
       for (const [at, result] of results.entries()) {
-        if (result.content === TOO_LARGE_NOW)
-          await step(calls[at].id, stepLabel(calls[at]), 'failed')
+        if (result.content === TOO_LARGE_NOW) await step(calls[at], 'failed')
       }
       const changes: StoredBlock[] = outcomes.flatMap(outcome =>
         outcome.changeId == null
@@ -596,13 +735,31 @@ async function respond(
       // After the last tool round she is told why the next call has no tools.
       // It is stored as a mark, so a summary never credits it to the person.
       const closing = round === MAX_TOOL_ROUNDS
-      await appendMessages(db, userId, [
-        { role: 'assistant', content: [...response.content, ...changes] },
+      const limit = closing ? [{ type: 'tool_limit' as const }] : []
+      const [askedId, answeredId] = await appendMessages(db, userId, [
+        {
+          role: 'assistant',
+          content: [
+            ...storedContent(response.content, secrets, quotes),
+            ...changes
+          ]
+        },
         {
           role: 'user',
-          content: closing ? [...results, { type: 'tool_limit' }] : results
+          content: [
+            ...secrets.hideBlocks(
+              results.map((result, at) =>
+                storedResult(calls[at], result, outcomes[at])
+              )
+            ),
+            ...limit
+          ]
         }
       ])
+      if (read.used) {
+        whole.set(askedId, secrets.hideBlocks(response.content))
+        whole.set(answeredId, [...secrets.hideBlocks(results), ...limit])
+      }
       known = sizeAfter(response, results)
       request = withExchange(
         request,
@@ -613,6 +770,10 @@ async function respond(
       )
     }
   } catch (error) {
+    // A message no round of which was stored is handed back as it was, its
+    // files too.
+    if (error instanceof TessStopped || known > 0 || confirms === true)
+      await hideGiven()
     // Still too long once compacted: the next message compacts again first.
     const size = isTooLong(error) ? Math.max(known, compactAbove + 1) : known
     if (size > 0) await saveContextTokens(db, userId, size)
@@ -622,6 +783,9 @@ async function respond(
     ])
     return
   }
+  // The next turn is sent what was stored, and no more.
+  whole.clear()
+  await hideGiven()
   const tokens = inputOf(last) + last.usage.outputTokens
   await saveContextTokens(db, userId, tokens)
   if (tokens <= compactAbove) return
@@ -668,15 +832,68 @@ function relayOf(
 async function storeAnswer(
   deps: TessDeps,
   userId: string,
-  response: MessagesResponse
+  response: MessagesResponse,
+  secrets: Secrets,
+  read: ChatRead
 ): Promise<void> {
-  const content = response.content.filter(
-    block =>
-      block.type !== 'tool_use' &&
-      !(block.type === 'text' && block.text.trim() === '')
+  const content = storedContent(
+    response.content.filter(
+      block =>
+        block.type !== 'tool_use' &&
+        !(block.type === 'text' && block.text.trim() === '')
+    ),
+    secrets,
+    read.used
   )
   if (content.length === 0) return
   await appendMessages(deps.db, userId, [{ role: 'assistant', content }])
+}
+
+/**
+ * What is stored of what she wrote: its secrets hidden or, when it `quotes`,
+ * nothing that may repeat a chat message.
+ */
+function storedContent(
+  content: readonly ContentBlock[],
+  secrets: Secrets,
+  quotes: boolean
+): StoredBlock[] {
+  return quotes ? unquoted(content) : secrets.hideBlocks(content)
+}
+
+/**
+ * What she wrote once she had read a chat, as it is stored: one mark in place
+ * of her words, none of her thinking, which is signed and so never altered,
+ * and of each tool call its ids and action alone.
+ */
+export function unquoted(content: readonly ContentBlock[]): StoredBlock[] {
+  const spoke = content.some(
+    block => block.type === 'text' && block.text.trim() !== ''
+  )
+  return [
+    ...(spoke ? [{ type: 'notKept' as const }] : []),
+    ...content.flatMap((block): StoredBlock[] =>
+      block.type === 'tool_use' ? [{ ...block, input: idsOf(block.input) }] : []
+    )
+  ]
+}
+
+/**
+ * A tool's result as it is stored. A chat's messages have a placeholder.
+ * After one was read, any other result may repeat what she sent, so its
+ * tool's name and HTTP status are kept, and whether it failed.
+ */
+export function storedResult(
+  call: ToolUseBlock,
+  result: ToolResultBlock,
+  { stored, status, quotes }: Partial<ToolOutcome> & { quotes: boolean }
+): ToolResultBlock {
+  if (stored != null) return { ...result, content: stored }
+  if (!quotes) return result
+  return {
+    ...result,
+    content: status == null ? call.name : `${call.name}: HTTP ${status}`
+  }
 }
 
 /**

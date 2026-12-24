@@ -4,10 +4,12 @@ import { makeId } from '../../common/ids'
 import type { Database } from '../db/database'
 import { hashEmailCode, makeEmailCode, makeToken, tokensMatch } from './tokens'
 
+/** How long a code lasts, unless its caller says otherwise. */
 const CODE_MINUTES = 10
 const MAX_ATTEMPTS = 5
 
-export type CodePurpose = 'login' | 'verify' | 'reset'
+/** `merge` closes the account the address signs in to into another. */
+export type CodePurpose = 'login' | 'verify' | 'reset' | 'merge'
 
 /**
  * Issues a code and returns it to the caller to deliver. Any earlier unused
@@ -42,6 +44,8 @@ export async function createEmailCode(
   email: string,
   purpose: CodePurpose,
   options: {
+    /** How many minutes the code lasts: 10 unless given. */
+    minutes?: number
     origin?: SignInOrigin
     next?: string | null
     /**
@@ -88,7 +92,8 @@ export async function createEmailCode(
   // whichever arrives first consumes it.
   const token = makeToken()
   const clientSecret = makeToken()
-  const expiresAt = new Date(now.getTime() + CODE_MINUTES * 60 * 1000)
+  const minutes = options.minutes ?? CODE_MINUTES
+  const expiresAt = new Date(now.getTime() + minutes * 60 * 1000)
   await db
     .insertInto('email_codes')
     .values({
@@ -254,12 +259,29 @@ export interface CodeClaim {
 }
 
 /**
- * Checks a code and consumes it on success. A wrong guess counts against the
- * code, and the code dies after five, so a six-digit secret cannot be walked
- * through. Returns null for expired, consumed, exhausted and wrong alike, and
- * on success whatever the sign-in was asked for with.
+ * Checks a code and consumes it on success: `checkEmailCode`, then
+ * `spendEmailCode`. Returns null for expired, consumed, exhausted and wrong
+ * alike, and on success whatever the sign-in was asked for with.
  */
 export async function verifyEmailCode(
+  db: Kysely<Database>,
+  email: string,
+  purpose: CodePurpose,
+  code: string
+): Promise<CodeClaim | null> {
+  const claim = await checkEmailCode(db, email, purpose, code)
+  // The link spends this same row, so the code is only good if this is the
+  // write that spent it.
+  if (claim == null || !(await spendEmailCode(db, claim.codeId))) return null
+  return claim
+}
+
+/**
+ * Whether a code is right, without consuming it. A wrong guess counts against
+ * the code, and the code dies after five, so a six-digit secret cannot be
+ * walked through.
+ */
+export async function checkEmailCode(
   db: Kysely<Database>,
   email: string,
   purpose: CodePurpose,
@@ -278,7 +300,7 @@ export async function verifyEmailCode(
       'invite_id',
       'display_name'
     ])
-    .where('email', '=', normalised)
+    .where(sql<string>`lower(email)`, '=', normalised)
     .where('purpose', '=', purpose)
     .where('consumed_at', 'is', null)
     .orderBy('created_at', 'desc')
@@ -298,20 +320,31 @@ export async function verifyEmailCode(
     return null
   }
 
-  // The link spends this same row, so the code is only good if this is the
-  // write that spent it.
-  const spent = await db
-    .updateTable('email_codes')
-    .set({ consumed_at: now, approved_at: now })
-    .where('id', '=', row.id)
-    .where('consumed_at', 'is', null)
-    .executeTakeFirst()
-  if (spent.numUpdatedRows === BigInt(0)) return null
   return {
     codeId: row.id,
     inviteId: row.invite_id,
     displayName: row.display_name
   }
+}
+
+/**
+ * Consumes a code `checkEmailCode` found right. False when something else
+ * consumed it first, or it expired or ran out of guesses meanwhile.
+ */
+export async function spendEmailCode(
+  db: Kysely<Database>,
+  codeId: string
+): Promise<boolean> {
+  const now = new Date()
+  const spent = await db
+    .updateTable('email_codes')
+    .set({ consumed_at: now, approved_at: now })
+    .where('id', '=', codeId)
+    .where('consumed_at', 'is', null)
+    .where('expires_at', '>', now)
+    .where('attempts', '<', MAX_ATTEMPTS)
+    .executeTakeFirst()
+  return spent.numUpdatedRows > BigInt(0)
 }
 
 /**

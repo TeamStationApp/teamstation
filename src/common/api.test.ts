@@ -35,6 +35,7 @@ import {
   TeamStationClient,
   type TimedRequest
 } from './api'
+import { API_KEY_AREAS } from './apiKeys'
 import { HttpError, isUpdateRequired } from './errors'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from './gameSocket'
 import { asGumboPlay } from './gumboPlay'
@@ -511,6 +512,10 @@ describe('api client', function () {
         fetch: listed.fetch
       }).apiKeys()
     ).deep.equals([key])
+    // It names the areas this build can read, for the server to list.
+    expect(listed.calls.map(call => call.url)).deep.equals([
+      `http://example.com/api/v1/me/api-keys?areas=${API_KEY_AREAS.join(',')}`
+    ])
     const made = stubFetch(201, key)
     const client = new TeamStationClient({
       baseUrl: 'http://example.com/api/v1',

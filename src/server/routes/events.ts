@@ -56,9 +56,11 @@ import type { ImportedCounts } from '../events/importedWrite'
 import { addPlayEvents, asPlayEventsBody } from '../events/playEventTimes'
 import {
   documentOf,
+  type PlayAsked,
   playJson,
   playsDigest,
   postGamePlays,
+  readPlay,
   readPlays,
   type StoredPlay
 } from '../events/postPlays'
@@ -73,7 +75,7 @@ import { withAsync } from '../middleware/withErrors'
 import { namedScoringGame, type ReaderNames } from '../scoring/openRow'
 import { notifyPlaysChanged } from '../socket/gameChanges'
 import { noteScopeChange } from '../socket/syncRevision'
-import { modelNames } from '../users/nameBook'
+import { distinctGamePlayers, modelNames } from '../users/nameBook'
 import { isSpoken, type Reader, readerOf } from '../users/readerNames'
 import { tellGameWritten } from './gameWritten'
 
@@ -174,6 +176,10 @@ function requireCurrentApp(
  * The plays are named as the public reads them, for every reader; `GET` adds
  * `readerNames`, each of the game's players its reader reads in full, by
  * gumbo id.
+ *
+ * `GET` with `?play=last`, or one play's `atBatIndex`, answers what the next
+ * live post follows on from and that play alone (`onePlayRead`), so its cost
+ * does not grow with the game.
  *
  * A post answers every stored play as `GET` does, `readerNames` included, as
  * builds before the edits answer read it and a phone's queue writes it over
@@ -500,27 +506,50 @@ export function eventRoutes(
         !replaysCurrent(req.header(PROTOCOL_HEADER))
       )
         throw replayOutdated('Update TeamStation to replay this game.')
+      const asked = playAskedOf(req.query.play)
       await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
       let teams: readonly string[] = []
-      const result = await readGameUnlocked(
-        db,
-        gameId,
-        async (trx, plays) =>
-          // Players' halves for whoever may save their lineups.
-          await storedGameRead(
-            trx,
-            gameId,
-            async game => {
-              teams = lineupTeams(
-                await roleScopes(trx, actor.userId, actor.isAdmin),
-                game
-              )
-              return teams
-            },
-            readerOf(actor),
-            plays
+      // Players' halves for whoever may save their lineups.
+      const halvesIn =
+        (trx: Kysely<Database>) =>
+        async (game: {
+          home_team_id: string
+          away_team_id: string
+        }): Promise<readonly string[]> => {
+          teams = lineupTeams(
+            await roleScopes(trx, actor.userId, actor.isAdmin),
+            game
           )
-      )
+          return teams
+        }
+      const result =
+        asked == null
+          ? await readGameUnlocked(
+              db,
+              gameId,
+              async (trx, plays) =>
+                await storedGameRead(
+                  trx,
+                  gameId,
+                  halvesIn(trx),
+                  readerOf(actor),
+                  plays
+                )
+            )
+          : await db
+              .transaction()
+              .setIsolationLevel('repeatable read')
+              .setAccessMode('read only')
+              .execute(
+                async trx =>
+                  await onePlayRead(
+                    trx,
+                    gameId,
+                    asked,
+                    halvesIn(trx),
+                    readerOf(actor)
+                  )
+              )
       if (
         !supportsScoringRecords(req.get(SCORING_FEATURE_HEADER), [
           result.answer.currentPlay,
@@ -533,7 +562,8 @@ export function eventRoutes(
       // A game with nothing stored has no setup to hold anyone's halves, and
       // whoever may dictate still needs their first names.
       // Dictation's, so nothing Tess, who does not dictate, is told.
-      const spoken = isSpoken() ? {} : await modelNames(db, teams)
+      const spoken =
+        asked != null || isSpoken() ? {} : await modelNames(db, teams)
       const answer = await folded(result)
       res.json({
         ...answer,
@@ -710,6 +740,14 @@ function postAnswerOf(raw: unknown): 'edits' | undefined {
   throw badRequest('answer must be edits, or left out')
 }
 
+/** The one play a read asks for with `play`, or none for every play. */
+function playAskedOf(raw: unknown): PlayAsked | undefined {
+  if (raw === undefined) return undefined
+  if (raw === 'last') return 'last'
+  if (typeof raw === 'string' && /^\d{1,9}$/.test(raw)) return Number(raw)
+  throw badRequest('play must be last or an atBatIndex, or left out')
+}
+
 /** What a live post's key keeps of its answer: the rest is read again. */
 interface LivePostDigests {
   superseded?: boolean
@@ -834,6 +872,99 @@ async function storedGameRead(
 }
 
 /**
+ * What `GET /games/:gameId/events?play=` answers, the plays last: a client
+ * that keeps only the start of a long answer has the rest.
+ */
+interface OnePlayAnswer {
+  scoringMutation?: ScoringMutation
+  generation: number
+  /**
+   * Null for a game whose stored plays no live post wrote: the digest would
+   * have to be worked out from all of them.
+   */
+  lineupsDigest: string | null
+  currentPlay: unknown
+  /** The play asked for, or none when the game has no such play. */
+  plays: unknown[]
+  readerNames?: ReaderNames
+}
+
+/**
+ * What the next live post of a game follows on from, read through `db`: the
+ * version, generation and lineups it names, and the at-bat in progress, with
+ * the one play `asked` for. Named and folded as `storedGameRead` answers
+ * them, and none of the game's other plays is read: the digests of them all
+ * and what a swap does are left out, and so is the check of the event tags,
+ * which the post makes itself.
+ */
+async function onePlayRead(
+  db: Kysely<Database>,
+  gameId: string,
+  asked: PlayAsked,
+  halves: (game: {
+    home_team_id: string
+    away_team_id: string
+  }) => Promise<readonly string[]>,
+  reader: Reader | undefined
+): Promise<{
+  answer: OnePlayAnswer
+  fold: () => Promise<unknown>
+  teams: ReturnType<typeof teamsOfRow>
+}> {
+  const row = await readPlay(db, gameId, asked)
+  const begun =
+    row != null ||
+    (asked !== 'last' && (await readPlay(db, gameId, 'last')) != null)
+  const game = await db
+    .selectFrom('games')
+    .select([
+      'home_team_id',
+      'away_team_id',
+      'currentPlay',
+      'pregame',
+      'lineups_digest',
+      'play_generation',
+      'scoring_mutation'
+    ])
+    .where('id', '=', gameId)
+    .executeTakeFirstOrThrow()
+  const stored = row == null ? [] : [row]
+  const { game: resolved, readerNames } = await namedScoringGame(
+    db,
+    {
+      plays: stored.map(({ gumbo }) => gumbo as GumboPlay),
+      currentPlay: atBatOf(game, begun) as CurrentPlay | null
+    },
+    {
+      halves: await halves(game),
+      gameId,
+      players: await distinctGamePlayers(db, gameId),
+      listFullNamesFor: reader
+    }
+  )
+  const teams = teamsOfRow(game)
+  return {
+    answer: {
+      ...(game.scoring_mutation == null
+        ? {}
+        : { scoringMutation: asScoringMutation(game.scoring_mutation) }),
+      generation: game.play_generation,
+      lineupsDigest: begun
+        ? game.lineups_digest
+        : await storedLineupsDigest(db, { id: gameId, ...game }),
+      currentPlay: playForWire(resolved.currentPlay, teams),
+      plays: stored.map((play, index) => ({
+        ...playJson(play),
+        gumbo: playForWire(resolved.plays[index], teams)
+      })),
+      ...(readerNames == null ? {} : { readerNames })
+    },
+    fold: await pregameFold(db, gameId, game, resolved),
+    teams
+  }
+}
+
+/**
  * Reads a game without taking its row, so readers wait on neither each other
  * nor a post: one read-only `REPEATABLE READ` transaction, so its plays and
  * its game row show one instant, a post's rows all or none of them. That
@@ -887,9 +1018,11 @@ async function readGameUnlocked<T>(
 }
 
 /** A read's answer, its at-bat folded. */
-async function folded(
-  read: Awaited<ReturnType<typeof storedGameRead>>
-): Promise<StoredGameAnswer> {
+async function folded<A extends OnePlayAnswer | StoredGameAnswer>(read: {
+  answer: A
+  fold: () => Promise<unknown>
+  teams: ReturnType<typeof teamsOfRow>
+}): Promise<A> {
   return {
     ...read.answer,
     currentPlay: playForWire(await read.fold(), read.teams)

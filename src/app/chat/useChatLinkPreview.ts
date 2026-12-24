@@ -7,6 +7,7 @@ import {
 } from '../../common/chatLinkPreview'
 import {
   firstPreviewUrl,
+  keptPreview,
   pageMetadata,
   PREVIEW_TIMEOUT,
   type PreviewMetadata,
@@ -67,7 +68,7 @@ export function useChatLinkPreview(
     const own = draft?.url === target ? draft : undefined
     if (own?.dismissed === true) return
     if (own?.settled === true) return own.ready
-    return (kept?.url === target ? kept : undefined) ?? own?.ready
+    return keptPreview(kept, target) ?? own?.ready
   }
   const [, refresh] = useReducer((n: number) => n + 1, 0)
   const current = cache.get(slot)

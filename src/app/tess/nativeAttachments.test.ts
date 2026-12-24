@@ -179,7 +179,7 @@ describe('chooseNativeAttachment', function () {
             pickers(photo({ assets: [{ base64: 'AAAA', type: 'image/heic' }] }))
           )
       )
-    ).equals('Tess reads images, CSV, plain text and Markdown files.')
+    ).equals('Tess reads images, CSV, plain text, Markdown and JSON files.')
     expect(
       await failure(
         async () =>
@@ -192,7 +192,7 @@ describe('chooseNativeAttachment', function () {
             })
           )
       )
-    ).equals('Tess reads images, CSV, plain text and Markdown files.')
+    ).equals('Tess reads images, CSV, plain text, Markdown and JSON files.')
     expect(
       await failure(
         async () =>
@@ -205,7 +205,7 @@ describe('chooseNativeAttachment', function () {
             })
           )
       )
-    ).equals('Tess reads images, CSV, plain text and Markdown files.')
+    ).equals('Tess reads images, CSV, plain text, Markdown and JSON files.')
   })
 
   it('refuses files over the limits', async function () {

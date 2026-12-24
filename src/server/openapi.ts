@@ -280,7 +280,7 @@ const legacyClientHashesSchema = {
 
 const accountResponse = {
   description:
-    'The account identity, password status and accepted email addresses',
+    'The account identity, password status and accepted email addresses. An answer to Tess leaves out `passwordParameters` and `newPasswordSalt`',
   content: {
     'application/json': {
       schema: {
@@ -362,7 +362,17 @@ const apiKeyPaths = {
       security: [{ bearer: [] }],
       summary: 'List your API keys (signed-in sessions only)',
       description:
-        'Active keys, oldest first, each with its secret. A machine token, Tess and an API key are refused.',
+        'Active keys, oldest first, each with its secret. A machine token, Tess and an API key are refused. A key’s `permissions` leave out an area added after the first seven (`account`, `gameEvents`, `schedule`, `league`, `season`, `team`, `umpire`) unless `areas` names it, because an older app cannot read one it does not know.',
+      parameters: [
+        {
+          name: 'areas',
+          in: 'query',
+          required: false,
+          description:
+            'The areas the client knows, separated by commas, such as `venue,live`.',
+          schema: { type: 'string' }
+        }
+      ],
       responses: {
         200: {
           description: 'Your keys',
@@ -381,7 +391,7 @@ const apiKeyPaths = {
     post: {
       security: [{ bearer: [] }],
       summary: 'Create an API key (signed-in sessions only)',
-      description: `A key calls this API as you, within its permissions: \`<area>:read\` allows GET and HEAD on that area’s routes, \`<area>:write\` allows POST, PUT, PATCH and DELETE, and write is stored with read. Any route outside the areas answers 403 to a key. A key does not expire. An account holds at most ${MAX_API_KEYS} keys and may create ${API_KEY_CREATES_PER_WINDOW} per ${API_KEY_CREATE_WINDOW_MIN} minutes.`,
+      description: `A key calls this API as you, within its permissions: \`<area>:read\` allows GET and HEAD on that area’s routes, \`<area>:write\` allows POST, PUT, PATCH and DELETE, and write is stored with read. The areas are ${API_KEY_AREAS.map(area => `\`${area}\``).join(', ')}. Any route outside the areas answers 403 to a key: signing in, passwords, deleting the account, API keys, age and SafeSport settings, linking guardians, chat, and administering the node are the person’s own. Hold a key with \`merge:write\` like a password: it can give another person sign-in to your account, since the address of an account merged into yours opens it (\`POST /me/merges\`). A key does not expire. An account holds at most ${MAX_API_KEYS} keys and may create ${API_KEY_CREATES_PER_WINDOW} per ${API_KEY_CREATE_WINDOW_MIN} minutes.`,
       requestBody: {
         required: true,
         content: {
@@ -428,6 +438,157 @@ const apiKeyPaths = {
         204: { description: 'Revoked; the key is refused from now on' },
         403: { description: 'Not a signed-in session' },
         404: { description: 'No such active key on your account' }
+      }
+    }
+  }
+}
+const mergePaths = {
+  '/me/merges/codes': {
+    post: {
+      security: [{ bearer: [] }],
+      summary: 'Mail a code for merging another account into yours',
+      description:
+        'Sends six digits, good for 15 minutes and once, to `email` when an account signs in with it. The answer is 204 either way. Limited per caller and per address. A machine token is refused; an API key needs `merge:write`.',
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['email'],
+              properties: { email: { type: 'string', format: 'email' } }
+            }
+          }
+        }
+      },
+      responses: {
+        204: { description: 'Sent, if an account has the address' },
+        400: { description: 'Not an email address' },
+        401: { description: 'Not signed in' },
+        403: { description: 'A machine token, or a key without `merge`' },
+        429: { description: 'Too many codes asked for recently' }
+      }
+    }
+  },
+  '/me/merges': {
+    post: {
+      security: [{ bearer: [] }],
+      summary: 'Merge another account of yours into this one',
+      description:
+        'The caller’s account stays, and the other closes: its teams, roles, history and follows become the caller’s, its sessions and keys end, and signing in with its address opens the caller’s. It cannot be undone. When the node sends account mail (`/node/mail`), the address of each of the two accounts is told. Show that the other account is yours with exactly one of a live API key of it that holds every permission, or the code `POST /me/merges/codes` sent to its address. A machine token is refused; an API key needs `merge:write`. Hold such a key like a password: whoever has it can merge an account of their own into yours, and that account’s address then signs in to yours.',
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              oneOf: [
+                {
+                  type: 'object',
+                  required: ['apiKey'],
+                  properties: { apiKey: { type: 'string' } }
+                },
+                {
+                  type: 'object',
+                  required: ['email', 'code'],
+                  properties: {
+                    email: { type: 'string', format: 'email' },
+                    code: { type: 'string' }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      responses: {
+        200: {
+          description: 'Merged',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['userId', 'mergedUserId'],
+                properties: {
+                  userId: {
+                    type: 'string',
+                    description: 'The caller’s account, which stays'
+                  },
+                  mergedUserId: {
+                    type: 'string',
+                    description: 'The account that closed'
+                  }
+                }
+              }
+            }
+          }
+        },
+        400: { description: 'No proof, or both kinds' },
+        401: { description: 'Not signed in' },
+        403: {
+          description:
+            'The proof opens no account; or the account is a site administrator’s or of somebody known to be under 13; or the caller is known to be under 13, or known to be 13 to 17 and the account is a guardian or adult family member of a player; or the caller is a machine token, or a key without `merge`'
+        },
+        409: {
+          description:
+            'The caller’s own account; one already merged or closed; two accounts of which either is the other’s guardian or adult family member, since a guardian and their player are two people; or two people who cannot be one, such as players of opposing teams of a game'
+        },
+        429: { description: 'Too many proofs that opened nothing' }
+      }
+    }
+  }
+}
+const memberMergePaths = {
+  '/member-merges': {
+    post: {
+      security: [{ bearer: [] }],
+      summary: 'Merge two records of one player',
+      description:
+        'Closes `closeUserId` into `keepUserId` at once. Neither may sign in. The caller speaks for both: a guardian of both; a coach, assistant or administrator of a team of each while neither has a guardian who can sign in; or a site administrator. It cannot be undone. A machine token is refused; an API key needs `merge:write`.',
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['keepUserId', 'closeUserId'],
+              properties: {
+                keepUserId: { type: 'string' },
+                closeUserId: { type: 'string' }
+              }
+            }
+          }
+        }
+      },
+      responses: {
+        200: {
+          description: 'Merged',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['userId', 'mergedUserId'],
+                properties: {
+                  userId: {
+                    type: 'string',
+                    description: 'The record that stays'
+                  },
+                  mergedUserId: {
+                    type: 'string',
+                    description: 'The record that closed'
+                  }
+                }
+              }
+            }
+          }
+        },
+        400: { description: 'An id is missing' },
+        401: { description: 'Not signed in' },
+        403: { description: 'The caller does not speak for both' },
+        404: { description: 'A record the caller cannot see' },
+        409: {
+          description:
+            'The same record twice, one already merged, one that signs in, or two who cannot be one person, such as a guardian and their player, or players of opposing teams of a game'
+        }
       }
     }
   }
@@ -3789,6 +3950,8 @@ export function openApiDocument(version: string): OpenApiDocument {
       ...gamePlanPaths(errorResponse),
       ...accountPaths,
       ...apiKeyPaths,
+      ...mergePaths,
+      ...memberMergePaths,
       ...pushPaths,
       ...graphqlPaths,
       '/me/builds': {
@@ -6330,9 +6493,10 @@ export function openApiDocument(version: string): OpenApiDocument {
           }
         },
         get: {
-          summary: "A game's plays",
+          summary:
+            "A game's plays, or with `play` only what scoring its next play needs",
           description:
-            'The stored plays in `atBatIndex` order. ' +
+            'The stored plays in `atBatIndex` order. With `play`, what the next live post of the game follows on from, and that play alone, however long the game is. ' +
             scoringCompatibility +
             ' Every replay read (this one, and a box-score read with view=playback) requires x-teamstation-protocol 7 or newer; an older or missing version receives 503 with reason replayOutdated, before the game is read. API keys and machine actors are exempt from that protocol-version check.',
           security: [{ bearer: [] }],
@@ -6346,6 +6510,28 @@ export function openApiDocument(version: string): OpenApiDocument {
               schema: { type: 'integer' },
               description:
                 'Version 7 or newer for every replay read (events, and box-score with view=playback); older or missing versions receive 503 replayOutdated before the game is read. API keys and machine actors are exempt.'
+            },
+            {
+              name: 'play',
+              in: 'query',
+              required: false,
+              schema: {
+                oneOf: [
+                  { type: 'string', enum: ['last'] },
+                  { type: 'integer', minimum: 0 }
+                ]
+              },
+              description:
+                'Optional. `last`, or a play’s `atBatIndex`: answers ' +
+                '`scoringMutation`, `generation`, `lineupsDigest` and ' +
+                '`currentPlay`, all that a live post names or follows on ' +
+                'from, and in `plays` only the last stored play, or the one ' +
+                'at that index (none when there is no such play). ' +
+                '`playsDigest`, `namesDigest`, `scoringAuthorship` and ' +
+                '`swap`, which are of the whole game, are left out, and ' +
+                '`lineupsDigest` is null for a game whose plays no live post ' +
+                'wrote. Left out, every play is answered. Any other value ' +
+                'is 400.'
             }
           ],
           responses: {
@@ -6383,12 +6569,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                 'application/json': {
                   schema: {
                     type: 'object',
-                    required: [
-                      'plays',
-                      'currentPlay',
-                      'playsDigest',
-                      'lineupsDigest'
-                    ],
+                    required: ['plays', 'currentPlay', 'lineupsDigest'],
                     properties: {
                       plays: {
                         type: 'array',
@@ -6408,11 +6589,17 @@ export function openApiDocument(version: string): OpenApiDocument {
                           { type: 'null' }
                         ]
                       },
-                      playsDigest: { type: 'string' },
+                      playsDigest: {
+                        type: 'string',
+                        description: 'Always there, unless `play` is given'
+                      },
                       namesDigest: { type: 'string' },
                       scoringMutation: scoringMutationSchema,
                       scoringAuthorship: scoringAuthorshipSchema,
-                      lineupsDigest: { type: 'string' },
+                      lineupsDigest: {
+                        type: ['string', 'null'],
+                        description: 'Null only with `play`'
+                      },
                       generation: { type: 'integer' },
                       swap: {
                         type: 'string',
@@ -6428,6 +6615,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                 }
               }
             },
+            400: errorResponse,
             401: errorResponse,
             404: errorResponse,
             409: errorResponse,
@@ -7591,6 +7779,45 @@ export function openApiDocument(version: string): OpenApiDocument {
           }
         }
       },
+      '/players/{userId}/name': {
+        get: {
+          summary: 'A person’s name in full, to change it',
+          description:
+            'For whoever may change the name: the person, a guardian of ' +
+            'them, their team’s staff and a site administrator. Anybody ' +
+            'else gets 404. A merged row answers 303 to the person it was ' +
+            'merged into. An API key needs `gameEvents:read`.',
+          security: [{ bearer: [] }],
+          parameters: [userIdParam],
+          responses: {
+            200: {
+              description: 'The name and its parts',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: [
+                      'userId',
+                      'displayName',
+                      'firstName',
+                      'lastName'
+                    ],
+                    properties: {
+                      userId: userIdSchema,
+                      displayName: { type: 'string' },
+                      firstName: { type: ['string', 'null'] },
+                      lastName: { type: ['string', 'null'] }
+                    }
+                  }
+                }
+              }
+            },
+            303: { description: 'A merged row: the person it was merged into' },
+            401: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
       '/players/{userId}/stats': {
         get: {
           summary: "A player's batting and pitching, narrowed as asked",
@@ -8042,9 +8269,9 @@ export function openApiDocument(version: string): OpenApiDocument {
       '/node/mail': {
         get: {
           summary:
-            'Whether a node administrator is sending invitations and added notices',
+            'Whether a node administrator is sending invitations, added notices and merged-account notices',
           description:
-            'Sign-in codes are not this setting. False, the default, sends none of the other mail.',
+            'Sign-in codes and merge codes are not this setting. False, the default, sends none of the other mail.',
           security: [{ bearer: [] }],
           responses: {
             200: {
@@ -8067,7 +8294,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         put: {
           summary: 'A node administrator turns account mail on or off',
           description:
-            'Invitations and notices that somebody was added follow this switch. Sign-in codes keep sending either way.',
+            'Invitations, notices that somebody was added, and the notices to the owners of two accounts that were merged follow this switch. Sign-in codes and merge codes keep sending either way.',
           security: [{ bearer: [] }],
           requestBody: {
             required: true,
@@ -11603,6 +11830,55 @@ export function openApiDocument(version: string): OpenApiDocument {
             401: errorResponse,
             403: errorResponse,
             404: errorResponse
+          }
+        }
+      },
+      '/videos/{videoId}/download': {
+        get: {
+          summary: 'A link that downloads a recording as one file',
+          description:
+            'For whoever may play the video. `url` fetches the whole MP4 ' +
+            'with no other credential until `expiresAt`, ten minutes on, and ' +
+            'takes a `Range`. A recording stored in pieces (every upload and ' +
+            'finished stream) is joined as it is sent. 409, with the reason ' +
+            'in `message`, for a video that is live or still being ' +
+            'processed, one whose files are gone, and one whose camera ' +
+            'changed its video format part way, which cannot be one file. ' +
+            '404 for no such video or a hidden one; 403 ' +
+            '`membersOnly` for somebody who cannot see its game. 503 when ' +
+            'the store cannot be read.',
+          security: [{ bearer: [] }],
+          parameters: [videoIdParam],
+          responses: {
+            200: {
+              description: 'Where the file is, and what to call it',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: [
+                      'videoId',
+                      'url',
+                      'expiresAt',
+                      'filename',
+                      'sizeBytes'
+                    ],
+                    properties: {
+                      videoId: { type: 'string' },
+                      url: { type: 'string', format: 'uri' },
+                      expiresAt: { type: 'string', format: 'date-time' },
+                      filename: { type: 'string' },
+                      sizeBytes: { type: 'integer' }
+                    }
+                  }
+                }
+              }
+            },
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse,
+            409: errorResponse,
+            503: errorResponse
           }
         }
       },

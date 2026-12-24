@@ -18,6 +18,7 @@ import {
   type ViewProps
 } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
+import { LayoutAnimationConfig } from 'react-native-reanimated'
 
 import type {
   InviteInfo,
@@ -70,6 +71,7 @@ import { releaseChat } from './chat/engine/links'
 import {
   entityChats,
   entityPreviewLoader,
+  linkedStart,
   umpireChatOf
 } from './chat/entityChats'
 import { keyStore } from './chat/keyStore'
@@ -273,6 +275,7 @@ import {
   usePhoneOffline,
   useUnsentEditsWarning
 } from './sync/useOffline'
+import { TessChats } from './tess/tessChats'
 import { TessDivider } from './tess/TessDivider'
 import { usePaneAtLeast, useTessWide, useTessWidth } from './tess/tessLayout'
 import { TessOverlayHost, TessOverlayProvider } from './tess/TessOverlay'
@@ -1327,12 +1330,34 @@ function Shell(props: AppProps): React.ReactElement {
     id === '' ? (umpireLeagues[0]?.id ?? '') : id
   const chatsOf = (kind: GroupRef['kind'], id: string): ChatLink[] =>
     entityChats(chatList, { kind, id })
+  /** The one start the previews and Tess share: it never enrols a device. */
+  const startLinkedChat = useMemo(
+    () =>
+      chatEngine == null || signedInAs == null
+        ? undefined
+        : linkedStart(chatEngine, keyStore, signedInAs),
+    [chatEngine, signedInAs]
+  )
   const loadChatPreviews = useMemo(() => {
-    const load = entityPreviewLoader(chatEngine, keyStore, signedInAs)
+    const load = entityPreviewLoader(chatEngine, startLinkedChat)
     return (ids: string[]): void => {
       load(ids).catch(() => undefined)
     }
-  }, [chatEngine, signedInAs])
+  }, [chatEngine, startLinkedChat])
+  // Beside the engine rather than in Tess's panel, which may close while she
+  // still asks what only this device can read.
+  const tessChats = useMemo(
+    () =>
+      chatEngine == null || startLinkedChat == null || signedInAs == null
+        ? undefined
+        : new TessChats({
+            engine: chatEngine,
+            client,
+            userId: signedInAs,
+            start: startLinkedChat
+          }),
+    [chatEngine, client, signedInAs, startLinkedChat]
+  )
   useEffect(() => {
     if (chatEngine == null) return
     let stopListening = (): void => {}
@@ -3802,7 +3827,7 @@ function Shell(props: AppProps): React.ReactElement {
       ))
     ) : top.name === 'apiKeyNew' ? (
       session == null ? null : (
-        <NewApiKeyScreen client={client} onCreated={pop} />
+        <NewApiKeyScreen client={client} onCreated={pop} onNotice={notify} />
       )
     ) : top.name === 'teamStationTv' && session != null ? (
       <TeamStationTvScreen
@@ -4454,6 +4479,7 @@ function Shell(props: AppProps): React.ReactElement {
         screen={tessScreen}
         takesFocus={takeTessFocus}
         owner={signedInAs}
+        chats={tessChats}
       />
     </TessFrame>
   )
@@ -5178,15 +5204,19 @@ function TessFrame({
   const styles = getStyles(useTheme())
   const { width, max, setWidth } = useTessWidth(sidebarWidth)
   return (
-    <View
-      testID={wide ? 'Tess column' : 'Tess layer'}
-      style={wide ? [styles.tessColumn, { width }] : styles.tessLayer}
-      aria-modal={!wide}
-      accessibilityViewIsModal={!wide}
-    >
-      {children}
-      {wide && <TessDivider width={width} max={max} onResize={setWidth} />}
-    </View>
+    // On a phone every past reply holds views that fade as they go. Closing
+    // takes them all at once, and none of them fades for that.
+    <LayoutAnimationConfig skipExiting>
+      <View
+        testID={wide ? 'Tess column' : 'Tess layer'}
+        style={wide ? [styles.tessColumn, { width }] : styles.tessLayer}
+        aria-modal={!wide}
+        accessibilityViewIsModal={!wide}
+      >
+        {children}
+        {wide && <TessDivider width={width} max={max} onResize={setWidth} />}
+      </View>
+    </LayoutAnimationConfig>
   )
 }
 

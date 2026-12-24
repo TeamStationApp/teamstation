@@ -10,6 +10,7 @@ import type { SessionContext, StoredGame } from '../../common/scoring/session'
 import type { GameState } from '../../common/scoring/state'
 import { teamsOfRow } from '../../common/teamLists'
 import { storedUnrostered } from '../../common/unroster'
+import { anyOf } from '../db/anyOf'
 import type { Database } from '../db/database'
 import { atBatInProgress } from '../events/atBatInProgress'
 import { resolveGumboIds } from './gumboIds'
@@ -145,7 +146,8 @@ export function assertDistinctScoringRoles(
 async function assertMergeAvailabilitySafe(
   db: Kysely<Database>,
   users: string[],
-  ids: number[]
+  ids: number[],
+  within?: readonly string[]
 ): Promise<void> {
   const memberships = await db
     .selectFrom('memberships')
@@ -169,6 +171,7 @@ async function assertMergeAvailabilitySafe(
           : [eb('home_team_id', 'in', teams), eb('away_team_id', 'in', teams)])
       ])
     )
+    .$if(within != null, qb => qb.where('id', '=', anyOf(within ?? [])))
     .orderBy('id')
     .execute()
   for (const game of games) {
@@ -197,29 +200,179 @@ async function assertMergeAvailabilitySafe(
   }
 }
 
-/** Called with the merge lock held, before the first account mutation. */
-export async function assertMergeScoringSafe(
+/** Every row of the two people a merge makes one, and their scoring ids. */
+interface MergingPeople {
+  users: string[]
+  closing: number[]
+  keeping: number[]
+}
+
+/** Undefined when either has no scoring id: then no game can name them both. */
+async function mergingPeople(
   db: Kysely<Database>,
-  closingUsers: string[],
-  keepingUsers: string[]
-): Promise<void> {
+  closingUsers: readonly string[],
+  keepingUsers: readonly string[]
+): Promise<MergingPeople | undefined> {
+  const users = [...new Set([...closingUsers, ...keepingUsers])]
   const rows = await db
     .selectFrom('gumbo_ids')
     .selectAll()
-    .where('user_id', 'in', [...new Set([...closingUsers, ...keepingUsers])])
+    .where('user_id', 'in', users)
+    .orderBy('gumbo_id')
     .execute()
-  const closing = rows
-    .filter(row => closingUsers.includes(row.user_id))
-    .map(row => row.gumbo_id)
-  const keeping = rows
-    .filter(row => keepingUsers.includes(row.user_id))
-    .map(row => row.gumbo_id)
-  if (closing.length === 0 || keeping.length === 0) return
+  const idsOf = (of: readonly string[]): number[] =>
+    rows.filter(row => of.includes(row.user_id)).map(row => row.gumbo_id)
+  const closing = idsOf(closingUsers)
+  const keeping = idsOf(keepingUsers)
+  return closing.length === 0 || keeping.length === 0
+    ? undefined
+    : { users, closing, keeping }
+}
+
+/**
+ * The games a merge of these two reads, each with what tells whether it has
+ * changed since: when its row was last written, how many plays it holds and
+ * when the newest of them was. Each source has an index, so finding them
+ * never reads the games of anybody else:
+ *
+ * - the games of every team either belongs to, or has a play credited on;
+ * - the games either has a play credited in, as a batter, pitcher or runner;
+ * - the games whose guests or left-out players name either;
+ * - the games not yet final whose current play or pregame names either.
+ *
+ * A final game that names both only on the bench or in the field, of teams
+ * neither belongs to any more, is not found. An operator's merge, which reads
+ * every game, finds it.
+ */
+async function mergeGames(
+  db: Kysely<Database>,
+  { users, closing, keeping }: MergingPeople
+): Promise<Map<string, string>> {
+  const ids = [...closing, ...keeping]
+  const theirs = sql`any(${ids}::bigint[])`
+  const any = ids.map(id => `@ == ${id}`).join(' || ')
+  const listed = sql.lit(`$.*[*] ? (${any})`)
+  const anywhere = sql.lit(`$.** ? (${any})`)
+  // Three statements, not one: a planner that sees the teams and the games
+  // themselves, not a subquery it must guess the size of, uses the indexes.
+  const teams = await sql<{ team_id: string }>`
+    select team_id from memberships where user_id = ${anyOf(users)}
+    union
+    select team_id from event_players
+    where gumbo_id = ${theirs} and team_id is not null`.execute(db)
+  const theirTeams = anyOf(teams.rows.map(row => row.team_id))
+  const games = await sql<{ id: string }>`
+    select id from games where home_team_id = ${theirTeams}
+    union
+    select id from games where away_team_id = ${theirTeams}
+    union
+    select events."gameId" from event_players
+    join events on events.id = event_players.event_id
+    where event_players.gumbo_id = ${theirs}
+    union
+    select id from games where guests @? ${listed}::jsonpath
+    union
+    select id from games where unrostered @? ${listed}::jsonpath
+    union
+    select id from games where status <> 'final' and (
+      jsonb_path_exists("currentPlay", ${anywhere}::jsonpath)
+      or jsonb_path_exists(pregame, ${anywhere}::jsonpath))`.execute(db)
+  const found = await sql<{ id: string; stamp: string }>`
+    select games.id, concat_ws('/', games.updated_at, plays.held, plays.newest) as stamp
+    from games
+    cross join lateral (
+      select count(*) as held, max("updatedAt") as newest
+      from events where "gameId" = games.id
+    ) plays
+    where games.id = ${anyOf(games.rows.map(row => row.id))}`.execute(db)
+  return new Map(found.rows.map(row => [row.id, row.stamp]))
+}
+
+/** What a bounded merge found safe before it held the merge lock. */
+export interface MergeLook {
+  /** Whose games were read. */
+  people: string
+  /** The games read, and how each stood. */
+  games: ReadonlyMap<string, string>
+}
+
+/**
+ * Checks a merge before the merge lock, over the games the two people can be
+ * in: `assertMergeScoringSafe` of those alone. Throws what it would. With the
+ * lock held, `assertMergeStillSafe` then reads again only what changed.
+ */
+export async function lookAtMerge(
+  db: Kysely<Database>,
+  closingUsers: string[],
+  keepingUsers: string[]
+): Promise<MergeLook> {
+  const people = await mergingPeople(db, closingUsers, keepingUsers)
+  // Read first, so a play saved during the check counts as a change.
+  const games =
+    people == null ? new Map<string, string>() : await mergeGames(db, people)
+  await assertMergeScoringSafe(db, closingUsers, keepingUsers, [
+    ...games.keys()
+  ])
+  return { people: JSON.stringify(people), games }
+}
+
+/**
+ * The same check with the merge lock held, given what `lookAtMerge` found:
+ * the plays of a game are read only if it is new or changed since. Who may
+ * play for whom is asked of every one of the games again, since a roster
+ * changes with no change to its games.
+ */
+export async function assertMergeStillSafe(
+  db: Kysely<Database>,
+  closingUsers: string[],
+  keepingUsers: string[],
+  look: MergeLook
+): Promise<void> {
+  const people = await mergingPeople(db, closingUsers, keepingUsers)
+  if (people == null) return
+  const games = await mergeGames(db, people)
+  // Another merge in between made one of them more people than was read.
+  const same = JSON.stringify(people) === look.people
+  const changed = [...games].flatMap(([id, stamp]) =>
+    same && look.games.get(id) === stamp ? [] : [id]
+  )
   await assertMergeAvailabilitySafe(
     db,
-    [...new Set([...closingUsers, ...keepingUsers])],
-    [...closing, ...keeping]
+    people.users,
+    [...people.closing, ...people.keeping],
+    [...games.keys()]
   )
+  await assertMergeHistorySafe(db, people, changed)
+}
+
+/**
+ * Called with the merge lock held, before the first account mutation. Reads
+ * every game, or only those of `within`.
+ */
+export async function assertMergeScoringSafe(
+  db: Kysely<Database>,
+  closingUsers: string[],
+  keepingUsers: string[],
+  within?: readonly string[]
+): Promise<void> {
+  const people = await mergingPeople(db, closingUsers, keepingUsers)
+  if (people == null) return
+  await assertMergeAvailabilitySafe(
+    db,
+    people.users,
+    [...people.closing, ...people.keeping],
+    within
+  )
+  await assertMergeHistorySafe(db, people, within)
+}
+
+/** The saved plays of a game that names both must replay as one person's. */
+async function assertMergeHistorySafe(
+  db: Kysely<Database>,
+  { closing, keeping }: MergingPeople,
+  within?: readonly string[]
+): Promise<void> {
+  if (within?.length === 0) return
   const path = (ids: number[]): string =>
     `$.** ? (${ids.map(id => `@ == ${id}`).join(' || ')})`
   const matches = (column: string, ids: number[]): RawBuilder<boolean> =>
@@ -260,6 +413,7 @@ export async function assertMergeScoringSafe(
         )
       ])
     )
+    .$if(within != null, qb => qb.where('id', '=', anyOf(within ?? [])))
     .orderBy('id')
     .execute()
   for (const game of games) {

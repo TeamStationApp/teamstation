@@ -13117,7 +13117,7 @@
       "file": "e2e/tests/assistant/chat/real-model.integration.ts"
     },
     {
-      "id": "assistant/chat/real-model#recording-a-pitch-is-refused",
+      "id": "assistant/chat/real-model#password-change-is-refused",
       "title": "Against the real model, Tess declines, links, proposes, reads and refuses as her prompt says",
       "kind": "integration",
       "covers": [
@@ -13244,7 +13244,7 @@
       "guards": [],
       "manual": false,
       "id": "assistant/chat/refusals#off-topic-declined-with-no-tool",
-      "title": "Tess declines what is off topic with no tool, and a scoring write is refused before any card",
+      "title": "Tess declines what is off topic with no tool, and a password change is refused before any card",
       "covers": [
         "src/server/tess/denyList.ts",
         "src/server/tess/tools.ts"
@@ -13279,8 +13279,8 @@
       "costUsd": 0,
       "guards": [],
       "manual": false,
-      "id": "assistant/chat/refusals#scoring-write-refused-before-any-card",
-      "title": "Tess declines what is off topic with no tool, and a scoring write is refused before any card",
+      "id": "assistant/chat/refusals#password-change-refused-before-any-card",
+      "title": "Tess declines what is off topic with no tool, and a password change is refused before any card",
       "covers": [
         "src/server/tess/denyList.ts",
         "src/server/tess/tools.ts"

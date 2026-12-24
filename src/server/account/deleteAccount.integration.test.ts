@@ -463,6 +463,7 @@ describe('deleting an account', function () {
       'tess_messages',
       'tess_attachments',
       'tess_changes',
+      'tess_chat_asks',
       'tess_usage_weeks'
     ] as const
     for (const [n, userId] of [leaving.id, staying.id].entries()) {
@@ -499,6 +500,15 @@ describe('deleting an account', function () {
           body: JSON.stringify({ opponent: 'Demo Eagles' }),
           summary: 'Add a game against Demo Eagles',
           expires_at: new Date(Date.now() + 1800000)
+        })
+        .execute()
+      await h.db
+        .insertInto('tess_chat_asks')
+        .values({
+          id: `00000000-0000-4000-8000-00000000030${n}`,
+          user_id: userId,
+          turn: '00000000-0000-4000-8000-000000000400',
+          expires_at: new Date(Date.now() + 30000)
         })
         .execute()
       await h.db
@@ -884,6 +894,7 @@ describe('deleting an account', function () {
       'tess_messages',
       'tess_attachments',
       'tess_changes',
+      'tess_chat_asks',
       'tess_usage_weeks'
     ] as const
     const kept = async (): Promise<Record<string, number>> => {

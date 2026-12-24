@@ -89,6 +89,15 @@ export function isMachine(actor: Actor): boolean {
   return actor.apiTokenId != null || actor.viaTess === true
 }
 
+/**
+ * Whether the caller is a machine token. A route the person may let Tess use
+ * for them, each change with their Confirm, refuses these and admits her:
+ * unlike `isMachine`, which refuses both.
+ */
+export function isApiToken(actor: Actor): boolean {
+  return actor.apiTokenId != null
+}
+
 const SESSION_DAYS = 30
 
 export interface NewSession {

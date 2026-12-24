@@ -307,6 +307,8 @@ The following table groups the published API contract by path and method. A cell
 | `/me/groups/{kind}/{id}` | DELETE | — | — |
 | `/me/groups/{kind}/{id}/roles/{role}` | DELETE | — | — |
 | `/me/home` | — | GET | — |
+| `/me/merges` | — | — | POST |
+| `/me/merges/codes` | POST | — | — |
 | `/me/notifications` | — | GET | — |
 | `/me/notifications/summary` | — | GET | — |
 | `/me/notifications/{id}` | GET | — | — |
@@ -324,9 +326,11 @@ The following table groups the published API contract by path and method. A cell
 | `/me/tess/attachments` | POST | — | — |
 | `/me/tess/changes/confirm` | — | — | POST |
 | `/me/tess/changes/{changeId}/confirm` | — | — | POST |
+| `/me/tess/chat-asks/{askId}/answer` | POST | — | — |
 | `/me/tess/messages` | — | — | POST |
 | `/me/tess/stop` | POST | — | — |
 | `/me/tess/usage` | GET | — | — |
+| `/member-merges` | — | — | POST |
 | `/me/umpire-leagues` | GET | — | — |
 | `/node/ios-app-banner` | GET | — | — |
 | `/node/jev-key` | PUT, DELETE | — | — |
@@ -343,6 +347,7 @@ The following table groups the published API contract by path and method. A cell
 | `/pictures` | GET | — | — |
 | `/players/{userId}` | — | GET | — |
 | `/players/{userId}/highlights` | — | — | GET |
+| `/players/{userId}/name` | GET | — | — |
 | `/players/{userId}/plays` | — | GET | — |
 | `/players/{userId}/settings` | PUT | — | — |
 | `/players/{userId}/stats` | — | GET | — |
@@ -419,7 +424,8 @@ The following table groups the published API contract by path and method. A cell
 | `/venues/{venueId}/fields/{fieldId}` | PUT, DELETE | — | — |
 | `/venues/{venueId}/fields/{fieldId}/league-times` | GET | — | — |
 | `/videos/{videoId}` | — | — | DELETE |
+| `/videos/{videoId}/download` | GET | — | — |
 | `/videos/{videoId}/highlights` | — | GET | — |
 | `/videos/{videoId}/wall-timeline` | GET | — | — |
 
-The published document contains 344 method/path operations on 287 paths. The messaging reach and proxy reads resolve affiliations and share the aggregate tier. Saving umpire season priority can process 500 seasons and rebuild the requirements response, so it uses the expensive tier. The two raw sponsor uploads, a league's sponsor media and the node's sample video of up to 120 MB, store and probe their files, so they use the expensive tier too. The node's sample video upload also has a per-account limiter of its own in its route: 20 uploads in 15 minutes for each server process, which counts on its own, past which it answers 429 `rateLimited` before the body is read. An allowed upload carries no rate headers. These classifications come from the handlers. The source scan also found ordinary GETs for player names, playback, stills and HLS files, and an aggregate GET for the API document itself. OAuth interaction and provider requests use the ordinary budget in addition to their dedicated limits. The scoreboard dashboard supports both an ordinary HTTP read and an aggregate WebSocket upgrade.
+The published document contains 364 method/path operations on 303 paths. The messaging reach and proxy reads resolve affiliations and share the aggregate tier. Saving umpire season priority can process 500 seasons and rebuild the requirements response, so it uses the expensive tier. The two raw sponsor uploads, a league's sponsor media and the node's sample video of up to 120 MB, store and probe their files, so they use the expensive tier too. The node's sample video upload also has a per-account limiter of its own in its route: 20 uploads in 15 minutes for each server process, which counts on its own, past which it answers 429 `rateLimited` before the body is read. An allowed upload carries no rate headers. These classifications come from the handlers. The source scan also found ordinary GETs for playback, stills, HLS files and a joined download, and an aggregate GET for the API document itself. OAuth interaction and provider requests use the ordinary budget in addition to their dedicated limits. The scoreboard dashboard supports both an ordinary HTTP read and an aggregate WebSocket upgrade.

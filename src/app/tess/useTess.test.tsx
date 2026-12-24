@@ -3,7 +3,15 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 
 import { TessTurnError } from '../../common/api'
+import { newBoxKeyPair } from '../../common/chatCrypto/keys'
 import { HttpError } from '../../common/errors'
+import {
+  chatChange,
+  chatItem,
+  chatMessage,
+  FakeChatEngine,
+  fakeTessChats
+} from '../../test/tessChatFake'
 import {
   byLabel,
   byTestId,
@@ -14,9 +22,11 @@ import {
   settle,
   unmount
 } from '../../test/tessTestKit'
+import { ChatCardsContext } from './chatCards'
 import { STOP_GUARD_MS } from './Composer'
 import { HOLD_MS } from './HoldToConfirm'
 import { TessChat } from './TessChat'
+import type { TessChats } from './tessChats'
 import { forgetQueues } from './tessQueue'
 import type {
   TessApi,
@@ -98,6 +108,7 @@ class FakeTess implements TessApi {
   confirms: Array<{
     ids: string[]
     clientId?: string
+    chat?: boolean
     answer: Deferred<{ changes: TessChange[]; messages: TessMessage[] }>
     tell: (event: TessStreamEvent) => void
   }> = []
@@ -137,14 +148,24 @@ class FakeTess implements TessApi {
   async streamTessConfirmAll(
     ids: string[],
     tell: (event: TessStreamEvent) => void,
-    options: { clientId?: string } = {}
+    options: { clientId?: string; chat?: boolean } = {}
   ): Promise<{ changes: TessChange[]; messages: TessMessage[] }> {
     const answer = deferred<{
       changes: TessChange[]
       messages: TessMessage[]
     }>()
-    this.confirms.push({ ids, clientId: options.clientId, answer, tell })
+    this.confirms.push({ ids, ...options, answer, tell })
     return await answer.promise
+  }
+
+  /** What each ask of the person's chats came to, in order. */
+  asked: string[] = []
+
+  async answerTessChatAsk(
+    id: string,
+    { outcome }: Parameters<TessApi['answerTessChatAsk']>[1]
+  ): Promise<void> {
+    this.asked.push(`${id} ${outcome}`)
   }
 
   async stopTess(clientId: string): Promise<void> {
@@ -163,18 +184,25 @@ function Harness({
   api,
   screen,
   owner,
+  chats,
   onNavigate = () => undefined,
   onClose = () => undefined
 }: {
   api: TessApi
+  chats?: TessChats
   screen?: () => TessScreen | undefined
   owner?: string
   onNavigate?: (path: string) => void
   onClose?: () => void
 }): React.ReactElement {
-  const tess = useTess(api, { screen, owner })
+  const tess = useTess(api, { screen, owner, chats })
   latest = tess
-  return <TessChat tess={tess} onClose={onClose} onNavigate={onNavigate} />
+  const cards = React.useMemo(() => chats?.cards(), [chats])
+  return (
+    <ChatCardsContext.Provider value={cards}>
+      <TessChat tess={tess} onClose={onClose} onNavigate={onNavigate} />
+    </ChatCardsContext.Provider>
+  )
 }
 
 async function loaded(
@@ -226,6 +254,13 @@ async function hold(): Promise<void> {
     byLabel('Confirming…').dispatchEvent(
       new window.MouseEvent('mouseup', { bubbles: true })
     )
+  })
+}
+
+/** A trace held whole is back at its start before the pill takes a hold. */
+async function traceBack(): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 300))
   })
 }
 
@@ -365,6 +400,68 @@ describe('useTess and the chat', function () {
       batches[1].querySelector('[aria-label="Hold to confirm"]')
     ).not.equals(null)
     expect(holds()).equals(1)
+  })
+
+  it('keeps the words of a message whose code the server has hidden, however its copy comes back', async function () {
+    const words = 'The code is 123 456'
+    const hidden = (clientId?: string): TessMessage[] => [
+      message('3', 'user', 'The code is [hidden]', { clientId }),
+      message('4', 'assistant', 'Hold Confirm to merge it.')
+    ]
+    const api = new FakeTess()
+    await render(<Harness api={api} />)
+    await loaded(api, [])
+    // Answered after the server told it stored the message.
+    await type(words)
+    const { clientId } = api.sends[0].request
+    await act(async () => {
+      api.sends[0].tell({
+        type: 'stored',
+        messages: [message('3', 'user', words, { clientId })]
+      })
+      api.sends[0].answer.resolve(hidden(clientId))
+    })
+    await settle()
+    expect(texts('Tess user message')).deep.equals([words])
+    expect(texts('Tess reply')[0]).includes('Hold Confirm to merge it.')
+    await unmount()
+
+    // Answered at once, known by the id it was sent with alone.
+    const second = new FakeTess()
+    await render(<Harness api={second} />)
+    await loaded(second, [])
+    await type(words)
+    await act(async () => {
+      second.sends[0].answer.resolve(hidden(second.sends[0].request.clientId))
+    })
+    await settle()
+    expect(texts('Tess user message')).deep.equals([words])
+    await unmount()
+
+    // The answer lost on the way, and the conversation read again.
+    const third = new FakeTess()
+    await render(<Harness api={third} />)
+    await loaded(third, [])
+    await type(words)
+    await act(async () => {
+      third.sends[0].answer.reject('offline')
+    })
+    await act(async () => {
+      third.loads[1].resolve({
+        available: true,
+        messages: hidden(third.sends[0].request.clientId),
+        contextTokens: 10
+      })
+    })
+    await settle()
+    expect(texts('Tess user message')).deep.equals([words])
+    await unmount()
+
+    // Opened again, the chat has only what is stored.
+    const reopened = new FakeTess()
+    await render(<Harness api={reopened} />)
+    await loaded(reopened, hidden())
+    expect(texts('Tess user message')).deep.equals(['The code is [hidden]'])
   })
 
   it('leaves the changes on hold when a message fails', async function () {
@@ -915,6 +1012,7 @@ describe('useTess and the chat', function () {
         'Retry in 4s',
         ''
       ])
+      await traceBack()
       await hold()
       expect(api.confirms[1].ids).deep.equals(['c3'])
       await act(async () => {
@@ -930,6 +1028,7 @@ describe('useTess and the chat', function () {
         await latest!.confirmAll(['c2'])
       })
       expect(api.confirms).length(2)
+      await traceBack()
       now += 4000
       await clock.advance(1000)
       expect(
@@ -1217,10 +1316,13 @@ describe('useTess and the chat', function () {
     )
     // Drawn as Markdown each time it grows: a half-written bold shows as written.
     expect(byTestId('Tess live reply')!.textContent).contains('You play **Demo')
+    const { steps } = latest!.live!
     await act(async () => {
       tell({ type: 'text', delta: ' Eagles** next.' })
     })
     await frame()
+    // Her words are no reason to draw her steps again.
+    expect(latest!.live!.steps).equals(steps)
     expect(byTestId('Tess live reply')!.textContent).contains(
       'You play Demo Eagles next.'
     )
@@ -2307,5 +2409,308 @@ describe('what the chat waits on while Tess answers', function () {
         waiter.heard({ type: 'changed' })
       })
     ).equals(true)
+  })
+})
+
+describe("the chat with Tess and the person's chats", function () {
+  const STAFF = 'cnv_staff'
+  const NOTE = 'This answer used your chat messages and was not kept.'
+  const PUBLIC_KEY = Buffer.from(newBoxKeyPair().publicKey).toString(
+    'base64url'
+  )
+
+  afterEach(async () => {
+    await unmount()
+    forgetQueues()
+    clock?.restore()
+    clock = undefined
+  })
+
+  const staffEngine = (): FakeChatEngine =>
+    new FakeChatEngine().add(chatItem(STAFF, 'Demo Staff'), [
+      chatMessage('msg_1', 'Practice at six')
+    ])
+  const readAsk = (id: string): TessStreamEvent => ({
+    type: 'chatAsk',
+    id,
+    publicKey: PUBLIC_KEY,
+    ask: { do: 'read', conversationId: STAFF }
+  })
+  const step = (
+    status: 'running' | 'done' = 'done',
+    label = 'Reading a chat'
+  ): TessStreamEvent => ({
+    type: 'step',
+    id: label,
+    label,
+    status,
+    ...(label === 'Reading a chat' ? { conversationId: STAFF } : {})
+  })
+  /** Her reply as the server has it: what she wrote before she read. */
+  const reply = (extra: Partial<TessMessage> = {}): TessMessage =>
+    message('4', 'assistant', 'Let me look.', {
+      notKept: true,
+      thinking: 'They want the staff chat.',
+      steps: [
+        { label: 'Reading a chat', status: 'done', conversationId: STAFF },
+        { label: 'Reading the API', status: 'done' }
+      ],
+      ...extra
+    })
+  const TOLD = 'Let me look.\n\nPractice is at six.'
+  const tellAll = (tell: (event: TessStreamEvent) => void): void => {
+    tell({ type: 'thinking', delta: 'They want the staff chat.' })
+    tell({ type: 'text', delta: 'Let me look.' })
+    tell(step())
+    tell({ type: 'thinking', delta: '\n\nSix, on the field.' })
+    tell(step('done', "Reading: A team's games"))
+    tell({ type: 'text', delta: '\n\nPractice is at six.' })
+  }
+
+  it('says it can do chat only where it can, and answers what a stream asks until it ends', async function () {
+    const api = new FakeTess()
+    await render(<Harness api={api} />)
+    await loaded(api, [])
+    await type('What did staff say?')
+    expect(api.sends[0].request.chat).equals(undefined)
+    await act(async () => {
+      api.sends[0].tell(readAsk('ask0'))
+    })
+    expect(api.asked).deep.equals([])
+    await unmount()
+
+    const engine = staffEngine()
+    const { chats } = fakeTessChats(engine)
+    const chatting = new FakeTess()
+    await render(<Harness api={chatting} chats={chats} />)
+    await loaded(chatting, [])
+    await type('What did staff say?')
+    expect(chatting.sends[0].request.chat).equals(true)
+    await act(async () => {
+      chatting.sends[0].tell(readAsk('ask1'))
+      chatting.sends[0].tell(readAsk('ask1'))
+    })
+    await settle()
+    expect(chatting.asked).deep.equals(['ask1 done'])
+    expect(engine.openChats()).deep.equals([STAFF])
+    // The panel closes, and the stream goes on: only the app can answer it.
+    await unmount()
+    chatting.sends[0].tell(readAsk('ask2'))
+    await settle()
+    expect(chatting.asked).deep.equals(['ask1 done', 'ask2 done'])
+    expect(engine.openChats()).deep.equals([STAFF])
+    chatting.sends[0].answer.reject(new Error('Network down'))
+    await settle()
+    expect(engine.openChats()).deep.equals([])
+    expect(engine.requests).deep.equals([`open ${STAFF}`])
+  })
+
+  it('lets go of its chats as a stream is lost, though Tess goes on answering', async function () {
+    const lost = new HttpError('offline', 'No connection')
+    clock = manualClock()
+    const engine = staffEngine()
+    const { chats } = fakeTessChats(engine)
+    const api = new FakeTess()
+    await render(<Harness api={api} chats={chats} />)
+    await loaded(api, [])
+    await type('What did staff say?')
+    await act(async () => {
+      api.sends[0].tell(readAsk('ask1'))
+    })
+    await settle()
+    expect(engine.openChats()).deep.equals([STAFF])
+    await act(async () => {
+      api.sends[0].answer.reject(lost)
+    })
+    const asked = message('3', 'user', 'What did staff say?', {
+      clientId: api.sends[0].request.clientId
+    })
+    const read = async (answering: boolean): Promise<void> => {
+      await act(async () => {
+        api.loads.at(-1)!.resolve({
+          available: true,
+          messages: answering ? [asked] : [asked, reply()],
+          contextTokens: 10,
+          answering
+        })
+      })
+      await settle()
+    }
+    await read(true)
+    expect(latest!.thinking).equals(true)
+    expect(engine.openChats()).deep.equals([])
+    await clock.advance(ANSWERING_POLL_MS)
+    await read(false)
+    expect(latest!.thinking).equals(false)
+  })
+
+  it('keeps her reply, her thinking and the words of her steps, and draws no note over them', async function () {
+    const api = new FakeTess()
+    const { chats } = fakeTessChats(staffEngine())
+    await render(<Harness api={api} chats={chats} />)
+    await loaded(api, [])
+    await type('When is practice?')
+    const asked = message('3', 'user', 'When is practice?', {
+      clientId: api.sends[0].request.clientId
+    })
+    await act(async () => {
+      tellAll(api.sends[0].tell)
+      api.sends[0].answer.resolve([asked, reply()])
+    })
+    await settle()
+    const shown = (): void => {
+      const [, answer] = latest!.messages
+      expect(answer.text).equals(TOLD)
+      expect(answer.thinking).equals(
+        'They want the staff chat.\n\nSix, on the field.'
+      )
+      expect(answer.steps!.map(each => each.label)).deep.equals([
+        'Reading a chat',
+        "Reading: A team's games"
+      ])
+      expect(document.body.textContent).not.contains(NOTE)
+    }
+    shown()
+    // Read again after the next turn's stream is lost.
+    await type('Thanks')
+    await act(async () => {
+      api.sends[1].answer.reject(new Error('Network down'))
+    })
+    await act(async () => {
+      api.loads[1].resolve({
+        available: true,
+        messages: [asked, reply()],
+        contextTokens: 10
+      })
+    })
+    await settle()
+    shown()
+    await unmount()
+
+    // Opened again, only what the server kept is there, with the note once.
+    const again = new FakeTess()
+    await render(<Harness api={again} chats={chats} />)
+    await loaded(again, [asked, reply()])
+    expect(latest!.messages[1].text).equals('Let me look.')
+    expect(texts('Tess not kept')).deep.equals([NOTE])
+  })
+
+  it('keeps what had arrived of a reply whose stream was lost, with the note under it', async function () {
+    const api = new FakeTess()
+    const { chats } = fakeTessChats(staffEngine())
+    await render(<Harness api={api} chats={chats} />)
+    await loaded(api, [])
+    await type('When is practice?')
+    const asked = message('3', 'user', 'When is practice?', {
+      clientId: api.sends[0].request.clientId
+    })
+    await act(async () => {
+      api.sends[0].tell({ type: 'text', delta: 'Let me look.' })
+      api.sends[0].tell(step())
+      api.sends[0].tell({ type: 'text', delta: '\n\nPractice is' })
+      api.sends[0].answer.reject(new HttpError('offline', 'No connection'))
+    })
+    await act(async () => {
+      api.loads[1].resolve({
+        available: true,
+        messages: [asked, reply()],
+        contextTokens: 10
+      })
+    })
+    await settle()
+    expect(latest!.messages[1].text).equals('Let me look.\n\nPractice is')
+    expect(latest!.messages[1].steps!.map(each => each.label)).deep.equals([
+      'Reading a chat',
+      'Reading the API'
+    ])
+    expect(texts('Tess not kept')).deep.equals([NOTE])
+  })
+
+  it('makes a held change in the words of its card, and keeps them there as it ends', async function () {
+    const engine = staffEngine()
+    const { chats } = fakeTessChats(engine)
+    const api = new FakeTess()
+    clock = manualClock()
+    const send = chatChange({
+      conversationId: STAFF,
+      action: 'send',
+      text: 'On my way'
+    })
+    const notes: TessChange = {
+      ...CHANGE,
+      id: 'n1',
+      method: 'PATCH',
+      path: '/events/e1',
+      body: { notes: 'Practice at six' }
+    }
+    await render(<Harness api={api} chats={chats} />)
+    await loaded(api, [
+      message('1', 'user', 'Tell staff'),
+      message('2', 'assistant', 'Hold to send.', { changes: [send, notes] })
+    ])
+    await hold()
+    expect(api.confirms[0].chat).equals(true)
+    await act(async () => {
+      api.confirms[0].tell({
+        type: 'chatAsk',
+        id: 'ask1',
+        publicKey: PUBLIC_KEY,
+        ask: { do: 'change', changeId: send.id }
+      })
+    })
+    await settle()
+    expect(api.asked).deep.equals(['ask1 done'])
+    expect(engine.requests).deep.equals([
+      `open ${STAFF}`,
+      `send ${STAFF}: On my way`,
+      'read after'
+    ])
+    const { text, ...chat } = send.chat!
+    expect(text).equals('On my way')
+    // As the server has them now: neither the message nor the body.
+    const ended: TessChange[] = [
+      { ...send, status: 'done', chat },
+      { ...notes, status: 'done', body: null, notKept: true }
+    ]
+    await act(async () => {
+      api.confirms[0].tell({ type: 'stored', messages: [], changes: ended })
+    })
+    const kept = (): void => {
+      const [first, second] = latest!.messages.flatMap(each => each.changes)
+      expect(first.status).equals('done')
+      expect(first.chat!.text).equals('On my way')
+      expect(second.body).deep.equals({ notes: 'Practice at six' })
+      expect(second.notKept).equals(undefined)
+      expect(texts('Tess chat cell')).deep.equals(['Demo Staff', 'On my way'])
+    }
+    kept()
+    // The stream is lost, and the conversation read again: her report, which
+    // the card moves under, and the same words.
+    await act(async () => {
+      api.confirms[0].answer.reject(new HttpError('offline', 'No connection'))
+    })
+    await act(async () => {
+      api.loads[1].resolve({
+        available: true,
+        messages: [
+          message('1', 'user', 'Tell staff'),
+          message('2', 'assistant', 'Hold to send.', { changes: ended }),
+          message('4', 'assistant', 'Sent.')
+        ],
+        contextTokens: 10
+      })
+    })
+    await settle()
+    kept()
+    expect(engine.openChats()).deep.equals([])
+    await unmount()
+
+    const again = new FakeTess()
+    await render(<Harness api={again} chats={chats} />)
+    await loaded(again, [
+      message('1', 'user', 'Tell staff'),
+      message('2', 'assistant', 'Hold to send.', { changes: ended })
+    ])
+    expect(texts('Tess chat cell')).deep.equals(['Demo Staff', 'Not kept'])
   })
 })

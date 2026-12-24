@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
+import { LayoutAnimationConfig } from 'react-native-reanimated'
 
 import {
   asSessionUser,
@@ -394,6 +395,32 @@ describe("Tess in the app's shell", () => {
       expect(destinations()).not.equals(null)
     })
 
+    it('plays no exit of what her chat holds as it closes, and only then', async () => {
+      const panel = LayoutAnimationConfig.prototype
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- Put back below.
+      const skip = panel.setShouldAnimateExiting
+      const skipped: Array<string | undefined> = []
+      panel.setShouldAnimateExiting = function () {
+        const view = this._childInstance as unknown as HTMLElement | null
+        if (this.props.skipExiting === true)
+          skipped.push(view?.dataset.testid ?? 'no view')
+        skip.call(this)
+      }
+      try {
+        await open(1024)
+        await openTess()
+        await fill('Ask Tess', 'Where are my team settings?')
+        await press('Send')
+        await settle(60)
+        expect(skipped).deep.equals([])
+        await tap(button('Close Tess')!)
+        expect(byTestId('Tess layer')).equals(null)
+        expect(skipped).deep.equals(['Tess layer'])
+      } finally {
+        panel.setShouldAnimateExiting = skip
+      }
+    })
+
     it('takes the keyboard to her field when she opens', async () => {
       await open(1024)
       await openTess()
@@ -610,6 +637,23 @@ describe("Tess in the app's shell", () => {
         ],
         contextTokens: 0
       })
+      /**
+       * Follows a link: the viewer takes no touches from then on, and is gone
+       * once it has moved away.
+       */
+      const leavesFor = async (node: HTMLElement): Promise<void> => {
+        const frame = byTestId('Tess overlay frame')!
+        expect(frame.style.pointerEvents).equals('auto')
+        await act(async () => {
+          node.click()
+        })
+        expect(document.contains(frame), 'it moves away').equals(true)
+        expect(frame.style.pointerEvents).equals('none')
+        expect(frame.getAttribute('aria-hidden')).equals('true')
+        await settleUntil(() => byTestId('Tess overlay') == null)
+        expect(byTestId('Tess overlay'), 'the viewer gave way').equals(null)
+        expect(byTestId('Tess rich viewer')).equals(null)
+      }
       await open(1280)
       await openTess()
       await tap(button('Open full screen')!)
@@ -617,20 +661,17 @@ describe("Tess in the app's shell", () => {
       expect(
         overlay.querySelector('[data-testid="Tess rich viewer"]')
       ).not.equals(null)
-      await tap(link('Your account'))
+      await leavesFor(link('Your account'))
       expect(currentRoute().name).equals('account')
-      expect(byTestId('Tess overlay'), 'the viewer gave way').equals(null)
-      expect(byTestId('Tess rich viewer')).equals(null)
       expect(byTestId('Tess chat')).not.equals(null)
       // The chart opens again from its card, and a way bubble closes it too.
       await tap(button('Open full screen')!)
       expect(byTestId('Tess overlay')).not.equals(null)
-      await tap(
+      await leavesFor(
         document.querySelector<HTMLElement>(
           '[role="link"][aria-label="Go to Settings"]'
         )!
       )
-      expect(byTestId('Tess overlay')).equals(null)
     })
 
     it("sends the pane's screen and the steps that led there", async () => {

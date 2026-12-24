@@ -421,6 +421,8 @@ export async function listSpaceObjects(
 /** A listing whose every page must answer within `timeoutMs`, when given. */
 export interface ListOptions {
   timeoutMs?: number
+  /** Swapped out in tests. */
+  fetch?: typeof fetch
 }
 
 export interface SpaceObjectEntry {
@@ -433,7 +435,7 @@ export interface SpaceObjectEntry {
 export async function listSpaceObjectEntries(
   space: SpaceSettings,
   prefix: string,
-  { timeoutMs }: ListOptions = {}
+  { timeoutMs, fetch: doFetch = globalThis.fetch }: ListOptions = {}
 ): Promise<SpaceObjectEntry[]> {
   const entries: SpaceObjectEntry[] = []
   let token: string | undefined
@@ -441,7 +443,7 @@ export async function listSpaceObjectEntries(
   for (let page = 0; page < 50; page++) {
     const query: Record<string, string> = { 'list-type': '2', prefix }
     if (token != null) query['continuation-token'] = token
-    const response = await fetch(
+    const response = await doFetch(
       signed(space, { method: 'GET', key: '', query }),
       timeoutMs == null ? {} : { signal: AbortSignal.timeout(timeoutMs) }
     )

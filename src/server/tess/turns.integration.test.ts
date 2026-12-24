@@ -65,6 +65,28 @@ describe("Tess's turns, one at a time", function () {
     expect(await claim()).deep.equals({ turn_owner: null, turn_until: null })
   })
 
+  it('tells a turn when it began, by the database’s clock, after what was stored before it', async () => {
+    const instant = async (): Promise<string> =>
+      (
+        await sql<{ at: string }>`select clock_timestamp()::text as at`.execute(
+          w.h.db
+        )
+      ).rows[0].at
+    const before = await instant()
+    const startedAt = await withTurn(
+      w.h.db,
+      w.userId(101),
+      undefined,
+      async (_signal, startedAt) => startedAt
+    )
+    const after = await instant()
+    const { rows } = await sql<{ ordered: boolean }>`
+      select ${before}::timestamptz < ${startedAt}::timestamptz
+        and ${startedAt}::timestamptz < ${after}::timestamptz as ordered
+    `.execute(w.h.db)
+    expect(rows).deep.equals([{ ordered: true }])
+  })
+
   it('takes over a claim that lapsed, as a worker that died mid-turn leaves it', async () => {
     await w.h.db
       .insertInto('tess_conversations')

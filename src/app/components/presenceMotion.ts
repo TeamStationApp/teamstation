@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Platform } from 'react-native'
 import {
   type BaseAnimationBuilder,
@@ -6,7 +6,10 @@ import {
   FadeIn,
   FadeOut,
   FadingTransition,
-  ReduceMotion
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
 } from 'react-native-reanimated'
 
 import { useMotionPreference } from './useMotionPreference'
@@ -30,15 +33,46 @@ export const EASE_OUT = (progress: number): number => {
 // chose (`useMotionPreference`), so Reanimated's own reading of that setting
 // must not skip it as well.
 
+const FADE_IN_MS = 160
+/** How long `FADE_OUT` takes. */
+export const FADE_OUT_MS = 120
+
 /** What comes in place fades in: an `Animated.View`'s `entering`. */
-export const FADE_IN = FadeIn.duration(160).reduceMotion(ReduceMotion.Never)
+export const FADE_IN = FadeIn.duration(FADE_IN_MS).reduceMotion(
+  ReduceMotion.Never
+)
 
 /** What goes in place fades out, a little faster than it came: an `exiting`. */
-export const FADE_OUT = FadeOut.duration(120).reduceMotion(ReduceMotion.Never)
+export const FADE_OUT = FadeOut.duration(FADE_OUT_MS).reduceMotion(
+  ReduceMotion.Never
+)
 
 const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
   ReduceMotion.Never
 )
+
+/**
+ * The style of a view that stands where it is as it dims and brightens: its
+ * opacity eases to each new one from where it is, a little faster down than
+ * up. Only opacity changes, so Reduce Motion keeps it.
+ */
+export function useEasedOpacity(
+  to: number
+): ReturnType<typeof useAnimatedStyle<{ opacity: number }>> {
+  const opacity = useSharedValue(to)
+  const last = useRef(to)
+  useLayoutEffect(() => {
+    const from = last.current
+    if (from === to) return
+    last.current = to
+    opacity.value = withTiming(to, {
+      duration: to > from ? FADE_IN_MS : FADE_OUT_MS,
+      easing: EASE_OUT,
+      reduceMotion: ReduceMotion.Never
+    })
+  }, [opacity, to])
+  return useAnimatedStyle(() => ({ opacity: opacity.value }))
+}
 
 /**
  * The `layout` of a view that what comes and goes above it moves, keeping its

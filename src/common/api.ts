@@ -25,7 +25,13 @@ import {
   asPersonAge,
   type PersonAge
 } from './age'
-import { type ApiKey, type ApiKeyCreate, asApiKey, asApiKeys } from './apiKeys'
+import {
+  API_KEY_AREAS,
+  type ApiKey,
+  type ApiKeyCreate,
+  asApiKey,
+  asApiKeys
+} from './apiKeys'
 import { asLiteral } from './asLiteral'
 import { asChatBoxCursor } from './chatHistory'
 import { CHAT_KINDS_HEADER, NEWER_CHAT_KINDS } from './chatKinds'
@@ -3308,16 +3314,23 @@ export const asTessMessageBody = asObject({
   text: asTextUpTo(20000),
   attachmentIds: asOptional(asArray(asString), () => []),
   screen: asOptional(asTessScreen),
-  clientId: asOptional(asTessClientId)
+  clientId: asOptional(asTessClientId),
+  /**
+   * The app sending it answers what Tess asks about the person's chats
+   * (`chatAsk` events), which only it can read.
+   */
+  chat: asOptional(asBoolean)
 })
 export type TessMessageBody = ReturnType<typeof asTessMessageBody>
 
 /**
  * `POST /me/tess/changes/:changeId/confirm`: the app's id for the turn, so
- * the person can stop Tess's report. An older app sends no body.
+ * the person can stop Tess's report, and whether it does what Tess asks of
+ * the person's chats. An older app sends no body.
  */
 export const asTessConfirmBody = asObject({
-  clientId: asOptional(asTessClientId)
+  clientId: asOptional(asTessClientId),
+  chat: asOptional(asBoolean)
 })
 
 /**
@@ -3327,12 +3340,58 @@ export const asTessConfirmBody = asObject({
  */
 export const asTessConfirmAllBody = asObject({
   changeIds: asArray(asTextUpTo(64)),
-  clientId: asOptional(asTessClientId)
+  clientId: asOptional(asTessClientId),
+  chat: asOptional(asBoolean)
 })
 export type TessConfirmAllBody = ReturnType<typeof asTessConfirmAllBody>
 
 /** `POST /me/tess/stop`: the turn the app means to stop, by its id. */
 export const asTessStopBody = asObject({ clientId: asTessClientId })
+
+/**
+ * How something Tess asked of the person's chats went, on their device.
+ * `unknown` is a message that was posted but whose answer was lost, so it
+ * may or may not be in the chat; after any other but `done`, nothing was
+ * read or sent.
+ */
+export const asTessChatOutcome = asLiteral(
+  'done',
+  'unknown',
+  /** No chat keys on this device: it is not linked. */
+  'noIdentity',
+  /** Chat was still starting when the time to answer ran out. */
+  'opening',
+  /** This device cannot open or write to the chat yet. */
+  'locked',
+  /** Chat is refused to somebody under its age, or with no age given. */
+  'tooYoung',
+  /** The person is in no such chat. */
+  'notFound',
+  /** No such message among those the app reads back. */
+  'noMessage',
+  /** A message of somebody else's, which they may not edit or delete. */
+  'notTheirs',
+  /** The chat is closed, or the person may only read it. */
+  'readOnly',
+  /** The server refused it. */
+  'refused',
+  /** The app could not reach the server, or failed. */
+  'failed'
+)
+export type TessChatOutcome = ReturnType<typeof asTessChatOutcome>
+
+/**
+ * `POST /me/tess/chat-asks/:askId/answer`: how it went and, for a list or a
+ * read, the answer sealed to the ask's key, in base64url.
+ */
+export const asTessChatAnswerBody = asObject({
+  outcome: asTessChatOutcome,
+  box: asOptional(asString)
+})
+export interface TessChatAnswerBody {
+  outcome: TessChatOutcome
+  box?: string
+}
 
 /** `POST /me/tess/attachments`: one file, its bytes in base64. */
 export const asTessAttachmentBody = asObject({
@@ -3361,6 +3420,12 @@ export const TESS_MAX_TEXT_BYTES = 1024 * 1024
 /** The most attachments one message may name. */
 export const TESS_MAX_ATTACHMENTS = 5
 
+/**
+ * What stands in place of a one-time code or an API key wherever Tess's
+ * conversation and its changes are stored or shown.
+ */
+export const TESS_HIDDEN = '[hidden]'
+
 /** The media types Tess reads, and what each is to her. */
 const TESS_TYPES: Readonly<Record<string, TessAttachmentKind>> = {
   'image/png': 'image',
@@ -3376,6 +3441,8 @@ const TESS_TYPES: Readonly<Record<string, TessAttachmentKind>> = {
 const TESS_TYPE_ALIASES: Readonly<Record<string, string>> = {
   'image/jpg': 'image/jpeg',
   'application/csv': 'text/csv',
+  // A whole game's plays, or any other JSON, is text to her.
+  'application/json': 'text/plain',
   'text/comma-separated-values': 'text/csv',
   'text/x-markdown': 'text/markdown'
 }
@@ -3389,6 +3456,7 @@ const TESS_EXTENSIONS: Readonly<Record<string, string>> = {
   webp: 'image/webp',
   csv: 'text/csv',
   txt: 'text/plain',
+  json: 'text/plain',
   md: 'text/markdown',
   markdown: 'text/markdown'
 }
@@ -3401,7 +3469,8 @@ export const TESS_ACCEPT = [
       .filter(extension => TESS_TYPES[TESS_EXTENSIONS[extension]] !== 'image')
       .map(extension => `.${extension}`)
   ),
-  ...Object.keys(TESS_TYPES).filter(type => !type.startsWith('image/'))
+  ...Object.keys(TESS_TYPES).filter(type => !type.startsWith('image/')),
+  'application/json'
 ].join(',')
 
 /**
@@ -3438,6 +3507,37 @@ export type TessAttachment = ReturnType<typeof asTessAttachment>
 export const asTessChangeDetail = asObject({ label: asString, value: asString })
 export type TessChangeDetail = ReturnType<typeof asTessChangeDetail>
 
+/** What a chat change does to its chat. */
+export const asTessChatAction = asLiteral('send', 'edit', 'delete', 'react')
+export type TessChatAction = ReturnType<typeof asTessChatAction>
+
+/**
+ * What a chat change does, for the app that shows it and, once the person
+ * confirms, does it. `text` is the message, the new wording or the emoji,
+ * and is there only while the change waits.
+ */
+const asTessChatChangeShape = asObject({
+  conversationId: asString,
+  action: asTessChatAction,
+  /** The message it edits, deletes or reacts to. */
+  messageId: asOptional(asString),
+  text: asOptional(asString)
+})
+export interface TessChatChange {
+  conversationId: string
+  action: TessChatAction
+  messageId?: string
+  text?: string
+}
+const asTessChatChange: Cleaner<TessChatChange> = raw => {
+  const { messageId, text, ...chat } = asTessChatChangeShape(raw)
+  return {
+    ...chat,
+    ...(messageId == null ? {} : { messageId }),
+    ...(text == null ? {} : { text })
+  }
+}
+
 /**
  * A change Tess proposed: what the server will run, from the stored request
  * rather than her words, and where it stands. It runs only when the person
@@ -3473,12 +3573,21 @@ const asTessChangeShape = asObject({
    */
   expiresInMs: asOptional(asNumber),
   /** How long to wait before confirming this pending change again. */
-  retryAfterSec: asOptional(asNumber)
+  retryAfterSec: asOptional(asNumber),
+  /** On a change to a chat, which the person's app makes. */
+  chat: asOptional(asTessChatChange),
+  /**
+   * The change was proposed after Tess read a chat and has ended: its body,
+   * which might have quoted a message, is no longer there.
+   */
+  notKept: asOptional(asBoolean)
 })
 export type TessChange = Omit<
   ReturnType<typeof asTessChangeShape>,
-  'details' | 'expiresAt' | 'expiresInMs' | 'retryAfterSec'
+  'details' | 'expiresAt' | 'expiresInMs' | 'retryAfterSec' | 'chat' | 'notKept'
 > & {
+  chat?: TessChatChange
+  notKept?: boolean
   details?: TessChangeDetail[]
   expiresAt?: string
   expiresInMs?: number
@@ -3486,13 +3595,23 @@ export type TessChange = Omit<
 }
 /**
  * A change, without `details` when it has none, nor `expiresAt` and
- * `expiresInMs` when none is due.
+ * `expiresInMs` when none is due, and with `chat` and `notKept` only on one
+ * they are true of.
  */
 export const asTessChange: Cleaner<TessChange> = raw => {
-  const { details, expiresAt, expiresInMs, retryAfterSec, ...change } =
-    asTessChangeShape(raw)
+  const {
+    details,
+    expiresAt,
+    expiresInMs,
+    retryAfterSec,
+    chat,
+    notKept,
+    ...change
+  } = asTessChangeShape(raw)
   return {
     ...change,
+    ...(chat == null ? {} : { chat }),
+    ...(notKept === true ? { notKept } : {}),
     ...(details == null || details.length === 0 ? {} : { details }),
     ...(expiresAt == null ? {} : { expiresAt }),
     ...(retryAfterSec == null ? {} : { retryAfterSec }),
@@ -3504,15 +3623,25 @@ export const asTessChange: Cleaner<TessChange> = raw => {
 export const asTessStepStatus = asLiteral('running', 'done', 'failed')
 export type TessStepStatus = ReturnType<typeof asTessStepStatus>
 
+const asTessStepShape = asObject({
+  label: asString,
+  status: asTessStepStatus,
+  conversationId: asOptional(asString)
+})
 /**
  * One step Tess took for a reply: a tool call, labelled by the server in
- * words of its own ("Reading: Get a team's schedule"), never its path.
+ * words of its own ("Reading: Get a team's schedule"), never its path. One
+ * that read a chat names it by id, and the app writes the chat's title.
  */
-export const asTessStep = asObject({
-  label: asString,
-  status: asTessStepStatus
-})
-export type TessStep = ReturnType<typeof asTessStep>
+export interface TessStep {
+  label: string
+  status: TessStepStatus
+  conversationId?: string
+}
+export const asTessStep: Cleaner<TessStep> = raw => {
+  const { conversationId, ...step } = asTessStepShape(raw)
+  return conversationId == null ? step : { ...step, conversationId }
+}
 
 /**
  * One message of the conversation as the app shows it: the person's text
@@ -3542,12 +3671,18 @@ const asTessMessageShape = asObject({
   /** On a reply: each step she took, in order. */
   steps: asOptional(asArray(asTessStep)),
   /** On a reply: the person stopped her before she finished it. */
-  stopped: asOptional(asBoolean)
+  stopped: asOptional(asBoolean),
+  /**
+   * On a reply: she read a chat for it, so what she wrote from then on,
+   * which might have quoted a message, was not stored.
+   */
+  notKept: asOptional(asBoolean)
 })
 export type TessMessage = Omit<
   ReturnType<typeof asTessMessageShape>,
-  'clientId' | 'thinking' | 'steps' | 'stopped'
+  'clientId' | 'thinking' | 'steps' | 'stopped' | 'notKept'
 > & {
+  notKept?: boolean
   clientId?: string
   thinking?: string
   steps?: TessStep[]
@@ -3555,17 +3690,18 @@ export type TessMessage = Omit<
 }
 /**
  * A message, without `clientId`, `thinking` or `steps` when it has none,
- * and with `stopped` only on a reply that was.
+ * and with `stopped` and `notKept` only on a reply that was.
  */
 export const asTessMessage: Cleaner<TessMessage> = raw => {
-  const { clientId, thinking, steps, stopped, ...message } =
+  const { clientId, thinking, steps, stopped, notKept, ...message } =
     asTessMessageShape(raw)
   return {
     ...message,
     ...(clientId == null ? {} : { clientId }),
     ...(thinking == null ? {} : { thinking }),
     ...(steps == null ? {} : { steps }),
-    ...(stopped === true ? { stopped } : {})
+    ...(stopped === true ? { stopped } : {}),
+    ...(notKept === true ? { notKept } : {})
   }
 }
 
@@ -3612,17 +3748,46 @@ export const asTessConfirmations = asObject({
 })
 export type TessConfirmations = ReturnType<typeof asTessConfirmations>
 
+/** What Tess asks the person's app to do with their chats. */
+export type TessChatRequest =
+  | { do: 'list'; query?: string }
+  | { do: 'read'; conversationId: string; before?: string }
+  /**
+   * A confirmed change, by its id alone: the app does what its card shows,
+   * so nobody else can choose the words.
+   */
+  | { do: 'change'; changeId: string }
+
+/**
+ * One request to the app that is streaming the turn, answered once with
+ * `answerTessChatAsk`: its id, and the key a list's or a read's answer is
+ * sealed to, in base64url.
+ */
+export interface TessChatAsk {
+  id: string
+  publicKey: string
+  ask: TessChatRequest
+}
+
 /**
  * What a streamed turn tells as it happens (`streamTessMessage`,
  * `streamTessConfirm`, `streamTessConfirmAll`): pieces of Tess's thinking's
  * summary and of her text; each step as it starts and ends, by its tool
- * call's id; and, once the turn has begun, the person's message as stored
- * (or, for a confirm, the change as it ended, and for a batch, each change).
+ * call's id; what she asks of the person's chats; and, once the turn has
+ * begun, the person's message as stored (or, for a confirm, the change as it
+ * ended, and for a batch, each change).
  */
 export type TessStreamEvent =
   | { type: 'thinking'; delta: string }
   | { type: 'text'; delta: string }
-  | { type: 'step'; id: string; label: string; status: TessStepStatus }
+  | {
+      type: 'step'
+      id: string
+      label: string
+      status: TessStepStatus
+      conversationId?: string
+    }
+  | ({ type: 'chatAsk' } & TessChatAsk)
   | {
       type: 'stored'
       messages: TessMessage[]
@@ -3631,10 +3796,21 @@ export type TessStreamEvent =
     }
 
 const asTessDelta = asObject({ delta: asString })
-const asTessStepEvent = asObject({
+const asTessStepId = asObject({ id: asString })
+const asTessChatAskShape = asObject({
   id: asString,
-  label: asString,
-  status: asTessStepStatus
+  publicKey: asString,
+  ask: asEither(
+    asObject({ do: asLiteral('list'), query: asOptional(asString) }),
+    asEither(
+      asObject({
+        do: asLiteral('read'),
+        conversationId: asString,
+        before: asOptional(asString)
+      }),
+      asObject({ do: asLiteral('change'), changeId: asString })
+    )
+  )
 })
 const asTessStored = asObject({
   messages: asArray(asTessMessage),
@@ -3652,7 +3828,9 @@ export function tessStreamEventOf(
     case 'text':
       return { type: name, delta: asTessDelta(raw).delta }
     case 'step':
-      return { type: 'step', ...asTessStepEvent(raw) }
+      return { type: 'step', ...asTessStepId(raw), ...asTessStep(raw) }
+    case 'chatAsk':
+      return { type: 'chatAsk', ...asTessChatAskShape(raw) }
     case 'stored': {
       const { messages, change, changes } = asTessStored(raw)
       return {
@@ -5298,9 +5476,13 @@ export class TeamStationClient {
     return await this.request('DELETE', '/me/account/photo', asAccountSettings)
   }
 
-  /** The account's API keys, oldest first, each with its secret. */
+  /**
+   * The account's API keys, oldest first, each with its secret. It names the
+   * areas this build knows, which are the ones the server lists for it.
+   */
   async apiKeys(): Promise<ApiKey[]> {
-    return (await this.request('GET', '/me/api-keys', asApiKeys)).keys
+    const path = `/me/api-keys?areas=${API_KEY_AREAS.join(',')}`
+    return (await this.request('GET', path, asApiKeys)).keys
   }
 
   async createApiKey(body: ApiKeyCreate): Promise<ApiKey> {
@@ -5705,6 +5887,22 @@ export class TeamStationClient {
   }
 
   /**
+   * Answers one `chatAsk` of a turn this app is streaming. The turn takes one
+   * answer: one it no longer waits for is not found.
+   */
+  async answerTessChatAsk(
+    askId: string,
+    answer: TessChatAnswerBody
+  ): Promise<void> {
+    await this.request(
+      'POST',
+      `/me/tess/chat-asks/${encodeURIComponent(askId)}/answer`,
+      () => undefined,
+      answer
+    )
+  }
+
+  /**
    * Stops Tess's turn for the message, or the confirm, sent with
    * `clientId`: her reply ends with what she had stored and says it was
    * stopped. Answers once the server has noted it, whether or not that turn
@@ -5728,6 +5926,7 @@ export class TeamStationClient {
       attachmentIds?: string[]
       screen?: TessScreen
       clientId?: string
+      chat?: boolean
     },
     onEvent: (event: TessStreamEvent) => void
   ): Promise<TessMessage[]> {
@@ -5742,7 +5941,8 @@ export class TeamStationClient {
             ? {}
             : { attachmentIds: options.attachmentIds }),
           ...(options.screen == null ? {} : { screen: options.screen }),
-          ...(options.clientId == null ? {} : { clientId: options.clientId })
+          ...(options.clientId == null ? {} : { clientId: options.clientId }),
+          ...(options.chat === true ? { chat: true } : {})
         },
         onEvent
       )
@@ -5753,12 +5953,17 @@ export class TeamStationClient {
   async streamTessConfirm(
     changeId: string,
     onEvent: (event: TessStreamEvent) => void,
-    options: { clientId?: string } = {}
+    options: { clientId?: string; chat?: boolean } = {}
   ): Promise<TessConfirmation> {
     return await this.streamTess(
       `/me/tess/changes/${encodeURIComponent(changeId)}/confirm`,
       asTessConfirmation,
-      options.clientId == null ? undefined : { clientId: options.clientId },
+      options.clientId == null && options.chat !== true
+        ? undefined
+        : {
+            ...(options.clientId == null ? {} : { clientId: options.clientId }),
+            ...(options.chat === true ? { chat: true } : {})
+          },
       onEvent
     )
   }
@@ -5767,14 +5972,15 @@ export class TeamStationClient {
   async streamTessConfirmAll(
     changeIds: string[],
     onEvent: (event: TessStreamEvent) => void,
-    options: { clientId?: string } = {}
+    options: { clientId?: string; chat?: boolean } = {}
   ): Promise<TessConfirmations> {
     return await this.streamTess(
       '/me/tess/changes/confirm',
       asTessConfirmations,
       {
         changeIds,
-        ...(options.clientId == null ? {} : { clientId: options.clientId })
+        ...(options.clientId == null ? {} : { clientId: options.clientId }),
+        ...(options.chat === true ? { chat: true } : {})
       },
       onEvent
     )

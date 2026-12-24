@@ -17,11 +17,16 @@ import { holdLiveUser } from './liveUser'
 import type { ImageBlock, TextBlock } from './messagesApi'
 
 /**
- * Files given to Tess: pictures, and CSV, plain text and Markdown. Each is
- * uploaded on its own and then named by id in a message, at most five to a
- * message. A picture's bytes must be the picture it says it is, and text must
- * be UTF-8, because the model refuses a request carrying anything else and a
- * stored one would refuse every request after it.
+ * Files given to Tess: pictures, and CSV, plain text, Markdown and JSON.
+ * Each is uploaded on its own and then named by id in a message, at most
+ * five to a message. A picture's bytes must be the picture it says it is,
+ * and text must be UTF-8, because the model refuses a request carrying
+ * anything else and a stored one would refuse every request after it.
+ *
+ * A plays file is a text file whose JSON is an object with a `plays` list: a
+ * whole game, too long for the model to read or write out. Its row keeps how
+ * many plays it holds, the model is sent only its head, and she proposes it
+ * to a game by its name (`wholeGameBody`).
  *
  * Until a message names it, an upload is held for that message: at most
  * 25 MB of them a person, and each for a day, after which the next upload
@@ -37,17 +42,34 @@ export const UNSENT_FULL =
 
 export type AttachmentKind = TessAttachmentsTable['kind']
 export type AttachmentRow = Selectable<TessAttachmentsTable>
+/** An attachment as a request to the model reads it. */
+export interface AttachmentContent extends Pick<
+  AttachmentRow,
+  'id' | 'name' | 'media_type' | 'kind' | 'description' | 'plays'
+> {
+  /** Its bytes: of a plays file, only the first `PLAYS_HEAD_BYTES`. */
+  data: Buffer | null
+  /** How many bytes the whole file holds. */
+  bytes: number | null
+}
 /**
  * What is shown of an attachment, and written of it in a summary: never its
  * bytes, which only a request to the model reads.
  */
 export type AttachmentInfo = Pick<
   AttachmentRow,
-  'id' | 'name' | 'kind' | 'description'
+  'id' | 'name' | 'kind' | 'description' | 'plays'
 > & {
   /** Its bytes were replaced by `description`. */
   described: boolean
+  /** How many bytes it holds. */
+  bytes: number | null
 }
+
+/** How much of a plays file the model is sent, in characters. */
+export const PLAYS_HEAD = 2000
+/** What is read of one for that: a character takes at most four bytes. */
+export const PLAYS_HEAD_BYTES = PLAYS_HEAD * 4
 
 /** An id as the database keeps attachments' and changes': a UUID. */
 export function isUuid(id: string): boolean {
@@ -95,7 +117,7 @@ export async function storeAttachment(
   const classified = tessUploadType(name, body.mediaType)
   if (classified == null)
     throw unsupportedMedia(
-      'Tess takes PNG, JPEG, GIF and WebP pictures, and CSV, plain text and Markdown files'
+      'Tess takes PNG, JPEG, GIF and WebP pictures, and CSV, plain text, Markdown and JSON files'
     )
   const limit =
     classified.kind === 'image' ? TESS_MAX_IMAGE_BYTES : TESS_MAX_TEXT_BYTES
@@ -110,17 +132,20 @@ export async function storeAttachment(
   if (bytes.length === 0) throw badRequest('The file is empty')
   if (bytes.length > limit) throw tooLarge(tooLargeMessage(classified.kind))
   let mediaType = classified.mediaType
+  let plays: number | null = null
   if (classified.kind === 'image') {
     const sniffed = sniffImage(bytes)
     if (sniffed == null)
       throw unsupportedMedia('That picture is not a PNG, JPEG, GIF or WebP')
     mediaType = sniffed
   } else {
+    let text: string
     try {
-      new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     } catch {
       throw badRequest('Text files must be UTF-8')
     }
+    plays = playsIn(text)
   }
   const id = randomUUID()
   // One upload of a person's at a time, so two cannot both fit the cap.
@@ -139,7 +164,8 @@ export async function storeAttachment(
         name,
         media_type: mediaType,
         kind: classified.kind,
-        data: bytes
+        data: bytes,
+        plays
       })
       .execute()
   })
@@ -220,10 +246,7 @@ export async function ownedAttachments(
  * the description written in their place.
  */
 export function attachmentBlock(
-  row: Pick<
-    AttachmentRow,
-    'name' | 'media_type' | 'kind' | 'data' | 'description'
-  >
+  row: Omit<AttachmentContent, 'id'>
 ): ImageBlock | TextBlock {
   if (row.data == null)
     return {
@@ -239,9 +262,87 @@ export function attachmentBlock(
         data: row.data.toString('base64')
       }
     }
+  if (row.plays != null)
+    return {
+      type: 'text',
+      text: `Attachment ${row.name}, ${playsFileText(row)}. Its first ${PLAYS_HEAD} characters follow; to post it to a game, give its name as confirmChange's bodyAttachment:\n${headOf(row.data)}`
+    }
   return {
     type: 'text',
     text: `Attachment ${row.name} (${row.kind}):\n${row.data.toString('utf8')}`
+  }
+}
+
+/** How a plays file is told of: its size and how many plays it holds. */
+export function playsFileText(row: {
+  bytes: number | null
+  plays: number | null
+}): string {
+  const kilobytes = Math.ceil((row.bytes ?? 0) / 1024)
+  const size =
+    kilobytes >= 1024
+      ? `${Number((kilobytes / 1024).toFixed(1))} MB`
+      : `${kilobytes} KB`
+  return `a game's plays file of ${size} with ${playsText(row.plays ?? 0)}`
+}
+
+/** A number of plays, in words. */
+export function playsText(plays: number): string {
+  return `${plays} ${plays === 1 ? 'play' : 'plays'}`
+}
+
+/** A plays file's first `PLAYS_HEAD` characters, none of them cut in two. */
+function headOf(data: Buffer): string {
+  // `stream` holds back the bytes of a character cut at the end.
+  const text = new TextDecoder().decode(data.subarray(0, PLAYS_HEAD_BYTES), {
+    stream: true
+  })
+  const head = text.slice(0, PLAYS_HEAD)
+  return /[\ud800-\udbff]$/.test(head) ? head.slice(0, -1) : head
+}
+
+/** How many plays a text file holds, or null when it is no plays file. */
+function playsIn(text: string): number | null {
+  // Most text files are not JSON, and are not parsed.
+  if (!/^\s*\{/.test(text)) return null
+  try {
+    const { plays } = JSON.parse(text) as { plays?: unknown }
+    return Array.isArray(plays) ? plays.length : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The plays file called `name` that the person uploaded before `before`,
+ * parsed, with how many plays it holds; null when there is none. One a message
+ * of theirs names comes before one none does, which they may never have sent
+ * or whose message was summarized; of two alike, the newest.
+ */
+export async function playsFile(
+  db: Kysely<Database>,
+  userId: string,
+  name: string,
+  before: string
+): Promise<{ body: unknown; plays: number } | null> {
+  const row = await db
+    .selectFrom('tess_attachments as a')
+    .select(['a.data', 'a.plays'])
+    .where('a.user_id', '=', userId)
+    .where('a.name', '=', name)
+    .where('a.plays', 'is not', null)
+    .where('a.data', 'is not', null)
+    .where('a.created_at', '<', sql<Date>`${before}::timestamptz`)
+    // False sorts first. It is asked of the person's files of this name alone.
+    .orderBy(unsent)
+    .orderBy('a.created_at', 'desc')
+    .orderBy('a.id', 'desc')
+    .limit(1)
+    .executeTakeFirst()
+  if (row?.data == null || row.plays == null) return null
+  return {
+    body: JSON.parse(new TextDecoder().decode(row.data)) as unknown,
+    plays: row.plays
   }
 }
 

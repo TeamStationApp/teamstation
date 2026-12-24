@@ -1,6 +1,7 @@
 import React, {
   type ReactNode,
   type Ref,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -17,10 +18,25 @@ import {
   type TextInputSelectionChangeEvent,
   View
 } from 'react-native'
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withTiming
+} from 'react-native-reanimated'
 
 import { TESS_MAX_ATTACHMENTS } from '../../common/api'
 import { isFinePointer } from '../chat/chatWebInteractions'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { CrossFade } from '../components/CrossFade'
+import {
+  EASE_OUT,
+  FADE_OUT_MS,
+  useEasedOpacity
+} from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -90,12 +106,6 @@ export interface ComposerProps {
   bottomInset?: number
 }
 
-/** What the field is on the web: react-native-web's textarea. */
-interface TextArea {
-  style: { height: string }
-  scrollHeight: number
-}
-
 /** The browser's `ResizeObserver`, as much of it as the field needs. */
 type SizeWatcher = new (
   report: (entries: Array<{ contentRect: { width: number } }>) => void
@@ -103,6 +113,38 @@ type SizeWatcher = new (
 
 /** The most lines the field grows to before it scrolls. */
 export const FIELD_MAX_LINES = 6
+
+// The field's height, and the microphone's place in its row, move as the rows
+// beside them do (`Reveal`). The viewer's setting has already chosen this
+// motion (`useMotionPreference`).
+const GROW = {
+  duration: 220,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+const NARROW = { ...GROW, duration: 160 }
+
+/** The web's field, whose height is eased; a phone's sizes itself. */
+const WebField = Animated.createAnimatedComponent(TextInput)
+
+/**
+ * How far down a textarea its text goes up to `caret`, with the padding under
+ * it, whatever its own height: a copy of it holds that much, unseen.
+ */
+function reachOf(area: HTMLTextAreaElement, caret: number): number {
+  const copy = area.cloneNode() as HTMLTextAreaElement
+  copy.value = area.value.slice(0, caret)
+  Object.assign(copy.style, {
+    position: 'absolute',
+    visibility: 'hidden',
+    width: `${area.offsetWidth}px`,
+    height: '0px'
+  })
+  area.after(copy)
+  const reach = copy.scrollHeight
+  copy.remove()
+  return reach
+}
 
 /**
  * How long after a send Stop, which takes Send's place as the draft empties,
@@ -190,19 +232,26 @@ export const FIELD_NATIVE_ID = 'tessComposerField'
 /**
  * Where the user writes to Tess: a small + on the left, the field, Send and
  * the microphone on the right, the attached files above and any error below.
- * The field keeps its width whatever the buttons show. While Tess answers and the draft is empty (no
- * words, no files, none uploading) Send is Stop, which stops her turn; a
- * letter typed makes it Send again, and what it sends then waits in the
- * queue until she is done. For `STOP_GUARD_MS` after a send Stop ignores a
- * press, so a double press on Send sends once and stops nothing. A queued
- * message tapped to edit replaces the draft, and sent goes back to its
- * place, though the field was emptied on the way. A message takes at most five
- * files: a sixth is refused with the reason, as soon as it is taken, and +
- * says so rather than open.
+ * The files, the browser's attach panel and the error grow in and shrink
+ * away, moving what is beside them, and one error fades into the next. The
+ * field keeps its width whatever the buttons show, and gives way smoothly to
+ * a microphone that comes after it. While Tess answers and the draft is empty
+ * (no words, no files, none uploading) Send is Stop, which stops her turn; a
+ * letter typed makes it Send again, one icon fading into the other, and what
+ * it sends then waits in the queue until she is done. The circle under them
+ * stands, and only eases between dimmed and ready. For `STOP_GUARD_MS` after
+ * a send Stop ignores a press, so a double press on Send sends once and stops
+ * nothing. A queued message tapped to edit replaces the draft, and sent goes
+ * back to its place, though the field was emptied on the way. A message takes
+ * at most five files: a sixth is refused with the reason, as soon as it is
+ * taken, and + says so rather than open.
  *
  * The field is one line, and grows with what is in it up to six lines, then
- * scrolls. On the web Enter sends and Shift+Enter starts a new line; on a
- * phone or a tablet the return key sends, and on an iPad's hardware
+ * scrolls. On the web it eases to each new height from where it is, the
+ * cursor in sight on the way, and with Reduce Motion on takes it at once;
+ * words put in from here are scrolled to, whether or not it grows for them. A
+ * phone's field sizes itself. On the web Enter sends and Shift+Enter starts a
+ * new line; on a phone or a tablet the return key sends, and on an iPad's hardware
  * keyboard Shift+Return starts a new line (`TSShiftReturn.m`, which puts it
  * in as a paste). Pasted lines keep their breaks.
  *
@@ -213,7 +262,7 @@ export const FIELD_NATIVE_ID = 'tessComposerField'
  * draft's end. What was said goes in at the
  * cursor, which is kept through the field's selection events.
  */
-export function Composer({
+export const Composer = React.memo(function Composer({
   onSend,
   onUpload,
   onError,
@@ -256,6 +305,8 @@ export function Composer({
   // does (the column is dragged, the window resized), which changes how the
   // text wraps. A phone's grows within its limits on its own.
   const field = useRef<React.ComponentRef<typeof TextInput>>(null)
+  const Field =
+    Platform.OS === 'web' ? WebField : (TextInput as unknown as typeof WebField)
   // She was opened from a menu that has gone, and a keyboard's focus would go
   // with it. Only with a pointer: a touchscreen's keyboard would cover the chat.
   const takeFocus = useRef(takesFocus)
@@ -263,39 +314,80 @@ export function Composer({
     if (isFinePointer() && takeFocus.current?.() === true)
       field.current?.focus()
   }, [])
-  const [grown, setGrown] = useState<number>()
-  const [width, setWidth] = useState<number>()
+  // None until it has been measured.
+  const height = useSharedValue<number | null>(null)
+  const grown = useAnimatedStyle(() =>
+    height.value == null ? {} : { height: height.value }
+  )
+  // The height it eases to.
+  const target = useRef<number>(undefined)
+  const reduced = useMotionPreference(true)
+  // As this render has them, for the measuring.
+  const drawing = useRef({ reduced, placed })
+  drawing.current = { reduced, placed }
+  // The last cursor put from here that the field has been scrolled to.
+  const reached = useRef<Selection>(undefined)
+  const measure = useCallback(() => {
+    const node = field.current as unknown as HTMLTextAreaElement | null
+    if (node == null) return
+    const { minHeight, maxHeight } = styles.field
+    const held = node.style.height
+    node.style.height = '0px'
+    // Its padding, its lines and its two borders.
+    const content = node.scrollHeight + 2
+    node.style.height = held
+    // A scroll bar only for more than it grows to, not while it grows.
+    node.style.overflowY = content > maxHeight ? 'auto' : 'hidden'
+    const to = Math.min(maxHeight, Math.max(minHeight, content))
+    const from = target.current == null ? null : height.value
+    const { placed: caret, reduced } = drawing.current
+    const moved = caret != null && caret !== reached.current
+    reached.current = caret
+    let drawn = from ?? to
+    if (target.current !== to) {
+      target.current = to
+      if (from == null || reduced) {
+        // Drawn in this frame; what Reanimated is given now comes in its next.
+        node.style.height = `${to}px`
+        height.value = to
+        drawn = to
+      } else height.value = withTiming(to, GROW)
+    }
+    // The browser keeps the cursor in sight as the person types. One put
+    // elsewhere from here is brought into sight in the height drawn now, by
+    // the least that shows its line: one in sight already moves nothing.
+    if (!moved) return
+    const end = reachOf(node, caret.end) + 2
+    node.scrollTop = Math.max(
+      0,
+      end - drawn,
+      Math.min(node.scrollTop, end - minHeight)
+    )
+  }, [styles.field, height])
+  useLayoutEffect(() => {
+    if (Platform.OS === 'web') measure()
+  }, [shown, measure])
+  // Its width can change with every frame of an ease beside it (the
+  // microphone's place), so a new one is measured for without a render.
   useEffect(() => {
     if (Platform.OS !== 'web') return
     const node = field.current
     const Watcher = (globalThis as { ResizeObserver?: SizeWatcher })
       .ResizeObserver
     if (node == null || Watcher == null) return
-    const observer = new Watcher(entries => {
-      const [entry] = entries
-      if (entry != null) setWidth(Math.round(entry.contentRect.width))
+    let width: number | undefined
+    const observer = new Watcher(([entry]) => {
+      if (entry == null) return
+      const next = Math.round(entry.contentRect.width)
+      if (next === width) return
+      width = next
+      measure()
     })
     observer.observe(node)
     return () => {
       observer.disconnect()
     }
-  }, [])
-  useLayoutEffect(() => {
-    if (Platform.OS !== 'web') return
-    const node = field.current as unknown as TextArea | null
-    if (node == null) return
-    const held = node.style.height
-    node.style.height = '0px'
-    // Its padding, its lines and its two borders.
-    const content = node.scrollHeight + 2
-    node.style.height = held
-    setGrown(
-      Math.min(
-        styles.field.maxHeight,
-        Math.max(styles.field.minHeight, content)
-      )
-    )
-  }, [shown, width, styles.field])
+  }, [measure])
   // The draft as it is now, for the microphone, which answers between
   // renders; a send empties it at once.
   const draft = useRef({ text, attachments, uploading })
@@ -310,6 +402,8 @@ export function Composer({
   const ready =
     uploading === 0 && attachments.length <= TESS_MAX_ATTACHMENTS && !empty
   const stoppable = busy && empty && onStop != null
+  const dim = useEasedOpacity(stoppable || ready ? 1 : 0.4)
+  const gap = theme.rem(theme.spaceSmRem)
   const tooMany = (): void => {
     onError(
       sprintf(lstrings.tess_attach_too_many, String(TESS_MAX_ATTACHMENTS))
@@ -435,6 +529,15 @@ export function Composer({
       })
   }
 
+  const picker = (
+    <AttachPicker
+      onAttach={attach}
+      onClose={() => {
+        setAttaching(false)
+      }}
+    />
+  )
+
   const keyPress = (event: TextInputKeyPressEvent): void => {
     if (Platform.OS !== 'web') return
     const key = event.nativeEvent as TextInputKeyPressEvent['nativeEvent'] & {
@@ -455,16 +558,21 @@ export function Composer({
         { paddingBottom: composerBottom(theme, bottomInset) }
       ]}
     >
-      {attaching && (
-        <AttachPicker
-          onAttach={attach}
-          onClose={() => {
-            setAttaching(false)
-          }}
-        />
+      {/* A phone's picker is a sheet, which moves on its own. */}
+      {Platform.OS === 'web' ? (
+        <Reveal shown={attaching} gapAfter={gap}>
+          {picker}
+        </Reveal>
+      ) : (
+        attaching && picker
       )}
-      {(attachments.length > 0 || uploading > 0) && (
-        <View style={styles.chips}>
+      <Reveal shown={attachments.length > 0 || uploading > 0} gapAfter={gap}>
+        {/* A file that joins or leaves those there: the row gives way to the
+            new one in place. */}
+        <CrossFade
+          of={[...attachments.map(({ id }) => id), uploading > 0].join(' ')}
+          style={styles.chips}
+        >
           {attachments.map(attachment => (
             <AttachmentChip key={attachment.id} attachment={attachment}>
               <Pressable
@@ -494,8 +602,8 @@ export function Composer({
               <Text style={styles.note}>{lstrings.tess_attaching}</Text>
             </View>
           )}
-        </View>
-      )}
+        </CrossFade>
+      </Reveal>
       <View style={styles.row}>
         <Pressable
           accessibilityRole="button"
@@ -514,7 +622,7 @@ export function Composer({
           <ButtonIcon name="add" size={1.5} color={theme.secondaryTextColor} />
         </Pressable>
         <View style={styles.fieldBox}>
-          <TextInput
+          <Field
             ref={field}
             testID="Tess field"
             nativeID={Platform.OS === 'web' ? undefined : FIELD_NATIVE_ID}
@@ -548,67 +656,118 @@ export function Composer({
               if (placed != null) setPlaced(undefined)
             }}
             onKeyPress={keyPress}
-            style={[styles.field, grown != null && { height: grown }]}
+            style={[styles.field, Platform.OS === 'web' && grown]}
           />
-          {dictating != null && (
-            <View style={styles.wave}>
-              <TessWaveform
-                levels={dictating}
-                height={theme.rem(FIELD_LINE_REM)}
-                color={theme.dangerColor}
-              />
-            </View>
-          )}
+          <View style={styles.wave}>
+            <Reveal still shown={dictating != null}>
+              {dictating != null && (
+                <TessWaveform
+                  levels={dictating}
+                  height={theme.rem(FIELD_LINE_REM)}
+                  color={theme.dangerColor}
+                />
+              )}
+            </Reveal>
+          </View>
         </View>
-        {stoppable ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={lstrings.tess_stop}
-            onPress={() => {
-              if (Date.now() - sentAt.current >= STOP_GUARD_MS) onStop?.()
-            }}
-            style={({ pressed }) => [
-              styles.round,
-              styles.send,
-              pressed && styles.pressed
-            ]}
-          >
-            <ButtonIcon name="stop" size={1.25} color={theme.buttonTextColor} />
-          </Pressable>
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={lstrings.tess_send}
-            accessibilityState={{ disabled: !ready }}
-            disabled={!ready}
-            onPress={send}
-            style={({ pressed }) => [
-              styles.round,
-              styles.send,
-              !ready && styles.disabled,
-              pressed && styles.pressed
-            ]}
-          >
-            <ButtonIcon name="send" size={1.25} color={theme.buttonTextColor} />
-          </Pressable>
-        )}
-        {mic}
-      </View>
-      {error != null && error !== '' && (
-        <Text
-          testID="Tess error"
-          accessibilityLiveRegion="polite"
-          style={styles.error}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            stoppable ? lstrings.tess_stop : lstrings.tess_send
+          }
+          accessibilityState={{ disabled: !stoppable && !ready }}
+          disabled={!stoppable && !ready}
+          onPress={() => {
+            if (!stoppable) send()
+            else if (Date.now() - sentAt.current >= STOP_GUARD_MS) onStop()
+          }}
+          style={({ pressed }) => pressed && styles.pressed}
         >
-          {error}
-        </Text>
-      )}
+          {/* Its icons come and go under a press, which is the button's. */}
+          <Animated.View testID="Tess send" style={[styles.send, dim]}>
+            <CrossFade of={stoppable ? 'stop' : 'send'}>
+              <ButtonIcon
+                name={stoppable ? 'stop' : 'send'}
+                size={1.25}
+                color={theme.buttonTextColor}
+              />
+            </CrossFade>
+          </Animated.View>
+        </Pressable>
+        <MicPlace gap={gap}>{mic}</MicPlace>
+      </View>
+      <Reveal resizes shown={error != null && error !== ''} gapBefore={gap}>
+        <View accessibilityLiveRegion="polite">
+          <CrossFade of={error ?? ''}>
+            <Text testID="Tess error" style={styles.error}>
+              {error}
+            </Text>
+          </CrossFade>
+        </View>
+      </Reveal>
     </View>
+  )
+})
+
+/**
+ * The microphone's place at the end of the row. One there as the composer
+ * opens stands at once. One that comes later, as the server says it can
+ * listen, fades in as its place widens from nothing, and the field gives way
+ * to it; it goes the same way. With Reduce Motion on it only fades, in a
+ * place that is there at once, and that goes once it has faded out.
+ */
+function MicPlace({
+  gap,
+  children
+}: {
+  /** The row's gap before it, which comes and goes with it. */
+  gap: number
+  children: ReactNode
+}): React.ReactElement {
+  const shown = children != null
+  const reduced = useMotionPreference(true)
+  const open = useSharedValue(shown ? 1 : 0)
+  const was = useRef(shown)
+  useLayoutEffect(() => {
+    if (was.current === shown) return
+    was.current = shown
+    const to = shown ? 1 : 0
+    if (!reduced) open.value = withTiming(to, shown ? GROW : NARROW)
+    else if (shown) open.value = to
+    else
+      open.value = withDelay(
+        FADE_OUT_MS,
+        withTiming(to, { duration: 0, reduceMotion: ReduceMotion.Never }),
+        ReduceMotion.Never
+      )
+  }, [open, reduced, shown])
+  const full = gap + useTheme().rem(ROUND_REM)
+  const place = useAnimatedStyle(
+    () => ({
+      width: open.value * full,
+      overflow: open.value === 1 ? 'visible' : 'hidden'
+    }),
+    [full]
+  )
+  return (
+    <Animated.View
+      testID="Tess mic place"
+      style={[{ marginLeft: -gap }, place]}
+    >
+      <View style={{ width: full, paddingLeft: gap }}>
+        <Reveal still shown={shown}>
+          {children}
+        </Reveal>
+      </View>
+    </Animated.View>
   )
 }
 
 // The + is 32 points; its touch target is 44.
 const PLUS_SLOP = 6
+
+/** Send's size, and the microphone's (`TessMicButton`). */
+const ROUND_REM = 3
 
 const FIELD_LINE_REM = 1.375
 const FIELD_PADDING_REM = 0.75
@@ -670,16 +829,15 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center',
     justifyContent: 'center'
   },
-  round: {
-    width: theme.rem(3),
-    height: theme.rem(3),
-    borderRadius: theme.rem(1.5),
+  send: {
+    pointerEvents: 'none',
+    width: theme.rem(ROUND_REM),
+    height: theme.rem(ROUND_REM),
+    borderRadius: theme.rem(ROUND_REM / 2),
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: theme.pillBackground
+    backgroundColor: theme.primaryButtonColor
   },
-  send: { backgroundColor: theme.primaryButtonColor },
-  disabled: { opacity: 0.4 },
   pressed: { opacity: 0.6 },
   fieldBox: { flex: 1 },
   // One line between its padding and borders, and at most six.

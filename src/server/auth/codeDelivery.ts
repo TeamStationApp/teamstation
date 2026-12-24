@@ -1,4 +1,8 @@
-import { mailConfigured, sendSignInCode } from '../email/sendMail'
+import {
+  mailConfigured,
+  sendMergeCode,
+  sendSignInCode
+} from '../email/sendMail'
 import type { SmtpSettings } from '../serverConfig'
 
 /**
@@ -12,6 +16,27 @@ export function accountCodeSender(
   return async (email, code) => {
     if (!mailConfigured(smtp)) throw new Error('Email is not configured')
     await deliverSignInCode(smtp, email, code, undefined, options)
+  }
+}
+
+/**
+ * The account merge's sender. It logs who a code went to and never the code,
+ * mail configured or not: whoever holds it can take the account.
+ */
+export function mergeCodeSender(
+  smtp: SmtpSettings,
+  options: {
+    send?: typeof sendMergeCode
+    logger?: Pick<Console, 'log' | 'error'>
+  } = {}
+): (email: string, code: string) => Promise<void> {
+  const logger = options.logger ?? console
+  return async (email, code) => {
+    if (!mailConfigured(smtp)) throw new Error('Email is not configured')
+    const sent = await (options.send ?? sendMergeCode)(smtp, email, code)
+    logger.log(
+      `merge code sent to ${email}: ${sent.accepted} accepted, id ${sent.messageId}`
+    )
   }
 }
 

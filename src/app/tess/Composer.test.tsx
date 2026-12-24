@@ -4,12 +4,21 @@ import React, { act } from 'react'
 import { Text } from 'react-native'
 
 import {
+  allByTestId,
   byLabel,
   byTestId,
   click,
+  drawnAt,
+  fadeOf,
+  type MotionStage,
+  motionStage,
+  partWay,
   render,
   rerender,
+  revealOf,
+  revealsDrawn,
   settle,
+  stands,
   unmount
 } from '../../test/tessTestKit'
 import {
@@ -142,6 +151,25 @@ async function dropCsvs(names: string[], type = 'text/csv'): Promise<void> {
   await settle()
 }
 
+/**
+ * Checks that the field, told to change height, is drawn at the old one, then
+ * part of the way, and then at the new.
+ */
+async function easesTo(
+  stage: MotionStage,
+  from: number,
+  to: number
+): Promise<void> {
+  const height = (): number => parseFloat(field().style.height)
+  expect(height()).equals(from)
+  await stage.advance(48)
+  expect(height())
+    .greaterThan(Math.min(from, to))
+    .and.lessThan(Math.max(from, to))
+  await stage.advance(300)
+  expect(height()).equals(to)
+}
+
 function chipCount(): number {
   return document.body.querySelectorAll('[data-testid="Tess attachment"]')
     .length
@@ -194,45 +222,64 @@ describe('Composer', function () {
   })
 
   it('is one line, and grows with what it holds to six lines, then scrolls', async function () {
-    const { props } = composer()
-    await render(<Composer {...props} />)
-    expect(field().getAttribute('rows')).equals('1')
-    // jsdom lays nothing out: the field's content is as tall as this says,
-    // its padding (24) and its lines (22 each).
-    let lines = 1
-    Object.defineProperty(field(), 'scrollHeight', {
-      configurable: true,
-      get: () => 24 + 22 * lines
-    })
-    const height = (): string => field().style.height
-    await type('a')
-    expect(height()).equals('48px')
-    lines = 3
-    await type('a\nb\nc')
-    expect(height()).equals('92px')
-    lines = 9
-    await type('a\nb\nc\nd\ne\nf\ng\nh\ni')
-    expect(height(), 'six lines, and it scrolls').equals('158px')
-    lines = 1
-    await key({ key: 'Enter' })
-    expect(field().value).equals('')
-    expect(height()).equals('48px')
+    const stage = await motionStage()
+    try {
+      const { props } = composer()
+      await render(<Composer {...props} />)
+      expect(field().getAttribute('rows')).equals('1')
+      // jsdom lays nothing out: the field's content is as tall as this says,
+      // its padding (24) and its lines (22 each).
+      let lines = 1
+      Object.defineProperty(field(), 'scrollHeight', {
+        configurable: true,
+        get: () => 24 + 22 * lines
+      })
+      await type('a')
+      await stage.advance(300)
+      expect(field().style.height).equals('48px')
+      lines = 3
+      await type('a\nb\nc')
+      await easesTo(stage, 48, 92)
+      // A scroll bar only for more than it grows to.
+      expect(field().style.overflowY).equals('hidden')
+      lines = 9
+      await type('a\nb\nc\nd\ne\nf\ng\nh\ni')
+      // Six lines, and it scrolls.
+      await easesTo(stage, 92, 158)
+      expect(field().style.overflowY).equals('auto')
+      lines = 1
+      await key({ key: 'Enter' })
+      expect(field().value).equals('')
+      await easesTo(stage, 158, 48)
+    } finally {
+      await unmount()
+      stage.restore()
+    }
   })
 
   it('measures its height again when its width changes, as the draft wraps anew', async function () {
-    // What the browser would tell of the field's size, by hand.
+    const stage = await motionStage()
+    // What the browser would tell of the field's size, by hand; what else is
+    // watched (`Reveal`) hears nothing.
     const observed: Array<(entries: unknown[]) => void> = []
     let disconnected = 0
     const realObserver = (globalThis as { ResizeObserver?: unknown })
       .ResizeObserver
     ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
-      constructor(report: (entries: unknown[]) => void) {
-        observed.push(report)
+      private onField = false
+
+      constructor(private readonly report: (entries: unknown[]) => void) {}
+
+      observe(node: unknown): void {
+        if (node !== field()) return
+        this.onField = true
+        observed.push(this.report)
       }
 
-      observe(): void {}
+      unobserve(): void {}
+
       disconnect(): void {
-        disconnected += 1
+        if (this.onField) disconnected += 1
       }
     }
     try {
@@ -244,28 +291,34 @@ describe('Composer', function () {
         get: () => 24 + 22 * lines
       })
       await type('a long draft that wraps')
-      expect(field().style.height).equals('70px')
+      await easesTo(stage, 48, 70)
       expect(observed).length(1)
       const resized = async (width: number): Promise<void> => {
         await act(async () => {
           observed[0]([{ contentRect: { width } }])
         })
       }
-      // Narrower, it wraps to four lines; the same width again measures
-      // nothing new; and a report without an entry is no width.
+      // Narrower, it wraps to four lines, with nothing else drawn again; the
+      // same width again measures nothing new; and a report without an entry
+      // is no width.
       lines = 4
-      await resized(240)
-      expect(field().style.height).equals('114px')
+      expect(
+        await revealsDrawn(async () => {
+          await resized(240)
+        })
+      ).length(0)
+      await easesTo(stage, 70, 114)
       await resized(240)
       await act(async () => {
         observed[0]([])
       })
       lines = 1
       await resized(520)
-      expect(field().style.height).equals('48px')
+      await easesTo(stage, 114, 48)
       await unmount()
       expect(disconnected).equals(1)
     } finally {
+      stage.restore()
       ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver =
         realObserver
     }
@@ -663,7 +716,7 @@ describe('Composer', function () {
     await type('Chart these')
     await attachCsv('scores.pdf', 'application/pdf')
     expect(errors).deep.equals([
-      'Tess reads images, CSV, plain text and Markdown files.'
+      'Tess reads images, CSV, plain text, Markdown and JSON files.'
     ])
     expect(document.body.textContent).not.includes('Attaching…')
     await key({ key: 'Enter' })
@@ -775,7 +828,7 @@ describe('Composer', function () {
     expect(field().selectionStart).equals(5)
     const wave = byTestId('Tess waveform')!
     expect(field().parentElement!.contains(wave)).equals(true)
-    const strip = getComputedStyle(wave.parentElement!)
+    const strip = getComputedStyle(revealOf(wave).parentElement!)
     expect([strip.position, strip.left]).deep.equals(['absolute', '80%'])
     // Typed while it records, the words are the draft's, the line is not.
     await type('Hello world!\n')
@@ -903,9 +956,601 @@ describe('Composer', function () {
       'Tess could not answer. Please try again.'
     )
     const row = (): HTMLElement => byLabel('Send').parentElement!
-    expect(row().lastElementChild).equals(byTestId('mic'))
+    expect(row().lastElementChild!.contains(byTestId('mic'))).equals(true)
     await type('Hello')
-    expect(row().lastElementChild).equals(byTestId('mic'))
+    expect(row().lastElementChild!.contains(byTestId('mic'))).equals(true)
     expect(row().contains(field())).equals(true)
+  })
+})
+
+describe('the error under the field, as it comes and goes', function () {
+  let stage: MotionStage | undefined
+
+  afterEach(async () => {
+    await unmount()
+    stage?.restore()
+    stage = undefined
+  })
+
+  const { props } = composer()
+  const FAILED = 'Tess could not answer. Please try again.'
+  const HEARD = 'Nothing was heard. Hold the microphone while you speak.'
+  /** The box that eases, around the live region and the words on show. */
+  const box = (): HTMLElement =>
+    revealOf(byTestId('Tess error')!.closest('[aria-live]'))
+
+  it('grows in and shrinks away with its words', async function () {
+    stage = await motionStage()
+    await render(<Composer {...props} />)
+    await rerender(<Composer {...props} error={FAILED} />)
+    await stage.advance(48)
+    partWay(box())
+    await stage.advance(300)
+    stands(box())
+    await rerender(<Composer {...props} />)
+    await stage.advance(48)
+    partWay(box())
+    expect(byTestId('Tess error')!.textContent).equals(FAILED)
+    await stage.advance(300)
+    expect(byTestId('Tess error')).equals(null)
+  })
+
+  it('fades one error into the next, in the one live region', async function () {
+    stage = await motionStage()
+    await render(<Composer {...props} error={FAILED} />)
+    const region = byTestId('Tess error')!.closest('[aria-live]')!
+    expect(region.getAttribute('aria-live')).equals('polite')
+    await rerender(<Composer {...props} error={HEARD} />)
+    await stage.advance(16)
+    expect(
+      allByTestId('Tess error')
+        .map(node => `${fadeOf(node)} ${node.textContent}`)
+        .sort()
+    ).deep.equals([`in ${HEARD}`, `out ${FAILED}`])
+    expect(region.textContent).includes(HEARD)
+    stands(box())
+  })
+
+  it('eases to the height of a longer error on a phone too, taking no touch beside it', async function () {
+    let tall = 20
+    stage = await motionStage({
+      phone: true,
+      layout: node =>
+        node.querySelector('[data-testid="Tess error"]') == null
+          ? undefined
+          : { height: tall }
+    })
+    await render(<Composer {...props} error={FAILED} />)
+    await stage.advance(300)
+    expect(drawnAt(box()).height).equals(20)
+    // The room around it lies over the foot of the row above.
+    const through = [box().firstElementChild!, byTestId('Tess error')!]
+    expect(
+      through.map(node => getComputedStyle(node).pointerEvents)
+    ).deep.equals(['none', 'auto'])
+    // The box's own style is inline, where a browser has no `box-none`: as a
+    // phone is given it.
+    const given = Object.entries(box()).find(([name]) =>
+      name.startsWith('__reactProps$')
+    )![1] as { style: { pointerEvents?: string } }
+    expect(given.style.pointerEvents).equals('box-none')
+    tall = 60
+    await rerender(<Composer {...props} error={HEARD} />)
+    expect(drawnAt(box()).height).equals(20)
+    await stage.advance(48)
+    expect(drawnAt(box()).height).greaterThan(20).and.lessThan(60)
+    await stage.advance(300)
+    expect(drawnAt(box()).height).equals(60)
+  })
+
+  it('only fades with Reduce Motion on', async function () {
+    stage = await motionStage({ reduced: true })
+    await render(<Composer {...props} />)
+    await rerender(<Composer {...props} error={FAILED} />)
+    await stage.advance(16)
+    expect(box().style.height).equals('')
+    expect(fadeOf(byTestId('Tess error')!)).equals('in')
+    await rerender(<Composer {...props} />)
+    expect(fadeOf(byTestId('Tess error')!)).equals('out')
+  })
+})
+
+describe('the field and its buttons, as they change', function () {
+  let stage: MotionStage | undefined
+  const proto = window.HTMLTextAreaElement.prototype
+
+  afterEach(async () => {
+    await unmount()
+    stage?.restore()
+    stage = undefined
+    Reflect.deleteProperty(proto, 'scrollHeight')
+    Reflect.deleteProperty(proto, 'scrollTop')
+  })
+
+  /**
+   * Lays every textarea out by the lines it holds, 22 each, and its padding,
+   * and lets it scroll no further than their end, as a browser does.
+   */
+  const byLines = (): void => {
+    const scrolled = new WeakMap<HTMLTextAreaElement, number>()
+    Object.defineProperty(proto, 'scrollTop', {
+      configurable: true,
+      get(this: HTMLTextAreaElement) {
+        const end = this.scrollHeight + 2 - parseFloat(this.style.height)
+        const top = Math.min(scrolled.get(this) ?? 0, Math.max(0, end))
+        scrolled.set(this, top)
+        return top
+      },
+      set(this: HTMLTextAreaElement, top: number) {
+        scrolled.set(this, Math.max(0, top))
+      }
+    })
+    Object.defineProperty(proto, 'scrollHeight', {
+      configurable: true,
+      get(this: HTMLTextAreaElement) {
+        return 24 + 22 * this.value.split('\n').length
+      }
+    })
+  }
+  const height = (): number => parseFloat(field().style.height)
+
+  it('turns to each new height from where it is, however fast the lines come', async function () {
+    stage = await motionStage()
+    byLines()
+    await render(<Composer {...composer().props} />)
+    expect(height()).equals(48)
+    const drawn: number[] = []
+    for (const draft of ['a\nb', 'a\nb\nc', 'a\nb\nc\nd']) {
+      const before = height()
+      await type(draft)
+      // Nothing jumps as a line comes.
+      expect(height()).equals(before)
+      await stage.advance(32)
+      drawn.push(height())
+    }
+    expect(drawn).deep.equals([...drawn].sort((a, b) => a - b))
+    expect(drawn[0]).greaterThan(48)
+    // It keeps up: over two of the three lines are there 32 ms after the last.
+    expect(drawn[2])
+      .greaterThan(48 + 44)
+      .and.lessThan(114)
+    await stage.advance(300)
+    expect(height()).equals(114)
+    // Turned back on its way.
+    await type('')
+    await stage.advance(32)
+    const back = height()
+    expect(back).lessThan(114).and.greaterThan(48)
+    await type('a\nb\nc')
+    expect(height()).equals(back)
+    await stage.advance(300)
+    expect(height()).equals(92)
+  })
+
+  it('keeps the cursor in sight while the field grows to words put in from here', async function () {
+    stage = await motionStage()
+    byLines()
+    const handle = React.createRef<ComposerHandle>()
+    await render(<Composer {...composer().props} handle={handle} />)
+    await type('a')
+    const areas = document.querySelectorAll('textarea').length
+    await act(async () => {
+      handle.current!.edit({ text: 'a\nb\nc\nd', attachments: [], seq: 1 })
+    })
+    // Still one line tall: the last, where the cursor is, is the one shown.
+    expect(height()).equals(48)
+    expect(field().scrollTop).equals(66)
+    expect(document.querySelectorAll('textarea')).length(areas)
+    await stage.advance(300)
+    // Said after the first line: that line stays in sight, not the last.
+    await caret(1)
+    field().scrollTop = 0
+    await act(async () => {
+      handle.current!.insertDictation('and\nmore')
+    })
+    expect(field().value).equals('a and\nmore\nb\nc\nd')
+    expect(field().scrollTop).equals(0)
+    await stage.advance(300)
+    expect(height()).equals(136)
+  })
+
+  /** A draft of this many lines, `a` to a line. */
+  const draftOf = (lines: number): string =>
+    Array.from({ length: lines }, () => 'a').join('\n')
+  /**
+   * Checks that the field, as tall as it is drawn now, shows the line that is
+   * `line`th of what it holds, whole, and is scrolled no further than its end.
+   */
+  const shows = (line: number): void => {
+    const bottom = 24 + 22 * line + 2
+    const top = field().scrollTop
+    expect(top + height(), `line ${line}, foot`).least(bottom)
+    expect(top, `line ${line}, head`).most(bottom - 48)
+  }
+
+  for (const reduced of [false, true])
+    it(`scrolls to words put in at the end of a draft of any length${reduced ? ' with Reduce Motion on' : ''}`, async function () {
+      stage = await motionStage({ reduced })
+      byLines()
+      for (const lines of [1, 3, 5, 6, 8]) {
+        const handle = React.createRef<ComposerHandle>()
+        await render(<Composer {...composer().props} handle={handle} />)
+        const draft = draftOf(lines)
+        await type(draft)
+        await stage.advance(300)
+        // As a browser leaves it: typed to the end, which is in sight.
+        const before = Math.max(0, 24 + 22 * lines + 2 - height())
+        field().scrollTop = before
+        await caret(draft.length)
+        const stood = height()
+        await act(async () => {
+          handle.current!.insertDictation('one\ntwo\nthree\nfour')
+        })
+        expect(field().value).equals(`${draft} one\ntwo\nthree\nfour`)
+        // In the frame that draws them, before the field has grown.
+        if (!reduced) expect(height()).equals(stood)
+        const end = 24 + 22 * (lines + 3) + 2
+        expect(field().scrollTop, `${lines} lines`).equals(end - height())
+        await stage.advance(300)
+        expect(height()).equals(Math.min(158, end))
+        shows(lines + 3)
+        await unmount()
+        document.body.replaceChildren()
+      }
+    })
+
+  it('scrolls to the end of a queued message taken to edit in a field at its most', async function () {
+    stage = await motionStage()
+    byLines()
+    const handle = React.createRef<ComposerHandle>()
+    await render(<Composer {...composer().props} handle={handle} />)
+    await type(draftOf(6))
+    await stage.advance(300)
+    expect(height()).equals(158)
+    const edit = async (lines: number): Promise<void> => {
+      await act(async () => {
+        handle.current!.edit({
+          text: draftOf(lines),
+          attachments: [],
+          seq: lines
+        })
+      })
+      expect(height()).equals(158)
+    }
+    for (const [lines, top] of [
+      [9, 66],
+      [12, 132],
+      // Shorter, though as tall: its end is higher up.
+      [7, 22]
+    ]) {
+      await edit(lines)
+      expect(field().scrollTop).equals(top)
+      shows(lines)
+    }
+    // One that fits is shown from its start.
+    await edit(2)
+    expect(field().scrollTop).equals(0)
+    await stage.advance(300)
+    expect(height()).equals(70)
+  })
+
+  it('leaves a full field where it is for words put in on a line in sight, and scrolls up to one above', async function () {
+    stage = await motionStage()
+    byLines()
+    const handle = React.createRef<ComposerHandle>()
+    await render(<Composer {...composer().props} handle={handle} />)
+    await type(draftOf(10))
+    await stage.advance(300)
+    const say = async (): Promise<void> => {
+      await act(async () => {
+        handle.current!.insertDictation('and')
+      })
+    }
+    // Lines 3 to 8 in sight, and the cursor on the fifth.
+    field().scrollTop = 44
+    await caret(9)
+    await say()
+    expect(field().scrollTop).equals(44)
+    // On the second, above what is shown: that line comes to the top.
+    await caret(3)
+    await say()
+    expect(field().scrollTop).equals(22)
+    shows(2)
+  })
+
+  it('takes its height at once with Reduce Motion on', async function () {
+    stage = await motionStage({ reduced: true })
+    byLines()
+    await render(<Composer {...composer().props} />)
+    await type('a\nb\nc')
+    expect(height()).equals(92)
+    await stage.advance(300)
+    expect(height()).equals(92)
+  })
+
+  it('leaves a phone’s field to size itself', async function () {
+    stage = await motionStage({ phone: true })
+    byLines()
+    await render(<Composer {...composer().props} />)
+    await type('a\nb\nc')
+    await stage.advance(300)
+    expect(field().style.height).equals('')
+  })
+
+  const opacity = (node: HTMLElement): string => {
+    const own = getComputedStyle(node).opacity
+    return own === '' ? '1' : own
+  }
+  /** Send's one circle: it never fades into a copy of itself. */
+  const circle = (): HTMLElement => {
+    const drawn = allByTestId('Tess send')
+    expect(drawn).length(1)
+    expect(fadeOf(drawn[0])).equals(undefined)
+    return drawn[0]
+  }
+  const dim = (): number => Number(opacity(circle()))
+  /** The icons drawn, and how each fades, a fading copy's too. */
+  const icons = (): string[] =>
+    [...document.body.querySelectorAll('*')]
+      .filter(
+        node =>
+          node.childElementCount === 0 &&
+          ['send', 'stop'].includes(node.textContent ?? '')
+      )
+      .map(node => `${node.textContent} ${fadeOf(node)}`)
+      .sort()
+
+  it('eases Send between dimmed and ready, and from Stop to dimmed, in its one circle', async function () {
+    stage = await motionStage()
+    const eased = async (from: number, to: number): Promise<void> => {
+      expect(dim()).equals(from)
+      await stage!.advance(48)
+      expect(dim())
+        .greaterThan(Math.min(from, to))
+        .and.lessThan(Math.max(from, to))
+      await stage!.advance(200)
+      expect(dim()).equals(to)
+    }
+    const { props } = composer({ onStop: () => undefined })
+    await render(<Composer {...props} />)
+    const button = byLabel('Send')
+    const drawn = circle()
+    expect(dim()).equals(0.4)
+    await type('a')
+    await eased(0.4, 1)
+    await type('')
+    await eased(1, 0.4)
+    // The same icon all along: it fades with nothing.
+    expect(icons()).deep.equals(['send undefined'])
+    expect(byLabel('Send')).equals(button)
+    expect(circle()).equals(drawn)
+    await unmount()
+    document.body.replaceChildren()
+    await render(<Composer {...props} busy />)
+    await rerender(<Composer {...props} />)
+    await eased(1, 0.4)
+    expect(icons()).deep.equals(['send in', 'stop out'])
+  })
+
+  it('keeps Send’s circle whole while Stop and Send trade places on it', async function () {
+    stage = await motionStage()
+    const { props } = composer({ busy: true, onStop: () => undefined })
+    await render(<Composer {...props} />)
+    const drawn = circle()
+    const fill = getComputedStyle(drawn).backgroundColor
+    const whole = async (): Promise<void> => {
+      for (let ms = 0; ms <= 208; ms += 16) {
+        expect(circle()).equals(drawn)
+        expect(dim(), `${ms} ms`).equals(1)
+        expect(getComputedStyle(drawn).backgroundColor).equals(fill)
+        await stage!.advance(16)
+      }
+    }
+    // The first letter typed while Tess answers, and that message queued.
+    await type('A')
+    await whole()
+    expect(icons()).deep.equals(['send in', 'stop out'])
+    await key({ key: 'Enter' })
+    expect(byLabel('Stop Tess').contains(drawn)).equals(true)
+    await whole()
+    expect(icons()).includes('stop in').and.includes('send out')
+  })
+
+  it('fades the waveform in and out over the field', async function () {
+    stage = await motionStage()
+    const { props } = composer()
+    await render(<Composer {...props} />)
+    await rerender(<Composer {...props} dictating={levels()} />)
+    await stage.advance(16)
+    expect(fadeOf(byTestId('Tess waveform')!)).equals('in')
+    await rerender(<Composer {...props} />)
+    expect(allByTestId('Tess waveform').map(fadeOf)).deep.equals(['out'])
+  })
+
+  it('widens the microphone’s place from nothing as it fades in, and back', async function () {
+    stage = await motionStage()
+    const { props } = composer()
+    const mic = <Text testID="mic">mic</Text>
+    const place = (): HTMLElement => byTestId('Tess mic place')!
+    const width = (): number => parseFloat(place().style.width)
+    await render(<Composer {...props} />)
+    expect(width()).equals(0)
+    await rerender(<Composer {...props} mic={mic} />)
+    expect(width()).equals(0)
+    await stage.advance(48)
+    expect(width()).greaterThan(0).and.lessThan(56)
+    expect(fadeOf(byTestId('mic')!)).equals('in')
+    await stage.advance(300)
+    // The button and the row's gap before it, which it then stands clear of.
+    expect(width()).equals(56)
+    expect(place().style.overflowX).equals('visible')
+    await rerender(<Composer {...props} />)
+    await stage.advance(48)
+    expect(width()).greaterThan(0).and.lessThan(56)
+    expect(fadeOf(byTestId('mic')!)).equals('out')
+    await stage.advance(300)
+    expect(width()).equals(0)
+    // One there as the composer opens stands.
+    await unmount()
+    document.body.replaceChildren()
+    await render(<Composer {...props} mic={mic} />)
+    expect(width()).equals(56)
+    expect(fadeOf(byTestId('mic')!)).equals(undefined)
+  })
+
+  it('only fades the microphone in with Reduce Motion on', async function () {
+    stage = await motionStage({ reduced: true })
+    const { props } = composer()
+    await render(<Composer {...props} />)
+    await rerender(<Composer {...props} mic={<Text testID="mic">mic</Text>} />)
+    await stage.advance(16)
+    expect(byTestId('Tess mic place')!.style.width).equals('56px')
+    expect(fadeOf(byTestId('mic')!)).equals('in')
+  })
+
+  it('only fades the microphone out with Reduce Motion on, in a place that goes after it', async function () {
+    stage = await motionStage({ reduced: true })
+    const { props } = composer()
+    const mic = <Text testID="mic">mic</Text>
+    const place = (): HTMLElement => byTestId('Tess mic place')!
+    await render(<Composer {...props} mic={mic} />)
+    await rerender(<Composer {...props} />)
+    // The whole of its fade, 120 ms, is in a place that cuts none of it.
+    for (let ms = 0; ms <= 112; ms += 16) {
+      expect(place().style.width, `${ms} ms`).equals('56px')
+      expect(place().style.overflowX).equals('visible')
+      expect(fadeOf(byTestId('mic')!)).equals('out')
+      await stage.advance(16)
+    }
+    await stage.advance(48)
+    expect(place().style.width).equals('0px')
+    // Back before its place has gone, it keeps it.
+    await rerender(<Composer {...props} mic={mic} />)
+    await stage.advance(16)
+    await rerender(<Composer {...props} />)
+    await stage.advance(48)
+    await rerender(<Composer {...props} mic={mic} />)
+    await stage.advance(300)
+    expect(place().style.width).equals('56px')
+  })
+})
+
+describe('the files, the panel and Send, as they change', function () {
+  let stage: MotionStage | undefined
+
+  afterEach(async () => {
+    await unmount()
+    stage?.restore()
+    stage = undefined
+  })
+
+  const file = (name: string): TessAttachmentRef => ({
+    id: name,
+    name,
+    kind: 'csv',
+    described: false
+  })
+  /** The composer, and a way to hold these files in its draft. */
+  const holding = async (): Promise<(names: string[]) => Promise<void>> => {
+    const handle = React.createRef<ComposerHandle>()
+    await render(<Composer {...composer().props} handle={handle} />)
+    return async names => {
+      await act(async () => {
+        handle.current!.edit({
+          text: '',
+          attachments: names.map(file),
+          seq: 1
+        })
+      })
+    }
+  }
+  /** The box that eases the files' whole row, around the row on show. */
+  const files = (): HTMLElement =>
+    revealOf(revealOf(byTestId('Tess attachment')))
+  const panel = (): HTMLElement => revealOf(byTestId('Tess attach panel'))
+  /** How each of an icon's drawings is fading, its fading copy's too. */
+  const fades = (icon: string): Array<string | undefined> =>
+    [...document.body.querySelectorAll('*')]
+      .filter(node => node.childElementCount === 0 && node.textContent === icon)
+      .map(fadeOf)
+
+  it('grows the files in with the first and shrinks them away with the last, one row fading into the next between', async function () {
+    stage = await motionStage()
+    const hold = await holding()
+    await hold(['runs.csv'])
+    await stage.advance(48)
+    partWay(files())
+    await stage.advance(300)
+    stands(files())
+    await hold(['runs.csv', 'hits.csv'])
+    await stage.advance(16)
+    stands(files())
+    expect(
+      allByTestId('Tess attachment')
+        .map(chip => `${chip.textContent} ${fadeOf(chip)}`)
+        .sort()
+    ).deep.equals([
+      'attach_filehits.csvclose in',
+      'attach_fileruns.csvclose in',
+      'attach_fileruns.csvclose out'
+    ])
+    await hold([])
+    await stage.advance(48)
+    partWay(files())
+    expect(files().style.pointerEvents).equals('none')
+    await stage.advance(300)
+    // Only the copy the fade between the two rows left, which a browser takes
+    // away as it ends.
+    expect(allByTestId('Tess attachment').map(fadeOf)).deep.equals(['out'])
+  })
+
+  it('grows the panel in from + and shrinks it away, taking no press as it goes', async function () {
+    stage = await motionStage()
+    await holding()
+    await click(byLabel('Attach a file'))
+    await stage.advance(48)
+    partWay(panel())
+    await stage.advance(300)
+    stands(panel())
+    await click(byLabel('Attach a file'))
+    await stage.advance(48)
+    partWay(panel())
+    expect(panel().style.pointerEvents).equals('none')
+    await stage.advance(300)
+    expect(byTestId('Tess attach panel')).equals(null)
+  })
+
+  it('fades Stop into Send and back in the one button', async function () {
+    stage = await motionStage()
+    const { props } = composer({ busy: true, onStop: () => undefined })
+    await render(<Composer {...props} />)
+    const button = byLabel('Stop Tess')
+    expect(fades('stop')).deep.equals([undefined])
+    await type('A')
+    await stage.advance(16)
+    expect(byLabel('Send')).equals(button)
+    expect(fades('send')).deep.equals(['in'])
+    expect(fades('stop')).deep.equals(['out'])
+    await type('')
+    await stage.advance(16)
+    expect(byLabel('Stop Tess')).equals(button)
+    expect(fades('stop')).includes('in')
+    expect(fades('send')).deep.equals(['out'])
+  })
+
+  it('only fades with Reduce Motion on', async function () {
+    stage = await motionStage({ reduced: true })
+    const hold = await holding()
+    await hold(['runs.csv'])
+    await click(byLabel('Attach a file'))
+    await stage.advance(16)
+    for (const box of [files(), panel()]) {
+      expect(box.style.height).equals('')
+      expect(fadeOf(box.firstElementChild!)).equals('in')
+    }
+    await hold([])
+    await click(byLabel('Attach a file'))
+    for (const id of ['Tess attachment', 'Tess attach panel'])
+      expect(fadeOf(byTestId(id)!)).equals('out')
   })
 })

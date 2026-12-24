@@ -50,6 +50,7 @@ import { locationRoutes } from './routes/location'
 import { manageRoutes } from './routes/manage'
 import { meRoutes } from './routes/me'
 import { mediaRoutes } from './routes/media'
+import { mergeRoutes } from './routes/merges'
 import { narrationRoutes } from './routes/narrations'
 import { nodeAdministrationRoutes } from './routes/nodeAdministration'
 import { nodeSampleVideoRoutes } from './routes/nodeSampleVideo'
@@ -141,7 +142,8 @@ const UNDOCUMENTED = new Set([
   'GET /videos/{videoId}/still',
   'GET /videos/{videoId}/stills/{file}',
   'GET /videos/{videoId}/hls/{file}',
-  'GET /videos/{videoId}/highlights'
+  'GET /videos/{videoId}/highlights',
+  'GET /videos/{videoId}/download/file'
 ])
 
 /**
@@ -266,6 +268,12 @@ describe('the API document', function () {
       ...routesOf(
         accountRoutes(db, { ...media, sendCode: async () => undefined })
       ),
+      ...routesOf(
+        mergeRoutes(db, {
+          sendMergeCode: async () => undefined,
+          sendMerged: async () => undefined
+        })
+      ),
       ...routesOf(apiKeyRoutes(db, { sessionSecret: 'secret' })),
       ...routesOf(pushRoutes(db, { webPushKey: null })),
       ...routesOf(graphqlRoutes({ db, origin: () => 'http://127.0.0.1' })),
@@ -342,6 +350,12 @@ describe('the API document', function () {
       ...routesOf(authRoutes(db, { sendCode: async () => undefined })),
       ...routesOf(
         accountRoutes(db, { ...media, sendCode: async () => undefined })
+      ),
+      ...routesOf(
+        mergeRoutes(db, {
+          sendMergeCode: async () => undefined,
+          sendMerged: async () => undefined
+        })
       ),
       ...routesOf(apiKeyRoutes(db, { sessionSecret: 'secret' })),
       ...routesOf(pushRoutes(db, { webPushKey: null })),
@@ -1062,6 +1076,13 @@ describe('the API document', function () {
     expect(read.properties.plays.items.properties.gumbo.$ref).equals(
       '#/components/schemas/GumboPlay'
     )
+
+    // One play of it, without what is of the whole game.
+    const get = paths['/games/{gameId}/events'].get
+    expect(
+      get.parameters.find((param: { name: string }) => param.name === 'play')
+    ).deep.include({ in: 'query', required: false })
+    expect(read.required).deep.equals(['plays', 'currentPlay', 'lineupsDigest'])
 
     // Every reference names a schema the document has.
     const refs = JSON.stringify(document).match(/#\/components\/schemas\/\w+/g)

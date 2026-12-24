@@ -12,7 +12,11 @@ import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { effectiveAdminIds, requireAdministrator } from '../groups/adminGuard'
 import { MAX_MERGE_DEPTH, peopleOf } from '../openAdds'
-import { assertMergeScoringSafe } from '../scoring/mergeConflicts'
+import {
+  assertMergeScoringSafe,
+  assertMergeStillSafe,
+  lookAtMerge
+} from '../scoring/mergeConflicts'
 import { notifyLiveGamesRenamed } from '../socket/gameChanges'
 import { noteScopeChange } from '../socket/syncRevision'
 import { rowsOfPeople } from '../teams/teamStaff'
@@ -144,11 +148,20 @@ export async function openRowOf(
 export async function closeInto(
   db: Kysely<Database>,
   closing: string,
-  keeping: string
+  keeping: string,
+  options: MergeOptions = {}
 ): Promise<Merge> {
   const nothing: Merge = { closed: false, moved: 0 }
   if (closing === keeping) return nothing
   const merge = async (trx: Transaction<Database>): Promise<Merge> => {
+    const look =
+      options.bounded === true
+        ? await lookAtMerge(
+            trx,
+            (await onePerson(trx, closing)).userIds,
+            (await onePerson(trx, keeping)).userIds
+          )
+        : undefined
     await lockKeys(trx, [
       'creation:parent-graph',
       'node:administration',
@@ -156,6 +169,7 @@ export async function closeInto(
     ])
     await lockBlockPolicy(trx, true)
     if (await closedInto(trx, keeping, closing)) return nothing
+    await options.afterLocks?.(trx)
     const user = await trx
       .selectFrom('users')
       .select(['login_enabled', 'disabled_at', 'merged_into', 'is_admin'])
@@ -262,7 +276,8 @@ export async function closeInto(
       throw conflict(
         'Remove one umpire assignment before merging people assigned to the same game'
       )
-    await assertMergeScoringSafe(trx, closingIds, keepingIds)
+    if (look == null) await assertMergeScoringSafe(trx, closingIds, keepingIds)
+    else await assertMergeStillSafe(trx, closingIds, keepingIds, look)
     await trx
       .selectFrom('users')
       .select('id')
@@ -373,6 +388,22 @@ export async function closeInto(
     )
   }
   return await merge(db as Transaction<Database>)
+}
+
+/** How a merge a request asked for differs from an operator's. */
+export interface MergeOptions {
+  /**
+   * Checks only the games the two people can be in, and most of them before
+   * the locks every scoring post waits for (`lookAtMerge`). Without it, every
+   * game on the node is checked, under the locks.
+   */
+  bounded?: boolean
+  /**
+   * Runs once the locks are held and before anything is checked or written,
+   * in the merge's transaction: to ask again whatever was asked before them,
+   * and to write what must go with the merge. Throwing refuses the merge.
+   */
+  afterLocks?: (trx: Transaction<Database>) => Promise<void>
 }
 
 /** What one `closeInto` did. */
@@ -640,7 +671,10 @@ async function keepSignIns(
       .execute()
 }
 
-/** The teams the closing row follows, followed by the survivor, once each. */
+/**
+ * The teams, seasons and leagues the closing row follows, followed by the
+ * survivor, once each.
+ */
 async function moveFollows(
   db: Kysely<Database>,
   closing: string,
@@ -648,30 +682,18 @@ async function moveFollows(
 ): Promise<void> {
   const follows = await db
     .selectFrom('follows')
-    .select(['group_id', 'created_at'])
-    .where('group_type', '=', 'team')
+    .select(['group_type', 'group_id', 'created_at'])
     .where('user_id', '=', closing)
     .execute()
   if (follows.length === 0) return
   await db
     .insertInto('follows')
-    .values(
-      follows.map(follow => ({
-        user_id: keeping,
-        group_type: 'team' as const,
-        group_id: follow.group_id,
-        created_at: follow.created_at
-      }))
-    )
+    .values(follows.map(follow => ({ ...follow, user_id: keeping })))
     .onConflict(oc =>
       oc.columns(['user_id', 'group_type', 'group_id']).doNothing()
     )
     .execute()
-  await db
-    .deleteFrom('follows')
-    .where('user_id', '=', closing)
-    .where('group_type', '=', 'team')
-    .execute()
+  await db.deleteFrom('follows').where('user_id', '=', closing).execute()
 }
 
 /**

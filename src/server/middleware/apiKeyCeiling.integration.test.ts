@@ -1,15 +1,28 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 
-import { type ApiKeyPermission, asApiKey } from '../../common/apiKeys'
+import {
+  API_KEY_AREAS,
+  type ApiKeyPermission,
+  asApiKey
+} from '../../common/apiKeys'
 import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
+import { type AccountHarness, accountHarness } from '../../test/accountHarness'
 import {
   type GuardianFixture,
   guardianFixture
 } from '../../test/guardianFixture'
+import { jpegBytes, pngBytes } from '../../test/sponsorMedia'
 import { hashToken, makeToken } from '../auth/tokens'
 import { apiKeyRoutes } from '../routes/apiKeys'
+import { followRoutes } from '../routes/follows'
+import { liveRoutes } from '../routes/live'
+import { sponsorRoutes } from '../routes/sponsors'
 import { timeRoutes } from '../routes/time'
 
 /**
@@ -25,11 +38,14 @@ describe('the API key ceiling', function () {
 
   let f: GuardianFixture
   let machineToken = ''
+  const uploads = mkdtempSync(join(tmpdir(), 'ceiling-uploads-'))
 
   before(async function () {
-    f = await guardianFixture(undefined, undefined, (app, { db }) => {
+    f = await guardianFixture(undefined, undefined, (app, { db, media }) => {
       app.use('/api/v1', apiKeyRoutes(db, { sessionSecret: 'ceiling-test' }))
       app.use('/api/v1', timeRoutes())
+      app.use('/api/v1', followRoutes(db, media))
+      app.use('/api/v1', sponsorRoutes(db, media, { uploadsDir: uploads }))
     })
     machineToken = makeToken()
     await f.h.db
@@ -45,6 +61,7 @@ describe('the API key ceiling', function () {
 
   after(async function () {
     await f?.h.close()
+    rmSync(uploads, { recursive: true, force: true })
   })
 
   const keyFor = async (
@@ -172,6 +189,266 @@ describe('the API key ceiling', function () {
     expect(outside.status).equals(403)
   })
 
+  it('manages people with people write, and only lists them with read', async function () {
+    const reader = await keyFor(101, ['people:read'])
+    const page = `/manage/team/${f.teamA}`
+    expect(await status('GET', page, reader)).equals(200)
+    expect(await status('GET', `/leagues/${f.leagueA}/people`, reader)).equals(
+      200
+    )
+    const scorekeeper = `${page}/people/${userIdOfGumbo(210)}/roles/scorekeeper`
+    await refusal('PUT', scorekeeper, reader)
+    const writer = await keyFor(101, ['people:write'])
+    expect(await status('PUT', scorekeeper, writer)).within(200, 204)
+    const held = await f.h.db
+      .selectFrom('scope_roles')
+      .select('role')
+      .where('user_id', '=', userIdOfGumbo(210))
+      .where('scope_id', '=', f.teamA)
+      .execute()
+    expect(held.map(row => row.role)).includes('scorekeeper')
+    expect(await status('DELETE', scorekeeper, writer)).within(200, 204)
+    // Ichiro coaches the team, and his key can run no league.
+    const coach = await keyFor(104, ['people:write'])
+    const league = `/manage/league/${f.leagueA}`
+    expect(await status('GET', league, coach)).equals(
+      await status('GET', league, 104)
+    )
+    expect(await status('GET', league, coach)).not.equals(200)
+  })
+
+  it('claims a venue and renames its field with venue write', async function () {
+    await f.h.db
+      .insertInto('venues')
+      .values({
+        id: 'ven_ceiling',
+        google_place_id: 'place-ceiling',
+        name: 'Example Park',
+        latitude: 40.03,
+        longitude: -75.2,
+        timezone: 'America/New_York'
+      })
+      .execute()
+    const reader = await keyFor(101, ['venue:read'])
+    const claim = { leagueId: f.leagueA }
+    expect(await status('GET', '/venues/ven_ceiling', reader)).equals(200)
+    await refusal('POST', '/venues/ven_ceiling/claims', reader, claim)
+    const writer = await keyFor(101, ['venue:write'])
+    const claimed = await f.h.request(
+      'POST',
+      '/venues/ven_ceiling/claims',
+      claim,
+      writer
+    )
+    expect(claimed.status, await claimed.clone().text()).equals(201)
+    interface Venue {
+      claims: Array<{ leagueName: string }>
+      fields: Array<{ id: string; name: string }>
+    }
+    const venue = (await claimed.json()) as Venue
+    expect(venue.claims.map(each => each.leagueName)).deep.equals([
+      'Demo League A'
+    ])
+    // Its Main field keeps its name while the claim is pending; one added
+    // beside it does not.
+    const adding = { name: 'Field 2', sizes: ['50/70'] }
+    await refusal('POST', '/venues/ven_ceiling/fields', reader, adding)
+    const added = await f.h.request(
+      'POST',
+      '/venues/ven_ceiling/fields',
+      adding,
+      writer
+    )
+    expect(added.status, await added.clone().text()).equals(201)
+    const second = ((await added.json()) as Venue).fields.find(
+      each => each.name === 'Field 2'
+    )
+    const field = `/venues/ven_ceiling/fields/${second?.id ?? ''}`
+    await refusal('PUT', field, reader, { name: 'North field' })
+    const renamed = await f.h.request(
+      'PUT',
+      field,
+      { name: 'North field' },
+      writer
+    )
+    expect(renamed.status, await renamed.clone().text()).equals(200)
+    const after = (await (
+      await f.h.request('GET', '/venues/ven_ceiling', undefined, reader)
+    ).json()) as Venue
+    expect(after.fields.map(each => each.name)).includes('North field')
+    expect(after.fields.map(each => each.name)).not.includes('Field 2')
+  })
+
+  it('flags a season’s team as exhibition with season write', async function () {
+    const path = `/seasons/${f.seasonA}/memberships/${f.teamA}`
+    await refusal('PUT', path, await keyFor(101, ['season:read']), {
+      exhibition: true
+    })
+    const writer = await keyFor(101, ['season:write'])
+    const flagged = await f.h.request('PUT', path, { exhibition: true }, writer)
+    expect(flagged.status, await flagged.clone().text()).equals(200)
+    const row = await f.h.db
+      .selectFrom('season_team_flags')
+      .select('exhibition')
+      .where('season_id', '=', f.seasonA)
+      .where('team_id', '=', f.teamA)
+      .executeTakeFirstOrThrow()
+    expect(row.exhibition).equals(true)
+  })
+
+  it('reads a recording with video read, and deletes it only with write', async function () {
+    const video = f.games[1].videoId
+    const reader = await keyFor(101, ['video:read'])
+    expect(await status('GET', `/videos/${video}/highlights`, reader)).equals(
+      200
+    )
+    expect(await status('GET', '/live', reader)).equals(200)
+    expect(
+      await status('GET', `/players/${userIdOfGumbo(201)}/highlights`, reader)
+    ).equals(200)
+    await refusal('DELETE', `/videos/${video}`, reader)
+    const writer = await keyFor(101, ['video:write'])
+    expect(await status('DELETE', `/videos/${video}`, writer)).within(200, 204)
+    expect(await status('GET', `/videos/${video}/highlights`, reader)).equals(
+      404
+    )
+  })
+
+  it('adds, changes and removes a sponsor row with sponsor write', async function () {
+    const league = `/leagues/${f.leagueA}/sponsors`
+    const reader = await keyFor(101, ['sponsor:read'])
+    expect(await status('GET', league, reader)).equals(200)
+    const writer = await keyFor(101, ['sponsor:write'])
+    const upload = async (
+      purpose: string,
+      bytes: Uint8Array,
+      token: string
+    ): Promise<Response> =>
+      await fetch(`${f.h.origin}/api/v1${league}/media?purpose=${purpose}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/octet-stream'
+        },
+        body: new Uint8Array(bytes)
+      })
+    expect((await upload('rowLogo', pngBytes(128, 128), reader)).status).equals(
+      403
+    )
+    const kept = async (
+      purpose: string,
+      bytes: Uint8Array
+    ): Promise<string> => {
+      const answer = await upload(purpose, bytes, writer)
+      expect(answer.status, await answer.clone().text()).equals(201)
+      return ((await answer.json()) as { mediaId: string }).mediaId
+    }
+    const row = {
+      logoMediaId: await kept('rowLogo', pngBytes(128, 128)),
+      backgroundMediaId: await kept('rowBackground', jpegBytes(1200, 200)),
+      title: 'Harbor Hardware',
+      message: 'Ten percent off for league families.',
+      url: 'https://harbor.example.test/league',
+      textColor: 'white',
+      startsAt: new Date(Date.now() + 7 * 24 * 3_600_000).toISOString()
+    }
+    await refusal('POST', `${league}/rows`, reader, row)
+    const placements = async (
+      answer: Response
+    ): Promise<Array<{ id: string; title: string }>> => {
+      expect(answer.status, await answer.clone().text()).within(200, 201)
+      return (
+        (await answer.json()) as {
+          placements: Array<{ id: string; title: string }>
+        }
+      ).placements
+    }
+    const [placed] = await placements(
+      await f.h.request('POST', `${league}/rows`, row, writer)
+    )
+    expect(placed.title).equals('Harbor Hardware')
+    const path = `/sponsors/rows/${placed.id}`
+    await refusal('PATCH', path, reader, { title: 'Harbor Tools' })
+    const [changed] = await placements(
+      await f.h.request('PATCH', path, { title: 'Harbor Tools' }, writer)
+    )
+    expect(changed.title).equals('Harbor Tools')
+    await refusal('DELETE', path, reader)
+    expect(await status('DELETE', path, writer)).within(200, 204)
+    expect(
+      await placements(await f.h.request('GET', league, undefined, reader))
+    ).deep.equals([])
+  })
+
+  it('follows and unfollows a team with social write', async function () {
+    const following = async (token: string): Promise<string[]> =>
+      (
+        await f.h.db
+          .selectFrom('follows')
+          .select('group_id')
+          .where('user_id', '=', userIdOfGumbo(101))
+          .execute()
+          .then(async rows => {
+            expect(await status('GET', '/me/team-follows', token)).equals(200)
+            return rows
+          })
+      ).map(row => row.group_id)
+    const reader = await keyFor(101, ['social:read'])
+    const writer = await keyFor(101, ['social:write'])
+    const path = `/teams/${f.rookies}/follow`
+    expect(await status('GET', '/me/notifications', reader)).equals(200)
+    await refusal('PUT', path, reader)
+    expect(await status('PUT', path, writer)).equals(200)
+    expect(await following(reader)).includes(f.rookies)
+    await refusal('DELETE', path, reader)
+    expect(await status('DELETE', path, writer)).equals(200)
+    expect(await following(reader)).not.includes(f.rookies)
+  })
+
+  it('refuses a key with every permission what no key may do', async function () {
+    const all = API_KEY_AREAS.map(area => `${area}:write` as const)
+    const key = await keyFor(101, all)
+    for (const [method, path] of [
+      ['GET', '/auth/me'],
+      ['GET', '/oauth/approvals/oap_1'],
+      ['GET', '/join/CODE1'],
+      ['DELETE', '/me/account'],
+      ['PUT', '/me/account/password'],
+      ['PUT', '/me/account/age'],
+      ['POST', '/me/api-keys'],
+      ['PUT', `/people/${userIdOfGumbo(201)}/age`],
+      ['PUT', `/manage/league/${f.leagueA}/safesport`],
+      ['POST', `/teams/${f.teamA}/players/${userIdOfGumbo(201)}/guardians`],
+      ['POST', '/relationship-requests'],
+      ['GET', '/chat/conversations'],
+      ['POST', '/chat/conversations/cnv_1/messages'],
+      ['GET', '/admin/chat/reports'],
+      ['GET', '/users'],
+      ['GET', '/node/settings'],
+      ['POST', '/analytics/events'],
+      ['GET', '/push/web-key'],
+      ['GET', '/me/push-registrations'],
+      ['GET', '/me/builds'],
+      ['GET', '/device-event-control/key'],
+      ['POST', '/director/events'],
+      ['POST', '/me/tess/messages']
+    ])
+      await refusal(method, path, key, method === 'GET' ? undefined : {})
+    // And it reads no more than its owner does.
+    const coach = await keyFor(104, all)
+    for (const path of [
+      `/teams/${f.rookies}/stats`,
+      `/manage/team/${f.rookies}`,
+      `/leagues/${f.leagueA}/sponsors`
+    ]) {
+      const signedIn = await f.h.request('GET', path, undefined, 104)
+      const withKey = await f.h.request('GET', path, undefined, coach)
+      expect(signedIn.status, path).within(403, 404)
+      expect(withKey.status, path).equals(signedIn.status)
+      expect(await withKey.text(), path).equals(await signedIn.text())
+    }
+  })
+
   it('lets any read through to GraphQL, and only a read', async function () {
     const reader = await keyFor(101, ['umpire:read'])
     const query = await f.h.request(
@@ -194,5 +471,126 @@ describe('the API key ceiling', function () {
     expect(await status('GET', `/teams/${f.teamA}/games`, machineToken)).equals(
       200
     )
+  })
+})
+
+/**
+ * A stream key's whole life with an API key. The larger fixture serves with
+ * live streaming switched off, so this has a server of its own.
+ */
+describe('the API key ceiling on a live stream', function () {
+  this.timeout(120000)
+
+  let h: AccountHarness
+  before(async function () {
+    h = await accountHarness(undefined, undefined, undefined, (app, { db }) => {
+      app.use('/api/v1', apiKeyRoutes(db, { sessionSecret: 'ceiling-test' }))
+      app.use(
+        '/api/v1',
+        liveRoutes(db, {
+          live: {
+            enabled: true,
+            bindHost: '127.0.0.1',
+            port: 1936,
+            app: 'live',
+            segmentSeconds: 4,
+            freeDiskFloorGb: 1
+          },
+          sessionSecret: 'k'.repeat(32),
+          host: 'live.example.test',
+          space: {
+            endpoint: '',
+            region: '',
+            bucket: '',
+            accessKeyId: '',
+            secretAccessKey: '',
+            pathStyle: false
+          },
+          mediaRoot: tmpdir(),
+          uploadsDir: tmpdir()
+        })
+      )
+    })
+    await h.db
+      .updateTable('memberships')
+      .set({ role: 'manager' })
+      .where('team_id', '=', 'tem_account')
+      .execute()
+    await h.db
+      .insertInto('teams')
+      .values({ id: 'tem_visitors', name: 'Demo Visitors' })
+      .execute()
+    await h.db
+      .insertInto('games')
+      .values({
+        id: 'gam_live',
+        home_team_id: 'tem_account',
+        away_team_id: 'tem_visitors',
+        start_at: new Date()
+      })
+      .execute()
+  })
+  after(async function () {
+    await h?.close()
+  })
+
+  it('makes, lists, reveals, rotates, revokes and ends a stream key with live write', async function () {
+    const keyFor = async (permission: ApiKeyPermission): Promise<string> =>
+      asApiKey(
+        await (
+          await h.request('POST', '/me/api-keys', {
+            name: permission,
+            permissions: [permission]
+          })
+        ).json()
+      ).secret ?? ''
+    const reader = await keyFor('live:read')
+    const writer = await keyFor('live:write')
+    const streams = '/games/gam_live/live-streams'
+    const refused = async (method: string, path: string): Promise<void> => {
+      expect(
+        (await h.request(method, path, {}, reader)).status,
+        `${method} with read`
+      ).equals(403)
+    }
+    const answer = async (
+      method: string,
+      path: string
+    ): Promise<{ id: string; url?: string }> => {
+      const response = await h.request(method, path, {}, writer)
+      expect(response.status, `${method} ${path}`).within(200, 201)
+      return (await response.json()) as { id: string; url?: string }
+    }
+    await refused('POST', streams)
+    const made = await answer('POST', streams)
+    // Compared, never printed: the address holds the stream key.
+    expect(made.url?.startsWith('rtmp://live.example.test:')).equals(true)
+
+    const listed = await h.request('GET', streams, undefined, reader)
+    expect(listed.status).equals(200)
+    const { mine } = (await listed.json()) as {
+      mine: Array<{ id: string; url?: string }>
+    }
+    expect(mine.map(each => each.id)).deep.equals([made.id])
+    expect(mine[0].url).equals(undefined)
+
+    const one = `${streams}/${made.id}`
+    await refused('POST', `${one}/reveal`)
+    expect((await answer('POST', `${one}/reveal`)).url === made.url).equals(
+      true
+    )
+    await refused('POST', `${one}/rotate`)
+    const rotated = await answer('POST', `${one}/rotate`)
+    expect(rotated.url != null && rotated.url !== made.url).equals(true)
+
+    for (const last of ['revoke', 'end']) {
+      const stream = await answer('POST', streams)
+      const path = `${streams}/${stream.id}/${last}`
+      await refused('POST', path)
+      expect((await h.request('POST', path, {}, writer)).status, last).within(
+        200,
+        204
+      )
+    }
   })
 })

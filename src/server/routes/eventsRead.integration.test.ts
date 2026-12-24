@@ -414,6 +414,163 @@ describe('reading a game without taking its row', function () {
     }
   })
 
+  describe('asked for one play', function () {
+    const batter = { id: admin.userId, fullName: 'Read Tester' }
+    const atBat = (index: number): Record<string, unknown> => ({
+      ...play(index),
+      matchup: { batter },
+      // As long as a scored play of a real game.
+      playEvents: Array.from({ length: 6 }, (_, at) => ({
+        index: at,
+        isPitch: true,
+        details: { description: 'x'.repeat(1500) }
+      }))
+    })
+    /** A game with `finished` plays stored and the next at-bat under way. */
+    const scored = async (id: string, finished: number): Promise<string> => {
+      await newGame(id)
+      const response = await fetch(`${base}/games/${id}/events`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${TOKEN}`,
+          'content-type': 'application/json',
+          [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+        },
+        body: JSON.stringify({
+          mode: 'live',
+          source: { system: 'teamstation' },
+          scoringBase: null,
+          scoringMutation: { at: 1, id, revision: 0, frontier: finished },
+          plays: Array.from({ length: finished }, (_, at) => atBat(at)),
+          currentPlay: {
+            ...atBat(finished),
+            about: {
+              atBatIndex: finished,
+              inning: 1,
+              halfInning: 'top',
+              isComplete: false
+            }
+          }
+        })
+      })
+      expect(response.status, await response.text()).equals(200)
+      return id
+    }
+    /** What a read answers, with the rows and characters it read for it. */
+    const measured = async (
+      path: string
+    ): Promise<{
+      status: number
+      body: Record<string, any>
+      rows: number
+      chars: number
+    }> => {
+      const tally = { rows: 0, chars: 0 }
+      const watched = db.withPlugin({
+        transformQuery: ({ node }) => node,
+        transformResult: async ({ result }) => {
+          tally.rows += result.rows.length
+          tally.chars += JSON.stringify(result.rows).length
+          return result
+        }
+      })
+      const app = express()
+      app.use(withActor(watched))
+      app.use('/api/v1', eventRoutes(watched))
+      app.use(errorHandler)
+      const listening = app.listen(0, '127.0.0.1')
+      await new Promise<void>(resolve => listening.once('listening', resolve))
+      try {
+        const { port } = listening.address() as AddressInfo
+        const response = await fetch(
+          `http://127.0.0.1:${port}/api/v1/games/${path}`,
+          {
+            headers: {
+              authorization: `Bearer ${TOKEN}`,
+              [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+            }
+          }
+        )
+        const body = (await response.json()) as Record<string, any>
+        return { status: response.status, body, ...tally }
+      } finally {
+        listening.close()
+      }
+    }
+
+    it('answers what the next post follows on from, as the whole read does, and reads no more in a long game', async function () {
+      const short = await scored('gam_read_play_short', 3)
+      const long = await scored('gam_read_play_long', 60)
+      const whole = await measured(`${long}/events`)
+      expect(whole.status).equals(200)
+      expect(whole.body.plays).length(60)
+      const last = await measured(`${long}/events?play=last`)
+      expect(last.status).equals(200)
+      const {
+        scoringMutation,
+        generation,
+        lineupsDigest,
+        currentPlay,
+        halves
+      } = whole.body
+      expect(scoringMutation.id).equals(long)
+      expect(currentPlay.about.atBatIndex).equals(60)
+      expect(last.body).deep.equals({
+        scoringMutation,
+        generation,
+        lineupsDigest,
+        currentPlay,
+        halves,
+        plays: [whole.body.plays[59]],
+        ...(whole.body.readerNames == null
+          ? {}
+          : { readerNames: whole.body.readerNames })
+      })
+
+      const early = await measured(`${short}/events?play=last`)
+      expect(last.rows).equals(early.rows)
+      // An index or two more digits, and no play's worth.
+      expect(Math.abs(last.chars - early.chars)).lessThan(200)
+      expect(whole.chars).greaterThan(last.chars * 10)
+    })
+
+    it('answers the play at an index, or none, and refuses anything else', async function () {
+      const id = await scored('gam_read_play_index', 3)
+      const whole = await measured(`${id}/events`)
+      const first = await measured(`${id}/events?play=0`)
+      expect(first.body.plays).deep.equals([whole.body.plays[0]])
+      expect(first.body.currentPlay).deep.equals(whole.body.currentPlay)
+      const none = await measured(`${id}/events?play=40`)
+      expect(none.status).equals(200)
+      expect(none.body.plays).deep.equals([])
+      expect(none.body.currentPlay).deep.equals(whole.body.currentPlay)
+      for (const play of ['', 'first', '-1', '1.5', '1&play=2'])
+        expect((await measured(`${id}/events?play=${play}`)).status).equals(400)
+      expect((await measured('gam_none/events?play=last')).status).equals(404)
+    })
+
+    it('answers a game with no play as the whole read does, its pregame at-bat among it', async function () {
+      const id = await newGame('gam_read_play_none')
+      const pregame = {
+        version: 1,
+        actions: [],
+        setup: { teams: {}, players: {} }
+      }
+      for (const kept of [null, pregame]) {
+        await db
+          .updateTable('games')
+          .set({ pregame: kept == null ? null : JSON.stringify(kept) })
+          .where('id', '=', id)
+          .execute()
+        const whole = await measured(`${id}/events`)
+        const last = await measured(`${id}/events?play=last`)
+        expect(last.status).equals(200)
+        for (const key of ['currentPlay', 'plays', 'lineupsDigest'])
+          expect(last.body[key], key).deep.equals(whole.body[key])
+      }
+    })
+  })
+
   it('says a missing game is not found', async function () {
     let status: unknown
     await eventTagsNeedRepair(db, 'gam_read_missing').catch(

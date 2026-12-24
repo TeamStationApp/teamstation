@@ -44,6 +44,7 @@ function recordingJobs(
     startChatAttachmentPurge: job('startChatAttachmentPurge'),
     startChatReconciler: job('startChatReconciler'),
     startRosterBumpPrune: job('startRosterBumpPrune'),
+    startTessClearing: job('startTessClearing'),
     startSponsorSweeps: () => {
       ran.push('startSponsorSweeps')
       return child('sponsorSweeps', ran)
@@ -81,6 +82,7 @@ describe('startBackgroundJobs', function () {
       'startChatAttachmentPurge',
       'startChatReconciler',
       'startRosterBumpPrune',
+      'startTessClearing',
       'startSponsorSweeps',
       'startPushSender',
       'startStatsBuilder'
@@ -110,6 +112,7 @@ describe('startBackgroundJobs', function () {
       'startChatAttachmentPurge',
       'startChatReconciler',
       'startRosterBumpPrune',
+      'startTessClearing',
       'startSponsorSweeps',
       'startPushSender',
       'startStatsBuilder'

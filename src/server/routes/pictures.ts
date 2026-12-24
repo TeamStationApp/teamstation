@@ -2,7 +2,7 @@ import { Router } from 'express'
 import type { Kysely } from 'kysely'
 
 import { badRequest, unauthorized } from '../../common/errors'
-import { isMachine } from '../auth/sessions'
+import { isApiToken } from '../auth/sessions'
 import type { Database } from '../db/database'
 import {
   availablePictures,
@@ -38,7 +38,7 @@ export function pictureRoutes(
     requireActor,
     withAsync(async (req, res) => {
       const actor = req.actor
-      if (actor == null || isMachine(actor)) throw unauthorized()
+      if (actor == null || isApiToken(actor)) throw unauthorized()
       await choose(actor.userId, req.body?.catalogId)
       res.json({ ok: true })
     })

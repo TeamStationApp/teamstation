@@ -112,6 +112,15 @@ Object.defineProperty(
   {
     configurable: true,
     get() {
+      // A view watched only by a border-box observer takes layouts too.
+      if (
+        this.__testLayoutHandler == null &&
+        (borderBoxObservers.get(this)?.size ?? 0) > 0
+      )
+        return event => {
+          const { width, height } = event.nativeEvent.layout
+          reportBorderBox(this, { width, height })
+        }
       return this.__testLayoutHandler
     },
     set(handler) {

@@ -1,7 +1,8 @@
-import React from 'react'
+import React, { useRef } from 'react'
 import { Text, View } from 'react-native'
 
 import { Icon } from '../components/Icon'
+import { Reveal } from '../components/Reveal'
 import { lstrings, sprintf } from '../locales/strings'
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -11,19 +12,54 @@ import { TessThinking } from './TessThinking'
 import type {
   TessAttachmentRef,
   TessChange,
-  TessMessage as Message
+  TessMessage as Message,
+  TessStep
 } from './tessTypes'
 import type { TessLive } from './useTess'
 
+/** The user's words, in a bubble on the right, with the files they attached. */
+export function TessUserMessage({
+  message
+}: {
+  message: Message
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  return (
+    <View testID="Tess user message" style={styles.user}>
+      {message.attachments.length > 0 && (
+        <View style={styles.chips}>
+          {message.attachments.map(attachment => (
+            <AttachmentChip key={attachment.id} attachment={attachment} />
+          ))}
+        </View>
+      )}
+      {message.text !== '' && (
+        <View style={styles.bubble}>
+          <Text selectable style={styles.userText}>
+            {message.text}
+          </Text>
+        </View>
+      )}
+    </View>
+  )
+}
+
+const NO_STEPS: readonly TessStep[] = []
+
 /**
- * One message: the user's words in a bubble on the right with the files they
- * attached, or Tess's reply on the left, under a row for her thinking and
- * her steps when she took any. The last reply of a turn shows the changes
- * every reply of that turn proposed, as one batch (`ChangeBatch`). A reply
- * the person stopped ends with "Stopped", in italics.
+ * Tess's reply, on the left, under a row for her thinking and her steps when
+ * she took any. While she works on it (`live`) that row is open and her text
+ * is drawn as Markdown each time it grows; the stored reply then takes the
+ * live one's place in the same view, and what differs changes from there. The
+ * last reply of a turn shows the changes every reply of that turn proposed,
+ * as one batch (`ChangeBatch`). A reply the person stopped ends with
+ * "Stopped", in italics, and so does one whose words were not kept, because
+ * she had read a chat, with a note of that. Each of these grows in as it
+ * comes to a reply already on show, and shrinks away as it goes.
  */
-export function TessMessage({
+export function TessReply({
   message,
+  live,
   changes = [],
   retryAt,
   onNavigate,
@@ -31,8 +67,11 @@ export function TessMessage({
   holdDisabled = false,
   thoughtSeconds
 }: {
-  message: Message
-  /** The turn's changes, on its last reply; none on any other message. */
+  /** The stored reply; none while she still works on it. */
+  message?: Message
+  /** The reply as far as she has told it. */
+  live?: TessLive
+  /** The turn's changes, on its last reply; none on any other. */
   changes?: TessChange[]
   retryAt?: ReadonlyMap<string, number>
   onNavigate: (path: string) => void
@@ -42,75 +81,54 @@ export function TessMessage({
   /** How long she thought on this reply, when the chat saw her do it. */
   thoughtSeconds?: number
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
-  if (message.role === 'user')
-    return (
-      <View testID="Tess user message" style={styles.user}>
-        {message.attachments.length > 0 && (
-          <View style={styles.chips}>
-            {message.attachments.map(attachment => (
-              <AttachmentChip key={attachment.id} attachment={attachment} />
-            ))}
-          </View>
-        )}
-        {message.text !== '' && (
-          <View style={styles.bubble}>
-            <Text selectable style={styles.userText}>
-              {message.text}
-            </Text>
-          </View>
-        )}
-      </View>
-    )
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const working = live != null
+  // Her text grows only while she tells it: a reply from history stands. The
+  // stored reply that takes the live one's place keeps its view.
+  const told = useRef(working)
+  const { thinking, steps = NO_STEPS, text = '' } = live ?? message ?? {}
+  const gap = theme.rem(theme.spaceSmRem)
   return (
-    <View testID="Tess reply" style={styles.reply}>
-      {(message.thinking != null || (message.steps ?? []).length > 0) && (
+    <View
+      testID={working ? 'Tess live reply' : 'Tess reply'}
+      style={styles.reply}
+    >
+      <Reveal
+        shown={working || thinking != null || steps.length > 0}
+        gapAfter={gap}
+      >
         <TessThinking
-          thinking={message.thinking}
-          steps={message.steps}
+          live={working}
+          thinking={thinking}
+          steps={steps}
           seconds={thoughtSeconds}
         />
-      )}
-      {message.text !== '' && (
-        <TessMarkdown text={message.text} onNavigate={onNavigate} />
-      )}
-      {changes.length > 0 && (
+      </Reveal>
+      <Reveal shown={text.trim() !== ''} resizes={told.current} gapBefore={gap}>
+        <View testID={working ? 'Tess live text' : undefined}>
+          <TessMarkdown text={text} onNavigate={onNavigate} />
+        </View>
+      </Reveal>
+      <Reveal shown={changes.length > 0} gapBefore={gap}>
         <ChangeBatch
           changes={changes}
           retryAt={retryAt}
           onConfirmAll={onConfirmAll}
           holdDisabled={holdDisabled}
+          onNavigate={onNavigate}
         />
-      )}
-      {message.stopped === true && (
+      </Reveal>
+      <Reveal shown={message?.notKept === true} gapBefore={gap}>
+        <Text testID="Tess not kept" style={styles.stopped}>
+          {lstrings.tess_not_kept}
+        </Text>
+      </Reveal>
+      <Reveal shown={message?.stopped === true} gapBefore={gap}>
         <Text testID="Tess stopped" style={styles.stopped}>
           {lstrings.tess_stopped}
         </Text>
-      )}
-    </View>
-  )
-}
-
-/**
- * The reply Tess is working on: her thinking and her steps, open, and her
- * text as it arrives, drawn as Markdown each time it grows.
- */
-export function TessLiveReply({
-  live,
-  onNavigate
-}: {
-  live: TessLive
-  onNavigate: (path: string) => void
-}): React.ReactElement {
-  const styles = getStyles(useTheme())
-  return (
-    <View testID="Tess live reply" style={styles.reply}>
-      <TessThinking live thinking={live.thinking} steps={live.steps} />
-      {live.text.trim() !== '' && (
-        <View testID="Tess live text">
-          <TessMarkdown text={live.text} onNavigate={onNavigate} />
-        </View>
-      )}
+      </Reveal>
     </View>
   )
 }

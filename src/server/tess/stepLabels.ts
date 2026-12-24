@@ -6,11 +6,15 @@ import { checkApiRequest } from './denyList'
  * and the API document's summary of the route she reads, "Preparing a
  * change for you to confirm", or why she may not. A label is the server's
  * own words, never the call's path, query or body, so it names no id and no
- * value the person did not see.
+ * value the person did not see. A call whose input was not kept, after a
+ * chat was read, has the general words for its tool. The app names the chat
+ * that was read, by the step's `conversationId`.
  */
 
 export const READING_API = 'Reading the API'
 export const PREPARING_CHANGE = 'Preparing a change for you to confirm'
+export const LISTING_CHATS = 'Reading your list of chats'
+export const READING_CHAT = 'Reading a chat'
 export const QUERYING = 'Querying TeamStation'
 export const NO_SUCH_TOOL = 'Not allowed: there is no such tool.'
 
@@ -92,6 +96,9 @@ export function stepLabel(call: { name: string; input: unknown }): string {
       : readingLabel(checked.path)
   }
   if (call.name === 'graphql_query') return QUERYING
+  if (call.name === 'chat_list') return LISTING_CHATS
+  if (call.name === 'chat_read') return READING_CHAT
+  if (call.name === 'chat_change') return PREPARING_CHANGE
   if (call.name === 'confirmChange') {
     if (
       typeof input.path === 'string' &&

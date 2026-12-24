@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 
 import { lstrings } from '../locales/strings'
@@ -11,13 +11,14 @@ export const RICH_PREVIEW_HEIGHT = 220
 
 /**
  * A table or chart in a reply, as a card. The frame takes no touches, so a
- * tap anywhere on the card opens the viewer.
+ * tap anywhere on the card opens the viewer, which grows from it.
  */
 export function RichBlock({ html }: { html: string }): React.ReactElement {
   const styles = getStyles(useTheme())
   const [open, setOpen] = useState(false)
+  const card = useRef<React.ComponentRef<typeof View>>(null)
   return (
-    <View testID="Tess rich block" style={styles.card}>
+    <View ref={card} testID="Tess rich block" style={styles.card}>
       <RichFrame html={html} interactive={false} />
       <Pressable
         accessibilityRole="button"
@@ -27,14 +28,13 @@ export function RichBlock({ html }: { html: string }): React.ReactElement {
         }}
         style={StyleSheet.absoluteFill}
       />
-      {open && (
-        <RichViewer
-          html={html}
-          onClose={() => {
-            setOpen(false)
-          }}
-        />
-      )}
+      <RichViewer
+        html={open ? html : undefined}
+        control={card}
+        onClose={() => {
+          setOpen(false)
+        }}
+      />
     </View>
   )
 }

@@ -5,14 +5,9 @@ import { ListCard, ListRow, SectionHeader } from '../components'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { useChatAge } from './AgeGate'
+import type { ChatLink } from './entityChats'
 
-/** An accessible conversation linked from its owning group. */
-export interface ChatLink {
-  id: string
-  title: string
-  label?: string
-  preview?: string
-}
+export type { ChatLink }
 
 export interface ChatLinksProps {
   chats: ChatLink[]

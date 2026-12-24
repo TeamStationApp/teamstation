@@ -404,6 +404,30 @@ export async function gamePlayers(
 }
 
 /**
+ * `gamePlayers` for one game, each player once for each team they are held
+ * under, however many of its plays name them.
+ */
+export async function distinctGamePlayers(
+  db: Db,
+  gameId: string
+): Promise<GamePlayerRow[]> {
+  const players = await db
+    .selectFrom('event_players')
+    .innerJoin('events', 'events.id', 'event_players.event_id')
+    .select([
+      'event_players.gumbo_id as gumboId',
+      'event_players.team_id as teamId'
+    ])
+    .distinct()
+    .where('events.gameId', '=', gameId)
+    .execute()
+  return players.map(row => ({
+    gumboId: Number(row.gumboId),
+    teamId: row.teamId
+  }))
+}
+
+/**
  * A game's scope: everyone its stored plays and its at-bat in progress name
  * — the setups' players and each `addPlayer` action's guest, read from the
  * upgraded record, every reference, sentence, credit and assist — with the

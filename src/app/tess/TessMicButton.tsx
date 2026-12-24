@@ -1,7 +1,10 @@
 import React, { useRef } from 'react'
 import { ActivityIndicator, Platform, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { ButtonIcon } from '../components/ButtonIcon'
+import { CrossFade } from '../components/CrossFade'
+import { useEasedOpacity } from '../components/presenceMotion'
 import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import type { TessMicrophone } from './useTessMicrophone'
@@ -36,7 +39,9 @@ function stateText(state: TessMicrophone['state']): string {
 /**
  * The round microphone right of Send: closed until pressed. A tap records
  * until the next tap; a press held past half a second records until it is
- * let go. Red while it records, a spinner while the words are worked out.
+ * let go. Dimmed while it opens, red while it records, a spinner while the
+ * words are worked out. One fill, and one mark, fades into the next where it
+ * stands; a fill that stays the same stands still, and only dims.
  * Assistive technology gets "activate", which toggles it, and "pushToTalk",
  * which does the same, by name.
  */
@@ -73,6 +78,7 @@ export function TessMicButton({
   }
   const { state } = mic
   const recording = state === 'recording'
+  const dim = useEasedOpacity(state === 'opening' ? 0.7 : 1)
   return (
     <View
       testID="Tess mic"
@@ -124,26 +130,39 @@ export function TessMicButton({
         const key = (event.nativeEvent as { key?: string }).key
         if (key === 'Enter') mic.toggle()
       }}
-      style={[
-        styles.round,
-        recording && styles.recording,
-        state === 'opening' && styles.opening
-      ]}
     >
-      {state === 'transcribing' ? (
-        <ActivityIndicator size="small" color={theme.secondaryTextColor} />
-      ) : (
-        <ButtonIcon
-          name="mic"
-          size={1.5}
-          color={recording ? theme.buttonTextColor : theme.primaryTextColor}
-        />
-      )}
+      {/* Its looks come and go under a press, which is the button's. */}
+      <Animated.View style={[styles.face, dim]}>
+        <CrossFade of={recording ? 'red' : 'plain'}>
+          <View
+            testID="Tess mic face"
+            style={[styles.round, recording && styles.recording]}
+          >
+            <CrossFade of={state === 'transcribing' ? 'spinner' : 'mic'}>
+              {state === 'transcribing' ? (
+                <ActivityIndicator
+                  size="small"
+                  color={theme.secondaryTextColor}
+                />
+              ) : (
+                <ButtonIcon
+                  name="mic"
+                  size={1.5}
+                  color={
+                    recording ? theme.buttonTextColor : theme.primaryTextColor
+                  }
+                />
+              )}
+            </CrossFade>
+          </View>
+        </CrossFade>
+      </Animated.View>
     </View>
   )
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  face: { pointerEvents: 'none' },
   round: {
     width: theme.rem(3),
     height: theme.rem(3),
@@ -152,6 +171,5 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'center',
     backgroundColor: theme.pillBackground
   },
-  recording: { backgroundColor: theme.dangerColor },
-  opening: { opacity: 0.7 }
+  recording: { backgroundColor: theme.dangerColor }
 }))

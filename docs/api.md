@@ -180,6 +180,20 @@ screen refresh. They must not derive it from `status`, scoring fields or the
 device clock. Missing flags from older servers are treated as false. The existing
 `isLive` field describes a video stream, not game scoring.
 
+## Scoring a game a play at a time
+
+`GET /games/:gameId/events` answers every stored play, which in a long game is
+most of a megabyte. `?play=last` answers what the next live post follows on
+from and no more: `scoringMutation` (the post's `scoringBase`), `generation`,
+`lineupsDigest` (its `lineupsBase`), `currentPlay`, and in `plays` the last
+finished play alone. `?play=12` gives the play with that `atBatIndex` in its
+place, and no play when the game has none there. The digests of the whole game,
+`scoringAuthorship` and `swap` are left out, and `lineupsDigest` is null for a
+game whose plays no live post wrote. Any other value is a 400.
+
+`POST /games/:gameId/events?answer=edits` answers a live post with what it
+wrote, in place of every play.
+
 ## Public video previews and membership requests
 
 Game metadata and `/videos/:videoId/highlights` expose posters and signed stills
@@ -241,6 +255,127 @@ API keys and machine actors are refused.
 
 The app enforces it: it opens a chat surface only for a confirmed account,
 and asks first otherwise. The chat routes do not read it.
+
+## API keys
+
+A person makes a key under Account. It calls the API as them, and only takes
+rights away: every route keeps its own checks, so a key never does what its
+owner cannot. Its permissions are `<area>:read` for `GET` and `HEAD`, and
+`<area>:write`, which brings read, for the rest. The routes of each area are
+`API_KEY_FAMILIES` in `src/server/auth/apiKeyFamilies.ts`:
+
+| Area | What it opens |
+| --- | --- |
+| `account` | Name, email addresses, photo, home, first-run setup and memberships |
+| `gameEvents` | Scoring, lineups, roster, stats, RSVPs, game plans, guests, walk-up songs, narration |
+| `schedule` | Games, events, requests, schedule and practice previews, league times on a field |
+| `league`, `season`, `team` | Their details, and what belongs to each |
+| `umpire` | Umpire management |
+| `people` | People, roles and invites; guardians to read only |
+| `venue` | Venues, fields, claims and place search |
+| `live` | A game's stream keys and cameras |
+| `video` | Recorded video and highlights, sending a recording in and downloading one |
+| `sponsor` | A league's logos, reels and sponsor rows |
+| `social` | Follows and notifications |
+| `merge` | Merging another account into the key's own, and merging two player records |
+
+No key may call what `KEPT_REFUSED` lists there, whatever it holds: signing in
+and out, join codes, passwords, deleting the account, the keys themselves, age
+and SafeSport settings, linking or unlinking a guardian, relationship requests,
+chat, push registrations, Tess, and administering the node or its people. Chat
+is encrypted for the person's own devices, so a key has nothing to read there.
+
+Hold a key with `merge:write` like a password. It cannot sign in, but whoever
+has it can merge an account of their own into its owner's, and that account's
+email address then signs in to the owner's (below). The same goes for
+`account:write`: whoever holds such a key can add an email address of their own
+to its owner's account, and sign in with that.
+
+Every route is in exactly one place: an area, `ANY_READ`, `KEYLESS` or
+`KEPT_REFUSED`. `apiKeyFamilies.test.ts` fails on a new route that is in none.
+When two entries match one request, the one with more of its path written out
+decides, so `/teams/search` is not `/teams/{id}`.
+
+`GET /me/api-keys` lists the permissions of the first seven areas (`account`,
+`gameEvents`, `schedule`, `league`, `season`, `team`, `umpire`) and of those
+`?areas=` names. An app built before an area existed cannot read a list that
+holds it, so a client names the areas it knows.
+
+## Merging another account into yours
+
+`POST /me/merges` closes another account into the caller's, which stays open.
+The caller is signed in, or uses a key with `merge:write`, and shows that the
+other account is theirs too, with exactly one of:
+
+- `{ apiKey }`: a live key of the other account holding every permission there
+  is. A key made before an area existed does not hold it, so it is refused.
+- `{ email, code }`: a code from `POST /me/merges/codes` `{ email }`, which
+  mails six digits to that address, good for 15 minutes, once. It answers 204
+  whether or not an account has the address.
+
+It answers `{ userId, mergedUserId }`. The closed account's teams, roles,
+history and follows become the caller's, its sessions and keys end, and signing
+in with its address opens the caller's account. The audit log gets a row for
+each. Nothing undoes it. When a node administrator has turned account mail on,
+the verified address of each of the two accounts is told of the merge, once it is
+done; a notice that fails to send changes nothing.
+
+A proof that opens nothing is 403, the same for each reason, and ten in 15
+minutes are allowed. After the proof: 409 for the caller's own account and one
+already merged or closed, 403 for a site administrator's account or that of
+somebody known to be under 13. The caller's own age counts too: 403 when they
+are known to be under 13, or known to be 13 to 17 and the other account is a
+guardian or adult family member of a player. An age that is not known refuses
+nothing. These refusals by age answer first. Where none applies, two accounts
+are 409 when one of them is the guardian or adult family member of the other,
+whichever would stay: a guardian and their player are two people. A 409 also
+refuses two people who cannot be one: they play for opposing teams of a game, or
+hold different places in one play. Its `details` names the game. A refused merge
+leaves the code unused.
+
+## Merging two player records
+
+`POST /member-merges` `{ keepUserId, closeUserId }` makes two records of one
+player one, at once. Neither may sign in. The caller speaks for both: a guardian
+of both, a coach, assistant or administrator of a team of each while neither has
+a guardian who can sign in, or a site administrator. When one has a guardian and
+the other has none, only a site administrator can. It answers `{ userId,
+mergedUserId }`.
+
+404 for a record the caller cannot see, 403 when they do not speak for both, and
+409 for the same record twice, one already merged, one that signs in, or two who
+cannot be one person, as above, a guardian and their player among them.
+
+## Sending a recording in, and downloading one
+
+A key with `video:write` sends a recording as the apps do: `POST
+/director/uploads` opens it and says how many parts there are, `PUT
+/director/uploads/:id/parts/:index` sends each one's raw bytes, `POST
+/director/uploads/:id/finish` answers 202, and `GET /director/uploads/:id`
+says when it is `ready` and its `videoId`. Whoever may film for either team of
+the game may upload.
+
+`GET /videos/:videoId/download` needs `video:read`, and lets in whoever may
+play the video: 401 signed out, 404 for a missing or hidden video, 403
+`membersOnly` for anybody else. It answers `{ videoId, url, expiresAt,
+filename, sizeBytes }`. `url` fetches the whole MP4 with no other credential
+until `expiresAt`, ten minutes on, so treat it as a secret. A transfer begun by
+then runs on past it. It takes a `Range`, so one that breaks off can go on
+from where it was while the link is good; after that, ask for another link and
+send the first answer's `ETag` as `If-Range`.
+
+Uploads and finished streams are stored in pieces, a few seconds each. The API
+joins them as it sends them, piece after piece, and keeps no joined copy. An
+older recording stored as one file comes straight from the Space or the media
+host. Each server process sends sixteen joined recordings at once, four of them
+to one account; past either, `url` answers 503 with `Retry-After`. A transfer in
+which nothing moves for seven minutes is cut, and can go on by `Range` as above.
+
+A video that is live or still being processed answers 409 saying so, as does one
+whose files are gone, and one whose camera changed its video format part way,
+which cannot be one MP4 without encoding it again. While the store cannot be
+read the answer is 503: ask again. Each answer with a URL is written to the
+audit log, without the URL.
 
 ## Umpire leaderboard pages
 

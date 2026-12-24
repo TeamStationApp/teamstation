@@ -1,8 +1,15 @@
 import { loadChatCore } from '../../common/chatCrypto/core'
 import type { GroupRef } from '../../common/groupCreation'
-import type { ChatLink } from './ChatLinks'
 import type { ChatEngine, ConversationListItem } from './engine/engine'
 import type { ChatKeyStore } from './keyRecord'
+
+/** An accessible conversation linked from its owning group. */
+export interface ChatLink {
+  id: string
+  title: string
+  label?: string
+  preview?: string
+}
 
 const GROUP_LABELS: Record<ConversationListItem['kind'], string> = {
   leagueOrg: 'Org',
@@ -60,39 +67,76 @@ export function umpireChatOf(
   return chat == null ? undefined : { id: chat.id, title: chat.title }
 }
 
+/**
+ * Starts chat on a device that already holds the person's keys, and never
+ * enrols one. `unlinked`: it holds none. `notLoaded`: the encryption could
+ * not be loaded, and the next call tries again.
+ */
+export type LinkedStart = () => Promise<'ready' | 'unlinked' | 'notLoaded'>
+
+/**
+ * The one start every reader of the engine that may not enrol shares: calls
+ * made while it runs join it, and once chat is ready none starts it again. A
+ * start that failed rejects for the calls waiting on it, and the next tries
+ * again. A device found unlinked is not read again: nothing changes until it
+ * is linked, and linking starts the engine itself.
+ */
+export function linkedStart(
+  engine: Pick<ChatEngine, 'status' | 'start' | 'refresh'>,
+  store: Pick<ChatKeyStore, 'load'>,
+  userId: string,
+  loadCore: typeof loadChatCore = loadChatCore
+): LinkedStart {
+  let starting: ReturnType<LinkedStart> | undefined
+  let unlinked = false
+  // The engine says `ready` before it has read who is blocked, so a start
+  // that failed after that has more to read.
+  let unread = false
+  const start: LinkedStart = async () => {
+    if (engine.status === 'ready') {
+      await engine.refresh()
+      unread = false
+      return 'ready'
+    }
+    if (!(await loadCore()).ready) return 'notLoaded'
+    const record = await store.load(userId)
+    if (
+      record?.userId !== userId ||
+      record.identity == null ||
+      record.puks.length === 0
+    ) {
+      unlinked = true
+      return 'unlinked'
+    }
+    unread = true
+    const state = await engine.start(true)
+    unread = false
+    return state === 'ready' ? 'ready' : 'unlinked'
+  }
+  return async () => {
+    if (starting != null) return await starting
+    if (engine.status === 'ready' && !unread) return 'ready'
+    if (engine.status !== 'ready' && (unlinked || engine.status !== 'idle'))
+      return 'unlinked'
+    const mine = start()
+    starting = mine
+    try {
+      return await mine
+    } finally {
+      starting = undefined
+    }
+  }
+}
+
 /** Restore an already-linked device for previews; never enrol from a group page. */
 export function entityPreviewLoader(
-  engine: Pick<ChatEngine, 'status' | 'start' | 'loadPreview'> | undefined,
-  store: Pick<ChatKeyStore, 'load'>,
-  userId: string | undefined,
-  loadCore: typeof loadChatCore = loadChatCore
+  engine: Pick<ChatEngine, 'loadPreview'> | undefined,
+  start: LinkedStart | undefined
 ): (ids: string[]) => Promise<void> {
-  /** Resolves `true` once settled for this page, `false` to try again. */
-  let starting: Promise<boolean> | undefined
   return async ids => {
-    if (engine == null || ids.length === 0) return
-    if (engine.status === 'idle') {
-      starting ??= (async () => {
-        if (!(await loadCore()).ready) return false
-        if (userId == null) return true
-        const record = await store.load(userId)
-        // No linked record here: nothing changes until this device links,
-        // and linking starts the engine itself.
-        if (
-          record?.userId !== userId ||
-          record?.identity == null ||
-          record.puks.length === 0
-        )
-          return true
-        await engine.start(true)
-        return engine.status === 'ready'
-      })()
-      const mine = starting
-      // A rejected start is tried again on the next call.
-      const settled = await mine.catch(() => false)
-      if (!settled && starting === mine) starting = undefined
-    }
-    if (engine.status !== 'ready') return
+    if (engine == null || start == null || ids.length === 0) return
+    // One that failed is tried again on the next call.
+    if ((await start().catch(() => undefined)) !== 'ready') return
     await Promise.all(
       ids.map(async id => {
         await engine.loadPreview(id, false).catch(() => undefined)
