@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
+import { PLAYER_FORM, recordFieldNodes } from '../../../rigs/appFieldIds'
 import { clearSignInLimits, stackSql } from '../../../rigs/coach/coachApp'
 
 /**
@@ -52,10 +53,13 @@ export default defineHarness({
       // The visible cards expose the settings action on their label.
       await m.tapOn({ text: '.*edit settings.*', index: 0 })
       await m.assertVisible({ text: 'Jersey number', timeout: 10000 })
-      await typeIntoField(
+      // Safari names the field by its label, not its testID: typeIntoField
+      // taps the text field that label names, never the label above it.
+      await typeIntoField(m, PLAYER_FORM.jersey, '42')
+      await recordFieldNodes(
         m,
-        { id: 'Jersey number', name: 'Jersey number' },
-        '42'
+        [PLAYER_FORM.jersey],
+        ctx.artifact('field-nodes.json')
       )
       await m.hideKeyboard()
       await m.tapOn({ text: 'Save', index: 0 })

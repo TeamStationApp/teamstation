@@ -4,9 +4,10 @@ import type { FixtureAccount } from '../../../core/fixtures'
 import { readJson } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { typeInto } from '../../../core/typeInto'
+import { typeIntoField } from '../../../core/typeInto'
 import { navTabId } from '../../../rigs/app/navTab'
 import { appLink } from '../../../rigs/app/pointAtStack'
+import { PLAYER_ENTRY } from '../../../rigs/appFieldIds'
 import {
   COACH_APP,
   type CoachApp,
@@ -127,10 +128,10 @@ const createPlayer: Act = async app => {
     direction: 'DOWN'
   })
   await m.tapOn({ text: 'Create Player' })
-  // WebDriverAgent can drop a key from a whole string; `typeInto` reads the
-  // field back and types a short one again a character at a time.
-  await typeInto(m, 'First Name', 'Held')
-  await typeInto(m, 'Last Name', 'Player')
+  // WebDriverAgent can drop a key from a whole string; `typeIntoField` taps
+  // the field by its id, reads it back by id and types a short one again.
+  await typeIntoField(m, PLAYER_ENTRY.firstName, 'Held')
+  await typeIntoField(m, PLAYER_ENTRY.lastName, 'Player')
   await m.hideKeyboard()
   // Create Player is also the sheet's title and the button behind it.
   await m.tapOn({ point: '50%,77%' })

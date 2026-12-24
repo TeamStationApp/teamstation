@@ -10,8 +10,10 @@ import {
   CLOUD_READ_BACK_MS,
   coveredFrom,
   fieldHolds,
+  fieldTap,
   keyboardTop,
   keysOf,
+  pickField,
   readTextField,
   readTextFields,
   SLOW_KEY_MS,
@@ -215,6 +217,417 @@ describe('typeIntoField', function () {
       ['erase'],
       ['type', { text: 'alex@example.com' }]
     ])
+  })
+
+  it('taps the text field whose id is its label where it lies, never the static label that shares it, where no node has the id', async function () {
+    // Safari names the web field by its label, and the label drawn above it
+    // too, first in the tree. Mason's iOS drivers put the editable match
+    // first before an index, so the field is pressed by its bounds.
+    const tree = {
+      children: [
+        {
+          id: 'E-mail address',
+          type: 'StaticText',
+          text: 'E-mail address',
+          bounds: { x: 20, y: 100, width: 120, height: 20 }
+        },
+        {
+          id: 'E-mail address',
+          type: 'TextField',
+          bounds: { x: 20, y: 130, width: 300, height: 44 }
+        }
+      ]
+    }
+    const taps: unknown[] = []
+    await typeIntoField(
+      {
+        hierarchy: async () => tree,
+        tapOn: async (selector: unknown) => {
+          taps.push(selector)
+        },
+        eraseText: async () => undefined,
+        inputText: async () => undefined
+      },
+      FIELD,
+      'alex@example.com',
+      { focusMs: 20, anyFocusMs: 10 }
+    )
+    expect(taps).deep.equals([{ point: '170,152' }])
+    const { selector, isField, atNode } = fieldTap(tree.children, FIELD)
+    expect(selector).deep.equals({ id: 'E-mail address' })
+    expect(atNode).equals(true)
+    expect(isField(tree.children[0])).equals(false)
+    expect(isField(tree.children[1])).equals(true)
+    expect(isField({ id: 'E-mail address' })).equals(false)
+  })
+
+  it('taps a label-named field under the keyboard neither at its point nor by the id its label shares, and at its point once scrolled clear', async function () {
+    // No swipe, so the form is not dragged clear first; a point tap there
+    // would press the keyboard, and the bare id the static label above it,
+    // neither of which maestro-d refuses.
+    let y = 600
+    const taps: unknown[] = []
+    const scrolls: unknown[] = []
+    await typeIntoField(
+      {
+        hierarchy: async () => ({
+          bounds: { x: 0, y: 0, width: 393, height: 852 },
+          children: [
+            {
+              id: 'E-mail address',
+              type: 'StaticText',
+              bounds: { x: 20, y: y - 30, width: 120, height: 20 }
+            },
+            {
+              id: 'E-mail address',
+              type: 'TextField',
+              bounds: { x: 20, y, width: 300, height: 44 }
+            },
+            {
+              type: 'Keyboard',
+              bounds: { x: 0, y: 516, width: 393, height: 336 }
+            }
+          ]
+        }),
+        tapOn: async (selector: { point?: string }) => {
+          taps.push(selector)
+          if (selector.point == null)
+            throw new Error('Element is not tappable: keyboard is covering it')
+        },
+        scrollUntilVisible: async (args: unknown) => {
+          scrolls.push(args)
+          y = 200
+        },
+        eraseText: async () => undefined,
+        inputText: async () => undefined
+      },
+      FIELD,
+      'alex@example.com',
+      { focusMs: 20, anyFocusMs: 10 }
+    )
+    expect(taps).deep.equals([{ point: '170,222' }])
+    expect(scrolls).to.have.length(1)
+  })
+
+  it('fails a label-named field the keyboard still covers after the scroll, never tapping the id its label shares', async function () {
+    // Safari's label-first tree: the label clear of the keyboard, the field
+    // under it, and a scroll that leaves it there (a cloud phone cannot
+    // drag). A tap by the shared id would press the label, and the keys
+    // would go into the field that kept focus.
+    const taps: unknown[] = []
+    const typed: unknown[] = []
+    let failed: unknown
+    await typeIntoField(
+      {
+        hierarchy: async () => ({
+          bounds: { x: 0, y: 0, width: 393, height: 852 },
+          children: [
+            {
+              id: 'Jersey Number',
+              type: 'StaticText',
+              bounds: { x: 20, y: 480, width: 120, height: 20 }
+            },
+            {
+              id: 'Jersey Number',
+              type: 'TextField',
+              bounds: { x: 20, y: 600, width: 300, height: 44 }
+            },
+            {
+              type: 'Keyboard',
+              bounds: { x: 0, y: 516, width: 393, height: 336 }
+            }
+          ]
+        }),
+        tapOn: async (selector: unknown) => {
+          taps.push(selector)
+        },
+        scrollUntilVisible: async () => undefined,
+        eraseText: async () => undefined,
+        inputText: async (value: unknown) => {
+          typed.push(value)
+        }
+      },
+      { id: 'playerEntryJerseyNumber', name: 'Jersey Number' },
+      '42',
+      { focusMs: 20, anyFocusMs: 10 }
+    ).catch((error: unknown) => {
+      failed = error
+    })
+    expect(String(failed)).matches(/keyboard is covering it/)
+    expect(taps).deep.equals([])
+    expect(typed).deep.equals([])
+  })
+
+  it('scrolls a label-named field whose centre is off the screen into view before tapping it at its point', async function () {
+    let y = 900
+    const taps: unknown[] = []
+    await typeIntoField(
+      {
+        hierarchy: async () => ({
+          bounds: { x: 0, y: 0, width: 393, height: 852 },
+          children: [
+            {
+              id: 'E-mail address',
+              type: 'TextField',
+              bounds: { x: 20, y, width: 300, height: 44 }
+            }
+          ]
+        }),
+        tapOn: async (selector: unknown) => {
+          taps.push(selector)
+        },
+        scrollUntilVisible: async () => {
+          y = 300
+        },
+        eraseText: async () => undefined,
+        inputText: async () => undefined
+      },
+      FIELD,
+      'alex@example.com',
+      { focusMs: 20, anyFocusMs: 10 }
+    )
+    expect(taps).deep.equals([{ point: '170,322' }])
+  })
+
+  it('waits for focus on the text field its label names, not on the static label', async function () {
+    let looks = 0
+    const calls: unknown[] = []
+    await typeIntoField(
+      {
+        // The static label reports focus first; the field takes it a look later.
+        hierarchy: async () => {
+          looks++
+          return {
+            children: [
+              { id: 'E-mail address', type: 'StaticText', focused: looks < 3 },
+              {
+                id: 'E-mail address',
+                type: 'XCUIElementTypeTextField',
+                focused: looks >= 3
+              }
+            ]
+          }
+        },
+        tapOn: async (selector: unknown) => {
+          calls.push(['tap', selector])
+        },
+        eraseText: async () => {
+          calls.push(['erase'])
+        },
+        inputText: async () => {
+          calls.push(['type'])
+        }
+      },
+      FIELD,
+      'alex@example.com',
+      { focusMs: 1000, anyFocusMs: 1000, stillMs: 0 }
+    )
+    expect(calls).deep.equals([
+      // No node has bounds to press: the id, with no index, which the
+      // drivers resolve to the editable match.
+      ['tap', { id: 'E-mail address' }],
+      ['erase'],
+      ['type']
+    ])
+  })
+
+  it('picks the id over the label, and the label text where no node has either', function () {
+    const both = [
+      { id: 'E-mail address', type: 'TextField' },
+      { id: 'login-email', type: 'TextField' }
+    ]
+    expect(fieldTap(both, FIELD).selector).deep.equals({ id: 'login-email' })
+    expect(fieldTap(both, FIELD).isField(both[1])).equals(true)
+    expect(fieldTap(both, FIELD).isField(both[0])).equals(false)
+    // A label whose id is the field's name but no text field has it.
+    const staticOnly = [
+      { id: 'E-mail address', type: 'StaticText', text: 'E-mail address' }
+    ]
+    const { selector, isField } = fieldTap(staticOnly, FIELD)
+    expect(selector).deep.equals({ text: 'E-mail address' })
+    expect(isField({ accessibilityText: 'E-mail address' })).equals(true)
+    expect(isField({ text: 'E-mail address' })).equals(true)
+    expect(isField({ id: 'other' })).equals(false)
+    expect(fieldTap([], FIELD).selector).deep.equals({
+      text: 'E-mail address'
+    })
+    // An Android EditText and a web textbox are text fields too.
+    for (const type of ['android.widget.EditText', 'textbox'])
+      expect(
+        fieldTap([{ id: 'E-mail address', type }], FIELD).selector,
+        type
+      ).deep.equals({ id: 'E-mail address' })
+  })
+
+  it('reads the text field back by its label, never the static label drawn above it with the same name', async function () {
+    // Safari's raw tree: the label's static text comes first, its value its
+    // own text. Read as the field, every try would miss.
+    const typed: unknown[] = []
+    let held = ''
+    await typeIntoField(
+      {
+        hierarchy: async () => ({
+          children: [
+            { id: 'First Name', type: 'StaticText', text: 'First Name' },
+            { id: 'First Name', type: 'TextField' }
+          ]
+        }),
+        hierarchyRaw: async () =>
+          '<XCUIElementTypeStaticText name="First Name" value="First Name"/>' +
+          `<XCUIElementTypeTextField name="First Name" value="${held}"/>`,
+        tapOn: async () => undefined,
+        eraseText: async () => {
+          held = ''
+        },
+        inputText: async ({ text }: { text: string }) => {
+          typed.push(text)
+          held += text
+        }
+      },
+      { id: 'playerEntryFirstName', name: 'First Name' },
+      'Jose',
+      { focusMs: 20, anyFocusMs: 10, stillMs: 0 }
+    )
+    expect(typed).deep.equals(['Jose'])
+  })
+
+  it('taps and reads back the showing field where an earlier screen keeps one with the same label, never the other', async function () {
+    // Safari keeps the earlier sheet's First Name in the tree, first and
+    // above the screen, with a value of its own; the showing field is
+    // empty until typed into.
+    const typed: unknown[] = []
+    const taps: unknown[] = []
+    let held = ''
+    await typeIntoField(
+      {
+        hierarchy: async () => ({
+          bounds: { x: 0, y: 0, width: 393, height: 852 },
+          children: [
+            {
+              id: 'First Name',
+              type: 'TextField',
+              bounds: { x: 20, y: -400, width: 300, height: 40 }
+            },
+            {
+              id: 'First Name',
+              type: 'TextField',
+              bounds: { x: 20, y: 200, width: 300, height: 40 }
+            }
+          ]
+        }),
+        hierarchyRaw: async () =>
+          '<XCUIElementTypeApplication x="0" y="0" width="393" height="852">' +
+          '<XCUIElementTypeTextField name="First Name" value="Old" x="20" y="-400" width="300" height="40"/>' +
+          `<XCUIElementTypeTextField name="First Name"${held === '' ? '' : ` value="${held}"`} x="20" y="200" width="300" height="40"/>` +
+          '</XCUIElementTypeApplication>',
+        tapOn: async (selector: unknown) => {
+          taps.push(selector)
+        },
+        eraseText: async () => {
+          held = ''
+        },
+        inputText: async ({ text }: { text: string }) => {
+          typed.push(text)
+          held += text
+        }
+      },
+      { id: 'playerEntryFirstName', name: 'First Name' },
+      'Jose',
+      { focusMs: 20, anyFocusMs: 10, stillMs: 0 }
+    )
+    expect(taps[0]).deep.equals({ point: '170,220' })
+    expect(typed).deep.equals(['Jose'])
+  })
+
+  it('types again into a label-named field Safari lists without a value, which is empty, not unreadable', async function () {
+    // The first keys go nowhere; the field still lists no value, as Safari
+    // lists an empty field, so the typing is tried again.
+    const typed: unknown[] = []
+    let held = ''
+    await typeIntoField(
+      {
+        hierarchy: async () => ({
+          children: [
+            { id: 'Last Name', type: 'StaticText', text: 'Last Name' },
+            { id: 'Last Name', type: 'TextField' }
+          ]
+        }),
+        hierarchyRaw: async () =>
+          '<XCUIElementTypeStaticText name="Last Name" value="Last Name"/>' +
+          `<XCUIElementTypeTextField name="Last Name"${held === '' ? '' : ` value="${held}"`}/>`,
+        tapOn: async () => undefined,
+        eraseText: async () => {
+          held = ''
+        },
+        inputText: async ({ text }: { text: string }) => {
+          typed.push(text)
+          if (typed.length > 1) held += text
+        }
+      },
+      { id: 'playerEntryLastName', name: 'Last Name' },
+      'Diaz',
+      { focusMs: 20, anyFocusMs: 10, stillMs: 0 }
+    )
+    // The second try types a key at a time.
+    expect(typed[0]).equals('Diaz')
+    expect(typed.slice(1).join('')).equals('Diaz')
+  })
+
+  it('drags the text field itself clear of the keyboard, not the static label above it that is already clear', async function () {
+    // A portrait phone in Safari: the label sits above the keyboard, the
+    // field it names under it.
+    const calls: unknown[] = []
+    let shift = 0
+    const at = (
+      y: number,
+      height: number
+    ): { x: number; y: number; width: number; height: number } => ({
+      x: 20,
+      y: y - shift,
+      width: 300,
+      height
+    })
+    await typeIntoField(
+      {
+        platformInfo: async () => ({ platform: 'ios' }),
+        hierarchy: async () => ({
+          bounds: { x: 0, y: 0, width: 393, height: 852 },
+          children: [
+            {
+              id: 'First Name',
+              type: 'StaticText',
+              text: 'First Name',
+              bounds: at(470, 20)
+            },
+            { id: 'First Name', type: 'TextField', bounds: at(500, 44) },
+            {
+              type: 'Keyboard',
+              bounds: { x: 0, y: 516, width: 393, height: 336 }
+            }
+          ]
+        }),
+        swipe: async (args: { startY: number; endY: number }) => {
+          calls.push(['swipe'])
+          shift += args.startY - args.endY
+        },
+        tapOn: async (selector: unknown) => {
+          calls.push(['tap', selector])
+        },
+        eraseText: async () => undefined,
+        inputText: async () => undefined
+      },
+      { id: 'playerEntryFirstName', name: 'First Name' },
+      'Jose',
+      { focusMs: 20, anyFocusMs: 10, stillMs: 0 }
+    )
+    expect(calls[0]).deep.equals(['swipe'])
+    const tap = calls.find(call => (call as unknown[])[0] === 'tap') as [
+      string,
+      { point: string }
+    ]
+    // Pressed where the field rests after the drag, above the keyboard.
+    expect(tap[1].point).equals(`170,${Math.round(500 - shift + 22)}`)
+    expect(500 - shift + 44).lessThan(516 - 8)
   })
 
   it('taps by label where the build has no id, and reads the value back by label', async function () {
@@ -2014,5 +2427,46 @@ describe('typing outside typeIntoField, as the streaming freeze keeps it', funct
     )
     expect(keys).deep.equals(['pw-1'])
     expect(asked).equals(0)
+  })
+})
+
+describe('pickField', function () {
+  const screen = { x: 0, y: 0, width: 393, height: 852 }
+  const at = (
+    y: number,
+    type = 'TextField'
+  ): {
+    type: string
+    bounds: { x: number; y: number; width: number; height: number }
+  } => ({
+    type,
+    bounds: { x: 20, y, width: 300, height: 40 }
+  })
+
+  it('takes the last field on screen, else the last, never a sizeless one or the keyboard', function () {
+    const above = at(-400)
+    const shown = at(200)
+    const below = at(1200)
+    expect(pickField(screen, [above, shown, below], () => true)).equals(shown)
+    expect(pickField(screen, [shown, at(300)], () => true)?.bounds?.y).equals(
+      300
+    )
+    expect(pickField(screen, [above, below], () => true)).equals(below)
+    expect(
+      pickField(
+        screen,
+        [
+          shown,
+          { type: 'TextField', bounds: { x: 0, y: 0, width: 0, height: 0 } }
+        ],
+        () => true
+      )
+    ).equals(shown)
+    expect(pickField(screen, [shown, at(300, 'Keyboard')], () => true)).equals(
+      shown
+    )
+    expect(pickField(screen, [shown], () => false)).equals(undefined)
+    // No screen to measure against: the last.
+    expect(pickField(undefined, [shown, above], () => true)).equals(above)
   })
 })

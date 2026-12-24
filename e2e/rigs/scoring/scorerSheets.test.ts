@@ -87,6 +87,12 @@ function device(
 const artifact = (name: string): string => `/run/${name}`
 
 const PLAYER_FIELDS = ['First Name', 'Last Name', 'Jersey Number']
+/** The id the app gives each player field, which names it on iOS in place of its label. */
+const PLAYER_IDS: Record<string, string> = {
+  'First Name': 'playerEntryFirstName',
+  'Last Name': 'playerEntryLastName',
+  'Jersey Number': 'playerEntryJersey'
+}
 
 /**
  * The player sheet's three fields on a device that moves focus late: the
@@ -109,8 +115,14 @@ function playerSheet({
   redraws = [] as string[],
   reportsFocus = false,
   focusLags = 0,
-  lifts = false
+  lifts = false,
+  ids = false,
+  labelKeyed = [] as string[]
 } = {}): { m: any; values: Record<string, string>; steps: unknown[][] } {
+  // With ids, a field's node has its id and no label, and XCUITest names
+  // it by its id, except the fields `labelKeyed` (an older build's).
+  const rawName = (name: string): string =>
+    ids && !labelKeyed.includes(name) ? PLAYER_IDS[name] : name
   const steps: unknown[][] = []
   const values: Record<string, string> = Object.fromEntries(
     PLAYER_FIELDS.map(name => [name, ''])
@@ -133,7 +145,7 @@ function playerSheet({
             ? []
             : [
                 {
-                  text: name,
+                  ...(ids ? { id: PLAYER_IDS[name] } : { text: name }),
                   type: reportsFocus ? 'EditText' : 'TextField',
                   bounds: box(10, y(index), 200, 40),
                   ...(reportsFocus && focused === name && lag === 0
@@ -154,7 +166,7 @@ function playerSheet({
           : PLAYER_FIELDS.map(
               name =>
                 `<XCUIElementTypeStaticText name="${name}" value="${name}"/>` +
-                `<XCUIElementTypeTextField name="${name}"${
+                `<XCUIElementTypeTextField name="${rawName(name)}"${
                   values[name] === '' ? '' : ` value="${values[name]}"`
                 }/>`
             ).join('')
@@ -512,6 +524,64 @@ describe('scorerSheets', function () {
     // An empty value is not read back, and is typed once.
     await s.input('Jersey Number', '')
     expect(values['Jersey Number']).equals('')
+  })
+
+  it('finds a field by the id the app gives it, reads it back by id, and puts a stray back by id', async function () {
+    const { m, values, steps } = playerSheet({
+      ids: true,
+      redraws: ['Jersey Number']
+    })
+    const s = scorerOn(m, 'ios-app', 'https://stack.example.test', artifact)
+    // No node reads First Name: the field is found by playerEntryFirstName.
+    await s.input('First Name', 'Jose')
+    await m.pressKey('Enter')
+    await s.input('Last Name', 'Lopez')
+    await s.input('Jersey Number', '123')
+    expect(values).deep.equals({
+      'First Name': 'Jose',
+      'Last Name': 'Lopez',
+      'Jersey Number': '123'
+    })
+    const typed = steps.flatMap(row =>
+      row[0] === 'inputText' ? [(row[1] as { text: string }).text] : []
+    )
+    // Lopez strays into playerEntryFirstName, which is put back by its id;
+    // Lopez is then read back by id as short and retyped a key at a time.
+    // 123 drops its middle key on the redraw, which only a read by id sees
+    // (XCUITest names no text field Jersey Number), and is typed again.
+    expect(typed).deep.equals([
+      'Jose',
+      'Lopez',
+      'Jose',
+      'L',
+      'o',
+      'p',
+      'e',
+      'z',
+      '123',
+      '1',
+      '2',
+      '3'
+    ])
+  })
+
+  it('does not put back the typed field where the tree keys it by its label', async function () {
+    const { m, values, steps } = playerSheet({
+      ids: true,
+      labelKeyed: ['First Name']
+    })
+    const s = scorerOn(m, 'ios-app', 'https://stack.example.test', artifact)
+    await s.input('First Name', 'Jose')
+    await s.input('Last Name', 'Lopez')
+    expect(values).deep.equals({
+      'First Name': 'Jose',
+      'Last Name': 'Lopez',
+      'Jersey Number': ''
+    })
+    const typed = steps.flatMap(row =>
+      row[0] === 'inputText' ? [(row[1] as { text: string }).text] : []
+    )
+    expect(typed).deep.equals(['Jose', 'Lopez'])
   })
 
   it('fails naming the field and what it holds when the retype misses too', async function () {

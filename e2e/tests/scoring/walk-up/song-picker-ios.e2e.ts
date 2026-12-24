@@ -1,6 +1,8 @@
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { typeIntoField } from '../../../core/typeInto'
+import { WALK_UP_SEARCH } from '../../../rigs/appFieldIds'
 import {
   COACH_APP,
   flatten,
@@ -171,11 +173,8 @@ export default defineHarness({
           await m.takeScreenshot({ path: ctx.artifact('access.png') })
           throw new Error(`Music access is not granted: ${shown.join(' / ')}`)
         }
-        await phone.tap(
-          node => node.type === 'TextField' && textOf(node) === 'Search',
-          800
-        )
-        await m.inputText({ text: 'centerfield' })
+        // Tapped by its id, never the SEARCH header above it, and read back.
+        await typeIntoField(m, WALK_UP_SEARCH, 'centerfield')
         // Apple Music answers with songs, or the search offers Retry.
         const answered = Date.now() + 30000
         while (

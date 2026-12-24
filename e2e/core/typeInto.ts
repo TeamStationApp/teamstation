@@ -172,9 +172,94 @@ async function readFieldRef(
   if (raw == null || raw.trim() === '') return undefined
   return (
     valueFromHierarchy(raw, field.id) ??
-    valueFromHierarchy(raw, field.name) ??
+    labelFieldValue(raw, field.name) ??
     emptySecureField(raw, field.id) ??
     emptySecureField(raw, field.name)
+  )
+}
+
+/**
+ * The value of the XCUITest text field named `name` in `raw` that typing
+ * presses (`pickField`: the last on screen, else the last), where it is
+ * listed with one; `''` where a non-secure field lists none (Safari's empty
+ * field), nothing where no such field is listed or a secure one lists none,
+ * never another field's value. The static label drawn above the field shares its name
+ * (Safari names both by it) and is passed over, so the label's own text is
+ * never read as the field's; so is a field an earlier screen Safari keeps
+ * in the tree. A JSON tree is read as `valueFromHierarchy` reads it.
+ */
+function labelFieldValue(raw: string, name: string): string | undefined {
+  if (raw.trimStart().startsWith('{')) return valueFromHierarchy(raw, name)
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const fields = [
+    ...raw.matchAll(new RegExp(`<[^>]*\\bname="${escaped}"[^>]*>`, 'g'))
+  ]
+    .map(([element]) => element)
+    .filter(element => TEXT_FIELD.test(element))
+    .map(element => ({ element, bounds: xmlBounds(element) }))
+  const screen = xmlBounds(/<XCUIElementTypeApplication\b[^>]*>/.exec(raw)?.[0])
+  // A tree that lists no frames: the last such field.
+  const field = (pickField(screen, fields, () => true) ?? fields.at(-1))
+    ?.element
+  if (field == null) return undefined
+  const value = /\bvalue="([^"]*)"/.exec(field)?.[1]
+  if (value != null) return decode(value)
+  // Safari lists an empty field without a value; a secure one is left to
+  // `emptySecureField` and the keyboard checks that read it.
+  return /^<XCUIElementTypeSecureTextField\b/.test(field) ? undefined : ''
+}
+
+/** The frame an XCUITest element lists, or nothing where it lists none. */
+function xmlBounds(element: string | undefined): Bounds | undefined {
+  if (element == null) return undefined
+  const read = (key: string): number | undefined => {
+    const found = new RegExp(`\\b${key}="(-?[\\d.]+)"`).exec(element)?.[1]
+    return found == null ? undefined : Number(found)
+  }
+  const [x, y, width, height] = ['x', 'y', 'width', 'height'].map(read)
+  if (x == null || y == null || width == null || height == null)
+    return undefined
+  return { x, y, width, height }
+}
+
+/**
+ * The node `isField` picks that typing presses, among `nodes` that have a
+ * size: the last whose centre lies on `screen`, else the last. Two fields
+ * can share a label (an earlier screen's field that Safari keeps in the
+ * tree comes first), and the one showing is the later one; tapping,
+ * dragging clear of the keyboard and reading back all take this node, so
+ * none of them presses one field and reads the other.
+ */
+export function pickField<T extends { bounds?: Bounds; type?: string }>(
+  screen: Bounds | undefined,
+  nodes: T[],
+  isField: (node: T) => boolean
+): T | undefined {
+  const sized = nodes.filter(
+    node =>
+      isField(node) &&
+      node.type !== 'Keyboard' &&
+      node.bounds != null &&
+      node.bounds.width > 0 &&
+      node.bounds.height > 0
+  )
+  const showing = sized.filter(node => centreOn(screen, node.bounds))
+  return showing.at(-1) ?? sized.at(-1)
+}
+
+/** Whether the centre of `box` lies on `screen` (yes where either is unknown). */
+function centreOn(
+  screen: Bounds | undefined,
+  box: Bounds | undefined
+): boolean {
+  if (screen == null || box == null) return true
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  return (
+    x >= screen.x &&
+    x < screen.x + screen.width &&
+    y >= screen.y &&
+    y < screen.y + screen.height
   )
 }
 
@@ -270,7 +355,7 @@ async function readFieldRead(
   const raw = await hierarchyText(device)
   if (raw == null || raw.trim() === '') return undefined
   const value =
-    valueFromHierarchy(raw, field.id) ?? valueFromHierarchy(raw, field.name)
+    valueFromHierarchy(raw, field.id) ?? labelFieldValue(raw, field.name)
   if (value != null) return value
   if (
     (emptySecureField(raw, field.id) ?? emptySecureField(raw, field.name)) ==
@@ -715,7 +800,7 @@ export function coveredFrom(
 }
 
 /**
- * Drags the form up until the field `selector` names sits above what the
+ * Drags the form up until the field `isField` picks sits above what the
  * on-screen keyboard covers (`coveredFrom`: the keyboard and any bar
  * standing on it), at most three drags, each by what is still covered plus
  * twice the field's height. A keyboard that rose for the e-mail field
@@ -730,23 +815,14 @@ export function coveredFrom(
  */
 async function dragAboveKeyboard(
   device: any,
-  selector: { id?: string; text?: string }
+  isField: (node: FocusNode) => boolean
 ): Promise<void> {
   if (typeof device.swipe !== 'function' || onCloudPhone(device)) return
   for (let drag = 0; drag < 3; drag++) {
     const nodes = await treeOf(device)
     if (nodes == null || nodes.length === 0) return
     const screen = nodes[0].bounds
-    const fieldNode = nodes.find(
-      node =>
-        node.bounds != null &&
-        node.type !== 'Keyboard' &&
-        (selector.id != null
-          ? node.id === selector.id
-          : node.id === selector.text ||
-            node.accessibilityText === selector.text ||
-            node.text === selector.text)
-    )
+    const fieldNode = pickField(screen, nodes, isField)
     const field = fieldNode?.bounds
     const top = coveredFrom(screen, nodes, fieldNode)
     if (screen == null || top == null || field == null) return
@@ -769,21 +845,37 @@ async function dragAboveKeyboard(
 }
 
 /**
- * Taps `selector`, and when maestro-d refuses because the keyboard is over
+ * Taps the field `tapping` names (`fieldTap`): by its selector, or where
+ * `atNode` asks, at the centre of the node `isField` picks, looked up
+ * afresh for each tap (by the selector only where no such node has bounds;
+ * where its centre is off the screen or under the keyboard, `nodePoint`,
+ * it is taken as a refusal, never tapped by the id its label shares).
+ * Before the first tap the form is dragged clear of the keyboard, measuring
+ * that same node. When maestro-d refuses because the keyboard is over
  * the field, gets it out of the way and taps again: on Android by hiding
  * the keyboard (except on a cloud phone), then, still covered, by scrolling the field into view. On
  * iOS hiding the keyboard sends Return, and the e-mail field's Return sends
  * the form before the password is in it, so there it only scrolls. A tap
  * that is still refused fails with the first refusal.
  */
-async function tapUncovered(
-  device: any,
-  selector: { id?: string; text?: string }
-): Promise<void> {
-  await dragAboveKeyboard(device, selector)
+async function tapUncovered(device: any, tapping: FieldTap): Promise<void> {
+  const { selector, isField, atNode } = tapping
+  const tap = async (): Promise<void> => {
+    if (!atNode) return await device.tapOn(selector)
+    const point = await nodePoint(device, isField)
+    // Covered or off the screen: the bare id may press the static label
+    // that shares it, which maestro-d does not refuse, so this counts as
+    // the refusal and the keyboard is cleared as for one.
+    if (point === 'covered')
+      throw new Error(
+        `${selector.id ?? selector.text} lies off the screen or the keyboard is covering it`
+      )
+    await device.tapOn(point ?? selector)
+  }
+  await dragAboveKeyboard(device, isField)
   let covered: unknown
   try {
-    await device.tapOn(selector)
+    await tap()
     return
   } catch (error) {
     if (!coveredByKeyboard(error)) throw error
@@ -798,7 +890,7 @@ async function tapUncovered(
   ) {
     await device.hideKeyboard().catch(() => undefined)
     try {
-      await device.tapOn(selector)
+      await tap()
       return
     } catch (error) {
       if (!coveredByKeyboard(error)) throw error
@@ -813,7 +905,7 @@ async function tapUncovered(
       })
       .catch(() => undefined)
     try {
-      await device.tapOn(selector)
+      await tap()
       return
     } catch (error) {
       if (!coveredByKeyboard(error)) throw error
@@ -822,9 +914,82 @@ async function tapUncovered(
   throw covered
 }
 
+/** The tree's kinds of text field, on each surface, which a label's own static text is not. */
+const TEXT_FIELD_TYPE =
+  /TextField|SecureTextField|TextView|SearchField|EditText|textbox/i
+
+/** How `focusField` taps a field, and how it knows the tapped node. */
+export interface FieldTap {
+  selector: { id?: string; text?: string }
+  isField: (node: FocusNode) => boolean
+  /** Tap the centre of the node `isField` picks, not `selector`. */
+  atNode: boolean
+}
+
 /**
- * Taps `field` by its id when the tree has a node with it, else by its
- * label, and where the tree reports focus waits for the field to hold it.
+ * How to tap `field` in `nodes`, and how to know the tapped node: by its id
+ * where a node has it; else, where a text field's id is the label (Safari
+ * names a web field by its label, never its testID, and the static label
+ * drawn above the field shares that id), at that text field's own place
+ * on screen: Mason's iOS drivers put an editable match first before they
+ * apply an index, and with none pick the deepest match, so neither an
+ * index counted in tree order nor the bare id is sure to reach the field,
+ * and a point tap presses it where it lies, as Safari's sheets need; else
+ * by its label's text.
+ */
+export function fieldTap(nodes: FocusNode[], field: FieldRef): FieldTap {
+  if (nodes.some(node => node.id === field.id))
+    return {
+      selector: { id: field.id },
+      isField: node => node.id === field.id,
+      atNode: false
+    }
+  const isLabelField = (node: FocusNode): boolean =>
+    node.id === field.name && TEXT_FIELD_TYPE.test(node.type ?? '')
+  if (nodes.some(isLabelField))
+    return { selector: { id: field.name }, isField: isLabelField, atNode: true }
+  return {
+    selector: { text: field.name },
+    isField: node =>
+      node.id === field.name ||
+      node.accessibilityText === field.name ||
+      node.text === field.name,
+    atNode: false
+  }
+}
+
+/**
+ * The centre of the node `isField` picks (`pickField`), as a point tap
+ * takes it; nothing where the tree has no such node with bounds; and
+ * `'covered'` where that centre lies off the screen or on what the
+ * keyboard covers (`coveredFrom`). maestro-d never refuses a point tap,
+ * so one there would press the keyboard or its bar, typing a stray key
+ * into the focused field, and the bare id may press the static label
+ * above it; `tapUncovered` clears the keyboard and looks again.
+ */
+async function nodePoint(
+  device: any,
+  isField: (node: FocusNode) => boolean
+): Promise<{ point: string } | 'covered' | undefined> {
+  const nodes = (await treeOf(device)) ?? []
+  const screen = nodes[0]?.bounds
+  const node = pickField(screen, nodes, isField)
+  const box = node?.bounds
+  if (box == null) return undefined
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  if (screen != null) {
+    const covered = coveredFrom(screen, nodes, node)
+    if (!centreOn(screen, box) || (covered != null && y >= covered))
+      return 'covered'
+  }
+  return { point: `${Math.round(x)},${Math.round(y)}` }
+}
+
+/**
+ * Taps `field` as `fieldTap` says: by its id when the tree has a node
+ * with it, else at the text field whose id is its label, else by its
+ * label's text; and where the tree reports focus waits for the field to hold it.
  * A tap that leaves another field focused is tried once more; a second
  * miss fails, so text never goes into the wrong field unseen. Android's
  * tree gives a field no value to read back, so this is its only check.
@@ -835,16 +1000,10 @@ async function focusField(
   field: FieldRef,
   timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs'>
 ): Promise<void> {
-  const byId = ((await treeOf(device)) ?? []).some(node => node.id === field.id)
-  const selector = byId ? { id: field.id } : { text: field.name }
-  const isField = (node: FocusNode): boolean =>
-    byId
-      ? node.id === field.id
-      : node.id === field.name ||
-        node.accessibilityText === field.name ||
-        node.text === field.name
+  const tapping = fieldTap((await treeOf(device)) ?? [], field)
+  const { isField } = tapping
   for (let tap = 1; tap <= 2; tap++) {
-    await tapUncovered(device, selector)
+    await tapUncovered(device, tapping)
     if ((await focusOf(device, isField, timing)) !== 'elsewhere') {
       await holdStill(device, isField, timing.stillMs ?? STILL_MS)
       return

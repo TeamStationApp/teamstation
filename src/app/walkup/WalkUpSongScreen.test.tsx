@@ -408,6 +408,19 @@ describe('the song picker’s search', function () {
     })
     expect(text()).includes('Centerfield')
   })
+
+  it('gives Search its test id, its label unchanged', async function () {
+    await render()
+    const field = document.querySelector<HTMLInputElement>(
+      '[data-testid="walkUpSongSearch"]'
+    )
+    expect(field).not.equals(null)
+    expect(field!.tagName).equals('INPUT')
+    expect(field!.getAttribute('aria-label')).equals('Search')
+    expect(field).equals(document.querySelector('input[aria-label="Search"]'))
+    await search('centerfield')
+    expect(field!.value).equals('centerfield')
+  })
 })
 
 describe('the song picker’s clip', function () {
