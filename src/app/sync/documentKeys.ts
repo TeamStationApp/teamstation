@@ -135,6 +135,12 @@ const BY_ID: Array<[RegExp, (id: string) => string]> = [
 const NETWORK_ONLY: RegExp[] = [
   // A private league registration requires the reader's current administrative role.
   /^\/leagues\/[^/]+\/player-registrations\/[^/]+\/?$/i,
+  // A season's players, and one assessment or draft with all under it, name
+  // children on no team, some with their ratings, to whoever may read them at
+  // that moment: a phone would go on naming them once its person no longer
+  // may. The lists of assessments and drafts name no player, and are kept.
+  /^\/seasons\/[^/]+\/players\/?$/i,
+  /^\/leagues\/[^/]+\/(assessments|drafts)\/[^/]+(\/|$)/i,
   // A conversation can include private registration dates in cards, pasted text and replies.
   /^\/me\/tess\/?$/i,
   // A stored session answer would sign the phone in as whoever was stored.
@@ -178,7 +184,16 @@ export function networkOnly(path: string): boolean {
   const pathname = at < 0 ? path : path.slice(0, at)
   if (at >= 0 && /^\/users\/?$/i.test(pathname)) {
     const query = new URLSearchParams(path.slice(at + 1))
-    if (query.has('registrationFirstName') || query.has('registrationLastName'))
+    // Whom a season, an assessment or a draft may add: again children on no
+    // team, for the administrator who asks.
+    if (
+      [
+        'registrationFirstName',
+        'registrationLastName',
+        'forSeason',
+        'poolLeague'
+      ].some(name => query.has(name))
+    )
       return true
   }
   if (pathname === '/chat' || pathname.startsWith('/chat/'))
