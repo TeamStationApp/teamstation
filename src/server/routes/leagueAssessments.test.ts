@@ -1,7 +1,11 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { RESULT_PLAYERS_MAX, resultPlayers } from './leagueAssessments'
+import {
+  RESULT_PLAYERS_MAX,
+  resultPlayers,
+  resultsMine
+} from './leagueAssessments'
 
 describe('the results collection’s player filter', () => {
   it('is left out unless the caller sends it', () => {
@@ -30,5 +34,16 @@ describe('the results collection’s player filter', () => {
     expect(resultPlayers(many.slice(1), undefined)).length(RESULT_PLAYERS_MAX)
     for (const format of ['csv', 'csv-json'])
       expect(() => resultPlayers('usr_a', format)).to.throw('JSON only')
+  })
+})
+
+describe('the results collection’s assessor filter', () => {
+  it('is the caller alone, and never on an export', () => {
+    expect(resultsMine(undefined, 'csv')).eq(false)
+    expect(resultsMine('me', undefined)).eq(true)
+    expect(resultsMine('me', 'json')).eq(true)
+    for (const other of ['usr_a', '', ['me', 'me']])
+      expect(() => resultsMine(other, undefined)).to.throw('can only be me')
+    expect(() => resultsMine('me', 'csv')).to.throw('JSON only')
   })
 })

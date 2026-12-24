@@ -81,6 +81,9 @@ describe('league assessment client', () => {
     expect(captured.at(-1)?.path).eq(
       root + '/results?player=a%2Fb&player=c%20d'
     )
+    // The caller's own readings alone.
+    expect((await api.myResults(league, record)).players).length.greaterThan(0)
+    expect(captured.at(-1)?.path).eq(root + '/results?assessor=me')
     const runner = {
       userId: 'runner',
       avatarUrl: 'https://example.test/runner.png',
