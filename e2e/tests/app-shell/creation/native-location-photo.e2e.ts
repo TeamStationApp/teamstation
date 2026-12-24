@@ -5,6 +5,7 @@ import { expect } from 'chai'
 
 import { ROOT } from '../../../core/manifest'
 import { masonCommand } from '../../../core/masonGap'
+import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
@@ -17,6 +18,12 @@ import {
   publicLocalityProblems,
   STAND_IN_CITY
 } from '../../../rigs/app-shell/creationLogic'
+import {
+  flatten,
+  isButton,
+  middleOf,
+  named
+} from '../../../rigs/people/restoredDeviceLogic'
 
 /**
  * The creation module's OS-only vectors on a phone, written out from its N1
@@ -68,6 +75,19 @@ async function typeIn(
   text: string
 ): Promise<void> {
   await typeIntoField(phone.m, { id: label, name: label }, text)
+}
+
+/** Presses the page's button, not the page title, which reads the same. */
+async function pressButton(phone: Phone, label: string): Promise<void> {
+  let point = ''
+  await eventually(async () => {
+    const button = flatten(await phone.m.hierarchy()).find(
+      node => isButton(node) && named(node, label) && node.bounds != null
+    )
+    expect(button, `the ${label} button`).not.equals(undefined)
+    point = middleOf(button!.bounds!)
+  }, 15000)
+  await phone.m.tapOn({ point })
 }
 
 /**
@@ -310,6 +330,11 @@ export default defineHarness({
       await phone.m.assertNotVisible({ text: 'Your selected photo' })
       await phone.m.tapOn({ text: '^Add Photo$', timeout: 15000 })
       await phone.m.tapOn({ text: system.photo, index: 0, timeout: 30000 })
+      // Google Photos' picker waits for Done; the older one closes on the tap.
+      if (!phone.ios)
+        await phone.m
+          .tapOn({ text: '^Done$', timeout: 5000 })
+          .catch(() => undefined)
       await phone.m.assertVisible({
         text: 'Your selected photo',
         timeout: 30000
@@ -317,7 +342,7 @@ export default defineHarness({
       await ctx.checkpoint('photo-chosen', {
         expect: [{ text: 'Your selected photo' }]
       })
-      await phone.m.tapOn({ text: '^Create Team$', timeout: 15000 })
+      await pressButton(phone, 'Create Team')
       await phone.m.assertVisible({ text: 'Team sections', timeout: 30000 })
       await relaunch(phone)
       await phone.m.scrollUntilVisible({

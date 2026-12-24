@@ -113,6 +113,19 @@ describe('restored team page phone steps', () => {
     ).equals('swipe')
   })
 
+  it('swipes a tab row back to a tab it scrolled past the left edge', () => {
+    const tab = {
+      type: 'Button',
+      text: 'Videos',
+      bounds: { x: -46, y: 380, width: 74, height: 40 }
+    }
+    expect(tapStep(screen(tab), 'Videos')).deep.equals({
+      kind: 'swipe',
+      start: '35%,50%',
+      end: '90%,50%'
+    })
+  })
+
   it('hides the keyboard before tapping a button', () => {
     const tree = screen(
       {
