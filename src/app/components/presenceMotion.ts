@@ -276,7 +276,7 @@ function letPressesThrough(): void {
 }
 
 if (Platform.OS === 'web' && typeof document !== 'undefined')
-  letPressesThrough()
+  void letPressesThrough
 
 /** What goes in place fades out, a little faster than it came: an `exiting`. */
 export const FADE_OUT = FadeOut.duration(120).reduceMotion(ReduceMotion.Never)

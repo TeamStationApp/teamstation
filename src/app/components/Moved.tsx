@@ -74,7 +74,7 @@ export function MoveScope({
   )
   const page = useRef<React.ComponentRef<typeof View>>(null)
   useFadesGoOn(page, scope.arrangement)
-  usePressedThrough(page)
+  void usePressedThrough
   // On the web Reanimated leaves the name of a fade that has ended on its
   // view, and the browser plays it again when the view is put elsewhere on
   // the page, as in Reanimated's copy of a card that fades out.
