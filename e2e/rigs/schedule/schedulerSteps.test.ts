@@ -49,6 +49,7 @@ import {
   pageApiOk,
   pageText,
   pickTime,
+  pillChosen,
   prepareAndBuild,
   readAnswer,
   scrollTo,
@@ -498,6 +499,11 @@ describe('scheduler steps: reading the page', function () {
       <div role="button">Build schedule</div>
       <div data-testid="preview-game">Hawks at Owls</div>
       <div data-testid="preview-game">Bears at Comets</div>
+      <div aria-hidden="true"><div data-testid="preview-game">Otters at Bears</div></div>
+      <div aria-label="Teams">
+        <div role="tab" aria-selected="false">All teams</div>
+        <div role="tab" aria-selected="true">Bears</div>
+      </div>
       <div aria-label="Reject Hawks at Owls">✕</div>
       <p>Claim pending</p>`)
     await shown(web, 'Claim pending')
@@ -513,6 +519,12 @@ describe('scheduler steps: reading the page', function () {
       'Hawks at Owls',
       'Bears at Comets'
     ])
+    await pillChosen(web, 'Teams', 'Bears')
+    let message = ''
+    await pillChosen(web, 'Teams', 'All teams', 0).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals('Never true: All teams chosen in Teams')
     expect(await firstRejectLabel(web)).equals('Reject Hawks at Owls')
     expect(await firstRejectLabel(domPage('<p>none</p>'))).equals('')
   })
