@@ -64,6 +64,7 @@ export function buildManifest(root = ROOT): Manifest {
       const { scenarios: _scenarios, disabled, ...rest } = spec
       delete rest.scenarioNeeds
       delete rest.scenarioOn
+      delete rest.ownSurfaces
       rest.surfaces = scenarioSurfaces(spec, name)
       const off = disabled?.[name]
       scenarios.push({

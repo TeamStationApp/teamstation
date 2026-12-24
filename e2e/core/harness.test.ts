@@ -452,6 +452,12 @@ describe('the harness entry', function () {
       'fixture-page'
     ])
     expect(appsFor(kinds, 'web-chromium')).deep.equals(['fixture-page'])
+    // A TV's build is asked for only where a role is a TV.
+    const tv = ['teamstation-ios', 'teamstation-tvos']
+    expect(appsFor(tv, 'web-chromium')).deep.equals([])
+    expect(appsFor(tv, 'web-chromium', ['tvos'])).deep.equals([
+      'teamstation-tvos'
+    ])
     expect(appsFor(kinds, 'web-chromium', ['android', undefined])).deep.equals([
       'button-icons-fixture-android',
       'fixture-page'
@@ -1725,7 +1731,9 @@ describe('the harness entry', function () {
       'go',
       handoff({ stack: control }),
       { maestro: fakeClient([]) },
-      { ...deps, fetchFn, mailWaitMs: 5, mailPollMs: 1 }
+      // A wait long enough for a busy machine: the mail is there by the
+      // second ask, so the wait bounds a regression and never a pass.
+      { ...deps, fetchFn, mailWaitMs: 10_000, mailPollMs: 1 }
     )
     expect(got.status).equals('passed')
     expect(asks).equals(2)
@@ -1824,7 +1832,9 @@ describe('the harness entry', function () {
       'go',
       handoff({ stack }),
       { maestro: fakeClient([]) },
-      { ...deps, fetchFn, mailWaitMs: 5, mailPollMs: 1 }
+      // A wait long enough for a busy machine: the mail is there by the
+      // second ask, so the wait bounds a regression and never a pass.
+      { ...deps, fetchFn, mailWaitMs: 10_000, mailPollMs: 1 }
     )
     expect(got.status, got.reason).equals('passed')
     expect(asked[1]).equals(t + 1)

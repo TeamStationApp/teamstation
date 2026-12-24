@@ -13,8 +13,10 @@ import {
   asVideoGame,
   type BoardStep,
   type LineScoreStep,
-  type TeamStationClient
+  type TeamStationClient,
+  type TvHighlight
 } from '../../common/api'
+import { HttpError } from '../../common/errors'
 import {
   defaultSponsorSettings,
   type LogoPlacement,
@@ -22,7 +24,7 @@ import {
 } from '../../common/nodeSettings'
 import { exitWipes, SCOREBOARD_BOARD_SIZE } from '../../common/scoreboard'
 import type { GameSponsors } from '../../common/sponsors/types'
-import type { WallTimeline } from '../../common/wallTimeline'
+import type { GameClock, WallTimeline } from '../../common/wallTimeline'
 import {
   fakeClock,
   type FakeSocket,
@@ -41,6 +43,7 @@ import {
   emitTvPan,
   panRequests
 } from '../../test/tvRemoteRuntime'
+import { forgetGameClocks } from '../player/gameClock'
 import {
   BOARD_POLL_MS,
   LOOK_BACK_MS,
@@ -48,8 +51,15 @@ import {
 } from '../player/scoreboardOverlay/useBoardTimeline'
 import { logoRect } from '../player/sponsors/overlayRects'
 import { ALIVE } from '../scoreboard/scoreboardSocket'
+import type { TvClip } from './collections'
 import { timelineFor } from './playbackTimeline'
 import { TvPlayer } from './TvPlayer'
+
+// The game-clock store keeps a game's clock after its last subscriber
+// leaves: one test's is not the next one's.
+afterEach(function () {
+  forgetGameClocks()
+})
 
 const game = asVideoGame({
   id: 'game',
@@ -139,6 +149,15 @@ async function answer<T>(read: Read, value: T): Promise<T> {
   await before[read]?.()
   return value
 }
+/** The game clock the server answers; null refuses it. */
+let clockAnswer: GameClock | null = null
+let clockReads = 0
+/** Each camera's start, by video id, where it is not the default. */
+let startsOf: Record<string, string> = {}
+/** The highlights the TV reads, where not the default two. */
+let clipsAnswer: TvHighlight[] | null = null
+/** The game the TV is asked to play. */
+let requestGame = game
 const client = {
   baseUrl: 'https://example.test/api/v1',
   token: 'viewer-session',
@@ -190,10 +209,17 @@ const client = {
     }
   },
   scoreboardOverlay: async () => overlay,
+  gameClock: async () => {
+    clockReads++
+    if (clockAnswer == null)
+      throw new HttpError('notFound', 'Not this viewer’s game')
+    return clockAnswer
+  },
   wallTimeline: async (id: string) =>
     await answer(
       'wall',
-      wallTimelines.get(id) ?? timelineFor('2026-10-01T00:00:00Z')
+      wallTimelines.get(id) ??
+        timelineFor(startsOf[id] ?? '2026-10-01T00:00:00Z')
     ),
   gameStatistics: async () => {
     const data = nativeStatistics(
@@ -227,36 +253,39 @@ const client = {
         )
       : { plays: [], currentPlay: null },
   tvHighlights: async () =>
-    await answer('highlights', [
-      {
-        eventId: 'clip',
-        title: homeRunTitle,
-        startOffsetSec: 5,
-        playOffsetSec: 6,
-        endOffsetSec: 8,
-        stillUrl: 'https://example.test/still.jpg'
-      },
-      {
-        eventId: 'second',
-        title: 'Strikeout',
-        startOffsetSec: 10,
-        playOffsetSec: 11,
-        endOffsetSec: 13,
-        stillUrl: null
-      },
-      ...(laterClip
-        ? [
-            {
-              eventId: 'later',
-              title: 'Double',
-              startOffsetSec: 95,
-              playOffsetSec: 96,
-              endOffsetSec: 98,
-              stillUrl: `https://example.test/later.jpg?token=${clockNow}`
-            }
-          ]
-        : [])
-    ]),
+    await answer(
+      'highlights',
+      clipsAnswer ?? [
+        {
+          eventId: 'clip',
+          title: homeRunTitle,
+          startOffsetSec: 5,
+          playOffsetSec: 6,
+          endOffsetSec: 8,
+          stillUrl: 'https://example.test/still.jpg'
+        },
+        {
+          eventId: 'second',
+          title: 'Strikeout',
+          startOffsetSec: 10,
+          playOffsetSec: 11,
+          endOffsetSec: 13,
+          stillUrl: null
+        },
+        ...(laterClip
+          ? [
+              {
+                eventId: 'later',
+                title: 'Double',
+                startOffsetSec: 95,
+                playOffsetSec: 96,
+                endOffsetSec: 98,
+                stillUrl: `https://example.test/later.jpg?token=${clockNow}`
+              }
+            ]
+          : [])
+      ]
+    ),
   playback: async (id: string) => {
     if (mixed && id === '0') throw new Error('Camera unavailable')
     return {
@@ -300,7 +329,9 @@ function player(
   )
 }
 async function render(
-  request: React.ComponentProps<typeof TvPlayer>['request'] = { game }
+  request: React.ComponentProps<typeof TvPlayer>['request'] = {
+    game: requestGame
+  }
 ): Promise<void> {
   const value = random
   Math.random = () => value
@@ -467,6 +498,11 @@ afterEach(async () => {
   clockNow = 0
   pollPlacement = undefined
   random = 0.5
+  clockAnswer = null
+  clockReads = 0
+  startsOf = {}
+  clipsAnswer = null
+  requestGame = game
 })
 describe('TV game playback entry', () => {
   it('uses the same short camera names as the regular game player', async () => {
@@ -659,7 +695,7 @@ describe('TV game playback entry', () => {
     ).equals(null)
     expect(
       document.querySelector('[data-testid="tv-total-time"]')!.textContent
-    ).equals('1:40')
+    ).equals('0:01:40')
     expect(panRequests).deep.equals([true])
     await act(async () => {
       emitTvDirection('swipeRight')
@@ -677,7 +713,7 @@ describe('TV game playback entry', () => {
     expect(parseFloat(dot.style.left)).greaterThan(10)
     expect(
       document.querySelector('[data-testid="tv-current-time"]')!.textContent
-    ).not.equals('0:10')
+    ).not.equals('0:00:10')
     expect(videos.map(v => v.currentTime)).deep.equals([10, 10, 10, 10])
     await act(async () => {
       videos[0].dispatchEvent(new window.Event('timeupdate', { bubbles: true }))
@@ -1424,6 +1460,8 @@ describe('TV game playback entry', () => {
     await press('−10 seconds')
     // Live streams without a finite recording extent cannot use recorded seeking.
     expect(videos.map(video => video.currentTime)).deep.equals([40, 40, 40, 40])
+    // Nor is the game's clock polled for a window it cannot scrub.
+    expect(clockReads).equals(0)
   })
   it('continues the game and transfers audio when the first recording ends', async () => {
     count = 2
@@ -3275,5 +3313,189 @@ describe('the TV following a live game over its sockets', () => {
     await connect()
     await advance(7000)
     expect(readAt()).deep.equals({ first: [25_000], second: [28_000] })
+  })
+})
+
+describe('TV scrubber on the game clock', () => {
+  const T0 = Date.parse('2026-10-01T00:00:00Z')
+  // Home plate from T0, first base 5 s later, each 300 s long; the game
+  // starts two minutes after home plate's first picture.
+  const angleOf = (videoId: string, from: number): GameClock['angles'][0] => ({
+    videoId,
+    label: `Angle ${videoId}`,
+    spans: [[from, from + 300_000]],
+    source: 'start',
+    confidence: 'approximate',
+    live: false,
+    throughMs: null,
+    unplaceable: false
+  })
+  function twoCameras(): void {
+    count = 2
+    startsOf = { '1': new Date(T0 + 5_000).toISOString() }
+    clockAnswer = {
+      zeroMs: T0 + 120_000,
+      firstPictureMs: T0,
+      angles: [angleOf('0', T0), angleOf('1', T0 + 5_000)],
+      live: false
+    }
+  }
+  async function loadAll(): Promise<HTMLVideoElement[]> {
+    const videos = [...document.querySelectorAll('video')]
+    await act(async () => {
+      for (const video of videos) {
+        Object.defineProperty(video, 'duration', {
+          value: 300,
+          configurable: true
+        })
+        video.dispatchEvent(
+          new window.Event('durationchange', { bubbles: true })
+        )
+      }
+      await pause()
+    })
+    return videos
+  }
+  const text = (id: string): string | null | undefined =>
+    document.querySelector(`[data-testid="${id}"]`)?.textContent
+
+  it('reads negative before the game’s start, the window’s end on the right, and the same label across an angle move', async () => {
+    viewport = await windowSize(1920, 1080)
+    twoCameras()
+    await render()
+    const videos = await loadAll()
+    expect(clockReads).equals(1)
+    await press('Close panel')
+    // Opened at the earliest picture, two minutes before zero.
+    expect(videos.map(v => v.currentTime)).deep.equals([0, 0])
+    await act(async () => {
+      emitTvDirection('right')
+      await pause()
+    })
+    expect(videos.map(v => v.currentTime)).deep.equals([10, 5])
+    expect(text('tv-current-time')).equals('-1:50')
+    // The window's end: first base's last picture, 3:05 after zero.
+    expect(text('tv-total-time')).equals('0:03:05')
+    // Made full: the game is at the same moment, and so is its label.
+    await press('Camera Angle 1')
+    expect(text('tv-current-time')).equals('-1:50')
+    expect(text('tv-total-time')).equals('0:03:05')
+    await act(async () => {
+      videos[0].dispatchEvent(new window.Event('timeupdate', { bubbles: true }))
+      await pause()
+    })
+    await act(async () => {
+      videos[0].currentTime = 11
+      videos[0].dispatchEvent(new window.Event('timeupdate', { bubbles: true }))
+      await pause()
+    })
+    expect(text('tv-current-time')).equals('-1:49')
+    // Both labels hold one width whatever they read, so the track between
+    // them does not move as the clock grows from `-1:49` to `0:03:05`.
+    for (const id of ['tv-current-time', 'tv-total-time']) {
+      const label = document.querySelector<HTMLElement>(
+        `[data-testid="${id}"]`
+      )!
+      expect(getComputedStyle(label).minWidth, id).equals('117px')
+      expect(getComputedStyle(label).textAlign, id).equals('center')
+    }
+  })
+
+  it('reads from the game’s own start time while the clock is refused', async () => {
+    viewport = await windowSize(1920, 1080)
+    count = 1
+    requestGame = { ...game, startAt: new Date(T0 + 60_000).toISOString() }
+    await render()
+    await loadAll()
+    await press('Close panel')
+    await act(async () => {
+      emitTvDirection('right')
+      await pause()
+    })
+    expect(text('tv-current-time')).equals('-0:50')
+    expect(text('tv-total-time')).equals('0:04:00')
+  })
+
+  it('opens a highlight at its lead-in’s wall time on every angle, whatever its offsets say', async () => {
+    twoCameras()
+    const moments = {
+      startWallMs: T0 + 40_000,
+      playWallMs: T0 + 42_000,
+      endWallMs: T0 + 46_000
+    }
+    const clip = {
+      eventId: 'clip',
+      title: 'Home run',
+      // This recording's own positions, stale: the wall times win.
+      startOffsetSec: 5,
+      playOffsetSec: 6,
+      endOffsetSec: 8,
+      ...moments,
+      stillUrl: 'https://example.test/still.jpg'
+    }
+    clipsAnswer = [clip as unknown as TvHighlight]
+    await render()
+    const videos = await loadAll()
+    await press('Close panel')
+    await press('Highlights')
+    await press('Home run')
+    expect(videos.map(v => v.currentTime)).deep.equals([40, 35])
+    // It closes at the tail's wall time, not its offset's.
+    await act(async () => {
+      videos[0].dispatchEvent(new window.Event('timeupdate', { bubbles: true }))
+      await pause()
+    })
+    await act(async () => {
+      videos[0].currentTime = 45
+      videos[0].dispatchEvent(new window.Event('timeupdate', { bubbles: true }))
+      await pause()
+    })
+    expect(
+      document.querySelector('[data-testid="tv-highlights-panel"]')
+    ).equals(null)
+    await act(async () => {
+      videos[0].currentTime = 46
+      videos[0].dispatchEvent(new window.Event('timeupdate', { bubbles: true }))
+      await pause()
+    })
+    expect(
+      document.querySelector('[data-testid="tv-highlights-panel"]')
+    ).not.equals(null)
+  })
+
+  it('opens a highlight from another recording at its wall time, without reading that recording', async () => {
+    twoCameras()
+    let otherReads = 0
+    const original = client.wallTimeline.bind(client)
+    client.wallTimeline = async (...args) => {
+      if (args[0] === 'other') otherReads++
+      return await original(...args)
+    }
+    try {
+      await render({
+        game: requestGame,
+        clip: {
+          eventId: 'clip',
+          title: 'Home run',
+          startOffsetSec: 5,
+          playOffsetSec: 6,
+          endOffsetSec: 8,
+          startWallMs: T0 + 40_000,
+          playWallMs: T0 + 42_000,
+          endWallMs: T0 + 46_000,
+          stillUrl: 'https://example.test/still.jpg',
+          isScoringPlay: true,
+          eventType: null,
+          preferred: false,
+          game,
+          videoId: 'other'
+        } as unknown as TvClip
+      })
+      const videos = await loadAll()
+      expect(videos.map(v => v.currentTime)).deep.equals([40, 35])
+      expect(otherReads).equals(0)
+    } finally {
+      client.wallTimeline = original
+    }
   })
 })

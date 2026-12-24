@@ -3,6 +3,7 @@ import { describe, it } from 'mocha'
 
 import { ScoringSession } from '../common/scoring/session'
 import { measureOffset } from '../common/serverClock'
+import { splitsAt, type WallAnchor } from '../common/wallTimeline'
 import { game } from '../test/scoringGames'
 import {
   computeHighlights,
@@ -10,10 +11,19 @@ import {
   type Highlight,
   type HighlightEvent,
   highlightEvent,
+  highlightSpans,
   type HighlightVideo,
+  highlightWalls,
   leadFor,
+  playMoments,
   withDropped
 } from './highlights'
+import {
+  placementOf,
+  runAcross,
+  runOf,
+  startPlacement
+} from './media/wallTimeline'
 import type { HighlightSettings } from './settings'
 
 const settings: HighlightSettings = {
@@ -696,5 +706,275 @@ describe('a highlight named from its structured credits', function () {
     expect(withDropped([event], video, settings).highlights[0].title).equals(
       'Single'
     )
+  })
+})
+
+describe('highlights placed by the wall anchors', function () {
+  /** SEI every 500 ms from media `fromMs` to `toMs`, at `offsetMs` past media. */
+  const sei = (fromMs: number, toMs: number, offsetMs: number): WallAnchor[] =>
+    Array.from({ length: (toMs - fromMs) / 500 }, (_, i): WallAnchor => [
+      fromMs + i * 500,
+      videoStart.getTime() + fromMs + i * 500 + offsetMs
+    ])
+  /** Ten minutes of pictures, a 60 s outage the recording closed, ten more. */
+  const closed = [...sei(0, 600_000, 0), ...sei(600_000, 1_200_000, 60_000)]
+  const tapped = (
+    wallSec: number,
+    over: Partial<HighlightEvent> = {}
+  ): HighlightEvent =>
+    event({
+      startTime: new Date(videoStart.getTime() + (wallSec + 8) * 1000),
+      ...over
+    })
+  const placed = (
+    anchors: WallAnchor[],
+    durationSec: number | null = 1200
+  ): HighlightVideo => ({
+    ...video,
+    durationSec,
+    placement: placementOf(
+      anchors,
+      'sei',
+      durationSec == null ? null : durationSec * 1000
+    )
+  })
+
+  it('lands a play after a 60 s outage the recording closed at its anchored position', function () {
+    // 700 s on the wall clock is 640 s into the media: the minute the
+    // recording closed is not in it. Placed by the start, it would be 700.
+    const [one] = computeHighlights([tapped(700)], placed(closed), settings)
+    expect(one.playOffsetSec).equals(640)
+    expect(one.startOffsetSec).equals(610)
+    expect(one.endOffsetSec).equals(645)
+    const [byStart] = computeHighlights([tapped(700)], video, settings)
+    expect(byStart.playOffsetSec).equals(700)
+  })
+
+  it('drops a play inside a hole from that recording', function () {
+    // 630 s on the wall clock is 30 s into the outage.
+    expect(
+      computeHighlights([tapped(630)], placed(closed), settings)
+    ).deep.equals([])
+    // A filled hole: the server put filler in for 60 s and no frame of it
+    // carries a clock.
+    const filled = [...sei(0, 600_000, 0), ...sei(660_000, 1_200_000, 0)]
+    expect(
+      computeHighlights([tapped(630)], placed(filled), settings)
+    ).deep.equals([])
+    const [afterFill] = computeHighlights(
+      [tapped(700)],
+      placed(filled),
+      settings
+    )
+    expect(afterFill.playOffsetSec).equals(700)
+  })
+
+  it('stops a tail that runs into a hole at it, and starts a lead-in in one where the pictures come back', function () {
+    // The play 2 s before the outage: its 5 s tail runs into the hole.
+    const [beforeHole] = computeHighlights(
+      [tapped(598)],
+      placed(closed),
+      settings
+    )
+    expect(beforeHole.playOffsetSec).equals(598)
+    expect(beforeHole.endOffsetSec).equals(600)
+    // A filled hole stops the tail one point after the last picture.
+    const filled = [...sei(0, 600_000, 0), ...sei(660_000, 1_200_000, 0)]
+    const [beforeFill] = computeHighlights(
+      [tapped(598)],
+      placed(filled),
+      settings
+    )
+    expect(beforeFill.endOffsetSec).equals(600)
+    // The play 10 s after the outage: its 30 s lead-in starts in the hole,
+    // so it starts where the pictures come back.
+    const [afterHole] = computeHighlights(
+      [tapped(670)],
+      placed(closed),
+      settings
+    )
+    expect(afterHole.playOffsetSec).equals(610)
+    expect(afterHole.startOffsetSec).equals(600)
+    const [afterFill] = computeHighlights(
+      [tapped(670)],
+      placed(filled),
+      settings
+    )
+    expect(afterFill.startOffsetSec).equals(660)
+    // And one whose tail runs past the end stops at the end.
+    const [atEnd] = computeHighlights([tapped(1258)], placed(closed), settings)
+    expect(atEnd.playOffsetSec).equals(1198)
+    expect(atEnd.endOffsetSec).equals(1200)
+  })
+
+  it('bounds a tail and a lead-in that cross a short outage whole to the pictures around the play, the tail on the wall clock too', function () {
+    // A 3 s hole the server filled, from 600 s to 603 s on the wall.
+    const filled = [...sei(0, 600_000, 0), ...sei(603_000, 1_200_000, 0)]
+    // The play 2 s before it: its 5 s tail lands on the pictures after it.
+    const [crossing] = computeHighlights(
+      [tapped(598)],
+      placed(filled),
+      settings
+    )
+    expect(crossing.playOffsetSec).equals(598)
+    expect(crossing.endOffsetSec).equals(600)
+    expect(crossing.endWallMs).equals(videoStart.getTime() + 600_000)
+    // The play 17 s after it: its 30 s lead-in starts before it, so it
+    // starts where the pictures come back; its wall time stays the play's
+    // own lead-in, the same on every angle.
+    const [after] = computeHighlights([tapped(620)], placed(filled), settings)
+    expect(after.playOffsetSec).equals(620)
+    expect(after.startOffsetSec).equals(603)
+    expect(after.startWallMs).equals(videoStart.getTime() + 590_000)
+    expect(after.endWallMs).equals(videoStart.getTime() + 625_000)
+    // A 3 s reconnect the recording closed: the media never stopped, but the
+    // tail's wall time stops where the pictures did, not inside the gap.
+    const closedShort = [
+      ...sei(0, 600_000, 0),
+      ...sei(600_000, 1_200_000, 3_000)
+    ]
+    const [acrossClosed] = computeHighlights(
+      [tapped(598)],
+      placed(closedShort),
+      settings
+    )
+    expect(acrossClosed.endOffsetSec).equals(600)
+    expect(acrossClosed.endWallMs).equals(videoStart.getTime() + 600_000)
+    // The 60 s gap the tail runs into: the offset was clipped, and now the
+    // wall time is too.
+    const [intoGap] = computeHighlights([tapped(598)], placed(closed), settings)
+    expect(intoGap.endOffsetSec).equals(600)
+    expect(intoGap.endWallMs).equals(videoStart.getTime() + 600_000)
+    // The same stretch read as a span: `runOf` over its points.
+    expect(
+      runOf(
+        filled,
+        'sei',
+        videoStart.getTime() + 598_000,
+        videoStart.getTime() + 568_000,
+        videoStart.getTime() + 603_000
+      )
+    ).deep.equals([
+      videoStart.getTime() + 568_000,
+      videoStart.getTime() + 600_000
+    ])
+    expect(
+      runOf(filled, 'start', 0, videoStart.getTime(), videoStart.getTime() + 1)
+    ).deep.equals([videoStart.getTime(), videoStart.getTime() + 1])
+    // And from the stretch's holes alone (`runAcross`, as `bracketAnchors`
+    // reads a span), the same as from every point, on either side of each
+    // hole and across both.
+    const twoHoles = [...filled, ...sei(1_200_000, 1_800_000, 60_000)]
+    const holes = twoHoles
+      .slice(1)
+      .map((b, k): [WallAnchor, WallAnchor] => [twoHoles[k], b])
+      .filter(([a, b]) => splitsAt(a, b, 'sei'))
+    expect(holes.length).equals(2)
+    const t = (sec: number): number => videoStart.getTime() + sec * 1000
+    for (const [play, from, to] of [
+      [598, 568, 603],
+      [620, 590, 625],
+      [601, 590, 1300],
+      [1250, 590, 1300],
+      [1250, 1230, 1255],
+      [300, 270, 305]
+    ])
+      expect(runAcross(holes, 'sei', t(play), t(from), t(to))).deep.equals(
+        runOf(twoHoles, 'sei', t(play), t(from), t(to))
+      )
+    expect(runAcross(holes, 'start', t(598), t(568), t(603))).deep.equals([
+      t(568),
+      t(603)
+    ])
+  })
+
+  it('leaves out a play before the first picture or after the last, and keeps one past the last of a live recording', function () {
+    // The recording's first point is 10 s into its media, at the start.
+    const late: WallAnchor[] = sei(10_000, 600_000, -10_000)
+    expect(
+      computeHighlights([tapped(-20)], placed(late, 600), settings)
+    ).deep.equals([])
+    const [early] = computeHighlights([tapped(-5)], placed(late, 600), settings)
+    expect(early.playOffsetSec).equals(5)
+    expect(early.startOffsetSec).equals(0)
+    expect(
+      computeHighlights([tapped(700)], placed(late, 600), settings)
+    ).deep.equals([])
+    // Still streaming, its length not known: the play past the last point
+    // runs on at 1×.
+    const [live] = computeHighlights(
+      [tapped(599.8)],
+      placed(late, null),
+      settings
+    )
+    expect(live.playOffsetSec).equals(609.8)
+    expect(live.endOffsetSec).equals(614.8)
+  })
+
+  it('places a start-placed recording from start_at, its sync offset allowed for', function () {
+    const offset = { ...video, syncOffsetSec: 3 }
+    const placement = startPlacement(offset)
+    expect(placement.read).equals('start')
+    const [byPlacement] = computeHighlights(
+      [tapped(600)],
+      { ...offset, placement },
+      settings
+    )
+    const [byStart] = computeHighlights([tapped(600)], offset, settings)
+    expect(byPlacement).deep.equals(byStart)
+    expect(byStart.playOffsetSec).equals(603)
+    expect(byStart.startOffsetSec).equals(573)
+    expect(byStart.endOffsetSec).equals(608)
+    expect(startPlacement({ ...video, startAt: null }).read).equals('none')
+    expect(startPlacement({ ...video, startAt: null }).place(0)).deep.equals({
+      in: 'unplaced'
+    })
+  })
+
+  it("carries the play's own wall times, the same on every angle", function () {
+    const play = tapped(700)
+    const [onClosed] = computeHighlights([play], placed(closed), settings)
+    const [onStart] = computeHighlights([play], video, settings)
+    const playMs = videoStart.getTime() + 700_000
+    for (const one of [onClosed, onStart]) {
+      expect(one.playAt.getTime()).equals(playMs)
+      expect(one.playWallMs).equals(playMs)
+      expect(one.startWallMs).equals(playMs - 30_000)
+      expect(one.endWallMs).equals(playMs + 5_000)
+    }
+    expect(playMoments(play, settings)).deep.equals({
+      startMs: playMs - 30_000,
+      playMs,
+      endMs: playMs + 5_000
+    })
+    expect(
+      highlightWalls([play, event({ hidden: true })], settings)
+    ).deep.equals([playMs - 30_000, playMs, playMs + 5_000])
+    expect(
+      highlightSpans([play, event({ hidden: true })], settings)
+    ).deep.equals([[playMs - 30_000, playMs + 5_000]])
+  })
+
+  it('places arrival points without splitting at every segment', function () {
+    // One point per 3.95 s segment: not a hole between them.
+    const arrival: WallAnchor[] = Array.from(
+      { length: 300 },
+      (_, i): WallAnchor => [i * 3950, videoStart.getTime() + i * 3950 + 20]
+    )
+    const placement = placementOf(arrival, 'arrival', null)
+    expect(placement.place(videoStart.getTime() + 100_000)).deep.equals({
+      in: 'picture',
+      mediaMs: 99_980
+    })
+    // A wall step just under a hole is not one: it clamps to the next point.
+    const jitter: WallAnchor[] = [
+      [0, videoStart.getTime()],
+      [500, videoStart.getTime() + 2_000],
+      [1000, videoStart.getTime() + 2_500]
+    ]
+    expect(
+      placementOf(jitter, 'sei', null).place(videoStart.getTime() + 1_900)
+    ).deep.equals({ in: 'picture', mediaMs: 500 })
+    expect(placementOf([], 'sei', null).read).equals('none')
   })
 })

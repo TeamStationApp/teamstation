@@ -3,9 +3,9 @@ import { eventTypeName, normalizeEventType } from '../../common/gumboEventTypes'
 import {
   type CurrentPlay,
   type GumboPlay,
-  isRealPlay
+  isRealPlay,
+  isTurnAtBat
 } from '../../common/gumboPlay'
-import { isTurnAtBat } from '../../common/scoring/importedRecord'
 import {
   type InningSide,
   lineScoreOfPlays,

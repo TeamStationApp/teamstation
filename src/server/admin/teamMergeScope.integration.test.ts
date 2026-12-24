@@ -14,6 +14,12 @@ import { asPostEventsBody } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import { asTeamPlayersBody } from '../../common/teamMembers'
 import {
+  importScored,
+  pickupLineups,
+  scoreLive,
+  STRIKEOUT
+} from '../../test/scoredPlays'
+import {
   GAME_TEAMS_ROUNDS,
   lockGameTeams,
   lockKeys,
@@ -126,20 +132,6 @@ function heldMerge(
   return { done, paused, release }
 }
 
-/** One outside scorer's play, naming nobody by id. */
-const onePlay = (batter: string): ReturnType<typeof asPostEventsBody> =>
-  asPostEventsBody({
-    mode: 'replace',
-    source: { system: 'acme' },
-    plays: [
-      {
-        about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
-        result: { eventType: 'single', awayScore: 0, homeScore: 0 },
-        matchup: { batter: { fullName: batter } }
-      }
-    ]
-  })
-
 describe('a team merge locks only its two teams', function () {
   this.timeout(180_000)
 
@@ -235,7 +227,8 @@ describe('a team merge locks only its two teams', function () {
 
   /**
    * While the merge is held: a post on another game completes, one on the
-   * locked team's game waits on that team's key, an import into another
+   * locked team's game waits on that team's key (the first a play scored as
+   * the scoring screen posts it, its lineups read before the merge), an import into another
    * team of a person on the locked team waits only on the person's row, and
    * a person merge of that member waits. Released, all of them finish.
    */
@@ -243,6 +236,7 @@ describe('a team merge locks only its two teams', function () {
     const teamC = await team('Scope C')
     const teamD = await team('Scope D')
     const gameCD = await game(teamC, teamD)
+    const lineupsCD = await pickupLineups(db, gameCD)
     const keeper = await person('Keeper')
     const externalId = {
       system: 'scope',
@@ -266,14 +260,27 @@ describe('a team merge locks only its two teams', function () {
     try {
       await within(merge.paused)
 
-      await within(postGamePlays(db, gameCD, onePlay('Other Game')))
+      await within(scoreLive(db, gameCD, STRIKEOUT, { lineups: lineupsCD }))
       expect(await playsOf(gameCD)).equals(1)
 
       const held: string[][] = []
+      // A TeamStation post of a play with no record: one scored before the
+      // merge names the team it retires, and is refused once it reads the
+      // game's new teams, as a scorer's post must be. This one is taken, so
+      // the keys it held can be seen.
       const post = postGamePlays(
         db,
         shape.gameOfLocked,
-        onePlay('Locked Game'),
+        asPostEventsBody({
+          mode: 'replace',
+          source: { system: 'teamstation' },
+          plays: [
+            {
+              about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
+              result: { eventType: 'single', awayScore: 0, homeScore: 0 }
+            }
+          ]
+        }),
         undefined,
         async trx => {
           const { rows } = await sql<{ key: string }>`
@@ -362,18 +369,11 @@ describe('a team merge locks only its two teams', function () {
     const onA = await person('On A')
     await member(a, onA)
     await member(b, await person('On B'))
+    await member(e, await person('On E'))
     const gameOfA = await game(a, e)
-    // A play for the merge to move.
-    await db
-      .insertInto('events')
-      .values({
-        id: makeId('event'),
-        gameId: gameOfA,
-        battingTeamId: a,
-        source: 'external',
-        gumbo: onePlay('Before').plays[0]
-      })
-      .execute()
+    // A play for the merge to move: A bats first, away, in a game imported
+    // before the merge.
+    await importScored(db, await game(e, a), STRIKEOUT)
     await whileHeld({
       from: a,
       into: b,

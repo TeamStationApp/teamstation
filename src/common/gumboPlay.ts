@@ -221,6 +221,18 @@ export function isRealPlay(gumbo: unknown): boolean {
   return !(SUBSTITUTION_TYPES as readonly unknown[]).includes(type)
 }
 
+/** Plays that stand for no turn at bat: a score put right, the final score. */
+const PLACEHOLDER_TYPES = new Set([
+  'score_correction',
+  'final_score',
+  'game_advisory'
+])
+
+/** Whether a play is a turn at bat, not a lineup change or a placeholder. */
+export function isTurnAtBat(play: GumboPlay): boolean {
+  return isRealPlay(play) && !PLACEHOLDER_TYPES.has(play.result.eventType)
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value != null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -295,13 +307,7 @@ const asPostEventsShape = asObject({
    * On a live post: the play generation the sender opened the game on. A
    * game reset since refuses the post. An older app sends none.
    */
-  generation: asOptional(asCount),
-  /**
-   * A node administrator's repair of a final game an outside scorer posted:
-   * its plays are replaced whole, and the game stays final and its owner's.
-   * Only with `mode: 'replace'`; the route refuses anybody else.
-   */
-  replaceFinal: asOptional(asBoolean)
+  generation: asOptional(asCount)
 })
 
 export type PostEventsBody = ReturnType<typeof asPostEventsShape>
@@ -356,8 +362,7 @@ export function asPostEventsBody(raw: unknown): PostEventsBody {
       throw new TypeError('remove is for a live post')
     if (body.currentPlay !== undefined)
       throw new TypeError('currentPlay is for a live post')
-  } else if (body.replaceFinal === true)
-    throw new TypeError('replaceFinal replaces a game whole, not live')
+  }
   const posted = new Set(body.plays.map(play => play.about.atBatIndex))
   if ((body.remove ?? []).some(index => posted.has(index)))
     throw new TypeError('A play is both posted and removed')

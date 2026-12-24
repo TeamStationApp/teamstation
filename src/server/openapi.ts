@@ -1328,31 +1328,9 @@ const scoringAuthorshipSchema = {
 }
 
 /** What every answer of a post says of the game it leaves. */
-/** A game's plays and the records they hold, once a write of them is done. */
-const importedCountsSchema = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['plays', 'pitches', 'records', 'corrections'],
-  properties: {
-    plays: { type: 'integer' },
-    pitches: { type: 'integer' },
-    records: { type: 'integer' },
-    corrections: { type: 'integer' },
-    unconvertible: {
-      type: 'string',
-      enum: ['unnamedPlayers', 'noPlayByPlay', 'unreadable']
-    }
-  }
-} as const
-
 const postedDigests = {
   scoringMutation: scoringMutationSchema,
   scoringAuthorship: scoringAuthorshipSchema,
-  imported: {
-    ...importedCountsSchema,
-    description:
-      "An outside or typed-in post's plays and the TeamStation records they now hold. A TeamStation post answers none."
-  },
   superseded: {
     type: 'boolean',
     description:
@@ -6181,23 +6159,14 @@ export function openApiDocument(version: string): OpenApiDocument {
       '/games/{gameId}/events': {
         patch: {
           summary:
-            "Add every event, with its time, to a game's stored plays (a partial update: a play not named keeps its events)",
+            "Formerly added events to an outside scorer's stored plays; now refused",
           description:
-            "For a node administrator. Puts each named play's `playEvents` " +
-            '(each pitch, ball in play, base-running and line-up event, each ' +
-            "with its `startTime`) on the play an outside scorer's import " +
-            "stored at that `atBatIndex`, a final game's included. Nothing " +
-            'else is written: the plays, their times, scores, people, runners ' +
-            "and credits and the game's status stay as stored, and a play not " +
-            'named keeps its events. No statistics rebuild is asked for: the ' +
-            'stored statistics stand until the next one, which then counts ' +
-            'pitches, called third strikes, wild pitches and balks from the ' +
-            'events; event tags follow the events the next time the plays are ' +
-            "read. Each event's " +
-            '`description` is not stored. The whole body is refused for a game ' +
-            'TeamStation scores (409), and for a play the game does not have, ' +
-            'a play named twice, or an event that is not a GUMBO play event or ' +
-            'has no `startTime` (400).',
+            'For a node administrator. It once put timed events on the ' +
+            "record-less plays an outside scorer's import stored. Imports now " +
+            'send their plays as TeamStation scoring actions, each with its ' +
+            'time, through import API v1 (`/api/import/v1`), so it writes ' +
+            'nothing: a game TeamStation scores answers 409, and every other ' +
+            '400 `imports use /api/import/v1`.',
           security: [{ bearer: [] }],
           parameters: [
             {
@@ -6235,26 +6204,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             }
           },
           responses: {
-            '200': {
-              description: 'How many plays and events were written',
-              content: {
-                'application/json': {
-                  schema: {
-                    type: 'object',
-                    additionalProperties: false,
-                    required: ['plays', 'events', 'imported'],
-                    properties: {
-                      plays: { type: 'integer' },
-                      events: { type: 'integer' },
-                      imported: importedCountsSchema
-                    }
-                  }
-                }
-              }
-            },
             '400': {
-              description:
-                'A play the game lacks, or an event that is not timed or not GUMBO'
+              description: 'Imports use /api/import/v1, or a malformed body'
             },
             '401': { description: 'Authentication required' },
             '403': { description: 'Node administrator required' },
@@ -6271,14 +6222,14 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`about.atBatIndex` is already stored, and a stored index that is ' +
             'not in the body is deleted, including a legacy line-score-only ' +
             '`final_score` play, at index 9999 or, in a game with no other ' +
-            'plays, at index 0. `source.system` names the sender: ' +
-            '`teamstation`, `manual`, or an outside system spelled as an ' +
-            "external id's system is, and a post with no `source` or no " +
-            '`source.system` counts as an outside one. `teamstation` sets ' +
-            '`scoringOwner`. An outside post is stored as `external`, is ' +
-            'rejected once that owner is set, and its ' +
-            "plays' `result.description` and `playEvents[].description` are " +
-            "not stored. A post whose plays carry both teams' scores sets " +
+            'plays, at index 0. This route is the TeamStation app’s own: ' +
+            '`source.system` is `teamstation`, as an older app’s name for it ' +
+            'reads too, and it sets `scoringOwner`. A post naming any ' +
+            'other system (`manual`, `external`, `gamechanger` or any name) ' +
+            'or none is answered 400 `imports use /api/import/v1` and writes ' +
+            'nothing: a game from another app is imported through import ' +
+            'API v1, documented at `/api/import/v1/openapi.json`. ' +
+            "A post whose plays carry both teams' scores sets " +
             'the game `final`, and a final game refuses every later post with ' +
             '409, so a game is posted once it is over. Otherwise a ' +
             'game becomes `inProgress` only with a surviving pitch or ball ' +
@@ -6361,10 +6312,15 @@ export function openApiDocument(version: string): OpenApiDocument {
                     },
                     source: {
                       type: 'object',
+                      required: ['system'],
                       properties: {
                         system: {
                           type: 'string',
-                          pattern: '^[a-z][a-zA-Z0-9]{0,31}$'
+                          enum: ['teamstation'],
+                          description:
+                            '`teamstation`, as an older app’s name for it ' +
+                            'reads too. Any other system, or none, is ' +
+                            'answered 400 `imports use /api/import/v1`.'
                         }
                       }
                     },
@@ -7673,7 +7629,13 @@ export function openApiDocument(version: string): OpenApiDocument {
             're-synced video fixes them all at once. A highlight is a ' +
             'timestamp into the full video, never a separate clip: it starts ' +
             'at `startOffsetSec` and stops at `endOffsetSec`, the node’s ' +
-            '`highlights.tailSec` past the play or the end of the recording. When the ' +
+            '`highlights.tailSec` past the play or where the recording’s ' +
+            'pictures stop first, at a hole or at its end. Plays are placed ' +
+            'by the video’s wall anchors (by its start when it has none): a ' +
+            'play in one of the recording’s holes, or outside it, is not in ' +
+            'the list. `startWallMs`, `playWallMs` and `endWallMs` are the ' +
+            'lead-in, the play and the tail on the server’s wall clock in ms, ' +
+            'the same on every angle of the game. When the ' +
             "game's plays did not add up to its imported line score, " +
             '`withheld` is `scoreMismatch` and the list is empty. Guests and ' +
             'nonmembers may read the list and signed stills; playback remains members-only.',
@@ -7903,7 +7865,11 @@ export function openApiDocument(version: string): OpenApiDocument {
             'narrow the games the same way `/players/{userId}/stats` does, ' +
             'before the page is cut; `teamId` is the team the player played ' +
             'for. With none of them the answer is the career. Each highlight ' +
-            'plays from `startOffsetSec` to `endOffsetSec`.',
+            'plays from `startOffsetSec` to `endOffsetSec` of `videoId`, the ' +
+            'first of the game’s videos with a picture of the play (a ' +
+            'recording with a hole at that moment gives way to the next); ' +
+            '`startWallMs`, `playWallMs` and `endWallMs` are its lead-in, play ' +
+            'and tail on the server’s wall clock in ms.',
           security: [{ bearer: [] }],
           parameters: [
             userIdParam,
@@ -11940,6 +11906,55 @@ export function openApiDocument(version: string): OpenApiDocument {
             404: errorResponse,
             409: errorResponse,
             503: errorResponse
+          }
+        }
+      },
+      '/games/{gameId}/game-clock': {
+        get: {
+          summary: 'The game on one clock, and what each angle covers',
+          description:
+            '`{ zeroMs, firstPictureMs, angles, live }`. `zeroMs` is the ' +
+            "game's start (epoch ms): zero on the game clock, which reads " +
+            'negative before it. `firstPictureMs` is the earliest first ' +
+            "picture of the game's visible (not hidden, not replaced) " +
+            'videos, where playback opens, or null with none placed. ' +
+            '`angles` lists each visible video in the order the game lists ' +
+            'them: `{ videoId, label, spans, source, confidence, live, ' +
+            'throughMs, unplaceable }`. `spans` are `[fromMs, toMs]` ' +
+            'server-clock stretches the video has pictures for, of the ' +
+            'anchors this answer read: a reconnect the recording closed, or ' +
+            'a stretch of filled media with no anchor, is a gap between two ' +
+            'spans. `source` and `confidence` are as the wall timeline ' +
+            'says. `throughMs` is the media time of the last anchor read, ' +
+            'or null with none. `unplaceable` is true for a video with no ' +
+            'start and no anchors, listed with no spans. `live` is true ' +
+            'while any angle is still streaming. 404 for no such game, or ' +
+            'one this caller cannot see.',
+          security: [{ bearer: [] }],
+          parameters: [
+            gameIdParam,
+            {
+              name: 'after',
+              in: 'query',
+              schema: { type: 'string' },
+              description:
+                "Each angle's cursor, `<videoId>:<mediaMs>` comma-separated " +
+                '(at most 64): its `throughMs` from the last answer. An ' +
+                'angle named is read from that anchor on, and its `spans` ' +
+                'start there, to be joined to the spans the caller holds; an ' +
+                'angle not named is read whole. Omitted, every angle whole.'
+            }
+          ],
+          responses: {
+            200: {
+              description:
+                '`{ zeroMs, firstPictureMs, angles, live }`, each angle ' +
+                '`{ videoId, label, spans, source, confidence, live, ' +
+                'throughMs, unplaceable }`'
+            },
+            400: errorResponse,
+            401: errorResponse,
+            404: errorResponse
           }
         }
       },

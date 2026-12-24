@@ -81,7 +81,7 @@ const playback = (videoId: string): Playback => ({
 async function page(
   before: VideoSummary[],
   after: VideoSummary[],
-  onMoment?: (videoId: string, atSec: number) => void
+  onMoment?: (videoId: string, moment: { gameAt?: number; at?: number }) => void
 ): Promise<{
   change: () => Promise<void>
   readsAfter: () => number
@@ -203,7 +203,8 @@ describe('the video a game page is playing, as its list refreshes', function () 
         videoOf('v1', 'Game — Home Plate', 'live', '2026-05-02T18:30:30Z'),
         second
       ],
-      (videoId, atSec) => moments.push([videoId, atSec])
+      (videoId, moment) =>
+        moments.push([videoId, moment.gameAt ?? moment.at ?? 0])
     )
     await until(() => document.querySelector('video') != null)
     await change()

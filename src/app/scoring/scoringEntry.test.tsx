@@ -374,8 +374,8 @@ describe('game actions preserve box score and videos', function () {
           onScoreGame={resume => {
             scoringReturns.push(resume)
           }}
-          onMoment={(id, sec) => {
-            moments.push([id, sec])
+          onMoment={(id, moment) => {
+            moments.push([id, moment.gameAt ?? moment.at ?? 0])
           }}
         />
       )

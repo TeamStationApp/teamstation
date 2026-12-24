@@ -311,7 +311,7 @@ import {
   type VenueUse
 } from './venues'
 import { asWalkUpSong, type WalkUpSong } from './walkUpSong'
-import type { WallTimeline } from './wallTimeline'
+import type { GameClock, WallTimeline } from './wallTimeline'
 
 /**
  * The client the app talks to the server through.
@@ -1364,6 +1364,14 @@ export const asHighlight = asObject({
   playOffsetSec: asNumber,
   /** Where it stops; absent from a server from before the setting. */
   endOffsetSec: asOptional(asNumber),
+  /**
+   * The lead-in, the play and the tail on the server's wall clock, in ms:
+   * the play's own moments, the same on every angle. The offsets are this
+   * recording's positions of them. Absent from a server from before them.
+   */
+  startWallMs: asOptional(asNumber),
+  playWallMs: asOptional(asNumber),
+  endWallMs: asOptional(asNumber),
   eventType: asNullable(asString),
   isScoringPlay: asBoolean,
   /** One frame of the video at the moment of the play. */
@@ -1378,10 +1386,13 @@ export const asHighlight = asObject({
 })
 export type Highlight = Omit<
   ReturnType<typeof asHighlight>,
-  'tag' | 'endOffsetSec'
+  'tag' | 'endOffsetSec' | 'startWallMs' | 'playWallMs' | 'endWallMs'
 > & {
   tag?: string | null
   endOffsetSec?: number
+  startWallMs?: number
+  playWallMs?: number
+  endWallMs?: number
 }
 
 export const asHighlightsResponse = asObject({
@@ -2053,12 +2064,22 @@ export const asPlayerHighlight = asObject({
   playOffsetSec: asNumber,
   /** Where it stops; absent from a server from before the setting. */
   endOffsetSec: asOptional(asNumber),
+  /** The lead-in, the play and the tail on the wall clock, as `Highlight`'s. */
+  startWallMs: asOptional(asNumber),
+  playWallMs: asOptional(asNumber),
+  endWallMs: asOptional(asNumber),
   stillUrl: asString
 })
 export type PlayerHighlight = Omit<
   ReturnType<typeof asPlayerHighlight>,
-  'tag' | 'endOffsetSec'
-> & { tag?: string | null; endOffsetSec?: number }
+  'tag' | 'endOffsetSec' | 'startWallMs' | 'playWallMs' | 'endWallMs'
+> & {
+  tag?: string | null
+  endOffsetSec?: number
+  startWallMs?: number
+  playWallMs?: number
+  endWallMs?: number
+}
 
 export const asPlayerHighlights = asObject({
   highlights: asArray(asPlayerHighlight),
@@ -4498,13 +4519,35 @@ export const asDjGame = asObject({
 })
 export type DjGame = ReturnType<typeof asDjGame>
 
+const asWallSource = asLiteral('sei', 'arrival', 'start')
+const asWallConfidence = asLiteral('frame', 'clock', 'approximate')
+
 /** `GET /videos/:videoId/wall-timeline`: a video's points on the server clock. */
 export const asWallTimeline: Cleaner<WallTimeline> = asObject({
   anchors: asArray(asTuple(asNumber, asNumber)),
-  source: asLiteral('sei', 'arrival', 'start'),
-  confidence: asLiteral('frame', 'clock', 'approximate'),
+  source: asWallSource,
+  confidence: asWallConfidence,
   live: asBoolean,
   startAt: asNullable(asString)
+})
+
+/** `GET /games/:gameId/game-clock`: the game on one clock, and each angle's spans. */
+export const asGameClock: Cleaner<GameClock> = asObject({
+  zeroMs: asNumber,
+  firstPictureMs: asNullable(asNumber),
+  angles: asArray(
+    asObject({
+      videoId: asString,
+      label: asString,
+      spans: asArray(asTuple(asNumber, asNumber)),
+      source: asWallSource,
+      confidence: asWallConfidence,
+      live: asBoolean,
+      throughMs: asNullable(asNumber),
+      unplaceable: asBoolean
+    })
+  ),
+  live: asBoolean
 })
 
 /** One step of a game's board: what it showed from `at` until the next. */
@@ -7452,6 +7495,26 @@ export class TeamStationClient {
       'GET',
       `/videos/${encodeURIComponent(videoId)}/wall-timeline${query}`,
       asWallTimeline
+    )
+  }
+
+  /**
+   * The game on one clock: its start, its first picture, and the wall spans
+   * each visible angle covers. `after` maps a video to the `throughMs` its
+   * last answer gave, and the angles named are answered from there on.
+   */
+  async gameClock(
+    gameId: string,
+    after?: ReadonlyMap<string, number>
+  ): Promise<GameClock> {
+    const cursors = [...(after ?? new Map<string, number>())].map(
+      ([videoId, ms]) => `${encodeURIComponent(videoId)}:${Math.floor(ms)}`
+    )
+    const query = cursors.length === 0 ? '' : `?after=${cursors.join(',')}`
+    return await this.request(
+      'GET',
+      `/games/${encodeURIComponent(gameId)}/game-clock${query}`,
+      asGameClock
     )
   }
 
