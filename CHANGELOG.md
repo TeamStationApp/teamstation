@@ -84,6 +84,7 @@
 - changed: Scoring screen: the Undo button fades between its states, and its words cross-fade
 - added: A league's division no longer needs a season: it can report straight to its league. League administrators add a division to a season, or remove it from one after a confirmation, in Division Settings
 - added: A division's and a team's page has an Orgs tab with the league, the season and the divisions it belongs to, each opening its page
+- added: Home has a Seasons section above Divisions, listing the seasons your divisions are in
 - added: A season's Add existing division opens a search, titled as the button is, that lists the league's own divisions first, says which season each is in now and that it takes the season's dates, and invites a division from outside the league
 - added: The pages of a league, a season, a division and a team show which of them they are
 - added: API: `GET /divisions/{id}?view=brief` answers a division alone, with its league and season and whether you read its people, without its teams and games
@@ -99,6 +100,7 @@
 - changed: Umpire requirements and the umpire schedule put divisions with no set order by start date, the newest first
 - changed: Lists of divisions read a number in a name as a number, so 8U comes before 10U everywhere, not only on the umpire schedule
 - changed: A division made in a league takes the league's picture, with no photo step
+- changed: Rows, sections, sheets and buttons on Home, the league, season, division, team and settings pages grow, slide or fade as they come and go; with Reduce Motion on they fade
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
 - changed: Test infrastructure: the real-model evals (dictation's interpreter cases and Tess's) are `*.models.ts` files that `npm run test.models` runs, no longer parked legacy suite files; each reports its pass rate and the tokens and dollars it spent
