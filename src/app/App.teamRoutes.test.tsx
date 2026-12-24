@@ -594,6 +594,12 @@ describe("team settings' Create Player", () => {
       })
       await settle()
     }
+    /** Add Player's scene leaves before team settings hears of it. */
+    const slidAway = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 800))
+      })
+    }
     window.history.replaceState(null, '', '/groups/team/canonical/settings')
     const restoreRects = measureBoxes()
     const host = document.createElement('div')
@@ -648,6 +654,7 @@ describe("team settings' Create Player", () => {
       await press('Choose Corbin B')
       const beforeAdd = reads
       await press('Add to Roster')
+      await slidAway()
       expect(reads).greaterThan(beforeAdd)
       expect(added).deep.equals([
         { teamId: 'canonical', userId: candidate('Corbin Burnes').userId }
@@ -699,6 +706,7 @@ describe("team settings' Create Player", () => {
       // Cancel changes nothing.
       await press('Add Player')
       await press('Cancel')
+      await slidAway()
       expect(window.location.pathname).equals('/groups/team/canonical/settings')
       expect(added).has.length(1)
     } finally {

@@ -15,6 +15,7 @@ import {
 } from '../../common/seasons'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
 import { onAndroid } from '../../test/androidFrames'
+import { copyOf } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import { preferMotion } from '../../test/gameFormDom'
 import { Reveal, type RevealProps } from '../components/Reveal'
@@ -262,6 +263,7 @@ interface Moves {
   creates: Array<[GroupRef, string]>
   links: GroupLinkChoice[]
   schedulers: GroupRef[]
+  players: string[]
 }
 function screen(
   f: Fake,
@@ -280,6 +282,7 @@ function screen(
           onSettings={id => moves.settings.push(id)}
           onCreateDivision={(ref, id) => moves.creates.push([ref, id])}
           onLink={choice => moves.links.push(choice)}
+          onPlayers={id => moves.players.push(id)}
           onAutoScheduler={
             scheduler ? ref => moves.schedulers.push(ref) : undefined
           }
@@ -295,7 +298,8 @@ async function mount(f: Fake, shown = true, scheduler = true): Promise<Moves> {
     settings: [],
     creates: [],
     links: [],
-    schedulers: []
+    schedulers: [],
+    players: []
   }
   const host = document.createElement('div')
   document.body.append(host)
@@ -325,7 +329,8 @@ async function showAgain(f: Fake): Promise<void> {
     settings: [],
     creates: [],
     links: [],
-    schedulers: []
+    schedulers: [],
+    players: []
   }
   await act(async () => {
     root!.render(screen(f, moves, false))
@@ -336,6 +341,7 @@ async function showAgain(f: Fake): Promise<void> {
 }
 
 const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
+const PLAYERS = 'Players, On a team or added to the season'
 
 describe('the Season screen', () => {
   it('reads when first shown and again each time it is shown again', async () => {
@@ -374,11 +380,20 @@ describe('the Season screen', () => {
       button('Open B')!.compareDocumentPosition(row) &
         window.Node.DOCUMENT_POSITION_FOLLOWING
     ).not.equals(0)
+    // Its players stand between the two.
+    const players = button(PLAYERS)!
+    const { DOCUMENT_POSITION_FOLLOWING: after } = window.Node
+    expect(
+      button('Open B')!.compareDocumentPosition(players) & after
+    ).not.equals(0)
+    expect(players.compareDocumentPosition(row) & after).not.equals(0)
+    await press(PLAYERS)
+    expect(moves.players).deep.equals(['szn_spring'])
     await press(AUTO_SCHEDULER)
     expect(moves.schedulers).deep.equals([{ kind: 'league', id: league.id }])
   })
 
-  it('offers a visitor no gear, no menu, no Sort and no Auto-Scheduler', async () => {
+  it('offers a visitor no gear, no menu, no Sort, no Players and no Auto-Scheduler', async () => {
     await mount(
       fake(spring([division('sea_c', 'C'), division('sea_b', 'B')], false))
     )
@@ -386,6 +401,7 @@ describe('the Season screen', () => {
       'Season settings',
       'Add Division',
       'Sort divisions',
+      PLAYERS,
       AUTO_SCHEDULER
     ])
       expect(button(gone), gone).equals(undefined)
@@ -399,6 +415,33 @@ describe('the Season screen', () => {
     expect(button('Sort divisions')).equals(undefined)
     expect(button('Add Division')!.textContent).equals('Add Division')
     expect(button(AUTO_SCHEDULER)).equals(undefined)
+  })
+
+  it('cross-fades from loading to the season, and from a failure', async () => {
+    const f = fake(spring([division('sea_c', 'C')]))
+    let answer: () => void = () => undefined
+    const read = f.client.season.bind(f.client)
+    f.client.season = async id => {
+      await new Promise<void>(resolve => {
+        answer = resolve
+      })
+      return await read(id)
+    }
+    const leaf = (words: string): Element =>
+      [...document.querySelectorAll('[dir="auto"]')].find(
+        node => node.textContent === words
+      )!
+    await mount(f)
+    const loading = leaf('Loading…')
+    expect(copyOf(loading).leaving).equals(false)
+    await act(async () => {
+      answer()
+    })
+    expect(copyOf(loading).leaving).equals(true)
+    expect(copyOf(leaf('Spring 2027')).opacity).lessThan(0.5)
+    await settle(300)
+    expect(copyOf(leaf('Spring 2027')).opacity).equals(1)
+    expect(text()).not.includes('Loading…')
   })
 
   it('says why it could not load, and retries', async () => {
@@ -423,7 +466,8 @@ describe('the Season screen', () => {
     await act(async () => {
       root!.render(screen(f, moves, true))
     })
-    await settle()
+    // The season fades out as what failed comes in.
+    await settle(300)
     expect(text()).includes('No such season')
     for (const gone of ['Season settings', 'Add Division', 'Open C'])
       expect(button(gone), gone).equals(undefined)
@@ -952,17 +996,33 @@ describe('the Season screen', () => {
 
   it('wakes for nothing outside a drag', async () => {
     const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]))
-    const set = globalThis.setInterval
-    let timers = 0
+    const { setInterval: set, clearInterval: clear } = globalThis
+    /** Those running: jsdom keeps its animation frames by one too. */
+    const running = new Set<unknown>()
+    let started = 0
     globalThis.setInterval = ((...args: Parameters<typeof set>) => {
-      timers++
-      return set(...args)
+      const timer = set(...args)
+      running.add(timer)
+      started++
+      return timer
     }) as typeof set
+    globalThis.clearInterval = ((timer: ReturnType<typeof set>) => {
+      running.delete(timer)
+      clear(timer)
+    }) as typeof clear
     try {
       await mount(f)
-      expect(timers).equals(0)
+      // The page has faded in; what faded out is then taken away, which asks
+      // for one frame more. After that nothing runs, and nothing starts again.
+      await settle(300)
+      await settle(100)
+      expect(running.size).equals(0)
+      started = 0
+      await settle(300)
+      expect(started).equals(0)
     } finally {
       globalThis.setInterval = set
+      globalThis.clearInterval = clear
     }
   })
 
@@ -1038,7 +1098,8 @@ describe('the Season screen', () => {
             settings: [],
             creates: [],
             links: [],
-            schedulers: []
+            schedulers: [],
+            players: []
           },
           false
         )
@@ -1054,7 +1115,8 @@ describe('the Season screen', () => {
             settings: [],
             creates: [],
             links: [],
-            schedulers: []
+            schedulers: [],
+            players: []
           },
           true
         )
