@@ -134,6 +134,9 @@ interface Scope {
  */
 const DIVISION_SECTIONS: Scope = { id: 'sticky-division-sections' }
 
+/** The strip's top is above this y while it is docked under the header. */
+const STRIP_DOCKS_ABOVE = 400
+
 /** The nodes inside `scope`'s bounds, as maestro-d's `childOf` keeps them. */
 function inside(nodes: Node[], scope: Scope | undefined): Node[] {
   if (scope == null) return nodes
@@ -161,8 +164,16 @@ async function androidApp(
   return { m, appId }
 }
 
-/** The app's safe band between its header and its tab bar, from the hierarchy. */
-function band(nodes: Node[]): {
+/**
+ * The app's safe band between its header and its tab bar, from the hierarchy.
+ * A division's section strip docked under the header counts as the header,
+ * except for a tap inside the strip (`scope`): the page's own controls scroll
+ * behind it, and a tap there presses one of its tabs.
+ */
+function band(
+  nodes: Node[],
+  scope?: Scope
+): {
   top: number
   bottom: number
   width: number
@@ -181,7 +192,11 @@ function band(nodes: Node[]): {
         n =>
           n.bounds != null &&
           n.bounds.y < height / 4 &&
-          (n.text === 'Back' || n.text?.startsWith('Account,') === true)
+          (n.text === 'Back' ||
+            n.text?.startsWith('Account,') === true ||
+            (scope?.id !== DIVISION_SECTIONS.id &&
+              n.id === DIVISION_SECTIONS.id &&
+              n.bounds.y < STRIP_DOCKS_ABOVE))
       )
       .map(n => n.bounds!.y + n.bounds!.height)
   )
@@ -230,7 +245,7 @@ async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
       n => names(n, text) && n.bounds != null
     )
     if (node?.bounds == null) throw new Error('Native action missing: ' + text)
-    const { top, bottom } = band(nodes)
+    const { top, bottom } = band(nodes, scope)
     const center = node.bounds.y + node.bounds.height / 2
     if (center < top + 24) {
       await m.swipe({ start: '50%,35%', end: '50%,75%', duration: 400 })
