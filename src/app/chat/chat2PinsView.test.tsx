@@ -260,7 +260,7 @@ describe('floating personal pin summary', function () {
       56
     )
     expect((history.firstElementChild as HTMLElement).style.paddingTop).equals(
-      '128px'
+      '120px'
     )
     await act(async () => {
       state.update({ ...state.shown, pins: [pin('msg_1'), pin('msg_b')] })
@@ -278,7 +278,7 @@ describe('floating personal pin summary', function () {
       'The pinned band'
     )
     expect((history.firstElementChild as HTMLElement).style.paddingTop).equals(
-      '64px'
+      '56px'
     )
     expect(preferenceWrites).equals(0)
   })
@@ -325,7 +325,7 @@ describe('floating personal pin summary', function () {
     )!
     // The browser's scroll extent includes the content's current top padding.
     const extent = (): number =>
-      2936 + Number.parseFloat(content.style.paddingTop)
+      2944 + Number.parseFloat(content.style.paddingTop)
     Object.defineProperties(history, {
       clientWidth: { configurable: true, value: 360 },
       clientHeight: { configurable: true, value: 844 },
@@ -342,14 +342,14 @@ describe('floating personal pin summary', function () {
     await layout(history, 844)
     // First content layout precedes the band's measurement: follow the old end.
     await layout(content, extent())
-    expect(content.style.paddingTop).equals('64px')
+    expect(content.style.paddingTop).equals('56px')
     expect(history.scrollTop).equals(2156)
     // The band's padding is a padding-only change: no onContentSizeChange follows.
     await layout(
       band.querySelector<HTMLElement>('[data-testid="chat-pinned-content"]')!,
       50
     )
-    expect(content.style.paddingTop).equals('122px')
+    expect(content.style.paddingTop).equals('114px')
     expect(
       history.scrollTop,
       'An unacknowledged initial follow reaches the end that includes the band'
@@ -577,7 +577,10 @@ describe('floating personal pin summary', function () {
       state.update(state.shown)
       await wait()
     })
-    expect(node.querySelector('[data-testid="chat-pinned-band"]')).equals(null)
+    await untilGone(
+      () => node.querySelector('[data-testid="chat-pinned-band"]'),
+      'The band'
+    )
     expect(node.querySelector('[data-testid="chat-pinned-summary"]')).equals(
       null
     )

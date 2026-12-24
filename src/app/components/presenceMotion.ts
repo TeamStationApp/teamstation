@@ -54,6 +54,29 @@ export const EASE_OUT = (progress: number): number => {
   return easeOut(Math.min(1, Math.max(0, progress)))
 }
 
+/**
+ * Runs what starts an ease, a worklet, once the render that asks for it is on
+ * the screen. Android draws a render's new views for several frames, in which
+ * an ease already begun is not seen: it would first show most of the way
+ * there. `holds`, a worklet too, says then whether nothing has overtaken it:
+ * it is asked only on the UI thread, for elsewhere a phone does not read back
+ * at once what a shared value was just given.
+ */
+export function afterDrawn(holds: () => boolean, start: () => void): void {
+  if (Platform.OS !== 'android') {
+    start()
+    return
+  }
+  scheduleOnUI(() => {
+    'worklet'
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (holds()) start()
+      })
+    })
+  })
+}
+
 /** `EASE_OUT` as a CSS timing function, for what the browser itself eases. */
 export const EASE_OUT_CSS = 'cubic-bezier(0.2, 0.9, 0.3, 1)'
 
