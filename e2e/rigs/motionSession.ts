@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 
 import { MOTION_FRAMES_GAP, pageFor } from '../core/masonGap'
-import { checkMotion, type MotionReport } from '../core/motion'
+import { type Accepted, checkMotion, type MotionReport } from '../core/motion'
 import type { HarnessContext, WebSession } from '../core/spec'
 import { recordPage } from './schedule/autoScheduler'
 
@@ -58,7 +58,7 @@ export async function motion(
   s: Session,
   label: string,
   act: () => Promise<unknown>,
-  ignore: Array<string | RegExp> = [],
+  ignore: Accepted[] = [],
   options: { settledOk?: boolean; settleMs?: number } = {}
 ): Promise<MotionReport | undefined> {
   if (s.filming === true) {
@@ -110,7 +110,7 @@ async function checked(
   s: Session,
   label: string,
   act: () => Promise<unknown>,
-  ignore: Array<string | RegExp>,
+  ignore: Accepted[],
   options: { settledOk?: boolean; settleMs?: number }
 ): Promise<MotionReport> {
   const report = await checkMotion(
@@ -157,8 +157,8 @@ const FILM_SETTLE_MS = 900
 /**
  * Films the page through `act` as the scenario's artifact `file`, whatever
  * `act` does. A browser that can't be filmed fails: the film is a proof. The
- * changes `motion` wraps are played without their checks, whose own small
- * screencast would crop the film: they are checked in a pass of their own.
+ * changes `motion` wraps are played without their checks, as filming slows
+ * every frame the page draws: they are checked in a pass of their own.
  */
 export async function filmed(
   s: Session,
