@@ -24,6 +24,7 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
   [--run-dir <dir>] [--artifacts <dir>] [--keep-screens] \
   [--stack-handle <file>] [--run-id <id>] [--exclude-devices <id>@<node>,…] \
   [--allow-cloud] [--dev-space <bucket>/<region>] \
+  [--lease [<role>=]<lease id>:<device id>@<node>]… \
   --app <kind>=<app id>… [--secrets -]
 ```
 
@@ -47,7 +48,9 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    else it waits `deviceWaitMinutes` and blocks (a device another holder
    leases between the listing and the run's lease, `DEVICE_IN_USE`, is
    passed over for the next free match, else the role
-   goes on as though none had been free); the Mason build of the
+   goes on as though none had been free), or, for a role `--lease` names,
+   the device its caller already holds (see "A lease the caller holds");
+   the Mason build of the
    caller's app id made at the commit the stack runs (with no stack, the
    checkout's), looked up on `--build-ref`, else the checkout's branch, else
    that commit, and never on develop, with the build key (see "The build
@@ -76,13 +79,15 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    is leased before the scenario starts, so a row the mesh cannot serve is
    Blocked `runner:needs-mason-browser:<features>`, naming the mesh's
    browsers; the harness leases each further `ctx.browser()`
-   from the same pool. Every lease is renewed while it is held and
-   released when its session closes or the run ends; the handoff's
+   from the same pool. Every lease the run takes is renewed while it is
+   held and released when its session closes or the run ends (a caller's
+   lease is neither renewed nor released); the handoff's
    `browser` is `{ placement: 'mesh', device, features, version }`, and
    `result.json`'s `runner.browser` names the first. No browser row starts
    a browser on this machine. A leased device that another session
    (a hub's own, say) has attached is `blocked: device <id> is attached by
-another session`; the runner never detaches it.
+another session`; the runner never detaches it (under a caller's lease
+   it closes that session first).
 5. It writes the handover (see "The handoff and the handover"), calls
    `runScenario(spec, scenario, handoff, { maestro })` with its own
    connected client, then releases everything in `finally`: the handover's
@@ -223,7 +228,8 @@ daemon, the stack it brought up, for a minute at most
 lease still labelled `e2e-run <run id> ` under the principal its grants
 answered (a lease granted while its call was in flight, whose id it never
 recorded), logging each one, a refusal, or `Mason: no lease of this run
-left`. Its `result.json` is Blocked `stopped by SIGINT` (or `SIGTERM`) and
+left`. A lease the run's caller holds (`--lease`) is never released, by id
+or by label: its device is detached and the lease left. Its `result.json` is Blocked `stopped by SIGINT` (or `SIGTERM`) and
 it exits 130 (SIGINT) or 143 (SIGTERM). A second signal while it is still
 letting go exits at once, 130 or 143 by that signal, leaving what was not
 yet released to its lease's end. The same signal again within a second
@@ -397,7 +403,8 @@ commit, params: { seat: 'production' } }` (the seat a string: a branch other tha
   TestFlight or Google Play, so a master build with no run under way is
   blocked saying so, and a run someone requested is followed. Each (commit, app,
   platform) build is obtained before any device is leased, so no device
-  waits idle on Mason: a lone run obtains its own before its first lease,
+  waits idle on Mason, except one the caller already holds (`--lease`): a
+  lone run obtains its own before its first lease,
   and a sweep obtains every build its Mac items install once, beside its
   stacks, before its Mac pass, and hands them to its runs. One run per
   commit and workflow serves every build of a run, or of a sweep: the
@@ -527,6 +534,71 @@ npm run e2e -- devices
 
 lists the target's devices: id (`<id>@<node>`), node, kind, free or held,
 class and features, and name.
+
+### A lease the caller holds
+
+```
+npm run e2e -- run <file> --surface ios-app \
+  --lease 4b1d7c02-9e35-4f6a-8d21-0c5e7a913f64@node-b:FAKEPHONE01@node-b
+npm run e2e -- run <file> --surface web-safari-ios \
+  --lease scorer-a=4b1d7c02-9e35-4f6a-8d21-0c5e7a913f64@node-b:FAKEPHONE01@node-b \
+  --lease scorer-b=c86f2a19-31d4-4b07-a5e8-72f09b64d3e1@node-k:FAKE13PRO01@node-k
+```
+
+A run leases its devices and releases them at its end, so a caller that
+runs one test after another frees the phone between them, and another
+holder may take it. `--lease [<role>=]<lease id>:<device id>@<node>`
+(`callerLeases.mjs`), once per device role, has the run drive that role's
+device under a lease its caller already holds. The lease id is given whole,
+as `mason lease --json` prints it: `<uuid>@<node>`, its own node included. One
+given without it is refused as no longer live. The role may be left out when
+the surface has one device role. Roles it does not name are procured as ever,
+and never get a device it names. `sweep` refuses the flag: its scheduler
+places the devices.
+
+- **The runner never renews or releases the lease**: not at the run's end,
+  on a failure, on a signal, or when its Mason client closes. The caller
+  takes it for long enough to last the whole run, and releases it. One
+  lease serves one run at a time.
+- **What is checked**, before a stack is made: the lease is live and is on
+  that device, and Mason lists the device, which is a physical phone, tablet
+  or TV, not excluded, ready, and meets the role's needs. The lease must be
+  held by the runner's own Mason key. When the device is procured, the runner
+  checks again that the lease is live and on that device, and that the device
+  is ready. Anything else is `blocked`, exit 2, naming the role, the lease and the
+  device, as is a malformed value, a lease, device or role given twice, a
+  role the surface does not have, and any lease on a surface with no device
+  role.
+- **Sessions**: the runner closes any session open on the device when it
+  checks the lease, so the run gets a new one, and closes its own at the
+  end. The lease stays through both. Once the lease is no longer live the
+  runner sends the device nothing, as it may be another holder's.
+- **Once the run lets go of the device** (at its end, or on a signal while
+  its stack still comes down) nothing the run or its scenario calls reaches
+  it, though the lease is live: a call under way is cut, a new one and an
+  attach are refused, and an attach still unanswered is detached as soon as
+  it is answered. The run, or its stop, waits for that answer up to 5 minutes
+  from when it let go, then says `an attach to <device> was not answered in
+  time: its session may be left open`.
+- **The device is held while the stack comes up and the build is made.**
+  Running the row once without the flag first leaves the build ready, so
+  the caller takes its lease only after that.
+
+`run.log` says `<role>: physical <class> <device> under the caller's lease
+<id>, which ends <time>`. At the end it says `<device> is not attached; the
+caller's lease <id> is left as it is` when no session is open any more (the
+harness closes its own as the scenario ends), or `detached <device>; the
+caller's lease <id> is left as it is` when the runner closed one.
+
+When a setup step or the scenario does not pass, the run reads each lease
+again. One that has ended since, by running out or by being released, makes
+the run `blocked`, exit 2, with the reason `the caller's lease <id> on
+<device> (role <role>) is no longer live (when the run took it, it was to end
+at <time>); the scenario: <its own reason>`, or `; the setup step <phase>:
+<its error>` (the phases of `runner.setupFailed`) when the run had not
+reached the scenario. No golden is accepted, no fault row is written and
+`runner.setupFailed` is absent. A scenario that passed stays `passed`. A hub
+outage or a signal that stopped the run keeps its own reason.
 
 ## Device capabilities
 

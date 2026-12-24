@@ -4,6 +4,7 @@
 //       [--stage s] [--accept-goldens <checkpoint>…] [--label l] [--build-ref r] [--run-dir d]
 //       [--artifacts d] [--keep-screens] [--stack-handle <file>] [--run-id id]
 //       [--exclude-devices <id>@<node>,…] [--allow-cloud] [--dev-space <bucket>/<region>]
+//       [--lease [<role>=]<lease id>:<device id>@<node>]…
 //       --app <kind>=<id>… [--secrets -]
 //   sweep [--category c] [--only <spec#scenario[@surface]>…] [--stacks K] [--names <pool name>… | --address-label l]
 //         [--max-devices ios-phone=1,android-phone=1] [--exclude-devices <id>@<node>,…] [--allow-cloud] [--fault f] [--accept-goldens <checkpoint>…]
@@ -51,7 +52,8 @@
 // daemon, its stack (one still coming up is stopped, and what its ledger
 // names taken down), then every lease on the Mason target still labelled
 // with its run id; its result.json is Blocked `stopped by <signal>` and it
-// exits 130 or 143. A second signal exits at once.
+// exits 130 or 143. A second signal exits at once. A lease its caller holds
+// (`--lease`, callerLeases.mjs) is never among them.
 //
 // `doctor` is the preflight: the target and whether it answers, the
 // committed settings, the client, the pinned binary and its drivers/, the
@@ -76,6 +78,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { openLocalBrowser } from './browsers.mjs'
+import { parseLeases } from './callerLeases.mjs'
 import { capabilitiesOf, DEVICE_CLASSES } from './capabilities.mjs'
 import {
   applyFlags,
@@ -187,7 +190,7 @@ import { checkTools, toolPaths } from './tools.mjs'
 
 /** Flags that take every value up to the next flag, and those that may come more than once. */
 const LISTS = new Set(['--accept-goldens', '--only', '--names'])
-const REPEATED = new Set(['--app'])
+const REPEATED = new Set(['--app', '--lease'])
 const SWITCHES = new Set(['--dry-run', '--keep-screens', '--allow-cloud'])
 
 /** The positional words and the flags of a command line. */
@@ -1022,11 +1025,13 @@ export async function execCommand(flags, command, deps, say) {
  * stopped and runs its releases (the run's leases by the ids it recorded,
  * its browser daemon, its stack, which a stack still coming up is from
  * before up starts: stopped, and taken down; run.mjs) for up to `graceMs`,
- * and a stack teardown under way (held.teardowns) for up to
+ * and a stack teardown under way (held.teardowns), or an attach to a
+ * caller's device still unanswered (callerLeases.mjs), for up to
  * `teardownGraceMs` more, then asks the Mason target to release every lease whose label starts with `e2e-run <run id> `
  * under the principal the run's grants answered (mesh.mjs
  * releaseLeasesByHolder): a lease granted while its call was in flight,
- * whose id the run never recorded. It then has the run make its
+ * whose id the run never recorded; never one the run's caller holds
+ * (`run --lease`). It then has the run make its
  * result.json Blocked `stopped by <signal>`, keeping its outcomes (Mason
  * shortfalls, accepted goldens, cloud usage), and exits 130 (SIGINT) or 143
  * (SIGTERM); a run that had written its own report before the signal keeps
@@ -1068,11 +1073,20 @@ export function stopOnSignals({
     )
     await Promise.race([runLetGo, sleep(graceMs)])
     // A stack teardown under way is let finish (its own calls have deadlines): cut short, it leaves the machine, Space and pool name held.
+    // An unanswered attach to a caller's device has its own, shorter limit, and is named as what it is.
     if (held.teardowns?.size > 0) {
-      say(
-        `a stack teardown is under way: waiting for it, up to ${teardownGraceMs / 60_000} min more (a second signal exits now)`
+      const stackUnderWay = () =>
+        [...held.teardowns.values()].includes(undefined)
+      if (stackUnderWay())
+        say(
+          `a stack teardown is under way: waiting for it, up to ${teardownGraceMs / 60_000} min more (a second signal exits now)`
+        )
+      for (const what of held.teardowns.values())
+        if (what != null) say(`${what} (a second signal exits now)`)
+      if (
+        !(await held.teardownsDone({ sleep, limitMs: teardownGraceMs })) &&
+        stackUnderWay()
       )
-      if (!(await held.teardownsDone({ sleep, limitMs: teardownGraceMs })))
         say(
           `the stack teardown did not end within ${teardownGraceMs / 60_000} min: the reaper takes down what its ledger names`
         )
@@ -1087,6 +1101,8 @@ export function stopOnSignals({
           target: run.target,
           prefix: `e2e-run ${run.runId} `,
           principal: held.principal,
+          // The leases the run's caller holds, whatever their label.
+          ...(run.callerLeases?.size > 0 ? { keep: run.callerLeases } : {}),
           fetchFn
         })
         for (const { device, label } of released)
@@ -1328,7 +1344,8 @@ export async function main(argv, deps = {}) {
           '--allow-cloud',
           '--dev-space',
           '--address-label',
-          '--seat-command'
+          '--seat-command',
+          '--lease'
         ],
         'run'
       )
@@ -1409,7 +1426,11 @@ export async function main(argv, deps = {}) {
               : { addressLabel: flags['--address-label'] }),
             ...(flags['--seat-command'] == null
               ? {}
-              : { seatCommand: flags['--seat-command'] })
+              : { seatCommand: flags['--seat-command'] }),
+            // The devices the caller holds a lease on, by role.
+            ...(flags['--lease'] == null
+              ? {}
+              : { leases: parseLeases(flags['--lease']) })
           },
           runDepsOf(deps, { print, held, onRun })
         ))
