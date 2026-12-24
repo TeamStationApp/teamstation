@@ -26,7 +26,7 @@ import {
 
 const WORLD = 'team-restoration'
 const WIDE = { width: 1440, height: 1000 }
-const TABS = ['Videos', 'Schedule', 'Team', 'Stats', 'Chats']
+const TABS = ['Videos', 'Schedule', 'Team', 'Stats', 'Chats', 'Orgs']
 const MEMBERS_ONLY =
   'You need to be a member of this team to see individual player stats.'
 
@@ -449,7 +449,8 @@ async function creationLands(ctx: HarnessContext): Promise<void> {
   await tap(web, 'Create Team')
   await contains(web, 'Demo Created Team')
   await waitForCss(web, '[aria-label="Team sections"]')
-  expect(await tabsOf(web)).deep.equals(TABS)
+  // In no league and no division yet, it has no Orgs tab.
+  expect(await tabsOf(web)).deep.equals(TABS.filter(tab => tab !== 'Orgs'))
   await absent(web, 'Open team videos and stats')
   await absent(web, 'Create Game')
   await ctx.checkpoint('created-team', {
