@@ -2703,8 +2703,7 @@ async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
         await shot(ctx, web, 'unclaimed-place-after-desktop')
       }
       await changes(web, async (name, act, drew) => {
-        // The strips kept as proof are the use's and the claim's on the
-        // phone; the screencast they come from slows every frame.
+        // The strips kept as proof are the use's and the claim's on the phone.
         const strips =
           where === 'phone' &&
           !reduced &&
@@ -2719,7 +2718,6 @@ async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
               {
                 dir: ctx.artifact('motion'),
                 reducedMotion: reduced,
-                strip: strips,
                 stripAlways: strips,
                 ignore: [
                   // A sheet's modal is a transparent frame the size of the
