@@ -15,6 +15,7 @@ import type {
   AssessmentSummary,
   ResultQuery
 } from '../../common/leagueAssessments'
+import type { SeasonRef } from '../../common/seasons'
 import {
   Button,
   ListCard,
@@ -27,10 +28,12 @@ import { Expanding } from '../components/Expanding'
 import { MotionListCard } from '../components/MotionListCard'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
 import { useSceneShown } from '../components/sceneShown'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { useHeld, usePresence, useStateMotion } from '../components/stateMotion'
 import { TextField } from '../components/TextField'
 import { useRunPage } from '../screens/runPages'
 import { searchFieldOnTop } from '../screens/SearchFieldDock'
+import { SeasonChoicePage } from '../screens/SeasonPicker'
 import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
@@ -161,7 +164,9 @@ export function LeagueAssessmentsScreen({
     id: string
     name: string
     copyFrom?: string
+    season?: SeasonRef
   } | null>(null)
+  const [chooseSeason, setChooseSeason] = useState(false)
   const [remove, setRemove] = useState<{
     kind: 'players' | 'assessors'
     id: string
@@ -291,6 +296,7 @@ export function LeagueAssessmentsScreen({
         setDetail(null)
         setData(null)
         setCreate(null)
+        setChooseSeason(false)
         setRemove(null)
         setRename(null)
         setClosing(false)
@@ -650,6 +656,15 @@ export function LeagueAssessmentsScreen({
   listActions.current = undefined
   let searchPane = false
   let content: React.ReactNode
+  // What the body shows. A record's loading, failure and page cross-fade.
+  const body =
+    recordId == null
+      ? 'list'
+      : info != null
+        ? 'page'
+        : error === ''
+          ? 'loading'
+          : 'failed'
   if (recordId == null) {
     content = (
       <ScrollView
@@ -954,7 +969,8 @@ export function LeagueAssessmentsScreen({
                 setCreate({
                   id: randomUuid(),
                   name: info.name + ' copy',
-                  copyFrom: info.id
+                  copyFrom: info.id,
+                  season: info.season
                 })
               })}
             </React.Fragment>
@@ -1075,7 +1091,13 @@ away once the assessment is closed. */}
           />
         </View>
       </Expanding>
-      {content}
+      <StateCrossFade
+        id={body}
+        fill
+        layerTestID={id => 'assessment-body-' + id}
+      >
+        {content}
+      </StateCrossFade>
       {shownMatch != null && (
         <PickerDialog visible={matchChoice != null} onClose={dismissMatch}>
           <DialogStack>
@@ -1113,8 +1135,25 @@ away once the assessment is closed. */}
         <PickerDialog
           visible={create != null}
           onClose={() => {
-            setCreate(null)
+            if (chooseSeason) setChooseSeason(false)
+            else setCreate(null)
           }}
+          cover={
+            create != null && chooseSeason ? (
+              <SeasonChoicePage
+                client={client}
+                leagueId={leagueId}
+                title="Choose a season"
+                empty="Add a season to this league first."
+                onChoose={({ id, name }) => {
+                  setCreate({ ...create, season: { id, name } })
+                }}
+                onClose={() => {
+                  setChooseSeason(false)
+                }}
+              />
+            ) : undefined
+          }
         >
           <DialogStack>
             <UmpireHeading>
@@ -1129,14 +1168,31 @@ away once the assessment is closed. */}
                 setCreate({ ...shownCreate, name })
               }}
             />
+            <ListCard>
+              <ListRow
+                title="Season"
+                subtitle={shownCreate.season?.name ?? 'Choose a season'}
+                disabled={busy}
+                onPress={() => {
+                  setChooseSeason(true)
+                }}
+              />
+            </ListCard>
             {dialogError()}
             <Button
               label="Create"
-              disabled={shownCreate.name.trim() === ''}
+              disabled={
+                shownCreate.season == null || shownCreate.name.trim() === ''
+              }
               busy={busy}
               onPress={() => {
+                const { season, ...setup } = shownCreate
+                if (season == null) return
                 act(async () => {
-                  const made = await api.create(leagueId, shownCreate)
+                  const made = await api.create(leagueId, {
+                    ...setup,
+                    seasonId: season.id
+                  })
                   setCreate(null)
                   onOpen(made.id, 'overview')
                 })

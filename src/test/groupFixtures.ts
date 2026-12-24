@@ -39,6 +39,36 @@ export interface GroupFixture {
   standaloneTeam: string
 }
 
+/** The season `seasonOfLeagueA` makes. */
+export const DEMO_SEASON = 'szn_demo_spring'
+
+/**
+ * A season of league A, Demo Spring, holding its two divisions, for a test
+ * that needs somewhere to put an assessment or a draft. Answers its id.
+ */
+export async function seasonOfLeagueA(
+  f: Pick<GroupFixture, 'h' | 'leagueA' | 'divisionA' | 'playoffs'>,
+  id = DEMO_SEASON
+): Promise<string> {
+  await f.h.db
+    .insertInto('seasons')
+    .values({
+      id,
+      league_id: f.leagueA,
+      name: 'Demo Spring',
+      starts_on: '2027-03-01',
+      ends_on: '2027-05-31',
+      timezone: 'UTC'
+    })
+    .execute()
+  await f.h.db
+    .updateTable('divisions')
+    .set({ season_id: id })
+    .where('id', 'in', [f.divisionA, f.playoffs])
+    .execute()
+  return id
+}
+
 export async function groupFixture(
   webRoot?: string,
   bindHost?: string,

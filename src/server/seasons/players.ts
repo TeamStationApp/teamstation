@@ -1,5 +1,6 @@
 import { type Kysely, type RawBuilder, sql, type Transaction } from 'kysely'
 
+import { badRequest, notFound } from '../../common/errors'
 import type { SeasonPlayer, SeasonPlayerPage } from '../../common/seasons'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
@@ -202,17 +203,83 @@ async function teamsInSeason(
   return held
 }
 
+/** The assessment or the draft of a season that its players are offered to. */
+export interface SeasonOffer {
+  kind: 'assessment' | 'draft'
+  id: string
+}
+
+/** `forAssessment` or `forDraft` of the season's players, one of them or neither. */
+export function seasonOfferOf(
+  query: Record<string, unknown>
+): SeasonOffer | undefined {
+  const { forAssessment, forDraft } = query
+  if (forAssessment === undefined && forDraft === undefined) return undefined
+  if (forAssessment !== undefined && forDraft !== undefined)
+    throw badRequest('Ask for an assessment or for a draft, not both')
+  const id = forAssessment ?? forDraft
+  if (typeof id !== 'string' || id === '')
+    throw badRequest('Choose an assessment or a draft by its id')
+  return { kind: forDraft === undefined ? 'assessment' : 'draft', id }
+}
+
+/** 404 unless the assessment or the draft is one of this season's. */
+export async function requireInSeason(
+  db: Kysely<Database>,
+  seasonId: string,
+  { kind, id }: SeasonOffer
+): Promise<void> {
+  const held = await db
+    .selectFrom(kind === 'draft' ? 'league_drafts' : 'league_assessments')
+    .select('id')
+    .where('id', '=', id)
+    .where('season_id', '=', seasonId)
+    .executeTakeFirst()
+  if (held == null) throw notFound()
+}
+
+/**
+ * Whom of the season's people an assessment or a draft may add. To an
+ * assessment, everybody not in it. To a draft, everybody who is on no team
+ * of the season, not in the draft, and picked in none of the season's drafts:
+ * a pick still standing, also in a draft that is published, by whichever
+ * account of theirs.
+ */
+export function offeredPeople(
+  seasonId: string,
+  { kind, id }: SeasonOffer
+): RawBuilder<unknown> {
+  const taken =
+    kind === 'assessment'
+      ? sql`select user_id from assessment_players where assessment_id = ${id}`
+      : sql`select user_id from draft_players where draft_id = ${id}
+          union select k.player_id from draft_picks k
+            join league_drafts d on d.id = k.draft_id
+            where d.season_id = ${seasonId} and k.undone_at is null`
+  return sql`
+    with recursive taken(id) as (
+      ${taken}
+      union
+      select u.merged_into from taken t join users u on u.id = t.id
+        where u.merged_into is not null
+    )
+    select p.* from (${seasonPeople(
+      seasonId,
+      kind === 'draft' ? { rostered: false } : {}
+    )}) p where not exists (select 1 from taken t where t.id = p.id)`
+}
+
 interface PlayerRow extends NameRow {
   avatar_path: string | null
   direct: boolean
 }
 
 /**
- * Whom of the people a season's lists show a league's administrator reads in
- * full: everybody, so that they can tell two players apart, also one on none
- * of the league's teams. Both lists (`seasonPlayerPage`, `seasonCandidates`)
- * are for those administrators alone, and this is the one place that says
- * so: `undefined` would leave it to whom they may read in full anywhere
+ * Whom of the players of a league's seasons, assessments and drafts its
+ * administrator reads in full: everybody, so that they can tell two players
+ * apart, also one on none of the league's teams. Callers ask only for such
+ * an administrator, never for an assessor or a head coach, and this is the
+ * one place that says so: `undefined` would leave it to whom they may read in full anywhere
  * (`mayViewFullNames`). A machine, and a read whose names go to a model,
  * still read short names (`fullNamesFor`).
  */
@@ -223,19 +290,21 @@ export function adminReadsInFull(userIds: string[]): string[] | undefined {
 /**
  * A page of the season's players by name, each once, with the season's teams
  * they play on and whether they were added straight to it. The first page of
- * the whole list says how many there are; a search does not.
+ * the whole list says how many there are; a search does not. With `offer`,
+ * only those that assessment or draft may add (`offeredPeople`).
  */
 export async function seasonPlayerPage(
   db: Kysely<Database>,
   actor: Actor,
   space: SpaceSettings | null,
   seasonId: string,
-  ask: NameAsk
+  ask: NameAsk,
+  offer?: SeasonOffer
 ): Promise<SeasonPlayerPage> {
   const page = await namePage<PlayerRow>(
     db,
     readerOf(actor),
-    seasonPeople(seasonId),
+    offer == null ? seasonPeople(seasonId) : offeredPeople(seasonId, offer),
     ask,
     adminReadsInFull
   )

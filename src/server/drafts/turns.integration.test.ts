@@ -5,8 +5,10 @@ import type { DraftState } from '../../common/leagueDrafts'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
+  DEMO_SEASON,
   type GroupFixture,
-  groupFixture
+  groupFixture,
+  seasonOfLeagueA
 } from '../../test/groupFixtures'
 import { readDraftBoard } from './board'
 import { changeDraftState, confirmPick } from './turns'
@@ -69,6 +71,7 @@ describe('fixed turn league draft reservations', function () {
   }
   beforeEach(async () => {
     f = await groupFixture()
+    await seasonOfLeagueA(f)
     teams = [f.teamA, 'draft-foxes', 'draft-owls']
     version = 0
     await f.h.db
@@ -76,7 +79,7 @@ describe('fixed turn league draft reservations', function () {
       .values({
         id: 'draft-test',
         league_id: f.leagueA,
-        division_id: f.divisionA,
+        season_id: DEMO_SEASON,
         name: 'Spring',
         pick_order: 'round_robin'
       })

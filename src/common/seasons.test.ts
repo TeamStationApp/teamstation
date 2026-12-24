@@ -108,7 +108,9 @@ describe('season cleaners', () => {
     const detail = {
       ...summary,
       league: { id: 'lea_metro', name: 'Metro', logoUrl: null },
-      canManage: false
+      canManage: false,
+      canOpenAssessments: false,
+      canOpenDrafts: true
     }
     expect(asSeasonDetail(detail)).deep.equals(detail)
     expect(() =>

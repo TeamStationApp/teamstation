@@ -35,6 +35,7 @@ const results: AssessmentResults = {
   assessment: {
     id: 'assessment',
     leagueId: 'league',
+    season: { id: 'szn_spring', name: 'Spring' },
     name: 'Tryouts',
     state: 'open',
     version: 1,

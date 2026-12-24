@@ -13,6 +13,8 @@ import {
 } from '../components'
 import { DangerText } from '../components/DangerText'
 import { DateRangeRow } from '../components/DateRangeRow'
+import { Expanding } from '../components/Expanding'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -26,6 +28,10 @@ export interface SeasonSettingsScreenProps {
   onDeleted: (league: GroupRef) => void
 }
 
+/** The gaps, in rem, that a line which comes and goes opens with it. */
+const PAGE_GAP = 1.25
+const FORM_GAP = 0.75
+
 /**
  * A season's name, its dates, and Delete season, which only an empty season
  * offers; to anyone but the league's admins, only that they cannot change
@@ -36,7 +42,8 @@ export function SeasonSettingsScreen({
   seasonId,
   onDeleted
 }: SeasonSettingsScreenProps): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const handoff = useTitleHandoff('Season Settings')
   const [season, setSeason] = useState<SeasonDetail | undefined>()
   const [name, setName] = useState('')
@@ -49,7 +56,7 @@ export function SeasonSettingsScreen({
   const [busy, setBusy] = useState(false)
   const working = useRef(false)
   /** Delete season asks first, as every delete does. */
-  const confirm = useConfirmedAction(client, seasonId)
+  const confirm = useConfirmedAction(client, seasonId, { keepDrawn: true })
   const begin = useLatestRequest()
   const load = useCallback(async (): Promise<void> => {
     const current = begin()
@@ -93,6 +100,14 @@ export function SeasonSettingsScreen({
     }
   }
   const empty = season?.divisions.length === 0
+  const state =
+    loadError !== ''
+      ? 'failed'
+      : season == null
+        ? 'loading'
+        : season.canManage
+          ? 'settings'
+          : 'refused'
   const alert = loadError === '' ? error : loadError
   return (
     <Screen onScroll={handoff.handleScroll}>
@@ -102,110 +117,125 @@ export function SeasonSettingsScreen({
             Season Settings
           </Text>
         </View>
-        {alert !== '' && (
+        <Expanding
+          testID="season-settings-error"
+          open={alert !== ''}
+          gap={theme.rem(PAGE_GAP)}
+        >
           <Text accessibilityRole="alert" style={styles.error}>
             {alert}
           </Text>
-        )}
-        {loadError !== '' ? (
-          // Deleted elsewhere, or out of reach: nothing here to act on.
-          <Button
-            label="Retry season"
-            kind="secondary"
-            onPress={() => {
-              load().catch(() => undefined)
-            }}
-          />
-        ) : season == null ? (
-          <Text style={styles.hint}>Loading…</Text>
-        ) : !season.canManage ? (
-          <Text style={styles.hint}>
-            Only a current administrator can change these settings.
-          </Text>
-        ) : (
-          <>
-            <View style={styles.section}>
-              <SectionHeader title="Season Details" />
-              <ListCard>
-                <View style={styles.nameForm}>
-                  <TextField
-                    label="Season name"
-                    value={name}
-                    onChangeText={setName}
-                    disabled={busy}
-                  />
-                  <Button
-                    label="Save name"
-                    style={{ alignSelf: 'flex-start' }}
-                    disabled={
-                      busy || name.trim() === '' || name.trim() === season.name
-                    }
-                    onPress={() => {
+        </Expanding>
+        <InPlaceFade id={state}>
+          {loadError !== '' ? (
+            // Deleted elsewhere, or out of reach: nothing here to act on.
+            <Button
+              label="Retry season"
+              kind="secondary"
+              onPress={() => {
+                load().catch(() => undefined)
+              }}
+            />
+          ) : season == null ? (
+            <Text style={styles.hint}>Loading…</Text>
+          ) : !season.canManage ? (
+            <Text style={styles.hint}>
+              Only a current administrator can change these settings.
+            </Text>
+          ) : (
+            <View style={styles.page}>
+              <View style={styles.section}>
+                <SectionHeader title="Season Details" />
+                <ListCard>
+                  <View style={styles.nameForm}>
+                    <TextField
+                      label="Season name"
+                      value={name}
+                      onChangeText={setName}
+                      disabled={busy}
+                    />
+                    <Button
+                      label="Save name"
+                      style={{ alignSelf: 'flex-start' }}
+                      disabled={
+                        busy ||
+                        name.trim() === '' ||
+                        name.trim() === season.name
+                      }
+                      onPress={() => {
+                        run(async () => {
+                          const saved = await client.updateSeason(seasonId, {
+                            name
+                          })
+                          setSeason(saved)
+                          setName(saved.name)
+                          lastName.current = saved.name
+                          setNotice('Name saved')
+                        }).catch(() => undefined)
+                      }}
+                    />
+                    <Expanding
+                      testID="season-settings-notice"
+                      open={notice !== ''}
+                      gap={theme.rem(FORM_GAP)}
+                    >
+                      <Text
+                        accessibilityLiveRegion="polite"
+                        style={styles.hint}
+                      >
+                        {notice}
+                      </Text>
+                    </Expanding>
+                  </View>
+                  <DateRangeRow
+                    title="Time frame"
+                    seasons
+                    startsOn={season.startsOn}
+                    endsOn={season.endsOn}
+                    emptyText="Not set"
+                    busy={busy}
+                    onChoose={range => {
                       run(async () => {
-                        const saved = await client.updateSeason(seasonId, {
-                          name
-                        })
-                        setSeason(saved)
-                        setName(saved.name)
-                        lastName.current = saved.name
-                        setNotice('Name saved')
+                        setSeason(await client.updateSeason(seasonId, range))
+                        setNotice('Dates saved')
                       }).catch(() => undefined)
                     }}
                   />
-                  {notice !== '' && (
-                    <Text accessibilityLiveRegion="polite" style={styles.hint}>
-                      {notice}
-                    </Text>
-                  )}
-                </View>
-                <DateRangeRow
-                  title="Time frame"
-                  seasons
-                  startsOn={season.startsOn}
-                  endsOn={season.endsOn}
-                  emptyText="Not set"
-                  busy={busy}
-                  onChoose={range => {
-                    run(async () => {
-                      setSeason(await client.updateSeason(seasonId, range))
-                      setNotice('Dates saved')
-                    }).catch(() => undefined)
+                </ListCard>
+                <Text style={styles.hint}>
+                  Its divisions take these dates, unless one overrides them.
+                  Editing them does not move scheduled games.
+                </Text>
+              </View>
+              <View style={styles.section}>
+                <DangerText
+                  label="Delete season"
+                  disabled={busy || confirm.busy || !empty}
+                  onPress={() => {
+                    setError('')
+                    setNotice('')
+                    confirm.open({
+                      title: `Delete ${season.name}?`,
+                      detail:
+                        'Its name, its dates and the players added to it go with it. This cannot be undone.',
+                      label: 'Delete',
+                      run: async current => {
+                        await client.deleteSeason(seasonId)
+                        if (current())
+                          onDeleted({ kind: 'league', id: season.league.id })
+                      }
+                    })
                   }}
                 />
-              </ListCard>
-              <Text style={styles.hint}>
-                Its divisions take these dates, unless one overrides them.
-                Editing them does not move scheduled games.
-              </Text>
+                {!empty && (
+                  <Text style={styles.hint}>
+                    Move or remove its divisions first
+                  </Text>
+                )}
+              </View>
             </View>
-            <View style={styles.section}>
-              <DangerText
-                label="Delete season"
-                disabled={busy || confirm.busy || !empty}
-                onPress={() => {
-                  setError('')
-                  setNotice('')
-                  confirm.open({
-                    title: `Delete ${season.name}?`,
-                    detail:
-                      'Its name and dates go with it. This cannot be undone.',
-                    label: 'Delete',
-                    run: async current => {
-                      await client.deleteSeason(seasonId)
-                      if (current())
-                        onDeleted({ kind: 'league', id: season.league.id })
-                    }
-                  })
-                }}
-              />
-              {!empty && (
-                <Text style={styles.hint}>
-                  Move or remove its divisions first
-                </Text>
-              )}
-            </View>
-          </>
-        )}
+          )}
+        </InPlaceFade>
       </View>
       {confirm.sheet}
     </Screen>
@@ -213,9 +243,9 @@ export function SeasonSettingsScreen({
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  page: { gap: theme.rem(1.25) },
+  page: { gap: theme.rem(PAGE_GAP) },
   section: { gap: theme.rem(0.75) },
-  nameForm: { gap: theme.rem(0.75), padding: theme.rem(1) },
+  nameForm: { gap: theme.rem(FORM_GAP), padding: theme.rem(1) },
   title: {
     fontSize: theme.rem(1.5),
     color: theme.primaryTextColor,

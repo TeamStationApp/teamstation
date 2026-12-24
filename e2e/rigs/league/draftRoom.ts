@@ -1,6 +1,7 @@
 import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
 import { insert, newId, stackSql } from '../umpires/seed'
+import { programSeason } from './programSeason'
 
 export async function seedRoom(
   ctx: HarnessContext,
@@ -8,13 +9,13 @@ export async function seedRoom(
   name = 'Spring draft'
 ): Promise<{ draft: string; path: string }> {
   const sql = stackSql(ctx)
-  const { league, regular, hawks } = world.ids
+  const { league, hawks } = world.ids
   const draft = newId('draft')
   await insert(sql, 'league_drafts', {
     id: draft,
     name,
     league_id: league,
-    division_id: regular
+    season_id: await programSeason(ctx, world)
   })
   await insert(sql, 'draft_teams', {
     draft_id: draft,
