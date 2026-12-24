@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 import {
   type ChatBlock,
   type ChatConversation,
+  type ChatMember,
   type ChatMessage,
   TeamStationClient
 } from '../../../common/api'
@@ -15,7 +16,7 @@ import { b64, newRecord } from '../keyRecord'
 import { foldMessages } from './apply'
 import { type EngineContext, KeyHolder } from './context'
 import { IdentityCache } from './decrypt'
-import { ChatEngine } from './engine'
+import { ChatEngine, type MemberView } from './engine'
 import type { ChatMemory } from './store'
 import { syncList, syncMessages } from './sync'
 
@@ -161,6 +162,31 @@ describe('client personal blocking', () => {
     late.resolve([])
     await pending
     expect(f.engine.isBlocked(peer)).equals(true)
+  })
+  it('gives the same member list from view to view until a member changes', async () => {
+    const f = fixture()
+    await f.engine.refresh()
+    const state = f.memory.state('cnv_1')!
+    state.members = ['usr_1', 'usr_2'].map(
+      userId => ({ userId, shortName: userId }) as unknown as ChatMember
+    )
+    const members = (): MemberView[] => f.engine.view('cnv_1')!.members
+    const first = members()
+    expect(first).has.length(2)
+    state.typing.set(peer, Date.now() + 10000)
+    // Read again, they come as new objects that say the same.
+    state.members = state.members.map(one => ({ ...one }))
+    expect(members()).equals(first)
+    state.members = state.members.map((one, i) =>
+      i === 0 ? { ...one, shortName: 'Blair B' } : one
+    )
+    const next = members()
+    expect(next).not.equals(first)
+    expect(next[0].shortName).equals('Blair B')
+    expect(next[1]).equals(first[1])
+    state.members = state.members.slice(1)
+    expect(members()).deep.equals([first[1]])
+    f.engine.stop()
   })
   it('purges cached plaintext, pins and typing while retaining moderator deletion metadata', async () => {
     const f = fixture()
