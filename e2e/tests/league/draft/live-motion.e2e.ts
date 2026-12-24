@@ -323,12 +323,12 @@ async function startSwap(ctx: HarnessContext): Promise<void> {
         run,
         'order preview on a team added',
         async () => {
-          await insert(sql, 'draft_teams', {
-            draft_id: room.draft,
-            team_id: third,
-            position: 2,
-            allow_proxy: true
-          })
+          // As every write to a draft does, it moves the version on: the page's
+          // poll reads the board again only then.
+          await sql(
+            'with joined as (insert into draft_teams (draft_id, team_id, position, allow_proxy) values ($1, $2, 2, true)) update league_drafts set version = version + 1 where id = $1',
+            [room.draft, third]
+          )
           await preview(
             'Demo Hawks → Draft Eagles → Draft Orioles → Demo Hawks → Draft Eagles → Draft Orioles'
           )
