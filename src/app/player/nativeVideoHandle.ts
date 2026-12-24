@@ -96,6 +96,52 @@ export const MAX_INTERPOLATION_MS = 1000
  */
 export const STALL_REPORT_MS = 1000
 
+/**
+ * How long before the app says it left the front a stop the player reported
+ * was already the leaving: the two reach the handle in either order.
+ */
+export const LEAVE_REPORT_MS = 1000
+
+/**
+ * How long after the app is back what the player does by itself is still the
+ * return's doing. Android starts the player by itself and then mounts the
+ * pause that waited for the app, before or after the app says it is active.
+ */
+export const RETURN_REPORT_MS = 1000
+
+/**
+ * How much picture has to run on after a return before the place the viewer
+ * left at is let go. AVPlayer can fail within a second of the return, having
+ * first reported the end of the last playlist it read as where it is.
+ */
+export const RUN_ON_MS = 3000
+
+/** How far past what it could have played a report still carries on. */
+const RUN_SLACK_SEC = 1
+
+/**
+ * A picture that was meant to be playing when an absence took it, and where.
+ * With it the run of progress reports that says whether the player is still
+ * at that place, or has reported itself somewhere else.
+ */
+interface AbsenceMark {
+  /** The place it was left at; null until the source has first loaded. */
+  leftOffSec: number | null
+  /** The last report counted, or the last place written, and when. */
+  lastSec: number
+  lastAt: number
+  /** The run of reports carries on from `leftOffSec`, and moves it. */
+  onPlace: boolean
+  /** Where the picture run on since the return is counted from. */
+  countedFromSec: number
+}
+
+/** A stop the player reported by itself, and the mark it cleared. */
+interface PlayerStop {
+  at: number
+  mark: AbsenceMark | null
+}
+
 // React Native has `performance.now()`, but its types leave it out.
 const monotonic = (globalThis as { performance?: { now: () => number } })
   .performance
@@ -132,6 +178,8 @@ export class NativeVideoHandle implements VideoHandle {
    * seek simply replaces an older one.
    */
   private pendingSeekTo: number | null = null
+  /** This source has loaded, if only before a reload: it has had a place. */
+  private hasLoaded = false
   /** It has played to its end, and stays ended until it is moved back. */
   private over = false
   /**
@@ -253,10 +301,37 @@ export class NativeVideoHandle implements VideoHandle {
   private reportedPlaying = false
 
   /**
-   * When the player last said it had stopped playing, by itself, until
+   * The player's last word that it had stopped playing, by itself, until
    * anything else happens: the buffering report that follows a stall.
    */
-  private playerStoppedAt: number | null = null
+  private playerStop: PlayerStop | null = null
+
+  /**
+   * When the player last stopped by its own report, for as long as that stop
+   * is why it is paused. Unlike `playerStop` it outlasts a buffering report.
+   */
+  private stoppedItselfAt: number | null = null
+
+  /** When the app left the front; null while it is there. */
+  private leftAt: number | null = null
+
+  /** The app is in the background, not only inactive. */
+  private outOfSight = false
+
+  /** When the app last came back to the front. */
+  private returnedAt: number | null = null
+
+  /** The picture an absence took, until it plays on or is paused. */
+  private absence: AbsenceMark | null = null
+
+  /** The picture is on another screen (AirPlay), which plays on without us. */
+  private onOtherScreen = false
+
+  /**
+   * Whether the app's return plays a picture its absence stopped. Set by the
+   * view: false for a grid's tile, which the grid starts with the others.
+   */
+  playsOnReturn = true
 
   /**
    * The player has reported an error and shown no picture since.
@@ -288,7 +363,168 @@ export class NativeVideoHandle implements VideoHandle {
     // A remount is a new player with none of the old one's state, and
     // inheriting a stale position or a stale `readyState` would let a seek be
     // issued against a player that has not loaded anything.
-    if (player == null) this.reset()
+    if (player == null) {
+      this.onOtherScreen = false
+      this.reset()
+    }
+  }
+
+  // ---- leaving the app and coming back --------------------------------
+
+  /**
+   * An absence took this picture while it was meant to be playing, and it has
+   * neither played on since nor been paused.
+   */
+  get interrupted(): boolean {
+    return this.absence != null
+  }
+
+  /**
+   * The place the absence took it at. Not `currentTime`: a live AVPlayer that
+   * fails on the return first reports the end of its last playlist. Null with
+   * no absence, and for a picture left before it had loaded.
+   */
+  get leftOffSec(): number | null {
+    return this.absence?.leftOffSec ?? null
+  }
+
+  /**
+   * The picture is playing on another screen (AirPlay, iOS only). It plays on
+   * there while the app is away, so an absence takes nothing from it and a
+   * stop is a pause made there. If the screen goes while the app is away, it
+   * is the screen that went, not the wish to watch.
+   */
+  get external(): boolean {
+    return this.onOtherScreen
+  }
+
+  set external(value: boolean) {
+    if (this.onOtherScreen === value) return
+    this.onOtherScreen = value
+    if (!value && this.leftAt != null) this.markIfPlaying()
+  }
+
+  /**
+   * The app left the front: `background` when it is out of sight, not only
+   * inactive (Control Center). iOS says inactive first, then background.
+   */
+  appLeft(background: boolean): void {
+    this.leftAt ??= this.clock()
+    if (background) this.outOfSight = true
+    if (!this.onOtherScreen) this.markIfPlaying()
+  }
+
+  /** The app is back in front: a picture its absence stopped plays on. */
+  appReturned(): void {
+    if (this.leftAt == null) return
+    this.leftAt = null
+    this.outOfSight = false
+    this.returnedAt = this.clock()
+    // Nothing played while it was stopped, however long that was.
+    if (this.absence != null) this.absence.lastAt = this.clock()
+    this.restartRunOn()
+    if (this.playsOnReturn && this.interrupted && this.paused)
+      this.play().catch(() => undefined)
+    // The system can have stopped a player whose stop never became a pause
+    // (it was buffering, or mid-seek), and one whose `paused` prop went true
+    // and false within one render was never told. One playing is unchanged.
+    if (this.saysPlaying()) this.player?.resume()
+  }
+
+  /** Meant to be playing, and able to. */
+  private saysPlaying(): boolean {
+    return !this.props.paused && !this.failed && !this.over
+  }
+
+  /** Whether a start now would play where nobody sees it. */
+  private heldOutOfSight(): boolean {
+    return this.outOfSight && !this.onOtherScreen
+  }
+
+  /** What the player does by itself now is the absence's or return's doing. */
+  private aroundAbsence(): boolean {
+    return (this.leftAt != null && !this.onOtherScreen) || this.justReturned()
+  }
+
+  /** Back so lately that a stop is the leaving's, or the return's. */
+  private justReturned(): boolean {
+    return (
+      !this.onOtherScreen &&
+      this.leftAt == null &&
+      this.returnedAt != null &&
+      this.clock() - this.returnedAt <= RETURN_REPORT_MS
+    )
+  }
+
+  /** Marks a picture that is playing, or was until the leaving stopped it. */
+  private markIfPlaying(): void {
+    const stoppedByLeaving =
+      this.stoppedItselfAt != null &&
+      this.clock() - this.stoppedItselfAt <= LEAVE_REPORT_MS
+    if (this.saysPlaying() || stoppedByLeaving) this.markInterrupted()
+  }
+
+  /** Marks the picture as taken where it stands, unless it is marked. */
+  private markInterrupted(): void {
+    if (this.absence != null) return
+    const at = this.currentTime
+    this.absence = {
+      leftOffSec: this.hasLoaded ? at : null,
+      lastSec: at,
+      lastAt: this.clock(),
+      onPlace: true,
+      countedFromSec: at
+    }
+  }
+
+  /** Puts a mark's place at `sec`, and starts its run of reports there. */
+  private placeMark(mark: AbsenceMark | null | undefined, sec: number): void {
+    if (mark == null) return
+    mark.leftOffSec = sec
+    mark.lastSec = sec
+    mark.lastAt = this.clock()
+    mark.onPlace = true
+    mark.countedFromSec = sec
+  }
+
+  /** The picture run on since the return is counted afresh from here. */
+  private restartRunOn(): void {
+    if (this.absence != null) this.absence.countedFromSec = this.absence.lastSec
+  }
+
+  /**
+   * An adopted progress report, for the mark: one that carries on from the
+   * place takes it along, one from somewhere else leaves it alone, and once
+   * the picture has run on by `RUN_ON_MS` in front the mark is let go.
+   */
+  private followPlace(sec: number): void {
+    const mark = this.absence
+    if (mark?.leftOffSec == null) return
+    const now = this.clock()
+    // Only time the player says it was playing, and in sight, counts.
+    const playedSec =
+      this.reportedPlaying && !this.outOfSight
+        ? (Math.max(0, now - mark.lastAt) / 1000) * this.props.rate
+        : 0
+    const moved = sec - mark.lastSec
+    const carriesOn =
+      moved <= playedSec + RUN_SLACK_SEC && moved >= -2 * SEEK_TOLERANCE
+    if (!carriesOn) mark.onPlace = false
+    else if (mark.onPlace) mark.leftOffSec = sec
+    mark.lastSec = sec
+    mark.lastAt = now
+    if (!carriesOn || this.leftAt != null || !this.saysPlaying()) {
+      mark.countedFromSec = sec
+    } else if ((sec - mark.countedFromSec) * 1000 >= RUN_ON_MS) {
+      this.absence = null
+    }
+  }
+
+  /** The picture is paused, ended or gone: nothing is left to play on. */
+  private forgetAbsence(): void {
+    this.absence = null
+    this.stoppedItselfAt = null
+    this.playerStop = null
   }
 
   // ---- the shape the shared modules use -------------------------------
@@ -307,6 +543,11 @@ export class NativeVideoHandle implements VideoHandle {
     this.endHeld = false
     this.time = next
     this.timeAt = this.clock()
+    // Where it is put is the place now. Before the first load there is none.
+    if (this.hasLoaded) {
+      this.placeMark(this.absence, next)
+      this.placeMark(this.playerStop?.mark, next)
+    }
     if (next < this.length - 0.5) this.over = false
     // The restore after an open at the moment asks for where the player
     // already stands: answered as a browser's element answers a seek to
@@ -428,7 +669,13 @@ export class NativeVideoHandle implements VideoHandle {
   }
 
   async play(): Promise<void> {
-    this.playerStoppedAt = null
+    // Nothing starts out of sight, whoever asks: the return plays it.
+    if (this.heldOutOfSight()) {
+      this.markInterrupted()
+      return
+    }
+    this.playerStop = null
+    this.stoppedItselfAt = null
     if (!this.props.paused) {
       // A failed player was never told to pause, and a press of Play — or a
       // highlight's, or a tap on its picture — is what has it loaded again:
@@ -449,7 +696,9 @@ export class NativeVideoHandle implements VideoHandle {
   pause(): void {
     this.actuallyPlaying = false
     this.reportedPlaying = false
-    this.playerStoppedAt = null
+    // Before the early return: a pause asked for while the player has already
+    // stopped is one all the same, and the return leaves it paused.
+    this.forgetAbsence()
     if (this.props.paused) return
     this.rebase()
     this.props = { ...this.props, paused: true }
@@ -525,6 +774,12 @@ export class NativeVideoHandle implements VideoHandle {
         ? opening
         : data.currentTime
     this.timeAt = this.clock()
+    if (!this.hasLoaded) {
+      // A picture left while it was opening was left where it opens.
+      this.hasLoaded = true
+      this.placeMark(this.absence, this.time)
+      this.placeMark(this.playerStop?.mark, this.time)
+    }
     this.emit('loadedmetadata')
     if (lengthChanged) this.emit('durationchange')
     // A write answered in place before this load, which puts the player
@@ -597,6 +852,7 @@ export class NativeVideoHandle implements VideoHandle {
       this.pendingSeekTo = null
       this.time = data.currentTime
       this.timeAt = this.clock()
+      this.followPlace(data.currentTime)
       // Android can report playing while isSeeking remains true, then acknowledge
       // the seek through progress without another playback-state callback.
       if (
@@ -621,13 +877,41 @@ export class NativeVideoHandle implements VideoHandle {
       this.timeAt = this.clock()
       this.emit('seeked')
     }
-    if (shouldResumeAfterSeek({ wantsPaused: this.props.paused })) {
+    if (
+      shouldResumeAfterSeek({ wantsPaused: this.props.paused }) &&
+      !this.heldOutOfSight()
+    ) {
       this.player?.resume()
     }
   }
 
   handlePlaybackState = (data: OnPlaybackStateChangedData): void => {
+    if (data.isPlaying) {
+      if (!this.reportedPlaying && this.absence != null)
+        this.absence.lastAt = this.clock()
+    } else {
+      this.restartRunOn()
+    }
     this.reportedPlaying = data.isPlaying
+    // Android starts its player by itself on the way back, whatever it was
+    // told while the app was away. Nobody asked for that.
+    if (data.isPlaying && this.props.paused && this.aroundAbsence()) {
+      this.actuallyPlaying = false
+      this.player?.pause()
+      return
+    }
+    // And then mounts the pause that waited for the app, or iOS says late
+    // that it had stopped: not a pause anybody asked for either.
+    if (
+      !data.isPlaying &&
+      !data.isSeeking &&
+      this.saysPlaying() &&
+      this.justReturned()
+    ) {
+      this.actuallyPlaying = false
+      this.player?.resume()
+      return
+    }
     this.actuallyPlaying = data.isPlaying && !data.isSeeking
     this.emit(
       data.isSeeking ? 'seeking' : data.isPlaying ? 'playing' : 'waiting'
@@ -662,7 +946,19 @@ export class NativeVideoHandle implements VideoHandle {
     this.rebase()
     this.props = { ...this.props, paused }
     this.onPropsChange()
-    this.playerStoppedAt = paused ? this.clock() : null
+    this.stoppedItselfAt = paused ? this.clock() : null
+    this.playerStop = null
+    if (paused) {
+      // In front, or on another screen, it is a pause like any other, and the
+      // next return leaves it paused. Kept with the stop, in case the stop
+      // turns out to be a stall or a failure.
+      const taken = this.leftAt == null || this.onOtherScreen
+      this.playerStop = {
+        at: this.clock(),
+        mark: taken ? this.absence : null
+      }
+      if (taken) this.absence = null
+    }
     this.emit(paused ? 'pause' : 'play')
   }
 
@@ -700,26 +996,39 @@ export class NativeVideoHandle implements VideoHandle {
       this.actuallyPlaying = false
       this.emit('waiting')
     }
-    const stoppedAt = this.playerStoppedAt
-    this.playerStoppedAt = null
+    const stop = this.playerStop
+    this.playerStop = null
     if (data.isBuffering) {
       this.advance('bufferStart')
       // The player's "not playing" just before this was the stall, not a
       // pause: it is still meant to be playing, and plays on by itself.
-      if (
-        stoppedAt != null &&
-        this.props.paused &&
-        this.clock() - stoppedAt <= STALL_REPORT_MS
-      ) {
-        this.props = { ...this.props, paused: false }
-        this.onPropsChange()
-        this.emit('play')
-      }
+      this.giveBack(stop)
       return
     }
     const before = this.readiness.state
     this.advance('bufferEnd')
     if (this.readiness.state !== before) this.emit('canplay')
+  }
+
+  /**
+   * Takes back a stop that was a stall or a failure, not a pause: the handle
+   * says playing again, and the mark that stop cleared is as it was, its
+   * place too, before anybody hears of it.
+   */
+  private giveBack(stop: PlayerStop | null): void {
+    if (
+      stop == null ||
+      !this.props.paused ||
+      this.clock() - stop.at > STALL_REPORT_MS
+    ) {
+      return
+    }
+    this.absence ??= stop.mark
+    this.restartRunOn()
+    this.stoppedItselfAt = null
+    this.props = { ...this.props, paused: false }
+    this.onPropsChange()
+    this.emit('play')
   }
 
   handleVideoTracks = (data: OnVideoTracksData): void => {
@@ -757,7 +1066,7 @@ export class NativeVideoHandle implements VideoHandle {
     if (this.unclaimedOpening() != null && !this.playedOnFromOpening) {
       this.opening = null
       this.buffering = false
-      this.playerStoppedAt = null
+      this.playerStop = null
       // Never loaded, the player may say nothing more and the restore, which
       // waits for the load, would never run: it is opened again from the
       // start instead.
@@ -775,6 +1084,7 @@ export class NativeVideoHandle implements VideoHandle {
 
   /** Played to its end: ended and paused, as a browser's element is. */
   private finish(): void {
+    this.forgetAbsence()
     this.emit('ended')
     this.rebase()
     this.over = true
@@ -782,7 +1092,6 @@ export class NativeVideoHandle implements VideoHandle {
     // that ran dry before it ended, as a live one does when its playlist is
     // closed while it waits, said "not playing" already and will not again.
     this.buffering = false
-    this.playerStoppedAt = null
     if (this.props.paused) return
     this.props = { ...this.props, paused: true }
     this.onPropsChange()
@@ -807,17 +1116,10 @@ export class NativeVideoHandle implements VideoHandle {
     // The "not playing" just before this was the failure, not a pause, as
     // the one before a buffering report is a stall. Given back before the
     // recovery hears of the error, so it knows the viewer still wants it.
-    const stoppedAt = this.playerStoppedAt
-    this.playerStoppedAt = null
-    if (
-      stoppedAt != null &&
-      this.props.paused &&
-      this.clock() - stoppedAt <= STALL_REPORT_MS
-    ) {
-      this.props = { ...this.props, paused: false }
-      this.onPropsChange()
-      this.emit('play')
-    }
+    const stop = this.playerStop
+    this.playerStop = null
+    this.restartRunOn()
+    this.giveBack(stop)
     this.onError?.(error)
   }
 
@@ -848,6 +1150,7 @@ export class NativeVideoHandle implements VideoHandle {
     // watched from it (`watchPlayer.ts`) has not ended.
     this.failed = false
     this.bufferedEnd = null
+    this.restartRunOn()
     this.emit('reopened')
     this.advance('reopen')
     // From the start, as before the source opened at a moment: the recovery
@@ -903,7 +1206,8 @@ export class NativeVideoHandle implements VideoHandle {
     this.pendingSeekTo = null
     this.over = false
     this.buffering = false
-    this.playerStoppedAt = null
+    this.forgetAbsence()
+    this.hasLoaded = false
     this.failed = false
     this.seekableTo = null
     // The playback telemetry's readings were the last source's.
