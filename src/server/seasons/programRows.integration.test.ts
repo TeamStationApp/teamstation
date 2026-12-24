@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { asGroupDetail } from '../../common/publicGroups'
+import { asSeasonDetail } from '../../common/seasons'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
@@ -10,11 +10,14 @@ import {
   seasonOfLeagueA
 } from '../../test/groupFixtures'
 import { createDraft } from '../drafts/setup'
+import { seasonRoutes } from '../routes/seasons'
 
-describe('league page access to assessments and drafts', function () {
+describe('Season screen access to assessments and drafts', function () {
   this.timeout(60000)
   it('offers independent destinations and removes draft access when the participating team changes head coach', async () => {
-    const f = await groupFixture()
+    const f = await groupFixture(undefined, undefined, (app, { db, media }) => {
+      app.use('/api/v1', seasonRoutes(db, media))
+    })
     await seasonOfLeagueA(f)
     try {
       const flags = async (
@@ -22,13 +25,13 @@ describe('league page access to assessments and drafts', function () {
       ): Promise<Array<boolean | undefined>> => {
         const response = await f.h.request(
           'GET',
-          '/leagues/' + f.leagueA,
+          '/seasons/' + DEMO_SEASON,
           undefined,
           id
         )
         expect(response.status).eq(200)
-        const group = asGroupDetail(await response.json())
-        return [group.canOpenAssessments, group.canOpenDrafts]
+        const season = asSeasonDetail(await response.json())
+        return [season.canOpenAssessments, season.canOpenDrafts]
       }
       expect(await flags(101)).deep.eq([true, true])
       expect(await flags(104)).deep.eq([false, false])
@@ -89,6 +92,17 @@ describe('league page access to assessments and drafts', function () {
         .execute()
       expect(await flags(104)).deep.eq([false, false])
       expect(await flags(null)).deep.eq([false, false])
+      // The league's own read says nothing of either, even to its admins.
+      const league = await f.h.request(
+        'GET',
+        '/leagues/' + f.leagueA,
+        undefined,
+        101
+      )
+      expect(await league.json()).not.any.keys(
+        'canOpenAssessments',
+        'canOpenDrafts'
+      )
     } finally {
       await f.h.close()
     }

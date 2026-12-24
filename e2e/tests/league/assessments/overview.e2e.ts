@@ -195,7 +195,8 @@ async function listAndActions(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
   const saturday = await setupDay(ctx, world, 'Saturday tryouts')
   await setupDay(ctx, world, 'Sunday tryouts')
-  const listPath = '/groups/league/' + world.ids.league + '/assessments'
+  const season = await programSeason(ctx, world)
+  const listPath = `/groups/league/${world.ids.league}/assessments?season=${season}`
   const sql = stackSql(ctx)
   const stateOf = async (): Promise<string> =>
     String(

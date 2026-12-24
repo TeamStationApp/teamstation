@@ -27,6 +27,7 @@ import {
   pressChatAge,
   TestChatAge
 } from '../../test/chatAgeTesting'
+import { copyOf } from '../../test/fadingCopy'
 import { propsAbove } from '../../test/fiberProps'
 import { rowLeaf, rowTextColor } from '../../test/gameFormDom'
 import type { ChatAccess } from '../chat/AgeGate'
@@ -549,6 +550,82 @@ describe('the league page', () => {
       { limit: 40, offset: 0 },
       { limit: 50, offset: 0 }
     ])
+  })
+  it('gives its loading words, a failure, its seasons and their absence one place', async () => {
+    let answer: (page: SeasonPage | Error) => void = () => undefined
+    const api = leagueClient(
+      async () =>
+        await new Promise<SeasonPage>((resolve, reject) => {
+          answer = page => {
+            page instanceof Error ? reject(page) : resolve(page)
+          }
+        })
+    )
+    const leaf = (words: string): Element =>
+      [...document.querySelectorAll('[dir="auto"]')].find(
+        node => node.textContent === words
+      )!
+    const say = async (page: SeasonPage | Error): Promise<void> => {
+      await act(async () => {
+        answer(page)
+      })
+    }
+    await mount(page(api, detail))
+    await settle()
+    let old = leaf('Loading…')
+    expect(copyOf(old).leaving).equals(false)
+    await say(new Error('offline'))
+    expect(copyOf(old).leaving).equals(true)
+    old = leaf('The seasons could not load.')
+    expect(copyOf(old).opacity).lessThan(0.5)
+    await settle(300)
+    await press('Retry seasons')
+    await say({ seasons, more: false })
+    expect(copyOf(old).leaving).equals(true)
+    // The card, and not its row, which has a motion of its own.
+    old = document.querySelector('[data-testid="league-seasons-card"]')!
+    await settle(300)
+    expect(copyOf(old).opacity).equals(1)
+    await act(async () => {
+      root!.render(<ThemeProvider>{page(api, { ...detail })}</ThemeProvider>)
+    })
+    await say({ seasons: [], more: false })
+    expect(copyOf(old).leaving).equals(true)
+    expect(copyOf(leaf('No seasons in this league yet.')).leaving).equals(false)
+  })
+  it('grows See more’s seasons in at the end of the card, and closes See more after the last', async () => {
+    const api = leagueClient(paged(numbered(1, 25)))
+    await mount(render(api))
+    await settle()
+    const card = (): Element =>
+      document.querySelector('[data-testid="league-seasons-card"]')!
+    const drawn = card()
+    const more = button('See more seasons')!
+    await press('See more seasons')
+    await settle()
+    expect(card(), 'the same card').equals(drawn)
+    expect(
+      labels(label => label.startsWith('Season ')).map(
+        label => label.split(',')[0]
+      )
+    ).deep.equals(numbered(1, 25).map(one => one.name))
+    if (more.isConnected)
+      expect(
+        propsAbove<RevealProps>(more, Reveal).some(
+          reveal => reveal.shown === false
+        )
+      ).equals(true)
+    await settle(600)
+    expect(button('See more seasons')).equals(undefined)
+  })
+  it('has no assessments or drafts: each season has its own', async () => {
+    await mount(render(leagueClient()))
+    await settle()
+    for (const tab of ['Seasons', 'Divisions', 'Teams']) {
+      await press(tab)
+      for (const gone of ['Player Assessments', 'Draft'])
+        expect(button(gone), `${tab} ${gone}`).equals(undefined)
+    }
   })
   it('shows a season added before See more once, in its place', async () => {
     const all = numbered(1, 45)
@@ -1424,7 +1501,9 @@ describe('the league page', () => {
       { limit: 50, offset: 0 },
       { limit: 10, offset: 50 }
     ])
-    // The loaded length is kept, the new season first.
+    // The loaded length is kept, the new season first, once the last of the
+    // old ones has collapsed out.
+    await settle(600)
     const shown = labels(
       label => label.startsWith('Season ') || label.startsWith('Summer 2027')
     )
@@ -1454,7 +1533,7 @@ describe('the league page', () => {
     await press('Seasons')
     fail = false
     await press('Retry seasons')
-    await settle()
+    await settle(300)
     expect(text()).not.includes('The seasons could not load.')
     expect(button('Demo Fall, Fall 2025')).not.equals(undefined)
   })

@@ -168,6 +168,12 @@ export function assessmentPaths(
           required: ['canAdmin', 'assessments'],
           properties: {
             canAdmin: { type: 'boolean' },
+            season: {
+              type: 'object',
+              required: ['id', 'name'],
+              properties: { id: string, name: string },
+              description: 'The season asked for with `season`.'
+            },
             assessments: {
               type: 'array',
               items: {

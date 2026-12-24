@@ -406,6 +406,36 @@ describe('addresses', function () {
     expect(parseRoute('/create/player')).deep.equals({ name: 'home' })
     expect(parseRoute('/groups/team')).deep.equals({ name: 'home' })
   })
+  it('lists the assessments and drafts of one season, and opens the league with none named', () => {
+    for (const [name, page] of [
+      ['leagueAssessments', 'assessments'],
+      ['leagueDrafts', 'drafts']
+    ] as const) {
+      const address = `/groups/league/lea_1/${page}`
+      const list = { name, leagueId: 'lea_1', seasonId: 'szn_1' }
+      expect(parseRoute(address, '?season=szn_1')).deep.equals(list)
+      expect(routePath(list)).equals(`${address}?season=szn_1`)
+      // No season, or a 1.x one, which is a division.
+      for (const search of ['', '?season=', '?season=sea_1'])
+        for (const path of [address, `${address}/`])
+          expect(parseRoute(path, search), path + search).deep.equals({
+            name: 'group',
+            kind: 'league',
+            id: 'lea_1'
+          })
+      // A record's address names no season, and drops one it is given.
+      const record = { name, leagueId: 'lea_1', recordId: 'one' }
+      expect(routePath(record)).equals(`${address}/one`)
+      expect(parseRoute(`${address}/one`, '?season=szn_1')).deep.equals(record)
+      expect(
+        new Set([
+          screenIdentity(list),
+          screenIdentity({ ...list, seasonId: 'szn_2' }),
+          screenIdentity(record)
+        ]).size
+      ).equals(3)
+    }
+  })
   it('reads and writes a season, its settings and Create Season', () => {
     const routes: Array<[Route, string]> = [
       [{ name: 'season', seasonId: 'szn_1' }, '/seasons/szn_1'],

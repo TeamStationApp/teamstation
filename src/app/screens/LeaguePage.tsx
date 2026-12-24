@@ -26,7 +26,9 @@ import {
 import { ActionList, CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { FollowButton } from '../components/FollowButton'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { KindOverFollow, KindPill } from '../components/KindPill'
+import { MotionListCard } from '../components/MotionListCard'
 import { PillButton } from '../components/PillTabs'
 import { useMovedTransition } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
@@ -78,8 +80,6 @@ export interface LeaguePageProps {
   onOpenSeason?: (seasonId: string) => void
   /** Create Season, for the league's admins. */
   onCreateSeason?: (league: GroupRef) => void
-  onAssessments?: (league: GroupRef) => void
-  onDrafts?: (league: GroupRef) => void
   /** The league's Auto-Scheduler, for its admins, below its divisions. */
   onAutoScheduler?: (league: GroupRef) => void
   /** A player on the People tab, opened on their page. */
@@ -241,6 +241,14 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
   // or with the seasons read before, each division where the page says it is.
   const everySeason = seasons.more ? undefined : seasons.list
   const unread = seasons.error !== ''
+  /** What the Seasons tab shows; one gives way to another in place. */
+  const seasonsState = unread
+    ? 'failed'
+    : seasons.page == null
+      ? 'loading'
+      : seasons.page.length === 0
+        ? 'none'
+        : 'seasons'
   const divisionTabRows = useMemo(
     () =>
       divisionTabEntries(
@@ -409,18 +417,21 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                     : undefined
                 }
               />
-              {unread ? (
-                seasonsTrouble
-              ) : seasons.page?.length === 0 ? (
-                <Card>
-                  <Text style={styles.muted}>
-                    No seasons in this league yet.
-                  </Text>
-                </Card>
-              ) : (
-                seasons.page != null && (
-                  <ListCard>
-                    {seasons.page.map(season => (
+              <InPlaceFade id={seasonsState}>
+                {seasonsState === 'failed' ? (
+                  seasonsTrouble
+                ) : seasonsState === 'loading' ? (
+                  <Text style={styles.muted}>Loading…</Text>
+                ) : seasonsState === 'none' ? (
+                  <Card>
+                    <Text style={styles.muted}>
+                      No seasons in this league yet.
+                    </Text>
+                  </Card>
+                ) : (
+                  // See more's rows grow in at the end of the card.
+                  <MotionListCard testID="league-seasons-card">
+                    {seasons.page?.map(season => (
                       <ListRow
                         key={season.id}
                         title={season.name}
@@ -434,10 +445,14 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                         }}
                       />
                     ))}
-                  </ListCard>
-                )
-              )}
-              {seasons.error === '' && seasons.pageMore && (
+                  </MotionListCard>
+                )}
+              </InPlaceFade>
+              {/* See more collapses out once the last season is on show. */}
+              <Reveal
+                shown={!unread && seasons.pageMore}
+                gapBefore={sectionGap}
+              >
                 <Button
                   label="See more"
                   accessibilityLabel="See more seasons"
@@ -447,7 +462,7 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                     seasons.loadMore().catch(() => undefined)
                   }}
                 />
-              )}
+              </Reveal>
             </View>
           )}
           {tab === 'divisions' && (
@@ -567,33 +582,6 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                           props.onAutoScheduler?.(league)
                         }}
                       />
-                    </ListCard>
-                  </CardThemeScope>
-                </View>
-              )}
-              {((props.onAssessments != null &&
-                (detail.canOpenAssessments ?? detail.canManage)) ||
-                (props.onDrafts != null &&
-                  (detail.canOpenDrafts ?? detail.canManage))) && (
-                <View style={styles.autoScheduler}>
-                  <CardThemeScope>
-                    <ListCard>
-                      {(detail.canOpenAssessments ?? detail.canManage) &&
-                        props.onAssessments != null && (
-                          <ListRow
-                            title="Player Assessments"
-                            emblemIcon="edit"
-                            onPress={() => props.onAssessments?.(league)}
-                          />
-                        )}
-                      {(detail.canOpenDrafts ?? detail.canManage) &&
-                        props.onDrafts != null && (
-                          <ListRow
-                            title="Draft"
-                            emblemIcon="groups"
-                            onPress={() => props.onDrafts?.(league)}
-                          />
-                        )}
                     </ListCard>
                   </CardThemeScope>
                 </View>

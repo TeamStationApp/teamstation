@@ -196,7 +196,6 @@ describe('the home list window on this device', () => {
         ...draft,
         state: 'live',
         canAdmin: false,
-        divisionName: 'Spring',
         nextTeamId: 'comets',
         teams: [
           { ...draftTeam, teamId: 'comets', name: 'Comets' },
@@ -255,14 +254,14 @@ describe('the home list window on this device', () => {
       '/leagues/lea_alta/assessments?state=open',
       '/leagues/lea_alta/drafts?state=live&state=paused'
     ])
-    await press('Run Assessment, Saturday tryouts')
+    await press('Run Assessment, Saturday tryouts · Spring 2026')
     await settle(100)
     expect(window.location.pathname).equals(
       '/groups/league/lea_alta/assessments/sat/entry'
     )
     await press('Back')
     await settle(100)
-    await press('Run Draft, Spring draft')
+    await press('Run Draft, Spring draft · Spring 2026')
     await settle(100)
     expect(window.location.pathname).equals(
       '/groups/league/lea_alta/drafts/d_live'
@@ -283,6 +282,7 @@ describe('the home list window on this device', () => {
 const assessment = {
   id: 'sat',
   leagueId: 'lea_alta',
+  season: { id: 'szn_spring', name: 'Spring 2026' },
   name: 'Saturday tryouts',
   state: 'open',
   version: 1,
@@ -298,7 +298,7 @@ const draft = {
   id: 'd_live',
   name: 'Spring draft',
   leagueId: 'lea_alta',
-  divisionId: 'sea_spring',
+  season: { id: 'szn_spring', name: 'Spring 2026' },
   version: 1,
   pickOrder: 'snake'
 }
