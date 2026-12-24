@@ -92,7 +92,8 @@ const tsSuites = [
   'src/server/groups/hardHitSpeed.integration.test.ts',
   'src/server/groups/publicSummary.integration.test.ts',
   'src/server/routes/seasons.integration.test.ts',
-  // A finished build tells the game's viewers.
+  // A finished build tells the game's viewers, and the page reads its box.
+  'src/app/screens/boxNews.test.ts',
   'src/common/gameSocket.test.ts',
   'src/server/socket/fanout.integration.test.ts',
   'src/server/statsBuilder/main.integration.test.ts'
