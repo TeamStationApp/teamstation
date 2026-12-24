@@ -8,6 +8,7 @@ import { readJson } from '../../core/readback'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
 import { navTab } from '../app/navTab'
+import { screenBox } from '../app-shell/screenBox'
 
 /**
  * The existing-player specs' navigation on the TeamStation app, as
@@ -45,6 +46,7 @@ export interface Label {
 }
 
 export interface Node {
+  type?: string
   text?: string
   accessibilityText?: string
   id?: string
@@ -433,8 +435,9 @@ export async function caretSeen(
   const field = labelsOf(root)
     .filter(node => node.label === 'Search players')
     .sort((a, b) => a.w * a.h - b.w * b.h)[0]
-  if (field == null) return 0
-  const screen = screenOf(root)
+  // The phone's own screen: Add Player's list, taller than it, is in the tree.
+  const screen = screenBox(flat(root))
+  if (field == null || screen == null) return 0
   let most = 0
   for (let attempt = 0; attempt < 6 && most <= 30; attempt++) {
     const png = (await m.screenshot()) as Buffer
