@@ -1567,14 +1567,20 @@ export function AutoSchedulerScreen({
 
 /**
  * A row's second line, in the colours of the card it is on: new words fade in
- * in the old ones' place.
+ * in the old ones' place. With none to say yet it is still a line high, so the
+ * title above it stands where it will once they come.
  */
 function RowLine({ words }: { words: string }): React.ReactElement {
   const styles = getStyles(useTheme())
+  const empty = words === ''
   return (
     <CrossFade id={words}>
-      <Text style={styles.rowDetail} numberOfLines={1}>
-        {words}
+      <Text
+        style={styles.rowDetail}
+        numberOfLines={1}
+        aria-hidden={empty ? true : undefined}
+      >
+        {empty ? '\u00a0' : words}
       </Text>
     </CrossFade>
   )

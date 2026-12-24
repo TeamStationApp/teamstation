@@ -1212,6 +1212,57 @@ describe('the Auto-Scheduler setup', () => {
       expect(east()).equals(2)
     })
 
+    it('keeps the line under a league’s name while it has nothing to say, unread', async () => {
+      const { fake } = run()
+      const read = fake.client.scheduleSetup.bind(fake.client)
+      let land: () => void = () => undefined
+      const landing = new Promise<void>(resolve => {
+        land = resolve
+      })
+      fake.client.scheduleSetup = async (...args) => {
+        if (args[0] === EAST) await landing
+        return await read(...args)
+      }
+      await open(fake.client, 'szn_now')
+      const line = (): HTMLElement =>
+        [
+          ...row('run-fields', EAST).querySelectorAll<HTMLElement>(
+            '[dir="auto"]'
+          )
+        ].find(node => /^\u00a0$|field/.test(node.textContent ?? ''))!
+      const labelled = (): string | null =>
+        row('run-fields', EAST)
+          .querySelector('[role="button"]')!
+          .getAttribute('aria-label')
+      const empty = line()
+      // One space that is as high as words are, in the words' own style.
+      expect(empty.textContent).equals('\u00a0')
+      expect(empty.getAttribute('aria-hidden')).equals('true')
+      expect(labelled()).equals('Eastside')
+      const { className } = empty
+      const style = empty.getAttribute('style')
+      await act(async () => {
+        land()
+        await settle(400)
+      })
+      const said = line()
+      expect(said.textContent).equals('1 field')
+      expect(said.getAttribute('aria-hidden')).equals(null)
+      expect(said.className).equals(className)
+      expect(said.getAttribute('style')).equals(style)
+      expect(labelled()).equals('Eastside, 1 field')
+    })
+
+    it('keeps it for a league that cannot be read', async () => {
+      const { fake, control } = run()
+      control.fail = true
+      await open(fake.client, 'szn_now')
+      const hidden = row('run-fields', EAST).querySelectorAll(
+        '[dir="auto"][aria-hidden="true"]'
+      )
+      expect([...hidden].map(node => node.textContent)).deep.equals(['\u00a0'])
+    })
+
     /** Both leagues' first divisions, playing `interleagueGames` across. */
     const majors = (interleagueGames = 1): CrossGroup => ({
       id: 'grp_majors',
