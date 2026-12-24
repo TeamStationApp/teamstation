@@ -236,6 +236,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/director/runGames.js',
   'server/director/uploads.js',
   'server/drafts/board.js',
+  'server/drafts/boardToken.js',
   'server/drafts/choices.js',
   'server/drafts/openApi.js',
   'server/drafts/publication.js',

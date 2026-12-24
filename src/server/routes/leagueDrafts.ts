@@ -6,7 +6,7 @@ import { draftStates } from '../../common/leagueDrafts'
 import { requestBody } from '../assessments/service'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
-import { listDrafts, readDraftBoard } from '../drafts/board'
+import { listDrafts, pollDraftBoard } from '../drafts/board'
 import { readDraftChoices } from '../drafts/choices'
 import { placementAction } from '../drafts/publication'
 import { createDraft, editDraftSetup, previewImport } from '../drafts/setup'
@@ -58,7 +58,7 @@ export function registerLeagueDraftRoutes(
     requireActor,
     withAsync(async (req, res) => {
       const { actor, leagueId, id } = ctx(req)
-      res.json(await readDraftBoard(db, actor, leagueId, id))
+      res.json(await pollDraftBoard(db, actor, leagueId, id, req.query.since))
     })
   )
   router.get(

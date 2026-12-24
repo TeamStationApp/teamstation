@@ -729,6 +729,64 @@ describe('league draft screens', () => {
     expect(text()).contains('Select player')
     await click('Done')
   })
+  it('polls with the token it holds, and draws the board again only when it is sent one', async () => {
+    const asked: string[] = []
+    let answer: DraftBoard | null = null
+    const client = {
+      drafts: {
+        board: async () => {
+          asked.push('whole')
+          return { ...board(), token: 'first' }
+        },
+        boardSince: async (_league: string, _id: string, token: string) => {
+          asked.push(token)
+          return answer
+        },
+        choices: noChoices
+      }
+    } as unknown as TeamStationClient
+    // The page's poll, run by hand.
+    const polls: Array<() => void> = []
+    const { setInterval: every } = globalThis
+    globalThis.setInterval = ((run: () => void, ms: number) =>
+      ms === 4000
+        ? polls.push(run)
+        : every(run, ms)) as unknown as typeof setInterval
+    try {
+      close = await mountAssessment(
+        <LeagueDraftScreen
+          client={client}
+          leagueId="league"
+          recordId="draft"
+          userId="randy"
+          onOpen={() => {}}
+          onAssessment={() => {}}
+          onBack={() => {}}
+        />
+      )
+    } finally {
+      globalThis.setInterval = every
+    }
+    const poll = async (): Promise<void> => {
+      await act(async () => {
+        polls.at(-1)!()
+      })
+    }
+    await poll()
+    expect(text()).contains('Ted Williams')
+    // The same board under a new token: the next poll sends that one.
+    answer = { ...board(), token: 'second' }
+    await poll()
+    const changed = board()
+    changed.players[0].name = 'Theodore Williams'
+    answer = { ...changed, token: 'third' }
+    await poll()
+    expect(text()).contains('Theodore Williams')
+    answer = null
+    await poll()
+    expect(text()).contains('Theodore Williams')
+    expect(asked).deep.eq(['whole', 'first', 'first', 'second', 'third'])
+  })
   it('adds players of its season in setup, and tries again at the version somebody else left', async () => {
     const b = board()
     b.state = 'setup'

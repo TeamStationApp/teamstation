@@ -130,6 +130,14 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
     'get',
     'Read turn, order, pick history, participants, current source observations and editable-source warnings'
   )
+  ;(paths[one].get as { parameters: unknown[] }).parameters.push({
+    name: 'since',
+    in: 'query',
+    required: false,
+    schema: text,
+    description:
+      'The `token` of the board already held. While nothing has changed since, the answer is `{ unchanged: true }` alone.'
+  })
   const choices = one + '/choices'
   route(
     choices,

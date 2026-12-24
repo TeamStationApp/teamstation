@@ -141,7 +141,9 @@ function draftPlayerMatches(error: unknown): DraftPlayerMatch[] | undefined {
  * the payload costs far less than drawing the page and its pool again.
  */
 export const sameBoard = (a: DraftBoard | null, b: DraftBoard): boolean =>
-  a != null && JSON.stringify(a) === JSON.stringify(b)
+  a != null &&
+  JSON.stringify({ ...a, token: null }) ===
+    JSON.stringify({ ...b, token: null })
 
 export interface LeagueDraftProps {
   client: TeamStationClient
@@ -250,6 +252,9 @@ export function LeagueDraftScreen({
   const active = useRef(true)
   const seq = useRef(0)
   const saving = useRef(false)
+  // The token of the board last read, and whose it is. Kept beside the board:
+  // the board drawn stays when a whole read finds it the same.
+  const held = useRef<{ id: string; token: string } | null>(null)
   const fail = (e: unknown): void => {
     if (active.current)
       setError(e instanceof Error ? e.message : 'Could not refresh the draft.')
@@ -261,15 +266,20 @@ export function LeagueDraftScreen({
         const r = await api.list(leagueId)
         if (active.current && revision === seq.current) setList(r)
       } else {
-        const r = await api.board(leagueId, recordId)
+        const r =
+          held.current?.id === recordId
+            ? await api.boardSince(leagueId, recordId, held.current.token)
+            : await api.board(leagueId, recordId)
+        if (!active.current || revision !== seq.current || r == null) return
+        held.current = r.token == null ? null : { id: recordId, token: r.token }
         // A poll mostly reads the board unchanged: the board drawn is kept,
         // so the page and its pool are not drawn again for the same data.
-        if (active.current && revision === seq.current)
-          setBoard(previous => (sameBoard(previous, r) ? previous : r))
+        setBoard(previous => (sameBoard(previous, r) ? previous : r))
       }
     } catch (e) {
       if (!active.current || revision !== seq.current) return
       if (e instanceof HttpError && [401, 403, 404].includes(e.status)) {
+        held.current = null
         setBoard(null)
         setManual(null)
         setQuery('')
