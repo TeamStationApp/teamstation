@@ -1627,6 +1627,57 @@ describe('the C++ engine: exhibition games', function () {
   })
 })
 
+const FIRST_STEP: EngineEvent = { kind: 'phase-start', phase: 'context' }
+const PHASE_EVENT: EngineEvent = { kind: 'phase-start', phase: 'model' }
+const LIMIT_EVENT: EngineEvent = {
+  kind: 'limit',
+  stage: 'targets',
+  bestGames: null,
+  boundGames: 12,
+  solvedMs: 1000
+}
+
+/** An addon whose one build says and answers only what the test tells it to. */
+function standIn(): {
+  addon: Addon
+  emit: (event: EngineEvent) => void
+  resolve: (text: string) => void
+  reject: (error: Error) => void
+  decided: EngineDecision[]
+  canceled: () => number
+} {
+  let emit: (event: string) => void = () => undefined
+  let resolve: (text: string) => void = () => undefined
+  let reject: (error: Error) => void = () => undefined
+  const promise = new Promise<string>((_resolve, _reject) => {
+    resolve = _resolve
+    reject = _reject
+  })
+  const decided: EngineDecision[] = []
+  let canceled = 0
+  return {
+    addon: {
+      build: (_request, onProgress) => {
+        if (onProgress != null) emit = onProgress
+        return {
+          promise,
+          cancel: () => {
+            canceled++
+          },
+          decide: choice => decided.push(choice)
+        }
+      }
+    },
+    emit: event => {
+      emit(JSON.stringify(event))
+    },
+    resolve,
+    reject,
+    decided,
+    canceled: () => canceled
+  }
+}
+
 describe('the C++ engine’s wrapper', function () {
   it('reads a zone’s offsets, each change to the minute', function () {
     const from = Date.parse('2027-03-01T00:00:00Z')
@@ -1775,24 +1826,61 @@ describe('the C++ engine’s wrapper', function () {
   })
 
   it('stops a build the session aborts, and answers canceled', async function () {
-    // Aborted while the packed league solves: HiGHS's interrupt callback
-    // stops the solve well before its 5–14 s.
+    // A limit of nothing pauses the packed league's first solve at its first
+    // interrupt check, and the engine waits there however slow this thread
+    // is. Told to go on and aborted in one turn, it is canceled in the solve
+    // or at its next check, and the answer comes before it has stopped.
     const controller = new AbortController()
-    const events: unknown[] = []
-    const started = Date.now()
-    setTimeout(() => {
-      controller.abort()
-    }, 300)
+    const real = loadAddon()
+    const events: EngineEvent[] = []
+    let engine: Promise<string> | undefined
+    let settled = false
+    let resume = (): void => undefined
     const stopped = await buildSchedule(
-      { input: packedLeagueRun() },
-      { signal: controller.signal, onProgress: event => events.push(event) }
+      { input: packedLeagueRun(), limitMs: 0 },
+      {
+        signal: controller.signal,
+        onProgress: event => {
+          events.push(event)
+          if (event.kind !== 'limit') return
+          resume()
+          controller.abort()
+        }
+      },
+      {
+        build: (request, onProgress) => {
+          const handle = real.build(request, onProgress)
+          engine = handle.promise.finally(() => {
+            settled = true
+          })
+          resume = () => {
+            handle.decide('continue')
+          }
+          return handle
+        }
+      }
     )
-    expect(stopped).deep.equals({
-      kind: 'failure',
-      failure: 'canceled',
-      message: 'The build was canceled'
-    })
-    expect(Date.now() - started).lessThan(4000)
+    expect(stopped).deep.equals(CANCELED)
+    expect(settled).equals(false)
+    const heard = events.length
+    expect(events.at(-1)).include({ kind: 'limit', stage: 'targets' })
+    // The next build starts at once, and waits for the engine to stop.
+    const nextEvents: EngineEvent[] = []
+    const next = buildSchedule(
+      { input: small(four) },
+      { onProgress: event => nextEvents.push(event) }
+    )
+    expect(nextEvents).deep.equals([FIRST_STEP])
+    // The engine itself stopped: it answers canceled, not the options.
+    expect(JSON.parse((await engine) ?? '')).deep.equals(CANCELED)
+    expect(events).lengthOf(heard)
+    expect((await next).kind).equals('options')
+    // Its first step is heard starting once.
+    expect(
+      nextEvents.filter(
+        event => event.kind === 'phase-start' && event.phase === 'context'
+      )
+    ).lengthOf(1)
     // Aborted before it starts: no build at all.
     expect(
       await buildSchedule(
@@ -1805,10 +1893,187 @@ describe('the C++ engine’s wrapper', function () {
         }
       )
     ).deep.equals(CANCELED)
-    // The next build runs as ever.
-    const after = await build(small(four))
-    expect(after.kind).equals('options')
   }).timeout(60_000)
+
+  it('answers an abort while the engine still runs, and hands on nothing after it', async function () {
+    const engine = standIn()
+    const controller = new AbortController()
+    const heard: EngineEvent[] = []
+    const limits: unknown[] = []
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason)
+    }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const answer = buildSchedule(
+        { input: small(four) },
+        {
+          signal: controller.signal,
+          onProgress: event => heard.push(event),
+          onLimit: limit => {
+            limits.push(limit)
+            return 'continue'
+          }
+        },
+        engine.addon
+      )
+      engine.emit(PHASE_EVENT)
+      controller.abort()
+      // The engine's promise is not settled, and the answer comes.
+      expect(await answer).deep.equals(CANCELED)
+      expect(engine.canceled()).equals(1)
+      engine.emit(PHASE_EVENT)
+      engine.emit(LIMIT_EVENT)
+      engine.reject(new Error('too late'))
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(heard).deep.equals([PHASE_EVENT])
+      expect(limits).deep.equals([])
+      expect(engine.decided).deep.equals([])
+      expect(engine.canceled()).equals(1)
+      expect(unhandled).deep.equals([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
+
+  it('starts the first step at once while a canceled build still winds down', async function () {
+    const canceled = standIn()
+    const first = new AbortController()
+    const stopped = buildSchedule(
+      { input: small(four) },
+      { signal: first.signal },
+      canceled.addon
+    )
+    first.abort()
+    expect(await stopped).deep.equals(CANCELED)
+    // The engine is still busy: the next build says it runs, and the
+    // engine's own start of that step is not heard again.
+    const waiting = standIn()
+    const heard: EngineEvent[] = []
+    const answer = buildSchedule(
+      { input: small(four) },
+      { onProgress: event => heard.push(event) },
+      waiting.addon
+    )
+    expect(heard).deep.equals([FIRST_STEP])
+    waiting.emit(FIRST_STEP)
+    waiting.emit(PHASE_EVENT)
+    expect(heard).deep.equals([FIRST_STEP, PHASE_EVENT])
+    waiting.resolve(JSON.stringify(CANCELED))
+    await answer
+    // Aborted as it hears that step: no build at all.
+    const second = new AbortController()
+    expect(
+      await buildSchedule(
+        { input: small(four) },
+        {
+          signal: second.signal,
+          onProgress: () => {
+            second.abort()
+          }
+        },
+        {
+          build: () => {
+            throw new Error('never started')
+          }
+        }
+      )
+    ).deep.equals(CANCELED)
+    // The engine has stopped, by an answer or an error: only its own events.
+    canceled.reject(new Error('too late'))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const free = standIn()
+    const later: EngineEvent[] = []
+    const last = buildSchedule(
+      { input: small(four) },
+      { onProgress: event => later.push(event) },
+      free.addon
+    )
+    expect(later).deep.equals([])
+    free.emit(FIRST_STEP)
+    expect(later).deep.equals([FIRST_STEP])
+    free.resolve(JSON.stringify(CANCELED))
+    await last
+  })
+
+  it('drops a limit answer still pending when the session aborts', async function () {
+    for (const choice of ['continue', 'cancel'] as const) {
+      const engine = standIn()
+      const controller = new AbortController()
+      let decide: (choice: EngineDecision) => void = () => undefined
+      const answer = buildSchedule(
+        { input: small(four) },
+        {
+          signal: controller.signal,
+          onLimit: async () =>
+            await new Promise<EngineDecision>(resolve => {
+              decide = resolve
+            })
+        },
+        engine.addon
+      )
+      engine.emit(LIMIT_EVENT)
+      controller.abort()
+      expect(await answer).deep.equals(CANCELED)
+      decide(choice)
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(engine.decided).deep.equals([])
+      expect(engine.canceled()).equals(1)
+      // The engine stops, as it always does, so no build waits for it.
+      engine.resolve(JSON.stringify(CANCELED))
+      await new Promise(resolve => setTimeout(resolve, 0))
+    }
+    // Aborted by what hears the limit: its answer is not asked for.
+    const engine = standIn()
+    const controller = new AbortController()
+    let asked = 0
+    const answer = buildSchedule(
+      { input: small(four) },
+      {
+        signal: controller.signal,
+        onProgress: () => {
+          controller.abort()
+        },
+        onLimit: () => {
+          asked++
+          return 'continue'
+        }
+      },
+      engine.addon
+    )
+    engine.emit(LIMIT_EVENT)
+    expect(await answer).deep.equals(CANCELED)
+    expect(asked).equals(0)
+    expect(engine.canceled()).equals(1)
+    engine.resolve(JSON.stringify(CANCELED))
+  })
+
+  it('keeps the answer of a build that settled before the abort', async function () {
+    const blocked = failure('blocked', 'No field is open')
+    const engine = standIn()
+    const controller = new AbortController()
+    const answer = buildSchedule(
+      { input: small(four) },
+      { signal: controller.signal },
+      engine.addon
+    )
+    engine.resolve(JSON.stringify(blocked))
+    controller.abort()
+    expect(await answer).deep.equals(blocked)
+    // Once it has answered, an abort no longer reaches the engine.
+    const done = standIn()
+    const later = new AbortController()
+    const second = buildSchedule(
+      { input: small(four) },
+      { signal: later.signal },
+      done.addon
+    )
+    done.resolve(JSON.stringify(blocked))
+    expect(await second).deep.equals(blocked)
+    later.abort()
+    expect(done.canceled()).equals(0)
+  })
 
   it('stops a build paused in an environment that goes, so the next build runs', async function () {
     // A worker thread's build pauses at its 1 ms limit and waits for an

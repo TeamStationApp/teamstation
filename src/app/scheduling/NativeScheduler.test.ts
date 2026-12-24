@@ -242,7 +242,8 @@ describe('the phones’ scheduler engine', function () {
     )
     controller.abort()
     expect(module.canceled).equals(1)
-    finish(JSON.stringify(CANCELED))
+    // What the module answers after that is not the build's answer.
+    finish(NOTHING)
     expect(await pending).deep.equals(CANCELED)
     // Aborted before: the module is not asked.
     expect(
@@ -252,6 +253,37 @@ describe('the phones’ scheduler engine', function () {
       )
     ).deep.equals(CANCELED)
     expect(module.requests).lengthOf(1)
+  })
+
+  it('answers an abort while the phone’s module still runs', async function () {
+    let fail: (error: Error) => void = () => undefined
+    const module = fakeModule(
+      async () =>
+        await new Promise<string>((_resolve, reject) => {
+          fail = reject
+        })
+    )
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason)
+    }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const controller = new AbortController()
+      const pending = nativeEngine(module).build(
+        { input: RUN },
+        { signal: controller.signal }
+      )
+      controller.abort()
+      // The module's promise is not settled, and the answer comes.
+      expect(await pending).deep.equals(CANCELED)
+      expect(module.canceled).equals(1)
+      fail(new Error('too late'))
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(unhandled).deep.equals([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
   })
 
   it('is broken when the module throws, rejects, or answers no build', async function () {
