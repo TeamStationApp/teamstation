@@ -2507,6 +2507,13 @@ function dimmed(samples: MotionSamples, label: string, between: number): void {
   expect(lowest, `${label} held`).lessThan(0.55)
 }
 
+/** This stood at its full strength in every frame, a write out or not. */
+function lit(samples: MotionSamples, label: string): void {
+  const strengths = placesOf(samples, label).map(box => box[4])
+  expect(strengths.length, `${label} sampled`).greaterThan(0)
+  expect(Math.min(...strengths), `${label} at its faintest`).equals(1)
+}
+
 /** One crossed to the other in one place, wherever that moved to. */
 function together(samples: MotionSamples, old: string, next: string): void {
   const apart = samples.frames.flatMap(frame => {
@@ -2648,19 +2655,23 @@ async function checkEach(
       }
       await changes(web, step, { size, reduced })
     }
+  // Named in the message: a list that is not empty is told by its length alone.
+  const none = (what: string, found: string[]): void => {
+    expect(found.length, `${what}: ${found.join('; ')}`).equals(0)
+  }
   await ctx.checkpoint(checkpoint, {
     readBack: async () => {
-      expect(
+      none(
+        'motion flags',
         reports.flatMap(report =>
           report.flags.map(flag => `${report.label}: ${flag.detail}`)
-        ),
-        'motion flags'
-      ).deep.equals([])
-      expect(undrawn, 'motion missed').deep.equals([])
-      expect(
-        reports.filter(report => !report.changed).map(report => report.label),
-        'changes never seen'
-      ).deep.equals([])
+        )
+      )
+      none('motion missed', undrawn)
+      none(
+        'changes never seen',
+        reports.filter(report => !report.changed).map(report => report.label)
+      )
     }
   })
 }
@@ -3386,8 +3397,9 @@ async function venueMotion(ctx: HarnessContext): Promise<void> {
       (samples, between) => {
         stood(samples, [place.name])
         for (const label of [ADDED, VENUE]) eased(samples, label, between)
-        for (const label of ['Add Photo', 'Add date window'])
-          dimmed(samples, label, between)
+        dimmed(samples, 'Add Photo', between)
+        // The date editors' own can't be pressed meanwhile, and look as they did.
+        lit(samples, 'Add date window')
       }
     )
     expect(await fields()).deep.equals([ADDED, 'Main field'])
@@ -3611,8 +3623,8 @@ async function venueMotion(ctx: HarnessContext): Promise<void> {
       },
       (samples, between) => {
         eased(samples, `Decline ${first}`)
-        for (const label of [`Decline ${next}`, 'Add blackout dates'])
-          dimmed(samples, label, between)
+        dimmed(samples, `Decline ${next}`, between)
+        lit(samples, 'Add blackout dates')
       }
     )
     await labelled(web, `Decline ${next}`)
