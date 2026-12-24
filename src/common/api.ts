@@ -2156,7 +2156,7 @@ const cleanDivisionSummary = asObject({
    * none of its own; null without a league. Absent on older servers.
    */
   leaguePictureUrl: asOptional(asNullable(asString), null),
-  /** Its season; null without a league, and absent on older servers. */
+  /** Its season; null for a division in no season, and absent on older servers. */
   season: asOptional(asNullable(asSeasonRef), null),
   /** The end date that applies to it; null from an older server. */
   endsOn: asOptional(asNullable(asString), null)
@@ -6191,7 +6191,9 @@ export class TeamStationClient {
 
   async updateGroup(
     ref: GroupRef,
-    fields: Partial<Omit<CreateGroup, 'kind' | 'parent' | 'idempotencyKey'>> & {
+    fields: Partial<
+      Omit<CreateGroup, 'kind' | 'parent' | 'idempotencyKey' | 'seasonId'>
+    > & {
       /** A league-wide civil date. Null clears it. */
       leagueAgeCutoff?: string | null
       /** Null goes back to Default. */
@@ -6203,9 +6205,10 @@ export class TeamStationClient {
       playingTimeRules?: PlayingTimeRules | null
       /**
        * Moves a division into another season of its league, for the league's
-       * admins. Dates sent for a division with a season override its season's.
+       * admins; null takes it out of its season, back to its league. Dates
+       * sent for a division with a season override its season's.
        */
-      seasonId?: string
+      seasonId?: string | null
       /** False takes the season's dates back; an override is set by dates. */
       datesOverridden?: false
     }
@@ -7222,6 +7225,18 @@ export class TeamStationClient {
       'GET',
       `/seasons?${params.toString()}`,
       asSeasonPage
+    )
+  }
+
+  /**
+   * Every division of the league, in a season or in none, with its season:
+   * one read of the divisions alone, for Add existing division's list.
+   */
+  async leagueDivisions(leagueId: string): Promise<PublicGroup[]> {
+    return await this.request(
+      'GET',
+      `/divisions?${new URLSearchParams({ view: 'public', league: leagueId }).toString()}`,
+      asArray(asPublicGroup)
     )
   }
 

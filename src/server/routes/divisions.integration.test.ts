@@ -319,15 +319,6 @@ describe('GET /divisions', function () {
   }
 
   /** Inland's season, which its league gave it. */
-  const inlandSeason = async (): Promise<string> =>
-    (
-      await db!
-        .selectFrom('divisions')
-        .select('season_id')
-        .where('id', '=', inland)
-        .executeTakeFirstOrThrow()
-    ).season_id!
-
   /** The signed league picture the list gives Inland. */
   const inlandPicture = (body: unknown): string =>
     String(
@@ -400,8 +391,8 @@ describe('GET /divisions', function () {
           endsOn: '2025-05-31',
           logoUrl: null,
           leaguePictureUrl: inlandPicture(admin.body),
-          // A league division's season: its own, named as it is.
-          season: { id: await inlandSeason(), name: 'Inland League 2025' },
+          // A league division in no season, as it was made.
+          season: null,
           teams: 1,
           games: 0,
           videos: 0
@@ -430,11 +421,23 @@ describe('GET /divisions', function () {
   })
 
   it("carries each division's season, and the end that applies to it", async function () {
-    const season = await inlandSeason()
+    // The league's administrators put Inland in a season, whose end it takes.
+    const season = 'szn_inland_spring'
     await db!
-      .updateTable('seasons')
-      .set({ name: 'Inland Spring', ends_on: '2025-06-15' })
-      .where('id', '=', season)
+      .insertInto('seasons')
+      .values({
+        id: season,
+        league_id: inlandLeague,
+        name: 'Inland Spring',
+        starts_on: '2025-03-01',
+        ends_on: '2025-06-15',
+        timezone: 'UTC'
+      })
+      .execute()
+    await db!
+      .updateTable('divisions')
+      .set({ season_id: season })
+      .where('id', '=', inland)
       .execute()
     try {
       const inlandRow = (await list(ADMIN)).body.find(
@@ -445,11 +448,13 @@ describe('GET /divisions', function () {
         endsOn: '2025-06-15'
       })
     } finally {
+      // Out of it again, the season's dates stay as its own.
       await db!
-        .updateTable('seasons')
-        .set({ name: 'Inland League 2025', ends_on: '2025-05-31' })
-        .where('id', '=', season)
+        .updateTable('divisions')
+        .set({ season_id: null, ends_on: '2025-05-31' })
+        .where('id', '=', inland)
         .execute()
+      await db!.deleteFrom('seasons').where('id', '=', season).execute()
     }
   })
 

@@ -8,8 +8,13 @@ import type { GameRequestTerms } from '../../common/gameApprovals'
 import { makeId } from '../../common/ids'
 import { asGroupDetail } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
-import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import {
+  actor,
+  type GroupFixture,
+  groupFixture
+} from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { groupDetail } from './publicSummary'
 
 describe('limited public organization profiles', function () {
   this.timeout(60000)
@@ -562,15 +567,23 @@ describe('limited public organization profiles', function () {
       asGroupDetail(
         await (await f.h.request('GET', path, undefined, null)).json()
       )
-    const { season_id: season } = await f.h.db
-      .selectFrom('divisions')
-      .select('season_id')
-      .where('id', '=', f.divisionB)
-      .executeTakeFirstOrThrow()
+    // League B's administrators put Demo Tournament in a season of B's.
+    const season = 'szn_public_tournament'
     await f.h.db
-      .updateTable('seasons')
-      .set({ name: 'Tournament 2027' })
-      .where('id', '=', season!)
+      .insertInto('seasons')
+      .values({
+        id: season,
+        league_id: f.leagueB,
+        name: 'Tournament 2027',
+        starts_on: '2027-03-01',
+        ends_on: '2027-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
+    await f.h.db
+      .updateTable('divisions')
+      .set({ season_id: season })
+      .where('id', '=', f.divisionB)
       .execute()
     // Its own end, which the season no longer sets for it.
     await f.h.db
@@ -584,6 +597,11 @@ describe('limited public organization profiles', function () {
         season: { id: season, name: 'Tournament 2027' },
         datesOverridden: true,
         endsOn: '2027-06-30'
+      })
+      // A league division in no season, as every one is made, has none.
+      expect((await detail(`/divisions/${f.divisionA}`)).group).deep.include({
+        leagueId: f.leagueA,
+        season: null
       })
       // Its league, and a division with no league, have no season.
       expect(division.parents[0]).deep.include({
@@ -609,6 +627,71 @@ describe('limited public organization profiles', function () {
       datesOverridden: false,
       endsOn: '2027-05-31'
     })
+    await f.h.db
+      .updateTable('divisions')
+      .set({ season_id: null })
+      .where('id', '=', f.divisionB)
+      .execute()
+    await f.h.db.deleteFrom('seasons').where('id', '=', season).execute()
+  })
+
+  it('lets only a signed-in administrator of a division’s league change its season (canChangeSeason)', async () => {
+    const may = async (path: string, user: number | null): Promise<boolean> =>
+      asGroupDetail(
+        await (await f.h.request('GET', path, undefined, user)).json()
+      ).canChangeSeason
+    // Ichiro administers Demo Regular alone.
+    await f.h.db
+      .insertInto('scope_roles')
+      .values({
+        id: makeId('scopeRole'),
+        user_id: userIdOfGumbo(104),
+        scope_type: 'division',
+        scope_id: f.divisionA,
+        role: 'admin',
+        granted_by: userIdOfGumbo(101)
+      })
+      .execute()
+    try {
+      // League A's administrator, on its division, in a season or not.
+      expect(await may(`/divisions/${f.divisionA}`, 101)).equals(true)
+      expect(await may(`/divisions/${f.divisionA}`, 104)).equals(false)
+      expect(await may(`/divisions/${f.divisionA}`, null)).equals(false)
+      // Another league's administrator.
+      expect(await may(`/divisions/${f.divisionA}`, 102)).equals(false)
+      // A division with no league, read by its own administrator.
+      expect(await may(`/divisions/${f.standaloneDivision}`, 103)).equals(false)
+      // A team and a league, read by the league's administrator.
+      expect(await may(`/teams/${f.teamA}`, 101)).equals(false)
+      expect(await may(`/leagues/${f.leagueA}`, 101)).equals(false)
+      // An API token of the league's administrator.
+      const space = {
+        endpoint: '',
+        bucket: '',
+        region: '',
+        secretAccessKey: '',
+        accessKeyId: '',
+        pathStyle: false
+      }
+      const ref = { kind: 'division' as const, id: f.divisionA }
+      expect(
+        (await groupDetail(f.h.db, ref, space, actor(101))).canChangeSeason
+      ).equals(true)
+      expect(
+        (
+          await groupDetail(f.h.db, ref, space, {
+            ...actor(101),
+            apiTokenId: 'atk_public_summary'
+          })
+        ).canChangeSeason
+      ).equals(false)
+    } finally {
+      await f.h.db
+        .deleteFrom('scope_roles')
+        .where('user_id', '=', userIdOfGumbo(104))
+        .where('scope_id', '=', f.divisionA)
+        .execute()
+    }
   })
 
   it('includes aggregate results and parent context without private play events or stats', async () => {

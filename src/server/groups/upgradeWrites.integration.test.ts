@@ -248,18 +248,25 @@ describe('a division linked to a league through PUT /parent-links', function () 
   })
 
   it("refuses another league's season, one there is not, and a team already in another division of the season, changing nothing", async () => {
-    const seasonOf = async (divisionId: string): Promise<string> =>
-      (
-        await f.h.db
-          .selectFrom('divisions')
-          .select('season_id')
-          .where('id', '=', divisionId)
-          .executeTakeFirstOrThrow()
-      ).season_id!
+    // A season of League B, and League A's Demo Regular put in Fall 2028.
+    await f.h.db
+      .insertInto('seasons')
+      .values({
+        id: 'szn_upgrade_other',
+        league_id: f.leagueB,
+        name: 'Tournament 2027',
+        starts_on: '2027-03-01',
+        ends_on: '2027-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
+    await f.h.db
+      .updateTable('divisions')
+      .set({ season_id: FALL })
+      .where('id', '=', f.divisionA)
+      .execute()
     const before = await standalone()
-    const elsewhere = await link([
-      action('attach', await seasonOf(f.divisionB))
-    ])
+    const elsewhere = await link([action('attach', 'szn_upgrade_other')])
     expect(elsewhere.status).equals(409)
     expect(await elsewhere.json()).property(
       'message',
@@ -279,54 +286,57 @@ describe('a division linked to a league through PUT /parent-links', function () 
       ])
       .execute()
     const asked = await datedRequest('upgrade-season-conflict')
-    const twice = await link([action('attach', await seasonOf(f.divisionA))])
+    const twice = await link([action('attach', FALL)])
     expect(twice.status).equals(409)
+    // The team and the division it already plays in, by name.
     expect(await twice.json()).property(
       'message',
-      'This team already plays in Demo Regular this season'
+      'Demo Hawks already plays in Demo Regular this season'
     )
     expect(await standalone()).deep.equals(before)
     expect(await status(asked)).equals('pending')
   })
 
-  it('gives a division linked with no season its own, and a detach clears it and keeps the dates', async () => {
+  it('leaves a division linked with no season in none, and a detach clears a season and its override and keeps the dates', async () => {
+    const seasons = async (): Promise<number> =>
+      (await f.h.db.selectFrom('seasons').select('id').execute()).length
+    const held = await seasons()
     expect((await link([action('attach')])).status).equals(200)
-    const own = await standalone()
-    expect(own).deep.include({
+    expect(await standalone()).deep.equals({
       league_id: f.leagueA,
+      season_id: null,
       dates_overridden: false,
       timezone: 'UTC',
       startsOn: '2027-03-01',
       endsOn: '2027-05-31'
     })
-    expect(
-      (
-        await f.h.db
-          .selectFrom('seasons')
-          .select('name')
-          .where('id', '=', own.season_id as string)
-          .executeTakeFirstOrThrow()
-      ).name
-    ).equals('Demo Standalone')
-    // Its own dates, then away from the league: they stay its own.
+    expect(await seasons()).equals(held)
+    expect((await link([action('detach')])).status).equals(200)
+    // Linked into Fall 2028, then its own end: away from the league, its
+    // season and override go and its dates stay its own.
+    expect((await link([action('attach', FALL)])).status).equals(200)
     expect(
       (
         await f.h.request(
           'PUT',
           `/groups/division/${f.standaloneDivision}`,
-          { endsOn: '2027-06-30' },
+          { endsOn: '2028-12-15' },
           101
         )
       ).status
     ).equals(200)
+    expect(await standalone()).deep.include({
+      season_id: FALL,
+      dates_overridden: true
+    })
     expect((await link([action('detach')])).status).equals(200)
     expect(await standalone()).deep.equals({
       league_id: null,
       season_id: null,
       dates_overridden: false,
-      timezone: 'UTC',
-      startsOn: '2027-03-01',
-      endsOn: '2027-06-30'
+      timezone: 'America/Los_Angeles',
+      startsOn: '2028-09-01',
+      endsOn: '2028-12-15'
     })
   })
 })

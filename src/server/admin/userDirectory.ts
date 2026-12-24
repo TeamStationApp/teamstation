@@ -1,6 +1,7 @@
 import { type Kysely, sql } from 'kysely'
 
 import { badRequest, notFound } from '../../common/errors'
+import { compareNames } from '../../common/nameOrder'
 import { type Role, ROLES } from '../../common/roles'
 import type {
   Affiliation,
@@ -132,7 +133,7 @@ async function groupNamesOf(
 ): Promise<Map<string, string>> {
   if (userIds.length === 0) return new Map()
   const ids = sql.join([...userIds])
-  const { rows } = await sql<{ user_id: string; name: string }>`
+  const { rows } = await sql<{ user_id: string; rank: number; name: string }>`
     select distinct t.user_id, k.rank, g.name from (
       select user_id, scope_type as kind, scope_id as id from scope_roles
         where user_id in (${ids})
@@ -152,8 +153,10 @@ async function groupNamesOf(
         where t.kind = 'team' and id = t.id and merged_into is null
       union all select name from divisions where t.kind = 'division' and id = t.id
       union all select name from leagues where t.kind = 'league' and id = t.id
-    ) g on true
-    order by t.user_id, k.rank, g.name`.execute(db)
+    ) g on true`.execute(db)
+  rows.sort((a, b) =>
+    a.rank === b.rank ? compareNames(a.name, b.name) : a.rank - b.rank
+  )
   const names = new Map<string, string[]>()
   for (const row of rows)
     names.set(row.user_id, [...(names.get(row.user_id) ?? []), row.name])

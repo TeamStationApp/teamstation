@@ -1,6 +1,7 @@
 import { type Kysely, sql } from 'kysely'
 
 import type { GroupKind } from '../../common/groupCreation'
+import { compareNames } from '../../common/nameOrder'
 import type { PublicGroup } from '../../common/publicGroups'
 import { ROLE_FLAGS } from '../../common/roles'
 import { guardedRows, teamsPlayedOnNow, visibleScopes } from '../access'
@@ -104,7 +105,7 @@ function byRecency(
     return b.at.getTime() - a.at.getTime()
   if (a.at != null && b.at == null) return -1
   if (a.at == null && b.at != null) return 1
-  const name = a.name.localeCompare(b.name)
+  const name = compareNames(a.name, b.name)
   if (name !== 0) return name
   return a.id.localeCompare(b.id)
 }
