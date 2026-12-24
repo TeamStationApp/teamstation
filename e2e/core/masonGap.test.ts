@@ -9,6 +9,7 @@ import {
   masonCommand,
   masonGap,
   MEDIA_FEATURES_GAP,
+  MOTION_FRAMES_GAP,
   NETWORK_LOG_GAP,
   pageFor,
   PUSH_DELIVERY_GAP,
@@ -134,6 +135,10 @@ describe('pageFor: the page for a read Mason cannot serve yet', function () {
       expect(gap.startsWith(`mason-gap:${capability}: ${issue}: `), gap).equals(
         true
       )
+    // Its capability has no Mason issue to name.
+    expect(
+      MOTION_FRAMES_GAP.startsWith('mason-gap:browser-screencast: ')
+    ).equals(true)
     expect(new Set(gaps.map(([gap]) => gap)).size).equals(gaps.length)
   })
 })
