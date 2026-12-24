@@ -113,6 +113,35 @@ describe('analyzeMotion', () => {
     ).to.deep.equal([])
   })
 
+  it('counts a step’s time from when the element was last drawn anew, and a scale by its size', () => {
+    // Up with what it stands on, held for two frames, and back in one step.
+    const held = [740, 733, 716, 716, 716, 731, 734, 737, 738, 739, 740]
+    expect(
+      analyzeMotion(samples({ a: held.map(y => at(y)) }), { easing: appEase })
+    ).to.deep.equal([])
+    const mounted = (n: number): Array<Box | null> => [
+      null,
+      ...Array.from({ length: n }, () => at(100, 0.2)),
+      ...[160, 180, 190, 195, 198, 200].map(y => at(y))
+    ]
+    for (const [n, flags] of [
+      [3, 0],
+      [6, 1]
+    ])
+      expect(
+        analyzeMotion(samples({ a: mounted(n) }), { easing: appEase }),
+        `${n} frames after it mounted`
+      ).to.have.length(flags)
+    // Its container goes the other way as it scales in.
+    const scaled = [1, 8, 26, 36, 42, 45, 46, 47, 48].map((size, i): Box => {
+      const down = [0, 0, 0, 14, 17, 20, 22, 23, 24][i]
+      return [100 - size / 2, 100 - size / 2 + down, size, size, 1, 1]
+    })
+    expect(
+      analyzeMotion(samples({ button: scaled }), { easing: appEase })
+    ).to.deep.equal([])
+  })
+
   it('times a step by the browser’s frames, not by when it could sample them', () => {
     const ys = [500, 500, 360, 280, 220, 180, 150, 130, 115, 105, 100]
     const s = samples({ a: ys.map(y => at(y)) })

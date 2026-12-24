@@ -397,39 +397,60 @@ export function analyzeMotion(
           }
           return false
         }
-        // How much of the whole move this step was, and the time since the one
-        // before it: the steps the same way on either side of it, past as many
-        // repeated positions.
+        // A scale moves every edge while what holds it may move as well: its
+        // size alone says how far on it is.
+        const scales =
+          Math.abs(b[2] - a[2]) > 0.5 && Math.abs(b[3] - a[3]) > 0.5
+        // How much of the whole move this step was, and the time since it was
+        // last drawn anew (moved, either way, or mounted): the steps the same
+        // way on either side of it, past as many repeated positions.
         const shareOf = (): { share: number; ms: number } => {
-          let whole = Math.abs(d)
-          let since = i - 1
+          const by = (k: number): number | undefined => {
+            if (!scales) return step(k)
+            const [p, q] = [series[k - 1], series[k]]
+            return p === undefined || q === undefined ? undefined : q[2] - p[2]
+          }
+          const own = by(i)!
+          let whole = Math.abs(own)
+          let since: number | undefined
+          let turned = false
           for (const dir of [-1, 1] as const)
             for (let k = i + dir, still = 0; still <= HOLD; k += dir) {
-              const x = step(k)
-              if (x === undefined) break
+              const x = by(k)
+              if (x === undefined) {
+                // Mounted then, unless the samples begin there.
+                if (dir === -1 && k > 0 && series[k] !== undefined) since ??= k
+                break
+              }
               if (Math.abs(x) <= 0.5) {
                 still++
                 continue
               }
-              if (!same(x)) break
-              if (dir === -1 && whole === Math.abs(d)) since = k
+              if (dir === -1) since ??= k
+              if (Math.sign(x) !== Math.sign(own)) {
+                turned = dir === 1
+                break
+              }
               whole += Math.abs(x)
               still = 0
             }
-          const [from, to] = [s.frames[since], s.frames[i]]
+          const [from, to] = [s.frames[since ?? i - 1], s.frames[i]]
           const ms =
             from.began !== undefined && to.began !== undefined
               ? to.began - from.began
               : to.t - from.t
           // Two frames are a refresh apart, however close they were sampled.
-          return { share: Math.abs(d) / whole, ms: Math.max(ms, REFRESH_MS) }
+          return {
+            // Turned back before it was there, how far it was to go is not
+            // known.
+            share: turned ? 0 : Math.abs(own) / whole,
+            ms: Math.max(ms, REFRESH_MS)
+          }
         }
         let share: number | undefined
         if (near(-1) || near(1)) {
           if (opts.easing === undefined) continue
           const part = shareOf()
-          const scales =
-            Math.abs(b[2] - a[2]) > 0.5 && Math.abs(b[3] - a[3]) > 0.5
           if (part.share <= opts.easing(part.ms, scales) + SHARE_SLACK) continue
           share = part.share
         }
