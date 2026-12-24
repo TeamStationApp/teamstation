@@ -10,7 +10,10 @@ import { after, before, describe, it } from 'mocha'
 import { readTvStatistics, statisticsAt } from '../../app/tv/replayStatistics'
 import { TeamStationClient } from '../../common/api'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
-import { statisticsForCount } from '../../common/gameStatistics'
+import {
+  type GameStatistics,
+  statisticsForCount
+} from '../../common/gameStatistics'
 import { asPostEventsBody } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import { replayBoxScore } from '../../common/replay/replayBoxScore'
@@ -22,7 +25,7 @@ import {
   SCORING_FEATURE_HEADER,
   SCORING_FEATURES
 } from '../../common/scoring/teamRecord'
-import { REPLAY_TEAMS } from '../../test/replayGameFixture'
+import { REPLAY_TEAMS, TEN_FIELDER_RULES } from '../../test/replayGameFixture'
 import {
   addGame,
   addPerson,
@@ -37,10 +40,12 @@ import { hashToken, makeToken } from '../auth/tokens'
 import type { Database } from '../db/database'
 import { seedReplay } from '../dev/replaySeed'
 import { postGamePlays } from '../events/postPlays'
+import { writeLockedRules } from '../gameRules/lock'
 import type { MediaContext } from '../media/mediaContext'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'
 import type { ScoreboardStore } from '../scoreboard/scoreboardStore'
+import { playbackBuilds } from '../scoring/sharedStatistics'
 import { eventRoutes } from './events'
 import { scoreboardRoutes } from './scoreboard'
 import { teamRoutes } from './teams'
@@ -422,6 +427,174 @@ describe('unified box-score HTTP resource', function () {
       h: 3,
       e: 1
     })
+  })
+  it('gives a coach and a player his own names from one warm build, after every check of the route', async () => {
+    const seed = await seedReplay(db, {
+      password: randomBytes(20).toString('hex')
+    })
+    const id: string = seed.games.final
+    const coach = await addPerson(db, 'names-coach')
+    await db
+      .insertInto('scope_roles')
+      .values({
+        id: makeId('scopeRole'),
+        user_id: coach.userId,
+        scope_type: 'team',
+        scope_id: REPLAY_TEAMS.home.id,
+        role: 'coach'
+      })
+      .execute()
+    // Two players on the roster, signed in as themselves.
+    const player = async (last: string): Promise<Person> => {
+      const row = await db
+        .selectFrom('memberships')
+        .innerJoin('users', 'users.id', 'memberships.user_id')
+        .innerJoin('gumbo_ids', 'gumbo_ids.user_id', 'users.id')
+        .select(['users.id', 'gumbo_ids.gumbo_id'])
+        .where('team_id', '=', REPLAY_TEAMS.home.id)
+        .where('last_name', '=', last)
+        .executeTakeFirstOrThrow()
+      const token = makeToken()
+      await db
+        .updateTable('users')
+        .set({ login_enabled: true })
+        .where('id', '=', row.id)
+        .execute()
+      await db
+        .insertInto('auth_sessions')
+        .values({
+          id: makeId('authSession'),
+          user_id: row.id,
+          token_hash: hashToken(token),
+          created_at: new Date(),
+          expires_at: new Date(Date.now() + 3_600_000)
+        })
+        .execute()
+      return { userId: row.id, gumboId: Number(row.gumbo_id), token }
+    }
+    const betts = await player('Betts')
+    const freeman = await player('Freeman')
+    const read = async (
+      token: string,
+      features = SCORING_FEATURES,
+      protocol: number = GAME_SOCKET_PROTOCOL,
+      game = id
+    ): Promise<Response> =>
+      await fetch(`${base}/games/${game}/box-score?view=playback`, {
+        headers: {
+          authorization: `Bearer ${token}`,
+          [PROTOCOL_HEADER]: String(protocol),
+          [SCORING_FEATURE_HEADER]: features
+        }
+      })
+    /** The home side's first two batters, as the reader's last box has them. */
+    const top = async (person: Person): Promise<string[]> => {
+      const response = await read(person.token)
+      expect(response.status).equals(200)
+      const { readerNames, boxes } = (await response.json()) as GameStatistics
+      const rows = boxes.at(-1)!.box!.home.batting
+      // Whom he reads in full is whom his boxes have in full.
+      for (const [gumboId, name] of Object.entries(readerNames ?? {}))
+        for (const row of rows)
+          if (row.id === Number(gumboId)) expect(row.name).equals(name)
+      return [betts, freeman].map(
+        one => rows.find(row => row.id === one.gumboId)!.name
+      )
+    }
+    const names: Array<[string, Person, string[]]> = [
+      ['a coach', coach, ['Mookie Betts', 'Freddie Freeman']],
+      ['one player', betts, ['Mookie Betts', 'Freddie F']],
+      ['another player', freeman, ['Mookie B', 'Freddie Freeman']]
+    ]
+    for (const order of [names, [...names].reverse()]) {
+      // A write that changes nothing leaves the next reader to build.
+      await db
+        .updateTable('games')
+        .set({ updated_at: new Date() })
+        .where('id', '=', id)
+        .execute()
+      let kept: unknown
+      for (const [who, person, expected] of order) {
+        const shown = await top(person)
+        console.log(`${who}: ${shown.join(', ')}`)
+        expect(shown, who).deep.equals(expected)
+        kept ??= playbackBuilds.kept(id)
+        expect(kept).not.equals(undefined)
+        expect(playbackBuilds.kept(id), who).equals(kept)
+      }
+    }
+
+    // Every refusal stands before a build that is ready to answer.
+    const refused = async (
+      response: Response,
+      status: number,
+      reason?: string
+    ): Promise<void> => {
+      expect(response.status).equals(status)
+      const body = JSON.stringify(await response.json())
+      expect(body).not.include('source')
+      if (reason != null) expect(body).include(reason)
+    }
+    await refused(await read(stranger.token), 403)
+    await refused(
+      await read(coach.token, SCORING_FEATURES, 6),
+      503,
+      'replayOutdated'
+    )
+    await db
+      .deleteFrom('memberships')
+      .where('user_id', '=', betts.userId)
+      .execute()
+    await refused(await read(betts.token), 403)
+    // Nor is he the coach's to read in full, once he has left the team.
+    expect(await top(coach)).deep.equals(['Mookie B', 'Freddie Freeman'])
+
+    // An app that cannot read a runner's chain, once the game has one.
+    const world = await addScorableTeams(db, { away: 'Wrens', home: 'Larks' })
+    const chained = await addGame(db, {
+      awayTeamId: world.teams.away.id,
+      homeTeamId: world.teams.home.id,
+      startAt: new Date(epoch)
+    })
+    const scorer = await addPerson(db, 'chain-owner', {
+      owns: world.teams.home.id
+    })
+    const runner = world.setup.sides.away.battingOrder[1]
+    await scoreDirectly(db, chained, world, [
+      { type: 'gameFlow', kind: 'placeRunner', runner, base: '1B' },
+      {
+        type: 'pitch',
+        call: 'B',
+        beforeAdvances: [{ reason: 'Steal', runners: [runner] }]
+      }
+    ])
+    const older = 'deferred-lineups-v1,live-scoring-v1'
+    expect(
+      (
+        await read(
+          scorer.token,
+          SCORING_FEATURES,
+          GAME_SOCKET_PROTOCOL,
+          chained
+        )
+      ).status
+    ).equals(200)
+    expect(playbackBuilds.kept(chained)).not.equals(undefined)
+    await refused(
+      await read(scorer.token, older, GAME_SOCKET_PROTOCOL, chained),
+      503,
+      'updateRequired'
+    )
+
+    // An app that folds every game as Baseball, under other rules.
+    await writeLockedRules(db, id, TEN_FIELDER_RULES)
+    await top(coach)
+    await refused(
+      await read(coach.token, SCORING_FEATURES, 8),
+      503,
+      'updateRequired'
+    )
+    await top(coach)
   })
   it('replaces obsolete imported history on a correction', async () => {
     const before = await client.gameStatistics(gameId)

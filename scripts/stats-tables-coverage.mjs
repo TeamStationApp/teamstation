@@ -97,7 +97,15 @@ const tsSuites = [
   'src/app/screens/boxNews.test.ts',
   'src/app/sync/cachingClient.test.ts',
   'src/common/gameSocket.test.ts',
-  'src/server/socket/fanout.integration.test.ts'
+  'src/server/socket/fanout.integration.test.ts',
+  // Viewers of a game share one build of its playback answer.
+  'src/server/scoring/readerBoxes.test.ts',
+  'src/server/scoring/sharedStatistics.test.ts',
+  'src/server/scoring/sharedStatistics.integration.test.ts',
+  'src/server/scoring/gameStatistics.integration.test.ts',
+  'src/server/routes/gameStatistics.integration.test.ts',
+  'src/server/scoreboard/boardTimeline.integration.test.ts',
+  'src/server/scoring/lineTimeline.integration.test.ts'
 ]
 
 /** The `.test.tsx` suites, each bundled alone. */

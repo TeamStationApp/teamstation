@@ -19,10 +19,11 @@ import {
   boardTimeline,
   computeBoardTimeline
 } from '../scoreboard/boardTimeline'
-import type { Reader } from '../users/readerNames'
+import { isSpoken, type Reader } from '../users/readerNames'
 import { historicalStatistics } from './historicalStatistics'
 import { computeLineTimeline, lineTimeline } from './lineTimeline'
 import { namedScoringGame } from './openRow'
+import { sharedStatistics } from './sharedStatistics'
 
 /**
  * Playback readers share one resource, snapshot, naming policy and timeline.
@@ -31,8 +32,24 @@ import { namedScoringGame } from './openRow'
  * client names them so (`withReaderNames`), keeping the public label for the
  * replay diamond. The boxes are made from the source so named, folded with
  * the game's rules. `board` and `line` are the public timelines.
+ *
+ * Its readers share one build (`sharedStatistics`), but for a read whose
+ * names go to a model, which has labels of its own, and one inside a
+ * caller's transaction, which may see what nobody else can.
  */
 export async function gameStatistics(
+  db: Kysely<Database>,
+  gameId: string,
+  query: StatisticsQuery = {},
+  options: { reader?: Reader } = {}
+): Promise<GameStatistics> {
+  return isSpoken() || db.isTransaction
+    ? await directStatistics(db, gameId, query, options)
+    : await sharedStatistics(db, gameId, query, options.reader)
+}
+
+/** The answer built for this request alone, on its own snapshot. */
+export async function directStatistics(
   db: Kysely<Database>,
   gameId: string,
   query: StatisticsQuery = {},
