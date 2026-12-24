@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import {
   AccessibilityInfo,
   Keyboard,
+  PixelRatio,
   Platform,
   type ScrollView,
   TextInput,
@@ -816,6 +817,29 @@ describe('a page’s side of Android’s keyboard', function () {
       await run(800)
       expect(told.shrinking.value).equals(false)
       expect(told.held.value).equals(0)
+    })
+
+    it('closes the room in whole pixels, as Android lays it out', async () => {
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored below.
+      const ratio = PixelRatio.get
+      PixelRatio.get = () => 2.5
+      try {
+        content = 1000
+        await mount({ low: { y: 900, h: 48 } })
+        await focus('low')
+        await show(500)
+        forget()
+        await hide()
+        const drawn = heights.filter(height => height > 0 && height < 300)
+        expect(drawn).length.greaterThan(1)
+        for (const height of drawn)
+          expect(Math.abs(height * 2.5 - Math.round(height * 2.5))).lessThan(
+            0.01
+          )
+        expect(roomHeight()).equals(0)
+      } finally {
+        PixelRatio.get = ratio
+      }
     })
 
     it('draws the page again with each scroll under a pinned head, and only with the room open', async () => {
