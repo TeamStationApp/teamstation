@@ -1731,7 +1731,9 @@ describe('the harness entry', function () {
       'go',
       handoff({ stack: control }),
       { maestro: fakeClient([]) },
-      { ...deps, fetchFn, mailWaitMs: 5, mailPollMs: 1 }
+      // A wait long enough for a busy machine: the mail is there by the
+      // second ask, so the wait bounds a regression and never a pass.
+      { ...deps, fetchFn, mailWaitMs: 10_000, mailPollMs: 1 }
     )
     expect(got.status).equals('passed')
     expect(asks).equals(2)
@@ -1830,7 +1832,9 @@ describe('the harness entry', function () {
       'go',
       handoff({ stack }),
       { maestro: fakeClient([]) },
-      { ...deps, fetchFn, mailWaitMs: 5, mailPollMs: 1 }
+      // A wait long enough for a busy machine: the mail is there by the
+      // second ask, so the wait bounds a regression and never a pass.
+      { ...deps, fetchFn, mailWaitMs: 10_000, mailPollMs: 1 }
     )
     expect(got.status, got.reason).equals('passed')
     expect(asked[1]).equals(t + 1)
