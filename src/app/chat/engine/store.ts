@@ -74,6 +74,22 @@ export interface ConversationState {
   blockHistoryFloor?: number
   /** Older messages remain on the server. */
   hasEarlier: boolean
+  /**
+   * The engine's count of doubts when what is held here last came into doubt;
+   * 0 once the conversation has been read again since.
+   */
+  mark: number
+  /**
+   * The count when a changed block list last cleared this conversation's pins
+   * and paging; 0 once its messages and its pins have both been read since.
+   */
+  halfRead: number
+  /**
+   * What was read while the block list was in doubt may lack the posts of a
+   * person who is not blocked when it settles: those after this `seq`, or any
+   * at 0.
+   */
+  unsure?: number
   reads: ChatRead[]
   /** A completed read sync distinguishes an absent own cursor from pending data. */
   readsReady: boolean
@@ -125,6 +141,8 @@ export function newConversationState(
     newestSeq: 0,
     oldestSeq: undefined,
     hasEarlier: false,
+    mark: 0,
+    halfRead: 0,
     reads: [],
     readsReady: false,
     typing: new Map()
@@ -135,6 +153,8 @@ export class ChatMemory {
   blocks: ChatBlock[] = []
   blockedUserIds = new Set<string>()
   blockRevision = 0
+  /** The newest doubt about the block list, settled; undefined in a doubt. */
+  settled: () => number | undefined = () => 0
 
   /** In the server's order. */
   readonly conversations = new Map<string, ConversationState>()
