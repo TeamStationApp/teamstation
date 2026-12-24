@@ -150,7 +150,9 @@ const appSuites = [
   'src/app/screens/settingsPeople.test.tsx',
   'src/app/screens/relationshipAccess.test.tsx',
   'src/app/screens/DivisionPracticesScreen.test.tsx',
-  'src/app/screens/PlayingTimeRulesScreen.test.tsx'
+  'src/app/screens/PlayingTimeRulesScreen.test.tsx',
+  // The coach's page reads its game and its box, each at a pace of its own.
+  'src/app/hooks/useSpacedRead.test.tsx'
 ]
 
 const base = process.env.TS_COVERAGE_BASE

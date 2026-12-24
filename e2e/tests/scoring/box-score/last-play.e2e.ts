@@ -8,6 +8,7 @@ import { expect } from 'chai'
 import type {
   BattingRow,
   BoxScore,
+  GameDetail,
   PitchingRow
 } from '../../../../src/common/api'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
@@ -24,15 +25,17 @@ import {
 
 /**
  * A live game's box score shows the last of a quick run of plays with
- * nothing after it, on the game's page (`game-page`). Strikeouts are posted
- * through the API, as the scorekeeper's session does, closer together than
- * the stats builder builds a live game (`BUILD_GAP_MS`, 3 s), so the last is
- * built by the builder's own timer. The page is then compared with the box
- * the server answers the same person, and its box reads with the builds it
- * was told of.
+ * nothing after it, on the game's page (`game-page`) and on Coach Game
+ * (`coach-page`). Strikeouts are posted through the API, as the
+ * scorekeeper's session does, closer together than the stats builder builds
+ * a live game (`BUILD_GAP_MS`, 3 s), so the last is built by the builder's
+ * own timer. The page is then compared with the box the server answers the
+ * same person, and its box reads with the builds it was told of.
  */
 
 const PHONE = { width: 402, height: 874 }
+/** A phone's width, and every table of the coach's box on the recording. */
+const TALL = { width: 402, height: 1500 }
 
 /** One batter struck out looking, and his at-bat closed. */
 const STRIKEOUT = [
@@ -140,7 +143,8 @@ async function follow(
   fixture: Lineup,
   who: Person,
   path: string,
-  log: string
+  log: string,
+  size = PHONE
 ): Promise<Followed> {
   const lines: string[] = []
   const began = Date.now()
@@ -149,7 +153,7 @@ async function follow(
     lines.push(text)
     console.log(text)
   }
-  const web = await openEventWeb(ctx, fixture.accounts[who], PHONE)
+  const web = await openEventWeb(ctx, fixture.accounts[who], size)
   web.page.setDefaultTimeout(30000)
   const boxPath = `/games/${fixture.gameId}/box-score`
   let lastReadAt = 0
@@ -243,6 +247,8 @@ async function quickRun(
     shot: string
     score: (actions: unknown[]) => Promise<void>
     afterPlay?: (play: number) => Promise<void>
+    /** Whether the page's line score is compared with the game's too. */
+    lineScore?: boolean
   }
 ): Promise<string[]> {
   const client = await clientAs(ctx, fixture, who)
@@ -260,6 +266,16 @@ async function quickRun(
       const box: BoxScore = await client.boxScore(fixture.gameId)
       if (box.stats != null && box.stats.status === 'built') {
         const server = figuresOf(box, fixture)
+        if (run.lineScore === true) {
+          const game: GameDetail = await client.game(fixture.gameId)
+          for (const side of ['away', 'home'] as const) {
+            const name = side === 'away' ? game.awayTeamName : game.homeTeamName
+            for (const label of ['r', 'h', 'e'] as const)
+              server[`box-line-score ${name}, ${label.toUpperCase()}`] = String(
+                game.linescore == null ? '–' : game.linescore[side][label]
+              )
+          }
+        }
         missing = behind(server, await shownFigures(page.web))
         if (missing.length === 0) {
           page.say(
@@ -306,8 +322,10 @@ export default defineHarness({
     'src/server/socket/gameChanges.ts',
     'src/server/socket/fanout.ts',
     'src/app/screens/boxNews.ts',
+    'src/app/hooks/useSpacedRead.ts',
     'src/app/screens/BoxScore.tsx',
-    'src/app/screens/GameScreen.tsx'
+    'src/app/screens/GameScreen.tsx',
+    'src/app/screens/CoachGameScreen.tsx'
   ],
   stack: 'isolated',
   fixtures: ['coach-plan'],
@@ -381,6 +399,61 @@ export default defineHarness({
           page.boxReads(readsBefore).length,
           'box reads for pitches'
         ).equals(0)
+      } finally {
+        await page.stop()
+      }
+    },
+
+    'coach-page': async ctx => {
+      const fixture = await lineupWorld(ctx)
+      const score = await scorerOf(ctx, fixture)
+      // The game's page stays mounted beneath Coach Game and reads its own
+      // box while its Box Score tab is chosen: from its Info tab, every box
+      // read is the coach's page's.
+      const page = await follow(
+        ctx,
+        fixture,
+        'headCoach',
+        `/games/${fixture.gameId}?tab=info`,
+        'coach-box-reads.log',
+        TALL
+      )
+      try {
+        const { m, page: tab } = page.web
+        const coach = '[aria-label="Coach"]'
+        await tab.waitForSelector(coach, { timeout: 60000 })
+        expect(page.boxReads(0), 'box reads of the Info tab').deep.equals([])
+        await m.tapOn({ css: coach, timeout: 15000 })
+        const css =
+          '[data-scene-role="top"] [aria-label="Box Score"][role="tab"]'
+        await tab.waitForSelector(css, { timeout: 60000 })
+        await m.tapOn({ css, timeout: 15000 })
+        await tab.waitForSelector(`${css}[aria-selected="true"]`)
+        // Longer than the page's own 5 s, so its opening read's is over.
+        await opened(page, 6500)
+        const reads = page.seen.reads.length
+        const frames = page.seen.frames.length
+        const missing = await quickRun(ctx, fixture, 'headCoach', page, {
+          count: 3,
+          apartMs: 2000,
+          withinMs: 15000,
+          video: 'coach-box-quick-run',
+          shot: 'coach-box-last-play.png',
+          score,
+          lineScore: true
+        })
+        const read = page.boxReads(reads)
+        const told = page.told(frames)
+        page.say(
+          `the run: ${page.builds().count} builds, ${told} boxScore frames, ${read.length} box reads`
+        )
+        expect(missing, 'figures the page lacks').deep.equals([])
+        for (const [i, at] of read.entries())
+          if (i > 0)
+            expect((at - read[i - 1]) * 1000, 'ms between box reads').least(
+              4950
+            )
+        expect(read.length, 'a box read for each notice at most').most(told)
       } finally {
         await page.stop()
       }
