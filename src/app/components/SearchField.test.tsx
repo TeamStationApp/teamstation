@@ -142,4 +142,23 @@ describe('the search field', () => {
     )
     expect(document.body.innerHTML).equals(withRef)
   })
+
+  it('F3: keeps its height as text is typed: its input has no padding above or below, which the room beside Clear would add to its height', async () => {
+    for (const value of ['', 'Majors']) {
+      await mount(
+        <SearchField
+          testID="field"
+          placeholder="Search players"
+          value={value}
+          onChangeText={() => undefined}
+        />
+      )
+      const style = getComputedStyle(input())
+      expect([style.paddingTop, style.paddingBottom], value).deep.equals([
+        '0px',
+        '0px'
+      ])
+      expect(style.minHeight, value).equals('44px')
+    }
+  })
 })
