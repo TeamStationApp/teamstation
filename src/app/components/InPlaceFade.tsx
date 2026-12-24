@@ -6,7 +6,13 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { Platform, type StyleProp, View, type ViewStyle } from 'react-native'
+import {
+  PixelRatio,
+  Platform,
+  type StyleProp,
+  View,
+  type ViewStyle
+} from 'react-native'
 import Animated, {
   ReduceMotion,
   useAnimatedStyle,
@@ -47,6 +53,13 @@ const FADE_IN_MS = 160
 const FADE_OUT_MS = 120
 /** A few frames more, before a fade in starts. */
 const FRAMES_MS = 50
+
+/**
+ * A pixel more than a copy's width as laid out, for it to keep out of the
+ * flow: the phones round that width to whole pixels, and one rounded down
+ * would wrap its text. The web's needs none.
+ */
+const SPARE_PIXEL = Platform.OS === 'web' ? 0 : 1 / PixelRatio.get()
 
 /**
  * A copy that fills the box is a whole page, with glass in it, such as a tab
@@ -108,7 +121,8 @@ const FadingCopy = React.memo(function FadingCopy({
       pointerEvents={leaving ? 'none' : undefined}
       aria-hidden={leaving ? true : undefined}
       onLayout={event => {
-        if (!leaving) width.current = event.nativeEvent.layout.width
+        if (!leaving)
+          width.current = event.nativeEvent.layout.width + SPARE_PIXEL
       }}
       style={[
         fill && (leaving ? OVER_ALL : FILL),
