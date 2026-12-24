@@ -31,10 +31,23 @@ export interface Found {
   type: string
   text: string
   rect: Rect
+  /** Inside the angle chips' strip, by its accessibility label. */
+  inStrip?: boolean
 }
 
-/** Every node with text and bounds, depth first. */
-export function flatten(node: HierarchyNode, into: Found[] = []): Found[] {
+/** The accessibility label of the game page's angle chip strip. */
+export const CHIP_STRIP_LABEL = 'Camera angles'
+
+/**
+ * Every node with text and bounds, depth first. A node under the angle chip
+ * strip is marked `inStrip`, so a chip is told by where it sits in the tree
+ * rather than by its shape.
+ */
+export function flatten(
+  node: HierarchyNode,
+  into: Found[] = [],
+  inStrip = false
+): Found[] {
   const text = node.text ?? ''
   if (node.bounds != null && text !== '') {
     into.push({
@@ -45,10 +58,12 @@ export function flatten(node: HierarchyNode, into: Found[] = []): Found[] {
         y: node.bounds.y,
         w: node.bounds.width,
         h: node.bounds.height
-      }
+      },
+      ...(inStrip ? { inStrip } : {})
     })
   }
-  for (const child of node.children ?? []) flatten(child, into)
+  const under = inStrip || text === CHIP_STRIP_LABEL
+  for (const child of node.children ?? []) flatten(child, into, under)
   return into
 }
 
@@ -98,23 +113,85 @@ export function passwordField(root: HierarchyNode, label: Rect): Rect | null {
   return focused?.rect ?? null
 }
 
-/** Where the chips' row was: its centre and its height, in screen points. */
+/**
+ * Where the chips' row was: its centre and its height, in screen points, and
+ * the strip's left and right edges when the strip itself was found.
+ */
 export interface ChipRow {
   rowY: number
   rowH: number
+  left?: number
+  right?: number
 }
 
-/** The `Primary` chip's row, read before the row is swiped sideways. */
-export function chipRowOf(nodes: Found[]): ChipRow | null {
-  const primary = nodes.find(node => node.text === 'Primary' && node.rect.h > 0)
-  if (primary == null) return null
-  return { rowY: primary.rect.y + primary.rect.h / 2, rowH: primary.rect.h }
+/** The narrowest cut chip still tapped where it shows, in screen points. */
+const MIN_CHIP_TAP = 24
+
+/**
+ * The angle chips' row, from the first of `labels` on the screen as a chip
+ * (a pill, wider than tall). The glass tab strip keeps the selected chip in
+ * view, but `Primary` itself can be scrolled off it, so any angle anchors it.
+ */
+export function chipRowOf(
+  nodes: Found[],
+  labels: readonly string[] = ['Primary']
+): ChipRow | null {
+  // The strip, by its accessibility label: its edges are where chips are
+  // cut, which is inset from the screen's.
+  const strip = nodes.find(
+    node => node.text === CHIP_STRIP_LABEL && node.rect.w > 0 && node.rect.h > 0
+  )
+  if (strip != null) {
+    return {
+      rowY: strip.rect.y + strip.rect.h / 2,
+      rowH: strip.rect.h,
+      left: strip.rect.x,
+      right: strip.rect.x + strip.rect.w
+    }
+  }
+  for (const label of labels) {
+    const chip = nodes.find(
+      node =>
+        node.text === label && node.rect.h > 0 && node.rect.w > node.rect.h
+    )
+    if (chip != null) {
+      return { rowY: chip.rect.y + chip.rect.h / 2, rowH: chip.rect.h }
+    }
+  }
+  return null
 }
 
 /**
- * An angle chip on the game page: the node with this exact text in the same
- * row as the `Primary` chip — never the navigation bar's `Home` — and the
- * largest of them, which is the control rather than its label.
+ * Which ends of the chip row run off the screen: a chip of `labels` in the
+ * row that touches the left or the right edge is cut by it, so more of the
+ * row lies that way. A cut chip can be a sliver narrower than it is tall,
+ * so the pill shape is not asked for here: the row's height alone keeps
+ * the floating navigation's Home out.
+ */
+export function chipRowClip(
+  nodes: Found[],
+  row: ChipRow,
+  labels: readonly string[],
+  screenWidth: number
+): { left: boolean; right: boolean } {
+  const inRow = nodes.filter(
+    node =>
+      labels.includes(node.text) &&
+      Math.abs(node.rect.y + node.rect.h / 2 - row.rowY) <= row.rowH / 2
+  )
+  const left = row.left ?? 0
+  const right = row.right ?? screenWidth
+  return {
+    left: inRow.some(node => node.rect.x <= left + 2),
+    right: inRow.some(node => node.rect.x + node.rect.w >= right - 2)
+  }
+}
+
+/**
+ * An angle chip on the game page: the node with this exact text under the
+ * `Camera angles` strip, or, where the tree does not nest it there, in the
+ * same row as the `Primary` chip — never the navigation bar's `Home` — and
+ * the largest of them, which is the control rather than its label.
  *
  * With `row` given, the row recorded before a sideways swipe is used instead
  * of looking for `Primary`: the swipe can carry `Primary` off the screen,
@@ -127,17 +204,38 @@ export function chipFor(
 ): Found | null {
   const at = row ?? chipRowOf(nodes)
   if (at == null) return null
-  // A chip is a pill, wider than tall: the floating navigation's square Home
-  // button can sit level with the chips, and is not one.
-  const inRow = nodes.filter(
+  const level = nodes.filter(
     node =>
       node.text === label &&
-      node.rect.w > node.rect.h &&
       Math.abs(node.rect.y + node.rect.h / 2 - at.rowY) <= at.rowH / 2
   )
+  // Under the strip in the tree, any shape is a chip: a short label makes a
+  // square one, and one the strip's edge cuts is a sliver, tapped where it
+  // shows unless too thin to hit. Only the part inside the strip's edges
+  // counts and is tapped: Android's tree trims a cut node to what shows, but
+  // iOS's and Safari's keep a scrolled-off chip's whole frame. Elsewhere a
+  // chip is a pill, wider than tall: the floating navigation's square Home
+  // button can sit level with the chips, and is not one.
+  const strip = level.filter(node => node.inStrip === true)
+  const inRow =
+    strip.length > 0
+      ? strip
+          .map(node => shownIn(node, at))
+          .filter(node => node.rect.w >= MIN_CHIP_TAP && node.rect.h > 0)
+      : level.filter(node => node.rect.w > node.rect.h)
   return (
     inRow.sort((a, b) => b.rect.w * b.rect.h - a.rect.w * a.rect.h)[0] ?? null
   )
+}
+
+/** A node cut to the strip's left and right edges, where the row has them. */
+function shownIn(node: Found, row: ChipRow): Found {
+  const left = Math.max(node.rect.x, row.left ?? -Infinity)
+  const right = Math.min(node.rect.x + node.rect.w, row.right ?? Infinity)
+  return {
+    ...node,
+    rect: { ...node.rect, x: left, w: Math.max(0, right - left) }
+  }
 }
 
 /** The rig's rectangle for a tree node's bounds. */

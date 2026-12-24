@@ -188,7 +188,7 @@ export function scrollForCard(
 
 /**
  * The chip row dragged leftwards at its own height, to bring later chips
- * on; `back`, rightwards, to bring `Primary` and the first chips on again.
+ * on; `back`, rightwards, to bring earlier chips on.
  */
 export function chipRowSwipe(
   row: ChipRow,
@@ -197,7 +197,22 @@ export function chipRowSwipe(
 ): Record<string, unknown> {
   const y = `${((row.rowY / screenHeight) * 100).toFixed(2)}%`
   const [from, to] = back ? ['25%', '85%'] : ['85%', '25%']
-  return { start: `${from},${y}`, end: `${to},${y}`, duration: 300 }
+  // Slow, so the strip moves with the finger and does not fling on.
+  return { start: `${from},${y}`, end: `${to},${y}`, duration: 800 }
+}
+
+/**
+ * The swipes `chip` tries, in order, while a chip is not on the screen
+ * (`true` is back, rightwards), from the row's cut ends: the glass tab strip
+ * opens scrolled to the selected chip, so the chip looked for lies the way
+ * the row is cut. Up to three that way, then up to six the other way (three
+ * to come back, three past). Each swipe is followed by a read, and the
+ * search stops at the first that shows the chip; nothing is counted, since
+ * a swipe at the row's end moves it less than a whole swipe.
+ */
+export function chipSearch(clip: { left: boolean; right: boolean }): boolean[] {
+  const first = clip.left || !clip.right
+  return [...Array(3).fill(first), ...Array(6).fill(!first)]
 }
 
 /** The angles the game page has a chip for, in the order given. */

@@ -9,6 +9,7 @@ import {
   barTotal,
   centre,
   chipFor,
+  chipRowClip,
   chipRowOf,
   chromePageBottom,
   clockSeconds,
@@ -16,6 +17,7 @@ import {
   findExact,
   findWebView,
   flatten,
+  type Found,
   type HierarchyNode,
   knobFraction,
   passwordField,
@@ -344,6 +346,118 @@ describe('playback probe: device', function () {
     })
     // Without the recorded row, no Primary is no chip.
     assert.equal(chipFor(after, 'All angles'), null)
+  })
+
+  it('anchors the row on any angle chip, and sees which edge cuts it', function () {
+    // The glass tab strip scrolled to Primary on a 1080-wide phone: 1st is
+    // cut by the left edge, All angles fits on the right.
+    const labels = ['Primary', 'Home', '1st', '3rd', 'All angles']
+    const chip = (text: string, x: number, width: number): HierarchyNode => ({
+      type: 'View',
+      text,
+      bounds: { x, y: 1056, width, height: 106 }
+    })
+    const nodes = flatten({
+      children: [
+        chip('1st', 0, 40),
+        chip('Home', 130, 180),
+        chip('3rd', 330, 120),
+        chip('Primary', 460, 262),
+        chip('All angles', 740, 230),
+        // The floating navigation's Home: level with nothing, and square.
+        {
+          type: 'View',
+          text: 'Home',
+          bounds: { x: 240, y: 1990, width: 130, height: 130 }
+        }
+      ]
+    })
+    const row = chipRowOf(nodes, labels)
+    assert.deepEqual(row, { rowY: 1109, rowH: 106 })
+    assert.deepEqual(chipRowClip(nodes, row, labels, 1080), {
+      left: true,
+      right: false
+    })
+    // Primary scrolled off: another angle still marks the row.
+    assert.deepEqual(
+      chipRowOf(
+        nodes.filter(n => n.text !== 'Primary'),
+        labels
+      ),
+      row
+    )
+    assert.equal(chipRowOf(nodes.filter(n => n.text !== 'Primary')), null)
+    // Cut on the right instead.
+    const shifted = flatten({
+      children: [chip('Primary', 600, 262), chip('All angles', 880, 200)]
+    })
+    assert.deepEqual(chipRowClip(shifted, row, labels, 1080), {
+      left: false,
+      right: true
+    })
+  })
+
+  it('finds square and cut chips under the Camera angles strip', function () {
+    // An S23 after a tap on Home: the strip is inset from the screen's
+    // edges, 1st is a sliver its left edge cuts, 3rd is square.
+    const chip = (text: string, x: number, width: number): HierarchyNode => ({
+      type: 'View',
+      text,
+      bounds: { x, y: 1037, width, height: 144 },
+      children: [
+        { type: 'TextView', text, bounds: { x, y: 1079, width, height: 60 } }
+      ]
+    })
+    const page = (...chips: HierarchyNode[]): Found[] =>
+      flatten({
+        children: [
+          {
+            type: 'View',
+            text: 'Camera angles',
+            bounds: { x: 66, y: 1025, width: 948, height: 168 },
+            children: chips
+          },
+          // The floating navigation's Home, level with the strip but not in it.
+          {
+            type: 'View',
+            text: 'Home',
+            bounds: { x: 300, y: 1040, width: 130, height: 130 }
+          }
+        ]
+      })
+    const cut = page(
+      chip('1st', 66, 55),
+      chip('3rd', 121, 144),
+      chip('Primary', 273, 240),
+      chip('All angles', 712, 278)
+    )
+    const row = chipRowOf(cut, ['Primary'])
+    assert.deepEqual(row, { rowY: 1109, rowH: 168, left: 66, right: 1014 })
+    if (row == null) return
+    assert.deepEqual(chipFor(cut, '3rd', row)?.rect, {
+      x: 121,
+      y: 1037,
+      w: 144,
+      h: 144
+    })
+    assert.deepEqual(chipFor(cut, '1st', row)?.rect.w, 55)
+    assert.equal(chipFor(cut, 'Home', row), null)
+    assert.deepEqual(chipRowClip(cut, row, ['1st', 'All angles'], 1080), {
+      left: true,
+      right: false
+    })
+    // A sliver too thin to hit is not tapped: the row is swiped instead.
+    assert.equal(chipFor(page(chip('1st', 66, 12)), '1st', row), null)
+    // iOS keeps a scrolled-off chip's whole frame: off the strip it is not
+    // found, and one the edge cuts is tapped on the part that shows.
+    assert.equal(chipFor(page(chip('1st', -150, 144)), '1st', row), null)
+    assert.equal(chipFor(page(chip('1st', -100, 144)), '1st', row), null)
+    assert.deepEqual(chipFor(page(chip('1st', -40, 144)), '1st', row)?.rect, {
+      x: 66,
+      y: 1037,
+      w: 38,
+      h: 144
+    })
   })
 
   it("measures the inline player's picture, not its corner button", function () {

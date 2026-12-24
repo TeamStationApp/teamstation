@@ -12,8 +12,14 @@ import {
   LEAVE_OUT_MS,
   loadsItself,
   neededSec,
+  PHONE_START_SEC,
   readyWhereItStands,
   RECORDED_START_GAP_SEC,
+  REFILL_STRETCH_MAX,
+  refilled,
+  refillOverdue,
+  refillStretch,
+  refillWaitSec,
   START_AHEAD_SEC,
   START_GAP_SEC,
   strayed,
@@ -89,9 +95,69 @@ describe('how far ahead every player loads (U29)', function () {
     expect(BEHIND_SEC).equals(20)
     expect(TILE_BUFFER).deep.include({
       aheadSec: 30,
+      startSec: 2,
+      rebufferSec: 5,
       behindSec: 20,
       heapShare: 0.15
     })
+  })
+})
+
+describe('what a phone tile holds before it plays', function () {
+  it('is 2 s at an open or a scrub, 5 s after running dry', function () {
+    expect(PHONE_START_SEC).equals(2)
+    expect(TILE_BUFFER).deep.include({ startSec: 2, rebufferSec: 5 })
+    expect(START_AHEAD_SEC).equals(5)
+    expect(neededSec(web(0))).equals(START_AHEAD_SEC)
+  })
+})
+
+describe('a phone tile that ran dry refilling', function () {
+  it('is refilled once its player has said ready for its refill', function () {
+    expect(refilled(0, 2999, 3)).equals(false)
+    expect(refilled(0, 3000, 3)).equals(true)
+    expect(refilled(5, 5, 0)).equals(true)
+  })
+
+  it('waits its refill at the rate it loaded its start buffer', function () {
+    // 2 s loaded in 2 s: real time, the refill as it is.
+    expect(refillWaitSec(3, 0, 2000, 2)).equals(3)
+    // 2 s loaded in 0.67 s is 3×: a fast reload after a blip waits a third.
+    expect(refillWaitSec(3, 0, 667, 2)).closeTo(1, 0.01)
+    // No load to measure: the refill as it is.
+    expect(refillWaitSec(3, 1000, 1000, 2)).equals(3)
+    expect(refillWaitSec(3, 1000, 500, 2)).equals(3)
+    // 2 s loaded in 3.33 s is 0.6×: 3 s of video takes 5 s.
+    expect(refillWaitSec(3, 0, 3333, 2)).closeTo(5, 0.01)
+    // A connection all but gone: no more than the ceiling.
+    expect(refillWaitSec(3, 0, 60_000, 2)).equals(3 * REFILL_STRETCH_MAX)
+    // Nothing to refill.
+    expect(refillWaitSec(0, 0, 60_000, 2)).equals(0)
+  })
+
+  it("waits no longer than its last seek's load says the link needs", function () {
+    // A 4 s outage, then a 2 s start buffer in 0.7 s: the load after running
+    // dry reads 2.35×, but the link loaded its last seek at 0.5×.
+    expect(refillWaitSec(3, 0, 4700, 2, 0.5)).equals(1.5)
+    // A link slow all along: its seek was slow too, and the slower load
+    // after running dry is not cut to it.
+    expect(refillWaitSec(3, 0, 3000, 2, 2)).equals(4.5)
+    // No seek measured: the load after running dry alone.
+    expect(refillWaitSec(3, 0, 4700, 2)).closeTo(7.05, 0.01)
+    expect(refillWaitSec(0, 0, 4700, 2, 0.5)).equals(0)
+  })
+
+  it('ends a refill once it has kept the grid waiting as long as any tile may', function () {
+    expect(refillOverdue(0, LEAVE_OUT_MS - 1)).equals(false)
+    expect(refillOverdue(0, LEAVE_OUT_MS)).equals(true)
+  })
+
+  it('measures the load against real time, 1 when there is none', function () {
+    expect(refillStretch(0, 1000, 2)).equals(0.5)
+    expect(refillStretch(0, 6000, 2)).equals(3)
+    expect(refillStretch(0, 60_000, 2)).equals(REFILL_STRETCH_MAX)
+    expect(refillStretch(0, 0, 2)).equals(1)
+    expect(refillStretch(0, 1000, 0)).equals(1)
   })
 })
 

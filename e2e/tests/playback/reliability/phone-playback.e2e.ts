@@ -25,6 +25,7 @@ import {
 } from '../../../rigs/playback/chrome'
 import {
   cleanReadings,
+  countedRules,
   type CounterReading,
   endsWithinReadings,
   firstShowing,
@@ -40,7 +41,7 @@ import {
 import {
   centre,
   chipFor,
-  type ChipRow,
+  chipRowClip,
   chipRowOf,
   chromePageBottom,
   type DeviceDriver,
@@ -61,6 +62,7 @@ import {
   takeLength,
   toPixels
 } from '../../../rigs/playback/device'
+import { fromGridStart } from '../../../rigs/playback/gridStart'
 import {
   barEdgeNote,
   type LandingEvidence,
@@ -97,6 +99,7 @@ import {
   CARD_SWIPE,
   checkLiveAngles,
   chipRowSwipe,
+  chipSearch,
   closeAttempt,
   counterCovered,
   filmStart,
@@ -118,6 +121,13 @@ import {
   readoutStart
 } from '../../../rigs/playback/readout'
 import { type RunReport, writeReport } from '../../../rigs/playback/report'
+import {
+  COUNTED_AFTER_FILM_MS,
+  countsAfterFilm,
+  filmsStep,
+  type PhoneSampling,
+  phoneSampling
+} from '../../../rigs/playback/sampling'
 import {
   ANGLES,
   contentRect,
@@ -188,7 +198,7 @@ interface Options {
    * screen, which on a Pixel 10 knocked a tile of a four-angle grid behind
    * for good.
    */
-  sampling: 'screenshots' | 'recording'
+  sampling: PhoneSampling
   scrubs: number[]
 }
 
@@ -676,8 +686,9 @@ async function playbackReliability(
     rmSync(dir, { recursive: true, force: true })
     mkdirSync(dir, { recursive: true })
     // Filmed: the phone's own recording runs from before the action to the
-    // end of the play window.
-    const filming = sampling === 'recording'
+    // end of the play window. Under `recordingScrubs` only a scrub, which
+    // has a landing to date its start by (`filmsStep`).
+    const filming = filmsStep(sampling, landing != null)
     // Asked for before the call: the recording runs from about then, and
     // the call can take a second or two to answer (`filmStart`).
     const filmAskedMs = Date.now()
@@ -770,12 +781,23 @@ async function playbackReliability(
     let filmScale = 0
     let filmNote: string | null = null
     let filmSpreadMs: number | undefined
+    /** Screenshots right after a filmed scrub, for its counter. */
+    let countedShots: Shot[] = []
     if (filming) {
       const stopAskedMs = Date.now()
       const stopped = (await device.stopRecording({ path: slug })) as {
         data?: unknown
       } | null
       const stopAnsweredMs = Date.now()
+      // In their own folder: the motion series runs over the film's.
+      if (countsAfterFilm(sampling, landing != null)) {
+        countedShots = await sampleScreens(
+          device,
+          join(dir, 'counted'),
+          Date.now() + COUNTED_AFTER_FILM_MS,
+          SAMPLE_MS
+        )
+      }
       const video = join(dir, 'step.mp4')
       writeFileSync(
         video,
@@ -810,6 +832,10 @@ async function playbackReliability(
     const scale = filming
       ? filmScale
       : pngWidth(readFileSync(shots[0].file)) / screenWidth
+    const countedScale =
+      countedShots.length === 0
+        ? 0
+        : pngWidth(readFileSync(countedShots[0].file)) / screenWidth
     const tiles: TileEvidence[] = []
     const watched = await regions()
     if (watched.length === 0) {
@@ -969,6 +995,36 @@ async function playbackReliability(
           )
         }
       }
+      // A filmed scrub's counter, off the screenshots after its film: where
+      // it landed, by the last reading less the time since the start, and
+      // that it plays on forward at real speed.
+      if (countedShots.length > 0) {
+        const box = counterBox(
+          contentRect(toPixels(region.picture ?? region.rect, countedScale))
+        )
+        const crop = region.tile.replace(/[^A-Za-z0-9]+/g, '-')
+        for (const shot of countedShots) {
+          readings.push({
+            atMs: shot.atMs,
+            askedMs: shot.askedMs,
+            returnedMs: shot.returnedMs,
+            capturedMs: shot.capturedMs,
+            frame: await readCounter(
+              shot.file,
+              box,
+              `${shot.file}.${crop}.counter.png`
+            )
+          })
+        }
+        const clean = cleanReadings(readings)
+        cleaned = clean
+        counter = judgeCounter(
+          clean,
+          countedRules(countedShots.length),
+          PATTERN_FPS,
+          { cleaned: true }
+        )
+      }
       // Which angle the last pictures of the window show, by the name the
       // pattern draws on it: the tile's own name is the one it should.
       let angle: TileEvidence['angle']
@@ -1003,6 +1059,23 @@ async function playbackReliability(
       heldUntilMs,
       playingByMs
     } = readoutStart(snapshots, releaseAtMs, STEP_RULES.startBudgetMs + 2000)
+    // A filmed grid is judged from the grid's start: the app's own UI moving
+    // over a tile that holds its landing frame dates a false start, and the
+    // hold until every tile plays together is not a stall.
+    const redateNotes: string[] = []
+    if (filming) {
+      const judged = fromGridStart(
+        tiles,
+        releaseAtMs,
+        CAMERA_MOTION_RULES.freezeMs
+      )
+      tiles.splice(0, tiles.length, ...judged.tiles)
+      for (const redate of judged.redates) {
+        redateNotes.push(
+          `${redate.tile}: start re-dated from ${redate.fromMs} ms to ${redate.toMs} ms (it stood still right after its first change, before the grid played)`
+        )
+      }
+    }
     const startMs = Math.max(
       ...tiles.map(tile => tile.motion.startMs ?? 0),
       readoutStartMs ?? 0
@@ -1091,11 +1164,13 @@ async function playbackReliability(
         : {
             takeEnds: takeEnds.map(({ tile, problem }) => ({ tile, problem }))
           }),
-      // Filmed with no readout (the app), nothing can say where a scrub
-      // landed: the counter is not read from a filmed step. Not judged, and
-      // said so, rather than failed.
+      // Filmed with no readout (the app), the counter is not read from the
+      // film. Under `recordingScrubs` the screenshots after it say where the
+      // scrub landed, and a landing they cannot read fails; where every step
+      // is filmed nothing can say, and it is not judged, and said so.
       landing:
-        judged == null || (filming && gotSec == null)
+        judged == null ||
+        (filming && gotSec == null && countedShots.length === 0)
           ? undefined
           : {
               wantSec: judged.wantSec,
@@ -1105,6 +1180,7 @@ async function playbackReliability(
       ...(filmSpreadMs == null ? {} : { filmSpreadMs })
     })
     if (filmNote != null) verdict.notes.push(filmNote)
+    verdict.notes.push(...redateNotes)
     if (unread != null) {
       // Never the old tolerance in its place: the step fails, saying why.
       verdict.reasons.push(unread)
@@ -1120,7 +1196,12 @@ async function playbackReliability(
         'landing judged loosely: the app has no readout to read the live bar from'
       )
     }
-    if (landing != null && filming && gotSec == null) {
+    if (
+      landing != null &&
+      filming &&
+      gotSec == null &&
+      countedShots.length === 0
+    ) {
       verdict.notes.push(
         'where the scrub landed was not measured (filmed, no readout)'
       )
@@ -1339,33 +1420,20 @@ async function playbackReliability(
     counterSkipped = null
   }
 
-  /**
-   * The chip row as `chip` last swiped it leftwards, and how many times:
-   * swiped back before the page is next looked at, so `Primary` (which the
-   * swipe can carry off the screen, and Android's tree with it) and the
-   * angle the tour ends on are on screen again.
-   */
-  let swipedRow: { row: ChipRow; swipes: number } | null = null
+  /** Every chip the angle row can hold: any of them marks the row. */
+  const rowLabels: readonly string[] = [...ANGLES, 'All angles']
 
   /** The game page's player and its angle chips, scrolled to where both show. */
   const revealPlayer = async (): Promise<Found> => {
-    if (swipedRow != null) {
-      const { row, swipes } = swipedRow
-      swipedRow = null
-      for (let back = 0; back < swipes; back++) {
-        await device.swipe(chipRowSwipe(row, screenHeight, true))
-        await pause(800)
-      }
-    }
     for (let tries = 0; tries < 5; tries++) {
       const { nodes, root } = await look()
       const player = findExact(nodes, 'Watch full screen')[0]
       const picture = playerRect(root, player)
-      const primary = chipFor(nodes, 'Primary')
-      if (player != null && picture != null && primary != null) {
+      const row = chipRowOf(nodes, rowLabels)
+      if (player != null && picture != null && row != null) {
         const swipe = scrollToFit(
           picture.y,
-          primary.rect.y + primary.rect.h,
+          row.rowY + row.rowH / 2,
           screenHeight,
           picture.y + picture.h
         )
@@ -1386,23 +1454,25 @@ async function playbackReliability(
   const chip = async (label: string): Promise<Found> => {
     await revealPlayer()
     const nodes = await tree()
-    const found = chipFor(nodes, label)
+    const row = chipRowOf(nodes, rowLabels)
+    const found = row == null ? null : chipFor(nodes, label, row)
     if (found != null) return found
-    // Off the screen to the right ("All angles" comes last): the row swiped
-    // leftwards at its own height, up to twice. The swipe can carry Primary
-    // off the screen, and Android's tree with it, so the row is the one read
-    // before the first swipe.
-    const row = chipRowOf(nodes)
+    // Off the screen: the glass tab strip opens scrolled to the selected
+    // chip, so the chip looked for lies the way the row is cut by the
+    // screen's edge. The row is swiped sideways at its own height as
+    // chipSearch orders it, read after every swipe, until the chip shows.
+    // A swipe can carry the anchoring chip off the screen, and Android's
+    // tree with it, so the row is the one read before the first swipe.
     if (row != null) {
-      for (let swipes = 1; swipes <= 2; swipes++) {
-        await device.swipe(chipRowSwipe(row, screenHeight))
-        swipedRow = { row, swipes }
+      const clip = chipRowClip(nodes, row, rowLabels, screenWidth)
+      for (const back of chipSearch(clip)) {
+        await device.swipe(chipRowSwipe(row, screenHeight, back))
         await pause(800)
         const after = chipFor(await tree(), label, row)
         if (after != null) return after
       }
     }
-    throw new Error(`no ${label} chip beside Primary`)
+    throw new Error(`no ${label} chip in the angle row`)
   }
 
   /** Whether the body ran to its end: a teardown failure then fails the run. */
@@ -1814,7 +1884,7 @@ async function playbackReliability(
       // `grid-drag.mp4`: the first angle carried onto the second's slot and
       // back, so the order ends as it began, then a short slow pull let go,
       // which the sheet eases back from. Mason's refusal is noted, not failed.
-      if (sampling === 'recording' && !browserSurface && count >= 2) {
+      if (sampling !== 'screenshots' && !browserSurface && count >= 2) {
         const refused: string[] = []
         const unless = async (
           what: string,
@@ -1903,7 +1973,7 @@ async function playbackReliability(
       }
       // A filmed app run keeps the close, unjudged, as `grid-close.mp4`:
       // the card's landing cover fading off the restored picture.
-      if (sampling === 'recording' && !browserSurface) {
+      if (sampling !== 'screenshots' && !browserSurface) {
         await recordScreen(device, artifacts, 'grid-close', closeGrid)
       } else {
         await closeGrid()
@@ -1956,24 +2026,32 @@ async function playbackReliability(
   }
 }
 
+// `filmOnAndroid` films the run on the Android app, where screenshots come
+// too far apart to date a grid scrub's start (`phoneSampling`).
 const recorded =
-  (count: number, scrubs = SCRUBS) =>
+  (count: number, scrubs = SCRUBS, filmOnAndroid = false) =>
   async (ctx: HarnessContext): Promise<void> => {
     await playbackReliability(ctx, {
       count,
       live: false,
-      sampling: 'screenshots',
+      sampling: phoneSampling(ctx.surface, filmOnAndroid),
       scrubs
     })
   }
 
+// `film` films the run: on every surface (`recording`), or on the Android
+// app alone, where screenshots come too far apart to date a grid scrub's
+// start (`android`, `phoneSampling`).
 const liveGame =
-  (count: number, sampling: 'screenshots' | 'recording' = 'screenshots') =>
+  (count: number, film: 'recording' | 'android' | null = null) =>
   async (ctx: HarnessContext): Promise<void> => {
     await playbackReliability(ctx, {
       count,
       live: true,
-      sampling,
+      sampling:
+        film === 'recording'
+          ? 'recording'
+          : phoneSampling(ctx.surface, film === 'android'),
       scrubs: SCRUBS
     })
   }
@@ -2020,9 +2098,9 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'recorded-one-angle': recorded(1),
-    'recorded-two-angles': recorded(2),
-    'recorded-three-angles': recorded(3),
-    'recorded-four-angles': recorded(4),
+    'recorded-two-angles': recorded(2, SCRUBS, true),
+    'recorded-three-angles': recorded(3, SCRUBS, true),
+    'recorded-four-angles': recorded(4, SCRUBS, true),
     // The take's very end and start, which a scrub to the edge reaches.
     'recorded-one-angle-take-ends': recorded(1, END_SCRUBS),
     // Filmed through maestro-d's recording instead of screenshots, which
@@ -2039,7 +2117,7 @@ export default defineHarness({
     // The same, filmed through the phone's own screen recording, so each
     // step keeps its `step.mp4`: what a slow start looks like.
     'live-one-angle-filmed': liveGame(1, 'recording'),
-    'live-two-angles': liveGame(2),
+    'live-two-angles': liveGame(2, 'android'),
     'live-three-angles': liveGame(3),
     'live-four-angles': liveGame(4),
     'brave-on-iphone': async () => {

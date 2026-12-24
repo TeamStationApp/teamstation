@@ -13,6 +13,14 @@
  * the grid plays, and the grid only stops again when a tile is down to
  * `LOW_AHEAD_SEC`. Starting and stopping at the same level is the stutter.
  *
+ * A phone's player measures what it holds itself and says only whether it is
+ * ready, so a phone tile is told its numbers up front (`TILE_BUFFER`): what
+ * to hold before it plays at its first open and after a seek, and what to
+ * hold once it has run dry. The grid stops every tile when one runs dry,
+ * which makes that tile's player forget it ran dry, so the grid waits out
+ * the difference itself, timed by how fast that tile loads
+ * (`refillWaitSec`, `refilled`).
+ *
  * The other half is the budget: every player, alone or one of four, loads
  * `AHEAD_SEC` ahead and keeps `BEHIND_SEC` of what it has shown. Half a
  * minute ahead is deep enough to ride out a dip in the line, and shallow
@@ -23,8 +31,28 @@
 import { HAVE_ENOUGH_DATA } from '../videoHandle'
 import { NUDGE_MAX_SEC } from './align'
 
-/** What every tile must hold before the grid plays, or plays again. */
+/**
+ * What every tile must hold before the grid plays, or plays again.
+ *
+ * A browser tile is measured against it. A phone tile holds it only once it
+ * has run dry (`TILE_BUFFER.rebufferSec`): it starts on `PHONE_START_SEC`.
+ */
 export const START_AHEAD_SEC = 5
+
+/**
+ * What a phone tile's player holds before it says ready, at its first open
+ * and after every seek: a scrub.
+ *
+ * Twice the 1 s Android's player starts on by default, and the 2 s it restarts
+ * on. The card's single player runs on those defaults and starts a scrub in
+ * 2–3.3 s on a Pixel, so four tiles holding 2 s each start within the 4 s a
+ * scrub is allowed, where holding `START_AHEAD_SEC` took them 4–6 s. A tile
+ * that runs dry while playing is the one the connection is failing. Its
+ * player says ready again on this, and the grid then waits `refillSec` more,
+ * stretched by how slowly the tile loaded this much (`refillWaitSec`), so it
+ * holds about `START_AHEAD_SEC` of video before the grid plays again.
+ */
+export const PHONE_START_SEC = 2
 
 /** A playing tile with less than this is about to run dry. */
 export const LOW_AHEAD_SEC = 0.5
@@ -148,8 +176,14 @@ export function loadsItself(tile: { src?: string }): boolean {
  * What a phone tile's player is told up front (`VideoView.native.tsx`).
  *
  * A phone's player cannot have its limit moved while it plays, so it is
- * given one, and the same rule for starting: it calls itself ready only once
- * it holds `START_AHEAD_SEC`, which is what the grid waits for.
+ * given one, and the rule for starting. On Android it calls itself ready
+ * only once it holds `startSec`, at its first open and after every seek, and
+ * `rebufferSec` once it has run dry while playing — which is what the grid
+ * waits for. The grid pauses every tile when one runs dry, and a pause makes
+ * ExoPlayer judge that tile on `startSec` again, so the grid keeps such a
+ * tile waiting for the difference after its player says ready, at the rate
+ * the tile loads (`refillWaitSec`, `refilled`). AVPlayer takes neither number
+ * and judges for itself.
  *
  * Shallower than a browser's, and nothing kept behind, because Android's
  * player keeps its buffer in the app's Java heap — 256 MB on a Pixel 10.
@@ -160,7 +194,8 @@ export function loadsItself(tile: { src?: string }): boolean {
  */
 export const TILE_BUFFER = {
   aheadSec: AHEAD_SEC,
-  startSec: START_AHEAD_SEC,
+  startSec: PHONE_START_SEC,
+  rebufferSec: START_AHEAD_SEC,
   behindSec: BEHIND_SEC,
   heapShare: 0.15
 }
@@ -270,6 +305,92 @@ const HAVE_FUTURE_DATA = 3
 /** Short of the end by this much still counts as holding everything. */
 const END_SLACK_SEC = 0.25
 
+/**
+ * The most `refillWaitSec` stretches a refill by: a tile loading slower than
+ * a third of real time is short however long the grid holds the others.
+ */
+export const REFILL_STRETCH_MAX = 3
+
+/**
+ * How much slower than real time a phone tile loaded its start buffer: the
+ * time from when it was last empty — it ran dry, or was sent to join — to
+ * its player's ready, over the `startSec` its player holds then. Below 1 for
+ * a connection faster than real time. A ready is seen up to a look late,
+ * which only lengthens the load, so the rate errs slow, never fast. 1 when
+ * there is no load to measure; at most `REFILL_STRETCH_MAX`.
+ */
+export function refillStretch(
+  emptyAtMs: number,
+  readyAtMs: number,
+  /** What its player holds when it says ready (`TILE_BUFFER.startSec`). */
+  startSec: number
+): number {
+  const loadMs = readyAtMs - emptyAtMs
+  if (startSec <= 0 || loadMs <= 0) return 1
+  return Math.min(REFILL_STRETCH_MAX, loadMs / (startSec * 1000))
+}
+
+/**
+ * How long the grid waits after a phone tile's player said ready again
+ * before it counts the tile refilled: the time to load `refillSec` of video
+ * at the rate the tile loaded its start buffer (`refillStretch`), or at the
+ * rate of its last load after a seek (`seekStretch`), whichever is faster.
+ *
+ * The load after running dry spans whatever emptied it: a Wi-Fi drop of a
+ * few seconds followed by a fast link reads as a slow load, and would hold
+ * the grid seconds longer than the link needs. A seek's load is taken on
+ * the link as it is, with no outage before it to count; a link slow all
+ * along was slow there too, so the faster of the two is still its own.
+ *
+ * Its player cannot say how much it holds, only that it holds `startSec`
+ * (`TILE_BUFFER.startSec`). Android's react-native-video reports
+ * `playableDuration` as a whole percent of the recording, about a minute's
+ * step on a long one, so the time to load the start buffer is the only
+ * measure of its connection. A tile loading at 0.6× waits `refillSec / 0.6`,
+ * so it holds about `refillSec` more video, not 0.6 of it; one loading at
+ * 3× waits a third of it. A connection that slows after the ready leaves it
+ * short: it runs dry again and refills again.
+ */
+export function refillWaitSec(
+  refillSec: number,
+  emptyAtMs: number,
+  readyAtMs: number,
+  /** What its player holds when it says ready (`TILE_BUFFER.startSec`). */
+  startSec: number,
+  /** `refillStretch` of the tile's last load after a seek, if measured. */
+  seekStretch: number = REFILL_STRETCH_MAX
+): number {
+  if (refillSec <= 0) return Math.max(0, refillSec)
+  return (
+    refillSec *
+    Math.min(refillStretch(emptyAtMs, readyAtMs, startSec), seekStretch)
+  )
+}
+
+/**
+ * Whether a tile refilling with its player ready has kept the grid waiting
+ * for its refill as long as any tile may (`LEAVE_OUT_MS`, from when the grid
+ * first found it short): its refill ends there, and the grid plays it with
+ * the rest rather than leaving out a tile whose player holds its start
+ * buffer for a wait the grid added.
+ */
+export function refillOverdue(waitingSinceMs: number, nowMs: number): boolean {
+  return nowMs - waitingSinceMs >= LEAVE_OUT_MS
+}
+
+/**
+ * Whether a phone tile that ran dry has held its player's ready long enough
+ * to have refilled: `waitSec` (`refillWaitSec`) since its player last said
+ * ready.
+ */
+export function refilled(
+  readySinceMs: number,
+  nowMs: number,
+  waitSec: number
+): boolean {
+  return nowMs - readySinceMs >= waitSec * 1000
+}
+
 /** What one tile has in hand. */
 export interface TileBuffer {
   /**
@@ -277,8 +398,10 @@ export interface TileBuffer {
    *
    * Null where the player does not say. A phone's player keeps its own
    * buffer and reports only whether it is ready to play, which on Android is
-   * set to mean "holds `START_AHEAD_SEC`" (see `VideoView.native.tsx`) and on
-   * iOS is AVPlayer's own judgement; `readyState` carries that answer.
+   * set to mean "holds `TILE_BUFFER.startSec`" at a start or after a seek
+   * (see `VideoView.native.tsx`), with the grid adding its refill for a tile
+   * that ran dry (`refilled`), and on iOS is AVPlayer's own judgement;
+   * `readyState` carries that answer.
    */
   aheadSec: number | null
   /**

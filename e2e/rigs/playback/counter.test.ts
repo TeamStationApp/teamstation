@@ -5,6 +5,8 @@ import { describe, it } from 'mocha'
 import {
   captureWindowMs,
   cleanReadings,
+  countedRules,
+  COUNTER_RULES,
   type CounterReading,
   endsWithinReadings,
   firstShowing,
@@ -364,6 +366,31 @@ describe('playback probe: counter misreads', function () {
       takeEndRules(apart([1, 2, 3, 4, 5, 6], 1000), 0, 6000).minReadable,
       4
     )
+  })
+
+  it("asks a filmed scrub's screenshots for two readings at least, so one cannot pass", function () {
+    assert.equal(countedRules(6).minReadable, COUNTER_RULES.minReadable)
+    assert.equal(countedRules(3).minReadable, 3)
+    assert.equal(countedRules(1).minReadable, 2)
+    assert.equal(countedRules(0).minReadable, 2)
+    // One reading, from a slow screenshot call: no repeat, no rate, and
+    // not a pass.
+    const one = judgeCounter([{ atMs: 0, frame: 120 }], countedRules(1), 60, {
+      cleaned: true
+    })
+    assert.equal(one.pass, false)
+    assert.deepEqual(one.reasons, ['only 1 readable counter samples'])
+    // Two that move on at real speed pass.
+    const two = judgeCounter(
+      [
+        { atMs: 0, frame: 120 },
+        { atMs: 1000, frame: 180 }
+      ],
+      countedRules(2),
+      60,
+      { cleaned: true }
+    )
+    assert.equal(two.pass, true)
   })
 
   it('fails a crawl through the whole play window that reaches real speed only after it', function () {
