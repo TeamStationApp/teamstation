@@ -732,8 +732,9 @@ const getStyles = cacheStyles((theme: Theme) =>
     },
     boxColumn: {
       flex: 1,
-      // Or the wider of the two tables spills over the other.
-      overflow: 'hidden',
+      // Nothing here is cut: with Reduce Motion on a table that goes fades
+      // where it stood, past the column's new end. The figures scroll, so
+      // neither table spills over the other.
       // Zero basis in a row measures the width, which is what is wanted here:
       // two even columns, away on the left and home on the right, the same way
       // round as the card above them.

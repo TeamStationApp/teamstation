@@ -764,6 +764,14 @@ describe('the Plays tab stream, live', function () {
     expect(coming).length(2)
     expect(coming[0].textContent).match(/ batting, \d-\d, /)
     expect(coming[1].contains(added)).equals(true)
+    // Neither the pitches' box nor the half's cuts one that goes: each takes
+    // its new height at once.
+    for (
+      let node: Element | null = added;
+      node != null;
+      node = node.parentElement
+    )
+      expect(getComputedStyle(node).overflowY).not.equals('hidden')
     // Stored, its result pill comes after its line was drawn: it fades in.
     await send(change(editsBetween(games.pitched, games.stored)))
     const pill = line(shown()).querySelector<HTMLElement>(
@@ -1296,6 +1304,10 @@ describe('the Plays tab stream, reopened and ended', function () {
     const last = testIds('plays-half-').at(-1)!.slice(11)
     await become(reopened(final), 'inProgress')
     expect(told).deep.equals([])
+    // The half, already as short as it will be, does not cut what it loses.
+    expect(getComputedStyle(byId(`plays-half-${last}`)!).overflowY).not.equals(
+      'hidden'
+    )
     await settle(200)
     expect(byId(`plays-summary-${last}`)).equals(null)
     await become(emptied(final))

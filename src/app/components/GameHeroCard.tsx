@@ -17,8 +17,9 @@ import {
   type HeroReplayButtonProps
 } from './HeroReplayButton'
 import { LivePill } from './LivePill'
+import { MovedReveal } from './MovedReveal'
 import { MovedView } from './MovedView'
-import { EASE_OUT, useMovedTransition } from './presenceMotion'
+import { EASE_OUT } from './presenceMotion'
 import { Reveal } from './Reveal'
 import { SettingsGear } from './SettingsGear'
 import { TeamEmblem } from './TeamEmblem'
@@ -197,8 +198,6 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
   const counted =
     teamStats != null && (teamStats.away != null || teamStats.home != null)
   const acts = actions != null
-  const actionsMoved = useMovedTransition(String(counted))
-  const replayMoved = useMovedTransition(`${counted} ${acts}`)
 
   const plain = compact || posterUrl == null || posterUrl === ''
   // The score rows, the stats line and the actions row each end in the card's
@@ -214,13 +213,13 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
           </>
         )}
       </Reveal>
-      <Reveal shown={acts} layout={actionsMoved}>
+      <MovedReveal shown={acts} arrangement={String(counted)}>
         {actions}
-      </Reveal>
-      <Reveal
+      </MovedReveal>
+      <MovedReveal
         testID="game-hero-replay-row"
         shown={replay != null}
-        layout={replayMoved}
+        arrangement={`${counted} ${acts}`}
         style={[
           styles.replayRow,
           !plain && !counted && !acts && styles.replayRowAlone
@@ -233,7 +232,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
             </View>
           </CrossFade>
         )}
-      </Reveal>
+      </MovedReveal>
     </>
   )
 

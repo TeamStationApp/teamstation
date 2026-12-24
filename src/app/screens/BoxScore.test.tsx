@@ -1207,9 +1207,18 @@ describe('the box score of a game that is reopened and ended', function () {
     expect(container.querySelector('[data-testid="frozen-names"]')).equals(null)
   })
 
-  it('with Reduce Motion on only fades', async function () {
-    const container = await show(counted, everyone, {}, true)
-    await show(counted, nobody)
+  it('with Reduce Motion on only fades, side by side too, where no column cuts a table that goes', async function () {
+    const container = await show(counted, everyone, { sideBySide: true }, true)
+    await show(counted, nobody, { sideBySide: true })
+    for (const name of ['Alex L', 'Casey M', 'Blair', 'Drew'])
+      for (
+        let node = frozen(container, name)[0]
+          .closest('[data-testid="frozen-names"]')!
+          .closest('[aria-hidden="true"]')!;
+        node !== container;
+        node = node.parentElement!
+      )
+        expect(getComputedStyle(node).overflowY, name).not.equals('hidden')
     for (const node of container.querySelectorAll<HTMLElement>('*'))
       if (node.style.height !== '' && node.style.overflow === 'hidden')
         expect(node.style.height).equals('auto')

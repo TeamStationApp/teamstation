@@ -269,7 +269,9 @@ describe('GameHeroCard', function () {
           '[data-testid="event-hero"]'
         )!
         const children = Array.from(card.children)
-        const outer = children[children.length - 1] as HTMLElement
+        // In the view that moves it with Reduce Motion on.
+        const outer = children[children.length - 1]
+          .firstElementChild as HTMLElement
         expect(outer.getAttribute('data-testid')).equals('game-hero-replay-row')
         expect(
           children[children.length - 2].querySelector(
@@ -653,30 +655,30 @@ describe('GameHeroCard', function () {
           '',
           'auto'
         ])
-      // The Live / Replay row, which both changes above it move, carries its
-      // own transition in the render that moves it.
-      expect(reactProp(found('game-hero-replay-row')!, 'layout')).not.equals(
-        undefined
-      )
       await wait(300)
       expect(found('game-hero-replay-row')!.textContent).equals('Live')
-      await show({ ...none })
-      expect(reactProp(found('game-hero-replay-row')!, 'layout')).equals(
-        undefined
+    })
+
+    it('with Reduce Motion on draws Live / Replay where it was as it fades out, when the stats above it go', async function () {
+      const none = { ...open, teamStats: { away: null, home: null } }
+      const statsGoing = (): boolean =>
+        [...host!.querySelectorAll('[aria-hidden="true"]')].some(node =>
+          node.textContent!.includes('7 H')
+        )
+      // The stats stand 60 px above the rows under them, until they go.
+      Object.defineProperty(
+        window.HTMLElement.prototype,
+        'getBoundingClientRect',
+        {
+          configurable: true,
+          value: () => new window.DOMRect(0, statsGoing() ? 100 : 160, 9, 9)
+        }
       )
+      await show(open, true)
+      const row = found('game-hero-replay-row')!.parentElement!
+      expect(row.style.transform).not.includes('px')
+      await show(none)
+      expect(row.style.transform).includes('translateY(60px)')
     })
   })
 })
-
-/** What the nearest component above `node` with a `layout` slot was given. */
-function reactProp(node: Element, name: string): unknown {
-  interface Fiber {
-    memoizedProps: Record<string, unknown> | null
-    return: Fiber | null
-  }
-  const key = Object.keys(node).find(each => each.startsWith('__reactFiber'))!
-  let fiber: Fiber | null = (node as unknown as Record<string, Fiber>)[key]
-  while (fiber != null && !(name in (fiber.memoizedProps ?? {})))
-    fiber = fiber.return
-  return fiber?.memoizedProps?.[name]
-}

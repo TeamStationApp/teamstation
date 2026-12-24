@@ -43,8 +43,9 @@ import { CrossFade } from '../components/CrossFade'
 import { SIZE } from '../components/easedSize'
 import { Emblem } from '../components/Emblem'
 import { fromFirstFrame } from '../components/fromFirstFrame'
+import { MovedReveal } from '../components/MovedReveal'
 import { PersonEmblem } from '../components/PersonEmblem'
-import { EASE_OUT, useMovedTransition } from '../components/presenceMotion'
+import { EASE_OUT } from '../components/presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from '../components/Reveal'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, plural, sprintf } from '../locales/strings'
@@ -332,18 +333,17 @@ function Place(props: {
   children: React.ReactNode
 }): React.ReactElement {
   const ease = useContext(ContentEase)
-  const layout = useMovedTransition(props.above)
   return (
-    <Reveal
+    <MovedReveal
       shown={props.shown}
-      layout={layout}
+      arrangement={props.above}
       onGone={props.onGone}
       onShrink={(height, ms) => {
         if (ms > 0) ease?.(-height, ms)
       }}
     >
       {props.children}
-    </Reveal>
+    </MovedReveal>
   )
 }
 
@@ -918,7 +918,9 @@ function Disclosure(props: {
     else ease?.(-full * now, SHUT_MS)
   }, [props.open, reduced, progress, height, ease])
   return (
-    <Animated.View style={[{ overflow: 'hidden' }, style]}>
+    // With Reduce Motion on, it takes its height at once and cuts nothing: a
+    // pitch that goes fades where it stood, past its new end.
+    <Animated.View style={[!reduced && { overflow: 'hidden' }, style]}>
       <View
         style={!there && APART}
         onLayout={event => {
@@ -1479,14 +1481,17 @@ const getStyles = cacheStyles((theme: Theme) =>
       fontSize: theme.rem(1),
       textAlign: 'center'
     },
+    // Nothing is cut: with Reduce Motion on a line that goes fades where it
+    // stood, past the card's new end. The header rounds its own corners.
     half: {
       borderWidth: 1,
       borderColor: theme.defaultBorderColor,
       borderRadius: theme.rem(theme.radiusRem),
-      backgroundColor: theme.cardBackgroundColor,
-      overflow: 'hidden'
+      backgroundColor: theme.cardBackgroundColor
     },
     halfHeader: {
+      borderTopLeftRadius: theme.rem(theme.radiusRem) - 1,
+      borderTopRightRadius: theme.rem(theme.radiusRem) - 1,
       paddingHorizontal: theme.rem(theme.cardContentInsetRem),
       paddingVertical: theme.rem(theme.spaceSmRem),
       backgroundColor: theme.playsHalfBackground
