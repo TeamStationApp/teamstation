@@ -5,6 +5,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import {
   apiAs,
   bodyText,
@@ -37,8 +38,8 @@ const SPEC_ID = ['app-shell', 'home', 'cards'].join('/')
 /** Each control named `title`, with the words in it. */
 async function controls(session: WebSession, title: string): Promise<string[]> {
   return (
-    await session.page.evaluate(
-      name =>
+    await session.web.evaluate(
+      (name: string) =>
         [...document.querySelectorAll('[role="button"]')]
           .filter(node => node.getAttribute('aria-label') === name)
           .map(node => node.textContent),
@@ -129,7 +130,7 @@ async function guardianHome(ctx: HarnessContext): Promise<void> {
     css: '[aria-label="Alfonso Soriano"]',
     timeout: 15000
   })
-  await guardian.page.waitForSelector('[aria-label="Filter videos"]', {
+  await waitForCss(guardian, '[aria-label="Filter videos"]', {
     timeout: 20000
   })
   const opened = where(guardian)
@@ -176,10 +177,10 @@ async function guardianHome(ctx: HarnessContext): Promise<void> {
 
   // Settings from Home: how he bats and throws, nothing about a team.
   await tap(guardian, 'Player settings')
-  await guardian.page.waitForSelector('[aria-label="Bats Switch"]', {
+  await waitForCss(guardian, '[aria-label="Bats Switch"]', {
     timeout: 20000
   })
-  const form = await guardian.page.evaluate(() => ({
+  const form = await guardian.web.evaluate(() => ({
     jersey: document.querySelectorAll('input[aria-label="Jersey number"]')
       .length,
     positions: document.querySelectorAll('[aria-label^="Player position "]')

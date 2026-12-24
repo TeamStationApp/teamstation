@@ -4,8 +4,10 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 
 import { ROOT } from '../../core/manifest'
+import { isWaitTimeout } from '../../core/masonPage'
 import { eventually } from '../../core/readback'
 import type { HarnessContext, WebSession } from '../../core/spec'
+import { exists, waitForCss, type Web } from '../../core/webReads'
 import {
   NAVIGATION,
   outOfView,
@@ -18,8 +20,9 @@ import {
 /**
  * The web steps of the creation and sign-up scenarios (`app-shell/creation/*`,
  * `app-shell/onboarding/sign-up`): every tap and keystroke goes through
- * maestro-d; the page is only read, to wait for what it shows and to measure
- * it. The values these steps work out are `creationLogic.ts`'s.
+ * Mason; the page is only read, to wait for what it shows and to measure it,
+ * through the session's `web`, so the steps work on any Mason browser. The
+ * values these steps work out are `creationLogic.ts`'s.
  */
 
 export const DESKTOP = { width: 1440, height: 1000 }
@@ -33,15 +36,15 @@ export function originOf(ctx: HarnessContext): string {
 /** Opens `path` on the stack in `web`. */
 export async function open(
   ctx: HarnessContext,
-  web: WebSession,
+  web: Web,
   path: string
 ): Promise<void> {
   await web.m.openLink({ link: `${originOf(ctx)}${path}` })
 }
 
 /** Opens the page `web` is on again, as a reload. */
-export async function reload(web: WebSession): Promise<void> {
-  await web.m.openLink({ link: web.page.url() })
+export async function reload(web: Web): Promise<void> {
+  await web.m.openLink({ link: await web.web.url() })
 }
 
 /** Opens Home and signs `role` in through the real password form. */
@@ -59,12 +62,12 @@ export async function signedIn(
 
 /** Waits for the page to show `value`, in any case. */
 export async function waitText(
-  web: WebSession,
+  web: Web,
   value: string,
   timeout = 20000
 ): Promise<void> {
-  await web.page
-    .waitForFunction(
+  try {
+    await web.web.waitFor(
       (wanted: string) =>
         // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- Sucrase would compile `??` to a helper the page does not have.
         (document.body.textContent != null ? document.body.textContent : '')
@@ -73,9 +76,12 @@ export async function waitText(
       { timeout },
       value
     )
-    .catch(async (error: unknown) => {
-      expect.fail(`The page never showed "${value}": ${String(error)}`)
-    })
+  } catch (error) {
+    // Only a wait that ran out on a page that answers is a check that failed;
+    // a read that broke is the test breaking, as it came.
+    if (!isWaitTimeout(error) || error.lastError !== undefined) throw error
+    expect.fail(`The page never showed "${value}": ${String(error)}`)
+  }
 }
 
 /** An answer's JSON; an answer that is not JSON fails the scenario. */
@@ -89,16 +95,16 @@ function parsedAnswer(path: string, text: string): any {
 
 /** Waits until an element matches `css`. */
 export async function present(
-  web: WebSession,
+  web: Web,
   css: string,
   timeout = 20000
 ): Promise<void> {
-  await web.page.waitForSelector(css, { timeout })
+  await waitForCss(web, css, { timeout })
 }
 
 /** Whether an element matches `css` now. */
-export async function has(web: WebSession, css: string): Promise<boolean> {
-  return (await web.page.$(css)) != null
+export async function has(web: Web, css: string): Promise<boolean> {
+  return await exists(web, css)
 }
 
 /** The CSS of a value as a quoted attribute value. */
@@ -121,48 +127,45 @@ const UNCOVERED =
  * words where it has none, among the buttons no covered scene holds, on the
  * top scene where it holds one.
  */
-export async function press(web: WebSession, label: string): Promise<void> {
-  const named = await web.page
-    .waitForFunction(
-      (wanted: string) => {
-        const buttons = [
-          ...document.querySelectorAll<HTMLElement>('[role="button"]')
-        ].filter(node => {
-          if (node.getAttribute('aria-disabled') === 'true') return false
-          // Not inside a covered scene, at any depth.
-          for (
-            let scene = node.closest('[data-scene-role]');
-            scene != null;
-            scene =
-              scene.parentElement != null
-                ? scene.parentElement.closest('[data-scene-role]')
-                : null
-          ) {
-            const role = scene.getAttribute('data-scene-role')
-            if (role !== 'top' && role !== 'incoming') return false
-          }
-          return true
-        })
-        if (buttons.some(node => node.getAttribute('aria-label') === wanted))
-          return 'label'
-        if (
-          buttons.some(
-            node =>
-              !node.hasAttribute('aria-label') &&
-              // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- Sucrase would compile `??` to a helper the page does not have.
-              (node.textContent != null ? node.textContent : '').trim() ===
-                wanted
-          )
+export async function press(web: Web, label: string): Promise<void> {
+  const named = await web.web.waitFor(
+    (wanted: string) => {
+      const buttons = [
+        ...document.querySelectorAll<HTMLElement>('[role="button"]')
+      ].filter(node => {
+        if (node.getAttribute('aria-disabled') === 'true') return false
+        // Not inside a covered scene, at any depth.
+        for (
+          let scene = node.closest('[data-scene-role]');
+          scene != null;
+          scene =
+            scene.parentElement != null
+              ? scene.parentElement.closest('[data-scene-role]')
+              : null
+        ) {
+          const role = scene.getAttribute('data-scene-role')
+          if (role !== 'top' && role !== 'incoming') return false
+        }
+        return true
+      })
+      if (buttons.some(node => node.getAttribute('aria-label') === wanted))
+        return 'label'
+      if (
+        buttons.some(
+          node =>
+            !node.hasAttribute('aria-label') &&
+            // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- Sucrase would compile `??` to a helper the page does not have.
+            (node.textContent != null ? node.textContent : '').trim() === wanted
         )
-          return 'text'
-        return false
-      },
-      { timeout: 20000 },
-      label
-    )
-    .then(async handle => (await handle.jsonValue()) as 'label' | 'text')
+      )
+        return 'text'
+      return false
+    },
+    { timeout: 20000 },
+    label
+  )
   if (named === 'text') {
-    // With a role, maestro-d matches the whole accessible name exactly and
+    // With a role, Mason matches the whole accessible name exactly and
     // never as a pattern, so the words go as they are.
     await web.m.tapOn({ text: label, role: 'button', timeout: 15000 })
     return
@@ -175,9 +178,18 @@ export async function press(web: WebSession, label: string): Promise<void> {
   })
 }
 
+/** What the field matching `css` holds now. */
+async function fieldValue(web: Web, css: string): Promise<string> {
+  return await web.web.evaluate(
+    (selector: string) =>
+      document.querySelector<HTMLInputElement>(selector)!.value,
+    css
+  )
+}
+
 /** Replaces what the field labelled `label` holds with `value`. */
 export async function fill(
-  web: WebSession,
+  web: Web,
   label: string,
   value: string
 ): Promise<void> {
@@ -186,10 +198,7 @@ export async function fill(
   await present(web, bare)
   const selector = (await has(web, top)) ? top : bare
   await web.m.tapOn({ css: selector, timeout: 15000 })
-  const held = await web.page.$eval(
-    selector,
-    node => (node as HTMLInputElement).value
-  )
+  const held = await fieldValue(web, selector)
   if (held !== '') {
     // The app's own clear control, which every text field draws while it
     // holds something.
@@ -200,9 +209,7 @@ export async function fill(
   }
   await web.m.inputText({ text: value, css: selector })
   await eventually(async () => {
-    expect(
-      await web.page.$eval(selector, node => (node as HTMLInputElement).value)
-    ).equals(value)
+    expect(await fieldValue(web, selector)).equals(value)
   })
 }
 
@@ -210,7 +217,7 @@ export async function fill(
  * Sets the place of the group being created or edited to the stand-in's
  * city from its location row, and saves it.
  */
-export async function chooseStandInCity(web: WebSession): Promise<void> {
+export async function chooseStandInCity(web: Web): Promise<void> {
   await press(web, 'Location not set, Add a city')
   await present(web, 'input[aria-label="City"]')
   await fill(web, 'City', STAND_IN_CITY.slice(0, 3).toLowerCase())
@@ -226,22 +233,21 @@ export const PHOTO_INPUT =
 
 /**
  * Taps the control that opens the web photo picker (`tap`) and gives `file`
- * to the input it adds. Headless Chromium cancels a file chooser nobody
- * intercepts, and the picker drops its input on cancel, so the page's
- * chooser is intercepted first, as the legacy proofs' `waitForFileChooser`
- * did; maestro-d then sets the file on the input.
+ * to the input it adds, which takes one file. Mason holds open the chooser
+ * the tap opens, so the input stays in the page for `uploadFile` to fill.
  */
 export async function pickPhotoFile(
-  web: WebSession,
+  web: Web,
   tap: () => Promise<void>,
   file: string
 ): Promise<void> {
-  const opened = web.page.waitForFileChooser({ timeout: 20000 })
-  // A round trip on the same connection, so the interception is on before
-  // the tap.
-  await web.page.evaluate(() => true)
-  const [chooser] = await Promise.all([opened, tap()])
-  expect(chooser.isMultiple(), 'the photo chooser takes one file').equals(false)
+  await tap()
+  await present(web, PHOTO_INPUT)
+  const multiple = await web.web.evaluate(
+    (css: string) => document.querySelector<HTMLInputElement>(css)!.multiple,
+    PHOTO_INPUT
+  )
+  expect(multiple, 'the photo chooser takes several files').equals(false)
   await web.m.uploadFile({ css: PHOTO_INPUT, path: file, timeout: 15000 })
 }
 
@@ -251,7 +257,7 @@ export async function pickPhotoFile(
  */
 export async function choosePhoto(
   ctx: HarnessContext,
-  web: WebSession
+  web: Web
 ): Promise<void> {
   const file = join(ctx.runDir, 'group-photo.png')
   writeFileSync(
@@ -270,8 +276,8 @@ export async function choosePhoto(
 }
 
 /** The navigation's four boxes, each in the window. */
-export async function navigationBoxes(web: WebSession): Promise<Rect[]> {
-  const read = await web.page.evaluate((selectors: string[]) => {
+export async function navigationBoxes(web: Web): Promise<Rect[]> {
+  const read = await web.web.evaluate((selectors: string[]) => {
     return {
       width: innerWidth,
       height: innerHeight,
@@ -293,8 +299,8 @@ export async function navigationBoxes(web: WebSession): Promise<Rect[]> {
 }
 
 /** An API answer read with the page's own session, as the page would. */
-export async function pageJson(web: WebSession, path: string): Promise<any> {
-  const answer = await web.page.evaluate(async (wanted: string) => {
+export async function pageJson(web: Web, path: string): Promise<any> {
+  const answer = await web.web.evaluate(async (wanted: string) => {
     const reply = await fetch(wanted, { credentials: 'include' })
     return { status: reply.status, text: await reply.text() }
   }, path)

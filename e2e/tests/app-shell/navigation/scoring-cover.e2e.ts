@@ -2,6 +2,7 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import { falling, of, rising } from '../../../rigs/app-shell/stackMotionLogic'
 import {
   measure,
@@ -68,16 +69,15 @@ export default defineHarness({
       const session = await navigationWindow(ctx, ids.readerRole, {
         gate: true
       })
-      const { page } = session
       try {
         await session.m.openLink({ link: `${originOf(ctx)}/games/${ids.game}` })
-        await settle(page, ids.visitorsName)
+        await settle(session, ids.visitorsName)
         // Score is the game hero's action for an assigned scorekeeper.
         await tapText(session, 'Score')
-        await settle(page, 'Full game scoring')
+        await settle(session, 'Full game scoring')
         const cover = await measure(
           ctx,
-          page,
+          session,
           'W4 cover up',
           SCENES,
           async () => {
@@ -89,7 +89,7 @@ export default defineHarness({
             // While held: the navbar is under the cover, and the header is
             // over the game and under the cover.
             check: async held =>
-              await held.evaluate(() => {
+              await held.web.evaluate(() => {
                 const inside = (x: number, y: number): boolean => {
                   const hit = document.elementFromPoint(x, y)
                   const rising = document.querySelector(
@@ -111,7 +111,7 @@ export default defineHarness({
               })
           }
         )
-        await page.waitForSelector('[aria-label="Open scoring menu"]', {
+        await waitForCss(session, '[aria-label="Open scoring menu"]', {
           timeout: 15000
         })
         const rise = of(cover, 'incoming').map(s => s.y)
@@ -123,7 +123,7 @@ export default defineHarness({
         await tapCss(session, '[aria-label="Open scoring menu"]')
         const down = await measure(
           ctx,
-          page,
+          session,
           'W4 cover down',
           SCENES,
           async () => {
@@ -133,7 +133,7 @@ export default defineHarness({
         )
         const fall = of(down, 'outgoing').map(s => s.y)
         expect(fall.length > 2 && rising(fall), 'W4 cover falls').equals(true)
-        await settle(page, ids.visitorsName)
+        await settle(session, ids.visitorsName)
         await ctx.checkpoint('cover-down', {
           expect: [{ text: 'Open scoring menu', absent: true }]
         })

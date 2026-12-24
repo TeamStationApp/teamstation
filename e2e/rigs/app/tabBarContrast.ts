@@ -1,13 +1,21 @@
 import assert from 'node:assert/strict'
 
 import { tsBallpark } from '../../../src/app/theme/tsBallpark'
-import type { BrowserPage } from '../../core/browserCdp'
+import { MEDIA_FEATURES_GAP, pageFor } from '../../core/masonGap'
+import type { WebSession } from '../../core/spec'
 
 // The phone bars' paint checks (navigationPaint and its assertions) are pure
 // and live in tabBarLogic.ts; this file keeps the web driver.
 
-/** Chromium exposes its transparency preference and material styles on the mounted page. */
-export async function verifyWebTransparency(page: BrowserPage): Promise<void> {
+/**
+ * Chromium exposes its transparency preference and material styles on the
+ * mounted page. Every read here follows the emulated preference, which Mason
+ * cannot set yet (`MEDIA_FEATURES_GAP`).
+ */
+export async function verifyWebTransparency(
+  web: Pick<WebSession, 'page'>
+): Promise<void> {
+  const page = pageFor(web, MEDIA_FEATURES_GAP)
   const session = await page.createCDPSession()
   const root = await page.waitForSelector('[data-testid="tab-bar-capsule"]')
   assert(root != null)

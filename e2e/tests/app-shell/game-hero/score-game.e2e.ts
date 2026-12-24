@@ -31,7 +31,7 @@ async function scoreOnHero(
         link: `${originOf(ctx)}/games/${world.ids.scheduledGame}`
       })
       await session.m.assertVisible({ text: 'Box score', timeout: 20000 })
-      const pills = (await sectionPills(session.page)).filter(pill =>
+      const pills = (await sectionPills(session)).filter(pill =>
         PILLS.includes(pill.label)
       )
       await ctx.checkpoint(`${role}-${window.name}`, {
@@ -41,7 +41,7 @@ async function scoreOnHero(
             : [{ text: '^Score$', absent: true }, { text: 'Box score' }],
         readBack: async () => {
           // The web has no music and records nothing, so no DJ or Record.
-          const row = await measureRow(session.page)
+          const row = await measureRow(session)
           expect(row?.buttons.map(button => button.label) ?? []).deep.equals(
             wanted
           )
@@ -51,7 +51,7 @@ async function scoreOnHero(
           )
           if (role === 'scorer') {
             // Score sits on the hero, above the pills.
-            const score = await actionTop(session.page, 'Score')
+            const score = await actionTop(session, 'Score')
             expect(score, 'Score on the hero').not.equals(undefined)
             expect(score!).lessThan(pills[0].top)
           }

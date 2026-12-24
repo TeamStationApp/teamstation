@@ -98,7 +98,7 @@ async function openAs(
   return {
     m: session.m,
     read: async () => {
-      const row = await measureRow(session.page)
+      const row = await measureRow(session)
       return {
         labels: row?.buttons.map(button => button.label) ?? [],
         width: row?.buttons[0]?.width,
@@ -251,12 +251,12 @@ export default defineHarness({
       // A songkeeper's DJ and a videographer's Record are the apps': the
       // web is offered neither, so those two see no actions here.
       for (const role of ['scorer', 'coach', 'songkeeper', 'videographer']) {
-        await check(ctx, world, role, phone, async (page, reading) => {
+        await check(ctx, world, role, phone, async (hero, reading) => {
           const labels = wanted(world, role)
           if (labels.length !== 1) return
           // One action is the width it has among all of them, centred.
           expect(reading.problems(labels, all.width)).deep.equals([])
-          await follow(ctx, page, labels[0])
+          await follow(ctx, hero, labels[0])
         })
       }
     },
@@ -274,16 +274,15 @@ export default defineHarness({
           link: `${originOf(ctx)}/games/${world.ids.scheduledGame}`
         })
         await session.m.assertVisible({ text: '^Score$', timeout: 20000 })
-        await session.page.evaluate('document.fonts.ready.then(() => true)')
+        await session.web.evaluate(async () => {
+          await document.fonts.ready
+        })
         for (const width of SWEEP_WIDTHS) {
           await session.resize({ width, height: PHONE.size.height })
           let problems: string[] = []
           await eventually(async () => {
-            const { innerWidth, pills } = await measurePills(
-              session.page,
-              labels
-            )
-            const row = await measureRow(session.page)
+            const { innerWidth, pills } = await measurePills(session, labels)
+            const row = await measureRow(session)
             problems = [
               ...(innerWidth === width
                 ? []
@@ -305,7 +304,7 @@ export default defineHarness({
         await session.m.tapOn({ text: '^Coach$' })
         await session.m.assertVisible({ text: 'Roster', timeout: 20000 })
         await waitForPath(
-          session.page,
+          session,
           path => path.includes(`/games/${world.ids.scheduledGame}/coach/`),
           'Coach Game'
         )
@@ -313,7 +312,7 @@ export default defineHarness({
           script: 'history.back(); return true'
         })
         await session.m.tapOn({ text: '^Score$', timeout: 20000 })
-        await waitForText(session.page, 'Full game scoring')
+        await waitForText(session, 'Full game scoring')
         await ctx.checkpoint('score-after-sweep', {
           expect: [{ text: 'Full game scoring' }]
         })

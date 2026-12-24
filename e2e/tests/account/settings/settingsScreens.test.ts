@@ -4,7 +4,7 @@ import { describe, it } from 'mocha'
 import { isWaitTimeout } from '../../../core/masonPage'
 import { isAssertion } from '../../../core/result'
 import type { HarnessContext } from '../../../core/spec'
-import { type FakeWeb, fakeWeb } from '../../../rigs/umpires/web.test'
+import { type FakeWeb, fakeWeb, here } from '../../../rigs/umpires/web.test'
 import {
   api,
   CANCEL_BLUE,
@@ -26,8 +26,7 @@ import {
   openSettings,
   PHONE,
   tap,
-  waitForCss,
-  type Web
+  waitForCss
 } from './settingsScreens'
 
 /** How many `evalBrowserScript` calls `web` has recorded. */
@@ -74,42 +73,6 @@ function draw(
   const node = web.dom.window.document.querySelector(css)!
   const rect: Partial<DOMRect> = { x: 0, y: 0, ...box }
   node.getBoundingClientRect = () => rect as DOMRect
-}
-
-/**
- * `web`, with each function sent to the page called here on the same DOM
- * instead of from its source: a mistake in one throws where it is written,
- * and coverage counts its lines. A wait takes one poll.
- */
-function here(web: FakeWeb): Web {
-  const { document, getComputedStyle } = web.dom.window
-  const page = { document, getComputedStyle }
-  const run = (fn: (...args: any[]) => any, args: unknown[]): any => {
-    const saved = Object.keys(page).map(
-      name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const
-    )
-    for (const [name, value] of Object.entries(page))
-      Object.defineProperty(globalThis, name, { value, configurable: true })
-    try {
-      return fn(...args)
-    } finally {
-      for (const [name, before] of saved)
-        if (before === undefined) Reflect.deleteProperty(globalThis, name)
-        else Object.defineProperty(globalThis, name, before)
-    }
-  }
-  return {
-    m: web.m,
-    web: {
-      ...web.web,
-      evaluate: async (fn, ...args) => run(fn, args),
-      waitFor: async (fn, _options, ...args) => {
-        const value = run(fn, args)
-        if (value !== true) throw new Error('not yet')
-        return value
-      }
-    }
-  }
 }
 
 describe('the settings screens rig', function () {

@@ -3,8 +3,10 @@ import { join } from 'node:path'
 
 import type { FixtureManifest } from '../../core/fixtures'
 import { ROOT } from '../../core/manifest'
+import { FRAME_SCRIPT_GAP, pageFor } from '../../core/masonGap'
 import { readJson } from '../../core/readback'
 import type { HarnessContext, WebSession } from '../../core/spec'
+import { waitForCss } from '../../core/webReads'
 import { scriptLiteral } from '../pageScript'
 import { tapPoint } from '../tapPoint'
 import { jsonAnswer, keyedVenue, type VenueRead } from './mapFramesLogic'
@@ -14,8 +16,10 @@ import { jsonAnswer, keyedVenue, type VenueRead } from './mapFramesLogic'
  * Content-Security-Policy: the map-venue world, its owner signed in on a
  * phone-sized page, and what lies outside the stack (Google's script, the
  * map tiles, a frame that will not start) answered by maestro-d's network
- * mocks. A map draws in a sandboxed frame the page cannot reach into, so
- * what is in it is read through `src/test/mapFrameProbe.ts`.
+ * mocks. The page itself is read through the session's `web`. A map draws
+ * in a sandboxed frame of an opaque origin, which no script of the page can
+ * enter, so what is in it is read through `src/test/mapFrameProbe.ts` over
+ * the puppeteer page, and is Blocked on mason#118 on a mesh browser.
  */
 
 /** Google's Maps JavaScript API, wherever the page asks for it. */
@@ -49,7 +53,6 @@ export interface MapRun {
   ctx: HarnessContext
   session: WebSession
   m: WebSession['m']
-  page: WebSession['page']
   origin: string
   world: FixtureManifest
   /** The owner's API token, for reading back what the page saved. */
@@ -64,7 +67,7 @@ export interface MapRun {
 export async function openMaps(ctx: HarnessContext): Promise<MapRun> {
   const world = await ctx.fixture('map-venue')
   const session = await ctx.browser({ width: 390, height: 844 })
-  const { m, page } = session
+  const { m } = session
   const origin = ctx.stack.origin
   // From the checkout, wherever the runner's working directory is.
   const stub = readFileSync(
@@ -132,7 +135,6 @@ export async function openMaps(ctx: HarnessContext): Promise<MapRun> {
     ctx,
     session,
     m,
-    page,
     origin,
     world,
     headers: { authorization: `Bearer ${token}` },
@@ -171,7 +173,7 @@ export async function keyVenue(run: MapRun): Promise<void> {
 
 /** Waits for text anywhere in the page. */
 export async function waitText(run: MapRun, text: string): Promise<void> {
-  await run.page.waitForFunction(
+  await run.session.web.waitFor(
     // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing, @typescript-eslint/strict-boolean-expressions -- Serialized for the page, where Sucrase's helper is not.
     (wanted: string) => (document.body.textContent || '').includes(wanted),
     { timeout: 20000 },
@@ -184,7 +186,7 @@ export async function scrollToMiddle(
   run: MapRun,
   selector: string
 ): Promise<void> {
-  await run.page.waitForSelector(selector)
+  await waitForCss(run.session, selector)
   await run.m.evalBrowserScript({
     script: `document.querySelector(${scriptLiteral(selector)}).scrollIntoView({block:'center'})`
   })
@@ -196,9 +198,10 @@ export async function pin(
 ): Promise<{ lat: number; lng: number; draggable: boolean }> {
   const { inMapFrame, waitInMapFrame } =
     await import('../../../src/test/mapFrameProbe')
-  await waitInMapFrame(run.page, STUB_PIN)
+  const page = pageFor(run.session, FRAME_SCRIPT_GAP)
+  await waitInMapFrame(page, STUB_PIN)
   return await inMapFrame(
-    run.page,
+    page,
     `(()=>{const pin=document.querySelector('[data-google-maps-stub] [data-lat]');return{lat:Number(pin.dataset.lat),lng:Number(pin.dataset.lng),draggable:pin.dataset.draggable==='true'}})()`
   )
 }
@@ -209,7 +212,10 @@ export async function tapInMapFrame(
   selector: string
 ): Promise<void> {
   const { pointInMapFrame } = await import('../../../src/test/mapFrameProbe')
-  const point = await pointInMapFrame(run.page, selector)
+  const point = await pointInMapFrame(
+    pageFor(run.session, FRAME_SCRIPT_GAP),
+    selector
+  )
   await run.m.tapOnPoint(tapPoint(point))
 }
 
@@ -217,7 +223,7 @@ export async function tapInMapFrame(
 export async function waitForAppPanel(run: MapRun): Promise<void> {
   const { MAP_FRAME_READY_MS } =
     await import('../../../src/app/components/pinMapDocument')
-  await run.page.waitForSelector(APP_PANEL, {
+  await waitForCss(run.session, APP_PANEL, {
     timeout: MAP_FRAME_READY_MS + 5000
   })
 }

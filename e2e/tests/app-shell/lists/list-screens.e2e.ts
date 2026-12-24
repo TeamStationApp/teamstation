@@ -8,8 +8,7 @@ import {
   type Scenario,
   type WebSession
 } from '../../../core/spec'
-
-type Page = WebSession['page']
+import type { Web } from '../../../core/webReads'
 
 /**
  * The list screens on a stack's own web build, with the API answered by
@@ -143,9 +142,9 @@ interface ListRun {
   listed: Listed
 }
 
-async function open(run: ListRun, path: string): Promise<Page> {
+async function open(run: ListRun, path: string): Promise<WebSession> {
   const { session, origin, listed } = run
-  const { m, page } = session
+  const { m } = session
   const json = (status: number, body: unknown): Record<string, unknown> => ({
     status,
     headers: { 'content-type': 'application/json' },
@@ -326,7 +325,7 @@ async function open(run: ListRun, path: string): Promise<Page> {
     response: json(404, { error: 'not found' })
   })
   await m.openLink({ link: origin + path })
-  return page
+  return session
 }
 
 async function until<T>(
@@ -351,8 +350,8 @@ interface Thumb {
   objectPosition: string
 }
 
-async function thumb(page: Page): Promise<Thumb | undefined> {
-  return await page.evaluate(() => {
+async function thumb(web: Web): Promise<Thumb | undefined> {
+  return await web.web.evaluate(() => {
     const row = document.querySelector('[aria-label^="Badgers"]')
     if (row === null) return undefined
     const img = row.querySelector('img')
@@ -400,9 +399,9 @@ function scenario(
 for (const size of SIZES) {
   scenario('thumbnails', size, async function (ctx, run) {
     run.listed = [GAME]
-    const page = await open(run, '/videos')
+    const session = await open(run, '/videos')
     const box = await until('the thumbnail', async () => {
-      const read = await thumb(page)
+      const read = await thumb(session)
       if (read == null || read.width < 1) return undefined
       return read
     })
@@ -436,9 +435,9 @@ for (const size of SIZES) {
         venue: null
       }
     ]
-    const page = await open(run, '/videos')
+    const session = await open(run, '/videos')
     const boxes = await until('both thumbnails', async () => {
-      return await page.evaluate(() => {
+      return await session.web.evaluate(() => {
         function read(name: string):
           | {
               width: number
@@ -499,9 +498,9 @@ for (const size of SIZES) {
 
   scenario('result-pill', size, async function (ctx, run) {
     run.listed = [GAME]
-    const page = await open(run, '/videos')
+    const session = await open(run, '/videos')
     const pill = await until('the result pill', async () => {
-      const read = await page.evaluate(() => {
+      const read = await session.web.evaluate(() => {
         const row = document.querySelector('[aria-label^="Badgers"]')
         if (row === null) return undefined
         const textOf = function (value: string): Element | undefined {
@@ -633,9 +632,9 @@ for (const size of SIZES) {
         venue: null
       }
     ]
-    const page = await open(run, '/schedule?when=all')
+    const session = await open(run, '/schedule?when=all')
     const read = await until('the schedule rows', async () => {
-      const rows = await page.evaluate(() => {
+      const rows = await session.web.evaluate(() => {
         const buttons = Array.from(document.querySelectorAll('[role="button"]'))
         const games = buttons.filter(function (node) {
           const label = node.getAttribute('aria-label')
@@ -688,7 +687,7 @@ for (const size of SIZES) {
     expect(now.liveColor).equals('rgb(210, 43, 43)')
     expect(next.text).not.includes('LIVE')
     expect(next.video).equals(false)
-    const place = await page.evaluate(() => {
+    const place = await session.web.evaluate(() => {
       const row = document.querySelector('[aria-label^="Badgers"]')
       if (row === null) return undefined
       const camera = row.querySelector('[aria-label="Video"]')
@@ -743,23 +742,23 @@ for (const size of SIZES) {
         venue: null
       }
     ]
-    const page = await open(run, '/schedule')
+    const session = await open(run, '/schedule')
     const strip = await until(
       'the schedule filter',
-      async () => await whenStrip(page)
+      async () => await whenStrip(session)
     )
     expect(strip.selected).equals('Upcoming')
     expect(strip.upcoming).lessThan(strip.past)
     expect(strip.past).lessThan(strip.all)
     const upcomingRows = await until('the upcoming row', async () => {
-      const labels = await rowLabels(page)
+      const labels = await rowLabels(session)
       if (!labels.some(label => label.includes('Rivals'))) return undefined
       return labels
     })
     expect(upcomingRows.some(label => label.includes('Badgers'))).equals(false)
-    await pressLabel(page, 'Past')
+    await pressLabel(session, 'Past')
     const pastRows = await until('the past rows', async () => {
-      const labels = await rowLabels(page)
+      const labels = await rowLabels(session)
       if (!labels.some(label => label.includes('Badgers'))) return undefined
       if (labels.some(label => label.includes('Rivals'))) return undefined
       return labels
@@ -768,7 +767,7 @@ for (const size of SIZES) {
 
     const round = await open(run, '/videos')
     await until('the videos list', async () => {
-      const ready = await round.evaluate(() => {
+      const ready = await round.web.evaluate(() => {
         const text = document.body.textContent
         if (text === null) return false
         if (!text.includes('GAME VIDEOS')) return false
@@ -793,7 +792,7 @@ for (const size of SIZES) {
     })
     await pressLabel(round, 'Videos')
     const videosAddress = await until('videos address', async () => {
-      const url = new URL(round.url())
+      const url = new URL(await round.web.url())
       if (url.pathname !== '/videos') return undefined
       return url.pathname + url.search
     })
@@ -819,9 +818,9 @@ for (const size of SIZES) {
   })
 
   scenario('box-score', size, async function (_ctx, run) {
-    const page = await open(run, '/games/gam_box?tab=boxScore')
+    const session = await open(run, '/games/gam_box?tab=boxScore')
     const text = await until('the box score', async () => {
-      const body = await page.evaluate(() => document.body.textContent)
+      const body = await session.web.evaluate(() => document.body.textContent)
       if (body == null) return undefined
       if (!body.includes('Alex L')) return undefined
       return body
@@ -834,8 +833,8 @@ for (const size of SIZES) {
   })
 
   scenario('stream-address', size, async function (_ctx, run) {
-    const page = await open(run, '/games/gam_rtmp?tab=watch')
-    await page.evaluate(() => {
+    const session = await open(run, '/games/gam_rtmp?tab=watch')
+    await session.web.evaluate(() => {
       const recorded: string[] = []
       const view = window as { __copied?: string[] }
       view.__copied = recorded
@@ -849,21 +848,21 @@ for (const size of SIZES) {
       })
     })
     await until('the other camera', async () => {
-      const text = await page.evaluate(() => document.body.textContent)
+      const text = await session.web.evaluate(() => document.body.textContent)
       if (text == null) return undefined
       if (!text.includes('Third base') || !text.includes('Dugout'))
         return undefined
       if (!text.includes('Show stream URL')) return undefined
       return true
     })
-    await page.evaluate(() => {
+    await session.web.evaluate(() => {
       const found = Array.from(
         document.querySelectorAll('[role="button"]')
       ).find(node => node.textContent === 'Show stream URL')
       if (found instanceof HTMLElement) found.click()
     })
     const before = await until('the stream address', async () => {
-      const read = await page.evaluate(address => {
+      const read = await session.web.evaluate((address: string) => {
         const text = document.body.textContent
         if (text == null) return undefined
         if (!text.includes(address)) return undefined
@@ -876,12 +875,12 @@ for (const size of SIZES) {
       return read
     })
     expect(before.count).equals(1)
-    await page.evaluate(() => {
+    await session.web.evaluate(() => {
       const found = document.querySelector('[aria-label="Copy stream URL"]')
       if (found instanceof HTMLElement) found.click()
     })
     const copied = await until('copied', async () => {
-      const read = await page.evaluate(() => {
+      const read = await session.web.evaluate(() => {
         const text = document.body.textContent
         const held = (window as { __copied?: string[] }).__copied
         if (text == null) return undefined
@@ -926,8 +925,8 @@ interface WhenStrip {
   selected: string
 }
 
-async function whenStrip(page: Page): Promise<WhenStrip | undefined> {
-  return await page.evaluate(() => {
+async function whenStrip(web: Web): Promise<WhenStrip | undefined> {
+  return await web.web.evaluate(() => {
     const tabs = Array.from(document.querySelectorAll('[role="tab"]'))
     const leftOf = function (label: string): number | undefined {
       const nodes = tabs.filter(function (item) {
@@ -957,8 +956,8 @@ async function whenStrip(page: Page): Promise<WhenStrip | undefined> {
   })
 }
 
-async function rowLabels(page: Page): Promise<string[]> {
-  return await page.evaluate(() => {
+async function rowLabels(web: Web): Promise<string[]> {
+  return await web.web.evaluate(() => {
     return Array.from(document.querySelectorAll('[role="button"]'))
       .filter(function (node) {
         // A filter pill keeps the page it left, hidden, so its rows are
@@ -976,8 +975,8 @@ async function rowLabels(page: Page): Promise<string[]> {
   })
 }
 
-async function pressLabel(page: Page, label: string): Promise<void> {
-  const clicked = await page.evaluate(name => {
+async function pressLabel(web: Web, label: string): Promise<void> {
+  const clicked = await web.web.evaluate((name: string) => {
     const found = Array.from(document.querySelectorAll('[role="tab"]')).find(
       function (node) {
         return node.getAttribute('aria-label') === name

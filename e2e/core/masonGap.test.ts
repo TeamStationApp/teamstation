@@ -1,8 +1,20 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { masonCommand, masonGap } from './masonGap'
+import { fakeWeb, meshSession } from '../rigs/umpires/web.test'
+import {
+  ACCESSIBILITY_GAP,
+  FRAME_SCRIPT_GAP,
+  masonCommand,
+  masonGap,
+  MEDIA_FEATURES_GAP,
+  NETWORK_LOG_GAP,
+  pageFor,
+  REQUEST_HOLD_GAP,
+  TAB_LOG_GAP
+} from './masonGap'
 import { BlockedError } from './result'
+import type { WebSession } from './spec'
 
 /** What `send` threw through `masonCommand`, or what it answered. */
 async function outcome(
@@ -67,5 +79,52 @@ describe('masonGap: driver-gap reasons the runner totals', function () {
       const said = await outcome(async () => await Promise.reject(error))
       expect(said, error.message).equals(error)
     }
+  })
+})
+
+describe('pageFor: the page for a read Mason cannot serve yet', function () {
+  it('answers the page of a session whose getter works', function () {
+    const page = { name: 'the puppeteer page' } as unknown as WebSession['page']
+    expect(pageFor({ page }, NETWORK_LOG_GAP)).equals(page)
+  })
+
+  it('blocks a mesh session on the gap given, not on its missing page', function () {
+    const session = meshSession(fakeWeb(''))
+    for (const gap of [NETWORK_LOG_GAP, FRAME_SCRIPT_GAP]) {
+      let said: unknown
+      try {
+        pageFor(session, gap)
+      } catch (error) {
+        said = error
+      }
+      expect(said).instanceOf(BlockedError)
+      expect((said as Error).message).equals(gap)
+    }
+  })
+
+  it('passes any other error from the getter through unchanged', function () {
+    const broken = new Error('the browser went away')
+    const session = {
+      get page(): WebSession['page'] {
+        throw broken
+      }
+    }
+    expect(() => pageFor(session, REQUEST_HOLD_GAP)).to.throw(broken)
+  })
+
+  it('names each gap by its capability and its Mason issue', function () {
+    const gaps: Array<[string, string, string]> = [
+      [NETWORK_LOG_GAP, 'browser-network-log', 'mason#77'],
+      [TAB_LOG_GAP, 'browser-network-log', 'mason#77'],
+      [REQUEST_HOLD_GAP, 'browser-request-hold', 'mason#78'],
+      [ACCESSIBILITY_GAP, 'browser-accessibility', 'mason#78'],
+      [MEDIA_FEATURES_GAP, 'browser-emulation', 'mason#79'],
+      [FRAME_SCRIPT_GAP, 'browser-frame-script', 'mason#118']
+    ]
+    for (const [gap, capability, issue] of gaps)
+      expect(gap.startsWith(`mason-gap:${capability}: ${issue}: `), gap).equals(
+        true
+      )
+    expect(new Set(gaps.map(([gap]) => gap)).size).equals(gaps.length)
   })
 })

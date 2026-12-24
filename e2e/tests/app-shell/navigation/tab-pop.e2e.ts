@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import { navTabCss } from '../../../rigs/app/navTab'
 import { verifyWebTransparency } from '../../../rigs/app/tabBarContrast'
 import { verifyWebTabLabels } from '../../../rigs/app/tabBarLayout'
@@ -13,8 +14,8 @@ import {
   labeled,
   navigationWindow,
   note,
-  type Page,
   pathOf,
+  quiet,
   settle,
   tapText,
   tapTopCss
@@ -42,37 +43,32 @@ interface Tour {
   ctx: HarnessContext
   world: FixtureManifest
   session: Awaited<ReturnType<typeof navigationWindow>>
-  page: Page
 }
 
 /** The world, and its reader on Home. */
 async function start(ctx: HarnessContext): Promise<Tour> {
   const world = await ctx.fixture('stack-transitions')
   const session = await navigationWindow(ctx, world.ids.readerRole)
-  const tour = { ctx, world, session, page: session.page }
+  const tour = { ctx, world, session }
   await session.m.openLink({ link: `${ctx.stack.origin.replace(/\/+$/, '')}/` })
-  await settle(tour.page, 'Your Home')
-  await settle(tour.page, world.ids.teamAName)
+  await settle(tour.session, 'Your Home')
+  await settle(tour.session, world.ids.teamAName)
   return tour
 }
 
 /** From a game row: the home team, its Team pill, its player. */
-async function openPlayerFromGame({
-  world,
-  session,
-  page
-}: Tour): Promise<void> {
+async function openPlayerFromGame({ world, session }: Tour): Promise<void> {
   const { ids } = world
   await tapTopCss(
     session,
     `[aria-label="${ids.visitorsName}"], [aria-label*="${ids.visitorsName}"]`
   )
-  await settle(page, ids.teamAName)
+  await settle(session, ids.teamAName)
   await tapTopCss(session, `[role="link"][aria-label="${ids.teamAName}"]`)
-  await settle(page, ids.teamAName)
+  await settle(session, ids.teamAName)
   await tapTopCss(session, '[aria-label="Team sections"] [aria-label="Team"]')
   await tapText(session, ids.playerName)
-  await settle(page, ids.playerName)
+  await settle(session, ids.playerName)
 }
 
 /** Home's team, its Schedule pill, then its player by way of the game. */
@@ -82,12 +78,12 @@ async function deepFromHome(tour: Tour): Promise<void> {
     tour.session,
     `[role="button"][aria-label^="${ids.teamAName}"]`
   )
-  await settle(tour.page, ids.teamAName)
+  await settle(tour.session, ids.teamAName)
   await tapTopCss(
     tour.session,
     '[aria-label="Team sections"] [aria-label="Schedule"]'
   )
-  await settle(tour.page, ids.visitorsName)
+  await settle(tour.session, ids.visitorsName)
   await openPlayerFromGame(tour)
 }
 
@@ -99,39 +95,44 @@ async function popped(
   text: string
 ): Promise<void> {
   await tapTopCss(tour.session, tabCss(tab))
-  await settle(tour.page, text)
-  const path = await pathOf(tour.page)
+  await settle(tour.session, text)
+  const path = await pathOf(tour.session)
   note(tour.ctx, LOG, `${tab} pathname ${path}`)
   expect(path, `${tab} pops to its root`).equals(pathname)
-  expect(await labeled(tour.page, 'Back'), `${tab} root has no Back`).equals(
+  expect(await labeled(tour.session, 'Back'), `${tab} root has no Back`).equals(
     false
   )
   await tour.ctx.checkpoint(`${tab}-root`, { expect: [{ text }] })
 }
 
 /** Real pointer input, so the pan recognizer competes with the tab press. */
-async function verifyCapsule({ session, page }: Tour): Promise<void> {
-  const { m } = session
+async function verifyCapsule({ session }: Tour): Promise<void> {
+  const { m, web } = session
   const selected = async (id: Tab): Promise<void> => {
-    await page.waitForSelector(tabCss(id) + '[aria-selected="true"]')
+    await waitForCss(session, tabCss(id) + '[aria-selected="true"]')
   }
   for (const id of TABS) {
-    const text = await page.$eval(tabCss(id), el => el.textContent)
+    const text = await web.evaluate(
+      (css: string) => document.querySelector(css)!.textContent,
+      tabCss(id)
+    )
     expect(
       text?.toLowerCase().includes(id) === true,
       id + ' has a visible label'
     ).equals(true)
     await m.tapOn({ css: tabCss(id) })
     await selected(id)
-    if (id === 'schedule') await verifyWebTabLabels(page)
+    if (id === 'schedule') await verifyWebTabLabels(session)
   }
   const slot = async (
     id: Tab
   ): Promise<{ x: number; top: number; height: number }> =>
-    await page.$eval(tabCss(id), el => {
-      const { left, top, width, height } = el.getBoundingClientRect()
+    await web.evaluate((css: string) => {
+      const { left, top, width, height } = document
+        .querySelector(css)!
+        .getBoundingClientRect()
       return { x: left + width / 2, top, height }
-    })
+    }, tabCss(id))
   for (const [offset, target] of [
     [0.5, 'search'],
     [-0.5, 'search'],
@@ -153,14 +154,18 @@ async function verifyCapsule({ session, page }: Tour): Promise<void> {
     })
     await selected(target)
     expect(
-      await page.$eval(tabCss('search'), el => el.getAttribute('aria-selected'))
+      await web.evaluate(
+        (css: string) =>
+          document.querySelector(css)!.getAttribute('aria-selected'),
+        tabCss('search')
+      )
     ).equals(String(target === 'search'))
   }
   const homeTab = tabCss('home')
   const home = await slot('home')
   // A single downward gesture from the top must compact even if it reaches the end.
   await m.scroll({ direction: 'DOWN' })
-  await page.waitForFunction(
+  await web.waitFor(
     (sel: string, full: number) => {
       const button = document.querySelector<HTMLElement>(sel)
       return (
@@ -169,18 +174,18 @@ async function verifyCapsule({ session, page }: Tour): Promise<void> {
         button.getBoundingClientRect().height < full - 3
       )
     },
-    { polling: 50, timeout: 15000 },
+    { pollMs: 50, timeout: 15000 },
     homeTab,
     home.height
   )
   await m.scroll({ direction: 'UP' })
   await m.scroll({ direction: 'UP' })
-  await page.waitForFunction(
+  await web.waitFor(
     (sel: string) => {
       const button = document.querySelector<HTMLElement>(sel)
       return button instanceof HTMLElement && button.innerText.includes('Home')
     },
-    { polling: 50, timeout: 15000 },
+    { pollMs: 50, timeout: 15000 },
     homeTab
   )
 }
@@ -221,16 +226,14 @@ export default defineHarness({
     'pop-to-root': async ctx => {
       const tour = await start(ctx)
       const { ids } = tour.world
-      const { page, session } = tour
+      const { session } = tour
       try {
         await deepFromHome(tour)
         await popped(tour, 'home', '/', 'Your Home')
         // Back from the popped root does not bring the cleared player back.
         await session.m.evalBrowserScript(BACK)
-        await page
-          .waitForNetworkIdle({ idleTime: 150, timeout: 10000 })
-          .catch(() => undefined)
-        const text = await bodyText(page)
+        await quiet()
+        const text = await bodyText(session)
         expect(text.includes(ids.playerShort), 'the player is cleared').equals(
           false
         )
@@ -239,29 +242,29 @@ export default defineHarness({
         )
         note(ctx, LOG, 'home back left the cleared player')
         await session.m.evalBrowserScript(FORWARD)
-        await settle(page, 'Your Home')
+        await settle(session, 'Your Home')
 
         await tapTopCss(session, tabCss('videos'))
-        await settle(page, 'Game videos')
+        await settle(session, 'Game videos')
         await openPlayerFromGame(tour)
         await popped(tour, 'videos', '/videos', 'Game videos')
 
         await tapTopCss(session, tabCss('schedule'))
-        await settle(page, 'Schedule')
+        await settle(session, 'Schedule')
         await openPlayerFromGame(tour)
         await popped(tour, 'schedule', '/schedule', 'Schedule')
 
         await tapTopCss(session, tabCss('search'))
-        await settle(page, 'Discover')
+        await settle(session, 'Discover')
         await fill(
           session,
           'Search leagues, seasons, teams and people',
           ids.leagueAName
         )
         await tapText(session, `Open ${ids.leagueAName}`)
-        await settle(page, ids.leagueAName)
+        await settle(session, ids.leagueAName)
         await tapText(session, `Open ${ids.seasonAName}`)
-        await settle(page, ids.seasonAName)
+        await settle(session, ids.seasonAName)
         await popped(tour, 'search', '/discover', 'Discover')
       } finally {
         await session.close()
@@ -270,20 +273,20 @@ export default defineHarness({
     'switch-keeps-stack': async ctx => {
       const tour = await start(ctx)
       const { ids } = tour.world
-      const { page, session } = tour
+      const { session } = tour
       try {
         await deepFromHome(tour)
         await tapTopCss(session, tabCss('videos'))
         await tapTopCss(session, tabCss('home'))
-        await settle(page, ids.playerName)
-        const path = await pathOf(page)
+        await settle(session, ids.playerName)
+        const path = await pathOf(session)
         note(ctx, LOG, `switch pathname ${path}`)
         expect(path.startsWith('/players/'), path).equals(true)
         expect(
-          (await bodyText(page)).includes('Your Home'),
+          (await bodyText(session)).includes('Your Home'),
           'Home keeps its pushed player'
         ).equals(false)
-        expect(await labeled(page, 'Back'), 'with its Back').equals(true)
+        expect(await labeled(session, 'Back'), 'with its Back').equals(true)
         await ctx.checkpoint('switch-preserves', {
           expect: [{ text: ids.playerName }]
         })
@@ -295,7 +298,7 @@ export default defineHarness({
       const tour = await start(ctx)
       try {
         await verifyCapsule(tour)
-        await verifyWebTransparency(tour.page)
+        await verifyWebTransparency(tour.session)
         note(
           ctx,
           LOG,

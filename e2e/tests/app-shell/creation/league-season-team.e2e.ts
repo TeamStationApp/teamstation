@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import type { Web } from '../../../core/webReads'
 import {
   containing,
   narrowProblems,
@@ -39,8 +40,8 @@ const CALENDAR = {
  * The colours and corners of the range 8 to 20 October, read off the page.
  * Weeks start on Monday, so it wraps from Sunday the 11th to Monday the 12th.
  */
-async function rangeStyle(page: any): Promise<RangeStyle> {
-  return (await page.evaluate(() => {
+async function rangeStyle(web: Web): Promise<RangeStyle> {
+  return await web.web.evaluate(() => {
     const style = (day: string): CSSStyleDeclaration =>
       getComputedStyle(document.querySelector(`[aria-label="${day}"]`)!)
     return {
@@ -52,7 +53,7 @@ async function rangeStyle(page: any): Promise<RangeStyle> {
         document.querySelector('[aria-label="2026-10-12"]')!.firstElementChild!
       ).color
     }
-  })) as RangeStyle
+  })
 }
 
 /**
@@ -136,7 +137,7 @@ export default defineHarness({
       await press(web, 'Dates: Not set')
       await press(web, '2026-10-08')
       await press(web, '2026-10-20')
-      const range = await rangeStyle(web.page)
+      const range = await rangeStyle(web)
       await ctx.checkpoint('calendar', {
         expect: [{ text: '^Use this range$' }],
         readBack: async () => {
@@ -175,7 +176,7 @@ export default defineHarness({
         }
       })
       expect(
-        await web.page.evaluate(() =>
+        await web.web.evaluate(() =>
           // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- Sucrase would compile `??` to a helper the page does not have.
           document.body.textContent != null ? document.body.textContent : ''
         )
@@ -194,7 +195,7 @@ export default defineHarness({
       const web = await signedIn(ctx, NARROW, 'leagueAdmin')
       await waitText(web, league)
       const boxes = await navigationBoxes(web)
-      const overflow = await web.page.evaluate(
+      const overflow = await web.web.evaluate(
         () => document.documentElement.scrollWidth > innerWidth
       )
       await ctx.checkpoint('narrow-header', {

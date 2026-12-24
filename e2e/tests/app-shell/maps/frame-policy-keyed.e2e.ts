@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { FRAME_SCRIPT_GAP, pageFor } from '../../../core/masonGap'
 import { defineHarness } from '../../../core/spec'
 import {
   EVENT_MAP,
@@ -60,11 +61,11 @@ export default defineHarness({
       // Google's map, then no map at all for a refused key.
       const run = await openMaps(ctx)
       try {
-        const { page } = run
         const { game } = mapPaths(run.world.ids)
         const { inMapFrame, waitInMapFrame } =
           await import('../../../../src/test/mapFrameProbe')
         await run.visit(game)
+        const page = pageFor(run.session, FRAME_SCRIPT_GAP)
         await waitInMapFrame(
           page,
           `document.querySelector('[data-google-maps-stub]')!=null`
@@ -85,7 +86,7 @@ export default defineHarness({
         // The page loads afresh, and shows Loading map until the location
         // answers: the map has been drawn and has gone only once the card
         // holds the address and neither that nor the map.
-        await page.waitForFunction(
+        await run.session.web.waitFor(
           () => {
             const card = document.querySelector(
               '[data-testid="event-location"]'
@@ -117,12 +118,12 @@ export default defineHarness({
       // A refused key shows the pin map's panel, and Retry starts it again.
       const run = await openMaps(ctx)
       try {
-        const { page } = run
         const { inMapFrame, waitInMapFrame } =
           await import('../../../../src/test/mapFrameProbe')
         run.answers.google = 'refuses'
         await run.answer()
         await run.visit(mapPaths(run.world.ids).field)
+        const page = pageFor(run.session, FRAME_SCRIPT_GAP)
         await waitInMapFrame(
           page,
           `document.querySelector('#failed:not([hidden])')!=null`
