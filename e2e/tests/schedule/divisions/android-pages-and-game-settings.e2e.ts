@@ -270,6 +270,13 @@ async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
 async function openPlaceholderForm(m: any): Promise<void> {
   let missed: unknown
   for (let tap = 1; tap <= 2; tap++) {
+    // Under every suggested team, further than `nativeTap` looks.
+    await m.scrollUntilVisible({
+      element: { text: 'Create Placeholder Team' },
+      centerElement: true,
+      maxScrolls: 60,
+      timeout: 120000
+    })
     await nativeTap(m, 'Create Placeholder Team')
     try {
       await m.assertVisible({ text: 'TEAM NAME', timeout: 15000 })
@@ -334,8 +341,9 @@ async function nativeInput(
     entered.some(n => n.type === 'EditText' && n.text === value),
     'Native field retains input: ' + label
   ).equals(true)
-  if (entered.some(n => n.id?.includes('inputmethod') === true))
-    await m.hideKeyboard()
+  // The field is in the team picker, a modal: hiding the keyboard is a Back
+  // there, which closes it. A tap on the caption puts the keyboard away.
+  await m.tapOn({ text: label.toUpperCase(), timeout: 15000 })
 }
 
 export default defineHarness({
@@ -535,7 +543,13 @@ export default defineHarness({
         [placeholder[0].id]
       )
       expect(newGame.id).not.equals(game)
-      await m.assertNotVisible({ text: 'Game changes saved', timeout: 8000 })
+      // Read from the screen: Mason's Android assertNotVisible reports an
+      // element that leaves during its lookup as still there.
+      await eventually(async () => {
+        expect(JSON.stringify(await m.hierarchy())).not.includes(
+          'Game changes saved'
+        )
+      }, 8000)
       // The app reads the replacement game: its form shows the new
       // placeholder opponent away and the division's home team kept.
       await open(`/games/${String(newGame.id)}/settings`)

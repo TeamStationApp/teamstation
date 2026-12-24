@@ -152,6 +152,15 @@ export function tapStep(tree: Node, text: string, before?: Bounds): TapStep {
     const y = percentOf(node.y + node.height / 2, viewport.height)
     return { kind: 'swipe', start: `90%,${y}%`, end: `35%,${y}%` }
   }
+  // A tab its sideways row has scrolled past the left edge.
+  if (
+    node.x < 0 &&
+    node.y >= HEADER_BOTTOM &&
+    node.y < viewport.height * 0.85
+  ) {
+    const y = percentOf(node.y + node.height / 2, viewport.height)
+    return { kind: 'swipe', start: `35%,${y}%`, end: `90%,${y}%` }
+  }
   const above = node.y < HEADER_BOTTOM
   return {
     kind: 'swipe',
