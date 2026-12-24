@@ -19,7 +19,9 @@
 //                roles no simulator can serve checked together against the
 //                mesh's listing, so a Mason feature it lacks
 //                (mason-gap:<feature>, capabilities.mjs masonGap) blocks
-//                before any stack or lease; watched for a hub outage
+//                before any stack or lease; each lease the caller holds
+//                (--lease, callerLeases.mjs) checked with its device, against
+//                the one listing; watched for a hub outage
 //                (hubOutage.mjs): a call safe to
 //                send again rides one out for up to five minutes; a step
 //                the outage stopped mid-way makes the run a harness-error
@@ -29,7 +31,10 @@
 //                spec declares (real-dictation, on the caller's speech and anthropic keys;
 //                google-maps, on the caller's googleMaps key; or both);
 //                its dump worlds restored and migrated
-//   7 devices    per role a free physical device on a Mason node, else a simulator where
+//   7 devices    per role the device its caller holds a lease on (--lease),
+//                checked again and driven under that lease, which the run
+//                never renews or releases, else
+//                a free physical device on a Mason node, else a simulator where
 //                the spec allows one, else a cloud phone where the machine
 //                allows them and the spec needs nothing a cloud phone lacks
 //                (cloud.mjs, --allow-cloud; first, with allowCloud "only"),
@@ -62,7 +67,8 @@
 //                off when it abandons the run at its ceiling (abandonable)
 //  10 release    a cloud phone as soon as the scenario ends, its device
 //                minutes and the trial minutes left in run.log and
-//                result.json's runner.cloud; then leases, created devices, the browser daemon and its
+//                result.json's runner.cloud; then leases (a device under its
+//                caller's lease is detached, its lease left), created devices, the browser daemon and its
 //                profiles, the stack the run brought up (from the moment its
 //                ledger is written: one still coming up is stopped, and
 //                what its ledger names taken down): all in finally, or
@@ -121,8 +127,8 @@ import {
   obtainBuild,
   obtainOnce
 } from './buildRuns.mjs'
+import { CallerLeases, leasesByRole, leaseValue } from './callerLeases.mjs'
 import {
-  BENCH_WEBCAM,
   capabilitiesOf,
   describeNeed,
   MASON_FEATURES,
@@ -168,7 +174,8 @@ import {
   hubsOf,
   isPhysical,
   leaseFirstFree,
-  webcamCropOf
+  webcamCropOf,
+  webcamGap
 } from './mesh.mjs'
 import { browserGap, browserPool } from './meshBrowsers.mjs'
 import { requirePushed } from './pushed.mjs'
@@ -483,9 +490,6 @@ export const cloudPlatformInfo = info =>
         isSimulator: false
       }
 
-/** The capability a `bench-webcam` role lacks while Mason lists no webcam crop for its device. */
-export const WEBCAM_GAP = 'mason-gap:webcam-crops'
-
 /** A device's webcam crop (mesh.mjs), which a `bench-webcam` role's device needs. */
 export { webcamCropOf }
 
@@ -562,7 +566,8 @@ export function once(fn) {
  * spec allows one and `simulatorSlots` is above 0. A device `excluded`
  * names (excludeDevices) is never listed, leased or waited for: a role whose
  * every matching physical device is excluded, with no simulator or cloud
- * phone to take, is blocked at once naming them.
+ * phone to take, is blocked at once naming them. The devices the caller
+ * holds for other roles (`reserved`) count for nothing here.
  */
 async function procureRole(
   maestro,
@@ -580,7 +585,8 @@ async function procureRole(
     checkout,
     maxDevices = {},
     holding = {},
-    excluded
+    excluded,
+    reserved = new Set()
   }
 ) {
   const ttlSec = config.leaseSeconds
@@ -675,8 +681,10 @@ async function procureRole(
   }
   const physical = await take()
   if (physical != null) return physical
-  const listed = await maestro.devices()
-  const hubs = async () => await hubsOf(maestro, listed)
+  const all = await maestro.devices()
+  // The caller's devices serve their own roles alone: none makes up for what the rest of the mesh lacks. Their nodes are asked like any other.
+  const listed = all.filter(device => !reserved.has(device.id))
+  const hubs = async () => await hubsOf(maestro, all)
   if (maySimulate) {
     return await createFallback(maestro, {
       role: role.role,
@@ -737,9 +745,10 @@ const meshOf = (listed, config) =>
  * Why the run's device roles that no simulator can serve (the spec allows
  * none, or simulatorSlots is 0) could never be met because the mesh lacks a
  * Mason feature (masonGap), all roles at once, or undefined. The mesh is
- * listed only when such a role needs one.
+ * listed only when such a role needs one, and not when the caller hands its
+ * listing in (`listing`).
  */
-export async function meshGap(maestro, roles, config) {
+export async function meshGap(maestro, roles, config, listing) {
   const noSlots = (config.simulatorSlots ?? 2) <= 0
   const physical = roles.filter(role => role.simulator !== 'allowed' || noSlots)
   if (
@@ -750,7 +759,7 @@ export async function meshGap(maestro, roles, config) {
     )
   )
     return undefined
-  const listed = await maestro.devices()
+  const listed = listing ?? (await maestro.devices())
   const also = role =>
     role.simulator === 'allowed'
       ? ', and no simulator slots (simulatorSlots 0)'
@@ -913,6 +922,8 @@ async function runScoped(options, deps, containment) {
   let target
   // The target the scenario is handed (MASON_URL, MASON_API_KEY): the device roles', else a pool stack's.
   let handedTarget
+  // The leases the caller holds (--lease), by device role, once the surface's needs are read.
+  let leasedByCaller = new Map()
   // A lone run's stop (cli.mjs), once its releases are done: a report the run wrote before the signal is left as it is,
   // and its exit code answered; else result.json, as it stands, is made Blocked `stopped by <signal>`, its outcomes kept.
   const stoppedBy = signal => {
@@ -962,6 +973,10 @@ async function runScoped(options, deps, containment) {
     get target() {
       return target
     },
+    // The ids of the leases the run's caller holds, which no stop releases.
+    get callerLeases() {
+      return new Set([...leasedByCaller.values()].map(({ lease }) => lease))
+    },
     // The scenario and surface once the spec has resolved them, for a drained run's result.json (cli.mjs exitOnDrain).
     get scenario() {
       return scenarioId
@@ -975,7 +990,7 @@ async function runScoped(options, deps, containment) {
     if (stopped())
       throw new Blocked('stopped by a signal before this run began')
     say(
-      `$ npm run e2e -- run ${options.file}${options.scenario == null ? '' : ` --scenario ${options.scenario}`}${options.surface == null ? '' : ` --surface ${options.surface}`}${options.stack == null ? '' : ` --stack ${options.stack}`}${options.stackHandle == null ? '' : ' --stack-handle <file>'}${options.fault == null ? '' : ` --fault ${options.fault}`}`
+      `$ npm run e2e -- run ${options.file}${options.scenario == null ? '' : ` --scenario ${options.scenario}`}${options.surface == null ? '' : ` --surface ${options.surface}`}${options.stack == null ? '' : ` --stack ${options.stack}`}${options.stackHandle == null ? '' : ' --stack-handle <file>'}${options.fault == null ? '' : ` --fault ${options.fault}`}${(options.leases ?? []).map(lease => ` --lease ${leaseValue(lease)}`).join('')}`
     )
     if (options.stack != null && options.stackHandle != null)
       throw new Blocked('give --stack or --stack-handle, not both')
@@ -1024,6 +1039,11 @@ async function runScoped(options, deps, containment) {
       throw new HarnessFault(
         `${scenarioId} runs on ${Object.keys(needs.surfaces).join(', ')}, not ${surface}; name one of those with --surface`
       )
+    leasedByCaller = leasesByRole(
+      options.leases ?? [],
+      surfaceNeeds.devices.map(({ role }) => role),
+      surface
+    )
     // The Mason shortfalls the needs derive, before the testing secrets: a run Blocked fetching them still reports its stack's and tools' rows.
     preflight = preflightShortfalls(
       {
@@ -1181,6 +1201,9 @@ async function runScoped(options, deps, containment) {
     }
     say(`Mason homes: ${local.homes.root} (MASON_DAEMON_HOME ${local.home})`)
     let maestro
+    // The devices this run never uses: the settings' excludeDevices with the command line's (or the sweep's) added.
+    const excluded = excludedSet(config.excludeDevices, options.excludeDevices)
+    let callerLeases
     if (target == null)
       say(
         `Mason client ${MASON_CLIENT} ${version} from ${root}; the surface has no device role, so no Mason target is connected`
@@ -1199,25 +1222,56 @@ async function runScoped(options, deps, containment) {
         onRide
       })
       releases.push(async () => await connected.close())
-      watch = new HubWatch(connected, { say, sleep, clock, onRide })
+      if (leasedByCaller.size > 0)
+        callerLeases = new CallerLeases({
+          byRole: leasedByCaller,
+          excluded,
+          clock,
+          say,
+          stopped,
+          openingLimitMs: deps.openingLimitMs,
+          // A stop waits for it as for a teardown, naming it.
+          late: (work, what) => deps.held?.noteTeardown?.(work, what)
+        })
+      // The caller's devices are fenced under the watch, so an attach it sends again after an outage is refused too.
+      watch = new HubWatch(callerLeases?.fence(connected) ?? connected, {
+        say,
+        sleep,
+        clock,
+        onRide
+      })
       maestro = watch.client
       say(
         `Mason client ${MASON_CLIENT} ${version} from ${root}, connected to ${devicesUrl(target.origin)} (${target.source})`
       )
+      if (callerLeases != null) {
+        callerLeases.maestro = maestro
+        // Let go of just before the client: it closes with no claim or attach in flight, so it never releases a caller's lease.
+        releases.push(async () => await callerLeases.settled())
+      }
     }
 
+    // The caller's leases, before any stack. The mesh is listed once, before they are claimed (the client asks once per lease it counts), for this and the checks below.
+    let listing
+    if (callerLeases != null) {
+      listing = await maestro.devices()
+      await callerLeases.check(surfaceNeeds.devices, listing)
+    }
     // 5 (last): the roles no simulator can serve, checked together against the mesh, before any stack or lease.
-    const gap = await meshGap(maestro, surfaceNeeds.devices, config)
+    const gap = await meshGap(
+      maestro,
+      surfaceNeeds.devices.filter(({ role }) => !leasedByCaller.has(role)),
+      config,
+      // The devices the caller holds serve their own roles alone.
+      listing?.filter(device => !callerLeases.devices.has(device.id))
+    )
     if (gap != null) throw new Blocked(gap)
     // A browser row's browser too: none free that carries its features blocks it here, before a stack is made for it.
     if (wantsBrowser) {
       const noBrowser = browserGap(
-        await maestro.devices(),
+        listing ?? (await maestro.devices()),
         surfaceNeeds.browser,
-        {
-          taken: new Set(options.avoid ?? []),
-          excluded: excludedSet(config.excludeDevices, options.excludeDevices)
-        }
+        { taken: new Set(options.avoid ?? []), excluded }
       )
       if (noBrowser != null) throw new Blocked(noBrowser)
     }
@@ -1565,42 +1619,50 @@ async function runScoped(options, deps, containment) {
       label: options.label ?? labelFromBranch(branch ?? ''),
       host: deps.hostname ?? hostname()
     })
-    // Devices other runs of a sweep hold, which this run leaves alone.
-    const taken = new Set(options.avoid ?? [])
+    // Devices other runs of a sweep hold, which this run leaves alone, and the caller's, which only their own roles get.
+    const taken = new Set([
+      ...(options.avoid ?? []),
+      ...(callerLeases?.devices ?? [])
+    ])
     const devices = {}
     // The sweep's maxDevices (else the settings'), and the physical devices of each class this run holds.
     const maxDevices = options.maxDevices ?? config.maxDevices ?? {}
-    // The devices this run never leases: the settings' excludeDevices with the command line's (or the sweep's) added.
-    const excluded = excludedSet(config.excludeDevices, options.excludeDevices)
     if (excluded.size > 0)
       say(`excluded devices (never leased): ${[...excluded].join(', ')}`)
     const holding = {}
     // The cloud phones among them, which the harness is told are cloud.
     const cloudIds = []
     for (const role of surfaceNeeds.devices) {
-      const set = options.assigned?.[role.role]
+      const byCaller = leasedByCaller.get(role.role)
+      const set = byCaller?.device ?? options.assigned?.[role.role]
       step = {
         phase: 'lease',
         role: role.role,
         ...(set == null || set === 'simulator' ? {} : { device: set })
       }
-      const leased = await procureRole(maestro, role, {
-        config,
-        run: runId,
-        taken,
-        holder,
-        say,
-        sleep,
-        clock,
-        assigned: options.assigned?.[role.role],
-        specFile: resolve(options.file),
-        checkout,
-        maxDevices,
-        holding,
-        excluded
-      })
+      const leased =
+        byCaller == null
+          ? await procureRole(maestro, role, {
+              config,
+              run: runId,
+              taken,
+              holder,
+              say,
+              sleep,
+              clock,
+              assigned: options.assigned?.[role.role],
+              specFile: resolve(options.file),
+              checkout,
+              maxDevices,
+              holding,
+              excluded,
+              reserved: callerLeases?.devices
+            })
+          : await callerLeases.take(role.role)
       const releaseRole = once(async () => {
         const answer = await leased.release()
+        // A device under its caller's lease is detached, not released, and says so itself.
+        if (byCaller != null) return
         say(`released ${leased.device.id}`)
         if (leased.cloud === true)
           cloudUsed.push({
@@ -1612,11 +1674,13 @@ async function runScoped(options, deps, containment) {
       releases.push(releaseRole)
       if (leased.cloud === true) cloudReleases.push(releaseRole)
       // The key's principal holds every lease this run is granted: a release by label (mesh.mjs releaseLeasesByHolder) matches it.
-      deps.held?.notePrincipal(leased.handle?.lease?.holder)
+      // A caller's lease is not the run's grant.
+      if (byCaller == null)
+        deps.held?.notePrincipal(leased.handle?.lease?.holder)
       // Stopped while the hub was granting it: it goes at once, in finally.
       if (stopped())
         throw new Blocked(
-          `stopped by a signal while ${leased.device.id} was being leased`
+          `stopped by a signal while ${leased.device.id} was being ${byCaller == null ? 'leased' : 'made ready'}`
         )
       taken.add(leased.device.id)
       const deviceClass =
@@ -1628,15 +1692,13 @@ async function runScoped(options, deps, containment) {
       const how =
         leased.cloud === true ? 'cloud' : real ? 'physical' : 'created'
       say(
-        `${role.role}: ${how} ${deviceClass} ${leased.device.id} leased${real ? '' : ' (no free physical device; the spec allows a simulator)'}`
+        `${role.role}: ${how} ${deviceClass} ${leased.device.id} ${byCaller == null ? 'leased' : `under the caller's lease ${byCaller.lease}, which ends ${leased.callerLease.expiresAt}`}${real ? '' : ' (no free physical device; the spec allows a simulator)'}`
       )
       // The bench webcam's crop of the device is a capability Mason lists; a device without one cannot be watched.
       // candidates offers a crop-less device only when no free one has a crop.
       const webcamCrop = webcamCropOf(leased.device)
-      if ((role.needs ?? []).includes(BENCH_WEBCAM) && webcamCrop == null)
-        throw new Blocked(
-          `${WEBCAM_GAP}: Mason lists no webcam crop for ${leased.device.id}, which the ${role.role} role's bench-webcam needs`
-        )
+      const noCrop = webcamGap(role, leased.device)
+      if (noCrop != null) throw new Blocked(noCrop)
       devices[role.role] = {
         id: leased.device.id,
         deviceClass,

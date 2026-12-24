@@ -225,6 +225,7 @@ describe("a run's watch on its hub", () => {
       status: call('status', { daemon: { hub: true } }),
       devices: call('devices', ['IPHONE1@node-m']),
       lease: call('lease', () => device),
+      claim: call('claim', () => device),
       createDevice: call('createDevice', { id: 'SIM-1@node-m' }),
       events: () => 'iterable',
       device
@@ -273,6 +274,23 @@ describe("a run's watch on its hub", () => {
       'lease',
       'status',
       'lease',
+      'screenshot',
+      'status',
+      'screenshot'
+    ])
+  })
+
+  it('sends a claim again after an outage, as it only reads, and watches the handle it answers', async () => {
+    const hub = hubOf({ claim: 1, screenshot: 1 })
+    const watch = new HubWatch(hub, { sleep: async () => {} })
+    const device = await watch.client.claim('lease-1', { attach: false })
+    assert.notEqual(device, hub.device)
+    assert.equal(await device.screenshot(), 'png')
+    assert.equal(watch.escaped, undefined)
+    assert.deepEqual(hub.calls, [
+      'claim',
+      'status',
+      'claim',
       'screenshot',
       'status',
       'screenshot'

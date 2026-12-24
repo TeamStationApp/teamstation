@@ -5,7 +5,8 @@
 // device on the node with fewer active leases wins. A held device (leased,
 // attached or busy) is skipped. A device another holder leases between the
 // listing and this lease (DEVICE_IN_USE) is passed over for the next match.
-// A lease is renewed at two thirds of its window until it is released. The
+// A lease is renewed at two thirds of its window until it is released; one
+// the run's caller holds (callerLeases.mjs) is neither renewed nor released. The
 // calls and their error codes are maestro-d's, as the Mason client keeps
 // them.
 import { BENCH_WEBCAM, matches } from './capabilities.mjs'
@@ -89,6 +90,12 @@ export function webcamCropOf(device) {
     ? crop
     : undefined
 }
+
+/** Why `device` cannot serve a `bench-webcam` role, or undefined: Mason lists no webcam crop for it. */
+export const webcamGap = ({ role, needs }, device) =>
+  (needs ?? []).includes(BENCH_WEBCAM) && webcamCropOf(device) == null
+    ? `mason-gap:webcam-crops: Mason lists no webcam crop for ${device.id}, which the ${role} role's bench-webcam needs`
+    : undefined
 
 /**
  * The free physical devices that meet the role's needs, best first: on the
@@ -212,13 +219,16 @@ export function renewEvery(handle, ttlSec, timers = globalThis) {
  * leases a run did record are released by id first. Needs no JS client:
  * `GET <devices>/leases`, then `DELETE <devices>/leases/<id>` with the
  * bearer key. 404 and 410 count as released; any other answer (another
- * principal's lease answers 403) is reported, not counted. Answers
+ * principal's lease answers 403) is reported, not counted. The lease ids
+ * in `keep` (the caller's own, `run --lease`) are never deleted, whatever
+ * their label. Answers
  * `{ released, refused }`, each `{ device, label }` (`status` on a refusal).
  */
 export async function releaseLeasesByHolder({
   target,
   prefix,
   principal,
+  keep = new Set(),
   fetchFn = fetch
 }) {
   const base = devicesUrl(target.origin)
@@ -238,6 +248,7 @@ export async function releaseLeasesByHolder({
     if (typeof lease?.label !== 'string' || !lease.label.startsWith(prefix))
       continue
     if (principal != null && lease.holder !== principal) continue
+    if (keep.has(lease.id)) continue
     const gone = await fetchFn(
       `${base}/leases/${encodeURIComponent(lease.id)}`,
       { method: 'DELETE', headers, signal: AbortSignal.timeout(30_000) }
