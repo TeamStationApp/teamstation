@@ -56,7 +56,8 @@ let loaded: Addon | undefined
  * Builds a run's schedule options with the C++ engine, on a libuv worker so
  * the event loop stays free: up to three options, the recommended one
  * first; the blocking cause when no new game fits; or a typed failure.
- * The session's abort cancels the build.
+ * The session's abort is answered at once; the engine stops behind it, and
+ * the next build waits for that.
  */
 export async function buildSchedule(
   request: EngineRequest,

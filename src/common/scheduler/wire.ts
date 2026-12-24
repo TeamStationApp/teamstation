@@ -330,7 +330,10 @@ export interface EngineSession {
    * takes its best schedule (`use`) or, after a failure, is canceled.
    */
   onLimit?: (limit: EngineLimit) => EngineDecision | Promise<EngineDecision>
-  /** Aborted: the build stops, and answers the `canceled` failure. */
+  /**
+   * Aborted: the build answers the `canceled` failure at once and reports
+   * nothing more; the engine stops behind that answer.
+   */
   signal?: AbortSignal
 }
 
@@ -359,7 +362,7 @@ export function failure(
   return { kind: 'failure', failure: kind, message }
 }
 
-/** The answer for a build asked to stop before it ran. */
+/** The answer for a build asked to stop, before it ran or while it runs. */
 export const CANCELED = failure('canceled', 'The build was canceled')
 
 const EVENT_KINDS = new Set(['phase-start', 'phase', 'progress', 'limit'])
@@ -391,11 +394,28 @@ export async function answerLimit(
   }
 }
 
+/** Read afresh each time: a session's callback may abort it. */
+const isAborted = (signal?: AbortSignal): boolean => signal?.aborted === true
+
+/**
+ * How many canceled builds have been answered while their engine still winds
+ * down. An engine runs one build at a time, so the next one waits for them.
+ */
+let windingDown = 0
+
+/** The engine's first event: it reads the run. */
+const FIRST_STEP: EnginePhaseStart = { kind: 'phase-start', phase: 'context' }
+
 /**
  * Runs one build through an engine that hands back a handle (the Node
  * addon, `NativeScheduler`): the request with its offsets in, each event to
  * the session, each limit answered through `decide` (a `cancel` answer
  * through `cancel`), the session's abort to `cancel`, and the answer worded.
+ *
+ * The abort is answered at once. The engine may take seconds to reach its
+ * next interrupt check, and nothing it reports by then reaches the session.
+ * The next build waits for it there, and its session hears the first step
+ * start at once, so that its log runs through the wait.
  */
 export async function runBuild(
   start: StartBuild,
@@ -403,28 +423,56 @@ export async function runBuild(
   session: EngineSession = {}
 ): Promise<EngineBuild> {
   const { signal, onProgress } = session
-  if (signal?.aborted === true) return CANCELED
+  if (isAborted(signal)) return CANCELED
+  let stopped = false
+  // Read afresh each time: a callback of the session's may abort it.
+  const isStopped = (): boolean => stopped
+  // The first step's start was told here, so the engine's own is not.
+  let told = false
+  if (windingDown > 0 && onProgress != null) {
+    told = true
+    onProgress(FIRST_STEP)
+    if (isAborted(signal)) return CANCELED
+  }
   const handle: EngineHandle = start(
     JSON.stringify(wireRequest(request)),
     text => {
+      if (isStopped()) return
       const event = readEvent(text)
       if (event == null) return
+      if (told && event.kind === 'phase-start' && event.phase === 'context')
+        return
       onProgress?.(event)
-      if (event.kind === 'limit')
+      if (event.kind === 'limit' && !isStopped())
         answerLimit(event, session)
           .then(decision => {
+            // An aborted build's pause is already over.
+            if (isStopped()) return
             if (decision === 'cancel') handle.cancel()
             else handle.decide(decision)
           })
           .catch(() => undefined)
     }
   )
-  const stop = (): void => {
-    handle.cancel()
-  }
+  let stop = (): void => undefined
+  const aborted = new Promise<null>(resolve => {
+    stop = () => {
+      stopped = true
+      windingDown++
+      const wound = (): void => {
+        windingDown--
+      }
+      handle.promise.then(wound, wound)
+      handle.cancel()
+      resolve(null)
+    }
+  })
   signal?.addEventListener('abort', stop, { once: true })
   try {
-    return readResult(await handle.promise, request.input)
+    // The race also hears the engine's promise once it has been passed over,
+    // so a late rejection is not an unhandled one.
+    const text = await Promise.race([handle.promise, aborted])
+    return text == null ? CANCELED : readResult(text, request.input)
   } finally {
     signal?.removeEventListener('abort', stop)
   }
