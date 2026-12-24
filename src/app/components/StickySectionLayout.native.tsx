@@ -160,7 +160,6 @@ export function StickySectionLayout({
     }
   })
   const keyboard = usePageKeyboard(scrollRef, { lead })
-  const { Column, column, room } = keyboard
   const Scroller = pageScroller(pagedList)
   return (
     <Scroller
@@ -178,50 +177,50 @@ export function StickySectionLayout({
       }}
       contentContainerStyle={{ paddingTop: headerHeight, alignItems: 'center' }}
     >
-      <Column
-        {...column}
-        style={[
-          {
-            width: '100%',
-            maxWidth:
-              wide === true ? undefined : theme.rem(theme.maxContentWidthRem),
-            paddingTop: theme.rem(theme.spaceLgRem),
-            paddingBottom: bottom,
-            paddingLeft: side.left,
-            paddingRight: side.right,
-            gap: theme.rem(theme.spaceLgRem)
-          },
-          contentStyle,
-          column.style
-        ]}
-      >
-        <ContentInsetContext.Provider value={side}>
-          {hero}
-          <Animated.View
-            testID="sticky-season-sections"
-            onLayout={event => {
-              sectionTop.value = headerHeight + event.nativeEvent.layout.y
-              sectionHeight.value = event.nativeEvent.layout.height
-            }}
-            style={[
-              {
-                zIndex: 3,
-                elevation: 3
-              },
-              pegStyle
-            ]}
-          >
-            <StickyGlass
-              glassKey={glassKey}
-              setTop={setTop}
-              glassStyle={glassStyle}
-            />
-            {sections}
-          </Animated.View>
-          {children}
-        </ContentInsetContext.Provider>
-      </Column>
-      {room}
+      {keyboard.frame(
+        <View
+          style={[
+            {
+              width: '100%',
+              maxWidth:
+                wide === true ? undefined : theme.rem(theme.maxContentWidthRem),
+              paddingTop: theme.rem(theme.spaceLgRem),
+              paddingBottom: bottom,
+              paddingLeft: side.left,
+              paddingRight: side.right,
+              gap: theme.rem(theme.spaceLgRem)
+            },
+            contentStyle
+          ]}
+        >
+          <ContentInsetContext.Provider value={side}>
+            {hero}
+            <Animated.View
+              testID="sticky-season-sections"
+              onLayout={event => {
+                sectionTop.value = headerHeight + event.nativeEvent.layout.y
+                sectionHeight.value = event.nativeEvent.layout.height
+              }}
+              style={[
+                {
+                  zIndex: 3,
+                  elevation: 3
+                },
+                pegStyle
+              ]}
+            >
+              <StickyGlass
+                glassKey={glassKey}
+                setTop={setTop}
+                glassStyle={glassStyle}
+              />
+              {sections}
+            </Animated.View>
+            {children}
+          </ContentInsetContext.Provider>
+        </View>
+      )}
+      {keyboard.room}
     </Scroller>
   )
 }

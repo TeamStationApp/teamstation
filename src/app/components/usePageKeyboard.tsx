@@ -12,7 +12,7 @@ import {
   Platform,
   type ScrollView,
   TextInput,
-  View
+  type View
 } from 'react-native'
 import Animated, {
   type AnimatedRef,
@@ -121,22 +121,14 @@ export interface PageKeyboardOptions {
   lead?: SharedValue<number | undefined>
 }
 
-/** The column's part: its props, all absent but on Android. */
-interface ColumnPart {
-  ref?: React.Ref<React.ComponentRef<typeof View>>
-  onFocus?: () => void
-  onTouchEnd?: (event: GestureResponderEvent) => void
-  style?: React.ComponentProps<typeof View>['style']
-  needsOffscreenAlphaCompositing?: boolean
-}
-
 export interface PageKeyboard<T> {
   /** For the scroll view: the caller's ref, held here too on Android. */
   scrollRef: React.Ref<T> | undefined
-  /** What draws the column: `Animated.View` on Android, else `View`. */
-  Column: typeof View
-  /** For the column: its ref, handlers and opacity on Android, else empty. */
-  column: ColumnPart
+  /**
+   * Puts the column in the view that hears its fields and fades it, as wide
+   * as the page: on Android, else hands it back as it is.
+   */
+  frame: (column: React.ReactElement) => React.ReactElement
   /** The room below the column, the scroll content's last child. */
   room: React.ReactElement | null
 }
@@ -149,7 +141,9 @@ interface Page {
   touch?: (event: GestureResponderEvent) => void
 }
 
-const NO_PART: ColumnPart = {}
+const asItIs = (column: React.ReactElement): React.ReactElement => column
+
+const FRAME = { alignSelf: 'stretch', alignItems: 'center' } as const
 
 /**
  * A scrolling page's side of Android's keyboard, for `Screen` and the native
@@ -195,28 +189,39 @@ export function usePageKeyboard<T>(
     },
     [animated, page, scroller]
   )
-  const column = useMemo<ColumnPart>(
+  const hears = useMemo(
     () => ({
-      ref: node => {
+      ref: (node: React.ComponentRef<typeof View> | null) => {
         page.column = node
       },
       // A text field's focus bubbles here, so no field has to report itself.
       onFocus: () => page.focus?.(),
-      onTouchEnd: event => page.touch?.(event),
-      style: faded as ColumnPart['style'],
-      // Faded as one picture. Android otherwise fades each view in the column
-      // by itself, and what the pinned pills cover shows through them. At full
-      // opacity it costs nothing.
-      needsOffscreenAlphaCompositing: true
+      onTouchEnd: (event: GestureResponderEvent) => page.touch?.(event)
     }),
-    [faded, page]
+    [page]
   )
-  if (!android)
-    return { scrollRef: scroller, Column: View, column: NO_PART, room: null }
+  const frame = useCallback(
+    (column: React.ReactElement) => (
+      <Animated.View
+        testID="page-keyboard-column"
+        {...hears}
+        style={[FRAME, faded]}
+        // Faded as one picture, which Android cuts to this view: as wide as
+        // the page, for the header's glass that a pinned band draws past its
+        // column. Android otherwise fades each view in it by itself, and what
+        // the pinned pills cover shows through them. At full opacity it costs
+        // nothing.
+        needsOffscreenAlphaCompositing
+      >
+        {column}
+      </Animated.View>
+    ),
+    [faded, hears]
+  )
+  if (!android) return { scrollRef: scroller, frame: asItIs, room: null }
   return {
     scrollRef: hold,
-    Column: Animated.View,
-    column,
+    frame,
     room: (
       <PageKeyboardRoom
         page={page}
