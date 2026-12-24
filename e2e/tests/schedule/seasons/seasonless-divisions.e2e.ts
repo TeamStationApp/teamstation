@@ -29,6 +29,7 @@ import {
   motionClean,
   offered,
   open,
+  overlayScrollbars,
   PHONE,
   pillBeforeGear,
   press,
@@ -369,29 +370,37 @@ async function leagueTeams(
       ]
     })
     await shot(s, `${frame}-after.png`)
-    /** Presses More: the rows grow in below, and it keeps focus and place. */
+    /**
+     * Presses More: the rows grow in below, and it keeps focus and place. The
+     * place is read before and after under the overlay scroll bars `motion`
+     * films with: the rig's classic one narrows the rows, and a long name
+     * above that fits one line under these takes two beside it.
+     */
     const more = async (count: number): Promise<void> => {
-      await bringIntoView(web, 'More teams')
-      await settle(web)
-      const last = (await labelsOnTop(web, label => all.includes(label))).at(
-        -1
-      )!
-      const above = (await boundsOf(web, [last]))[last]
-      await motion(
-        s,
-        `${frame}: More grows in to ${count}`,
-        async () => {
-          await pressNamed(web, 'More teams')
-          await listed(count)
-        },
-        // With Reduce Motion the card is its full height at once, its new
-        // rows fading in on it.
-        reduced ? ['league-teams-card'] : []
-      )
-      // The rows above More stay where the reader had them.
-      expect((await boundsOf(web, [last]))[last], 'the page holds').deep.equals(
-        above
-      )
+      await overlayScrollbars(web, async () => {
+        await bringIntoView(web, 'More teams')
+        await settle(web)
+        const last = (await labelsOnTop(web, label => all.includes(label))).at(
+          -1
+        )!
+        const above = (await boundsOf(web, [last]))[last]
+        await motion(
+          s,
+          `${frame}: More grows in to ${count}`,
+          async () => {
+            await pressNamed(web, 'More teams')
+            await listed(count)
+          },
+          // With Reduce Motion the card is its full height at once, its new
+          // rows fading in on it.
+          reduced ? ['league-teams-card'] : []
+        )
+        // The rows above More stay where the reader had them.
+        expect(
+          (await boundsOf(web, [last]))[last],
+          'the page holds'
+        ).deep.equals(above)
+      })
     }
     await more(15)
     expect(
