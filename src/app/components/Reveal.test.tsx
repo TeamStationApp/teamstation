@@ -22,6 +22,7 @@ import {
 } from '../../test/frameClock'
 import { CrossFade } from './CrossFade'
 import { FieldRowsCard } from './FieldRowsCard'
+import { Moved, MoveScope } from './Moved'
 import {
   EASE_OUT,
   fromFirstFrame,
@@ -1218,6 +1219,67 @@ describe('Reveal, with Reduce Motion on', () => {
       await by(0)
       expect(ends).deep.equals(['-17.5px', '0px'])
     } finally {
+      restore()
+    }
+  })
+
+  it('carries a view in it that has a move of its own out from where both stood, still the same view', async () => {
+    await prefer(true)
+    const restore = laidOutAsDrawn({ r: 20 })
+    const clone = Object.getOwnPropertyDescriptor(Node.prototype, 'cloneNode')!
+    try {
+      let mounts = 0
+      function Words(): React.ReactElement {
+        useLayoutEffect(() => {
+          mounts++
+        }, [])
+        return <Text>Group 1</Text>
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <MoveScope arrangement={String(shown)}>
+          <Reveal testID="r" shown={shown}>
+            <Moved>
+              <Words />
+            </Moved>
+          </Reveal>
+        </MoveScope>
+      )
+      await render(view(true))
+      const box = outer()!
+      const content = box.firstElementChild!
+      const moved = content.firstElementChild as HTMLElement
+      // What is above it goes in the same render, 246 px of it.
+      const rect = (): DOMRect =>
+        new window.DOMRect(
+          0,
+          box.style.position === 'absolute'
+            ? 100 - 246 + parseFloat(box.style.top)
+            : 100,
+          300,
+          20
+        )
+      for (const node of [box, moved])
+        Object.defineProperty(node, 'getBoundingClientRect', {
+          configurable: true,
+          value: rect
+        })
+      const left: Array<[string, string, boolean]> = []
+      HTMLElement.prototype.cloneNode = function (this: HTMLElement, deep) {
+        // Reanimated's copy, which fades out, is made of the view as drawn.
+        if (this === box)
+          left.push([
+            box.style.top,
+            moved.style.animationName,
+            box.lastElementChild === content
+          ])
+        return (clone.value as typeof this.cloneNode).call(this, deep)
+      }
+      await render(view(false))
+      expect(left).deep.equals([['246px', '', true]])
+      expect(moved.textContent).equals('Group 1')
+      expect(mounts).equals(1)
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'cloneNode')
       restore()
     }
   })
