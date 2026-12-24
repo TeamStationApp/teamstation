@@ -45,6 +45,23 @@ import { seedGolden } from '../../../rigs/platform/seedMasks'
  * the texts `clock` matches, which the run's clock writes; and the phone's
  * own status bar allowed for.
  */
+/**
+ * Types `text` into the field labelled `label` that the scenario has just
+ * focused. On an iPhone with iOS 27 raw typing drops keys (row 20 made
+ * "Wer Bhler", E7 jersey "5" for "50"), so there the core's typing reads it
+ * back and types a dropped key again; Android types the string as it is.
+ */
+async function typeIn(
+  ctx: HarnessContext,
+  m: any,
+  label: string,
+  text: string
+): Promise<void> {
+  if (ctx.surface === 'ios-app')
+    await typeIntoField(m, { id: label, name: label }, text)
+  else await m.inputText({ text })
+}
+
 async function golden(
   m: any,
   world: FixtureManifest,
@@ -173,7 +190,7 @@ export default defineHarness({
         }
       })
       // The coach reads him short, so he is found by the name shown.
-      await m.inputText({ text: 'mookie' })
+      await typeIn(ctx, m, 'Search players', 'mookie')
       await m.assertVisible({ text: 'Choose Mookie B', timeout: 15000 })
       await keyboardAwayForChoice(ctx, m)
       await tap(m, 'Choose Mookie B')
@@ -182,7 +199,7 @@ export default defineHarness({
         golden: await golden(m, world)
       })
       await tap(m, 'Jersey Number')
-      await m.inputText({ text: '50' })
+      await typeIn(ctx, m, 'Jersey Number', '50')
       // Android's hideKeyboard sends Back, which the sheet's Modal takes and
       // closes on whenever no keyboard is up to take it first (a keyboard
       // read from the tree can be gone by the time Back lands). Enter is the
@@ -219,7 +236,7 @@ export default defineHarness({
       await m.scrollUntilVisible({ element: { text: 'Add Existing Player' } })
       await tapAboveTabBar(m, 'Add Existing Player')
       await tap(m, 'Search players')
-      await m.inputText({ text: 'freddie' })
+      await typeIn(ctx, m, 'Search players', 'freddie')
       await m.assertVisible({ text: 'Choose Freddie F', timeout: 15000 })
       await keyboardAwayForChoice(ctx, m)
       await tap(m, 'Choose Freddie F')
@@ -288,12 +305,8 @@ export default defineHarness({
         ['First name', 'Walker'],
         ['Last name', 'Buehler']
       ]) {
-        if (ctx.surface === 'ios-app') {
-          await typeIntoField(m, { id: label, name: label }, text)
-          continue
-        }
-        await tap(m, label)
-        await m.inputText({ text })
+        if (ctx.surface !== 'ios-app') await tap(m, label)
+        await typeIn(ctx, m, label, text)
       }
       await m.hideKeyboard()
       await tap(m, 'Player position P')
@@ -322,7 +335,7 @@ export default defineHarness({
       // Burnes plays for the Bears, who show him to this coach as Corbin B:
       // a surname the row hides finds nobody (`gather.ts`), so he is found
       // by the name shown, as Betts is in scoring.
-      await m.inputText({ text: 'corbin' })
+      await typeIn(ctx, m, 'Search players', 'corbin')
       await m.assertVisible({ text: 'Choose Corbin B', timeout: 15000 })
       await keyboardAwayForChoice(ctx, m)
       await tap(m, 'Choose Corbin B')
