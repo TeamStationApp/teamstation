@@ -58,6 +58,8 @@ const SPRING = 'Spring 2027'
 const PICKER = 'season-picker'
 const COPY = 'Copy divisions from a previous season'
 const EMPTY_LEAGUE = 'Quiet Valley LL'
+/** The create form's first caption, which Android's tree has in capitals. */
+const NAME_CAPTION = /^Division name$/i
 
 const picker = (nodes: ViewNode[]): Bounds | undefined =>
   byId(nodes, PICKER)?.bounds
@@ -221,7 +223,7 @@ async function longList(ctx: HarnessContext): Promise<void> {
       await until(
         run,
         'the create form follows',
-        nodes => named(nodes, 'Division name').length > 0
+        nodes => named(nodes, NAME_CAPTION).length > 0
       )
 
       // Add to season, on Majors' settings: the oldest, from the list's end.
@@ -257,7 +259,7 @@ async function longList(ctx: HarnessContext): Promise<void> {
 
 /** What the screen is on the way from the league's page to the form. */
 function stageOf(nodes: ViewNode[]): string | undefined {
-  if (named(nodes, 'Division name').length > 0) return 'form'
+  if (named(nodes, NAME_CAPTION).length > 0) return 'form'
   if (picker(nodes) != null || named(nodes, 'Choose a season').length > 0)
     return 'picker'
   if (named(nodes, 'Create division').length > 0) return 'league'
@@ -271,10 +273,13 @@ function stageOf(nodes: ViewNode[]): string | undefined {
 async function createOnSlowLink(run: SeasonsPhone): Promise<string> {
   const { m } = run.phone
   const row = await bringClear(run, new RegExp(`^${run.n(EMPTY_LEAGUE)}`))
-  // Each answer now takes most of the time the app gives a request: the page
-  // draws, and its seasons are read only after that.
+  // Each answer now takes much of the time the app gives a request: the page
+  // draws, and its seasons are read only after that. An Android phone opens a
+  // new connection once its link is shaped, three trips there and back before
+  // the first answer, and all of them must fit in that time.
+  const share = run.phone.platform === 'android' ? 0.12 : 0.35
   await shapeLink(m, {
-    latencyMs: Math.round(REQUEST_DEADLINE_MS * 0.35),
+    latencyMs: Math.round(REQUEST_DEADLINE_MS * share),
     direction: 'both'
   })
   await tapAt(m, row)
@@ -284,7 +289,10 @@ async function createOnSlowLink(run: SeasonsPhone): Promise<string> {
   const stages: string[] = []
   const note = (nodes: ViewNode[]): string | undefined => {
     const stage = stageOf(nodes)
-    if (stage != null && stage !== stages.at(-1)) stages.push(stage)
+    if (stage != null && stage !== stages.at(-1)) {
+      stages.push(stage)
+      run.lines.push(`on screen: ${stage}`)
+    }
     return stage
   }
   await until(run, 'the create form follows', nodes => note(nodes) === 'form')
