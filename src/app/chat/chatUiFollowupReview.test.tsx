@@ -1979,6 +1979,77 @@ describe('chat measured chrome reader anchors', function () {
     expect(relative(), 'Last unpin preserves the same reader').equals(-700)
     expect(reading.node.scrollTop).equals(700)
   })
+
+  it('keeps a follower at the end when a scroll is told of just as a reopened draft raises the composer', async function () {
+    const engine = new ReviewEngine()
+    engine.update('cnv_aurora', { messages: [original()] })
+    const state = newChatWorkspaceState()
+    // Left at the end over the draft's tray, which is not measured yet.
+    state.drafts.set('cnv_aurora', {
+      ...terminalDraft(),
+      scrollOffset: 1940,
+      followNewest: true
+    })
+    await workspace(engine, state)
+    await layout(
+      document.querySelector('[data-testid="chat-workspace"]')!,
+      1280,
+      900
+    )
+    const band = document.querySelector<HTMLElement>(
+      '[data-testid="chat-composer-band"]'
+    )!
+    await layout(band, 640, 52)
+    const reading = terminalReadingPane()
+    const { node } = reading
+    const body = node.firstElementChild as HTMLElement
+    const opened = parseFloat(body.style.paddingBottom)
+    const content = (): number =>
+      2200 + parseFloat(body.style.paddingBottom) - opened
+    Object.defineProperty(node, 'scrollHeight', {
+      configurable: true,
+      get: content
+    })
+    node.scroll = options => {
+      node.scrollTop = Math.min(
+        (options as ScrollToOptions).top ?? 0,
+        content() - 400
+      )
+    }
+    node.scrollTop = 1800
+    await layout(node, 640, 400)
+    let told = 0
+    const grown = new window.MutationObserver(() => {
+      if (content() === 2200 || told++ > 0) return
+      renderedReadingCallbacks(node).onScroll?.({
+        nativeEvent: {
+          contentOffset: { x: 0, y: node.scrollTop },
+          contentSize: { width: 640, height: content() },
+          layoutMeasurement: { width: 640, height: 400 }
+        }
+      })
+    })
+    grown.observe(body, { attributes: true, attributeFilter: ['style'] })
+    const scope = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    const acts = scope.IS_REACT_ACT_ENVIRONMENT
+    // Outside `act`, a commit's later effects wait, as they do in a browser.
+    scope.IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      ;(
+        band as unknown as { __reactLayoutHandler: (event: unknown) => void }
+      ).__reactLayoutHandler({
+        nativeEvent: { layout: { x: 0, y: 0, width: 640, height: 194 } }
+      })
+      await wait(80)
+    } finally {
+      scope.IS_REACT_ACT_ENVIRONMENT = acts
+      grown.disconnect()
+    }
+    expect(told, 'The scroll is told of').greaterThan(0)
+    expect(content()).equals(2342)
+    expect(node.scrollTop, 'The end above the composer').equals(1942)
+    expect(state.drafts.get('cnv_aurora')!.followNewest).equals(true)
+  })
 })
 
 describe('chat review final native scroll positions', function () {

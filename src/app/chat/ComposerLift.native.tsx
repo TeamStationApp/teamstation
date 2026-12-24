@@ -65,6 +65,10 @@ const HOLD_MS = 500
 /** How long the keyboard waits for a list that does not say it has scrolled. */
 const ROOM_MS = 200
 
+/** How long the history's end takes to a step of the band, and the most one is. */
+const STEP_MS = 180
+const STEP_MOST = 160
+
 const android = Platform.OS === 'android'
 
 /** Android's list follows the lift's end, with a drawer as with a keyboard. */
@@ -618,10 +622,12 @@ function useLandings(
 function useRoom(
   values: Pick<LiftValues, 'places' | 'target' | 'floor'>,
   controls: SharedValue<number>,
+  /** The height `controls` is at, or easing to. */
+  bandTo: SharedValue<number>,
   gap: number,
   list: DrawerEnd | undefined
 ): {
-  resize: (next: number) => void
+  resize: (next: number, eases: boolean) => void
   beforeKeyboard: (next: number, ask: () => void) => void
 } {
   const { places, target, floor } = values
@@ -659,23 +665,33 @@ function useRoom(
       'worklet'
       return floor.value != null || target.value > 0
     }
-    const resize = (next: number, ask: number): void => {
+    const resize = (next: number, eases: boolean, ask: number): void => {
       'worklet'
       // A height measured on screen differs from the laid out one in its last
       // bits, and each new number is one more inset for the list.
       const grown =
-        Math.abs(next - controls.value) < 0.01 ? 0 : next - controls.value
-      if (grown !== 0) controls.value = next
+        Math.abs(next - bandTo.value) < 0.01 ? 0 : next - bandTo.value
+      // What an ease on its way has still to take the history.
+      const ahead = bandTo.value - controls.value
+      if (grown !== 0) {
+        bandTo.value = next
+        // Over a drawer the list takes whole steps: it counts one of less than
+        // a point as made, so an ease would leave it short.
+        controls.value =
+          eases && floor.value == null
+            ? withTiming(next, timing(STEP_MS))
+            : next
+      }
       if (ask > 0) asked.value = ask
       if (offset == null || content == null || viewport == null || settled()) {
         done()
         return
       }
-      const from = due.value ?? offset.value
+      const from = due.value ?? offset.value + ahead
       const last =
         content.value -
         viewport.value +
-        endOf(controls.value, gap, places.value.rest)
+        endOf(bandTo.value, gap, places.value.rest)
       const to = Math.max(0, Math.min(from + grown, last))
       if (
         !atEndOf({
@@ -704,13 +720,13 @@ function useRoom(
     }
     return {
       look,
-      resize: (next: number) => {
-        scheduleOnUI(resize, next, 0)
+      resize: (next: number, eases: boolean) => {
+        scheduleOnUI(resize, next, eases, 0)
       },
       beforeKeyboard: (next: number, ask: () => void) => {
         const id = pending.current.id + 1
         pending.current = { id, ask }
-        scheduleOnUI(resize, next, id)
+        scheduleOnUI(resize, next, false, id)
       }
     }
   })
@@ -814,6 +830,7 @@ export function useComposerLift(options: ComposerLiftOptions): ComposerLift {
     opened: useSharedValue(0)
   }
   const controls = useSharedValue(size.height - size.drawer)
+  const bandTo = useSharedValue(size.height - size.drawer)
 
   const opening = useRef(0)
   const holdTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -959,7 +976,8 @@ export function useComposerLift(options: ComposerLiftOptions): ComposerLift {
       (following.value && moving.value) ||
       goal.value != null ||
       mending.value ||
-      phase.value === 'waiting'
+      phase.value === 'waiting' ||
+      controls.value !== bandTo.value
   )
   // The furthest up the motion now running takes the history's end.
   const peak = useDerivedValue(() => {
@@ -969,7 +987,7 @@ export function useComposerLift(options: ComposerLiftOptions): ComposerLift {
       top = Math.max(top, placeOf(now, target.value, target.value > 0 ? 1 : 0))
     if (goal.value != null) top = Math.max(top, goal.value.floor)
     if (mending.value) top = Math.max(top, now.settled)
-    return endOf(controls.value, gap, top)
+    return endOf(Math.max(controls.value, bandTo.value), gap, top)
   })
   // With no lift in it, so that an ease leaves it the same number.
   const base = useDerivedValue(() => endOf(controls.value, gap, 0))
@@ -1007,16 +1025,28 @@ export function useComposerLift(options: ComposerLiftOptions): ComposerLift {
   const { resize, beforeKeyboard: askWithRoom } = useRoom(
     values,
     controls,
+    bandTo,
     gap,
     drawerEnd
   )
+  // Each step of the band's height comes through React, and the first of them
+  // late, with the render that made it: the history's end goes to each on the
+  // UI thread.
+  const lastBand = useRef<number>(undefined)
   const onBandLayout = useCallback(
     (event: LayoutChangeEvent, share: number) => {
       const next = event.nativeEvent.layout.height - share
-      if (android) controls.value = next
-      else resize(next)
+      const from = lastBand.current
+      lastBand.current = next
+      const eases =
+        !reduced && from != null && Math.abs(next - from) <= STEP_MOST
+      if (!android) resize(next, eases)
+      else if (next !== from) {
+        bandTo.value = next
+        controls.value = eases ? withTiming(next, timing(STEP_MS)) : next
+      }
     },
-    [controls, resize]
+    [bandTo, controls, reduced, resize]
   )
   const bandRef = useRef<BandView>(null)
   const shareNow = useRef(drawer)
