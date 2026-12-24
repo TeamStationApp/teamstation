@@ -617,7 +617,10 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('clear-dates-row-after.png'))
   await tapLabel(web, 'Clear date range')
   await pageHolds(web, 'Use this range')
-  expect(await pageText(web)).not.includes('Review clearing')
+  // The sheet fades out under the calendar, then is gone.
+  await eventually(async () => {
+    expect(await pageText(web)).not.includes('Review clearing')
+  })
   await chooseRange(web.m, web.page, '2027-04-01', '2027-04-30')
   await pageHolds(web, 'Review clearing')
   await pageHolds(web, 'Apr 1')

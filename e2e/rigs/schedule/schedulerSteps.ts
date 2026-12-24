@@ -379,11 +379,35 @@ export async function disabled(page: Reader, text: string): Promise<boolean> {
   )
 }
 
-/** The text of each game box the preview's calendar draws. */
+/**
+ * The text of each game box the preview's calendar draws. The games shown
+ * before them fade out over them, hidden from a screen reader, and are left
+ * out.
+ */
 export async function boxTexts(page: Reader): Promise<string[]> {
   return (await page.evaluate(
-    `[...document.querySelectorAll('[data-testid="preview-game"]')].map(box => box.innerText)`
+    `[...document.querySelectorAll('[data-testid="preview-game"]')]
+      .filter(box => box.closest('[aria-hidden="true"]') === null)
+      .map(box => box.innerText)`
   )) as string[]
+}
+
+/**
+ * Waits until the pill of this text is the one chosen in the row `label`
+ * names, whose choice draws the games it leaves in the same commit.
+ */
+export async function pillChosen(
+  page: Reader,
+  label: string,
+  text: string,
+  timeoutMs = STEP_MS
+): Promise<void> {
+  await until(
+    page,
+    `[...document.querySelectorAll(${scriptLiteral(`[aria-label="${label}"] [role="tab"][aria-selected="true"]`)})].some(tab => tab.innerText === ${scriptLiteral(text)})`,
+    timeoutMs,
+    `${text} chosen in ${label}`
+  )
 }
 
 /** The first `Reject …` label on the preview: a box's ✕. */

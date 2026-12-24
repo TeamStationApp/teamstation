@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { FULL_LOG, FULL_LOG_BREAK } from '../../../src/app/scheduling/buildLog'
+import { eventually } from '../../core/readback'
 import type { E2eContext, WebSession } from '../../core/spec'
 import { encode, type PaintedFrame } from '../../core/video'
 
@@ -328,20 +329,36 @@ export async function firstShown(
   }
 }
 
-/** Every team's games in the preview's Fairness tab, by division. */
+/**
+ * Every team's games in the preview's Fairness tab, by division: each read
+ * once the tapped division's own teams, named after it, are the ones listed.
+ * The teams of the division before fade out over them, hidden from a screen
+ * reader, and are not read.
+ */
 export async function countsShown(
-  web: WebSession
+  web: WebSession,
+  timeoutMs = 15_000
 ): Promise<Record<string, number[]>> {
   await web.m.tapOn({ text: 'Fairness' })
   const out: Record<string, number[]> = {}
   for (const name of Object.keys(COUNTS)) {
     await web.m.tapOn({ text: name })
-    // Each team's line starts with its games: "16 games · Sat 4, …".
-    await web.m.assertVisible({ text: '.*\\d+ games? · .*' })
-    const text = await bodyText(web)
-    out[name] = [...text.matchAll(/(\d+) games? · /g)].map(match =>
-      Number(match[1])
-    )
+    await eventually(async () => {
+      // A team's row is labelled "S4 Team 1: 14 games · Sat 4, …".
+      const labels = (await web.page.evaluate(
+        `[...document.querySelectorAll('[aria-label]')]
+          .filter(node => node.closest('[aria-hidden="true"]') === null)
+          .map(node => node.getAttribute('aria-label'))`
+      )) as string[]
+      const rows = labels.flatMap(label => {
+        const row = /^(.+): (\d+) games? · /.exec(label)
+        return row == null ? [] : [{ team: row[1], games: Number(row[2]) }]
+      })
+      expect(rows.length, `${name}'s teams listed`).greaterThan(0)
+      for (const { team } of rows)
+        expect(team.startsWith(`${name} `), `${team} in ${name}`).equals(true)
+      out[name] = rows.map(row => row.games)
+    }, timeoutMs)
   }
   return out
 }
