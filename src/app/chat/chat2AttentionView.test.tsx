@@ -6,6 +6,10 @@ import { AccessibilityInfo, Animated, Keyboard, Platform } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import { userIdOfGumbo } from '../../common/userId'
+import {
+  type KeyboardFrame,
+  KeyboardListeners
+} from '../../test/keyboardListeners'
 import { fakeWindowSize } from '../../test/windowSize'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { lstrings } from '../locales/strings'
@@ -4383,22 +4387,10 @@ describe('a phone reader restored near the end before its end clearance', functi
         value: 'android'
       })
       const listen = Object.getOwnPropertyDescriptor(Keyboard, 'addListener')!
-      const keyboard = new Map<
-        string,
-        (event: {
-          endCoordinates: { screenY: number; width: number; height: number }
-        }) => void
-      >()
+      const keyboard = new KeyboardListeners()
       Object.defineProperty(Keyboard, 'addListener', {
         configurable: true,
-        value: (name: string, callback: never) => {
-          keyboard.set(name, callback)
-          return {
-            remove: () => {
-              keyboard.delete(name)
-            }
-          }
-        }
+        value: keyboard.add
       })
       restorePlatform = () => {
         Object.defineProperty(Platform, 'OS', savedPlatform)
@@ -4825,17 +4817,10 @@ describe('a phone reader restored near the end before its end clearance', functi
       value: 'android'
     })
     const listen = Object.getOwnPropertyDescriptor(Keyboard, 'addListener')!
-    const keyboard = new Map<string, (event: unknown) => void>()
+    const keyboard = new KeyboardListeners()
     Object.defineProperty(Keyboard, 'addListener', {
       configurable: true,
-      value: (name: string, callback: (event: unknown) => void) => {
-        keyboard.set(name, callback)
-        return {
-          remove: () => {
-            keyboard.delete(name)
-          }
-        }
-      }
+      value: keyboard.add
     })
     restorePlatform = () => {
       Object.defineProperty(Platform, 'OS', savedPlatform)
@@ -4934,7 +4919,7 @@ describe('a phone reader restored near the end before its end clearance', functi
     }
     const savedAnchor = (): { id: string; relativeY: number } | undefined =>
       owner.draft('cnv_1').scrollAnchor
-    const keyEvent = (screenY: number, height: number): unknown => ({
+    const keyEvent = (screenY: number, height: number): KeyboardFrame => ({
       endCoordinates: { screenY, width: 390, height }
     })
 
