@@ -339,8 +339,8 @@ describe('clearing a league schedule', () => {
           { teamId: 'a' },
           { teamId: 'b' },
           { teamId: 'original' },
-          { divisionId: 'regular' },
-          { divisionId: 'previous' },
+          { divisionId: 'regular', ofGames: true },
+          { divisionId: 'previous', ofGames: true },
           { teamId: 'home' },
           { teamId: 'away' }
         ])

@@ -229,9 +229,12 @@ export function useScreenScope(
     passGameNotices?: boolean
     /** A notice the load has read already by another way: it reads nothing. */
     passes?: (notice: ScreenScopeNotice) => boolean
+    /** The first read does not wait for the scope's acknowledgement. */
+    readAtOnce?: boolean
   } = {}
 ): ScreenScopeRead {
   const passGameNotices = options.passGameNotices === true
+  const readAtOnce = options.readAtOnce === true
   const latestPasses = useRef(options.passes)
   latestPasses.current = options.passes
   const { socket, scope, timers } = useContext(ScreenScopeContext)
@@ -256,9 +259,10 @@ export function useScreenScope(
           !shownNow.current ||
           (passGameNotices && notice.gameId != null) ||
           latestPasses.current?.(notice) === true,
+        readAtOnce,
         ...timers
       }),
-    [socket, client, passGameNotices, timers]
+    [socket, client, passGameNotices, readAtOnce, timers]
   )
   /** The gate and scope this render's function may act on, once mounted. */
   const live = useRef<

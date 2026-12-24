@@ -22,20 +22,25 @@ export interface ScreenScopeIds {
  * A `screen_scopes` notify: the ids a write changed, and `byPost` when a
  * scorer's post of plays made the change. That post's play frames already
  * make the game's own screen read it, so that screen lets the notice pass.
+ * `ofGames` when only the games of the division it names changed: a page
+ * reading the division itself, its league and season, lets that pass.
  */
 export interface ScreenScopePayload extends ScreenScopeIds {
   byPost?: boolean
+  ofGames?: boolean
 }
 
 const ID_KEYS = ['gameId', 'teamId', 'divisionId', 'userId'] as const
+/** What a notice says of its change, kept only while every note agrees. */
+export const MARKS = ['byPost', 'ofGames'] as const
 
 /**
  * Announces the write, as the last statement of the writing transaction:
  * one statement that notifies once for each distinct set of ids the write
- * names. A set is `byPost` only when every note of it was. The notices carry
- * no revision: a screen reads on a notice, gated by time. Postgres delivers
- * them on commit, so a rollback announces nothing, and this takes no row:
- * writers that announce never wait on each other here.
+ * names. A set is `byPost`, or `ofGames`, only when every note of it was. The
+ * notices carry no revision: a screen reads on a notice, gated by time.
+ * Postgres delivers them on commit, so a rollback announces nothing, and this
+ * takes no row: writers that announce never wait on each other here.
  */
 export async function announceNotedScopes(
   trx: Kysely<Database>,
@@ -54,10 +59,13 @@ export async function announceNotedScopes(
     }
     const key = JSON.stringify(payload)
     const held = named.get(key)
-    const byPost =
-      (each as ScreenScopePayload).byPost === true &&
-      (held == null || held.byPost === true)
-    named.set(key, byPost ? { ...payload, byPost } : payload)
+    for (const mark of MARKS)
+      if (
+        (each as ScreenScopePayload)[mark] === true &&
+        (held == null || held[mark] === true)
+      )
+        payload[mark] = true
+    named.set(key, payload)
   }
   const payloads = [...named.values()].map(payload => JSON.stringify(payload))
   await sql`select pg_notify(${SCREEN_SCOPES_CHANNEL}, payload) from unnest(${payloads}::text[]) as payload`.execute(
@@ -155,7 +163,8 @@ export async function noteGameFigures(
     noteScopeChange(trx, { teamId: row.home_team_id })
     noteScopeChange(trx, { teamId: row.away_team_id })
     for (const divisionId of new Set(divisions))
-      if (divisionId != null) noteScopeChange(trx, { divisionId })
+      if (divisionId != null)
+        noteScopeChange(trx, { divisionId, ofGames: true })
   }
 }
 

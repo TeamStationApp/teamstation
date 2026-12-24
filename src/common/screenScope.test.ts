@@ -85,6 +85,7 @@ function makeGate(
     load?: () => Promise<void>
     client?: TeamStationClient
     onError?: (error: unknown) => void
+    readAtOnce?: boolean
   } = {}
 ): {
   gate: ScreenScopeGate
@@ -102,6 +103,7 @@ function makeGate(
     socket: options.socket === null ? undefined : socket,
     client: options.client,
     onError: options.onError,
+    readAtOnce: options.readAtOnce,
     load: async () => {
       count++
       began.push(clock.now())
@@ -135,6 +137,93 @@ describe('the screen scope gate', function () {
     expect(loads()).equals(2)
     gate.leave()
     expect(socket.held[0].released).equals(true)
+  })
+
+  it('reads as it enters with readAtOnce, and once more on the acknowledgement', async function () {
+    const { gate, socket, clock, began } = makeGate({ readAtOnce: true })
+    gate.enter({ scope: 'home' })
+    await settle()
+    expect(began).deep.equals([0])
+    clock.advance(1000)
+    socket.deliver({ type: 'subscribed' })
+    await settle()
+    // A write between the two is on neither the first read nor a notice.
+    expect(began).deep.equals([0, 1000])
+    // A notice, and an acknowledgement after a resync, read as ever.
+    clock.advance(COALESCE_MS)
+    socket.deliver({ type: 'changed' })
+    await settle()
+    expect(began).deep.equals([0, 1000, 4000])
+    socket.deliver({ type: 'resync' })
+    clock.advance(100)
+    socket.deliver({ type: 'subscribed' })
+    await settle()
+    expect(began).deep.equals([0, 1000, 4000, 4100])
+    // Entered again, it opens again.
+    gate.enter({ scope: 'schedule' })
+    await settle()
+    socket.deliver({ type: 'subscribed' })
+    await settle()
+    expect(began).deep.equals([0, 1000, 4000, 4100, 4100, 4100])
+    gate.leave()
+  })
+
+  it('reads on the acknowledgement after a first read that failed, or once one still running ends', async function () {
+    const errors: unknown[] = []
+    let down = true
+    const failed = makeGate({
+      readAtOnce: true,
+      onError: error => errors.push(error),
+      load: async () => {
+        if (down) throw new Error('offline')
+      }
+    })
+    failed.gate.enter({ scope: 'home' })
+    await settle()
+    expect(errors).length(1)
+    down = false
+    failed.clock.advance(500)
+    failed.socket.deliver({ type: 'subscribed' })
+    await settle()
+    expect(failed.began).deep.equals([0, 500])
+    expect(errors).length(1)
+    failed.gate.leave()
+    const held = heldLoads()
+    const slow = makeGate({ readAtOnce: true, load: held.load })
+    slow.gate.enter({ scope: 'home' })
+    slow.clock.advance(500)
+    slow.socket.deliver({ type: 'subscribed' })
+    await settle()
+    expect(slow.began).deep.equals([0])
+    held.finish()
+    await settle()
+    expect(slow.began).deep.equals([0, 500])
+    held.finish()
+    await settle()
+    expect(slow.began).deep.equals([0, 500])
+    slow.gate.leave()
+  })
+
+  it('reads again with readAtOnce when the ack comes late, and once in an outage', async function () {
+    const late = makeGate({ readAtOnce: true })
+    late.gate.enter({ scope: 'home' })
+    await settle()
+    late.clock.advance(ACK_GIVE_UP_MS)
+    late.socket.deliver({ type: 'subscribed' })
+    await settle()
+    expect(late.began).deep.equals([0, ACK_GIVE_UP_MS])
+    late.gate.leave()
+    const out = makeGate({ readAtOnce: true })
+    out.gate.enter({ scope: 'home' })
+    await settle()
+    out.clock.advance(100)
+    out.socket.deliver({ type: 'unreachable', outage: 1 })
+    await settle()
+    out.clock.advance(100)
+    out.socket.deliver({ type: 'subscribed' })
+    await settle()
+    expect(out.began).deep.equals([0, 100, 200])
+    out.gate.leave()
   })
 
   it('reads after 3 seconds without an ack, and again when it arrives (Give-up)', async function () {

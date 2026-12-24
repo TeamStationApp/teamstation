@@ -37,6 +37,7 @@ import {
   type StoredDocument
 } from './cacheStore'
 import {
+  briefDivisionOf,
   CANDIDATES_KEPT,
   candidatesKey,
   candidatesQueryOf,
@@ -50,7 +51,8 @@ import {
   keepsPointThrough,
   OFFLINE_SET,
   PLACEHOLDER_TEAMS,
-  PLACEHOLDERS_KEPT
+  PLACEHOLDERS_KEPT,
+  wholeDivisionOf
 } from './documentKeys'
 import { type PictureDirectories, pictureDirectories } from './imageCache'
 import {
@@ -1394,7 +1396,12 @@ export class CachingClient extends TeamStationClient {
     } catch (error: unknown) {
       // The server says the record is gone, or no longer this person's: so
       // is the phone's copy, unless a queued write still holds it.
-      if (isGone(error)) await this.forgetIn(opened.store, key)
+      if (isGone(error)) {
+        await this.forgetIn(opened.store, key)
+        // A division's other document goes with it.
+        const other = wholeDivisionOf(key) ?? briefDivisionOf(key)
+        if (other != null) await this.forgetIn(opened.store, other)
+      }
       if (options?.fromServer === true) throw error
       const held = await this.readFrom(opened.store, key)
       const stored =
@@ -1454,12 +1461,82 @@ export class CachingClient extends TeamStationClient {
       revision: '0',
       serverDigest: digestOf(answered.raw)
     })
+    await this.keepOneDivision(opened, key, answered.raw)
     if (kept?.pending !== true) return value
     try {
       return cleaner(JSON.parse(kept.body))
     } catch {
       return value
     }
+  }
+
+  /**
+   * The whole divisions being read for this person's phone to keep, each with
+   * the last brief answer that came while it was out.
+   */
+  private keeping = new Map<string, { key: string; raw: unknown } | undefined>()
+
+  /**
+   * Keeps one stored copy of a division, whichever page read it: the whole
+   * document, which its group page paints from and which stands in for the
+   * brief one (`fallbackKeyOf`). A whole answer drops the brief document. A
+   * brief answer is written into the whole one, so that costs no read; the
+   * whole one is read, behind the page, only while the phone has none, or has
+   * one from before this person joined or left the division. One from before
+   * he left goes at once: it says he belongs, and may say he manages. A brief
+   * answer that comes while the whole one is out is set against it once it
+   * lands, which may have been answered before the change the brief one tells.
+   */
+  private async keepOneDivision(
+    opened: Opened,
+    key: string,
+    raw: unknown
+  ): Promise<void> {
+    const part = briefDivisionOf(key)
+    if (part != null) await this.forgetIn(opened.store, part)
+    const whole = wholeDivisionOf(key)
+    if (whole == null) return
+    const { keeping } = this
+    if (keeping.has(whole)) keeping.set(whole, { key, raw })
+    const belongs = (raw as { canSeePeople?: unknown }).canSeePeople === true
+    const kept = await this.inStore(opened.store, async tx => {
+      const held = await tx.read(whole)
+      if (held == null) return false
+      const detail = JSON.parse(held.body) as { canViewPrivate?: unknown }
+      if ((detail.canViewPrivate === true) !== belongs) {
+        if (!belongs) await tx.forget(whole)
+        // A whole answer that landed since dropped the brief one.
+        if ((await tx.read(key)) == null)
+          await tx.write(key, {
+            body: JSON.stringify(raw),
+            revision: '0',
+            serverDigest: digestOf(raw),
+            pending: false
+          })
+        return false
+      }
+      await tx.write(whole, {
+        ...held,
+        body: JSON.stringify({ ...detail, ...(raw as object) })
+      })
+      await tx.forget(key)
+      return true
+    })
+    if (kept !== false || this.owned !== opened || keeping.has(whole)) return
+    keeping.set(whole, undefined)
+    this.request('GET', whole, asRaw, undefined, { fromServer: true })
+      .then(
+        async () => {
+          const since = keeping.get(whole)
+          keeping.delete(whole)
+          if (since != null)
+            await this.keepOneDivision(opened, since.key, since.raw)
+        },
+        () => {
+          keeping.delete(whole)
+        }
+      )
+      .catch(() => undefined)
   }
 
   /**
@@ -1543,6 +1620,7 @@ export class CachingClient extends TeamStationClient {
   private forgetUnrefreshed(): void {
     this.unrefreshed.clear()
     this.refreshing.clear()
+    this.keeping = new Map()
     if (this.refreshTimer != null) this.refreshTimers.clear(this.refreshTimer)
     this.refreshTimer = undefined
   }
