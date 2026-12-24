@@ -8,6 +8,7 @@ import Animated, {
   withTiming
 } from 'react-native-reanimated'
 
+import { useEasedOpacity } from '../components/presenceMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useTheme } from '../theme/ThemeContext'
 import { RosterSelectorDrag } from './RosterSelectorDrag'
@@ -53,7 +54,10 @@ export function RosterSelector({
   labelPrefix?: string
   compact?: boolean
   fitContent?: boolean
-  /** The chosen segment, or -1 for none: no thumb and no segment selected. */
+  /**
+   * The chosen segment, or -1 for none: the thumb fades out where it is and
+   * no segment is selected.
+   */
   value: number
   onChange: (value: number) => void
 }): React.ReactElement {
@@ -66,6 +70,9 @@ export function RosterSelector({
   const thumb = useSharedValue(0)
   const reduced = useMotionPreference()
   const animated = useAnimatedStyle(() => ({ left: thumb.value }))
+  // Kept drawn with no segment chosen, faded out, so it fades back in where
+  // it was as it slides to the next one chosen.
+  const shown = useEasedOpacity(value >= 0 ? 1 : 0)
   const latest = useRef({ value, width, onChange, count })
   latest.current = { value, width, onChange, count }
   const responder = useRef(
@@ -113,8 +120,8 @@ export function RosterSelector({
     })
   ).current
   useEffect(() => {
-    // With no segment chosen the thumb is hidden where it was, and slides
-    // from there to the next one chosen.
+    // With no segment chosen the thumb fades out where it was, and slides
+    // from there to the next one chosen as it fades back in.
     if (value < 0) return
     thumb.value = withTiming((value * width) / count, {
       duration: reduced ? 0 : 150,
@@ -148,23 +155,22 @@ export function RosterSelector({
         elevation: 3
       }}
     >
-      {value >= 0 && (
-        <Animated.View
-          testID="Roster selector thumb"
-          pointerEvents="none"
-          style={[
-            animated,
-            {
-              position: 'absolute',
-              top: 0,
-              bottom: 0,
-              width: rosterThumbWidth(width, count, Platform.OS === 'web'),
-              borderRadius: theme.radiusPill,
-              backgroundColor: theme.scoringMenuActiveBackground
-            }
-          ]}
-        />
-      )}
+      <Animated.View
+        testID="Roster selector thumb"
+        pointerEvents="none"
+        style={[
+          animated,
+          shown,
+          {
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            width: rosterThumbWidth(width, count, Platform.OS === 'web'),
+            borderRadius: theme.radiusPill,
+            backgroundColor: theme.scoringMenuActiveBackground
+          }
+        ]}
+      />
       {theme.scoringSheet === true && (
         <View
           testID="Scoring selector outline"

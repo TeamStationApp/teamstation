@@ -6,6 +6,7 @@ import { Text } from 'react-native'
 
 import { scoringSession } from '../../test/scoringSession'
 import { fittedTextScale } from '../components/fittedText'
+import { EXIT_MS, STALL_MS } from '../components/stateMotion'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
 import { lineupQrFixture4 } from './lineupQr.fixtures'
@@ -49,8 +50,16 @@ const render = async (
     )
   })
 }
+/**
+ * The first match outside what is leaving: a team switch keeps the old
+ * team's list drawn, hidden, while it fades out over the new one.
+ */
+const shown = (css: string): HTMLElement | null =>
+  [...host.querySelectorAll<HTMLElement>(css)].find(
+    found => found.closest('[aria-hidden="true"]') == null
+  ) ?? null
 const node = (label: string): HTMLElement | null =>
-  host.querySelector<HTMLElement>(`[aria-label="${label}"]`)
+  shown(`[aria-label="${label}"]`)
 const click = async (label: string): Promise<void> => {
   const found = node(label)
   expect(found, label).not.equals(null)
@@ -63,7 +72,13 @@ const tabs = (): string[] =>
     tab => tab.getAttribute('aria-label') ?? ''
   )
 const testId = (id: string): HTMLElement | null =>
-  host.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+  shown(`[data-testid="${id}"]`)
+/** Lets the footer's sizes ease to their new values. */
+const eased = async (): Promise<void> => {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, EXIT_MS + STALL_MS))
+  })
+}
 const fresh = (): ReturnType<typeof initialScoringState> =>
   initialScoringState(scoringSession(gameFixture))
 /** The rgb() a browser computes for a #rrggbb colour. */
@@ -215,7 +230,7 @@ describe('roster screen bottom bar and slider', function () {
     expect(left.style.flexGrow).equals('1')
     expect(right.style.flexGrow).equals('1')
     expect(bar.style.alignItems).equals('center')
-    expect(node('Save Rosters')!.style.minHeight).equals('36px')
+    expect(testId('Roster save box')!.style.height).equals('36px')
     expect(mic.style.width).equals('48px')
     expect(mic.style.height).equals('48px')
     expect(mic.style.borderTopLeftRadius).equals('24px')
@@ -234,7 +249,8 @@ describe('roster screen bottom bar and slider', function () {
       260
     )
     await click('Defense')
-    expect(node('Save Rosters')!.style.minHeight).equals('28px')
+    await eased()
+    expect(testId('Roster save box')!.style.height).equals('28px')
     expect(testId('Roster mic')!.style.width).equals('40px')
   })
 
@@ -282,8 +298,8 @@ describe('roster screen bottom bar and slider', function () {
       await lay('Roster footer label 1', 87)
       await lay('Roster cancel box', 108)
       for (const size of sizes()) expect(size).closeTo(14 * 0.81, 0.001)
-      expect(node('Save Rosters')!.style.minHeight).equals('36px')
-      expect(node('Cancel')!.style.minHeight).equals('36px')
+      expect(testId('Roster save box')!.style.height).equals('36px')
+      expect(testId('Roster cancel box')!.style.height).equals('36px')
       // A wider bar again: full size.
       await lay('Roster cancel box', 200)
       expect(sizes()).deep.equals([14, 14])
@@ -351,7 +367,11 @@ describe('roster screen bottom bar and slider', function () {
           getComputedStyle(cancel.firstElementChild!)[property],
           property
         ).equals(getComputedStyle(save.firstElementChild!)[property])
-      expect(cancel.style.height).equals('36px')
+      // Each fills its box, which is the bar's 36-point shell.
+      expect(cancel.style.height).equals('100%')
+      expect(cancel.style.minHeight).equals('0px')
+      expect(testId('Roster cancel box')!.style.height).equals('36px')
+      expect(testId('Roster save box')!.style.height).equals('36px')
       const [left, , right] = [...bar.children] as HTMLElement[]
       expect(left.contains(cancel)).equals(true)
       expect(right.contains(save)).equals(true)
@@ -416,7 +436,10 @@ describe('roster screen bottom bar and slider', function () {
         nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 60 } }
       })
     })
-    // Clear of the footer and the gap above it.
+    // Clear of the footer and the gap above it, from the next frame.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 50))
+    })
     expect(testId('Roster chat overlay')!.style.bottom).equals('68px')
   })
 
@@ -692,6 +715,8 @@ describe('roster screen Share Lineup', function () {
     expect(node('Save Rosters')!.getAttribute('aria-disabled')).equals(null)
     // The next change clears the line.
     await click('Remove Corey Seager')
+    // The line collapses, still holding its words until shut.
+    await eased()
     expect(host.textContent).not.includes(note)
     await click('Save Rosters')
     expect(saves).has.length(1)
@@ -727,6 +752,8 @@ describe('roster screen Share Lineup', function () {
     })
     expect(host.textContent).includes('Imported 1 player · 2 benched')
     await click('Home Team')
+    // The line collapses, fading, and then is drawn no more.
+    await eased()
     expect(host.textContent).not.includes('Imported 1 player')
     // Back on the team it was for, the line stays gone.
     await click('Away Team')
@@ -768,7 +795,9 @@ describe('roster screen Share Lineup', function () {
       // The problem, just above the bar.
       const problem = testId('Roster footer problem')!
       expect(problem.getAttribute('role')).equals('alert')
-      expect(problem.nextElementSibling).equals(bar)
+      // In a line that grows open and collapses on its own, above the bar.
+      const line = problem.parentElement!.parentElement!
+      expect(line.nextElementSibling).equals(bar)
       expect(problem.textContent).includes('invalid or duplicate defender')
       // One line, its whole text its name.
       expect(problem.getAttribute('aria-label')).equals(problem.textContent)

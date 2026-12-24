@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Animated, Platform, Text, View } from 'react-native'
+import type { SharedValue } from 'react-native-reanimated'
 
 import { dictationModelOf } from '../../common/api'
 import { CancelAction } from '../components/CancelAction'
@@ -58,7 +59,13 @@ export interface DictationControls {
  * the one hook that owns the socket.
  */
 export function useDictationControls(
-  props: DictationControlsProps
+  props: DictationControlsProps & {
+    /**
+     * The round button's diameter as it eases, in place of `size`: the
+     * roster screen's bar, which shrinks it on a crowded Defense tab.
+     */
+    diameter?: SharedValue<number>
+  }
 ): DictationControls {
   const theme = useTheme()
   const [available, setAvailable] = useState(false)
@@ -66,6 +73,7 @@ export function useDictationControls(
   const {
     shape = 'pill',
     size = CONTROL_HEIGHT,
+    diameter,
     startEnabled = false,
     scope,
     target,
@@ -226,6 +234,7 @@ export function useDictationControls(
       dictation={dictation}
       shape={shape}
       size={size}
+      diameter={diameter}
       tapMs={tapMs}
     />
   )

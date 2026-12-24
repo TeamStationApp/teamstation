@@ -42,6 +42,7 @@ import { candidate } from '../../test/fakeCandidateClient'
 import { measureBoxes } from '../../test/measureBoxes'
 import { completeMotions } from '../../test/scoringHelpers'
 import { App } from '../App'
+import { EXIT_MS, STALL_MS } from '../components/stateMotion'
 import { edgeMarginRem } from '../layout/margins'
 import {
   currentRoute,
@@ -732,9 +733,12 @@ describe('Coach Game (U25)', function () {
       expect(node(tab, 'tab')!.getAttribute('aria-selected'), tab).equals(
         'false'
       )
-    expect(tabs.querySelector('[data-testid="Roster selector thumb"]')).equals(
-      null
+    // On the box score the tabs' thumb is drawn faded out, where it was.
+    const thumb = tabs.querySelector<HTMLElement>(
+      '[data-testid="Roster selector thumb"]'
     )
+    expect(thumb).not.equals(null)
+    expect(getComputedStyle(thumb!).opacity).equals('0')
     expect(
       document.querySelector('[data-testid="Roster box score"]')
     ).not.equals(null)
@@ -1901,6 +1905,10 @@ describe('the coach’s game plan', function () {
     expect(document.body.textContent).includes('Choose Next Batter')
     await click('Plan', 'tab')
     expect(node('Plan', 'tab')!.getAttribute('aria-selected')).equals('true')
+    // The Lineup's line and panel stay drawn while they fade out.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, EXIT_MS + STALL_MS))
+    })
     expect(document.body.textContent)
       .not.includes('Drag a player to change the batting order')
       .and.not.includes('Choose Next Batter')
@@ -1935,6 +1943,14 @@ describe('the coach’s game plan', function () {
       // Over the tabs and the footer, as the sheet's own backdrop is over
       // the sheet: a tap there closes the picker and stays on Plan.
       expect(backdrop()!.getAttribute('aria-label')).equals('Close the field')
+      // The open picker is drawn above it: the tabs' views, the plan's
+      // among them, are raised over the backdrop, their sibling.
+      const panels = document.querySelector<HTMLElement>(
+        '[data-testid="Roster panels"]'
+      )!
+      expect(panels.parentElement).equals(backdrop()!.parentElement)
+      expect(panels.style.zIndex).equals('2')
+      expect(backdrop()!.style.zIndex).equals('1')
       await act(async () => {
         backdrop()!.click()
       })

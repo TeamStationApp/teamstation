@@ -1,5 +1,8 @@
 import React, { useEffect, useRef } from 'react'
-import { View } from 'react-native'
+import Animated, {
+  type SharedValue,
+  useAnimatedStyle
+} from 'react-native-reanimated'
 
 import { ButtonIcon } from '../components/ButtonIcon'
 import { lstrings } from '../locales/strings'
@@ -22,6 +25,11 @@ export interface PushToTalkButtonProps {
    */
   shape?: 'pill' | 'round'
   size?: number
+  /**
+   * The round button's diameter as it eases, in place of `size`: the roster
+   * screen's bar, whose buttons shrink on a crowded Defense tab.
+   */
+  diameter?: SharedValue<number>
   /** A press shorter than this is a tap. Tests shorten it. */
   tapMs?: number
 }
@@ -39,8 +47,18 @@ export function PushToTalkButton(
     dictation,
     shape = 'pill',
     size = CONTROL_HEIGHT,
+    diameter,
     tapMs = TAP_MS
   } = props
+  const eased = useAnimatedStyle(() =>
+    diameter == null
+      ? {}
+      : {
+          width: diameter.value,
+          height: diameter.value,
+          borderRadius: diameter.value / 2
+        }
+  )
   const latest = useRef(dictation)
   latest.current = dictation
   const pressed = useRef<number | null>(null)
@@ -99,8 +117,28 @@ export function PushToTalkButton(
   }
   const kind = !enabled ? 'micOff' : holding ? 'micLive' : 'micOn'
   const round = shape === 'round'
+  // Without an eased diameter it is drawn at `size`, as a plain view is.
+  const easing = round && diameter != null
+  const look = round
+    ? ({
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        borderWidth: 1,
+        borderColor: CONTROL_COLORS[kind].border,
+        backgroundColor: CONTROL_COLORS[kind].bottom,
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity: enabled && !ready && !holding ? 0.7 : 1
+      } as const)
+    : {
+        ...controlFrame,
+        borderColor: CONTROL_COLORS[kind].border,
+        backgroundColor: CONTROL_COLORS[kind].bottom,
+        opacity: enabled && !ready && !holding ? 0.7 : 1
+      }
   return (
-    <View
+    <Animated.View
       accessibilityRole="button"
       accessibilityLabel={lstrings.dictation_button}
       accessibilityState={{ selected: enabled }}
@@ -158,26 +196,7 @@ export function PushToTalkButton(
         const key = (event.nativeEvent as { key?: string }).key
         if (key === 'Enter') dictation.setEnabled(!enabled)
       }}
-      style={
-        round
-          ? {
-              width: size,
-              height: size,
-              borderRadius: size / 2,
-              borderWidth: 1,
-              borderColor: CONTROL_COLORS[kind].border,
-              backgroundColor: CONTROL_COLORS[kind].bottom,
-              alignItems: 'center',
-              justifyContent: 'center',
-              opacity: enabled && !ready && !holding ? 0.7 : 1
-            }
-          : {
-              ...controlFrame,
-              borderColor: CONTROL_COLORS[kind].border,
-              backgroundColor: CONTROL_COLORS[kind].bottom,
-              opacity: enabled && !ready && !holding ? 0.7 : 1
-            }
-      }
+      style={easing ? [look, eased] : look}
     >
       {!round && <ControlBackdrop kind={kind} />}
       <ButtonIcon
@@ -185,6 +204,6 @@ export function PushToTalkButton(
         size={round ? 1.5 : 1.75}
         color={CONTROL_COLORS[kind].text}
       />
-    </View>
+    </Animated.View>
   )
 }

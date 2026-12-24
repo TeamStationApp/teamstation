@@ -76881,6 +76881,43 @@
       "file": "e2e/tests/scoring/roster-field/defense-and-player-entry.e2e.ts"
     },
     {
+      "id": "scoring/roster-layout/cards-and-help#card-spacing-and-motion",
+      "title": "Game roster cards centre their switches and the help sheet fits",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/GameRosterHeader.tsx",
+        "src/app/scoring/EditRosterList.tsx",
+        "src/app/screens/CoachGameScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "existing-player-guest"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-layout/cards-and-help",
+      "file": "e2e/tests/scoring/roster-layout/cards-and-help.e2e.ts"
+    },
+    {
       "id": "scoring/roster-layout/cards-and-help#phone-window",
       "title": "Game roster cards centre their switches and the help sheet fits",
       "kind": "e2e",
@@ -77396,7 +77433,42 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 3,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-sheet/compact-flow",
+      "file": "e2e/tests/scoring/roster-sheet/compact-flow.e2e.ts"
+    },
+    {
+      "id": "scoring/roster-sheet/compact-flow#dense-selectors-and-footer",
+      "title": "The roster sheet keeps compact selectors and its footer in view while full cards animate between columns",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
       "guards": [],
       "faults": [],
       "manual": false,

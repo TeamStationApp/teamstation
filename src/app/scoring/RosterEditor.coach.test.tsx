@@ -9,6 +9,7 @@ import { applyAction } from '../../common/scoring/session'
 import { copyState } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { scoringSession } from '../../test/scoringSession'
+import { FADE_OUT_MS } from '../components/presenceMotion'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { guestRenames } from './guestRenames'
 import { gameFixture } from './isUnscoredGame.test'
@@ -96,6 +97,10 @@ describe('the roster screen for a coach', function () {
     // The footer is on every tab.
     expect(node('Create Player')).not.equals(null)
     await click('Lineup')
+    // The box score fades out over the lineup, and then is drawn no more.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, FADE_OUT_MS + 80))
+    })
     expect(host.textContent).not.includes('Line score here')
     // His own side, though the draft he came back to named the other.
     expect(node(`Remove ${name(home.battingOrder[0])}`)).not.equals(null)

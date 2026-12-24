@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { scoringSession } from '../../test/scoringSession'
+import { EXIT_MS, STALL_MS } from '../components/stateMotion'
 import { changeTheme, getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -300,27 +301,35 @@ describe('compact defensive field', function () {
       expect(
         host.querySelector('[data-testid="Roster selector captions"]')
       ).equals(null)
-      expect(
-        host.querySelector<HTMLElement>('[aria-label="Cancel"]')!.style
-          .minHeight
-      ).equals('36px')
+      // Cancel fills its box, whose height is the bar's shell.
+      const cancelBox = (): HTMLElement =>
+        host.querySelector<HTMLElement>('[data-testid="Roster cancel box"]')!
+      expect(cancelBox().style.height).equals('36px')
       expect(host.querySelector('[aria-label="Batting lineup"]')).not.equals(
         null
       )
+      /** The header's and the footer's sizes ease, and a leaving line fades. */
+      const easeOut = async (): Promise<void> => {
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, EXIT_MS + STALL_MS))
+        })
+      }
       await act(async () => {
         host.querySelector<HTMLElement>('[aria-label="Defense"]')!.click()
       })
+      await easeOut()
       expect(
         host.querySelector<HTMLElement>('[data-testid="Roster editor top"]')!
           .style.maxHeight
       ).equals('28px')
-      expect(
-        host.querySelector<HTMLElement>('[aria-label="Cancel"]')!.style
-          .minHeight
-      ).equals('28px')
+      expect(cancelBox().style.height).equals('28px')
+      const cancel = host.querySelector<HTMLElement>('[aria-label="Cancel"]')!
+      expect(cancel.style.height).equals('100%')
+      expect(cancel.style.minHeight).equals('0px')
       await act(async () => {
         host.querySelector<HTMLElement>('[aria-label="Clear P"]')!.click()
       })
+      await easeOut()
       expect(host.querySelector('[role="alert"]')).equals(null)
       expect(
         host
@@ -361,9 +370,10 @@ describe('compact defensive field', function () {
         host.querySelector<HTMLElement>('[data-testid="Roster editor top"]')!
           .style.maxHeight
       ).equals('28px')
+      // Cancel fills its box, which is the crowded tab's 28 points.
       expect(
-        host.querySelector<HTMLElement>('[aria-label="Cancel"]')!.style
-          .minHeight
+        host.querySelector<HTMLElement>('[data-testid="Roster cancel box"]')!
+          .style.height
       ).equals('28px')
       expect(host.querySelectorAll('[data-roster-target^="defense-"]')).length(
         9

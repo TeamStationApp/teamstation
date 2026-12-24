@@ -1,6 +1,8 @@
 import React from 'react'
 import { Pressable, Text, View, type ViewStyle } from 'react-native'
+import Animated from 'react-native-reanimated'
 
+import { useEasedOpacity } from '../components/presenceMotion'
 import type { Theme } from '../theme/types'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 
@@ -45,7 +47,10 @@ export function ScoringPlayerCard({
   width?: ViewStyle['width']
 }): React.ReactElement {
   const theme = useScoringSheetTheme()
-  const card = (
+  // A card that becomes pressable brightens, and one that stops dims, in
+  // place: on a wrapper, so the trailing switch beside it keeps its own look.
+  const dim = useEasedOpacity(disabled ? 0.4 : 1)
+  const pressable = (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
@@ -55,17 +60,15 @@ export function ScoringPlayerCard({
       style={({ pressed }) => ({
         ...scoringPlayerCardStyle(theme, pressed || selected),
         ...(trailing == null
-          ? { width }
+          ? {}
           : {
-              flex: 1,
               minWidth: 0,
               borderWidth: 0,
               backgroundColor:
                 pressed || selected
                   ? theme.scoringSurface.active
                   : 'transparent'
-            }),
-        opacity: disabled ? 0.4 : 1
+            })
       })}
     >
       {children ?? (
@@ -82,6 +85,15 @@ export function ScoringPlayerCard({
         </Text>
       )}
     </Pressable>
+  )
+  // Plain, the wrapper takes the card's width and the card fills it; beside
+  // a switch, it takes the card's share of the row and the switch stays out.
+  const card = (
+    <Animated.View
+      style={[trailing == null ? { width } : { flex: 1, minWidth: 0 }, dim]}
+    >
+      {pressable}
+    </Animated.View>
   )
   return trailing == null ? (
     card

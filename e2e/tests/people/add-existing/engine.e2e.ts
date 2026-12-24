@@ -25,8 +25,11 @@ async function choices(web: WebSession): Promise<string[]> {
   return (await web.page.evaluate(CHOICES)) as string[]
 }
 
-/** The Roster tab's cards, by their accessible names. */
-const ROSTER_CARDS = `[...document.querySelectorAll('[data-testid="Edit roster players"] [role="button"]')].map(node => node.getAttribute('aria-label'))`
+/**
+ * The Roster tab's cards, by their accessible names: the shown team's, not
+ * a list fading out after a team switch.
+ */
+const ROSTER_CARDS = `[...document.querySelectorAll('[data-testid="Edit roster players"]:not([aria-hidden="true"] *) [role="button"]')].map(node => node.getAttribute('aria-label'))`
 
 /**
  * Add Player finds people through the search engine, people only and
@@ -154,7 +157,11 @@ export default searchSpec({
       await m.tapOn({ css: byLabel('Home Team'), timeout: 15000 })
 
       // Online: add LaTroy Hawkins from the engine's answer.
-      await m.tapOn({ css: byLabel('Add Existing Player'), timeout: 15000 })
+      // The home team's card, not the away list fading out over it.
+      await m.tapOn({
+        css: `${byLabel('Add Existing Player')}:not([aria-hidden="true"] *)`,
+        timeout: 15000
+      })
       await m.assertVisible({ css: byLabelStart('Choose '), timeout: 30000 })
       await search('LaTroy')
       await m.tapOn({ css: byLabelStart('Choose LaTroy'), timeout: 15000 })
