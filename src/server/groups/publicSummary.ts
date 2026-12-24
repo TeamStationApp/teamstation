@@ -28,7 +28,6 @@ import {
   seesPeopleOf,
   visibleScopes
 } from '../access'
-import { type ProgramsOpen, programsOpen } from '../assessments/programs'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { isRealVideo } from '../db/realVideos'
@@ -782,14 +781,8 @@ export async function groupDetail(
             canManage: await canAdminister(db, actor, ref),
             canChangeSeason: false
           }
-  let programs: ProgramsOpen | undefined
-  if (ref.kind === 'league' && actor != null && actor.apiTokenId == null) {
-    programs = await programsOpen(db, actor, { leagueId: ref.id }, canManage)
-  }
   return {
     group,
-    canOpenAssessments: programs?.canOpenAssessments ?? false,
-    canOpenDrafts: programs?.canOpenDrafts ?? false,
     canViewPrivate,
     nonMemberView,
     parents: await load(parentRefs),

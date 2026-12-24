@@ -18,6 +18,7 @@ import type {
 import type { RatingDefinition } from './assessmentRubric'
 import type {
   AssessmentDetail,
+  AssessmentList,
   AssessmentPersonDetail,
   AssessmentResults,
   AssessmentState,
@@ -173,12 +174,13 @@ export function leagueAssessmentClient(request: Request) {
     list: async (
       league: string,
       filter: ProgramFilter<AssessmentState> = {}
-    ): Promise<{ canAdmin: boolean; assessments: AssessmentSummary[] }> =>
+    ): Promise<AssessmentList> =>
       await request(
         'GET',
         collection(league) + programQuery(filter),
         asObject({
           canAdmin: asBoolean,
+          season: asOptional(asSeasonRef),
           assessments: asArray(asObject(summary))
         })
       ),

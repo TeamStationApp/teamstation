@@ -14,7 +14,6 @@ import {
   leagueDraftClient
 } from '../../common/leagueDraftClient'
 import type { DraftBoard } from '../../common/leagueDrafts'
-import type { SeasonPage } from '../../common/seasons'
 import { fieldExample } from '../../test/assessmentExamples'
 import {
   button,
@@ -1481,20 +1480,8 @@ describe('league draft screens', () => {
   })
 })
 
-/** The create dialog's Season row before one is chosen. */
-const CHOOSE_SEASON = 'Season, Choose a season'
-const leagueSeasons = async (): Promise<SeasonPage> => ({
-  seasons: ['Spring', 'Fall'].map(name => ({
-    id: name.toLowerCase(),
-    name,
-    startsOn: '2031-03-01',
-    endsOn: '2031-05-31',
-    timezone: 'UTC',
-    leagueId: 'league',
-    divisions: []
-  })),
-  more: false
-})
+/** The season whose drafts are listed. */
+const spring = { id: 'spring', name: 'Spring' }
 
 describe('draft administration from the league', () => {
   const creator = (
@@ -1503,13 +1490,12 @@ describe('draft administration from the league', () => {
   ): React.ReactElement => {
     const client = {
       drafts: {
-        list: async () => ({ drafts: [], canAdmin: true }),
+        list: async () => ({ drafts: [], canAdmin: true, season: spring }),
         create: async (...args: unknown[]) => {
           created.push(args)
           return { id: 'draft-new' }
         }
-      },
-      seasons: leagueSeasons
+      }
     } as unknown as TeamStationClient
     return (
       <LeagueDraftScreen
@@ -1522,7 +1508,7 @@ describe('draft administration from the league', () => {
       />
     )
   }
-  it('creates a new draft as snake, with no pick order in the dialog, in a season chosen on a page over it', async () => {
+  it('creates a new draft as snake, with no pick order in the dialog, in the listed season', async () => {
     const created: unknown[][] = []
     close = await mountAssessment(creator(created, []))
     await click('Create draft')
@@ -1531,38 +1517,77 @@ describe('draft administration from the league', () => {
     expect(text()).not.contains('Snake order')
     expect(text()).not.contains('Round robin')
     await changeField('Draft name', 'Fixed draft')
-    // A draft needs a season.
-    expect(button('Create').getAttribute('aria-disabled')).eq('true')
-    await click(CHOOSE_SEASON)
-    await wait(REDUCED_MS + 80)
-    expect(text()).contains('Fall')
-    const page = document.querySelector('[data-testid="season-choices-cancel"]')
-    await act(async () => {
-      ;(page as HTMLElement).click()
-    })
-    await wait(REDUCED_MS + 80)
-    expect(document.querySelector('[data-testid="season-choices"]')).eq(null)
-    expect((field('Draft name') as HTMLInputElement).value).eq('Fixed draft')
-    await click(CHOOSE_SEASON)
-    await click('Spring')
-    expect(button('Season, Spring')).not.eq(null)
+    // It is the listed season's, which the dialog names and offers no choice of.
+    const form = document.querySelector('[data-testid="draft-create-form"]')!
+    expect(form.textContent).contains('Spring')
+    expect(form.textContent).not.contains('Choose a season')
     await click('Create')
     expect(created.map(args => args.slice(2))).deep.eq([
       ['Fixed draft', 'spring', 'snake']
     ])
   })
-  it('creates a named draft in the selected season and navigates to the saved record', async () => {
+  it('lists one season’s drafts under its name, each state in the other’s place', async () => {
+    let drafts: unknown[] = [{ id: 'one', name: 'Fall draft', state: 'setup' }]
+    let answer: () => void = () => {}
+    const asked: unknown[][] = []
+    const client = {
+      drafts: {
+        list: async (...args: unknown[]) => {
+          asked.push(args)
+          await new Promise<void>(resolve => {
+            answer = resolve
+          })
+          return { drafts, canAdmin: true, season: spring }
+        }
+      }
+    } as unknown as TeamStationClient
+    const said: string[] = []
+    const list = (
+      <LeagueDraftScreen
+        client={client}
+        leagueId="league"
+        seasonId="spring"
+        userId="admin"
+        onSeason={id => said.push(id)}
+        onOpen={() => {}}
+        onAssessment={() => {}}
+        onBack={() => {}}
+      />
+    )
+    close = await mountAssessment(list)
+    expect(text()).contains('Loading drafts')
+    expect(text()).not.contains('Create draft')
+    const answered = async (): Promise<void> => {
+      await act(async () => {
+        answer()
+      })
+      await wait(EXIT_MS + 200)
+    }
+    await answered()
+    expect(asked).deep.eq([['league', { season: 'spring' }]])
+    const page = text()
+    expect(page).not.contains('Loading drafts')
+    expect(page.indexOf('Spring')).lessThan(page.indexOf('Fall draft'))
+    expect(page).contains('Create draft')
+    // A list is of no draft: it says no draft's season.
+    expect(said).deep.eq([])
+    await close()
+    drafts = []
+    close = await mountAssessment(list)
+    await answered()
+    expect(text()).contains('Spring').contains('No drafts yet.')
+  })
+  it('creates a named draft in the season and navigates to the saved record', async () => {
     const created: unknown[][] = []
     const opened: string[] = []
     const client = {
       drafts: {
-        list: async () => ({ drafts: [], canAdmin: true }),
+        list: async () => ({ drafts: [], canAdmin: true, season: spring }),
         create: async (...args: unknown[]) => {
           created.push(args)
           return { id: 'draft-new' }
         }
-      },
-      seasons: leagueSeasons
+      }
     } as unknown as TeamStationClient
     close = await mountAssessment(
       <LeagueDraftScreen
@@ -1578,8 +1603,6 @@ describe('draft administration from the league', () => {
     // A gap above Create.
     expect(stackGap(field('Draft name'), button('Create'))).eq('16px')
     await changeField('Draft name', 'Junior draft')
-    await click(CHOOSE_SEASON)
-    await click('Spring')
     await click('Create')
     expect(created).length(1)
     expect(created[0].slice(2)).deep.eq(['Junior draft', 'spring', 'snake'])
@@ -4667,5 +4690,42 @@ describe('a draft’s sources and a player’s details', () => {
     ].map(words => text().indexOf(words))
     expect(at[0]).gte(0)
     expect(at).deep.eq([...at].sort((x, y) => x - y))
+  })
+  it('fades the list’s loading words out when it cannot be read', async () => {
+    let fail = (): void => {}
+    const client = {
+      drafts: {
+        list: async () => {
+          await new Promise((_resolve, reject) => {
+            fail = () => {
+              reject(new Error('socket hang up'))
+            }
+          })
+        }
+      }
+    } as unknown as TeamStationClient
+    close = await mountAssessment(
+      <LeagueDraftScreen
+        client={client}
+        leagueId="league"
+        userId="admin"
+        onOpen={() => {}}
+        onAssessment={() => {}}
+        onBack={() => {}}
+      />
+    )
+    const leaving = (): string[] =>
+      [...document.querySelectorAll('[aria-hidden="true"]')].map(
+        node => node.textContent ?? ''
+      )
+    expect(text()).contains('Loading drafts')
+    expect(leaving()).not.include('Loading drafts…')
+    await act(async () => {
+      fail()
+    })
+    expect(text()).contains('socket hang up')
+    expect(leaving()).include('Loading drafts…')
+    await wait(EXIT_MS + 200)
+    expect(text()).not.contains('Loading drafts')
   })
 })

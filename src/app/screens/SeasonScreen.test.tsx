@@ -264,6 +264,7 @@ interface Moves {
   links: GroupLinkChoice[]
   schedulers: GroupRef[]
   players: string[]
+  programs: Array<[string, GroupRef, string]>
 }
 function screen(
   f: Fake,
@@ -283,6 +284,10 @@ function screen(
           onCreateDivision={(ref, id) => moves.creates.push([ref, id])}
           onLink={choice => moves.links.push(choice)}
           onPlayers={id => moves.players.push(id)}
+          onAssessments={(ref, id) =>
+            moves.programs.push(['assessments', ref, id])
+          }
+          onDrafts={(ref, id) => moves.programs.push(['drafts', ref, id])}
           onAutoScheduler={
             scheduler ? ref => moves.schedulers.push(ref) : undefined
           }
@@ -299,7 +304,8 @@ async function mount(f: Fake, shown = true, scheduler = true): Promise<Moves> {
     creates: [],
     links: [],
     schedulers: [],
-    players: []
+    players: [],
+    programs: []
   }
   const host = document.createElement('div')
   document.body.append(host)
@@ -330,7 +336,8 @@ async function showAgain(f: Fake): Promise<void> {
     creates: [],
     links: [],
     schedulers: [],
-    players: []
+    players: [],
+    programs: []
   }
   await act(async () => {
     root!.render(screen(f, moves, false))
@@ -406,6 +413,68 @@ describe('the Season screen', () => {
     ])
       expect(button(gone), gone).equals(undefined)
     expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+  })
+
+  it('ends with Player Assessments and Draft, each for whoever may open one', async () => {
+    const opens = (assessments: boolean, drafts: boolean): SeasonDetail => ({
+      ...spring([division('sea_c', 'C')]),
+      canOpenAssessments: assessments,
+      canOpenDrafts: drafts
+    })
+    const card = (): Element | null =>
+      document.querySelector('[data-testid="season-programs"]')
+    const closing = (): boolean =>
+      revealsAbove(card()!).some(reveal => reveal.shown === false)
+    const f = fake(opens(true, true))
+    const moves = await mount(f)
+    // The loading words, drawn over the page, have faded.
+    await settle(300)
+    const page = text()
+    const at = ['Auto-Scheduler', 'Player Assessments', 'Draft'].map(row =>
+      page.lastIndexOf(row)
+    )
+    expect(at).deep.equals([...at].sort((a, b) => a - b))
+    expect(at[0]).greaterThan(-1)
+    const rows = [...card()!.querySelectorAll('[role="button"]')]
+    expect(rows.at(-1), 'the last row').equals(button('Draft'))
+    expect(page.endsWith(card()!.textContent ?? '-'), 'the last card').equals(
+      true
+    )
+    await press('Player Assessments')
+    await press('Draft')
+    expect(moves.programs).deep.equals([
+      ['assessments', { kind: 'league', id: league.id }, 'szn_spring'],
+      ['drafts', { kind: 'league', id: league.id }, 'szn_spring']
+    ])
+    // One row goes: the card stays, its other row in it.
+    f.shown = opens(true, false)
+    await showAgain(f)
+    await settle(600)
+    expect(button('Draft')).equals(undefined)
+    expect(button('Player Assessments')).not.equals(undefined)
+    expect(closing()).equals(false)
+    // The last goes, and the card with it: one Reveal closes around both.
+    f.shown = opens(false, false)
+    await showAgain(f)
+    await settle()
+    expect(propsOf<RevealProps>(Reveal).at(-1)!.shown).equals(false)
+    expect(card()).equals(null)
+    // And opens again with its first.
+    f.shown = opens(false, true)
+    await showAgain(f)
+    await settle(600)
+    expect(closing()).equals(false)
+    expect(button('Draft')).not.equals(undefined)
+    expect(button('Player Assessments')).equals(undefined)
+  })
+
+  it('has neither row for somebody who may open none', async () => {
+    await mount(fake(spring([division('sea_c', 'C')], false)))
+    for (const gone of ['Player Assessments', 'Draft'])
+      expect(button(gone), gone).equals(undefined)
+    expect(document.querySelector('[data-testid="season-programs"]')).equals(
+      null
+    )
   })
 
   it('says when it has no divisions, and offers Sort only for two or more', async () => {
@@ -1099,7 +1168,8 @@ describe('the Season screen', () => {
             creates: [],
             links: [],
             schedulers: [],
-            players: []
+            players: [],
+            programs: []
           },
           false
         )
@@ -1116,7 +1186,8 @@ describe('the Season screen', () => {
             creates: [],
             links: [],
             schedulers: [],
-            players: []
+            players: [],
+            programs: []
           },
           true
         )
