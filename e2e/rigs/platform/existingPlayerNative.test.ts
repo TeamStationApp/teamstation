@@ -1,9 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+import { PNG } from 'pngjs'
 
 import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
 import {
+  APP_CARET,
+  caretSeen,
   headerBottom,
   openFalcons,
   openRosters,
@@ -110,6 +113,32 @@ describe('the existing-player rig', function () {
     it('answers no size for a tree that has no bounds', function () {
       expect(screenOf({ type: 'Root' })).deep.equals({ width: 0, height: 0 })
     })
+  })
+
+  it('finds the caret in a field over a list taller than the screen', async function () {
+    const png = new PNG({ width: 393, height: 852 })
+    png.data.fill(255)
+    const [red, green, blue] = APP_CARET[0]
+    for (let y = 505; y < 527; y++)
+      for (let x = 60; x < 62; x++)
+        png.data.set([red, green, blue], (y * png.width + x) * 4)
+    const screen = { x: 0, y: 0, width: 393, height: 852 }
+    const phone = {
+      waitForAnimationToEnd: async () => {},
+      screenshot: async () => PNG.sync.write(png),
+      hierarchy: async () => ({
+        type: 'Application',
+        bounds: screen,
+        children: [
+          { type: 'Other', bounds: { ...screen, height: 3406 } },
+          {
+            text: 'Search players',
+            bounds: { x: 59, y: 493, width: 313, height: 44 }
+          }
+        ]
+      })
+    }
+    expect(await caretSeen(phone, APP_CARET)).equals(44)
   })
 
   describe('the tab steps', function () {
