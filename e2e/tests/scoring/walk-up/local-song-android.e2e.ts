@@ -47,6 +47,9 @@ const sleep = async (ms: number): Promise<void> => {
 
 const textOf = (node: Node): string => node.text ?? ''
 
+/** The floating tab bar's tabs, which overlap the foot of a scrolled list. */
+const TAB_BAR_LABELS = new Set(['Home', 'Videos', 'Schedule', 'Search', 'Chat'])
+
 /**
  * The system picker's drawer roots that are not the phone's storage: its
  * kinds of file, and the apps that offer files.
@@ -199,7 +202,53 @@ function walkUpPhone(m: any): {
       direction: 'DOWN',
       centerElement: true
     })
-    await tap(node => node.type === 'Button' && textOf(node).startsWith(name))
+    // Centring cannot lift the list's last rows: the row can still end under
+    // the bar, its centre on the Schedule tab (Galaxy S23, Android 16). Press
+    // the part of the row drawn above the bar, after swiping the list up if
+    // too little of it is; still under the bar after two swipes, it fails
+    // here naming the row, never tapping the bar.
+    const isRow = (node: Node): boolean =>
+      node.type === 'Button' && textOf(node).startsWith(name)
+    for (let tries = 0; ; tries++) {
+      const all = await nodes()
+      const row = all.find(isRow)?.bounds
+      if (row == null) throw new Error(`Nothing to tap: the ${name} row`)
+      const bottom = Math.max(
+        ...all.map(node => (node.bounds?.y ?? 0) + (node.bounds?.height ?? 0))
+      )
+      const barTop = Math.min(
+        bottom,
+        ...all
+          .filter(
+            node =>
+              node.bounds != null &&
+              node.bounds.y > bottom * 0.75 &&
+              TAB_BAR_LABELS.has(textOf(node))
+          )
+          .map(node => (node.bounds?.y ?? bottom) - 16)
+      )
+      const shown = Math.min(row.y + row.height, barTop) - row.y
+      if (shown >= 24) {
+        await m.tapOn({
+          point: `${Math.round(row.x + row.width / 2)},${Math.round(row.y + shown / 2)}`
+        })
+        await sleep(1200)
+        break
+      }
+      if (tries === 2)
+        throw new Error(
+          `The ${name} row stayed under the tab bar after 2 swipes: ${Math.round(shown)} px of it above the bar`
+        )
+      const x = Math.round(row.x + row.width / 2)
+      await m.swipe({
+        startX: x,
+        startY: Math.round(barTop - 40),
+        endX: x,
+        endY: Math.round(barTop - 440),
+        duration: 800
+      })
+      await sleep(600)
+    }
     await tap(node => node.type === 'View' && textOf(node) === 'Walk-up', 2500)
   }
   return {
