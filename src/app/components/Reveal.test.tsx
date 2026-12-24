@@ -752,6 +752,35 @@ describe('Reveal, under a pinned head on the phones', () => {
     expect(told).to.have.length(3)
   })
 
+  it('H5 turned off while it still grows, shrinks from the height it is drawn at, telling of that alone', async () => {
+    await prefer(false)
+    const view = (shown: boolean): React.ReactElement => (
+      <ContentEase.Provider value={hear}>
+        <Reveal testID="r" shown={shown} appear>
+          <Text>Loading…</Text>
+        </Reveal>
+      </ContentEase.Provider>
+    )
+    phone({ r: 100 })
+    await render(view(true))
+    expect(told).deep.equals([[100, 220]])
+    await pass(48)
+    const at = parseFloat(heightOf())
+    expect(at).greaterThan(0).and.lessThan(95)
+    await render(view(false))
+    expect(told).to.have.length(2)
+    expect(told[1][0]).closeTo(-at, 1)
+    let last = at
+    for (let frame = 0; frame < 20 && outer() != null; frame++) {
+      const height = parseFloat(heightOf())
+      expect(height, `frame ${frame}`).at.most(last + 0.01)
+      last = height
+      await pass(16)
+    }
+    expect(outer()).equals(null)
+    expect(told).to.have.length(2)
+  })
+
   it('H3 tells nothing when it only fades, or leaves at once', async () => {
     phone({ r: 40 })
     const view = (

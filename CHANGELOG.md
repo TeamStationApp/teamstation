@@ -152,6 +152,7 @@
 - fixed: On iPhone and Android, Build works again as soon as a schedule build is canceled, instead of a few seconds later
 - fixed: Scoring: opening a player's settings while the server is busy no longer moves to Videos
 - fixed: A player's settings ask again when the server is busy or the signal drops, and offer Try again when they still cannot load
+- fixed: On iPhone and Android, a message that comes onto a page moves what is below it smoothly, instead of all at once
 
 ## 1.6.2 (2026-12-18)
 

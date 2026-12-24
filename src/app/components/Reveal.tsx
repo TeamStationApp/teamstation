@@ -23,6 +23,7 @@ import Animated, {
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { ContentEase } from './contentEase'
+import { clipping, LEAST_HEIGHT } from './Expanding'
 import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -292,12 +293,19 @@ function MovingReveal({
   // web the style is on only while moving, so it never only fades there.
   const fades = useSharedValue(Platform.OS !== 'web' && !moving)
   const fading = useRef(!moving)
+  // At a height in pixels it clips as `Expanding` does, never quite at none, so
+  // that on the phones what grows from nothing has its own height from the
+  // first, a text's too.
   const animated = useAnimatedStyle(() =>
     fades.value
       ? { height: 'auto', overflow: 'visible' }
       : height.value === AUTO
         ? { opacity: opacity.value, height: 'auto', overflow: 'visible' }
-        : { opacity: opacity.value, height: height.value, overflow: 'hidden' }
+        : {
+            opacity: opacity.value,
+            height: Math.max(height.value, LEAST_HEIGHT),
+            ...clipping
+          }
   )
   const gone = useCallback(() => {
     setOut(true)
@@ -463,15 +471,18 @@ function MovingReveal({
     // more where it stands, out of the page's flow, for its fade over the page
     // (`FADE_OUT`) to start there. Never laid out, it has no height to shrink
     // from.
-    const from = moving ? (now ?? natural.current) : undefined
-    if (from == null) {
+    const full = now ?? natural.current
+    if (!moving || full == null) {
       gone()
       return
     }
+    // Still easing, it goes from the height it is drawn at, not its whole one.
+    const at = height.value
+    const from = at === AUTO ? full : at
     growing.current = false
     sizing.current = false
-    natural.current = from
-    tell?.(-from, SIZE.duration)
+    natural.current = full
+    if (from > 0) tell?.(-from, SIZE.duration)
     height.value = from
     height.value = withTiming(0, SIZE, done => {
       if (done === true) scheduleOnRN(gone)
