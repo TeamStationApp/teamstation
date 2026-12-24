@@ -15271,6 +15271,50 @@
       "file": "e2e/tests/league/assessments/rubric.e2e.ts"
     },
     {
+      "id": "league/assessments/season-assessment#from-season",
+      "title": "An assessment is made from the bottom of its season, takes the season’s players, and a draft of the season imports its ratings",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/SeasonPoolPicker.tsx",
+        "src/app/assessments/LeagueAssessmentsScreen.tsx",
+        "src/app/assessments/AssessmentPeople.tsx",
+        "src/app/drafts/DraftImports.tsx",
+        "src/server/assessments/results.ts",
+        "src/server/assessments/service.ts",
+        "src/server/seasons/players.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "season-players"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "league/assessments/season-assessment",
+      "file": "e2e/tests/league/assessments/season-assessment.e2e.ts"
+    },
+    {
       "id": "league/draft/dialogs#takes-touches",
       "title": "The draft takes touches after a sort is chosen and a publication confirmed, and a team opens from its name",
       "kind": "e2e",
@@ -16572,6 +16616,96 @@
       "file": "e2e/tests/league/draft/publish.e2e.ts"
     },
     {
+      "id": "league/draft/season-draft#from-season",
+      "title": "A draft is made from the bottom of its season, takes teams of any division and the season’s players on no team, and shares them with the season’s other drafts",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/SeasonPoolPicker.tsx",
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/drafts/DraftPool.tsx",
+        "src/server/drafts/board.ts",
+        "src/server/drafts/boardToken.ts",
+        "src/server/drafts/setup.ts",
+        "src/server/drafts/turns.ts",
+        "src/server/seasons/players.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "season-players"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "league/draft/season-draft",
+      "file": "e2e/tests/league/draft/season-draft.e2e.ts"
+    },
+    {
+      "id": "league/draft/season-draft#two-drafts",
+      "title": "A draft is made from the bottom of its season, takes teams of any division and the season’s players on no team, and shares them with the season’s other drafts",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/SeasonPoolPicker.tsx",
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/drafts/DraftPool.tsx",
+        "src/server/drafts/board.ts",
+        "src/server/drafts/boardToken.ts",
+        "src/server/drafts/setup.ts",
+        "src/server/drafts/turns.ts",
+        "src/server/seasons/players.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "season-players"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "league/draft/season-draft",
+      "file": "e2e/tests/league/draft/season-draft.e2e.ts"
+    },
+    {
       "id": "league/draft/team-order#hold-grip-and-edge-scroll",
       "title": "Team order lifts a row by long press or grip, holds the page still under it, and scrolls slowly at or past the page’s edges",
       "kind": "e2e",
@@ -16663,6 +16797,111 @@
       "manual": false,
       "spec": "league/draft/team-setup",
       "file": "e2e/tests/league/draft/team-setup.e2e.ts"
+    },
+    {
+      "id": "league/season-tools#phone",
+      "title": "Player Assessments and Draft stand at the bottom of a season for whoever may open one, and nowhere on the league",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/SeasonPlayersScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/server/assessments/access.ts",
+        "src/server/assessments/programs.ts",
+        "src/server/groups/publicSummary.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "season-players"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "league/season-tools",
+      "file": "e2e/tests/league/season-tools.e2e.ts"
+    },
+    {
+      "id": "league/season-tools#who-sees",
+      "title": "Player Assessments and Draft stand at the bottom of a season for whoever may open one, and nowhere on the league",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/SeasonPlayersScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/server/assessments/access.ts",
+        "src/server/assessments/programs.ts",
+        "src/server/groups/publicSummary.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "season-players"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "league/season-tools",
+      "file": "e2e/tests/league/season-tools.e2e.ts"
     },
     {
       "id": "messaging/age-gate/apple-answers#adult-no-modal",

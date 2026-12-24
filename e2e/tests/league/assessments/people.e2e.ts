@@ -294,7 +294,8 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
       expect: [
         { text: '^Willie Mays.*' },
         { text: '^Willie McCovey.*' },
-        { text: '.*Willie Randolph.*', absent: true }
+        { text: '^Willie Randolph.*' },
+        { text: '.*Willie Keeler.*', absent: true }
       ],
       readBack: async () => {
         // Each is the Search screen's person row, with no kind pill and one
@@ -309,7 +310,11 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
         expect(labels.some(label => label.startsWith('Willie McCovey'))).eq(
           true
         )
-        expect(labels.some(label => label.includes('Randolph'))).eq(false)
+        // Of a visiting team, in the league's divisions; and of none there.
+        expect(labels.some(label => label.startsWith('Willie Randolph'))).eq(
+          true
+        )
+        expect(labels.some(label => label.includes('Keeler'))).eq(false)
       }
     },
     ada.m
@@ -492,8 +497,8 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint(
     'assessors-sign-in-only',
     {
-      // The league's Willies play but cannot sign in; Randolph is not the
-      // league's at all.
+      // The league's Willies play but cannot sign in; Randolph and Keeler
+      // play for another league's teams.
       expect: [
         { text: '^Nothing matches\\.$', timeout: 15000 },
         { text: '.*Willie Mays.*', absent: true },
@@ -598,7 +603,7 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
       expect: [
         { text: '^Cancel$' },
         { text: '^Save$' },
-        { text: '.*Willie Randolph.*', absent: true }
+        { text: '.*Willie Keeler.*', absent: true }
       ],
       readBack: async () => {
         expect(await fitsWidth(phone)).eq(true)
