@@ -265,6 +265,7 @@ describe('Reveal, moving', () => {
     const before = parseFloat(heightOf())
     await layOut(60)
     // Not a frame of it stands still as it is sent further.
+    await wait(20)
     expect(parseFloat(heightOf())).greaterThan(before + (60 - before) * 0.25)
     await wait(80)
     expect(parseFloat(heightOf())).greaterThan(30)

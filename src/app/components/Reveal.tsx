@@ -59,9 +59,6 @@ const MOVES = 0
 const FADES = 1
 const STANDS = 2
 
-/** How much of the way `EASE_OUT` makes in the first frame of `SIZE`. */
-const FIRST_FRAME = 0.3
-
 /**
  * On the phones, the room a box that stands at its children's height leaves
  * around them, for a card's elevation or a pill's shadow, which it would
@@ -75,6 +72,17 @@ const SIZE = {
   duration: 220,
   easing: EASE_OUT,
   reduceMotion: ReduceMotion.Never
+}
+/**
+ * The same, sent further on its way: an ease begun anew stands still for its
+ * first frame, while what moves beside it goes on, so it begins a frame in.
+ */
+const FURTHER = {
+  ...SIZE,
+  easing: (progress: number): number => {
+    'worklet'
+    return EASE_OUT(progress + 1 / 13)
+  }
 }
 const SHOW = {
   duration: 160,
@@ -419,10 +427,10 @@ function Moving({
     if (showing.current) grown.current?.()
   }, [])
   const ease = useCallback(
-    (to: number, comes = false) => {
+    (to: number, comes = false, further = false) => {
       target.current = to
       way.value = MOVES
-      height.value = withTiming(to, SIZE, done => {
+      height.value = withTiming(to, further ? FURTHER : SIZE, done => {
         if (done !== true) return
         if (autoAtRest) height.value = AUTO
         else way.value = STANDS
@@ -456,14 +464,7 @@ function Moving({
         return
       }
       if (Math.abs((target.current ?? next) - next) < 1) return
-      if (Platform.OS === 'web' && height.value !== AUTO) {
-        // An ease begun anew stands still for its first frame, while what
-        // moves beside it goes on: that frame's part of it is drawn now.
-        const at = height.value + (next - height.value) * FIRST_FRAME
-        pin(inner.current, at)
-        height.value = at
-      }
-      ease(next)
+      ease(next, false, Platform.OS === 'web')
     },
     [ease, height, autoAtRest]
   )
