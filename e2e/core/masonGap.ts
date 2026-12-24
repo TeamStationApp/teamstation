@@ -80,6 +80,12 @@ export const COVERAGE_GAP = masonGap(
   "mason#83: no read of the page's JavaScript coverage"
 )
 
+/** `checkMotion` (`core/motion.ts`): the page's frames, each with its time (CDP `Page.startScreencast`), beside its sampler. */
+export const MOTION_FRAMES_GAP = masonGap(
+  'browser-screencast',
+  "no step gives a page's frames with the time of each, which checkMotion reads"
+)
+
 /**
  * The session's puppeteer page, for a read Mason cannot serve yet. A mesh
  * browser has none: its getter throws a `BlockedError`

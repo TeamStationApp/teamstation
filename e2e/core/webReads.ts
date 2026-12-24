@@ -34,6 +34,24 @@ export async function expression<T>(web: Web, source: string): Promise<T> {
 }
 
 /**
+ * Waits until `source`, a script expression given as a string, is truthy in
+ * the page. Running out throws a `WaitTimeout`, as `web.waitFor` does.
+ */
+export async function waitForExpression(
+  web: Web,
+  source: string,
+  options: { timeout?: number } = {}
+): Promise<void> {
+  const holds = (): unknown => undefined
+  // `web` sends a function as its source text: this one's is the expression, so the page evaluates it as script and no `eval` meets its content security policy.
+  holds.toString = () => `() => (${source})`
+  await web.web.waitFor(holds, {
+    pollMs: POLL_MS,
+    timeout: options.timeout ?? 30000
+  })
+}
+
+/**
  * A read of the page that failed, as a plain `Error` naming the helper and
  * the cause: Mason fails a step whose script throws with `COMMAND_FAILED`,
  * which `isAssertion` would count as a failed check, but a read that breaks
