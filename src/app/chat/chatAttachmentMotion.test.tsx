@@ -210,6 +210,34 @@ describe('chat attachment motion', () => {
       expect(going.at(-1)).not.contains('Aaron Judge')
     })
 
+    it('brings what stands over a long draft down with it as it is sent, and nothing as it is typed', async () => {
+      const long = 'Practice moves to the far field on Thursday'
+      const over = { attachments: [staged('one.pdf')] }
+      const rowOf = (): HTMLElement =>
+        get('chat-composer-field').parentElement!.parentElement!
+      await render(composer({ ...over, text: long }))
+      await layOut(rowOf(), 128)
+      await render(composer({ ...over, text: long + '.' }))
+      expect(find('chat-composer-room')).equals(undefined)
+      await render(composer(over))
+      const height = (): number =>
+        parseFloat(find('chat-composer-room')?.style.height ?? '0')
+      const heights = await watch(height, 350)
+      expect(heights[0], 'from all of it').within(20, 84)
+      expect(heights).deep.equals([...heights].sort((a, b) => b - a))
+      expect(find('chat-composer-room')).equals(undefined)
+      // A line gives up no room.
+      await render(composer({ ...over, text: 'Hi' }))
+      await layOut(rowOf(), 44)
+      await render(composer(over))
+      expect(find('chat-composer-room')).equals(undefined)
+      await prefer(true)
+      await render(composer({ ...over, text: long }))
+      await layOut(rowOf(), 128)
+      await render(composer(over))
+      expect(find('chat-composer-room')).equals(undefined)
+    })
+
     it('opens and closes Send’s slot beside the field', async () => {
       await render(composer())
       expect(find('chat-send')).equals(undefined)

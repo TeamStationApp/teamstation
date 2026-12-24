@@ -261,6 +261,8 @@ export function useChatHistoryKeyboard(
       const gone = (band.current ?? height) - height
       band.current = height
       if (gone > 0 && Date.now() < easesUntil.current) {
+        // The emptied field's one step: the band closes the rest eased.
+        easesUntil.current = 0
         const timing = eased(220)
         scheduleOnUI(() => {
           'worklet'

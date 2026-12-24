@@ -929,7 +929,9 @@ export function ConversationScreen(
     )
       return
     // The end has dropped by as much as the offset could: the rows are drawn
-    // where they were, and ease down as their message grows them up.
+    // where they were, and ease down as their message grows them up. That is
+    // the emptied field's one step; the band then closes the rest eased.
+    sentUntil.current = 0
     slideHistory.current(-Math.min(gone, Math.max(0, scrolled.current.offset)))
   }, [contentBottom, managesEndInset])
   // Clearance the list keeps as a scroll inset instead of content padding.
