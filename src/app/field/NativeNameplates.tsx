@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { Platform, StyleSheet, Text, View } from 'react-native'
 import Animated, {
   type SharedValue,
   useAnimatedStyle,
@@ -27,6 +27,35 @@ import {
 } from './playerPresentation'
 
 type Spots = SharedValue<Record<string, NameplateSpot>>
+
+/**
+ * Room above and below a name's 12-point line on Android, in points. Space
+ * Grotesk's ascent and descent run past its 1 em box, and with
+ * `includeFontPadding: false` Android clips the glyphs to a line box exactly
+ * `NAMEPLATE_FONT` tall, so a descender (the "g" of "Senga") lost its last
+ * pixel. A 2-point margin each side gives the glyph a 16-point box.
+ */
+export const NAMEPLATE_TEXT_ROOM = 2
+
+/**
+ * The line height and vertical margin of a player's name line on `os`. On
+ * Android the line box grows by `NAMEPLATE_TEXT_ROOM` above and below, and an
+ * equal negative margin holds its layout slot to `NAMEPLATE_FONT`: the plate
+ * keeps `nameplateSize`'s height, and with the leading split evenly the
+ * baseline, and so the name, stays where it was. iOS and the web draw the
+ * whole glyph already and keep today's line.
+ */
+export function nameplateNameLine(os: string): {
+  lineHeight: number
+  marginVertical: number
+} {
+  return os === 'android'
+    ? {
+        lineHeight: NAMEPLATE_FONT + 2 * NAMEPLATE_TEXT_ROOM,
+        marginVertical: -NAMEPLATE_TEXT_ROOM
+      }
+    : { lineHeight: NAMEPLATE_FONT, marginVertical: 0 }
+}
 
 /**
  * The field's nameplates on a phone: what the scene reports each frame it
@@ -166,10 +195,9 @@ function Nameplate({
                   face.emptyPosition === true
                     ? EMPTY_POSITION_FONT
                     : NAMEPLATE_FONT,
-                lineHeight:
-                  face.emptyPosition === true
-                    ? EMPTY_POSITION_FONT
-                    : NAMEPLATE_FONT,
+                ...(face.emptyPosition === true
+                  ? { lineHeight: EMPTY_POSITION_FONT }
+                  : nameplateNameLine(Platform.OS)),
                 fontWeight: face.emptyPosition === true ? '700' : '400',
                 color: '#ffffff'
               }

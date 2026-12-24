@@ -2,9 +2,20 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { Platform } from 'react-native'
 
-import { FieldNameplates, useFieldNameplates } from './NativeNameplates'
-import type { NameplatePlacement } from './playerPresentation'
+import {
+  FieldNameplates,
+  NAMEPLATE_TEXT_ROOM,
+  nameplateNameLine,
+  useFieldNameplates
+} from './NativeNameplates'
+import {
+  EMPTY_POSITION_FONT,
+  NAMEPLATE_FONT,
+  NAMEPLATE_NUMBER_FONT,
+  type NameplatePlacement
+} from './playerPresentation'
 
 let root: Root | undefined
 const delay = async (ms: number): Promise<void> => {
@@ -185,4 +196,103 @@ describe('the phone’s nameplates over the field', function () {
     expect(renders).equals(settled + 1)
     expect(plates().map(node => node.textContent)).deep.equals(['⚾ Name SS#7'])
   })
+
+  it('gives an Android name a 16-point line box held to the 12-point slot', function () {
+    const line = nameplateNameLine('android')
+    expect(line).deep.equals({ lineHeight: 16, marginVertical: -2 })
+    expect(NAMEPLATE_TEXT_ROOM).equals(2)
+    // The slot the plate lays out is the line box less both margins: still
+    // the font's size, so the plate keeps nameplateSize's height.
+    expect(line.lineHeight + 2 * line.marginVertical).equals(NAMEPLATE_FONT)
+  })
+
+  it('keeps today’s name line on iOS and the web', function () {
+    for (const os of ['ios', 'web']) {
+      expect(nameplateNameLine(os)).deep.equals({
+        lineHeight: 12,
+        marginVertical: 0
+      })
+    }
+  })
+
+  for (const os of ['android', 'ios', 'web'] as const) {
+    it(`draws a player’s name with the ${os} name line and the number at its own size`, async function () {
+      const was = Platform.OS
+      ;(Platform as { OS: string }).OS = os
+      try {
+        await renderPlates([plate('SS')])
+        const [name, number] = plateLines('field-nameplate')
+        const want = nameplateNameLine(os)
+        expect(name.textContent).equals('Name SS')
+        expect(px(name, 'lineHeight')).equals(want.lineHeight)
+        expect(px(name, 'marginTop')).equals(want.marginVertical)
+        expect(px(name, 'marginBottom')).equals(want.marginVertical)
+        expect(number.textContent).equals('#7')
+        expect(px(number, 'lineHeight')).equals(NAMEPLATE_NUMBER_FONT)
+        expect(px(number, 'marginTop')).equals(0)
+      } finally {
+        ;(Platform as { OS: string }).OS = was
+      }
+    })
+  }
+
+  it('keeps an empty position’s label line on Android, with no margin', async function () {
+    const was = Platform.OS
+    ;(Platform as { OS: string }).OS = 'android'
+    try {
+      await renderPlates([
+        plate('empty-P', {
+          emptyPosition: true,
+          name: 'P',
+          number: '',
+          width: 48,
+          height: 48,
+          anchorY: 0.5,
+          fitted: true
+        })
+      ])
+      const [label] = plateLines('scoring-catcher-face')
+      expect(label.textContent).equals('P')
+      expect(px(label, 'lineHeight')).equals(EMPTY_POSITION_FONT)
+      expect(px(label, 'marginTop')).equals(0)
+      expect(px(label, 'marginBottom')).equals(0)
+    } finally {
+      ;(Platform as { OS: string }).OS = was
+    }
+  })
 })
+
+async function renderPlates(plates: NameplatePlacement[]): Promise<void> {
+  let report: ((plates: NameplatePlacement[]) => void) | undefined
+  function Harness(): React.ReactElement {
+    const nameplates = useFieldNameplates()
+    report = nameplates.report
+    return <FieldNameplates faces={nameplates.faces} spots={nameplates.spots} />
+  }
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  await act(async () => {
+    root!.render(<Harness />)
+  })
+  await act(async () => {
+    report!(plates)
+  })
+}
+
+/** The text lines of the one plate with `testId`, in order. */
+function plateLines(testId: string): HTMLElement[] {
+  const plate = document.querySelector<HTMLElement>(
+    `[data-testid="${testId}"]`
+  )!
+  const box = plate.firstElementChild!.firstElementChild!
+  return Array.from(box.children) as HTMLElement[]
+}
+
+function px(
+  node: HTMLElement,
+  property: 'lineHeight' | 'marginTop' | 'marginBottom'
+): number {
+  const value = getComputedStyle(node)[property]
+  return value === '' ? 0 : parseFloat(value)
+}
