@@ -56,6 +56,22 @@ describe('addPeopleLogic', function () {
     ).deep.equals({ startX: 110, startY: 300, endX: 110, endY: 162 })
   })
 
+  it('starts a swipe from a row at the panel’s head far enough down not to tap it', function () {
+    // The second pass of the device run: the row scrolled up to the head
+    // gave a 10 pt swipe, which the phone took as a tap on that row.
+    const panel = { x: 33, y: 296, width: 327, height: 243 }
+    expect(
+      swipeUpFromRow({ x: 33, y: 304, width: 327, height: 28 }, panel)
+    ).deep.equals({ startX: 197, startY: 388, endX: 197, endY: 308 })
+  })
+
+  it('keeps the start short of a short panel’s foot', function () {
+    const panel = { x: 0, y: 100, width: 200, height: 100 }
+    expect(
+      swipeUpFromRow({ x: 0, y: 100, width: 200, height: 20 }, panel)
+    ).deep.equals({ startX: 100, startY: 176, endX: 100, endY: 112 })
+  })
+
   it('lists the panel’s rows in order and says which lie inside it', function () {
     const panel: ViewNode = {
       id: 'account-search-results',
