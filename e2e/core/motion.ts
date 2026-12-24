@@ -454,7 +454,10 @@ export function analyzeMotion(
             // Turned back before it was there, how far it was to go is not
             // known.
             share: turned ? 0 : Math.abs(own) / whole,
-            ms: Math.max(ms, REFRESH_MS)
+            // A motion's own clock can start a frame before the page first draws
+            // it: a first step that is up to 71% of its way passes for that.
+            ms:
+              Math.max(ms, REFRESH_MS) + (since === undefined ? REFRESH_MS : 0)
           }
         }
         let share: number | undefined

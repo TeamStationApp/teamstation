@@ -96,6 +96,11 @@ describe('analyzeMotion', () => {
     expect(flags[0].share).to.equal(0.8)
     expect(flags[0].detail).to.include('one frame, 80% of its whole move')
     expect(analyzeMotion(samples({ a: jumped }))).to.deep.equal([])
+    // Two frames of the curve in its first, whose start the page drew late.
+    const late = [500, 500, 276, 212, 175, 151, 134, 120, 110, 104, 100]
+    expect(
+      analyzeMotion(samples({ a: late.map(y => at(y)) }), { easing: appEase })
+    ).to.deep.equal([])
     // The curve itself, and a scale in half the time.
     const curve = [0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     expect(
@@ -122,7 +127,7 @@ describe('analyzeMotion', () => {
     const mounted = (n: number): Array<Box | null> => [
       null,
       ...Array.from({ length: n }, () => at(100, 0.2)),
-      ...[160, 180, 190, 195, 198, 200].map(y => at(y))
+      ...[176, 184, 190, 195, 198, 200].map(y => at(y))
     ]
     for (const [n, flags] of [
       [3, 0],
@@ -146,7 +151,7 @@ describe('analyzeMotion', () => {
     const ys = [500, 500, 360, 280, 220, 180, 150, 130, 115, 105, 100]
     const s = samples({ a: ys.map(y => at(y)) })
     expect(analyzeMotion(s, { easing: appEase })).to.deep.equal([])
-    const late = [500, 500, 260, 180, 140, 120, 110, 100]
+    const late = [500, 500, 180, 150, 130, 115, 105, 100]
     const drawn = samples({ a: late.map(y => at(y)) })
     expect(analyzeMotion(drawn, { easing: appEase })).to.have.length(1)
     // The frame before it was sampled late: the browser drew them 50 ms apart.
