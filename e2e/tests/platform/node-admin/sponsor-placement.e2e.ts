@@ -55,7 +55,7 @@ async function logoAgainst(
   placement: LogoPlacement,
   natural: { width: number; height: number }
 ): Promise<{ drawn: number[]; expected: number[] } | null> {
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     (args: {
       placement: LogoPlacement
       natural: { width: number; height: number }
@@ -107,7 +107,7 @@ async function logoAgainst(
 async function reelWidth(web: WebSession): Promise<number> {
   let width = 0
   await eventually(async () => {
-    const rect = await web.page.evaluate(() => {
+    const rect = await web.web.evaluate(() => {
       const reel = document.querySelector('[data-testid="sponsor-reel"]')
       return reel == null ? null : reel.getBoundingClientRect().width
     })

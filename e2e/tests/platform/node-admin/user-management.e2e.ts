@@ -127,7 +127,7 @@ export default defineHarness({
       await ctx.checkpoint('sidebar-node-admin', {
         expect: [{ text: 'Node administration' }],
         readBack: async () => {
-          const footer = await web.page.evaluate(() =>
+          const footer = await web.web.evaluate(() =>
             [
               ...document.querySelectorAll(
                 '[data-testid="sidebar-account-footer"] [role="button"]'
@@ -154,7 +154,7 @@ export default defineHarness({
       await ctx.checkpoint('account-without-node-row', {
         expect: [{ text: 'Delete account' }],
         readBack: async () => {
-          const offered = await web.page.evaluate(() =>
+          const offered = await web.web.evaluate(() =>
             [...document.querySelectorAll('[role="button"]')].some(
               button =>
                 button.closest('[data-testid="navigation-sidebar"]') == null &&
@@ -170,7 +170,7 @@ export default defineHarness({
       await ctx.checkpoint('node-administration', {
         expect: [{ text: 'User Management.*' }],
         readBack: async () => {
-          const row = await web.page.evaluate(() => {
+          const row = await web.web.evaluate(() => {
             const button = [
               ...document.querySelectorAll<HTMLElement>('[role="button"]')
             ].find(node =>
@@ -191,7 +191,7 @@ export default defineHarness({
       await ctx.checkpoint('user-management-tabs', {
         expect: TABS.map(tab => ({ text: tab })),
         readBack: async () => {
-          const tabs = await web.page.evaluate(() =>
+          const tabs = await web.web.evaluate(() =>
             [...document.querySelectorAll('[role="tab"]')].map(tab =>
               String(tab.textContent)
             )
@@ -299,7 +299,7 @@ export default defineHarness({
             return true`
         })
         await new Promise(resolve => setTimeout(resolve, 300))
-        kept = await web.page.evaluate(() => window.scrollY)
+        kept = await web.web.evaluate(() => window.scrollY)
       } finally {
         await setFault(null)
       }
@@ -313,7 +313,7 @@ export default defineHarness({
         'the page read again'
       ).equals(false)
       expect(
-        Math.abs((await web.page.evaluate(() => window.scrollY)) - kept),
+        Math.abs((await web.web.evaluate(() => window.scrollY)) - kept),
         'the place is kept'
       ).lessThan(400)
     },
@@ -496,7 +496,7 @@ export default defineHarness({
         expect: [{ text: 'Node administration', absent: true }],
         readBack: async () => {
           expect(
-            await web.page.evaluate(
+            await web.web.evaluate(
               () =>
                 document.querySelector('[aria-label="Node administration"]') ==
                 null
@@ -525,7 +525,7 @@ export default defineHarness({
           expect: [{ text: exactly(REFUSED) }],
           readBack: async () => {
             // No tab of User Management, and no field of the account.
-            const shown = await web.page.evaluate(
+            const shown = await web.web.evaluate(
               (tabs: string[]) =>
                 [...document.querySelectorAll('[role="tab"]')].filter(tab =>
                   tabs.includes(String(tab.textContent))
@@ -566,7 +566,7 @@ export default defineHarness({
         expect: [{ text: holding('Last active') }],
         readBack: async () => {
           expect(
-            await web.page.evaluate(
+            await web.web.evaluate(
               () => document.documentElement.scrollWidth <= window.innerWidth
             ),
             'no sideways scroll'
@@ -579,7 +579,7 @@ export default defineHarness({
         readBack: async () => {
           expect((await location(web)).search).equals('?tab=sessions')
           expect(
-            await web.page.evaluate(
+            await web.web.evaluate(
               () => document.documentElement.scrollWidth <= window.innerWidth
             ),
             'no sideways scroll'

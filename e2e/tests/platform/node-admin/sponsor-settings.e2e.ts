@@ -97,7 +97,7 @@ async function tapButton(web: WebSession, label: string): Promise<void> {
 async function openNode(ctx: HarnessContext, web: WebSession): Promise<void> {
   await web.m.openLink({ link: `${ctx.stack.origin}/node` })
   await eventually(async () => {
-    const shown = await web.page.evaluate(
+    const shown = await web.web.evaluate(
       (css: string) => document.querySelector(css) != null,
       byLabelStart(`${SINGLE_SIDE}: `)
     )
@@ -107,7 +107,7 @@ async function openNode(ctx: HarnessContext, web: WebSession): Promise<void> {
 
 /** The value a sponsor row shows, by its name. */
 async function shownValue(web: WebSession, name: string): Promise<string> {
-  const label = await web.page.evaluate(
+  const label = await web.web.evaluate(
     // In the page, which has no helpers for `?.` or `??`.
     (css: string) => {
       const row = document.querySelector(css)
@@ -362,7 +362,7 @@ async function sampleUpload(ctx: HarnessContext): Promise<void> {
     })
     // The row is far down the card: once it reads so, bring it into view.
     await eventually(async () => {
-      const shown = await web.page.evaluate((wanted: string) => {
+      const shown = await web.web.evaluate((wanted: string) => {
         return String(document.body.textContent).includes(wanted)
       }, `Uploaded ${day}`)
       expect(shown, 'the uploaded day').equals(true)
@@ -416,7 +416,7 @@ async function sampleUpload(ctx: HarnessContext): Promise<void> {
         // browser plays no H.264, so its playing is not asked.
         let src: string | null = null
         await eventually(async () => {
-          src = await nl.page.evaluate(() => {
+          src = await nl.web.evaluate(() => {
             const video = document.querySelector<HTMLVideoElement>(
               'video[aria-label="Sample game video"]'
             )
