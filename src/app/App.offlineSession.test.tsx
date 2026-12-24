@@ -9,6 +9,7 @@ import {
   TeamStationClient
 } from '../common/api'
 import { HttpError } from '../common/errors'
+import { makeId } from '../common/ids'
 import { COALESCE_MS } from '../common/screenScope'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
@@ -16,10 +17,12 @@ import { fakeSockets } from '../test/fakeScoreboardSocket'
 import { fill, mount, press, settle, unmount } from '../test/gameFormDom'
 import { App } from './App'
 import { setApprovalHoldForTests } from './chat/deviceApprovals'
+import { routePath } from './navigation/routes'
 import { showRoute } from './navigation/useAddressBar'
 import { RELEASE_TIMEOUT_MS } from './platform/pushState'
 import type { StoredUser } from './platform/storedUser'
 import type { DocumentStore, StoredDocument } from './sync/cacheStore'
+import { HOME_DIVISIONS } from './sync/documentKeys'
 
 const ICHIRO: StoredUser = {
   id: userIdOfGumbo(51),
@@ -178,6 +181,76 @@ describe('the phone session with no signal', () => {
     expect(users, 'the stored user is kept').deep.equals([])
     expect(caches.opened).deep.equals([ICHIRO.id])
     expect(caches.destroyed).deep.equals([])
+  })
+
+  it('opens a link to a division from the phone’s own list with no signal, and asks once with one', async () => {
+    const division = {
+      id: makeId('division'),
+      leagueId: makeId('league'),
+      name: 'Majors',
+      year: 2027,
+      term: null,
+      ageGroup: null,
+      teams: 2,
+      games: 0,
+      videos: 0
+    }
+    // The client's own read, through the phone's store.
+    TeamStationClient.prototype.divisions = originals.divisions.value
+    const listed = (): number =>
+      fetched.filter(url => url.endsWith('/divisions')).length
+    const link = { name: 'division' as const, divisionId: division.id }
+    const caches = memoryCaches()
+    const app = (): React.ReactElement => (
+      <App
+        initialToken="token-one"
+        initialUser={ICHIRO}
+        documentCache={caches.open}
+      />
+    )
+    caches.files.set(
+      ICHIRO.id,
+      new Map([
+        [
+          HOME_DIVISIONS,
+          {
+            body: JSON.stringify([division]),
+            revision: '0',
+            serverDigest: null,
+            pending: false
+          }
+        ]
+      ])
+    )
+    netDown = true
+    showRoute(link, true)
+    await mount(app())
+    await settle(50)
+    expect(
+      window.location.pathname,
+      'the address is still the division’s'
+    ).equals(routePath(link))
+    expect(document.body.textContent).contains('Majors')
+    await unmount()
+
+    // With a signal the list answers before the session does: asked once.
+    netDown = false
+    fetched = []
+    globalThis.fetch = async (url: unknown) => {
+      fetched.push(String(url))
+      return String(url).endsWith('/divisions')
+        ? new Response(JSON.stringify([division]), { status: 200 })
+        : new Response('[]', { status: 200 })
+    }
+    answer = async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+      return asSessionUser({ ...ICHIRO })
+    }
+    showRoute(link, true)
+    await mount(app())
+    await settle(80)
+    expect(document.body.textContent).contains('Majors')
+    expect(listed(), 'the list is asked for once').equals(1)
   })
 
   it('starts the phone’s offline scoring set once signed in: it asks which games to keep', async () => {
