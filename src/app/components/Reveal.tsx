@@ -266,8 +266,10 @@ function pin(
 
 /**
  * On the web, keeps the box around a view unseen until its fade in starts,
- * with the next frame: Reanimated hides an entering view only in its first
- * render, so another before that frame would show it whole.
+ * with the next frame, and no longer. Reanimated hides an entering view only
+ * in its first render, so another before that frame would show it whole; and
+ * it shows it again only once the page hears that the fade has started, which
+ * on a page slow to draw is when most of the fade has played unseen.
  */
 function hideUntilFade(view: React.ComponentRef<typeof View> | null): void {
   if (Platform.OS !== 'web') return
@@ -277,6 +279,7 @@ function hideUntilFade(view: React.ComponentRef<typeof View> | null): void {
   // Asked for after Reanimated's own, which has set the fade by then.
   requestAnimationFrame(() => {
     box.style.opacity = ''
+    box.style.visibility = 'initial'
   })
 }
 
