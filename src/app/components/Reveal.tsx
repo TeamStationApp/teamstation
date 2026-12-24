@@ -189,7 +189,10 @@ interface Place {
  * the window. What holds it may move as it goes, and would carry it along: a
  * page scrolled to its end is scrolled back as it gets shorter, and a centered
  * dialog closes up around it. Drawn inside that box, so that it has its place
- * before Reanimated reads it, in the same commit.
+ * before Reanimated reads it, in the same commit, and first in it: a view in
+ * the box that has a `layout` of its own (`Moved`) reads where it is as its
+ * turn comes, and before the box was put back would find itself moved, and
+ * play that move from where the box now stands.
  */
 function Placed({
   view,
@@ -998,6 +1001,7 @@ function MovingReveal({
         firstMoved && !moving && !web && wholly
       ]}
     >
+      {leaving != null && <Placed view={inner} place={leaving} />}
       <View
         ref={inner}
         style={[
@@ -1017,7 +1021,6 @@ function MovingReveal({
           </Around.Provider>
         </ContentEase.Provider>
       </View>
-      {leaving != null && <Placed view={inner} place={leaving} />}
     </Animated.View>
   )
 }
