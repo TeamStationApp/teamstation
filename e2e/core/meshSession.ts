@@ -2,7 +2,7 @@ import type { Emulation } from './browserCdp'
 import type { PermissionBrowser } from './browserPermission'
 import { browserClassOf } from './goldens'
 import type { MaestroDevice } from './maestro'
-import { masonGap } from './masonGap'
+import { masonCommand, masonGap } from './masonGap'
 import { BlockedError } from './result'
 
 /**
@@ -39,8 +39,9 @@ export const BROWSER_GAP = 'runner:needs-mason-browser'
 /**
  * The Mason gap behind each emulation a Mason browser cannot yet apply,
  * by the key the spec passes: each was CDP's through puppeteer. `timeZone`
- * is not here: a mesh browser serves the zone it already runs in, checked
- * after the attach (`zoneOf`, `zoneGap`).
+ * is not here: a mesh browser is set to it after the attach through
+ * Mason's `setDeviceEmulation` (`emulateZone`), then checked (`zoneOf`,
+ * `zoneGap`).
  */
 const EMULATION_GAPS: Partial<Record<keyof Emulation, [string, string]>> = {
   clock: ['browser-init-script', 'mason#80: no script runs before a page'],
@@ -109,11 +110,35 @@ export function servesZone(asked: string, runs: string | undefined): boolean {
   return runs != null && canonicalZone(asked) === canonicalZone(runs)
 }
 
-/** The Blocked reason for a Mason browser that runs in another zone than the spec asked (Mason cannot set one: mason#79). */
+/** The Blocked reason for a Mason browser that still runs in another zone than the spec asked after Mason's `setDeviceEmulation` set it. */
 export function zoneGap(asked: string, runs: string | undefined): string {
   return masonGap(
     'browser-emulation',
-    `mason#79: no time zone emulation (ctx.browser timeZone: asked ${asked}, the browser runs in ${runs ?? 'an unread zone'})`
+    `setDeviceEmulation did not set the time zone (ctx.browser timeZone: asked ${asked}, the browser runs in ${runs ?? 'an unread zone'})`
+  )
+}
+
+/** Mason's step that emulates a time zone, among other settings. */
+const EMULATION_COMMAND = 'setDeviceEmulation'
+
+/**
+ * Sets the page's time zone through Mason's `setDeviceEmulation` (Mason
+ * 2.13, mason#79), held for the rest of the session. A client older than
+ * the command has no method for it but passes it on by name (`command`),
+ * and the daemon judges it: a daemon or device without it is a
+ * `browser-emulation` Blocked, any other error passes through.
+ */
+export async function emulateZone(
+  m: MaestroDevice,
+  zone: string
+): Promise<void> {
+  await masonCommand(
+    'browser-emulation',
+    { commands: [EMULATION_COMMAND] },
+    async () =>
+      typeof m[EMULATION_COMMAND] === 'function'
+        ? await m[EMULATION_COMMAND]({ timezone: zone })
+        : await m.command(EMULATION_COMMAND, { timezone: zone })
   )
 }
 
