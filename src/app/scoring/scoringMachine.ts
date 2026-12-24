@@ -1384,7 +1384,17 @@ function playSentence(
   presentationEnabled: boolean,
   options: { requireCurrentSetup?: boolean; replay?: boolean } = {}
 ): void {
-  // A dictated picture waits for nobody.
+  // A dictated picture waits for nobody. A correction of the game draws none:
+  // whoever an answer or an Undo still moves runs on, as through a tapped one.
+  const running = new Set(
+    sentence.every(
+      action => action.type === 'gameFlow' && action.kind === 'override'
+    )
+      ? edit.motions
+          .filter(motion => motion.purpose === 'answer' && !motion.complete)
+          .map(motion => motion.id)
+      : []
+  )
   edit.motions = answersDone(edit).motions
   const reel = new ReelBuilder(presentationEnabled)
   sentence.forEach((action, index) => {
@@ -1402,6 +1412,13 @@ function playSentence(
     }
   beginReel(edit, reel.finish(edit))
   settleRunners(edit)
+  if (running.size === 0) return
+  // The step went on as if they were there. The new generation has `accepted`
+  // send each to the place the game now has for him.
+  edit.motions = edit.motions.map(motion =>
+    running.has(motion.id) ? { ...motion, complete: false } : motion
+  )
+  edit.generation++
 }
 
 /**

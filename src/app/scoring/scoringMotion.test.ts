@@ -737,6 +737,13 @@ describe('running back after a double play', function () {
       draft: { ...overrideDraftOf(state.session), awayScore: 3 }
     }),
     'Set Outs': () => ({ type: 'TIEBREAKER_OUTS', outs: 1 }),
+    'a said override without bases': () => ({
+      type: 'DICTATED',
+      transcript: 'There should be one out.',
+      actions: [
+        { type: 'gameFlow', kind: 'override', outs: 1, keepBases: true }
+      ]
+    }),
     'an inning plan': state => ({
       type: 'PLAN_INNING',
       side: 'home',
@@ -787,6 +794,74 @@ describe('running back after a double play', function () {
     const settled = scoringFieldPlayers(completeMotions(edited))
     expect(of(settled, 2)).equals(undefined)
     expect(near(of(settled, 3), BASES[3])).equals(0)
+  })
+
+  it('keeps the runners on base and on their way through a said override without bases, and its Undo', function () {
+    const before = runningBack()
+    const { offense } = before.session.liveData.linescore
+    const drawn = scoringFieldPlayers(before)
+    for (const player of drawn) advancePlayer(player, 0.1)
+    const said = scoringReducer(before, {
+      type: 'DICTATED',
+      transcript: 'There should be one out.',
+      actions: [
+        { type: 'gameFlow', kind: 'override', outs: 1, keepBases: true }
+      ]
+    })
+    expect(said.dictation?.problem).equals(undefined)
+    expect(said.phase).equals('ready')
+    expect(said.log).deep.equals([
+      { type: 'gameFlow', kind: 'override', outs: 1, keepBases: true }
+    ])
+    const undone = scoringReducer(said, { type: 'UNDO' })
+    for (const [state, outs] of [
+      [said, 1],
+      [undone, 0]
+    ] as const) {
+      const { linescore } = state.session.liveData
+      expect(linescore.outs).equals(outs)
+      for (const base of ['first', 'second', 'third'] as const)
+        expect(linescore.offense[base]?.id, base).equals(offense[base]!.id)
+      expect(
+        state.motions.filter(motion => !motion.complete).map(m => m.playerId)
+      ).have.members(
+        before.motions.filter(motion => !motion.complete).map(m => m.playerId)
+      )
+      const going = scoringFieldPlayers(state, drawn)
+      for (const [index, id] of [2, 3, 4].entries()) {
+        expect(of(going, id).position).deep.equals(of(drawn, id).position)
+        expect(of(going, id).target).deep.equals(BASES[index + 1])
+      }
+    }
+  })
+  it('sends a runner a said override moves on to his new place, and one it takes off to the dugout', function () {
+    const before = runningBack()
+    const drawn = scoringFieldPlayers(before)
+    for (const player of drawn) advancePlayer(player, 0.1)
+    const said = scoringReducer(before, {
+      type: 'DICTATED',
+      transcript: 'There should only be a runner on third.',
+      actions: [{ type: 'gameFlow', kind: 'override', bases: [null, null, 3] }]
+    })
+    expect(said.dictation?.problem).equals(undefined)
+    expect(said.phase).equals('ready')
+    const going = scoringFieldPlayers(said, drawn)
+    expect(of(going, 3).position).deep.equals(of(drawn, 3).position)
+    expect(of(going, 3).target).deep.equals(BASES[3])
+    expect(of(going, 2).target).deep.equals({ x: -32, z: 6 })
+  })
+  it('still waits for nobody once a play is said', function () {
+    const said = scoringReducer(runningBack(), {
+      type: 'DICTATED',
+      transcript: 'There should be one out. Ball.',
+      actions: [
+        { type: 'gameFlow', kind: 'override', outs: 1, keepBases: true },
+        { type: 'pitch', call: 'B' }
+      ]
+    })
+    expect(said.dictation?.problem).equals(undefined)
+    expect(said.motions.every(motion => motion.complete)).equals(true)
+    expect(said.session.liveData.linescore.balls).equals(1)
   })
 
   /** The override that takes 2 and 4 off and moves 3 to third, mid-run. */
@@ -1053,6 +1128,34 @@ describe('running back after a double play', function () {
       expect(going.target).deep.equals(BASES[1])
       expect(completeMotions(closed).phase).equals('ready')
     })
+
+  it('lets a returning runner go on when an override is said in the correction window, which closes the play', function () {
+    const { state, batter } = reopened()
+    const drawn = scoringFieldPlayers(state)
+    advancePlayer(of(drawn, batter), 0.05)
+    const override = {
+      type: 'gameFlow',
+      kind: 'override',
+      outs: 1,
+      keepBases: true
+    } as const
+    const said = scoringReducer(state, {
+      type: 'DICTATED',
+      transcript: 'There should be one out.',
+      actions: [override]
+    })
+    expect(said.dictation?.problem).equals(undefined)
+    expect(said.log.slice(state.log.length)).deep.equals([override])
+    expect(said.phase).equals('ready')
+    expect(said.correctionWindow).equals(null)
+    expect(said.session.liveData.linescore.outs).equals(1)
+    const going = of(scoringFieldPlayers(said, drawn), batter)
+    expect(going.motion).not.equals(undefined)
+    expect(near(of(drawn, batter), BASES[1])).greaterThan(0.5)
+    expect(going.position).deep.equals(of(drawn, batter).position)
+    expect(going.target).deep.equals(BASES[1])
+    expect(completeMotions(said).phase).equals('ready')
+  })
 
   it('waits to close a play while a runner is still on the play’s own run', function () {
     const { state } = reopened()
