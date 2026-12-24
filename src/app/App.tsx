@@ -244,6 +244,7 @@ import { PromoteExternalScreen } from './screens/PromoteExternalScreen'
 import { ScheduleDivisionScreen } from './screens/ScheduleDivisionScreen'
 import { SchedulePreviewScreen } from './screens/SchedulePreviewScreen'
 import { SearchScreen, type SearchSocketFactory } from './screens/SearchScreen'
+import { SeasonPlayersScreen } from './screens/SeasonPlayersScreen'
 import { SeasonScreen } from './screens/SeasonScreen'
 import { SeasonSettingsScreen } from './screens/SeasonSettingsScreen'
 import { SignInLinkScreen } from './screens/SignInLinkScreen'
@@ -3056,6 +3057,9 @@ function Shell(props: AppProps): React.ReactElement {
         onSettings={seasonId => {
           push({ name: 'seasonSettings', seasonId })
         }}
+        onPlayers={seasonId => {
+          push({ name: 'seasonPlayers', seasonId })
+        }}
         onCreateDivision={(league, seasonId) => {
           push({
             name: 'createGroup',
@@ -3070,6 +3074,12 @@ function Shell(props: AppProps): React.ReactElement {
         onAutoScheduler={league => {
           push({ name: 'autoScheduler', leagueId: league.id })
         }}
+      />
+    ) : top.name === 'seasonPlayers' ? (
+      <SeasonPlayersScreen
+        key={top.seasonId}
+        client={client}
+        seasonId={top.seasonId}
       />
     ) : top.name === 'seasonSettings' ? (
       <SeasonSettingsScreen
@@ -4966,7 +4976,9 @@ function heldDivision(divisionId: string): (frame: Pushed) => boolean {
 /** Whether a frame is one of this season's screens. */
 function isSeasonFrame(frame: Pushed, seasonId: string): boolean {
   return (
-    (frame.name === 'season' || frame.name === 'seasonSettings') &&
+    (frame.name === 'season' ||
+      frame.name === 'seasonSettings' ||
+      frame.name === 'seasonPlayers') &&
     frame.seasonId === seasonId
   )
 }
@@ -5128,7 +5140,7 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
     }
     return { [tab]: [...stackFor(settings)[tab]!, route] }
   }
-  if (route.name === 'seasonSettings') {
+  if (route.name === 'seasonSettings' || route.name === 'seasonPlayers') {
     // Opened by its address, its season is underneath, so the back button
     // lands there.
     return {

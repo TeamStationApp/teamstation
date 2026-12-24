@@ -138,6 +138,8 @@ export type CreationRoute =
   | { name: 'season'; seasonId: string }
   /** A season's name, dates and delete. */
   | { name: 'seasonSettings'; seasonId: string }
+  /** Everybody in a season, for its league's administrators. */
+  | { name: 'seasonPlayers'; seasonId: string }
   /** A new season of the league. */
   | { name: 'createSeason'; leagueId: string }
   | { name: 'notifications' }
@@ -211,6 +213,7 @@ export function isCreationRoute(route: {
     'groupLink',
     'season',
     'seasonSettings',
+    'seasonPlayers',
     'createSeason',
     'notifications',
     'notification',
@@ -698,6 +701,7 @@ export function parseRoute(askedPath: string, askedSearch = ''): Route {
       // Only a league's season: `/seasons` alone, and any other id, is Home.
       const seasonId = id == null ? undefined : decodeURIComponent(id)
       if (!isSeasonId(seasonId)) return { name: 'home' }
+      if (parts[2] === 'players') return { name: 'seasonPlayers', seasonId }
       if (parts[2] !== 'settings') return { name: 'season', seasonId }
       // `time-frame`, linked before its dates were a row there, is settings.
       return { name: 'seasonSettings', seasonId }
@@ -1273,6 +1277,8 @@ export function routePath(route: Route): string {
       return `/seasons/${encodeURIComponent(route.seasonId)}`
     case 'seasonSettings':
       return `/seasons/${encodeURIComponent(route.seasonId)}/settings`
+    case 'seasonPlayers':
+      return `/seasons/${encodeURIComponent(route.seasonId)}/players`
     case 'createSeason':
       return `/create/season?league=${encodeURIComponent(route.leagueId)}`
     case 'home':

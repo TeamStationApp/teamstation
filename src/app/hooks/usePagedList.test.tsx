@@ -619,6 +619,23 @@ describe('usePagedList', function () {
       expect(ids(list.rows)).deep.equals(ids(rows.slice(10, 28)))
     })
 
+    it('reads on to a row new after the last of a list read to its end', async function () {
+      let rows = rowsOf(0, 3)
+      const calls: unknown[] = []
+      await open(async (cursor, limit = 3) => {
+        calls.push(cursor)
+        return pageOf(rows, { cursor, limit })
+      })
+      expect(ids(list.rows)).deep.equals(ids(rows))
+      rows = rowsOf(0, 4)
+      calls.length = 0
+      await act(async () => {
+        await list.refreshHeld()
+      })
+      expect(calls).deep.equals([null, 'next:3'])
+      expect(ids(list.rows)).deep.equals(ids(rows))
+    })
+
     it('keeps a page that landed behind a read of the held pages', async function () {
       const rows = rowsOf(0, 9)
       const gate: { hold?: Promise<void> } = {}
