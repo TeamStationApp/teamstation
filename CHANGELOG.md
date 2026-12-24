@@ -92,7 +92,7 @@
 - changed: The Auto-Scheduler opens from a season's page, for that season, in nine steps, and its Field Manager lists the fields of one league.
 - changed: Each practice date window has its own practice length, Prefer same day each week and sharing, and a division's Set screen has three steps: date windows, blackout dates and fields.
 - changed: A practice build weighs a whole week's teams at once, so more of them get the practices, days and fields asked for.
-- changed: Game and practice builds have one time limit, sized to what is scheduled, from one to ten minutes; the build window names each step as it runs, and at the limit asks whether to go on or use the best schedule so far.
+- changed: Game and practice builds have one time limit, sized to what is scheduled, from one to ten minutes; the build window names each step as it runs, and at the limit asks whether to go on or use the best schedule so far, or, with every game placed, says what it has not finished.
 - changed: The schedule preview names each division's league in a run of several, says how many interleague games a team plays and where, and fades from one option, filter or edit to the next.
 - changed: Clearing games leaves those with a league you do not administer, and the review says how many and which leagues.
 - added: League admins create seasons, set their dates for every division in them, sort and copy their divisions, and move divisions between seasons. A team plays in one division per season.
