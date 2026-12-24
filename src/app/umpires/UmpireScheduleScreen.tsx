@@ -51,6 +51,7 @@ import { useSceneShown } from '../components/sceneShown'
 import { StickySectionLayout } from '../components/StickySectionLayout'
 import { TickerText } from '../components/TickerText'
 import { useMotionPreference } from '../components/useMotionPreference'
+import type { FadeWith } from '../components/usePageKeyboard'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { offsetShowing } from '../components/WideTable'
 import { usePagedList } from '../hooks/usePagedList'
@@ -381,6 +382,7 @@ export function UmpireScheduleScreen({
   // web, which has no drag events) either leads.
   const horizontalLeader = useRef<'header' | 'body'>(undefined)
   const bodyWidth = useRef(0)
+  const fadeWith = useRef<FadeWith>(undefined)
   const reduced = useMotionPreference(true)
   const showsSchedule = schedule != null && route.pill !== 'leaderboard'
   useEffect(() => {
@@ -406,7 +408,7 @@ export function UmpireScheduleScreen({
   /**
    * On Android the page scrolls the note above the keyboard itself
    * (`usePageKeyboard`), and here the table goes sideways as far as it must
-   * to show the whole of it.
+   * to show the whole of it: with Reduce Motion, while the page is out.
    */
   const showNote = (input: React.ComponentRef<typeof TextInput>): void => {
     const table = bodyScroll.current?.getInnerViewRef()
@@ -415,8 +417,12 @@ export function UmpireScheduleScreen({
       const from = horizontalOffset.current
       const to = offsetShowing(from, bodyWidth.current, { x, width })
       if (Math.abs(to - from) < 0.5) return
-      horizontalLeader.current = 'body'
-      bodyScroll.current?.scrollTo({ x: to, animated: !reduced })
+      const go = (): void => {
+        horizontalLeader.current = 'body'
+        bodyScroll.current?.scrollTo({ x: to, animated: !reduced })
+      }
+      if (reduced && fadeWith.current != null) fadeWith.current(go)
+      else go()
     })
   }
   // The opening row moves as rows above it are measured, so it is followed
@@ -966,6 +972,7 @@ export function UmpireScheduleScreen({
       wide
       pagedList
       scrollRef={scroll}
+      fadeRef={fadeWith}
       onScroll={handoff.handleScroll}
       contentStyle={{ gap: 0 }}
       hero={

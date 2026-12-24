@@ -588,22 +588,6 @@ function labelRows(recording: Recording, heads: Box): Rows {
 }
 
 /**
- * `frames` from the last before the pills fade. A note its table's side cut
- * short takes the table sideways as it opens, before the page fades, and the
- * pills, which stay, say when that is.
- */
-function fadeOf(
-  frames: Picture[],
-  recording: Recording,
-  heads: Box
-): Picture[] {
-  const pills = pillRows(recording, heads)
-  const whole = contrastOf(frames[0], pills) * 0.9
-  const out = frames.findIndex(frame => contrastOf(frame, pills) < whole)
-  return frames.slice(Math.max(0, out - 1))
-}
-
-/**
  * The pills alone, of the pinned heads: the column labels under them go
  * sideways with the table as a note opens.
  */
@@ -1127,12 +1111,11 @@ async function removeAnimationsHeads(ctx: HarnessContext): Promise<void> {
         ...pageRows(stage, recording, keyboard.y),
         top: Math.round((heads.y + heads.height + 2) * recording.scale)
       }
-      faded(
-        stage,
-        fadeOf(framesOf(recording, 'before', 'raised'), recording, heads),
-        page,
-        'the way up'
-      )
+      // The cell was cut short, so the table goes sideways too: in the same
+      // fade, its column labels with it.
+      const up = framesOf(recording, 'before', 'raised')
+      faded(stage, up, page, 'the way up')
+      faded(stage, up, labelRows(recording, heads), 'the column labels')
       // The finger still has the page as it comes back, so no place is asked.
       const down = fadeRead(framesOf(recording, 'dragging', 'after'), page)
       stage.log.push(`the way down: ${JSON.stringify(down)}`)

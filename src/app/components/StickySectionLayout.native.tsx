@@ -47,6 +47,7 @@ export function StickySectionLayout({
   onScroll,
   wide,
   scrollRef,
+  fadeRef,
   contentStyle,
   pagedList
 }: StickySectionLayoutProps): React.ReactElement {
@@ -159,7 +160,7 @@ export function StickySectionLayout({
       height: headerHeight + progress * height
     }
   })
-  const keyboard = usePageKeyboard(scrollRef, { lead })
+  const keyboard = usePageKeyboard(scrollRef, { lead }, fadeRef)
   const Scroller = pageScroller(pagedList)
   return (
     <Scroller
