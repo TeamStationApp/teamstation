@@ -306,21 +306,25 @@ export class OfflinePhone {
   }
 
   /**
-   * Swipes a row the screen holds below its visible part up into reach,
-   * as `lift` does for one under the tab bar: `find` sees only what is on
-   * screen, so a row below the fold (a sheet with more rows than fit) is
-   * found in the whole hierarchy.
+   * Swipes the page up until the row is on screen above the tab bar, as
+   * `lift` does for one under the tab bar (`find` sees only what is on
+   * screen, so a row below the fold is looked for in the tree). iOS's
+   * tree holds the rows below the fold, so a row it lacks is not on the page;
+   * Android's holds only what is on screen, so there a missing row is swiped
+   * for, at most five times (queued-writes' Create Player under a full
+   * roster, Galaxy S23 and Pixel 10).
    */
   async reveal(name: RegExp): Promise<void> {
-    for (let i = 0; i < 3; i++) {
+    const tries = this.platform === 'android' ? 5 : 3
+    for (let i = 0; i < tries; i++) {
       const row = (await this.nodes()).find(
         n =>
           (name.test(label(n)) || name.test(n.id ?? '')) &&
           n.bounds != null &&
           n.bounds.width > 0
       )
-      if (row == null) return
-      if (this.onScreen(row) && this.aboveTabBar(row)) return
+      if (row == null && this.platform !== 'android') return
+      if (row != null && this.onScreen(row) && this.aboveTabBar(row)) return
       await this.swipeUp(0.7, 0.35)
     }
   }
