@@ -4,7 +4,7 @@ import Animated from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
-import type { SeasonPlayer } from '../../common/seasons'
+import { type SeasonPlayer, seasonTeamsLine } from '../../common/seasons'
 import {
   DangerText,
   ListCard,
@@ -397,13 +397,7 @@ function PlayerRow({
           <ListCard>
             <ActionRow
               title={name}
-              detail={
-                teams.length === 0
-                  ? 'Not on a team'
-                  : teams
-                      .map(team => `${team.name} · ${team.division}`)
-                      .join(', ')
-              }
+              detail={seasonTeamsLine(teams)}
               leading={
                 <PersonEmblem
                   userId={userId}

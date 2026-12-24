@@ -23,7 +23,11 @@ import { ENTER_MS, EXIT_MS, REDUCED_MS } from '../components/stateMotion'
 import { getTheme } from '../theme/ThemeContext'
 import { AssessmentEntry } from './AssessmentEntry'
 import { AssessmentResultsView, SWAPPED_MS } from './AssessmentResultsView'
-import { AssessmentTable, fourDigitsWidth } from './AssessmentTable'
+import {
+  AssessmentTable,
+  fourDigitsWidth,
+  tableWindow
+} from './AssessmentTable'
 import { AssessorSheet } from './AssessorSheet'
 import type { EntryCell } from './entryQueue'
 import { RubricEditor } from './RubricEditor'
@@ -1594,12 +1598,14 @@ describe('the assessment screens’ shared components and motion', () => {
     document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!
   const table = (): Fiber =>
     above(testNode('assessment-column-headings'), AssessmentTable)!
-  /** The cross-fades `AssessmentTable` keys by its `bodyKey`. */
+  /** The table's own cross-fades: its rows' by `bodyKey`, its headings' by theirs. */
   const slots = (): Fiber[] => {
     const root = table()
-    const key = root.memoizedProps!.bodyKey as string
+    const { bodyKey, headingsKey } = root.memoizedProps!
     return under(root).filter(
-      fiber => fiber.type === StateCrossFade && fiber.memoizedProps?.id === key
+      fiber =>
+        fiber.type === StateCrossFade &&
+        [bodyKey, headingsKey].includes(fiber.memoizedProps?.id)
     )
   }
   const results = async (): Promise<void> => {
@@ -1733,6 +1739,121 @@ describe('the assessment screens’ shared components and motion', () => {
     await tab('My ratings')
     await faded()
     check('Combined to My ratings')
+  })
+
+  it('draws only the rows of a long results table near the screen, blank above and below, and follows a scroll', async () => {
+    const data = fieldExample()
+    const [one] = data.players
+    data.players = Array.from({ length: 1670 }, (_, i) => ({
+      ...one,
+      userId: 'player' + i,
+      name: 'Player ' + i,
+      number: i
+    }))
+    close = await mountAssessment(
+      <AssessmentResultsView
+        data={data}
+        userId="cal"
+        onInclude={async () => {}}
+        onExport={async () => {}}
+      />
+    )
+    const drawn = (): number[] =>
+      [...document.querySelectorAll('[aria-label^="View Player "]')].map(n =>
+        Number(n.getAttribute('aria-label')!.slice('View Player '.length))
+      )
+    const first = drawn()
+    expect(first[0]).eq(0)
+    expect(first.length).within(10, 100)
+    const scroller = testNode('assessment-table-scroller')
+    await act(async () => {
+      Object.defineProperty(scroller, 'scrollTop', {
+        configurable: true,
+        value: 1000 * 54
+      })
+      scroller.dispatchEvent(new window.Event('scroll'))
+    })
+    const later = drawn()
+    expect(later).includes(1000).and.not.includes(0)
+    expect(later.length).within(10, 100)
+    // The number column draws the same rows, so the halves stay in line.
+    expect(
+      document.querySelectorAll('[aria-label^="Assessor ratings for Player "]')
+    ).length(later.length)
+    // What is not drawn keeps its room.
+    const column = document.querySelector(
+      '[aria-label="View Player 1000"]'
+    )!.parentElement!
+    const room = [column.firstElementChild, column.lastElementChild].map(n =>
+      parseFloat((n as HTMLElement).style.height)
+    )
+    expect(room[0] + room[1] + later.length * 54).eq(1670 * 54)
+    expect(room[0]).eq(later[0] * 54)
+  })
+
+  it('works out the rows a table draws past its end as at its end', () => {
+    expect(tableWindow(5, 54, 0, 800)).deep.eq({
+      from: 0,
+      to: 5,
+      above: 0,
+      below: 0
+    })
+    const end = tableWindow(200, 54, 200 * 54 - 800, 800)
+    expect(end.to).eq(200)
+    expect(tableWindow(200, 54, 99999, 800)).deep.eq(end)
+    expect(tableWindow(0, 54, 300, 800)).deep.eq({
+      from: 0,
+      to: 0,
+      above: 0,
+      below: 0
+    })
+  })
+
+  it('fades the results’ rows when a read reorders them, and only the changed cells when it does not', async () => {
+    const data = fieldExample()
+    let show: (next: typeof data) => void = () => {}
+    function Page(): React.ReactElement {
+      const [held, setHeld] = React.useState(data)
+      show = setHeld
+      return (
+        <AssessmentResultsView
+          data={held}
+          userId="cal"
+          onInclude={async () => {}}
+          onExport={async () => {}}
+        />
+      )
+    }
+    close = await mountAssessment(<Page />)
+    const keys = (): unknown[] => {
+      const { bodyKey, headingsKey } = table().memoizedProps!
+      return [bodyKey, headingsKey]
+    }
+    /** The words fading out in the table. */
+    const leaving = (): string[] =>
+      under(table())
+        .filter(fiber => typeof fiber.memoizedProps?.from === 'string')
+        .map(fiber => fiber.memoizedProps!.from as string)
+    const [body, headings] = keys()
+    const [first, ...rest] = data.players
+    await act(async () => {
+      show({
+        ...data,
+        players: [{ ...first, observed: first.observed + 5 }, ...rest]
+      })
+    })
+    expect(keys()).deep.eq([body, headings])
+    expect(leaving()).includes(String(first.observed)).and.has.length.below(3)
+    // A new tryout number moves the player: the rows fade as a sort's do.
+    await act(async () => {
+      show({
+        ...data,
+        players: [{ ...first, number: first.number === 0 ? 999 : 0 }, ...rest]
+      })
+    })
+    expect(keys()[0]).not.eq(body)
+    expect(keys()[1]).eq(headings)
+    await faded()
   })
 
   it('sorts, filters and switches a column of the results table in place: the rows that stay, and the focused heading, keep their views', async () => {

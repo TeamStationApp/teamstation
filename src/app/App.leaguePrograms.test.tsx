@@ -110,6 +110,7 @@ describe('league assessment and draft navigation', () => {
         'players',
         'assessors',
         'players/add',
+        'players/season',
         'assessors/add'
       ].map(page => 'assessments/Day%201/' + page),
       'drafts',
@@ -172,6 +173,7 @@ describe('league assessment and draft navigation', () => {
     ['players', 'Number unnumbered players', 'sat'],
     ['assessors', 'Ozzie Smith', 'sat'],
     ['players/add', 'Add players', 'sat/players'],
+    ['players/season', 'Add players from the season', 'sat/players'],
     ['assessors/add', 'Add assessors', 'sat/assessors']
   ])
     it(`restores ${page} on reload, over its parent`, async () => {

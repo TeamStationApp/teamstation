@@ -69,6 +69,14 @@ const season: QueryStep = [
 ]
 const lock: QueryStep = ['pg_advisory_xact_lock_shared', []]
 const row: QueryStep = ['for update', [record]]
+/** Adding or numbering a player holds off account merges first. */
+const merges: QueryStep = ['pg_advisory_xact_lock_shared', []]
+/** Whoever joins an assessment joins its season. */
+const joins = (userId: string): QueryStep => [
+  'insert into season_players',
+  [{ user_id: userId }],
+  q => expect(q.parameters).deep.includes([userId])
+]
 const setupRow: QueryStep = ['for update', [{ ...record, state: 'setup' }]]
 const changed: QueryStep = ['update "league_assessments" set "version"', []]
 const assigned: QueryStep = [
@@ -241,6 +249,7 @@ describe('assessment API decisions with independent database replies', () => {
   it('preserves the original participant when a league admin re-adds a merged identity or edits its tryout number', async () => {
     const steps = (id: string): QueryStep[] => [
       lock,
+      merges,
       row,
       [
         'with recursive up',
@@ -277,12 +286,13 @@ describe('assessment API decisions with independent database replies', () => {
 
   it('numbers only unnumbered players, in last-name order, with the lowest free numbers, and counts them', async () => {
     const numbers: unknown[][] = []
-    const update = (id: string): QueryStep => [
-      'update "assessment_players"',
+    // One write, whatever their number.
+    const update: QueryStep = [
+      'update assessment_players',
       [],
       q => {
-        expect(q.parameters).includes(id)
-        numbers.push([id, q.parameters[0]])
+        const [ids, given] = q.parameters as [string[], number[]]
+        numbers.push(...ids.map((id, i): [string, unknown] => [id, given[i]]))
       }
     ]
     await write(
@@ -305,9 +315,7 @@ describe('assessment API decisions with independent database replies', () => {
               'order by "users"."last_name", "users"."first_name", "p"."user_id"'
             )
         ],
-        update('aaron'),
-        update('clemente'),
-        update('dawson'),
+        update,
         changed
       ],
       { version: 6, numbered: 3 }
@@ -381,6 +389,7 @@ describe('assessment API decisions with independent database replies', () => {
     ])
     await write('PUT', '/players/runner', { version: 5, number: 1 }, [
       lock,
+      merges,
       row,
       [
         'with recursive up',
@@ -392,11 +401,13 @@ describe('assessment API decisions with independent database replies', () => {
         q => expect(q.sql).includes('league_pool_identities')
       ],
       ['from "assessment_players"', []],
+      ['from "assessment_players"', []],
       [
         'insert into "assessment_players"',
         [],
         q => expect(q.parameters).includes(1)
       ],
+      joins('runner'),
       changed
     ])
     for (const table of ['players', 'assessors']) {
@@ -414,6 +425,7 @@ describe('assessment API decisions with independent database replies', () => {
   it('edits the tryout number of an enrolled player whose account has closed, and refuses a closed account not yet enrolled', async () => {
     const closed = (enrolled: unknown[]): QueryStep[] => [
       lock,
+      merges,
       row,
       [
         'with recursive up',
@@ -428,6 +440,7 @@ describe('assessment API decisions with independent database replies', () => {
     ]
     await write('PUT', '/players/runner', { version: 5, number: 4 }, [
       ...closed([{ user_id: 'runner' }]),
+      ['from "assessment_players"', [{ user_id: 'runner', number: 2 }]],
       ['from "assessment_players"', []],
       [
         'insert into "assessment_players"',
