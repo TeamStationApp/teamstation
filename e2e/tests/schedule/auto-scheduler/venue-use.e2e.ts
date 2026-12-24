@@ -3618,8 +3618,16 @@ async function venueMotion(ctx: HarnessContext): Promise<void> {
     await step(
       'venue-request-declined',
       async () => {
-        await tapLabel(web, `Decline ${first}`)
-        await labelled(web, `Decline ${first}`, false)
+        // Answered once what it holds has gone all the way faint.
+        await holding(
+          web,
+          500,
+          async () => {
+            await tapLabel(web, `Decline ${first}`)
+            await labelled(web, `Decline ${first}`, false)
+          },
+          'POST'
+        )
       },
       (samples, between) => {
         eased(samples, `Decline ${first}`)
