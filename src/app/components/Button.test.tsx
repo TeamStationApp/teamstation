@@ -2,7 +2,8 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 
-import { mount, unmount } from '../../test/gameFormDom'
+import { copyOf } from '../../test/fadingCopy'
+import { mount, settle, unmount } from '../../test/gameFormDom'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -78,4 +79,93 @@ describe('a dark button', function () {
       expect(new Set(strokes).size, strokes.join()).equals(1)
       expect([colors.text, rgb(colors.text)]).includes(strokes[0])
     })
+})
+
+describe('a button’s label after its spinner', function () {
+  afterEach(unmount)
+
+  it('stands on the first draw, and fades back in once the button is no longer busy', async function () {
+    function Saving(): React.ReactElement {
+      const [busy, setBusy] = React.useState(false)
+      return (
+        <Button
+          label="Save"
+          busy={busy}
+          onPress={() => {
+            setBusy(true)
+            setTimeout(() => {
+              setBusy(false)
+            }, 40)
+          }}
+        />
+      )
+    }
+    await mount(<Saving />)
+    const label = (): HTMLElement | undefined =>
+      [...button().querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+        node => node.textContent === 'Save'
+      )
+    expect(label()!.style.opacity).equals('')
+    await act(async () => {
+      button().click()
+    })
+    expect(label()).equals(undefined)
+    const seen: number[] = []
+    const watch = new window.MutationObserver(() => {
+      const node = label()
+      if (node != null) seen.push(Number(node.style.opacity))
+    })
+    watch.observe(button(), { childList: true })
+    await settle(60)
+    watch.disconnect()
+    expect(seen[0]).lessThan(0.5)
+    await settle(300)
+    expect(label()!.style.opacity).equals('1')
+  })
+})
+
+describe('a button whose words fade', function () {
+  afterEach(unmount)
+
+  it('stays the one button, with the focus, while its new words fade in over the old', async function () {
+    function Toggle(): React.ReactElement {
+      const [open, setOpen] = React.useState(false)
+      const word = open ? 'Less' : 'More'
+      return (
+        <Button
+          label={word}
+          kind="text"
+          fadeLabel="center"
+          accessibilityLabel={`${word} teams`}
+          onPress={() => {
+            setOpen(!open)
+          }}
+        />
+      )
+    }
+    await mount(<Toggle />)
+    const words = (text: string): HTMLElement | undefined =>
+      [...button().querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+        node => node.textContent === text
+      )
+    const pressed = button()
+    pressed.focus()
+    for (const [now, old] of [
+      ['Less', 'More'],
+      ['More', 'Less']
+    ]) {
+      await act(async () => {
+        button().click()
+      })
+      expect(document.querySelectorAll('[role="button"]')).lengthOf(1)
+      expect(button()).equals(pressed)
+      expect(document.activeElement).equals(pressed)
+      expect(pressed.closest('[inert]')).equals(null)
+      expect(pressed.getAttribute('aria-label')).equals(`${now} teams`)
+      expect(copyOf(words(old)!).leaving).equals(true)
+      expect(copyOf(words(now)!).opacity).lessThan(0.5)
+      await settle(300)
+      expect(words(old)).equals(undefined)
+    }
+  })
 })

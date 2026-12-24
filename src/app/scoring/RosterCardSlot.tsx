@@ -10,16 +10,18 @@ import Animated, {
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useRosterGesture } from './RosterDragContext'
 import type { RosterPreview } from './rosterGesture'
-import { ROSTER_CARD_GAP } from './rosterLayout'
+import { isDivisionRow, ROSTER_CARD_GAP } from './rosterLayout'
 import { useSettledCards } from './useSettledCards'
 
 /**
  * Targets the card under the pointer opens room beside, pushing the cards
- * past it out of the way: a lineup's, and the draft's team order.
+ * past it out of the way: a lineup's, the draft's team order, and a division
+ * row (the Season screen's and Umpire requirements' Sort).
  */
 const opensRoom = (target?: string): boolean =>
   target?.startsWith('lineup') === true ||
-  target?.startsWith('draft-team-') === true
+  target?.startsWith('draft-team-') === true ||
+  isDivisionRow(target)
 
 /**
  * Whether the card for `source` is lifted out of its list by a drag. The list
@@ -43,21 +45,28 @@ export function useRosterLifted(source: string): boolean {
   return lifted
 }
 
+/** The height of a slot that stands at its card's own. */
+const AUTO = -1
+
 /**
  * A card's view inside its slot. In an animated slot the card is laid out out
  * of flow, so Yoga sizes it from its own content whatever height the slot is
  * animating through: in flow, a phone measures it against the slot's definite
  * height, so a lifted card measured 0, reopened to 0 after its drop and drew
  * over the card below it. The slot's own height gives the card its room. A
- * slot that does not animate keeps its card in flow and follows it.
+ * slot that does not animate keeps its card in flow and follows it, and so
+ * does a division row's, which takes no height from a measure.
  */
-export const rosterSlotCardStyle = (animated: boolean): ViewStyle =>
-  animated ? { position: 'absolute', top: 0, left: 0, right: 0 } : {}
+export const rosterSlotCardStyle = (outOfFlow: boolean): ViewStyle =>
+  outOfFlow ? { position: 'absolute', top: 0, left: 0, right: 0 } : {}
 
 export interface RosterSlotLayout {
-  /** Whether the slot animates at all: a player's card, or a lineup target. */
+  /** Whether the slot animates at all: a player's card, or one opening room. */
   animated: boolean
-  height: number
+  /** Its card is laid out out of the flow, at the height measured. */
+  outOfFlow: boolean
+  /** `auto` stands at the card's own height, whatever that is. */
+  height: number | 'auto'
   marginTop: number
   marginBottom: number
   opacity: number
@@ -73,7 +82,9 @@ export interface RosterSlotLayout {
 export interface RosterSlotDrag {
   live: boolean
   collapsed: boolean
-  /** The space opened before or after a lineup target; 0 for any other. */
+  /** The height the card was lifted at, while it is. */
+  lifted?: number
+  /** The space opened before or after a target that opens room; else 0. */
   extent: number
   /** Which side the space opens, only where there is one. */
   edge?: 'before' | 'after'
@@ -84,18 +95,22 @@ export function rosterSlotDrag(
   source: string,
   target?: string
 ): RosterSlotDrag {
-  const lineup = opensRoom(target)
+  const opens = opensRoom(target)
   const collapsed = preview?.source === source && preview.cardRect != null
+  // Lineup cards stand apart by the card gap; division rows abut in their
+  // card, so a division row opens its own height alone, the room it takes
+  // back at the drop.
   const extent =
     preview?.target === target &&
     preview?.cardRect != null &&
-    lineup &&
+    opens &&
     !collapsed
-      ? preview.cardRect.height + ROSTER_CARD_GAP
+      ? preview.cardRect.height + (isDivisionRow(target) ? 0 : ROSTER_CARD_GAP)
       : 0
   return {
     live: preview != null,
     collapsed,
+    ...(collapsed && { lifted: preview?.cardRect?.height }),
     extent,
     ...(extent > 0 && { edge: preview?.edge })
   }
@@ -107,6 +122,7 @@ export const sameRosterSlotDrag = (
 ): boolean =>
   a.live === b.live &&
   a.collapsed === b.collapsed &&
+  a.lifted === b.lifted &&
   a.extent === b.extent &&
   a.edge === b.edge
 
@@ -116,6 +132,10 @@ export const sameRosterSlotDrag = (
  * a drag is live the slots move over 160 ms. With no drag, at rest, after a
  * drop or a cancel, every slot settles at once: the dropped card lands in the
  * space the drag held open for it, so nothing around it moves.
+ *
+ * A division row is drawn in its slot whether or not its list is being
+ * sorted, so its slot stands at its card's own height, in the flow: only the
+ * row lifted closes, from the height it was lifted at.
  */
 export function rosterSlotLayout({
   preview,
@@ -145,10 +165,12 @@ export function rosterSlotLayoutFor(
     reduced
   }: { target?: string; player?: number; height: number; reduced: boolean }
 ): RosterSlotLayout {
-  const lineup = opensRoom(target)
+  const division = isDivisionRow(target)
+  const animated = player != null || opensRoom(target)
   return {
-    animated: player != null || lineup,
-    height: drag.collapsed ? 0 : height,
+    animated,
+    outOfFlow: animated && !division,
+    height: drag.collapsed ? 0 : division ? 'auto' : height,
     marginTop: drag.edge !== 'after' ? drag.extent : 0,
     marginBottom: drag.edge === 'after' ? drag.extent : 0,
     opacity: drag.collapsed ? 0 : 1,
@@ -205,6 +227,8 @@ export function RosterCardSlot({
   )
   const reduced = useMotionPreference()
   const layout = rosterSlotLayoutFor(drag, { target, player, height, reduced })
+  // A slot at its card's own height asks for no measure.
+  const measures = layout.outOfFlow || !layout.animated
   const {
     measured,
     style: settling,
@@ -225,12 +249,14 @@ export function RosterCardSlot({
   // height is read in the commit too, and drawn with it.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
-    if (dragging) return
+    if (dragging || !measures) return
     const now = heightOf(card.current) ?? 0
     // Not laid out, it has none, and its slot stays as it was.
     if (now > 0) setHeight(now)
   })
-  const slotHeight = useSharedValue(layout.height)
+  const slotHeight = useSharedValue(
+    layout.height === 'auto' ? AUTO : layout.height
+  )
   const top = useSharedValue(0)
   const bottom = useSharedValue(0)
   // Every move of a drag publishes a preview: only what this slot draws from
@@ -258,10 +284,17 @@ export function RosterCardSlot({
             duration: layout.duration,
             reduceMotion: ReduceMotion.Never
           })
-    slotHeight.value = move(layout.height)
+    if (layout.height === 'auto') slotHeight.value = AUTO
+    else {
+      // A slot at its card's own height closes from the height lifted.
+      if (drag.lifted != null && slotHeight.value === AUTO)
+        slotHeight.value = drag.lifted
+      slotHeight.value = move(layout.height)
+    }
     top.value = move(layout.marginTop)
     bottom.value = move(layout.marginBottom)
   }, [
+    drag.lifted,
     layout.height,
     layout.marginTop,
     layout.marginBottom,
@@ -271,7 +304,7 @@ export function RosterCardSlot({
     bottom
   ])
   const style = useAnimatedStyle(() => ({
-    height: slotHeight.value,
+    height: slotHeight.value === AUTO ? ('auto' as const) : slotHeight.value,
     marginTop: top.value,
     marginBottom: bottom.value
   }))
@@ -286,15 +319,26 @@ export function RosterCardSlot({
       // The height at rest is plain style as well, last, as what Reanimated
       // gives React stays the first height it drew: a phone's UI thread hears
       // of the shared value only after it has drawn the commit that set it.
-      style={layout.animated ? [style, { height: atRest.current }] : undefined}
+      // One at its card's own height has no other.
+      style={
+        !layout.animated
+          ? undefined
+          : layout.outOfFlow
+            ? [style, { height: atRest.current }]
+            : style
+      }
     >
       <View
         ref={card}
-        onLayout={event => {
-          setHeight(event.nativeEvent.layout.height)
-        }}
+        onLayout={
+          measures
+            ? event => {
+                setHeight(event.nativeEvent.layout.height)
+              }
+            : undefined
+        }
         style={{
-          ...rosterSlotCardStyle(layout.animated),
+          ...rosterSlotCardStyle(layout.outOfFlow),
           opacity: layout.opacity
         }}
       >

@@ -6,6 +6,14 @@
  * where a drop lands agree.
  */
 export const ROSTER_CARD_GAP = 16
+
+/**
+ * A division row (the Season screen's and Umpire requirements' Sort). Its rows
+ * abut in their card, where a roster's cards stand `ROSTER_CARD_GAP` apart: a
+ * lifted one gives back its own height alone, and no gap with it.
+ */
+export const isDivisionRow = (target?: string): boolean =>
+  target?.startsWith('division-') === true
 /** The space between the Roster and Lineup columns side by side: a rem. */
 export const ROSTER_COLUMN_GAP = 16
 
