@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
 import { MOTION_FRAMES_GAP, pageFor } from '../../../core/masonGap'
+import type { Accepted } from '../../../core/motion'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import { expression, waitForExpression } from '../../../core/webReads'
 import {
@@ -88,7 +89,7 @@ export async function motion(
   s: Session,
   label: string,
   act: () => Promise<unknown>,
-  ignore: Array<string | RegExp> = [],
+  ignore: Accepted[] = [],
   options: { settledOk?: boolean } = {}
 ): Promise<void> {
   if (s.checked !== false) await checkedMotion(s, label, act, ignore, options)

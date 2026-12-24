@@ -2481,8 +2481,9 @@ function eased(samples: MotionSamples, label: string, between = 3): void {
 /**
  * This went faint as a write held it, with no frame that took it more
  * than a third of an opacity: the motion check flags what appears or leaves,
- * not a step between two opacities both of which can be seen. A strip's
- * screencast, whose slow frames take such steps themselves, is passed over.
+ * not a step between two opacities both of which can be seen. A check that
+ * films (`MOTION_FILM=1`), whose slow frames take such steps themselves, is
+ * passed over.
  */
 function dimmed(samples: MotionSamples, label: string, between: number): void {
   if (between < 3) return
@@ -2608,7 +2609,6 @@ async function checkEach(
       await web.m.openLink({ link: ctx.stack.origin + '/' })
       await ctx.signIn(account, web.m)
       const step: Step = async (name, act, drew) => {
-        // The screencast a strip comes from slows every frame.
         const strip = where === 'phone' && !reduced && strips.includes(name)
         const report = await overlayScrollbars(
           web,
@@ -2620,7 +2620,6 @@ async function checkEach(
               {
                 dir: ctx.artifact('motion'),
                 reducedMotion: reduced,
-                strip,
                 stripAlways: strip,
                 ignore: [
                   // A sheet's modal is a transparent frame the size of the
@@ -2648,8 +2647,8 @@ async function checkEach(
         }
         if (drew === undefined || reduced) return
         try {
-          // Slowed by its screencast, a strip's run samples a fade once or twice.
-          drew(samples, strip ? 1 : 3)
+          // Slowed by its film, such a run samples a fade once or twice.
+          drew(samples, process.env.MOTION_FILM === '1' ? 1 : 3)
         } catch (error) {
           undrawn.push(`${report.label}: ${String(error)}`)
         }
