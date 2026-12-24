@@ -56,6 +56,7 @@ import {
   type PublicNode,
   readAndroidComposerKeyboard,
   readIosComposerKeyboard,
+  readUntilGone,
   saveCapture,
   until
 } from '../../../rigs/chat2Maestro'
@@ -7984,10 +7985,17 @@ export class Scenarios {
         // so a slow phone is told from a slower build on the same phone.
         const deleted = Date.now()
         await peer.engine.deleteMessage(this.group, probe.id)
-        await ui.device.assertNotVisible({
-          text: exactText(probe.body),
-          timeout: 60000
-        })
+        if (ui.surface === 'android')
+          await readUntilGone(async () => await ui.device.hierarchy(), {
+            text: probe.body,
+            screen: 'chat-message-history',
+            timeout: 60000
+          })
+        else
+          await ui.device.assertNotVisible({
+            text: exactText(probe.body),
+            timeout: 60000
+          })
         const peerDeleteMs = Date.now() - deleted
         this.observations.push({ peerDeleteMs })
         assert(
