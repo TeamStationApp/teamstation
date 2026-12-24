@@ -725,7 +725,7 @@ async function probeTaps(ctx: HarnessContext): Promise<void> {
       await holdUnseen(web, 'In this schedule')
       await web.page.evaluate('window.__typed = performance.now()')
       await web.page.waitForFunction(
-        () => document.activeElement?.tagName === 'INPUT',
+        () => document.activeElement !== null && document.activeElement.tagName === 'INPUT',
         { timeout: 15000 }
       )
       const words = `Northside ${world.nonce}`
@@ -804,7 +804,7 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
         await holdUnseen(web, 'In this schedule')
         // The screen puts the cursor in its field as it opens.
         await web.page.waitForFunction(
-          () => document.activeElement?.tagName === 'INPUT',
+          () => document.activeElement !== null && document.activeElement.tagName === 'INPUT',
           { timeout: 15000 }
         )
         await web.page.keyboard.sendCharacter(name)
