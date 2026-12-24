@@ -7,7 +7,13 @@ import {
   flatten as flattenNodes,
   type Node as CoachNode
 } from '../coach/coachApp'
-import { fieldTopPerFrame, motionOf, restRow } from './keyboardMotion'
+import {
+  fieldTopPerFrame,
+  motionOf,
+  patchOf,
+  patchTopPerFrame,
+  restRow
+} from './keyboardMotion'
 import { navTab, navTabId } from './navTab'
 import { pointAtStack } from './pointAtStack'
 
@@ -225,13 +231,19 @@ export function captureUnavailable(error: unknown): boolean {
  * The top edge of what is followed (Search's field, or the element `rest`
  * finds) through maestro-d's recording of the device's screen around
  * `action`. A device maestro-d cannot record says so and measures nothing.
+ *
+ * `byLook` follows the whole element and not its edge: a phone filmed at 10
+ * to 20 frames a second has it further from one frame to the next than an
+ * edge is looked for, and past the keyboard's own. Two places on the way are
+ * then enough on Android, whose film leaves no more of a quarter second.
  */
 export async function measure(
   ctx: HarnessContext,
   device: any,
   name: string,
   action: () => Promise<void>,
-  rest: (device: any) => Promise<Box> = boxOfField
+  rest: (device: any) => Promise<Box> = boxOfField,
+  byLook = false
 ): Promise<{ up: boolean; down: boolean } | null> {
   const nodes = flatten((await device.hierarchy()) as Node)
   const at = await rest(device)
@@ -257,11 +269,20 @@ export async function measure(
     return null
   }
   const size = videoSize(file)
-  const positions = fieldTopPerFrame(
-    await frames(file, { ...size, x: 0, y: 0 }),
-    restRow(at.y, screen, size.height)
+  const film = await frames(file, { ...size, x: 0, y: 0 })
+  const start = restRow(at.y, screen, size.height)
+  const positions = byLook
+    ? patchTopPerFrame(
+        film,
+        patchOf(film[0], start, Math.round((at.height * size.height) / screen)),
+        0,
+        size.height
+      ).filter(y => y != null)
+    : fieldTopPerFrame(film, start)
+  const motion = motionOf(
+    positions,
+    byLook && ctx.surface === 'android-app' ? 2 : 3
   )
-  const motion = motionOf(positions)
   const log = [
     `$ keyboardMotion ${name} on ${ctx.device('phone')} (${positions.length} frames of ${size.width}x${size.height})`,
     `field top per frame: ${positions.join(' ')}`,
