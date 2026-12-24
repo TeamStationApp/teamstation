@@ -267,8 +267,9 @@ describe('compact defensive field', function () {
     expect(defenseRosterMinimum(40, true)).equals(0)
   })
   it('shortens the roster by the notice band so it ends above the footer in a short window', function () {
-    // 844x238 on the scoring screen: the sheet ends NOTICE_TEXT_AREA above
-    // the window, leaving the roster area 114 points under the Defense tabs.
+    // 844x238 on the scoring screen: the sheet's content ends
+    // NOTICE_TEXT_AREA above the window, the band drawn over the sheet's
+    // padding, leaving the roster area 114 points under the Defense tabs.
     const area = 114
     const minimum = defenseRosterMinimum(area, true)
     // Field viewport 60 + Help/Clear row 24 + gap 2 + the list fit the area.

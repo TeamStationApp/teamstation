@@ -153,6 +153,12 @@ export function ScoringButton({
   )
 }
 export const ScoringSheetHeight = createContext<number | undefined>(undefined)
+/**
+ * How tall the notice band drawn over the bottom of the enclosing sheet is:
+ * `NOTICE_TEXT_AREA` inside a sheet that hosts a notice, 0 otherwise. Content
+ * that would lower itself toward the screen's edge keeps above it instead.
+ */
+export const ScoringNoticeBand = createContext(0)
 
 /** How far, or how fast, a sheet must be pulled down to close. */
 const SWIPE_CLOSE_PX = 120
@@ -208,8 +214,10 @@ function SheetContent({
    */
   hidden?: boolean
   /**
-   * The screen's notice bar, drawn in front of the sheet in the strip at the
-   * bottom of the window; the sheet ends above that strip.
+   * The screen's notice bar, drawn over the sheet's bottom in the strip at
+   * the bottom of the window. A sheet handed one, even an empty bar, pads its
+   * content clear of that strip, so its box and content never change when a
+   * notice comes or goes.
    */
   notice?: React.ReactNode
   compact?: boolean
@@ -259,6 +267,7 @@ function SheetContent({
   const [footerHeight, setFooterHeight] = useState(0)
   const [contentHeight, setContentHeight] = useState<number>()
   const Content = scroll ? ScrollView : View
+  const band = notice == null ? 0 : NOTICE_TEXT_AREA
   const contentScroll = useRef<React.ComponentRef<typeof ScrollView>>(null)
   useEffect(() => {
     if (!scroll || scrollReset === 0) return
@@ -382,11 +391,6 @@ function SheetContent({
                       marginHorizontal: placement === 'center' ? 12 : undefined,
                       marginVertical: placement === 'center' ? 24 : undefined,
                       marginTop: tall ? 8 : undefined,
-                      // The notice strip is reserved below the sheet, so the
-                      // bar in front never covers the sheet's own actions.
-                      // The safe area's inset is already below it.
-                      marginBottom:
-                        notice == null ? undefined : NOTICE_TEXT_AREA,
                       backgroundColor: scoring
                         ? theme.scoringSurface.background
                         : theme.backgroundColor,
@@ -410,10 +414,14 @@ function SheetContent({
                           ? theme.rem(theme.radiusLargeRem)
                           : 0,
                       padding: compact ? 12 : 16,
+                      // The notice strip is drawn over the sheet's bottom:
+                      // the sheet pads its content clear of it, so the bar
+                      // never covers the sheet's own actions.
                       paddingBottom:
                         bottomDocked && Platform.OS === 'web'
-                          ? `calc(${headerless ? 0 : 16}px + env(safe-area-inset-bottom, 0px))`
+                          ? `calc(${(headerless ? 0 : 16) + band}px + env(safe-area-inset-bottom, 0px))`
                           : (headerless ? 0 : 16) +
+                            band +
                             (bottomDocked ? (insets?.bottom ?? 0) : 0),
                       gap: compact ? 8 : 12
                     }}
@@ -515,7 +523,9 @@ function SheetContent({
                         }}
                       >
                         <ScoringSheetHeight.Provider value={contentHeight}>
-                          {children}
+                          <ScoringNoticeBand.Provider value={band}>
+                            {children}
+                          </ScoringNoticeBand.Provider>
                         </ScoringSheetHeight.Provider>
                       </Content>
                       {footer != null && (
