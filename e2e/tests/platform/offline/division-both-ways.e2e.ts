@@ -258,11 +258,11 @@ async function peopleTabReconnects(ctx: HarnessContext): Promise<void> {
       phone.appId,
       appLink(`divisions/${world.division}?tab=people`)
     )
-    await must(
-      phone,
-      /^(Standings|Stats)$/,
+    // A cold start waits out the session's own ten seconds first.
+    expect(
+      await phone.waitFor(/^(Standings|Stats)$/, 40000, phone.aboveTabBar),
       'the division’s page opens with no network'
-    )
+    ).not.equals(undefined)
     const early = await phone.find(ADMINS, phone.aboveTabBar)
     await clear(phone.m)
     const opened = await phone.waitFor(ADMINS, 60000, phone.aboveTabBar)

@@ -7261,8 +7261,14 @@ export class TeamStationClient {
   }
 
   /** The divisions this person can see, which is what home leads with. */
-  async divisions(): Promise<DivisionSummary[]> {
-    return await this.request('GET', '/divisions', asArray(asDivisionSummary))
+  async divisions(options?: ReadOptions): Promise<DivisionSummary[]> {
+    return await this.request(
+      'GET',
+      '/divisions',
+      asArray(asDivisionSummary),
+      undefined,
+      readOptions(options)
+    )
   }
 
   /** A page of a league's seasons, newest-ending first, each with its divisions. */
