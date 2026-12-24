@@ -24,6 +24,8 @@ export function bindAttachmentMenu(
   _dismiss: () => void
 ): undefined {}
 export function watchComposerWidth(_view: unknown): undefined {}
+/** Hidden views leave the accessibility tree, and the focus with it. */
+export function leaveHidden(_rest: unknown): undefined {}
 export function bindPopupKeys(
   _view: unknown,
   _close: () => void,
