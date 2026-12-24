@@ -43,6 +43,7 @@ import {
   fakeDictation
 } from '../../test/dictationFakes'
 import { candidate } from '../../test/fakeCandidateClient'
+import { heldTimers } from '../../test/fakeScreenScope'
 import { measureBoxes } from '../../test/measureBoxes'
 import { preferMotion, restoreMotion } from '../../test/motionPreference'
 import { completeMotions } from '../../test/scoringHelpers'
@@ -65,6 +66,7 @@ import { initialScoringState, scoringReducer } from '../scoring/scoringMachine'
 import { DevelopmentScoringSource, memoryStore } from '../scoring/scoringSource'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
+import { BOX_LATE_MS } from './boxNews'
 import { battingOrders, CoachGameScreen, lineupsBody } from './CoachGameScreen'
 import { GameScreen } from './GameScreen'
 
@@ -138,6 +140,31 @@ function roster(teamId: string): RosterEntry[] {
     })
   )
 }
+
+/** One of his pitchers in the box, after an inning. */
+const pitcherRow = (
+  gumboId: number,
+  shortName: string,
+  lbfp: number | null
+): BoxScore['pitching'][number] =>
+  asPitchingRow({
+    userId: userIdOfGumbo(gumboId),
+    gumboId,
+    shortName,
+    teamId: gameFixture.homeTeamId,
+    ip: '1.0',
+    outs: 3,
+    bf: 4,
+    h: 1,
+    hr: 0,
+    hbp: 0,
+    r: 1,
+    er: 1,
+    bb: 0,
+    k: 1,
+    lbfp,
+    rates: {}
+  })
 
 const NO_LINEUP: Lineup = {
   batters: [],
@@ -265,7 +292,7 @@ class FakeChanges implements GameChanges {
   }
 
   async change(
-    kind: 'lineups' | 'playEdits',
+    kind: 'lineups' | 'playEdits' | 'boxScore',
     digest = '',
     count = 1
   ): Promise<void> {
@@ -1692,7 +1719,7 @@ describe('Coach Game (U25)', function () {
     inOrder(after.slice(after.indexOf('Batting — Hawks')), [...hawks, ...owls])
   })
 
-  it('draws his box where it stands as plays arrive: LBFP, a new inning’s line score, a reliever’s row', async function () {
+  it('draws his box where it stands as plays arrive and are built: LBFP, a new inning’s line score, then a reliever’s row', async function () {
     await preferMotion(false)
     const held = server({
       linescore: {
@@ -1700,30 +1727,7 @@ describe('Coach Game (U25)', function () {
         home: { runs: [0], r: 0, h: 0, e: 0, bb: 0, k: 1, hr: 0, hbp: 0 }
       }
     })
-    const pitcher = (
-      gumboId: number,
-      shortName: string,
-      lbfp: number | null
-    ): BoxScore['pitching'][number] =>
-      asPitchingRow({
-        userId: userIdOfGumbo(gumboId),
-        gumboId,
-        shortName,
-        teamId: gameFixture.homeTeamId,
-        ip: '1.0',
-        outs: 3,
-        bf: 4,
-        h: 1,
-        hr: 0,
-        hbp: 0,
-        r: 1,
-        er: 1,
-        bb: 0,
-        k: 1,
-        lbfp,
-        rates: {}
-      })
-    let pitching = [pitcher(71, 'Blair', 14)]
+    let pitching = [pitcherRow(71, 'Blair', 14)]
     held.client.boxScore = async () => ({
       batting: [],
       pitching,
@@ -1751,7 +1755,7 @@ describe('Coach Game (U25)', function () {
     const innings = (): Element =>
       at('box-line-score').querySelector('[data-testid="frozen-names"]')!
     const first = innings()
-    pitching = [...pitching, pitcher(72, 'Remy', null)]
+    pitching = [...pitching, pitcherRow(72, 'Remy', null)]
     held.game = {
       ...held.game,
       linescore: {
@@ -1759,7 +1763,11 @@ describe('Coach Game (U25)', function () {
         away: { ...held.game.linescore!.away, runs: [1, 0] }
       }
     }
+    // The score is current before the box is built: its line eases first.
     await socket.change('playEdits')
+    await waitFor(() => innings() !== first, 'the inning')
+    expect(box.textContent).not.includes('Remy')
+    await socket.change('boxScore')
     await waitFor(
       () => (box.textContent ?? '').includes('Remy'),
       'the reliever'
@@ -1773,12 +1781,14 @@ describe('Coach Game (U25)', function () {
 
   /**
    * Opens his page on a scored game whose order `first` sets, on a box with
-   * one inning. `change` saves another order and has a play say so: the box
+   * one inning. `change` saves another order and has a play say so: the game
    * read after it has a second inning, and the editor's own read waits for
-   * `letGo`.
+   * `letGo`. `built` says a build of the box is done, whose read answers
+   * another pitcher `afterMs` later.
    */
   async function scored(first: (setup: GameSetup) => void): Promise<{
     change: (order: (setup: GameSetup) => void) => Promise<void>
+    built: (afterMs: number) => Promise<void>
     lineScore: () => Element
     columns: () => string
     letGo: () => (() => void) | undefined
@@ -1839,6 +1849,17 @@ describe('Coach Game (U25)', function () {
         held.game = { ...held.game, linescore: innings([1, 0]) }
         await socket.change('playEdits')
       },
+      built: async afterMs => {
+        held.client.boxScore = async () => {
+          await new Promise(resolve => setTimeout(resolve, afterMs))
+          return {
+            batting: [],
+            pitching: [pitcherRow(71, 'Blair', 14)],
+            stats: undefined
+          }
+        }
+        await socket.change('boxScore')
+      },
       lineScore,
       columns: () =>
         lineScore().querySelector('[data-testid="frozen-figures"]')!
@@ -1850,10 +1871,12 @@ describe('Coach Game (U25)', function () {
     }
   }
 
-  it('draws a changed lineup’s editor again once the box a play changed has eased, so the box is not drawn whole part way', async function () {
+  it('draws a changed lineup’s editor again once the line score a play changed has eased, so the box is not drawn whole part way', async function () {
     const { change, lineScore, columns, letGo, close } = await scored(
       () => undefined
     )
+    // Past the ease of the opening reads, so only the game's read holds it.
+    await new Promise(resolve => setTimeout(resolve, 400))
     const [box, before] = [lineScore(), columns()]
     // When the inning came into the box, and when the box was drawn anew, each
     // as it happened: a loaded machine may look at either only much later.
@@ -1876,7 +1899,41 @@ describe('Coach Game (U25)', function () {
     })
     await waitFor(() => anew > 0, 'the editor drawn again')
     watcher.disconnect()
-    expect(anew - drawn).greaterThan(250)
+    expect(anew - drawn).greaterThan(350)
+    close()
+  })
+
+  it('draws a changed lineup’s editor again once a box read after the game has eased too', async function () {
+    const { change, built, lineScore, letGo, close } = await scored(
+      () => undefined
+    )
+    const first = lineScore()
+    const side = (): Element =>
+      document.querySelector('[data-testid="box-side-home"]')!
+    let [drawn, anew] = [0, 0]
+    const watcher = new MutationObserver(() => {
+      if (drawn === 0 && side()?.textContent?.includes('Blair') === true)
+        drawn = Date.now()
+      if (anew === 0 && lineScore() !== first) anew = Date.now()
+    })
+    watcher.observe(document.body, {
+      childList: true,
+      characterData: true,
+      subtree: true
+    })
+    await change(setup => {
+      setup.sides.home.battingOrder.reverse()
+    })
+    await waitFor(() => letGo() != null, 'the editor’s read')
+    // Past the ease of the game's own read, so only the box's holds it.
+    await built(400)
+    await waitFor(() => drawn > 0, 'the pitcher')
+    await act(async () => {
+      letGo()!()
+    })
+    await waitFor(() => anew > 0, 'the editor drawn again')
+    watcher.disconnect()
+    expect(anew - drawn).greaterThan(350)
     close()
   })
 
@@ -1923,38 +1980,443 @@ describe('Coach Game (U25)', function () {
       watcher.disconnect()
       expect(came).greaterThan(0)
       // The editor waits for a row on its way in, as for the box's own.
-      if (!waits && anew > came) expect(anew - came).greaterThan(250)
+      if (!waits && anew > came) expect(anew - came).greaterThan(350)
       close()
     })
 
-  it('reads the box score again as plays arrive, at most once a period', async function () {
-    const held = server()
-    // Only the read as the screen opens may answer the phone's copy.
-    const asked: string[] = []
-    // When each read set out. A timer fires late on a loaded machine, never
-    // more than a moment early.
-    const sent: number[] = []
+  /** Notes when each read of the game and of the box set out, and how. */
+  function noteReads(held: Server): {
+    game: number[]
+    box: number[]
+    asked: { game: string[]; box: string[] }
+  } {
+    const notes = {
+      game: [] as number[],
+      box: [] as number[],
+      asked: { game: [] as string[], box: [] as string[] }
+    }
+    const from = (options?: { offlineFirst?: boolean }): string =>
+      options?.offlineFirst === true ? 'offlineFirst' : 'server'
+    held.client.game = async (_gameId, options) => {
+      notes.game.push(Date.now())
+      notes.asked.game.push(from(options))
+      return held.game
+    }
     held.client.boxScore = async (_gameId, options) => {
-      held.reads.boxScore++
-      sent.push(Date.now())
-      asked.push(options?.offlineFirst === true ? 'offlineFirst' : 'server')
+      notes.box.push(Date.now())
+      notes.asked.box.push(from(options))
       return { batting: [], pitching: [], stats: undefined }
     }
+    return notes
+  }
+  /** The plays held here, so every read of the game is the screen's own. */
+  const heldSource = (
+    game: GameDetail
+  ): React.ComponentProps<typeof CoachGameScreen>['source'] => ({
+    open: async () =>
+      await ScoringSession.open(memoryStore(), 'g1', {
+        gamePk: 'g1',
+        teams: teamsOf(game),
+        setup: startingSetup(game, roster('away'), roster('home')),
+        rules: BASEBALL_GAME_RULES
+      })
+  })
+  const sleep = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+
+  it('reads the game as plays arrive and the box when a build of it finishes, each at most once a period of its own', async function () {
+    // Long enough that a loaded machine's own delays stay well inside it.
+    const EVERY = 1000
+    const held = server()
+    const reads = noteReads(held)
     const socket = new FakeChanges()
-    await coach(held, { socket, boxScoreEveryMs: 400 })
-    expect(held.reads.boxScore).equals(1)
-    // Two changes within one period: the first waits it out, and the second
-    // joins that wait, however long the machine took to open the screen.
+    await coach(held, {
+      socket,
+      boxScoreEveryMs: EVERY,
+      source: heldSource(held.game)
+    })
+    expect(reads.box).has.length(1)
+    await sleep(EVERY)
+    const opening = reads.game.length
+    // Two plays in one turn: one read of the game, none of the box.
     await socket.change('playEdits', '', 2)
-    await waitFor(() => held.reads.boxScore === 2, 'a second read')
-    expect(sent[1] - sent[0], 'the period waited out').at.least(400 - 5)
-    // The second change is read with the first, once.
-    await new Promise(resolve => setTimeout(resolve, 150))
-    expect(held.reads.boxScore).equals(2)
+    await waitFor(() => reads.game.length === opening + 1, 'the game read')
+    await sleep(100)
+    expect(reads.box, 'a play reads no box').has.length(1)
+    // The game was read a moment ago, and the box does not wait for that.
+    await socket.change('boxScore')
+    await waitFor(() => reads.box.length === 2, 'the box read')
+    expect(reads.box[1] - reads.game[opening]).lessThan(EVERY)
+    // Two builds within the box's period: one read, once it is over. A timer
+    // fires late on a loaded machine, never more than a moment early.
+    await socket.change('boxScore')
+    await socket.change('boxScore')
+    await waitFor(() => reads.box.length === 3, 'the read that waited')
+    expect(reads.box[2] - reads.box[1]).at.least(EVERY - 5)
+    expect(reads.game, 'a build reads no game').has.length(opening + 1)
+    // After the socket was down, both.
     await socket.emit({ type: 'resync', gameId: 'g1' })
-    await waitFor(() => held.reads.boxScore === 3, 'a third read')
-    expect(sent[2] - sent[1], 'the period waited out again').at.least(400 - 5)
-    expect(asked).deep.equals(['offlineFirst', 'server', 'server'])
+    await waitFor(() => reads.box.length === 4, 'the box after a resync')
+    await waitFor(
+      () => reads.game.length > opening + 1,
+      'the game after a resync'
+    )
+    // Only the reads as the screen opens may answer the phone's copy.
+    expect(reads.asked.box).deep.equals([
+      'offlineFirst',
+      'server',
+      'server',
+      'server'
+    ])
+    expect(reads.asked.game.slice(opening)).not.includes('offlineFirst')
+  })
+
+  it('reads the game and the box when the server takes a game it had refused, and the box alone when it first confirms one', async function () {
+    const held = server()
+    const reads = noteReads(held)
+    const socket = new FakeChanges()
+    await coach(held, {
+      socket,
+      boxScoreEveryMs: 20,
+      source: heldSource(held.game)
+    })
+    const subscribed: GameSocketEvent = { type: 'subscribed', gameId: 'g1' }
+    // The opening read went out before the subscription was confirmed.
+    await socket.emit(subscribed)
+    await waitFor(() => reads.box.length === 2, 'the box as it is confirmed')
+    await sleep(100)
+    const games = reads.game.length
+    await socket.emit(subscribed)
+    await sleep(100)
+    expect(reads.box).has.length(2)
+    expect(reads.game).has.length(games)
+    await socket.emit({
+      type: 'error',
+      gameId: 'g1',
+      code: 'internal',
+      message: 'internal'
+    })
+    await sleep(100)
+    expect(reads.game, 'a refusal reads nothing').has.length(games)
+    await socket.emit(subscribed)
+    await waitFor(() => reads.game.length === games + 1, 'the game')
+    await waitFor(() => reads.box.length === 3, 'the box')
+    await sleep(100)
+    expect(reads.game).has.length(games + 1)
+    expect(reads.box).has.length(3)
+  })
+
+  for (const how of ['fails', 'is stored', 'is no newer'] as const)
+    it(`reads the box once more, late, when the answer a build called for ${how}, and again as its tab opens unless the server answered`, async function () {
+      const late = heldTimers(BOX_LATE_MS)
+      try {
+        const held = server()
+        let asked = 0
+        let bad = false
+        let second = 1
+        held.client.boxScore = async (_gameId, options) => {
+          asked++
+          if (bad && how === 'fails') throw new HttpError('internal', 'No')
+          if (bad && how === 'is stored') options?.onStored?.()
+          return {
+            batting: [],
+            pitching: [pitcherRow(71, second === 1 ? 'Blair' : 'Remy', 14)],
+            stats: {
+              status: 'built',
+              detail: null,
+              builtAt: `2026-10-12T12:00:0${second}.000Z`
+            }
+          }
+        }
+        const socket = new FakeChanges()
+        await coach(held, { socket, boxScoreEveryMs: 20 })
+        const box = (): string =>
+          document.querySelector('[data-testid="Coach box score"]')
+            ?.textContent ?? ''
+        await waitFor(() => box().includes('Blair'), 'his box')
+        expect(asked).equals(1)
+        bad = true
+        await socket.change('boxScore')
+        await waitFor(() => late.pending() === 1, 'the late wait')
+        expect(asked).equals(2)
+        await act(async () => {
+          late.fire()
+        })
+        await waitFor(() => asked === 3, 'the late read')
+        await sleep(100)
+        expect(late.pending(), 'no server is polled').equals(0)
+        expect(asked).equals(3)
+        expect(box()).includes('Blair')
+        bad = false
+        second = 2
+        await click('Roster', 'tab')
+        await click('Box Score', 'tab')
+        if (how === 'is no newer') {
+          await sleep(100)
+          expect(asked).equals(3)
+          await socket.change('boxScore')
+        }
+        await waitFor(() => box().includes('Remy'), 'the server’s box')
+        expect(asked).equals(4)
+        await click('Roster', 'tab')
+        await click('Box Score', 'tab')
+        await sleep(100)
+        expect(asked, 'the server has answered').equals(4)
+        expect(late.pending()).equals(0)
+      } finally {
+        late.restore()
+      }
+    })
+
+  /** His page, each later read of the box or of the game ended by hand. */
+  async function byHand(what: 'box' | 'game'): Promise<{
+    /** Has it read again, and waits until that read is out. */
+    ask: () => Promise<void>
+    /** Ends a read: the server's answer, the phone's copy, or a failure. */
+    end: (read: number, how: 'server' | 'copy' | 'fails') => Promise<void>
+    /** What is shown: the number of the read it came with, 0 as it opened. */
+    shown: () => string
+    /** Opens the Box Score tab again: whether that read the box. */
+    reopens: () => Promise<boolean>
+  }> {
+    const held = server()
+    const out: Array<(how: 'server' | 'copy' | 'fails') => void> = []
+    let opening = true
+    const answer = async <T,>(
+      options: { onStored?: () => void } | undefined,
+      of: (read: number) => T
+    ): Promise<T> => {
+      if (opening) return of(0)
+      const read = out.length + 1
+      return await new Promise((resolve, reject) => {
+        out.push(how => {
+          if (how === 'fails') {
+            reject(new HttpError('internal', 'No'))
+            return
+          }
+          if (how === 'copy') options?.onStored?.()
+          resolve(of(how === 'copy' ? 0 : read))
+        })
+      })
+    }
+    const boxOf = (read: number): BoxScore => ({
+      batting: [],
+      pitching: [pitcherRow(71, `Blair${read}`, 14)],
+      stats: undefined
+    })
+    const gameOf = (read: number): GameDetail => {
+      const side = { runs: [0], r: 0, h: 0, e: 0, bb: 0, k: 0, hr: 0, hbp: 0 }
+      return {
+        ...held.game,
+        linescore: { away: { ...side, r: 70 + read, runs: [0] }, home: side }
+      }
+    }
+    if (what === 'box')
+      held.client.boxScore = async (_gameId, options) =>
+        await answer(options, boxOf)
+    else
+      held.client.game = async (_gameId, options) =>
+        await answer(options, gameOf)
+    const socket = new FakeChanges()
+    await coach(held, {
+      socket,
+      boxScoreEveryMs: 20,
+      source: heldSource(held.game)
+    })
+    const shown = (): string => {
+      const part = what === 'box' ? 'Coach box score' : 'box-line-score'
+      const words = document.querySelector(`[data-testid="${part}"]`)
+      const number = what === 'box' ? /Blair(\d)/ : /7(\d)/
+      return number.exec(words?.textContent ?? '')?.[1] ?? ''
+    }
+    await waitFor(() => shown() === '0', 'what it opened on')
+    await sleep(100)
+    opening = false
+    return {
+      shown,
+      ask: async () => {
+        const next = out.length + 1
+        await socket.change(what === 'box' ? 'boxScore' : 'playEdits')
+        await waitFor(() => out.length === next, `read ${next}`)
+      },
+      end: async (read, how) => {
+        await act(async () => {
+          out[read - 1](how)
+        })
+        await settle()
+      },
+      reopens: async () => {
+        const before = out.length
+        await click('Roster', 'tab')
+        await click('Box Score', 'tab')
+        await sleep(100)
+        return out.length > before
+      }
+    }
+  }
+
+  for (const what of ['box', 'game'] as const)
+    it(`shows the server’s answer to an earlier read of the ${what} after the phone’s copy answered a later one, and no copy after a later answer`, async function () {
+      const { ask, end, shown } = await byHand(what)
+      await ask()
+      await ask()
+      await end(2, 'copy')
+      expect(shown()).equals('0')
+      await end(1, 'server')
+      await waitFor(() => shown() === '1', 'the server’s answer')
+      await ask()
+      await ask()
+      await end(4, 'server')
+      await waitFor(() => shown() === '4', 'the later answer')
+      await end(3, 'copy')
+      await sleep(100)
+      expect(shown()).equals('4')
+    })
+
+  for (const how of ['copy', 'fails'] as const)
+    it(`reads the box as its tab opens again only while its newest read has no answer from the server: ${how}`, async function () {
+      const { ask, end, reopens } = await byHand('box')
+      await ask()
+      await ask()
+      await end(2, 'server')
+      await end(1, how)
+      expect(await reopens(), 'a later read has answered').equals(false)
+      // An older answer may lack what the newer read was for.
+      await ask()
+      await ask()
+      await end(4, how)
+      await end(3, 'server')
+      expect(await reopens(), 'the newest has no answer').equals(true)
+      await end(5, 'server')
+      expect(await reopens(), 'the server has answered').equals(false)
+    })
+
+  it('takes a new guest and a changed availability from a game frame alone', async function () {
+    const guest = asRosterEntry({
+      ...roster('home')[0],
+      userId: userIdOfGumbo(901),
+      gumboId: 901,
+      shortName: 'Babe Ruth',
+      jersey: '99',
+      pool: true
+    })
+    const guests = {
+      guests: { away: [], home: [901] },
+      guestPlayers: { away: [], home: [guest] }
+    }
+    // His lineup has the pool player another device added, and the game the
+    // screen opened on does not name them among its guests yet.
+    const held = server()
+    const reads = noteReads(held)
+    const socket = new FakeChanges()
+    await coach(held, {
+      socket,
+      boxScoreEveryMs: 20,
+      source: heldSource({ ...held.game, ...guests })
+    })
+    await click('Roster', 'tab')
+    const toggle = (): HTMLInputElement =>
+      document.querySelector<HTMLInputElement>(
+        `[data-testid="Rostered ${userIdOfGumbo(201)}"] input`
+      )!
+    /** Whether the player's sheet lets this game rename them. */
+    const renames = async (): Promise<boolean> => {
+      await act(async () => {
+        document
+          .querySelector<HTMLElement>('[aria-label*="game-only player"]')!
+          .click()
+      })
+      await settle()
+      const first = document.querySelector<HTMLInputElement>(
+        '[aria-label="First Name"]'
+      )!
+      const editable = !first.readOnly
+      const cancels = document.querySelectorAll<HTMLElement>(
+        '[aria-label="Cancel"]'
+      )
+      await act(async () => {
+        cancels[cancels.length - 1].click()
+      })
+      await settle()
+      return editable
+    }
+    expect(toggle().checked).equals(true)
+    expect(await renames(), 'a player the game does not name').equals(true)
+    held.game = {
+      ...held.game,
+      ...guests,
+      unrostered: { away: [], home: [201] }
+    }
+    await socket.emit({
+      type: 'change',
+      gameId: 'g1',
+      kind: 'game',
+      at: '2026-10-12T12:00:00Z',
+      data: {
+        status: 'scheduled',
+        awayScore: null,
+        homeScore: null,
+        homeTeamId: 'home',
+        awayTeamId: 'away'
+      }
+    })
+    await waitFor(() => !toggle().checked, 'the availability')
+    expect(await renames(), 'a pool player keeps their own name').equals(false)
+    expect(reads.box, 'the frame reads no box').has.length(1)
+  })
+
+  it('draws empty tables when its first box cannot be read, and keeps the box and the game on show when a later read fails', async function () {
+    const held = server({
+      linescore: {
+        away: { runs: [1], r: 1, h: 1, e: 0, bb: 0, k: 0, hr: 0, hbp: 0 },
+        home: { runs: [0], r: 0, h: 0, e: 0, bb: 0, k: 1, hr: 0, hbp: 0 }
+      }
+    })
+    let failing = true
+    const failed = { game: 0, box: 0 }
+    const refuse = (what: 'game' | 'box'): void => {
+      failed[what]++
+      throw new HttpError('internal', 'No answer')
+    }
+    held.client.boxScore = async () => {
+      if (failing) refuse('box')
+      return {
+        batting: [],
+        pitching: [pitcherRow(71, 'Blair', 14)],
+        stats: undefined
+      }
+    }
+    const socket = new FakeChanges()
+    await coach(held, { socket, boxScoreEveryMs: 20 })
+    const box = (): HTMLElement =>
+      document.querySelector('[data-testid="Coach box score"]')!
+    await waitFor(
+      () =>
+        failed.box === 1 && box().querySelector('[role="progressbar"]') == null,
+      'the empty tables'
+    )
+    failing = false
+    await socket.change('boxScore')
+    await waitFor(() => box().textContent!.includes('Blair'), 'his box')
+    const lineScore = box().querySelector('[data-testid="box-line-score"]')!
+    const innings = lineScore.textContent
+    failing = true
+    held.client.game = async () => {
+      refuse('game')
+      return held.game
+    }
+    await socket.change('playEdits')
+    await socket.change('boxScore')
+    await waitFor(
+      () => failed.game > 0 && failed.box === 2,
+      'both reads refused'
+    )
+    await settle()
+    expect(box().textContent).includes('Blair')
+    expect(lineScore.textContent).equals(innings)
   })
 
   it('opens on the server’s plays and defaults, never the phone’s stored copy', async function () {
