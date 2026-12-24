@@ -550,8 +550,16 @@ describe('Reveal, on the phones', () => {
     await render(view('One line'))
     await wait(40)
     expect(heightOf()).equals('40px')
-    // Cut, and its children measured however little room it has.
+    // Nothing is cut at rest.
+    expect(outer()!.style.overflowY).equals('visible')
+    heights.r = 60
+    await render(view('Two lines'))
+    await wait(40)
+    // Cut as it eases, its children measured however little room it has.
     expect(outer()!.style.overflowY).equals('scroll')
+    await wait(400)
+    expect(heightOf()).equals('60px')
+    expect(outer()!.style.overflowY).equals('visible')
     reduced = true
     await act(async () => {
       for (const hear of heard) hear(true)

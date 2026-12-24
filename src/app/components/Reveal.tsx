@@ -39,6 +39,12 @@ export function useRevealAtRest(): boolean {
 /** The height of a view that stands at its children's own. */
 const AUTO = -1
 
+/** How a view is drawn: moving; on a phone only fading, or at rest in pixels. */
+type Way = 0 | 1 | 2
+const MOVES = 0
+const FADES = 1
+const STANDS = 2
+
 /**
  * On the phones, the room a box that stands at its children's height leaves
  * around them, for a card's elevation or a pill's shadow, which it would
@@ -318,7 +324,10 @@ export function Reveal({
   // styles. Its height and opacity are put back first, and a frame later the
   // style leaves the opacity to Reanimated's own fades (`FADE_IN`). On the
   // web the style is on only while moving, so it never only fades there.
-  const fades = useSharedValue(Platform.OS !== 'web' && !moving)
+  // Standing at a height in pixels, it cuts nothing until it eases again.
+  const way = useSharedValue<Way>(
+    Platform.OS !== 'web' && !moving ? FADES : MOVES
+  )
   const fading = useRef(!moving)
   // What cuts it part way to its children's height. On the phones `scroll`
   // cuts as `hidden` does, and also has their layout measured with no limit
@@ -326,11 +335,13 @@ export function Reveal({
   // would measure none, and the box, standing at that, never make room.
   const cut = Platform.OS === 'web' ? 'hidden' : 'scroll'
   const animated = useAnimatedStyle(() =>
-    fades.value
+    way.value === FADES
       ? { height: 'auto', overflow: 'visible' }
-      : height.value === AUTO
-        ? { opacity: opacity.value, height: 'auto', overflow: 'visible' }
-        : { opacity: opacity.value, height: height.value, overflow: cut }
+      : way.value === STANDS
+        ? { opacity: opacity.value, height: height.value, overflow: 'visible' }
+        : height.value === AUTO
+          ? { opacity: opacity.value, height: 'auto', overflow: 'visible' }
+          : { opacity: opacity.value, height: height.value, overflow: cut }
   )
   const gone = useCallback(() => {
     setOut(true)
@@ -342,13 +353,15 @@ export function Reveal({
   const ease = useCallback(
     (to: number, comes = false) => {
       target.current = to
+      way.value = MOVES
       height.value = withTiming(to, SIZE, done => {
         if (done !== true) return
         if (autoAtRest) height.value = AUTO
+        else way.value = STANDS
         if (comes) scheduleOnRN(whole)
       })
     },
-    [height, autoAtRest, whole]
+    [height, way, autoAtRest, whole]
   )
   // A height its children take between renders (one growing inside it, say).
   // Standing as tall as they are (on the web), it follows them as it is.
@@ -395,14 +408,14 @@ export function Reveal({
     last.current = { drawn, shown }
     if (Platform.OS !== 'web' && fading.current !== !moving) {
       fading.current = !moving
-      if (moving) fades.value = false
+      if (moving) way.value = MOVES
       else
         scheduleOnUI(() => {
           'worklet'
           height.value = AUTO
           opacity.value = 1
           requestAnimationFrame(() => {
-            fades.value = true
+            way.value = FADES
           })
         })
     }
@@ -435,6 +448,7 @@ export function Reveal({
       } else if (now != null) {
         target.current = now
         height.value = now
+        way.value = STANDS
       }
       return
     }
@@ -443,6 +457,7 @@ export function Reveal({
       if (!moving) return
       growing.current = true
       pin(inner.current, 0, 0)
+      way.value = MOVES
       height.value = none
       opacity.value = 0
       if (now != null) grow(now)
@@ -491,6 +506,7 @@ export function Reveal({
         // On the phones, it stands at their height from its first layout.
         target.current = now
         height.value = now
+        way.value = STANDS
         return
       }
       // Its children changed size in this render: drawn at the height they
@@ -535,6 +551,7 @@ export function Reveal({
     // One still on its way in shrinks from where it is. (A phone does not read
     // back at once whether it is.)
     if (Platform.OS !== 'web' || height.value === AUTO) height.value = from
+    way.value = MOVES
     height.value = withTiming(none, SIZE, done => {
       if (done === true) scheduleOnRN(gone)
     })
