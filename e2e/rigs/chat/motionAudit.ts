@@ -6,7 +6,7 @@
  * milestone is gated; otherwise it is written down, as the audit of what
  * snaps.
  */
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -23,9 +23,7 @@ import {
   eachGrayFrame,
   frameTimes,
   recordScreen,
-  streamScreen,
-  videoSize,
-  whileStreaming
+  videoSize
 } from '../../core/video'
 import { flattenPublicHierarchy } from '../chat2Maestro'
 import type { ChatDevice } from './messageLinkUi'
@@ -1451,6 +1449,14 @@ interface PhoneChange extends Omit<RecordedChange, 'start' | 'end'> {
   to: number
 }
 
+/** What a device of Mason's client answers its screen with, as fragmented MP4. */
+interface StreamedDevice {
+  stream: (options: {
+    fps: number
+    signal: AbortSignal
+  }) => Promise<{ fps: number | 'device'; body: AsyncIterable<Uint8Array> }>
+}
+
 export class MotionAudit {
   readonly rows: AuditRow[] = []
   readonly failures: string[] = []
@@ -1533,15 +1539,35 @@ export class MotionAudit {
     if (!pass.startsWith('android'))
       return await recordScreen(m as never, ctx.runDir, label, body)
     const file = join(ctx.runDir, `${label}.mp4`)
-    const stream = streamScreen(ctx.device('phone'), file, { fps: 60 })
-    const deadline = Date.now() + 20000
-    while (!existsSync(file) || statSync(file).size === 0) {
-      stream.alive()
-      if (Date.now() > deadline) break
-      await delay(20)
-    }
+    const leave = new AbortController()
+    const { body: video, fps } = await (m as unknown as StreamedDevice).stream({
+      fps: 60,
+      signal: leave.signal
+    })
+    const kept: Uint8Array[] = []
+    let began: (() => void) | undefined
+    const beginning = new Promise<void>(resolve => {
+      began = resolve
+    })
+    const reading = (async () => {
+      for await (const chunk of video) {
+        kept.push(chunk)
+        began?.()
+      }
+    })().catch((error: unknown) => {
+      // It ends so once it is left; before that the step has no picture.
+      if (!leave.signal.aborted) throw error
+    })
+    await Promise.race([beginning, reading])
     const startedAtMs = Date.now()
-    await whileStreaming(stream, body)
+    if (fps !== 60) ctx.degrade(`the screen is streamed at ${String(fps)} fps`)
+    try {
+      await body()
+    } finally {
+      leave.abort()
+      await reading
+      writeFileSync(file, Buffer.concat(kept))
+    }
     return { file, startedAtMs }
   }
 

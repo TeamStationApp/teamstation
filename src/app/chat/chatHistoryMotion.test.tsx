@@ -1,11 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Text } from 'react-native'
+import { AccessibilityInfo, Text, View } from 'react-native'
 
 import type { AttachmentRef } from '../../common/chatContent'
 import { userIdOfGumbo } from '../../common/userId'
 import { Reveal, RevealAtRest, RevealLife } from '../components/Reveal'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 import { AttachmentView } from './AttachmentView'
 import { ChatAside } from './ChatAside'
@@ -968,6 +969,35 @@ describe('chat history motion', () => {
         falls(back.filter(one => one > 0))
         expect(back.at(-1)).equals(0)
       })
+  })
+
+  it('hears the viewer ask for less motion while it shows, before a query it made earlier answers', async () => {
+    let hear: (reduced: boolean) => void = () => {}
+    let answer: (reduced: boolean) => void = () => {}
+    await render(<View key="none" />)
+    AccessibilityInfo.isReduceMotionEnabled = async () =>
+      await new Promise(resolve => {
+        answer = resolve
+      })
+    AccessibilityInfo.addEventListener = ((
+      _name: string,
+      listener: (reduced: boolean) => void
+    ) => {
+      hear = listener
+      return { remove: () => undefined }
+    }) as unknown as typeof AccessibilityInfo.addEventListener
+    function Says(): React.ReactElement {
+      return <Text testID="says">{String(useMotionPreference(true))}</Text>
+    }
+    await render(<Says />)
+    for (const reduced of [true, false]) {
+      await act(async () => {
+        hear(reduced)
+        answer(!reduced)
+      })
+      await step()
+      expect(get('says').textContent).equals(String(reduced))
+    }
   })
 
   describe('attachments', () => {
