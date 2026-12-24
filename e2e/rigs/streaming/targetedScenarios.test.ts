@@ -14,6 +14,7 @@ import {
   type LookTile,
   type PublisherLike,
   Recorder,
+  rulesClient,
   seekReached,
   type StepRecord,
   type TargetedDriver,
@@ -682,32 +683,61 @@ describe('the cold-join scenario', function () {
 })
 
 describe("the owner's camera panel scenario", function () {
+  /**
+   * The stack's fault control as the rules routes answer it, over a fake
+   * `control.call`: it records each call with the clock, and a hold claims
+   * `reads` of the panel's requests; with `dropped`, the release settles
+   * none, as when the held read's client closed before it.
+   */
+  function faultControl(
+    world: World,
+    options: { reads?: number; failOn?: string; dropped?: boolean } = {}
+  ): {
+    calls: Array<[string, string, unknown]>
+    at: Map<string, number>
+    control: {
+      call: (method: string, route: string, body?: unknown) => Promise<any>
+    }
+  } {
+    const calls: Array<[string, string, unknown]> = []
+    const at = new Map<string, number>()
+    let matched = 0
+    return {
+      calls,
+      at,
+      control: {
+        call: async (method, route, body) => {
+          calls.push([method, route, body])
+          at.set(`${method} ${route}`, world.clock.t)
+          if (options.failOn === `${method} ${route}`)
+            throw new Error(
+              `the stack's control answered ${method} ${route} with 502`
+            )
+          if (method === 'PUT') {
+            matched = Math.min(1, options.reads ?? 2)
+            return {
+              rule: { ...(body as object), id: 'r4', matched: 0, held: 0 }
+            }
+          }
+          if (method === 'POST')
+            return { settled: options.dropped === true ? 0 : matched }
+          if (method === 'GET')
+            return { rules: [{ id: 'r4', matched, held: 0 }] }
+          return { cleared: ['r4'], settled: 0 }
+        }
+      }
+    }
+  }
+
   function chrome(
     world: World,
-    row: () => string | null,
-    requests: string[] = ['r1', 'r2']
+    row: () => string | null
   ): {
     watcher: ReturnType<typeof watcher>
-    sent: Array<[string, unknown]>
     opened: string[]
   } {
-    const sent: Array<[string, unknown]> = []
     const opened: string[] = []
-    let paused: ((params: { requestId: string }) => void) | undefined
     const w = watcher(world, 'chrome', [], {
-      cdp: {
-        send: async (method, params) => {
-          sent.push([method, params])
-          if (method === 'Fetch.enable') {
-            for (const requestId of requests) paused?.({ requestId })
-          }
-          return {}
-        },
-        on: (event, listener) => {
-          expect(event).equals('Fetch.requestPaused')
-          paused = listener
-        }
-      },
       evaluate: async script => {
         expect(script).equals(panelRowScript('SynthC'))
         return row()
@@ -716,54 +746,135 @@ describe("the owner's camera panel scenario", function () {
         opened.push(link)
       }
     })
-    return { watcher: w, sent, opened }
+    return { watcher: w, opened }
   }
 
-  it('holds a read unanswered, ends a camera, and sees the panel catch up', async function () {
+  const endedRow = (world: World) => () =>
+    world.ended.has('SynthC') ? 'SynthC · Ended' : 'SynthC · Live'
+
+  it("U13 holds the panel's read in the fault proxy, ends a camera, releases and clears the rule, and sees the panel catch up", async function () {
     const world = makeWorld(THREE)
-    const {
-      watcher: w,
-      sent,
-      opened
-    } = chrome(world, () =>
-      world.ended.has('SynthC') ? 'SynthC · Ended' : 'SynthC · Live'
-    )
+    const { watcher: w, opened } = chrome(world, endedRow(world))
     const fake = session(world, [w])
+    const faults = faultControl(world)
+    fake.session.rules = rulesClient(faults.control)
     await ownerPanel.run(fake.session)
     expect(verdictsOf(fake.steps)).deep.equals([
       ['chrome', 'owner-panel-unanswered-read', 'passed']
     ])
     expect(opened).deep.equals(['https://app.example.test/games/g1?tab=watch'])
-    expect(sent.map(([method, params]) => [method, params])).deep.equals([
+    // The rule itself is the body, and the scenario uses the id the control answered.
+    expect(faults.calls).deep.equals([
       [
-        'Fetch.enable',
+        'PUT',
+        'rules',
         {
-          patterns: [{ urlPattern: '*live-streams*', requestStage: 'Request' }]
+          class: 'live-streams',
+          action: 'hold-then-release',
+          conversation: 'g1',
+          times: 1,
+          holdMs: 180_000
         }
       ],
-      ['Fetch.continueRequest', { requestId: 'r2' }],
-      ['Fetch.continueRequest', { requestId: 'r1' }],
-      ['Fetch.disable', undefined]
+      ['POST', 'rules/r4/release', undefined],
+      ['GET', 'rules', undefined],
+      ['DELETE', 'rules/r4', undefined]
     ])
+    // Installed 10 s after the panel opened; released about 90 s later, once SynthC ended.
+    expect(faults.at.get('PUT rules')).equals(T0 + 10_000)
+    expect(faults.at.get('POST rules/r4/release')).equals(T0 + 100_000)
+    expect(world.publisherCalls).deep.equals(['stop SynthC'])
+    expect(world.ended.get('SynthC')).equals(T0 + 25_000)
     expect(world.endCalls).deep.equals(['g1 id-SynthC'])
   })
 
-  it('fails when no read was held or the panel never says ended', async function () {
+  it('U13 clears the rule when a step between the hold and its release throws', async function () {
     const world = makeWorld(THREE)
-    const { watcher: w } = chrome(world, () => null, [])
+    const { watcher: w } = chrome(world, endedRow(world))
     const fake = session(world, [w])
-    await ownerPanel.run(fake.session)
-    expect(fake.steps[0].verdict).equals('failed')
-    expect(fake.steps[0].observed).equals('no read was held; row: null')
+    const faults = faultControl(world)
+    fake.session.rules = rulesClient(faults.control)
+    fake.session.owner = {
+      endCamera: async () => {
+        throw new Error('the API refused the end')
+      }
+    }
+    const error = await ownerPanel.run(fake.session).then(
+      () => undefined,
+      (failure: unknown) => failure as Error
+    )
+    expect(error?.message).equals('the API refused the end')
+    expect(
+      faults.calls.map(([method, route]) => `${method} ${route}`)
+    ).deep.equals(['PUT rules', 'DELETE rules/r4'])
+    expect(fake.steps).deep.equals([])
   })
 
-  it('blocks without a DevTools session', async function () {
+  it('U13 clears the rule when its release fails', async function () {
     const world = makeWorld(THREE)
-    const fake = session(world, [watcher(world, 'chrome')])
+    const { watcher: w } = chrome(world, endedRow(world))
+    const fake = session(world, [w])
+    const faults = faultControl(world, { failOn: 'POST rules/r4/release' })
+    fake.session.rules = rulesClient(faults.control)
+    const error = await ownerPanel.run(fake.session).then(
+      () => undefined,
+      (failure: unknown) => failure as Error
+    )
+    expect(error?.message).match(/POST rules\/r4\/release with 502/)
+    expect(faults.calls.at(-1)?.slice(0, 2)).deep.equals(['DELETE', 'rules/r4'])
+  })
+
+  it('U14 fails with "no read was held" when the rule matched nothing, and when the panel never says ended', async function () {
+    const world = makeWorld(THREE)
+    const { watcher: w } = chrome(world, endedRow(world))
+    const fake = session(world, [w])
+    fake.session.rules = rulesClient(faultControl(world, { reads: 0 }).control)
+    await ownerPanel.run(fake.session)
+    expect(fake.steps[0].verdict).equals('failed')
+    expect(fake.steps[0].observed).equals(
+      'no read was held; row: "SynthC · Ended"'
+    )
+
+    const still = makeWorld(THREE)
+    const { watcher: stuck } = chrome(still, () => null)
+    const held = session(still, [stuck])
+    held.session.rules = rulesClient(faultControl(still).control)
+    await ownerPanel.run(held.session)
+    expect(held.steps[0].verdict).equals('failed')
+    expect(held.steps[0].observed).equals('row: null')
+  })
+
+  it('U14 fails when the held read was dropped before its release, though the panel says ended', async function () {
+    const world = makeWorld(THREE)
+    const { watcher: w } = chrome(world, endedRow(world))
+    const fake = session(world, [w])
+    fake.session.rules = rulesClient(
+      faultControl(world, { dropped: true }).control
+    )
+    await ownerPanel.run(fake.session)
+    expect(fake.steps[0].verdict).equals('failed')
+    expect(fake.steps[0].observed).equals(
+      'the held read was dropped or timed out before its release; row: "SynthC · Ended"'
+    )
+  })
+
+  it('U14 blocks without a fault server, and without a page to read', async function () {
+    const world = makeWorld(THREE)
+    const fake = session(world, [chrome(world, () => null).watcher])
     await ownerPanel.run(fake.session)
     expect(verdictsOf(fake.steps)).deep.equals([
       ['chrome', 'owner-panel', 'blocked']
     ])
+    expect(fake.steps[0].observed).equals('no fault server')
+
+    const bare = session(world, [watcher(world, 'chrome')])
+    bare.session.rules = rulesClient(faultControl(world).control)
+    await ownerPanel.run(bare.session)
+    expect(bare.steps[0]).includes({
+      step: 'owner-panel',
+      verdict: 'blocked',
+      observed: 'no page to read'
+    })
   })
 
   it("finds the shortest row that names the camera in Chrome's page", function () {

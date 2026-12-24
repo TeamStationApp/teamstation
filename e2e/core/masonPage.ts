@@ -13,11 +13,16 @@ export interface MasonPage {
    * Runs `fn` in the page with `args` and answers what it answered.
    * `fn` is a function or arrow expression that closes over nothing and
    * takes and answers JSON values, as with puppeteer's `page.evaluate`.
+   * As there, `fn` may instead be a string, an expression the page evaluates
+   * and whose value it answers: it is sent as `() => (<expression>)`.
    */
-  evaluate: <A extends unknown[], R>(
-    fn: (...args: A) => R,
-    ...args: A
-  ) => Promise<Awaited<R>>
+  evaluate: {
+    (expression: string): Promise<unknown>
+    <A extends unknown[], R>(
+      fn: (...args: A) => R,
+      ...args: A
+    ): Promise<Awaited<R>>
+  }
   /**
    * Evaluates `predicate` with `args` until it answers a truthy value, and
    * answers that value. An evaluation that throws, as one may while the page
@@ -107,6 +112,15 @@ function helperHint(error: unknown): string {
     : ''
 }
 
+/**
+ * The source `evaluate` sends for `fn`: a function's own, or an expression as
+ * a function answering it, the expression on lines of its own so a trailing
+ * `//` comment cannot swallow the closing paren.
+ */
+function sourceOf(fn: string | ((...args: any[]) => unknown)): string {
+  return typeof fn === 'string' ? `() => (\n${fn}\n)` : fn.toString()
+}
+
 /** The script `evaluate` sends: `fn`'s source called with the JSON arguments. */
 export function evaluateScript(source: string, args: unknown[]): string {
   // A bundler's keep-names transform wraps names in `__name(…)` inside a function's source; the page has no such helper.
@@ -131,7 +145,7 @@ export function masonPage(
 
   // One evalBrowserScript within `timeout` ms: sent as Mason's own step timeout, so a script the page never answers does not hold the device, and raced here, so the caller hears of it.
   const evaluateWithin = async (
-    fn: (...args: any[]) => unknown,
+    fn: string | ((...args: any[]) => unknown),
     args: unknown[],
     timeout: number
   ): Promise<any> => {
@@ -141,7 +155,7 @@ export function masonPage(
     try {
       reply = await Promise.race([
         m.evalBrowserScript({
-          script: evaluateScript(fn.toString(), args),
+          script: evaluateScript(sourceOf(fn), args),
           timeout: bound
         }),
         new Promise<never>((_resolve, reject) => {
@@ -172,8 +186,15 @@ export function masonPage(
     }
     return (parsed as { value?: any }).value
   }
-  const evaluate: MasonPage['evaluate'] = async (fn, ...args) =>
-    await evaluateWithin(fn, args, evaluateTimeoutMs)
+  const evaluate = (async (
+    fn: string | ((...args: any[]) => unknown),
+    ...args: unknown[]
+  ) =>
+    await evaluateWithin(
+      fn,
+      typeof fn === 'string' ? [] : args,
+      evaluateTimeoutMs
+    )) as MasonPage['evaluate']
 
   async function waitFor<A extends unknown[], R>(
     predicate: (...args: A) => R,

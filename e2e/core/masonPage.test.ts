@@ -163,6 +163,43 @@ describe('masonPage', function () {
       expect(script).includes('return JSON.stringify({ value: await (')
     })
 
+    it('U10 evaluates a string as an expression, sent as a function answering it, and a function as before', async function () {
+      const page = standInPage('https://stack.example.test/')
+      const web = masonPage(page.m)
+      expect(await web.evaluate('(() => 2 + 3)()')).equals(5)
+      expect(page.scripts).to.have.length(1)
+      expect(page.scripts[0]).includes(
+        'await (() => (\n(() => 2 + 3)()\n))(...[])'
+      )
+      // A string takes no arguments, as puppeteer's does.
+      const scripted = scriptedDevice([value('ok')])
+      const typed = masonPage(scripted.m) as unknown as {
+        evaluate: (fn: string, ...args: unknown[]) => Promise<unknown>
+      }
+      expect(await typed.evaluate('location.href', 7)).equals('ok')
+      expect(scripted.scripts[0]).includes(
+        'await (() => (\nlocation.href\n))(...[])'
+      )
+      // A trailing line comment, which puppeteer's string evaluate accepts, leaves the closing paren alone.
+      expect(await web.evaluate('location.href // the tab')).equals(
+        'https://stack.example.test/'
+      )
+      // A function still sends its own source with its arguments.
+      expect(await web.evaluate((n: number) => n * 2, 4)).equals(8)
+      expect(page.scripts[2]).includes('(...[4])')
+      expect(page.scripts[2]).not.includes('() => (\n(n')
+    })
+
+    it('U10 says what a string expression the page could not run threw', async function () {
+      const page = standInPage('https://stack.example.test/')
+      const web = masonPage(page.m)
+      const error = await web.evaluate('missingThing.value').then(
+        () => undefined,
+        (failure: unknown) => failure as Error
+      )
+      expect(error?.message).match(/^web\.evaluate: .*missingThing/)
+    })
+
     it('U7 evaluates a function whose source a keep-names transform wrapped in __name', async function () {
       // As esbuild's keepNames writes it: __name is defined by the bundle, never by the page.
       // eslint-disable-next-line no-new-func, @typescript-eslint/no-implied-eval

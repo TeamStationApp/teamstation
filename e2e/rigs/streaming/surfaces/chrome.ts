@@ -17,13 +17,13 @@ import {
 } from './surface'
 
 /**
- * Desktop Chrome. Every action goes through maestro-d's web surface; every reading
- * comes from a CDP page on the same tab, which only reads: each tile's video
- * `currentTime`, `paused`, `readyState`, `seeking` and decoded frames, the bar's
- * `aria-valuenow`, and the notice text.
+ * Desktop Chrome. Every action goes through Mason's web surface; every reading
+ * is a script Mason runs in the same tab (`web.evaluate`), which only reads:
+ * each tile's video `currentTime`, `paused`, `readyState`, `seeking` and
+ * decoded frames, the bar's `aria-valuenow`, and the notice text.
  */
 
-/** The part of a CDP page the reader needs. */
+/** The part of a page the reader needs: a string expression evaluated in it. */
 export interface ReadingPage {
   evaluate: (script: string) => Promise<unknown>
 }
