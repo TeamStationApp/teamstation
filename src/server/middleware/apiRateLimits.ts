@@ -103,6 +103,7 @@ export function apiCost(method: string, path: string): ApiCost {
     /^\/(teams|divisions|leagues|players|games|videos)\/[^/]+\/(stats|standings|highlights|plays|teams|people|games|roster|schedule|schedule-setup|umpire-schedule|umpire-leaderboard|games-to-reschedule|umpire-candidates|umpires|roster-players|default-lineup|box-score|events|halves|lineups|plans|line-score|scoreboard-timeline|narrations)(\/|$)/.test(
       p
     ) ||
+    /^\/seasons\/[^/]+\/players(\/|$)/.test(p) ||
     /^\/events\/[^/]+\/info$/.test(p) ||
     /^\/chat\/(conversations|dm-candidates|dm-reach|dm-proxies|included-adults)$/.test(
       p

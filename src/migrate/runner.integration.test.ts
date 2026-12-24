@@ -133,8 +133,11 @@ describe('migrations', function () {
     expect(second.alreadyApplied.length).equals(migrations.length)
   })
 
-  it('rolls back the thin seasons, the division rename, the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
+  it('rolls back the season players, the thin seasons, the division rename, the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
     await migrateUp(pool, migrations)
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '158seasonPlayers'
+    ])
     expect(await migrateDown(pool, migrations)).deep.equals(['157thinSeasons'])
     expect(await migrateDown(pool, migrations)).deep.equals([
       '156seasonsToDivisions'
@@ -883,7 +886,8 @@ for (const history of ['oauth', 'chat', 'deployed'] as const) {
           '154leagueAssessmentStates',
           '155leaguePoolIdentitiesLeague',
           '156seasonsToDivisions',
-          '157thinSeasons'
+          '157thinSeasons',
+          '158seasonPlayers'
         ])
       expect(result.alreadyApplied).deep.equals(priorNames)
       const { rows } = await pool.query(

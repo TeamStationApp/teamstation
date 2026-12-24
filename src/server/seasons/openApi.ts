@@ -89,6 +89,33 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
     404: errorResponse,
     409: errorResponse
   }
+  const player = {
+    type: 'object',
+    required: ['userId', 'name', 'avatarUrl', 'teams', 'added'],
+    properties: {
+      userId: { type: 'string' },
+      name: { type: 'string', description: 'As the reader may read it' },
+      avatarUrl: { type: ['string', 'null'] },
+      teams: {
+        type: 'array',
+        description: 'The season’s teams they play on, by name; empty for none',
+        items: {
+          type: 'object',
+          required: ['id', 'name', 'division'],
+          properties: {
+            id: { type: 'string' },
+            name: { type: 'string' },
+            division: { type: 'string', description: 'Its division’s name' }
+          }
+        }
+      },
+      added: {
+        type: 'boolean',
+        description: 'Whether they were added straight to the season'
+      }
+    }
+  }
+  const nothing = { type: 'null' }
   const dates =
     'A season holds the dates its divisions take: changing them changes every division of the season that does not override its own, and supersedes the pending requests of those whose dates changed.'
   return {
@@ -241,6 +268,119 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
           }
         }),
         responses: { ...refusals, 200: answer('The season, sorted') }
+      }
+    },
+    '/seasons/{seasonId}/players': {
+      get: {
+        summary: 'Who plays in a season, by name, a page at a time',
+        description:
+          'For its league’s administrators; anybody else is 403, and no public read says who or how many they are. A player is in a season by playing on a team active in one of its divisions, by being added straight to it, or both, and is listed once, whatever accounts of theirs were merged. `q` keeps the players every typed word finds by a word of the name you are shown; a surname you are not shown finds nobody by a part of it. A page of a search may be empty and still have a `nextCursor`: go on from there.',
+        security: [{ bearer: [] }],
+        parameters: [
+          seasonId,
+          {
+            name: 'q',
+            in: 'query',
+            schema: { type: 'string', maxLength: 100, default: '' }
+          },
+          {
+            name: 'cursor',
+            in: 'query',
+            schema: { type: 'string' },
+            description:
+              'The `nextCursor` of the page before, with the same `q`. Omitted: the first page'
+          },
+          {
+            name: 'limit',
+            in: 'query',
+            schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 }
+          }
+        ],
+        responses: {
+          200: {
+            description: 'One page of players',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: [
+                    'items',
+                    'nextCursor',
+                    'prevCursor',
+                    'anchorId',
+                    'counts'
+                  ],
+                  properties: {
+                    items: { type: 'array', items: player },
+                    nextCursor: { type: ['string', 'null'] },
+                    prevCursor: nothing,
+                    anchorId: nothing,
+                    counts: nothing,
+                    total: {
+                      type: 'integer',
+                      description:
+                        'Everybody in the season: on the first page with no `q` only'
+                    }
+                  }
+                }
+              }
+            }
+          },
+          400: errorResponse,
+          401: errorResponse,
+          403: errorResponse,
+          404: errorResponse
+        }
+      },
+      post: {
+        summary: 'Put a player in a season without a team',
+        description:
+          'For its league’s administrators. The player must be one `GET /users?forSeason=` lists, or be in the season already (404 otherwise). Somebody there only by playing on one of its teams is added too, and stays when they leave the team. 200 when they had been added before, which changes nothing. An id merged into another is that person.',
+        security: [{ bearer: [] }],
+        parameters: [seasonId],
+        requestBody: body({
+          type: 'object',
+          required: ['userId'],
+          properties: { userId: { type: 'string' } }
+        }),
+        responses: {
+          200: {
+            description: 'The player, added before',
+            content: { 'application/json': { schema: player } }
+          },
+          201: {
+            description: 'The player, added',
+            content: { 'application/json': { schema: player } }
+          },
+          400: errorResponse,
+          401: errorResponse,
+          403: errorResponse,
+          404: errorResponse
+        }
+      }
+    },
+    '/seasons/{seasonId}/players/{userId}': {
+      delete: {
+        summary: 'Take back a player added to a season',
+        description:
+          'For its league’s administrators. Somebody who also plays on one of its teams stays in the season by that. 409 for somebody in it only by playing on a team: remove them from the team instead. 409 too while a draft of the season has them picked, for good once it is published. 204 too for somebody not in it, so a repeated request does nothing.',
+        security: [{ bearer: [] }],
+        parameters: [
+          seasonId,
+          {
+            name: 'userId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' }
+          }
+        ],
+        responses: {
+          204: { description: 'Removed, or not there' },
+          401: errorResponse,
+          403: errorResponse,
+          404: errorResponse,
+          409: errorResponse
+        }
       }
     }
   }
