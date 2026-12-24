@@ -65,6 +65,15 @@ export const ROUND_TRIP_SAMPLES: Record<string, string> = {
 }
 
 /**
+ * Optional parameters an address cannot do without: a list of assessments or
+ * drafts is one season's, though a record of either is read for its own.
+ */
+const NEEDED: Record<string, string> = {
+  leagueAssessments: 'seasonId',
+  leagueDrafts: 'seasonId'
+}
+
+/**
  * Routes only a development build has: the chat crypto bench, whose address
  * exists only in a served web bundle or a phone built with `TS_CHAT_BENCH=1`.
  * Nobody using the app can open them, so Tess is never given them.
@@ -345,7 +354,10 @@ function routeMembers(sources: Sources): RouteMember[] {
         if (literals != null) properties.set(property.name, literals)
         else if (isString(checker, property))
           properties.set(property.name, null)
-        if ((property.flags & ts.SymbolFlags.Optional) === 0)
+        if (
+          (property.flags & ts.SymbolFlags.Optional) === 0 ||
+          NEEDED[name] === property.name
+        )
           sample[property.name] = fill(checker, property, property.name, {
             member: name,
             tokens

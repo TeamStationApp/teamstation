@@ -184,9 +184,16 @@ describe('who sees a season’s assessments', function () {
       for (const query of ['', `?season=${season}`, '?state=open']) {
         const answer = await f.h.request('GET', root() + query, undefined, user)
         expect(answer.status).equals(200)
-        const { assessments } = (await answer.json()) as {
+        const { assessments, season: named } = (await answer.json()) as {
           assessments: Array<{ id: string; season: unknown }>
+          season?: unknown
         }
+        // One season's list names it.
+        expect(named).deep.equals(
+          query.includes('season=')
+            ? { id: season, name: 'Demo Spring' }
+            : undefined
+        )
         expect(assessments.map(one => one.id).sort()).deep.equals(expected)
         expect(assessments[0].season).deep.equals({
           id: season,
@@ -272,21 +279,20 @@ describe('who sees a season’s assessments', function () {
   })
 
   it('shows each reader the rows of what they may open', async () => {
-    const flags = async (path: string, user: number): Promise<unknown[]> => {
+    const flags = async (user: number): Promise<unknown[]> => {
       const read = (await (
-        await f.h.request('GET', path, undefined, user)
+        await f.h.request('GET', `/seasons/${season}`, undefined, user)
       ).json()) as Record<string, unknown>
       return [read.canOpenAssessments, read.canOpenDrafts]
     }
-    for (const path of [`/seasons/${season}`, `/leagues/${f.leagueA}`])
-      for (const [user, expected] of [
-        [ADMIN, [true, true]],
-        [ASSESSOR, [true, false]],
-        [HEAD_COACH, [false, true]],
-        [OTHER_COACH, [false, false]],
-        [STRANGER, [false, false]]
-      ] as const)
-        expect(await flags(path, user), `${path} ${user}`).deep.equals(expected)
+    for (const [user, expected] of [
+      [ADMIN, [true, true]],
+      [ASSESSOR, [true, false]],
+      [HEAD_COACH, [false, true]],
+      [OTHER_COACH, [false, false]],
+      [STRANGER, [false, false]]
+    ] as const)
+      expect(await flags(user), String(user)).deep.equals(expected)
   })
 
   it('gives a head coach ratings on their draft’s board, for its players alone', async () => {

@@ -15271,49 +15271,8 @@
       "file": "e2e/tests/league/assessments/rubric.e2e.ts"
     },
     {
-      "id": "league/draft/dialogs#many-seasons",
-      "title": "The draft takes touches after a sort is chosen and a publication confirmed, a long season list scrolls to its end, and a team opens from its name",
-      "kind": "e2e",
-      "covers": [
-        "src/app/drafts/DraftSort.tsx",
-        "src/app/drafts/DraftPublication.tsx",
-        "src/app/drafts/DraftTeamOrder.tsx",
-        "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/scoring/RosterDrag.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-ios",
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [
-        "app-crash"
-      ],
-      "manual": false,
-      "spec": "league/draft/dialogs",
-      "file": "e2e/tests/league/draft/dialogs.e2e.ts"
-    },
-    {
       "id": "league/draft/dialogs#takes-touches",
-      "title": "The draft takes touches after a sort is chosen and a publication confirmed, a long season list scrolls to its end, and a team opens from its name",
+      "title": "The draft takes touches after a sort is chosen and a publication confirmed, and a team opens from its name",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/DraftSort.tsx",
@@ -15369,7 +15328,7 @@
     },
     {
       "id": "league/draft/dialogs#team-name",
-      "title": "The draft takes touches after a sort is chosen and a publication confirmed, a long season list scrolls to its end, and a team opens from its name",
+      "title": "The draft takes touches after a sort is chosen and a publication confirmed, and a team opens from its name",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/DraftSort.tsx",

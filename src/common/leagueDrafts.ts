@@ -25,6 +25,12 @@ export interface DraftSummary {
   version: number
   pickOrder: DraftPickOrder
 }
+/** A league's drafts, or one season's: `season`, when it was asked for. */
+export interface DraftList {
+  canAdmin: boolean
+  season?: SeasonRef
+  drafts: DraftSummary[]
+}
 export interface DraftTeam {
   teamId: string
   name: string

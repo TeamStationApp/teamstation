@@ -20,6 +20,7 @@ import {
   type MotionRun
 } from '../../../rigs/league/draftMotion'
 import { seedRoom } from '../../../rigs/league/draftRoom'
+import { PROGRAM_SEASON } from '../../../rigs/league/programSeason'
 import { insert, newId, stackSql } from '../../../rigs/umpires/seed'
 import { LOS_ANGELES, NARROW } from '../../../rigs/umpires/session'
 import { address, api, element, present } from '../../../rigs/umpires/web'
@@ -126,7 +127,10 @@ async function rowsAndOpen(ctx: HarnessContext): Promise<void> {
     `$ npm run -s e2e -- run ${SPEC} --scenario rows-and-open --surface web-chromium`
   ]
 
-  const uma = await homeOf(ctx, 'uma', 'Run Assessment, Home tryouts')
+  // Each row names its season after the run's own name.
+  const tryouts = `Home tryouts · ${PROGRAM_SEASON}`
+  const room = `Home draft · ${PROGRAM_SEASON}`
+  const uma = await homeOf(ctx, 'uma', `Run Assessment, ${tryouts}`)
   const umaLeagues = twoPerLeague(uma.reads, league)
   log.push(
     `uma: ${uma.reads.length} league requests for ${umaLeagues.length} league(s)`,
@@ -137,7 +141,7 @@ async function rowsAndOpen(ctx: HarnessContext): Promise<void> {
     {
       readBack: async () => {
         const row = await uma.web.page.$(
-          '[aria-label="Run Assessment, Home tryouts"]'
+          `[aria-label="Run Assessment, ${tryouts}"]`
         )
         expect(row, 'Run Assessment row').not.eq(null)
         // The league's emblem: its picture, or its initials, in the row.
@@ -148,7 +152,7 @@ async function rowsAndOpen(ctx: HarnessContext): Promise<void> {
             node.querySelector('img') !== null ||
             String(node.textContent)
               .replace('Run Assessment', '')
-              .replace('Home tryouts', '')
+              .replace(/Home tryouts · .*/, '')
               .trim() !== ''
         )
         expect(emblem, 'the league emblem').eq(true)
@@ -156,11 +160,11 @@ async function rowsAndOpen(ctx: HarnessContext): Promise<void> {
     },
     uma.web.m
   )
-  await uma.web.m.tapOn({ text: '^Home tryouts$', timeout: 15000 })
+  await uma.web.m.tapOn({ text: `^${tryouts}$`, timeout: 15000 })
   await element(uma.web, '[aria-label^="Rating station, "]')
   expect((await address(uma.web)).pathname).includes(assessment)
 
-  const lou = await homeOf(ctx, 'lou', 'Run Draft, Home draft')
+  const lou = await homeOf(ctx, 'lou', `Run Draft, ${room}`)
   const louLeagues = twoPerLeague(lou.reads, league)
   log.push(
     `lou: ${lou.reads.length} league requests for ${louLeagues.length} league(s)`,
@@ -168,10 +172,10 @@ async function rowsAndOpen(ctx: HarnessContext): Promise<void> {
   )
   await ctx.checkpoint(
     'draft-row',
-    { expect: [{ text: '^Home draft$', timeout: 15000 }] },
+    { expect: [{ text: `^${room}$`, timeout: 15000 }] },
     lou.web.m
   )
-  await lou.web.m.tapOn({ text: '^Home draft$', timeout: 15000 })
+  await lou.web.m.tapOn({ text: `^${room}$`, timeout: 15000 })
   await lou.web.m.assertVisible({ text: '^Current pick.*', timeout: 15000 })
   expect((await address(lou.web)).pathname).includes(draft)
 
@@ -278,7 +282,10 @@ async function sectionMotion(ctx: HarnessContext): Promise<void> {
         'Home runs section grows',
         async () => {
           await lists.release()
-          await element(web, `[aria-label="Run Draft, ${name}"]`)
+          await element(
+            web,
+            `[aria-label="Run Draft, ${name} · ${PROGRAM_SEASON}"]`
+          )
         },
         { pushedBy: [RUNS] }
       )
