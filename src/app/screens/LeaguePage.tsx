@@ -1,11 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
-import type { TeamStationClient } from '../../common/api'
+import {
+  type SeasonPaging,
+  seasonsPath,
+  type TeamStationClient
+} from '../../common/api'
+import { HttpError } from '../../common/errors'
 import type { GroupKind, GroupRef } from '../../common/groupCreation'
 import { localityLabel } from '../../common/locality'
 import type { GroupDetail, PublicGroup } from '../../common/publicGroups'
-import { MOST_SEASONS, type SeasonSummary } from '../../common/seasons'
+import {
+  asSeasonPage,
+  MOST_SEASONS,
+  type SeasonPage,
+  type SeasonSummary
+} from '../../common/seasons'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
 import { type TabCorrection, useChatsTabGate } from '../chat/AgeGate'
 import { type ChatLink, ChatLinks } from '../chat/ChatLinks'
@@ -238,9 +248,11 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
   // is read: the server pages them by their end, so a page not yet read could
   // hold one that starts later than those on show. Where they could not be
   // read, the divisions with none, which the page holds already, show alone,
-  // or with the seasons read before, each division where the page says it is.
+  // or with the seasons read before. Seasons from before this page, as those
+  // are and those the phone stored, hold each division where the page says.
   const everySeason = seasons.more ? undefined : seasons.list
   const unread = seasons.error !== ''
+  const outdated = everySeason != null && (unread || seasons.stored)
   /** What the Seasons tab shows; one gives way to another in place. */
   const seasonsState = unread
     ? 'failed'
@@ -255,9 +267,9 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
         everySeason ?? (unread ? [] : undefined),
         divisions,
         detail.divisionTeams,
-        unread && everySeason != null
+        outdated
       ),
-    [everySeason, unread, divisions, detail.divisionTeams]
+    [everySeason, unread, outdated, divisions, detail.divisionTeams]
   )
   // The entries on show; See more grows the next ones in, and one that leaves
   // (Leave, then the page read again) collapses out.
@@ -334,10 +346,12 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
   // The picker offers every season of the league, and No season. A league the
   // server says has no seasons, as every league starts, has none to ask for:
   // the division reports to the league directly. Until that is known, nothing
-  // is made.
+  // is made: the phone's stored seasons, which may be old, do not say it.
   const seasonFirst = (action: 'create' | 'add'): void => {
     const known =
-      seasons.error === '' && !seasons.more ? seasons.list : undefined
+      seasons.error === '' && !seasons.more && !seasons.stored
+        ? seasons.list
+        : undefined
     if (known?.length === 0) {
       proceed(action)
       return
@@ -762,8 +776,13 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
 
 /** The league's seasons, as far as they are loaded, and how to load more. */
 interface LeagueSeasons {
-  /** Undefined until the first read answers. */
+  /** Undefined until the first read answers, or the phone stored some. */
   list: SeasonSummary[] | undefined
+  /**
+   * `list` may be older than the page: what the phone stored, or what was read
+   * before the signal went.
+   */
+  stored: boolean
   more: boolean
   /** Those the Seasons tab shows: `list`, as far as See more has gone. */
   page: SeasonSummary[] | undefined
@@ -778,6 +797,54 @@ interface LeagueSeasons {
   retry: () => void
 }
 
+/** The first seasons of a league, and whether more remain. */
+interface SeasonsRead {
+  seasons: SeasonSummary[]
+  remaining: boolean
+}
+
+/**
+ * The first `count` seasons, a page at a time from `read`, and whether more
+ * remain; nothing where `read` has no answer for one of the pages.
+ */
+async function seasonsUpTo(
+  count: number,
+  read: (page: {
+    limit: number
+    offset: number
+  }) => Promise<SeasonPage | undefined>
+): Promise<SeasonsRead | undefined> {
+  const seasons: SeasonSummary[] = []
+  let remaining = true
+  while (remaining && seasons.length < count) {
+    const page = await read({
+      limit: Math.min(MOST_SEASONS, count - seasons.length),
+      offset: seasons.length
+    })
+    if (page == null) return undefined
+    seasons.push(...page.seasons)
+    remaining = page.more && page.seasons.length > 0
+  }
+  return { seasons, remaining }
+}
+
+/**
+ * What the phone stored of the first `count` seasons. The Seasons tab's first
+ * page stands in for a longer read where it held every season there was.
+ */
+async function storedSeasons(
+  client: TeamStationClient,
+  leagueId: string,
+  count: number
+): Promise<SeasonsRead | undefined> {
+  const cached = async (page: SeasonPaging): Promise<SeasonPage | undefined> =>
+    await client.cached(seasonsPath(leagueId, page), asSeasonPage)
+  const found = await seasonsUpTo(count, cached)
+  if (found != null || count <= SEASON_PAGE) return found
+  const first = await seasonsUpTo(SEASON_PAGE, cached)
+  return first?.remaining === false ? first : undefined
+}
+
 /**
  * The seasons both tabs show, newest-ending first. They are read again with
  * every `detail` GroupScreen hands the page (shown again, or a note naming
@@ -787,6 +854,10 @@ interface LeagueSeasons {
  * never drop each other, and no page lands on a list that has since changed.
  * With `every`, all of them are read, and stay wanted; the Seasons tab still
  * shows its own pages of them.
+ *
+ * What the phone stored for a read paints at once where it shows more than is
+ * shown: with no signal the read answers the same, but only once its deadline
+ * has passed.
  */
 function useLeagueSeasons(
   client: TeamStationClient,
@@ -796,11 +867,14 @@ function useLeagueSeasons(
   const leagueId = detail.group.id
   const [list, setList] = useState<SeasonSummary[] | undefined>()
   const [more, setMore] = useState(false)
+  const [stored, setStored] = useState(false)
   /** How many the Seasons tab shows: a page, and one more per See more. */
   const [paged, setPaged] = useState(SEASON_PAGE)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  /** How many the last read answered with, and how many are shown. */
   const loaded = useRef(0)
+  const shown = useRef(0)
   /** The last read answered with every season there is. */
   const allRead = useRef(false)
   /** The seasons each read asks for: a page, and one more per See more. */
@@ -809,26 +883,59 @@ function useLeagueSeasons(
   const read = useCallback(
     async (count: number): Promise<boolean> => {
       const current = begin()
+      let answered = false
+      const kept = allRead.current
+        ? Promise.resolve(undefined)
+        : storedSeasons(client, leagueId, count).catch(() => undefined)
+      const paint = (found: SeasonsRead | undefined): boolean => {
+        if (found == null || !current()) return false
+        if (loaded.current > 0 && found.seasons.length <= shown.current)
+          return false
+        shown.current = found.seasons.length
+        setList(found.seasons)
+        setMore(found.remaining)
+        setStored(true)
+        return true
+      }
+      kept
+        .then(found => {
+          if (!answered) paint(found)
+        })
+        .catch(() => undefined)
       try {
-        const seasons: SeasonSummary[] = []
-        let remaining = true
-        while (remaining && seasons.length < count) {
-          const page = await client.seasons(leagueId, {
-            limit: Math.min(MOST_SEASONS, count - seasons.length),
-            offset: seasons.length
-          })
-          seasons.push(...page.seasons)
-          remaining = page.more && page.seasons.length > 0
-        }
-        if (!current()) return false
+        const found = await seasonsUpTo(
+          count,
+          async page => await client.seasons(leagueId, page)
+        )
+        answered = true
+        if (found == null || !current()) return false
+        const { seasons, remaining } = found
         loaded.current = seasons.length
+        shown.current = seasons.length
         allRead.current = !remaining
         setList(seasons)
         setMore(remaining)
+        // With no signal the client answers with its own copy of this read.
+        setStored(client.offline)
         setError('')
         setBusy(false)
         return true
-      } catch {
+      } catch (error) {
+        answered = true
+        // With no signal, the seasons stay where all of them were read, and
+        // else what the phone stored is the answer.
+        if (
+          error instanceof HttpError &&
+          error.code === 'offline' &&
+          (allRead.current || (await kept) != null)
+        ) {
+          if (!current()) return false
+          paint(await kept)
+          setStored(true)
+          setError('')
+          setBusy(false)
+          return true
+        }
         if (current()) {
           setError('The seasons could not load.')
           setBusy(false)
@@ -852,6 +959,7 @@ function useLeagueSeasons(
   const page = useMemo(() => list?.slice(0, paged), [list, paged])
   return {
     list,
+    stored,
     more,
     page,
     pageMore: more || (list != null && paged < list.length),
