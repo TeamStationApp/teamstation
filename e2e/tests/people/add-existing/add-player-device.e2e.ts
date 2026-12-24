@@ -120,7 +120,7 @@ export default defineHarness({
               expect(
                 raised.field.y + raised.field.height,
                 'above where a keyboard reaches'
-              ).lessThan(raised.screen * 0.65)
+              ).lessThan(raised.reach)
           }
         })
 
@@ -300,10 +300,10 @@ async function gone(device: any, timeout: number): Promise<boolean> {
   }
 }
 
-/** The scene's Cancel and its field, and the screen's height. */
+/** The scene's Cancel and its field, and how far down a keyboard reaches. */
 async function boxes(
   device: any
-): Promise<{ cancel: Box; field: Box; screen: number }> {
+): Promise<{ cancel: Box; field: Box; reach: number }> {
   const nodes = flatten((await device.hierarchy()) as Node)
   const cancel = boxOf(
     nodes.find(node => (node.accessibilityText ?? node.text) === 'Cancel')
@@ -311,17 +311,18 @@ async function boxes(
   const field = boxOf(nodes.find(node => node.id === 'Player search field'))
   if (cancel == null || field == null)
     throw new Error('Add Player’s Cancel or field is not on screen')
-  return { cancel, field, screen: screenHeight(nodes) }
+  return { cancel, field, reach: screenHeight(nodes) * keyboardReach(nodes) }
 }
 
 /**
  * How far down the screen a keyboard reaches, where the hierarchy does not
- * say: two-thirds on a phone held upright, under half on a tablet held
- * sideways, whose keyboard covers more than half of it.
+ * say: just over two-thirds on a phone held upright (a 1080×2400 Android
+ * phone's starts at 1612, 67.2%), under half on a tablet held sideways, whose
+ * keyboard covers more than half of it.
  */
 function keyboardReach(nodes: Node[]): number {
   const root = boxOf(nodes[0])
-  return root != null && root.width > root.height ? 0.45 : 0.65
+  return root != null && root.width > root.height ? 0.45 : 0.68
 }
 
 /** The screen's height: the window's, not its scrolled content's. */
