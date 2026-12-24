@@ -10,6 +10,8 @@ import {
   NUMBER_COLUMNS,
   type NumberColumn,
   numberRefusal,
+  revealAboveKeyboard,
+  type RevealAim,
   useGridNumberEditor
 } from './GridNumberCell'
 import { KEYBOARD_GAP } from './keyboardGap'
@@ -661,6 +663,38 @@ describe('the grid’s spreadsheet number cells', () => {
       })
       await wait()
       expect(scrolled).deep.equals([])
+    })
+
+    it('scrolls for the part of a field’s surroundings it is aimed at, past either edge', () => {
+      visible = true
+      /** The gaps asked for a field 48 points tall at `y`. */
+      const asked = (y: number, aim?: RevealAim): number[] => {
+        const gaps: number[] = []
+        const field = {
+          measureInWindow: (
+            hear: (x: number, y: number, w: number, h: number) => void
+          ) => {
+            hear(0, y, 80, 48)
+          }
+        }
+        revealAboveKeyboard(
+          field as unknown as Parameters<typeof revealAboveKeyboard>[0],
+          (_input, gap) => gaps.push(gap),
+          aim
+        )
+        return gaps
+      }
+      // The field alone: its bottom, and a point of rounding, on the edge.
+      expect(asked(553)).deep.equals([])
+      expect(asked(554)).deep.equals([KEYBOARD_GAP])
+      // With 32 points more under it.
+      const aim = { foot: 80, top: 0, under: 100 }
+      expect(asked(521, aim)).deep.equals([])
+      expect(asked(522, aim)).deep.equals([KEYBOARD_GAP + 32])
+      // Its top at the header's foot, a point of rounding above it, and more.
+      expect(asked(99, aim)).deep.equals([])
+      expect(asked(98, aim)).deep.equals([KEYBOARD_GAP + 32])
+      expect(asked(98, { foot: 80 })).deep.equals([])
     })
   })
 

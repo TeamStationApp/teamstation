@@ -1,12 +1,12 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { View } from 'react-native'
+import { PixelRatio, View } from 'react-native'
 
-import { byTestId, render, unmount } from '../../test/tessTestKit'
+import { byTestId, render, rerender, unmount } from '../../test/tessTestKit'
 import { type Theme, useTheme } from '../theme/ThemeContext'
 import type { WeekColumnSize } from './weekScheduleDays'
-import { WeekScheduleFrame } from './WeekScheduleFrame'
+import { type WeekFrameMessage, WeekScheduleFrame } from './WeekScheduleFrame'
 
 /** The theme each part was drawn in, and the size each column was given. */
 interface Seen {
@@ -33,14 +33,18 @@ function Page({ seen }: { seen: Seen }): null {
   return null
 }
 
-async function show(inCard = false): Promise<Seen> {
-  const seen: Seen = { themes: [], sizes: [] }
+function view(
+  seen: Seen,
+  inCard = false,
+  message?: WeekFrameMessage
+): React.ReactElement {
   const keys = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
-  await render(
+  return (
     <>
       <Page seen={seen} />
       <WeekScheduleFrame
         inCard={inCard}
+        message={message}
         renderDayButton={(index, size) => {
           seen.sizes.push([index, size])
           return <Part id={`day-${keys[index]}`} height={36} seen={seen} />
@@ -53,10 +57,30 @@ async function show(inCard = false): Promise<Seen> {
       />
     </>
   )
+}
+
+async function show(inCard = false): Promise<Seen> {
+  const seen: Seen = { themes: [], sizes: [] }
+  await render(view(seen, inCard))
   return seen
 }
 
+/** The message drawn by column `index`'s field in `row`: where it is placed. */
+async function say(
+  row: 'start' | 'end',
+  index: number
+): Promise<CSSStyleDeclaration> {
+  const message = { row, index, text: 'No', node: <View testID="note" /> }
+  await rerender(view({ themes: [], sizes: [] }, false, message))
+  return getComputedStyle(note().parentElement!)
+}
+
 const node = (id: string): HTMLElement => byTestId(id)!
+/** The message on show; one that is leaving is hidden as it fades. */
+const note = (): HTMLElement =>
+  [...document.querySelectorAll<HTMLElement>('[data-testid="note"]')].find(
+    one => one.closest('[aria-hidden="true"]') == null
+  )!
 const style = (id: string): CSSStyleDeclaration => getComputedStyle(node(id))
 const px = (value: string): number => Number(value.replace('px', ''))
 
@@ -339,5 +363,112 @@ describe('the week’s frame', () => {
     expect(4 * (column + 4)).at.most(scroller)
     expect(5 * (column + 4)).greaterThan(scroller)
     expect(sideways(node('day-mon'))).equals(sideways(node('day-sun')))
+  })
+
+  describe('with a message', () => {
+    it('stands a gap under its row’s fields, as tall as they measure', async () => {
+      await show()
+      await measure(1200)
+      expect((await say('start', 0)).top).equals(`${36 + 4 + 48 + 4}px`)
+      expect((await say('end', 0)).top).equals(`${92 + 384 + 4 + 48 + 4}px`)
+      await layout(node('start-mon').parentElement!, { height: 60 })
+      expect((await say('start', 0)).top).equals(`${36 + 4 + 60 + 4}px`)
+      expect((await say('end', 0)).top).equals(`${104 + 384 + 4 + 60 + 4}px`)
+    })
+
+    it('stands under the scrollbar too, where a browser’s takes room under the end fields', async () => {
+      await show()
+      await measure(359)
+      const table = node('week-message').parentElement!
+      const ends = 92 + 384 + 4 + 48
+      await layout(table, { height: ends })
+      expect((await say('end', 0)).top).equals(`${ends + 4}px`)
+      await layout(table, { height: ends + 15 })
+      expect((await say('end', 0)).top).equals(`${ends + 15 + 4}px`)
+      expect((await say('start', 0)).top).equals('92px')
+    })
+
+    it('stands at the first visible column where the week scrolls, out of the scroller', async () => {
+      await show()
+      await measure(359)
+      for (const index of [0, 5]) {
+        const place = await say('start', index)
+        expect(place.left).equals('4px')
+        // The table's 303 points, less the gap before its first column.
+        expect(place.maxWidth).equals('299px')
+        expect(sideways(note())).equals(undefined)
+      }
+      const layer = node('week-message')
+      expect(layer.contains(note())).equals(true)
+      expect(getComputedStyle(layer).position).equals('absolute')
+      expect(layer.previousElementSibling!.contains(node('day-mon'))).equals(
+        true
+      )
+      // Its box holds the whole message, for a screen reader on Android.
+      expect(getComputedStyle(layer).height).equals(
+        `${92 + 384 + 4 + 48 + 32}px`
+      )
+    })
+
+    it('stands at its field’s column where all seven fit, ending there from Friday on', async () => {
+      await show()
+      // Columns 128 points wide, each after a gap of 4.
+      await measure(1200)
+      const at = async (index: number): Promise<[string, string]> => {
+        const { left, right } = await say('end', index)
+        return [left, right]
+      }
+      expect((await at(0))[0]).equals('4px')
+      expect((await at(3))[0]).equals(`${4 + 3 * 132}px`)
+      expect((await at(4))[1]).equals(`${16 + 2 * 132}px`)
+      expect((await at(6))[1]).equals('16px')
+      // As wide as four columns at most.
+      expect((await say('end', 6)).maxWidth).equals(`${4 * 132 - 4}px`)
+    })
+
+    it('leaves the foot room for its lines at any text size, whether or not it shows', async () => {
+      const real = Object.getOwnPropertyDescriptor(PixelRatio, 'getFontScale')!
+      let scale = 1
+      try {
+        Object.defineProperty(PixelRatio, 'getFontScale', {
+          configurable: true,
+          value: () => scale
+        })
+        const foot = async (page: number): Promise<number> => {
+          await show()
+          // The page less its margins and the card's border.
+          await measure(page - 34)
+          const empty = px(style('week-frame').paddingBottom)
+          await say('end', 0)
+          expect(px(style('week-frame').paddingBottom)).equals(empty)
+          await unmount()
+          document.body.replaceChildren()
+          return empty
+        }
+        for (const small of [0.8, 1])
+          for (const page of [360, 375, 393, 1280]) {
+            scale = small
+            expect(await foot(page)).equals(32)
+          }
+        // The lines "The end must be after the start" takes in the app's
+        // font, counted from its widths.
+        const lines: Array<[number, number, number[]]> = [
+          [1.3, 2, [360, 375, 393]],
+          [2, 2, [360, 375, 393]],
+          [2.76, 4, [375]],
+          [3.143, 4, [375, 393]],
+          [3.571, 4, [375, 393]]
+        ]
+        for (const [size, count, pages] of lines)
+          for (const page of pages) {
+            scale = size
+            expect(await foot(page), `${size} on ${page}`).at.least(
+              4 + 4 + count * 20 * size + 4
+            )
+          }
+      } finally {
+        Object.defineProperty(PixelRatio, 'getFontScale', real)
+      }
+    })
   })
 })
