@@ -64,6 +64,7 @@ describe('assessment registration review and decision rules', () => {
   })
   it('builds a per-row review, lets intervening unrelated changes stand and records exactly the chosen outcomes', async () => {
     let present = false
+    const enrolled: unknown[] = []
     await withQueryReplies(
       q => {
         if (q.sql.includes('from "users"'))
@@ -76,6 +77,10 @@ describe('assessment registration review and decision rules', () => {
               ]
             : [{ user_id: 'runner', number: 0 }]
         if (q.sql.includes('update "league_assessments"')) return []
+        if (q.sql.includes('insert into season_players')) {
+          enrolled.push(q.parameters[0])
+          return []
+        }
         throw new Error(q.sql)
       },
       async db => {
@@ -114,6 +119,8 @@ describe('assessment registration review and decision rules', () => {
           ]
         })
         expect(committed).deep.eq([{ id: 'new', number: 10 }])
+        // Only whoever this file added joins the season.
+        expect(enrolled).deep.eq([['new']])
         await assert.rejects(
           commitEnrollment(db, { ...actor, viaTess: true }, 'league', 'day', {
             key: 'one',

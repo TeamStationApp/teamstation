@@ -610,7 +610,73 @@ describe('league assessment management', () => {
     expect(f.writes('number')).deep.eq(Array(3).fill(['league', 'sat', 3]))
     expect(numberedMessage(2)).eq('Numbered 2 players')
     await click('Add players')
-    expect(f.opens).deep.eq([['sat', 'playersAdd']])
+    await click('Add players from the season')
+    expect(f.opens).deep.eq([
+      ['sat', 'playersAdd'],
+      ['sat', 'playersSeason']
+    ])
+  })
+
+  it('adds players of its season at the version it read, and reads it again when somebody changed it first', async () => {
+    const f = setup()
+    const adds: unknown[][] = []
+    let refuse = true
+    Object.assign(f.api, {
+      addFromSeason: async (...args: unknown[]) => {
+        adds.push(args)
+        if (refuse) {
+          f.example.assessment.version = 9
+          throw conflict('This assessment changed. Try again.')
+        }
+        return { version: 10, added: 1 }
+      }
+    })
+    const asks: unknown[][] = []
+    Object.assign(f.client, {
+      seasonPlayers: async (...args: unknown[]) => {
+        asks.push(args)
+        return {
+          items: [
+            {
+              userId: 'hank',
+              name: 'Hank Aaron',
+              avatarUrl: null,
+              teams: [],
+              added: true
+            }
+          ],
+          nextCursor: null,
+          prevCursor: null,
+          anchorId: null,
+          counts: null,
+          total: 1
+        }
+      }
+    })
+    const version = f.example.assessment.version
+    await f.mount('playersSeason')
+    await pause(300)
+    expect(asks[0][0]).eq('season')
+    expect(asks[0][1]).deep.include({ forAssessment: 'sat' })
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('input[aria-label="Add Hank Aaron"]')!
+        .click()
+    })
+    await pause(300)
+    await click('Add 1')
+    await pause(300)
+    expect(text()).contains('This assessment changed. Try again.')
+    expect(f.backs).deep.eq([])
+    refuse = false
+    await click('Add 1')
+    await pause()
+    const body = { playerIds: ['hank'] }
+    expect(adds).deep.eq([
+      ['league', 'sat', { version, ...body }],
+      ['league', 'sat', { version: 9, ...body }]
+    ])
+    expect(f.backs).deep.eq(['playersSeason'])
   })
 
   it('opens a player for the tryout number and birth date, saves each, and removes them only after a red confirmation', async () => {
@@ -856,7 +922,12 @@ describe('league assessment management', () => {
   it('shows read-only viewers, and a closed assessment, the lists with no numbering, Add buttons or tap actions', async () => {
     const f = setup()
     f.example.assessment.canAdmin = false
-    for (const page of ['players', 'assessors', 'playersAdd'] as const) {
+    for (const page of [
+      'players',
+      'assessors',
+      'playersAdd',
+      'playersSeason'
+    ] as const) {
       await f.mount(page)
       await pause()
       expect(text()).contains(page === 'assessors' ? 'Ozzie Smith' : 'Frank')
