@@ -3,6 +3,7 @@ import { describe, it } from 'mocha'
 
 import {
   boundsOf,
+  buttonAround,
   FIELD_SEARCH_EACH_WAY,
   fieldOf,
   fieldSearchStep,
@@ -45,6 +46,39 @@ describe('restored team page phone steps', () => {
     expect(isTextField({ type: 'android.widget.EditText' })).equals(true)
     expect(isTextField({ type: 'EditText' })).equals(true)
     expect(isTextField({})).equals(false)
+  })
+
+  it('finds the row drawn around a badge, where the tree has the badge', () => {
+    const badge = { x: 300, y: 214, width: 60, height: 20 }
+    const row = { x: 10, y: 200, width: 380, height: 48 }
+    const tree = screen(
+      { type: 'android.widget.Button', bounds: SCREEN },
+      { type: 'android.widget.Button', text: 'Babe Ruth', bounds: row },
+      { type: 'android.widget.TextView', text: 'League admin', bounds: badge },
+      {
+        type: 'android.widget.Button',
+        text: 'Ichiro Suzuki',
+        bounds: { ...row, y: 248 }
+      }
+    )
+    expect(buttonAround(tree, 'League admin')).deep.equals({
+      button: row,
+      text: badge
+    })
+    // iOS reads the row as one button, with no node for its badge.
+    expect(
+      buttonAround(
+        screen({ type: 'Button', text: 'Babe Ruth, Admin', bounds: row }),
+        'League admin'
+      )
+    ).equals(undefined)
+    // A badge no button holds.
+    expect(
+      buttonAround(
+        screen({ text: 'League admin', bounds: badge }),
+        'League admin'
+      )
+    ).equals(undefined)
   })
 
   it('names points and percentages as maestro-d takes them', () => {
