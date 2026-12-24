@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { BlockedError } from '../../core/result'
+import { chromeFirstRun } from '../chat/receivedPreviewFixtures'
 import {
   type Bounds,
   bringOnScreen,
@@ -34,6 +35,48 @@ describe('chosenLayout', () => {
       { attributes: { label: 'Top', value: '0' } }
     ]
     expect(chosenLayout(root, 'ios', [...IOS])).equals('compact')
+  })
+
+  it('reads the radio button Chrome draws beside a label, and no picture', () => {
+    const row = (text: string, checked: boolean): LayoutNode => ({
+      type: 'RelativeLayout',
+      children: [
+        {
+          type: 'RelativeLayout',
+          children: [
+            { type: 'RadioButton', checked },
+            { type: 'TextView', text }
+          ]
+        }
+      ]
+    })
+    const page = (top: boolean, bottom: boolean): LayoutNode => ({
+      children: [
+        // The picture reads as selected whichever layout is chosen.
+        { type: 'ImageView', text: 'Address bar', selected: true },
+        {
+          type: 'RadioGroup',
+          children: [row('Top', top), row('Bottom', bottom)]
+        }
+      ]
+    })
+    const read = (top: boolean, bottom: boolean): ToolbarLayout | undefined =>
+      chosenLayout(page(top, bottom), 'android', ['top', 'bottom'])
+    expect(read(true, false)).equals('top')
+    expect(read(false, true)).equals('bottom')
+    expect(read(false, false)).equals(undefined)
+    expect(read(true, true)).equals(undefined)
+  })
+
+  it('takes no mark from a parent that holds both of Chrome’s options', () => {
+    const root = {
+      children: [
+        { text: 'Top' },
+        { text: 'Bottom' },
+        { type: 'ImageView', selected: true }
+      ]
+    }
+    expect(chosenLayout(root, 'android', ['top', 'bottom'])).equals(undefined)
   })
 
   it('reads Chrome’s checked address bar radio', () => {
@@ -627,51 +670,497 @@ describe('setToolbarLayout', () => {
     )
     expect(error.message).contains('could not read which toolbar layout')
   })
+})
 
-  /** Chrome's settings with its address bar choices, `top` chosen. */
-  const chrome = (choices: boolean): any => {
-    let chosen = 'Top'
-    return {
-      launchApp: async () => undefined,
-      scrollUntilVisible: async () => undefined,
-      assertVisible: async () => {
-        if (!choices) throw new Error('not visible')
-      },
-      tapOn: async ({ point }: { point?: string }) => {
-        if (point === '540,680') chosen = 'Bottom'
-      },
-      hierarchy: async () => ({
-        children: ['Top', 'Bottom'].map((word, i) => ({
-          attributes: { text: word, checked: String(word === chosen) },
-          bounds: at(0, 400 + 200 * i, 1080, 160)
-        }))
-      })
+const ANDROID = at(0, 0, 1080, 2340)
+const chromeId = (name: string): string => `com.android.chrome:id/${name}`
+
+/** The windows a phone lists beside Chrome's: its two bars and an edge panel. */
+const OTHER_WINDOWS: LayoutNode[] = [
+  {
+    type: 'FrameLayout',
+    id: 'com.android.systemui:id/navigation_bar_frame',
+    bounds: at(0, 2196, 1080, 144),
+    children: [
+      {
+        type: 'ImageView',
+        id: 'com.android.systemui:id/home',
+        text: 'Home',
+        bounds: at(420, 2196, 239, 144)
+      }
+    ]
+  },
+  {
+    type: 'FrameLayout',
+    bounds: at(1033, 433, 47, 352),
+    children: [
+      {
+        type: 'ViewGroup',
+        id: 'com.example.launcher:id/trigger_container',
+        text: 'Edge panels',
+        bounds: at(1033, 433, 47, 352)
+      }
+    ]
+  },
+  {
+    type: 'FrameLayout',
+    bounds: at(0, 0, 1080, 98),
+    children: [
+      {
+        type: 'TextView',
+        id: 'com.android.systemui:id/clock',
+        text: '6:22',
+        bounds: at(55, 14, 83, 72)
+      }
+    ]
+  }
+]
+
+/** A Chrome tab as the phone lists it, its web page saying `words`. */
+const tabWindow = (...words: string[]): LayoutNode => ({
+  type: 'FrameLayout',
+  id: chromeId('action_bar_root'),
+  bounds: ANDROID,
+  children: [
+    {
+      type: 'FrameLayout',
+      id: chromeId('compositor_view_holder'),
+      bounds: at(0, 98, 1080, 2098),
+      children: words.map((text, i) => ({
+        type: 'TextView',
+        text,
+        bounds: at(0, 400 + 100 * i, 1080, 80)
+      }))
+    },
+    {
+      type: 'FrameLayout',
+      id: chromeId('control_container'),
+      bounds: at(0, 98, 1080, 171),
+      children: [
+        {
+          type: 'FrameLayout',
+          id: chromeId('menu_button_wrapper'),
+          bounds: at(936, 98, 144, 168),
+          children: [
+            {
+              type: 'ImageButton',
+              id: chromeId('menu_button'),
+              text: 'Customize and control Google Chrome',
+              bounds: at(936, 98, 144, 168)
+            }
+          ]
+        }
+      ]
+    }
+  ]
+})
+
+/** The rows of a list `scroll` far down, clipped to it as Android lists them. */
+const rowsIn = (
+  list: Bounds,
+  words: string[],
+  scroll: number,
+  id?: string
+): LayoutNode[] =>
+  words.flatMap((text, i) => {
+    const top = Math.max(list.y, list.y + 150 * i - scroll)
+    const foot = Math.min(list.y + list.height, list.y + 150 * (i + 1) - scroll)
+    return foot <= top
+      ? []
+      : [
+          {
+            type: 'TextView',
+            id,
+            text,
+            bounds: at(list.x, top, list.width, foot - top)
+          }
+        ]
+  })
+
+const MENU_AT = at(480, 110, 580, 900)
+const MENU_WORDS = [
+  'New tab',
+  'New Incognito tab',
+  'History',
+  'Downloads',
+  'Bookmarks',
+  'Recent tabs',
+  'Find in page',
+  'Desktop site',
+  'Settings',
+  'Help & feedback'
+]
+const SETTINGS_AT = at(0, 266, 1080, 2074)
+const SETTINGS_WORDS = [
+  ...['Google services', 'Search engine', 'Privacy and security', 'Tabs'],
+  ...['Notifications', 'Theme', 'Homepage', 'Downloads', 'Languages'],
+  ...['Accessibility', 'Site settings', 'Toolbar shortcut', 'Address bar'],
+  ...['About Chrome', 'Payment methods', 'Developer options']
+]
+
+type ChromeScreen =
+  'tab' | 'menu' | 'settings' | 'address' | 'first run' | 'gone'
+
+/** Chrome on an Android phone, driven by what it lists. */
+class FakeChrome {
+  time = 0
+  screen: ChromeScreen = 'tab'
+  scroll = 0
+  chosen: 'Top' | 'Bottom' = 'Top'
+  calls: string[] = []
+  /** Screens the next starts open on, before a tab. */
+  startsOn: ChromeScreen[] = []
+  /** Screens over the tab that back leaves, one a press. */
+  covers = 0
+  /** Whether an answer clears the first-run screen. */
+  answers = true
+  deafMenuTaps = 0
+  deafRowTap = false
+  /** Whether nothing reads as chosen from an option tap to the next start. */
+  marksLostAfterTap = false
+  marks = true
+  menuIds: { list?: string; item?: string } = {
+    list: chromeId('app_menu_list'),
+    item: chromeId('menu_item_text')
+  }
+
+  menuWords = MENU_WORDS
+  settingsWords = SETTINGS_WORDS
+  choices = ['Top', 'Bottom']
+
+  clock: Clock = {
+    now: () => this.time,
+    pause: async ms => {
+      this.time += ms
     }
   }
 
-  it('sets Chrome’s address bar, which has no compact layout', async () => {
-    const { clock } = new FakePhone()
-    const set = await setToolbarLayout(chrome(true), 'android', 'bottom', {
-      clock
+  go(screen: ChromeScreen): void {
+    this.screen = screen
+    this.scroll = 0
+  }
+
+  async launchApp(app: { appId: string; stopApp: boolean }): Promise<void> {
+    this.calls.push(`launch ${app.stopApp ? 'afresh' : 'again'}`)
+    if (!app.stopApp) return
+    this.marks = true
+    this.go(this.startsOn.shift() ?? 'tab')
+  }
+
+  windows(): LayoutNode[] {
+    const list = (
+      bounds: Bounds,
+      id: string | undefined,
+      children: LayoutNode[]
+    ): LayoutNode => ({
+      type: 'FrameLayout',
+      bounds,
+      children: [{ type: 'RecyclerView', id, bounds, children }]
     })
-    expect(set).deep.equals({ found: 'top', now: 'bottom' })
-    const error = await failureOf(
-      setToolbarLayout(chrome(true), 'android', 'compact')
+    switch (this.screen) {
+      case 'tab':
+        return [
+          this.covers > 0
+            ? {
+                type: 'FrameLayout',
+                bounds: ANDROID,
+                children: [
+                  { type: 'TextView', text: 'Tab groups', bounds: SCREEN }
+                ]
+              }
+            : tabWindow('History', 'Bookmarks')
+        ]
+      case 'menu':
+        return [
+          list(
+            MENU_AT,
+            this.menuIds.list,
+            rowsIn(MENU_AT, this.menuWords, this.scroll, this.menuIds.item)
+          ),
+          tabWindow()
+        ]
+      case 'settings':
+        return [
+          list(
+            SETTINGS_AT,
+            chromeId('recycler_view'),
+            rowsIn(SETTINGS_AT, this.settingsWords, this.scroll)
+          )
+        ]
+      case 'address':
+        return [
+          list(
+            SETTINGS_AT,
+            undefined,
+            rowsIn(SETTINGS_AT, this.choices, 0).map(node => ({
+              ...node,
+              checked: this.marks && node.text === this.chosen
+            }))
+          )
+        ]
+      case 'first run':
+        return [
+          {
+            type: 'FrameLayout',
+            bounds: ANDROID,
+            children: chromeFirstRun.children?.map(node => ({
+              ...node,
+              bounds: at(0, 1800, 1080, 150)
+            }))
+          }
+        ]
+      case 'gone':
+        return [
+          {
+            type: 'FrameLayout',
+            bounds: ANDROID,
+            children: [{ type: 'TextView', text: 'Play Store', bounds: SCREEN }]
+          }
+        ]
+    }
+  }
+
+  async hierarchy(): Promise<LayoutNode> {
+    this.time += 500
+    return { type: 'Root', children: [...OTHER_WINDOWS, ...this.windows()] }
+  }
+
+  async screenshot(): Promise<Uint8Array> {
+    return Buffer.from(`shows ${this.chosen}`)
+  }
+
+  async back(): Promise<void> {
+    this.calls.push('back')
+    if (this.screen === 'first run') this.go('gone')
+    else this.covers--
+  }
+
+  async assertVisible({ text }: { text: string }): Promise<void> {
+    if (this.screen !== 'first run' || text !== 'Accept & continue')
+      throw new Error('not visible')
+  }
+
+  async swipe({ start, end }: { start: string; end: string }): Promise<void> {
+    this.time += 1000
+    this.calls.push(`swipe ${this.screen}`)
+    const [from, to] = [start, end].map(point => {
+      const [x, y] = point.split(',').map(part => parseFloat(part) / 100)
+      return { x: x * ANDROID.width, y: y * ANDROID.height }
+    })
+    const [list, words] =
+      this.screen === 'menu'
+        ? [MENU_AT, this.menuWords]
+        : [SETTINGS_AT, this.settingsWords]
+    for (const { x, y } of [from, to]) {
+      expect(x).within(list.x, list.x + list.width)
+      expect(y).within(list.y, list.y + list.height)
+    }
+    const furthest = Math.max(0, words.length * 150 - list.height)
+    this.scroll = Math.round(
+      Math.min(furthest, Math.max(0, this.scroll + from.y - to.y))
     )
+  }
+
+  async tapOn(target: { point?: string; text?: string }): Promise<void> {
+    if (target.point == null) {
+      this.calls.push(`answer ${target.text}`)
+      if (this.answers) this.go('tab')
+      return
+    }
+    const [x, y] = target.point.split(',').map(Number)
+    const hit = (node: LayoutNode): LayoutNode[] => [
+      ...(node.children ?? []).flatMap(hit),
+      ...(node.text != null &&
+      node.bounds != null &&
+      x >= node.bounds.x &&
+      x <= node.bounds.x + node.bounds.width &&
+      y >= node.bounds.y &&
+      y <= node.bounds.y + node.bounds.height
+        ? [node]
+        : [])
+    ]
+    // The system bars lie over Chrome's windows.
+    const word = [...OTHER_WINDOWS, ...this.windows()].flatMap(hit)[0]?.text
+    this.calls.push(`tap ${word}`)
+    if (word?.startsWith('Customize') === true) {
+      if (this.deafMenuTaps-- <= 0)
+        this.go(this.screen === 'menu' ? 'tab' : 'menu')
+    } else if (word === 'Settings') this.go('settings')
+    else if (word === 'Address bar') {
+      if (!this.deafRowTap) this.go('address')
+    } else if (word === 'Top' || word === 'Bottom') {
+      this.chosen = word
+      this.marks = !this.marksLostAfterTap
+      this.marksLostAfterTap = false
+    } else throw new Error(`a tap on ${word}`)
+  }
+
+  count(call: string): number {
+    return this.calls.filter(made => made === call).length
+  }
+}
+
+describe('setToolbarLayout on Chrome', () => {
+  const MENU_TAP = 'tap Customize and control Google Chrome'
+  const toBottom = async (
+    phone: FakeChrome
+  ): Promise<{ found: ToolbarLayout; now: ToolbarLayout }> =>
+    await setToolbarLayout(phone, 'android', 'bottom', { clock: phone.clock })
+
+  it('opens the menu with one tap and scrolls inside each list', async () => {
+    const phone = new FakeChrome()
+    expect(await toBottom(phone)).deep.equals({ found: 'top', now: 'bottom' })
+    expect(phone.calls.filter(call => !call.startsWith('swipe'))).deep.equals([
+      'launch afresh',
+      MENU_TAP,
+      'tap Settings',
+      'tap Address bar',
+      'tap Bottom'
+    ])
+    expect(phone.count('swipe menu')).greaterThan(0)
+  })
+
+  it('clears a row of the navigation bar the list runs under', async () => {
+    const phone = new FakeChrome()
+    // Listed at y 2216 to 2340, where a tap would press Home.
+    phone.settingsWords = [
+      ...SETTINGS_WORDS.filter(word => word !== 'Address bar').slice(0, 13),
+      'Address bar',
+      'About',
+      'More',
+      'Last'
+    ]
+    await toBottom(phone)
+    expect(phone.count('swipe settings')).greaterThan(0)
+    expect(phone.chosen).equals('Bottom')
+  })
+
+  it('knows a menu under other ids by its items', async () => {
+    const phone = new FakeChrome()
+    phone.menuIds = {}
+    await toBottom(phone)
+    expect(phone.count(MENU_TAP)).equals(1)
+    expect(phone.count('swipe menu')).greaterThan(0)
+  })
+
+  it('taps the menu button again only when no menu opened', async () => {
+    const phone = new FakeChrome()
+    phone.deafMenuTaps = 1
+    await toBottom(phone)
+    expect(phone.count(MENU_TAP)).equals(2)
+  })
+
+  it('fails when the menu never opens, naming what was on screen', async () => {
+    const phone = new FakeChrome()
+    phone.deafMenuTaps = 9
+    const error = await failureOf(toBottom(phone))
+    expect(error).not.instanceOf(BlockedError)
+    expect(error.message)
+      .contains('Chrome’s menu did not open')
+      .contains('Customize and control Google Chrome')
+      .not.contain('6:22')
+    expect(phone.count(MENU_TAP)).equals(2)
+  })
+
+  it('names the items of a menu without Settings', async () => {
+    const phone = new FakeChrome()
+    phone.menuWords = ['New tab', 'History', 'Bookmarks']
+    const error = await failureOf(toBottom(phone))
+    expect(error.message).equals(
+      'Chrome’s menu opened, but its Settings item is not in the list: it ended after 2 swipes, showing New tab, History, Bookmarks'
+    )
+  })
+
+  it('answers the first-run questions, and never goes back from them', async () => {
+    const phone = new FakeChrome()
+    phone.startsOn = ['first run']
+    await toBottom(phone)
+    expect(phone.calls.slice(0, 3)).deep.equals([
+      'launch afresh',
+      'answer Accept & continue',
+      MENU_TAP
+    ])
+    expect(phone.count('back')).equals(0)
+
+    const stuck = new FakeChrome()
+    stuck.startsOn = ['first run']
+    stuck.answers = false
+    const error = await failureOf(toBottom(stuck))
+    expect(error.message).equals(
+      'Chrome’s first-run questions were not answered, showing Edge panels, Accept & continue'
+    )
+    expect(stuck.count('back')).equals(0)
+  })
+
+  it('goes back to the tab, three times at most', async () => {
+    const phone = new FakeChrome()
+    phone.covers = 3
+    await toBottom(phone)
+    expect(phone.count('back')).equals(3)
+
+    const lost = new FakeChrome()
+    lost.covers = 9
+    const error = await failureOf(toBottom(lost))
+    expect(error.message).equals(
+      'Chrome shows no menu button after going back 3 times, showing Edge panels, Tab groups'
+    )
+    expect(lost.count('back')).equals(3)
+  })
+
+  it('starts Chrome afresh to put its layout back after an unread tap', async () => {
+    const phone = new FakeChrome()
+    phone.marksLostAfterTap = true
+    const saved: string[] = []
+    const error = await failureOf(
+      eachToolbarLayout(
+        phone,
+        {
+          platform: 'android',
+          appId: 'com.android.chrome',
+          clock: phone.clock,
+          evidence: name => saved.push(name)
+        },
+        async () => undefined
+      )
+    )
+    expect(error.message)
+      .contains('could not read which toolbar layout the Chrome Address bar')
+      .contains('from the phone’s tree: top {')
+    expect(phone.count('tap Bottom')).equals(1)
+    expect(phone.count('tap Top')).equals(1)
+    expect(phone.chosen).equals('Top')
+    expect(phone.count('launch afresh')).equals(2)
+    expect(phone.count('tap Address bar')).equals(2)
+    expect(phone.count('back')).equals(0)
+    expect(saved.at(-1)).equals('settings-after.png')
+  })
+
+  it('has no compact layout', async () => {
+    const phone = new FakeChrome()
+    const error = await failureOf(setToolbarLayout(phone, 'android', 'compact'))
     expect(error.message).contains('no compact toolbar layout')
   })
 
-  it('is blocked on a Chrome with no address bar choice', async () => {
-    const m = chrome(false)
-    expect(
-      await failureOf(setToolbarLayout(m, 'android', 'bottom'))
-    ).instanceOf(BlockedError)
-    m.scrollUntilVisible = async () => {
-      throw new Error('not found')
-    }
-    expect(
-      await failureOf(setToolbarLayout(m, 'android', 'bottom'))
-    ).instanceOf(BlockedError)
+  it('is blocked on a Chrome with no address bar setting or choices', async () => {
+    const phone = new FakeChrome()
+    phone.settingsWords = ['Tabs', 'Theme']
+    const without = await failureOf(toBottom(phone))
+    expect(without).instanceOf(BlockedError)
+    expect(without.message).contains('showing Tabs, Theme')
+
+    const bare = new FakeChrome()
+    bare.choices = ['Nothing here']
+    const unchosen = await failureOf(toBottom(bare))
+    expect(unchosen).instanceOf(BlockedError)
+    expect(unchosen.message).contains('showing Edge panels, Nothing here')
+  })
+
+  it('fails, not blocked, when the Address bar page does not open', async () => {
+    const phone = new FakeChrome()
+    phone.deafRowTap = true
+    const error = await failureOf(toBottom(phone))
+    expect(error).not.instanceOf(BlockedError)
+    expect(error.message).contains('Address bar setting did not open')
   })
 })
 
@@ -740,7 +1229,14 @@ describe('eachToolbarLayout', () => {
     expect(error).instanceOf(BlockedError)
     expect(error?.message).equals('no toolbar')
     expect(phone.chosen).equals('compact')
-    expect(saved.at(-1)).deep.equals(['settings-after.png', 'shows compact'])
+    // The screen the body failed on is saved before the phone is put back.
+    expect(saved.slice(-3).map(([name]) => name)).deep.equals([
+      'toolbar-failed.json',
+      'toolbar-failed.png',
+      'settings-after.png'
+    ])
+    expect(saved.at(-2)?.[1]).equals('shows bottom')
+    expect(saved.at(-1)?.[1]).equals('shows compact')
   })
 
   it('puts it back when the first tap is not read back', async () => {

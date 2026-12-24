@@ -1,5 +1,6 @@
 import { BlockedError } from '../../core/result'
 import { hierarchyText } from '../../core/typeInto'
+import { pastFirstRun } from '../mobileWeb'
 import { safeStroke } from '../swipeSafety'
 
 /**
@@ -88,6 +89,12 @@ const PAGE_MS = 25_000
 /** From a tap on an option to the end of the look that shows it chosen: 5 s. */
 const READ_BACK_MS = 15_000
 
+// Chrome's two are not measured: no Android phone has timed them yet.
+/** Each wait for Chrome's menu button, for its open menu, and for Settings in it. */
+const CHROME_MENU_MS = 10_000
+/** Each wait for Chrome's Address bar row, and for its Top and Bottom. */
+const ADDRESS_BAR_MS = 15_000
+
 /** Between two looks at a list, or at a setting, that may still be changing. */
 const LOOK_AGAIN_MS = 300
 /** Slow enough for a drag of half the list not to fling it. */
@@ -135,9 +142,11 @@ function isOn(node: LayoutNode): boolean {
 
 /**
  * Which of `layouts` the settings screen shows as chosen: the option whose
- * label node, or a node under it, is checked or selected. Undefined when
- * none or more than one reads as chosen, so a screen the rig cannot read
- * is never taken for a layout.
+ * label node, or a node under it, is checked or selected. Chrome marks a
+ * radio button beside the label, so there the label's parent counts too,
+ * unless it holds another option. Undefined when none or more than one
+ * reads as chosen, so a screen the rig cannot read is never taken for a
+ * layout.
  */
 export function chosenLayout(
   root: LayoutNode | LayoutNode[] | undefined,
@@ -145,26 +154,23 @@ export function chosenLayout(
   layouts: ToolbarLayout[]
 ): ToolbarLayout | undefined {
   const nodes = nodesOf(root)
+  const labels = (node: LayoutNode, layout: ToolbarLayout): boolean =>
+    saysOf(node).some(say => labelOf(platform, layout).test(say))
   const chosen = layouts.filter(layout => {
-    const label = labelOf(platform, layout)
-    return nodes.some(
+    const others = layouts.filter(other => other !== layout)
+    const rows = nodes.filter(
       node =>
-        saysOf(node).some(say => label.test(say)) &&
-        (isOn(node) || nodesOf(node.children).some(isOn))
+        labels(node, layout) ||
+        (platform === 'android' &&
+          (node.children ?? []).some(child => labels(child, layout)) &&
+          !nodesOf(node).some(part =>
+            others.some(other => labels(part, other))
+          ))
     )
+    return nodesOf(rows).some(isOn)
   })
   return chosen.length === 1 ? chosen[0] : undefined
 }
-
-const visible = async (
-  m: any,
-  text: string,
-  timeout = 1500
-): Promise<boolean> =>
-  await m.assertVisible({ text, timeout }).then(
-    () => true,
-    () => false
-  )
 
 const sized = (at: Bounds | undefined): at is Bounds =>
   at != null && at.width > 0 && at.height > 0
@@ -237,10 +243,18 @@ function floatingBarTop(
   return tops.length === 0 ? undefined : Math.min(...tops)
 }
 
-/** The screen, and the part of it a Settings list shows between its bars. */
-function windowOf(
-  root: LayoutNode | LayoutNode[] | undefined
-): { screen: Bounds; top: number; foot: number } | undefined {
+/** A list on screen: the part of the screen its rows show in, and its nodes. */
+interface ShownList {
+  screen: Bounds
+  top: number
+  foot: number
+  /** Where across the screen a swipe moves it. */
+  x: number
+  listed: Listed[]
+}
+
+/** The list of an iPhone's Settings page, between the bars over it. */
+function settingsList(root: LayoutNode): ShownList | undefined {
   const nodes = nodesOf(root)
   const screen = nodes.find(node => node.type === 'Application')?.bounds
   if (!sized(screen)) return undefined
@@ -250,7 +264,9 @@ function windowOf(
   return {
     screen,
     top: Math.max(screen.y, ...bars),
-    foot: floatingBarTop(root, screen) ?? screen.y + screen.height
+    foot: floatingBarTop(root, screen) ?? screen.y + screen.height,
+    x: screen.x + screen.width / 2,
+    listed: listedIn(root)
   }
 }
 
@@ -267,8 +283,12 @@ function labelsShown(listed: Listed[], top: number, foot: number): string {
   return named(labels.slice(0, 30), 'no label')
 }
 
+/** A list that ended without what was looked for in it. */
+class ListEnded extends Error {}
+
 /**
- * Scrolls a Settings list until what `pick` finds is wholly on screen, clear
+ * Scrolls a list, an iPhone's Settings page unless `listOf` finds another,
+ * until what `pick` finds is wholly on screen, clear
  * of the bars over the list, and in the same place in two looks running, so
  * a tap does not land on a list still moving. Returns that place and the
  * tree it was read from. Fails at the budget, or once two swipes running
@@ -279,7 +299,8 @@ export async function bringOnScreen(
   what: string,
   pick: (listed: Listed[]) => Listed[],
   budgetMs: number,
-  clock: Clock = REAL_CLOCK
+  clock: Clock = REAL_CLOCK,
+  listOf: (tree: LayoutNode) => ShownList | undefined = settingsList
 ): Promise<{ place: Bounds; tree: LayoutNode }> {
   const until = clock.now() + budgetMs
   let last: Bounds | undefined
@@ -289,13 +310,13 @@ export async function bringOnScreen(
   let shown = 'no screen'
   while (clock.now() < until) {
     const tree = (await m.hierarchy()) as LayoutNode
-    const window = windowOf(tree)
-    if (window == null) {
+    const list = listOf(tree)
+    if (list == null) {
+      shown = onScreen(tree)
       await clock.pause(LOOK_AGAIN_MS)
       continue
     }
-    const { screen, top, foot } = window
-    const listed = listedIn(tree)
+    const { screen, top, foot, x, listed } = list
     shown = labelsShown(listed, top, foot)
     const found = pick(listed)
     const at = found.find(
@@ -314,7 +335,7 @@ export async function bringOnScreen(
     )
     unmoved = now === before ? unmoved + 1 : 0
     if (unmoved === 2)
-      throw new Error(
+      throw new ListEnded(
         `${what} is not in the list: it ended after ${swipes} swipes, showing ${shown}`
       )
     before = now
@@ -325,8 +346,9 @@ export async function bringOnScreen(
       top + half * (above ? 1.5 : 0.5),
       screen
     )
+    const across = Math.round(((x - screen.x) / screen.width) * 100)
     const point = (y: number): string =>
-      `50%,${(((y - screen.y) / screen.height) * 100).toFixed(1)}%`
+      `${across}%,${(((y - screen.y) / screen.height) * 100).toFixed(1)}%`
     await m.swipe({ start: point(start), end: point(end), duration: DRAG_MS })
     swipes++
   }
@@ -430,30 +452,280 @@ export function optionPlace(
   )
 }
 
-/** Chrome's menu > Settings > Address bar. */
-async function openChromeAddressBar(m: any): Promise<void> {
-  await m.launchApp({ appId: 'com.android.chrome', stopApp: false })
-  await m.tapOn({ id: '.*menu_button', timeout: 10000 })
-  await m.tapOn({ text: 'Settings' })
-  const found: boolean = await m
-    .scrollUntilVisible({
-      element: { text: 'Address bar' },
-      direction: 'DOWN',
-      timeout: 15000
-    })
-    .then(
-      () => true,
-      () => false
+/** Whether a node has the Android resource id `name`, whichever app's it is. */
+const hasId = (node: LayoutNode, ...names: string[]): boolean =>
+  names.includes(node.id?.split('/').at(-1) ?? '')
+
+/** The app whose resource ids a node carries. */
+const appOf = (node: LayoutNode): string | undefined =>
+  /^([\w.]+):id\//.exec(node.id ?? '')?.[1]
+
+/** An Android tree's windows: Chrome's, its menu's, the system bars, an edge panel. */
+function androidWindows(root: LayoutNode): LayoutNode[] {
+  return sized(root.bounds)
+    ? [root]
+    : (root.children ?? []).flatMap(androidWindows)
+}
+
+/** An Android screen, and the system's status and navigation bars on it. */
+function screenAndBars(root: LayoutNode): {
+  screen: Bounds
+  bars: LayoutNode[]
+} {
+  const windows = androidWindows(root)
+  const places = windows.map(({ bounds }) => bounds).filter(sized)
+  const screen: Bounds = {
+    x: 0,
+    y: 0,
+    width: Math.max(0, ...places.map(at => at.x + at.width)),
+    height: Math.max(0, ...places.map(at => at.y + at.height))
+  }
+  return {
+    screen,
+    // A taller window of the system's is the notification shade.
+    bars: windows.filter(
+      window =>
+        (window.bounds?.height ?? 0) < screen.height / 4 &&
+        nodesOf(window).some(node => appOf(node) === 'com.android.systemui')
     )
-  if (!found)
+  }
+}
+
+/** The windows that hold no other app's ids. A menu's may hold none at all. */
+function chromeWindows(root: LayoutNode): LayoutNode[] {
+  return androidWindows(root).filter(window =>
+    nodesOf(window).every(node =>
+      [undefined, 'android', 'com.android.chrome'].includes(appOf(node))
+    )
+  )
+}
+
+/** The labels on an Android screen, without the system bars', for a failure to name. */
+function onScreen(root: LayoutNode): string {
+  const { bars } = screenAndBars(root)
+  return labelsShown(
+    androidWindows(root)
+      .filter(window => !bars.includes(window))
+      .flatMap(window => listedIn(window)),
+    -Infinity,
+    Infinity
+  )
+}
+
+/** `node` as a list, clear of the system bars, which can lie over its ends. */
+function androidList(root: LayoutNode, node: LayoutNode): ShownList {
+  const { screen, bars } = screenAndBars(root)
+  const own = node.bounds ?? screen
+  let top = own.y
+  let foot = own.y + own.height
+  for (const { bounds: bar } of bars) {
+    if (bar == null || bar.width < screen.width) continue
+    if (bar.y <= 0) top = Math.max(top, bar.y + bar.height)
+    else foot = Math.min(foot, bar.y)
+  }
+  return { screen, top, foot, x: own.x + own.width / 2, listed: listedIn(node) }
+}
+
+/**
+ * Items of Chrome's menu that neither its toolbar nor its settings show, so
+ * two of them together are the menu.
+ */
+const MENU_ITEM =
+  /^(New tab|New Incognito tab|History|Bookmarks|Recent tabs|Find in page|Desktop site|Help (&|and) feedback)$/i
+
+/** The nodes of Chrome's own controls, without the web page and the toolbar. */
+function besidePage(node: LayoutNode): LayoutNode[] {
+  if (hasId(node, 'compositor_view_holder', 'control_container')) return []
+  return [node, ...(node.children ?? []).flatMap(besidePage)]
+}
+
+/**
+ * The list of Chrome's open menu, or undefined while the menu is shut. The
+ * ids are the ones Chrome publishes, not yet seen on a phone, so a menu
+ * under other ids is known by the items it shows.
+ */
+function menuList(root: LayoutNode): ShownList | undefined {
+  for (const window of chromeWindows(root)) {
+    const nodes = besidePage(window)
+    const list = nodes.find(
+      node => hasId(node, 'app_menu_list') && sized(node.bounds)
+    )
+    if (list != null) return androidList(root, list)
+    const items = nodes.filter(
+      node =>
+        (node.text ?? '') !== '' &&
+        (hasId(node, 'menu_item_text') || MENU_ITEM.test(node.text ?? ''))
+    )
+    if (new Set(items.map(node => node.text)).size < 2) continue
+    // The innermost node that holds them all; a parent comes before its children.
+    const holder = nodes
+      .filter(node => {
+        const held = new Set(nodesOf(node))
+        return sized(node.bounds) && items.every(item => held.has(item))
+      })
+      .at(-1)
+    if (holder != null) return androidList(root, holder)
+  }
+  return undefined
+}
+
+const menuButton = (root: LayoutNode): Bounds | undefined =>
+  chromeWindows(root)
+    .flatMap(nodesOf)
+    .find(node => hasId(node, 'menu_button') && sized(node.bounds))?.bounds
+
+/**
+ * The list of a page of Chrome's settings, or undefined while a tab or the
+ * menu is still in front, or the page lists nothing yet.
+ */
+function chromeSettingsList(root: LayoutNode): ShownList | undefined {
+  if (menuButton(root) != null || menuList(root) != null) return undefined
+  const windows = chromeWindows(root)
+  const area = ({ bounds: at }: LayoutNode): number =>
+    at == null ? 0 : at.width * at.height
+  const largest = (nodes: LayoutNode[]): LayoutNode | undefined =>
+    [...nodes].sort((a, b) => area(b) - area(a))[0]
+  const page =
+    largest(
+      windows
+        .flatMap(nodesOf)
+        .filter(({ type }) =>
+          /^(RecyclerView|ListView|ScrollView)$/.test(type ?? '')
+        )
+    ) ?? largest(windows)
+  if (page == null) return undefined
+  const list = androidList(root, page)
+  return list.listed.some(({ node }) => (node.text ?? '') !== '')
+    ? list
+    : undefined
+}
+
+/** Looks until `find` finds something or the budget is spent, and gives the last look. */
+async function lookFor<T>(
+  m: any,
+  find: (tree: LayoutNode) => T | undefined,
+  budgetMs: number,
+  clock: Clock
+): Promise<{ found?: T; tree: LayoutNode }> {
+  const until = clock.now() + budgetMs
+  for (;;) {
+    const tree = (await m.hierarchy()) as LayoutNode
+    const found = find(tree)
+    if (found != null || clock.now() >= until) return { found, tree }
+    await clock.pause(LOOK_AGAIN_MS)
+  }
+}
+
+/**
+ * Starts Chrome on a tab, past its first-run questions and any screen over
+ * the tab, and returns its menu button's place.
+ */
+async function openChromeTab(m: any, clock: Clock): Promise<Bounds> {
+  // Started afresh, since Chrome comes back on the settings page a failure
+  // left it on, which has no menu button.
+  await m.launchApp({ appId: 'com.android.chrome', stopApp: true })
+  const look = async (): Promise<{ found?: Bounds; tree: LayoutNode }> =>
+    await lookFor(m, menuButton, CHROME_MENU_MS, clock)
+  let { found, tree } = await look()
+  if (found != null) return found
+  await pastFirstRun(m)
+  ;({ found, tree } = await look())
+  for (let backs = 0; found == null; backs++) {
+    // Back on a first-run screen can close Chrome.
+    if (nodesOf(tree).some(node => hasId(node, 'fre_pager', 'terms_accept')))
+      throw new Error(
+        `Chrome’s first-run questions were not answered, showing ${onScreen(tree)}`
+      )
+    if (backs === 3)
+      throw new Error(
+        `Chrome shows no menu button after going back ${backs} times, showing ${onScreen(tree)}`
+      )
+    await m.back()
+    ;({ found, tree } = await look())
+  }
+  return found
+}
+
+/** Opens Chrome's menu and sees it open. */
+async function openChromeMenu(m: any, clock: Clock): Promise<void> {
+  let button = await openChromeTab(m, clock)
+  const shown: string[] = []
+  for (let tap = 0; tap < 2; tap++) {
+    await tapCentre(m, button)
+    // A tap on an open menu shuts it, so the second waits the budget out.
+    const { found, tree } = await lookFor(m, menuList, CHROME_MENU_MS, clock)
+    if (found != null) return
+    shown.push(onScreen(tree))
+    button = menuButton(tree) ?? button
+  }
+  throw new Error(
+    `Chrome’s menu did not open: after one tap on its button the screen showed ${shown[0]}; after a second, ${shown[1]}`
+  )
+}
+
+/**
+ * Chrome's menu > Settings > Address bar. Returns the tree with its Top and
+ * Bottom choices on screen.
+ */
+async function openChromeAddressBar(m: any, clock: Clock): Promise<LayoutNode> {
+  await openChromeMenu(m, clock)
+  const labelled =
+    (name: string) =>
+    (listed: Listed[]): Listed[] =>
+      listed.filter(({ node }) => saysOf(node).includes(name))
+  const settings = await bringOnScreen(
+    m,
+    'Chrome’s menu opened, but its Settings item',
+    labelled('Settings'),
+    CHROME_MENU_MS,
+    clock,
+    menuList
+  )
+  await tapCentre(m, settings.place)
+  const { place: row } = await bringOnScreen(
+    m,
+    'Chrome’s Address bar setting',
+    labelled('Address bar'),
+    ADDRESS_BAR_MS,
+    clock,
+    chromeSettingsList
+  ).catch((error: unknown) => {
+    if (!(error instanceof ListEnded)) throw error
     throw new BlockedError(
-      'this phone’s Chrome has no Address bar setting, so its toolbar cannot be put at the bottom'
+      `this phone’s Chrome has no Address bar setting, so its toolbar cannot be put at the bottom: ${error.message}`
     )
-  await m.tapOn({ text: 'Address bar' })
-  if (!(await visible(m, '(?i)(Top|Bottom)( address bar)?', 10000)))
-    throw new BlockedError(
-      'this phone’s Chrome shows no Top or Bottom choice under Address bar'
+  })
+  await tapCentre(m, row)
+
+  // Both choices, in the same place in two looks: the page slides in.
+  let last: Bounds[] = []
+  const { found, tree } = await lookFor(
+    m,
+    look => {
+      const choices = (['top', 'bottom'] as const)
+        .map(layout => optionPlace(look, 'android', layout))
+        .filter(sized)
+      const still =
+        choices.length === 2 &&
+        last.length === 2 &&
+        choices.every((at, i) => samePlace(at, last[i]))
+      last = choices
+      return still ? look : undefined
+    },
+    ADDRESS_BAR_MS,
+    clock
+  )
+  if (found != null) return found
+  const unopened = labelled('Address bar')(
+    chromeSettingsList(tree)?.listed ?? []
+  ).some(({ place }) => samePlace(place, row))
+  if (unopened || last.length === 2)
+    throw new Error(
+      `Chrome’s Address bar setting did not open and come to rest, showing ${onScreen(tree)}`
     )
+  throw new BlockedError(
+    `this phone’s Chrome shows no Top and Bottom choice under Address bar, showing ${onScreen(tree)}`
+  )
 }
 
 /**
@@ -528,6 +800,22 @@ async function lookAtSetting(
 /** Saves a file of the run's evidence, by name. */
 export type SaveEvidence = (name: string, data: string | Buffer) => void
 
+/** Saves what the phone shows, as `<name>.json` and `<name>.png`, and `raw` as `<name>.xml`. */
+async function saveScreen(
+  m: any,
+  name: string,
+  evidence: SaveEvidence,
+  raw?: string
+): Promise<void> {
+  try {
+    if (raw != null) evidence(`${name}.xml`, raw)
+    evidence(`${name}.json`, JSON.stringify(await m.hierarchy(), null, 2))
+    evidence(`${name}.png`, Buffer.from(await m.screenshot()))
+  } catch {
+    // The failure to report is the one being recorded, not its evidence's.
+  }
+}
+
 /** The failure of a look that shows no one layout as chosen, with what it saw saved. */
 async function unreadSetting(
   m: any,
@@ -536,14 +824,7 @@ async function unreadSetting(
   name: string,
   evidence: SaveEvidence | undefined
 ): Promise<Error> {
-  if (evidence != null)
-    try {
-      if (look.raw != null) evidence(`${name}.xml`, look.raw)
-      evidence(`${name}.json`, JSON.stringify(await m.hierarchy(), null, 2))
-      evidence(`${name}.png`, Buffer.from(await m.screenshot()))
-    } catch {
-      // The failure to report is the setting's, not its evidence's.
-    }
+  if (evidence != null) await saveScreen(m, name, evidence, look.raw)
   return new Error(
     `could not read which toolbar layout the ${platform === 'ios' ? 'Safari Tabs' : 'Chrome Address bar'} setting has chosen from the phone’s ${look.source}: ${look.options}`
   )
@@ -573,12 +854,10 @@ export async function setToolbarLayout(
   const { onFound, evidence, clock = REAL_CLOCK } = options
   if (platform === 'android' && layout === 'compact')
     throw new Error('Chrome on Android has no compact toolbar layout')
-  let tree: LayoutNode
-  if (platform === 'ios') tree = await openSafariTabs(m, clock)
-  else {
-    await openChromeAddressBar(m)
-    tree = (await m.hierarchy()) as LayoutNode
-  }
+  const tree =
+    platform === 'ios'
+      ? await openSafariTabs(m, clock)
+      : await openChromeAddressBar(m, clock)
   const unread = `toolbar-unread-${layout}`
   const first = await lookAtSetting(m, platform, { tree })
   const found = first.chosen
@@ -612,8 +891,8 @@ export async function setToolbarLayout(
  * be put back fails the run.
  *
  * Saves `toolbar-original.json` and `settings-before.png` before the first
- * tap, and `settings-after.png` once the phone's own layout reads as chosen
- * again.
+ * tap, `toolbar-failed.json` and `.png` when a layout fails, before its own
+ * is put back, and `settings-after.png` once that reads as chosen again.
  */
 export async function eachToolbarLayout(
   m: any,
@@ -655,6 +934,8 @@ export async function eachToolbarLayout(
     }
   } catch (error) {
     failures.push(error)
+    // The runner looks at the phone only after the layout is put back.
+    await saveScreen(m, 'toolbar-failed', evidence)
   }
   if (original != null) {
     const own: ToolbarLayout = original
