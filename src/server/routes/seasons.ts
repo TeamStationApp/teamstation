@@ -1,12 +1,7 @@
 import { type Request, Router } from 'express'
 import type { Kysely } from 'kysely'
 
-import {
-  badRequest,
-  conflict,
-  notFound,
-  unauthorized
-} from '../../common/errors'
+import { badRequest, notFound, unauthorized } from '../../common/errors'
 import { asRetryKey } from '../../common/groupCreation'
 import {
   asAddSeasonPlayer,
@@ -27,11 +22,11 @@ import { withAsync } from '../middleware/withErrors'
 import {
   enrollInSeason,
   inSeason,
-  removeFromSeason,
   requireInSeason,
   seasonOfferOf,
   seasonPlayer,
-  seasonPlayerPage
+  seasonPlayerPage,
+  takeOutOfSeason
 } from '../seasons/players'
 import {
   copyDivisions,
@@ -311,11 +306,8 @@ export function seasonRoutes(
       const userId = String(req.params.userId)
       await atomic(db, async trx => {
         await lockKeysShared(trx, ['creation:parent-graph'])
-        await lockPlayerEdits(trx)
         await requireSeasonAdmin(trx, actor, seasonId)
-        if (await removeFromSeason(trx, seasonId, userId)) return
-        if ((await inSeason(trx, seasonId, [userId])).has(userId))
-          throw conflict('Remove them from their team instead')
+        await takeOutOfSeason(trx, seasonId, userId)
       })
       res.status(204).end()
     })
