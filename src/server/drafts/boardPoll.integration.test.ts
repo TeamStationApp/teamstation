@@ -178,7 +178,7 @@ describe('polling a draft’s board', function () {
     expect((await whole(coach, mine.token)).players).length(2)
   })
 
-  it('reads the board again after a rating, an inclusion, a pick here and a pick in another draft', async () => {
+  it('reads the board again after a rating, an inclusion, a league age cutoff, a pick here and a pick in another draft', async () => {
     const pick = async (draft: string, playerId: string): Promise<void> => {
       await confirmPick(w.db, w.admin, w.league, draft, {
         version: await versionOf(draft),
@@ -210,6 +210,15 @@ describe('polling a draft’s board', function () {
               included: false,
               version: 1
             })
+            .execute()
+      ],
+      [
+        'cutoff',
+        async () =>
+          await w.db
+            .updateTable('leagues')
+            .set({ league_age_cutoff: '2027-08-31' })
+            .where('id', '=', w.league)
             .execute()
       ],
       [
