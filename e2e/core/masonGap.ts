@@ -68,6 +68,12 @@ export const FRAME_SCRIPT_GAP = masonGap(
   'mason#118: no Mason step runs a script inside a cross-origin frame'
 )
 
+/** A browser's renderer and heap memory (CDP `SystemInfo`, `Performance`), for the Chrome memory sampler. */
+export const CHROME_MEMORY_GAP = masonGap(
+  'browser-memory',
+  "no Mason step reads a browser's renderer and heap memory"
+)
+
 /**
  * The session's puppeteer page, for a read Mason cannot serve yet. A mesh
  * browser has none: its getter throws a `BlockedError`

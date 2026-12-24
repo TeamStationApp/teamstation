@@ -157,7 +157,9 @@ export function here(web: FakeWeb): FakeWeb {
     ...web,
     web: {
       ...web.web,
-      evaluate: async (fn, ...args) => await run(fn, args),
+      // Its specs send functions only: a string expression is masonPage's own case.
+      evaluate: (async (fn: (...args: any[]) => any, ...args: unknown[]) =>
+        await run(fn, args)) as FakeWeb['web']['evaluate'],
       waitFor: async (fn, _options, ...args) => {
         const value = await run(fn, args)
         const truthy = Boolean(value)
