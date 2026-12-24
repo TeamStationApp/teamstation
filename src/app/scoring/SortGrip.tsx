@@ -3,12 +3,11 @@ import { View } from 'react-native'
 import Animated, {
   ReduceMotion,
   useAnimatedStyle,
-  useSharedValue,
-  withTiming
+  useSharedValue
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
-import { EASE_OUT } from '../components/presenceMotion'
+import { EASE_OUT, withFirstFrameTiming } from '../components/presenceMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { RosterGrip } from './RosterDrag'
 
@@ -51,7 +50,10 @@ export function SortGrip({
       if (!shown) setDrawn(false)
       return
     }
-    progress.value = withTiming(
+    // From the frame that first draws it: the change to or from Sort draws
+    // every row again, and an ease timed from the render would be nearly over
+    // by then, and be seen as a jump.
+    progress.value = withFirstFrameTiming(
       target,
       {
         duration: shown ? SHOW_MS : HIDE_MS,
@@ -59,6 +61,7 @@ export function SortGrip({
         reduceMotion: ReduceMotion.Never
       },
       finished => {
+        'worklet'
         if (finished === true && !shown) scheduleOnRN(setDrawn, false)
       }
     )
