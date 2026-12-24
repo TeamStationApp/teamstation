@@ -390,6 +390,65 @@ describe("team management's player rows", () => {
     expect(opened).deep.equals(['add canonical', 'create canonical'])
   })
 
+  it('keeps every row and its chevron while a save runs, and opens none until it ends', async () => {
+    const f = fixture()
+    f.controls.roster = true
+    const saved = f.client.updateGroup.bind(f.client)
+    let finish: (() => void) | undefined
+    f.client.updateGroup = async (ref, body) => {
+      await new Promise<void>(resolve => {
+        finish = resolve
+      })
+      return await saved(ref, body)
+    }
+    const opened: string[] = []
+    const open = (row: string) => () => {
+      opened.push(row)
+    }
+    await mount(
+      <GroupSettingsScreen
+        client={f.client}
+        groupRef={{ kind: 'team', id: 'canonical' }}
+        onAddPeople={open('people')}
+        onInvites={open('invites')}
+        onAddPlayer={open('add')}
+        onCreatePlayer={open('create')}
+      />
+    )
+    await settle()
+    const titles = [
+      'Add Person to Team',
+      'Create Invite Link',
+      'Add Player',
+      'Create Player'
+    ]
+    /** Each row that is a button: whether it has its chevron, and is locked. */
+    const rows = (): Array<[boolean, boolean] | undefined> =>
+      titles.map(title => {
+        const row = find(title)
+        return row == null
+          ? undefined
+          : [
+              (row.textContent ?? '').includes('chevron_right'),
+              row.getAttribute('aria-disabled') === 'true'
+            ]
+      })
+    expect(rows()).deep.equals(titles.map(() => [true, false]))
+    await fill('Name', 'Wrens')
+    await press('Save name')
+    expect(rows()).deep.equals(titles.map(() => [true, true]))
+    for (const title of titles) await press(title)
+    expect(opened).deep.equals([])
+    await act(async () => {
+      finish!()
+    })
+    await settle()
+    expect(text()).includes('Name saved')
+    expect(rows()).deep.equals(titles.map(() => [true, false]))
+    for (const title of titles) await press(title)
+    expect(opened).deep.equals(['people', 'invites', 'add', 'create'])
+  })
+
   it('shows a roster manager who is not an administrator only the two player rows', async () => {
     const f = fixture()
     f.controls.allowed = false
