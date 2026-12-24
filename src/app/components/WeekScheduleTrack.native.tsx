@@ -129,16 +129,33 @@ export const WeekScheduleTrack = React.memo(function WeekScheduleTrack({
   )
 })
 
+/** How far a held finger may stir, in points, before it drags: a snap. */
+const STIR = 4
+
+/**
+ * More than a finger can drift, in points, before the hold: past 8 on
+ * Android and 10 on iOS the pan fails.
+ */
+const DRIFT = 12
+
+/** Where a pan event is; with more fingers down, their average. */
+export interface TrackTouch {
+  /** Points down the track. */
+  y: number
+  /** Points down the window. */
+  absoluteY: number
+  /** None, on iOS, once the last finger has lifted. */
+  numberOfPointers: number
+}
+
 /** The pan's callbacks, as the track gives them to `usePanGesture`. */
 export interface TrackPan {
-  onBegin: (event: {
-    handlerTag: number
-    y: number
-    pointerType: PointerType
-  }) => void
-  onActivate: () => void
-  onUpdate: (event: { translationY: number }) => void
-  onDeactivate: () => void
+  onBegin: (
+    event: TrackTouch & { handlerTag: number; pointerType: PointerType }
+  ) => void
+  onActivate: (event: TrackTouch) => void
+  onUpdate: (event: TrackTouch) => void
+  onDeactivate: (event: TrackTouch & { canceled: boolean }) => void
   onFinalize: () => void
 }
 
@@ -148,6 +165,14 @@ export interface TrackPan {
  * fails the pan through `fail`, so the scroll view keeps the touch; the
  * hold picks it up with a tick; each snapped change (which the drag's
  * `live` times draw) ticks; the let-go ends the drag once.
+ *
+ * The drag's travel is the finger's own in the window, where the page may
+ * move the track under it, and from the press: on iOS the pan's
+ * `translationY` leaves out the first of it. None of it counts until the
+ * finger leaves where the hold picked the block up, so that a hold and a
+ * let-go change nothing. The let-go's place counts too: a drag quick and
+ * short enough gives no update before it. A finger that joins or leaves
+ * moves the average, and not the drag.
  */
 export function useTrackPan(
   drag: BlockDrag,
@@ -158,34 +183,58 @@ export function useTrackPan(
 ): TrackPan {
   const latest = useRef({ drag, tick, fail })
   latest.current = { drag, tick, fail }
-  return useMemo(
-    () => ({
+  const finger = useRef({ at: 0, numberOfPointers: 1, travel: 0 })
+  // The travel at which the hold picked the block up, until the finger
+  // leaves there.
+  const rest = useRef<number | undefined>(undefined)
+  return useMemo(() => {
+    const travelTo = (at: number, numberOfPointers: number): number => {
+      const last = finger.current
+      const same = numberOfPointers === last.numberOfPointers
+      const travel = same ? last.travel + at - last.at : last.travel
+      finger.current = { at, numberOfPointers, travel }
+      return travel
+    }
+    const follow = (at: number, numberOfPointers: number): void => {
+      const travel = travelTo(at, numberOfPointers)
+      if (rest.current != null) {
+        if (Math.abs(travel - rest.current) < STIR) return
+        rest.current = undefined
+      }
+      if (latest.current.drag.move(travel) != null) latest.current.tick()
+    }
+    return {
       onBegin: event => {
         const pointer =
           event.pointerType === PointerType.MOUSE ||
           event.pointerType === PointerType.STYLUS
         const area = pointer ? POINTER_GRAB : TOUCH_GRAB
+        const { y, absoluteY, numberOfPointers } = event
+        finger.current = { at: absoluteY, numberOfPointers, travel: 0 }
         // Off the block and its grab areas the pan fails now, not at the
         // hold, so a finger that rests there and then moves scrolls.
-        if (!latest.current.drag.press(event.y, area))
+        if (!latest.current.drag.press(y, area))
           latest.current.fail(event.handlerTag)
       },
-      onActivate: () => {
+      onActivate: ({ absoluteY, numberOfPointers }) => {
+        const drift = travelTo(absoluteY, numberOfPointers)
+        // Further is another finger in the first one's place.
+        if (Math.abs(drift) > DRIFT) finger.current.travel = 0
+        rest.current = finger.current.travel
         if (latest.current.drag.begin()) latest.current.tick()
       },
-      onUpdate: event => {
-        if (latest.current.drag.move(event.translationY) != null)
-          latest.current.tick()
+      onUpdate: ({ absoluteY, numberOfPointers }) => {
+        follow(absoluteY, numberOfPointers)
       },
-      onDeactivate: () => {
+      onDeactivate: ({ absoluteY, numberOfPointers, canceled }) => {
+        if (!canceled) follow(absoluteY, Math.max(numberOfPointers, 1))
         latest.current.drag.release()
       },
       onFinalize: () => {
         latest.current.drag.release()
       }
-    }),
-    []
-  )
+    }
+  }, [])
 }
 
 /** The block's props for a screen reader. */

@@ -10,6 +10,7 @@ import type { BlockSpan } from './weekScheduleGeometry'
 import {
   blockAccessibility,
   type TrackPan,
+  type TrackTouch,
   useTrackPan,
   WeekScheduleTrack
 } from './WeekScheduleTrack.native'
@@ -87,22 +88,44 @@ const finger = PointerType.TOUCH
 /** The pan's handler tag in these tests. */
 const TAG = 7
 
-/** A 250 ms hold at `y`, then the pan's travels, then the let-go. */
+/** Points down the window at which the track begins. */
+const TRACK_TOP = 300
+
+/** Fingers `y` points down the track, on average. */
+const touch = (y: number, numberOfPointers = 1): TrackTouch => ({
+  y,
+  absoluteY: TRACK_TOP + y,
+  numberOfPointers
+})
+
+/** One finger's press `y` points down the track. */
+const press = (y: number): TrackTouch & { pointerType: PointerType } => ({
+  ...touch(y),
+  pointerType: finger
+})
+
+/** The let-go of the last finger, `y` points down the track, as iOS gives it. */
+const letGo = (
+  y: number,
+  canceled = false
+): TrackTouch & { canceled: boolean } => ({ ...touch(y, 0), canceled })
+
+/** A 250 ms hold at `y`, the finger's travels from there, then the let-go. */
 async function holdAndDrag(
   y: number,
   travels: number[],
   pointerType = finger
 ): Promise<void> {
   await act(async () => {
-    pan.onBegin({ handlerTag: TAG, y, pointerType })
-    pan.onActivate()
+    pan.onBegin({ handlerTag: TAG, ...touch(y), pointerType })
+    pan.onActivate(touch(y))
   })
-  for (const translationY of travels)
+  for (const travel of travels)
     await act(async () => {
-      pan.onUpdate({ translationY })
+      pan.onUpdate(touch(y + travel))
     })
   await act(async () => {
-    pan.onDeactivate()
+    pan.onDeactivate(letGo(y + (travels.at(-1) ?? 0)))
     pan.onFinalize()
   })
 }
@@ -132,6 +155,92 @@ describe('the week’s track on a phone', () => {
     ])
   })
 
+  it('lands an end at the finger, wherever on its grab area it was pressed', async () => {
+    // Midnight's end dragged up seven hours, its first update already most
+    // of the way: every point of the finger's travel counts.
+    for (const off of [-11, -2, 0]) {
+      const told = heard()
+      await render(<PanHost heard={told} start="00:00" end="24:00" />)
+      await holdAndDrag(at('24:00') + off, [-96, -7 * 16])
+      expect(told.ends).deep.equals([['00:00', '17:00']])
+      await unmount()
+    }
+  })
+
+  it('counts the let-go, the only word of a drag quick and short', async () => {
+    // Android still counts the finger that lifts; iOS does not.
+    for (const numberOfPointers of [0, 1]) {
+      const told = heard()
+      await render(<PanHost heard={told} />)
+      const from = at('17:00')
+      await act(async () => {
+        pan.onBegin({ ...press(from), handlerTag: TAG })
+        pan.onActivate(touch(from))
+        pan.onDeactivate({ ...letGo(from - 16), numberOfPointers })
+        pan.onFinalize()
+      })
+      expect(told.moves).deep.equals([['09:00', '16:00']])
+      expect(told.ends).deep.equals([['09:00', '16:00']])
+      expect(told.ticks).equals(2)
+      await unmount()
+    }
+  })
+
+  it('leaves out the place of a drag the system cancels, or of two fingers lifted at once', async () => {
+    for (const fingers of [1, 2]) {
+      const told = heard()
+      await render(<PanHost heard={told} />)
+      const from = at('17:00')
+      await act(async () => {
+        pan.onBegin({ ...press(from), handlerTag: TAG })
+        pan.onActivate(touch(from))
+        pan.onUpdate(touch(from + 16))
+      })
+      await act(async () => {
+        if (fingers === 2) pan.onUpdate(touch(from - 34, 2))
+        pan.onDeactivate(letGo(from + 64, fingers === 1))
+        pan.onFinalize()
+      })
+      expect(told.moves).deep.equals([['09:00', '18:00']])
+      expect(told.ends).deep.equals([['09:00', '18:00']])
+      await unmount()
+    }
+  })
+
+  it('stays put as a second finger joins and leaves, and drags on', async () => {
+    const told = heard()
+    await render(<PanHost heard={told} />)
+    const from = at('17:00')
+    await act(async () => {
+      pan.onBegin({ ...press(from), handlerTag: TAG })
+      pan.onActivate(touch(from))
+    })
+    const update = async (
+      y: number,
+      numberOfPointers: number
+    ): Promise<void> => {
+      await act(async () => {
+        pan.onUpdate(touch(y, numberOfPointers))
+      })
+    }
+    await update(from + 16, 1)
+    expect(told.moves).deep.equals([['09:00', '18:00']])
+    // Another finger 100 points up: the average is 50 points up.
+    await update(from - 34, 2)
+    expect(told.moves.length).equals(1)
+    // Both move down an hour together.
+    await update(from - 18, 2)
+    expect(told.moves.at(-1)).deep.equals(['09:00', '19:00'])
+    await update(from + 32, 1)
+    expect(told.moves.length).equals(2)
+    await update(from + 16, 1)
+    await act(async () => {
+      pan.onDeactivate(letGo(from + 16))
+      pan.onFinalize()
+    })
+    expect(told.ends).deep.equals([['09:00', '18:00']])
+  })
+
   it('ticks once for a drag that stays within one snap', async () => {
     const told = heard()
     await render(<PanHost heard={told} />)
@@ -143,12 +252,128 @@ describe('the week’s track on a phone', () => {
     expect(told.cancels).equals(1)
   })
 
+  it('changes nothing for a finger that stirs as it holds and is let go', async () => {
+    // How far it drifts during the hold, and rolls as it lifts.
+    for (const [settles, rolls] of [
+      [0, 3],
+      [4, -1],
+      [3, 2],
+      [9, 2],
+      [-9, -3]
+    ]) {
+      const told = heard()
+      await render(<PanHost heard={told} />)
+      const from = at('17:00')
+      await act(async () => {
+        pan.onBegin({ ...press(from), handlerTag: TAG })
+        pan.onActivate(touch(from + settles))
+        // As iOS sends in the call that activates it.
+        pan.onUpdate(touch(from + settles))
+      })
+      await act(async () => {
+        pan.onUpdate(touch(from + settles + rolls / 2))
+        pan.onDeactivate(letGo(from + settles + rolls))
+        pan.onFinalize()
+      })
+      expect(told.moves).deep.equals([])
+      expect(told.ends).deep.equals([])
+      expect(told.cancels).equals(1)
+      expect(told.ticks).equals(1)
+      await unmount()
+    }
+  })
+
+  it('lands an end at a finger that stirred before it dragged', async () => {
+    const told = heard()
+    await render(<PanHost heard={told} />)
+    const from = at('17:00')
+    await act(async () => {
+      pan.onBegin({ ...press(from), handlerTag: TAG })
+      pan.onActivate(touch(from + 4))
+      pan.onUpdate(touch(from + 32))
+      pan.onDeactivate(letGo(from + 32))
+      pan.onFinalize()
+    })
+    expect(told.ends).deep.equals([['09:00', '19:00']])
+  })
+
+  it('follows a short drag after a hold that drifted', async () => {
+    const told = heard()
+    await render(<PanHost heard={told} />)
+    const from = at('17:00')
+    await act(async () => {
+      pan.onBegin({ ...press(from), handlerTag: TAG })
+      pan.onActivate(touch(from + 8))
+      pan.onUpdate(touch(from + 16))
+    })
+    expect(told.moves).deep.equals([['09:00', '18:00']])
+    await act(async () => {
+      pan.onUpdate(touch(from + 8))
+      pan.onDeactivate(letGo(from + 8))
+      pan.onFinalize()
+    })
+    expect(told.ends).deep.equals([['09:00', '17:30']])
+  })
+
+  it('drags from where another finger took the first one’s place in the hold', async () => {
+    for (const away of [100, -100]) {
+      const told = heard()
+      await render(<PanHost heard={told} />)
+      const from = at('17:00')
+      await act(async () => {
+        pan.onBegin({ ...press(from), handlerTag: TAG })
+        pan.onActivate(touch(from + away))
+        pan.onUpdate(touch(from + away))
+      })
+      expect(told.moves).deep.equals([])
+      await act(async () => {
+        pan.onUpdate(touch(from + away + 16))
+        pan.onDeactivate(letGo(from + away + 16))
+        pan.onFinalize()
+      })
+      expect(told.ends).deep.equals([['09:00', '18:00']])
+      await unmount()
+    }
+  })
+
+  it('follows a finger back over where it drifted from', async () => {
+    const told = heard()
+    await render(<PanHost heard={told} />)
+    const from = at('17:00')
+    await act(async () => {
+      pan.onBegin({ ...press(from), handlerTag: TAG })
+      pan.onActivate(touch(from + 6))
+      pan.onUpdate(touch(from - 4))
+      pan.onDeactivate(letGo(from - 4))
+      pan.onFinalize()
+    })
+    expect(told.ends).deep.equals([['09:00', '16:45']])
+  })
+
+  it('keeps its times under a still finger as the page moves the track', async () => {
+    const told = heard()
+    await render(<PanHost heard={told} />)
+    const from = at('17:00')
+    await act(async () => {
+      pan.onBegin({ ...press(from), handlerTag: TAG })
+      pan.onActivate(touch(from))
+      pan.onUpdate(touch(from + 16))
+      // The track slides 51 points down, the finger where it was.
+      const moved = { ...touch(from + 16), y: from + 16 - 51 }
+      pan.onUpdate(moved)
+      pan.onDeactivate({ ...moved, numberOfPointers: 0, canceled: false })
+      pan.onFinalize()
+    })
+    expect(told.moves).deep.equals([['09:00', '18:00']])
+    expect(told.ends).deep.equals([['09:00', '18:00']])
+  })
+
   it('does nothing for a swipe that moves before the hold', async () => {
     const told = heard()
     await render(<PanHost heard={told} />)
     // The pan fails before it activates: it begins and finalizes only.
     await act(async () => {
-      pan.onBegin({ handlerTag: TAG, y: at('12:00'), pointerType: finger })
+      pan.onBegin({ ...press(at('12:00')), handlerTag: TAG })
       pan.onFinalize()
     })
     // On the block's middle, the press itself fails nothing.
@@ -162,7 +387,7 @@ describe('the week’s track on a phone', () => {
     })
     // Nor is that press picked up by a later activation.
     await act(async () => {
-      pan.onActivate()
+      pan.onActivate(touch(at('12:00')))
     })
     expect(told.starts).equals(0)
   })
@@ -172,14 +397,14 @@ describe('the week’s track on a phone', () => {
     await render(<PanHost heard={told} />)
     // 8 AM is 16 points above the 9:00 AM top: past a finger's 12.
     await act(async () => {
-      pan.onBegin({ handlerTag: 3, y: at('08:00'), pointerType: finger })
+      pan.onBegin({ ...press(at('08:00')), handlerTag: 3 })
       pan.onFinalize()
     })
     // 7 points under the 5:00 PM end is past a mouse's 6.
     await act(async () => {
       pan.onBegin({
+        ...press(at('17:00') + 7),
         handlerTag: 4,
-        y: at('17:00') + 7,
         pointerType: PointerType.MOUSE
       })
       pan.onFinalize()
@@ -230,16 +455,16 @@ describe('the week’s track on a phone', () => {
     const told = heard()
     await render(<PanHost heard={told} />)
     await act(async () => {
-      pan.onBegin({ handlerTag: TAG, y: at('12:00'), pointerType: finger })
-      pan.onActivate()
-      pan.onUpdate({ translationY: 16 })
+      pan.onBegin({ ...press(at('12:00')), handlerTag: TAG })
+      pan.onActivate(touch(at('12:00')))
+      pan.onUpdate(touch(at('13:00')))
     })
     await rerender(<PanHost heard={told} disabled />)
     // A cancel, not a let-go: the day just turned off is not put back.
     expect(told.cancels).equals(1)
     expect(told.ends).deep.equals([])
     await act(async () => {
-      pan.onDeactivate()
+      pan.onDeactivate(letGo(at('13:00')))
       pan.onFinalize()
     })
     expect(told.ends).deep.equals([])
