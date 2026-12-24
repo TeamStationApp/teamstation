@@ -14,6 +14,7 @@ import {
   leagueDraftClient
 } from '../../common/leagueDraftClient'
 import type { DraftBoard } from '../../common/leagueDrafts'
+import type { SeasonPage } from '../../common/seasons'
 import { fieldExample } from '../../test/assessmentExamples'
 import {
   button,
@@ -58,8 +59,7 @@ function board(): DraftBoard {
     id: 'draft',
     name: 'Spring draft',
     leagueId: 'league',
-    divisionId: 'division',
-    divisionName: 'Spring',
+    season: { id: 'season', name: 'Spring' },
     canAdmin: true,
     state: 'live',
     version: 3,
@@ -398,7 +398,7 @@ describe('league draft screens', () => {
   })
   it('saves the league-wide cutoff from an admin draft and reloads the board', async () => {
     const b = board()
-    b.divisionYear = 2031
+    b.seasonYear = 2031
     b.leagueAgeCutoff = null
     let reads = 0
     const writes: unknown[] = []
@@ -1293,6 +1293,21 @@ describe('league draft screens', () => {
   })
 })
 
+/** The create dialog's Season row before one is chosen. */
+const CHOOSE_SEASON = 'Season, Choose a season'
+const leagueSeasons = async (): Promise<SeasonPage> => ({
+  seasons: ['Spring', 'Fall'].map(name => ({
+    id: name.toLowerCase(),
+    name,
+    startsOn: '2031-03-01',
+    endsOn: '2031-05-31',
+    timezone: 'UTC',
+    leagueId: 'league',
+    divisions: []
+  })),
+  more: false
+})
+
 describe('draft administration from the league', () => {
   const creator = (
     created: unknown[][],
@@ -1306,12 +1321,7 @@ describe('draft administration from the league', () => {
           return { id: 'draft-new' }
         }
       },
-      group: async () => ({
-        children: [
-          { id: 'spring', name: 'Spring', kind: 'division' },
-          { id: 'fall', name: 'Fall', kind: 'division' }
-        ]
-      })
+      seasons: leagueSeasons
     } as unknown as TeamStationClient
     return (
       <LeagueDraftScreen
@@ -1324,7 +1334,7 @@ describe('draft administration from the league', () => {
       />
     )
   }
-  it('creates a new draft as snake, with no pick order in the dialog and its division list as a page inside it', async () => {
+  it('creates a new draft as snake, with no pick order in the dialog, in a season chosen on a page over it', async () => {
     const created: unknown[][] = []
     close = await mountAssessment(creator(created, []))
     await click('Create draft')
@@ -1333,23 +1343,27 @@ describe('draft administration from the league', () => {
     expect(text()).not.contains('Snake order')
     expect(text()).not.contains('Round robin')
     await changeField('Draft name', 'Fixed draft')
-    await click('Choose division')
-    // The division list replaces the form inside the same dialog, the form
-    // collapsing as the list grows.
+    // A draft needs a season.
+    expect(button('Create').getAttribute('aria-disabled')).eq('true')
+    await click(CHOOSE_SEASON)
     await wait(REDUCED_MS + 80)
-    expect(text()).contains('Spring')
-    expect(document.querySelector('[aria-label="Draft name"]')).eq(null)
-    await click('Back')
+    expect(text()).contains('Fall')
+    const page = document.querySelector('[data-testid="season-choices-cancel"]')
+    await act(async () => {
+      ;(page as HTMLElement).click()
+    })
+    await wait(REDUCED_MS + 80)
+    expect(document.querySelector('[data-testid="season-choices"]')).eq(null)
     expect((field('Draft name') as HTMLInputElement).value).eq('Fixed draft')
-    await click('Choose division')
+    await click(CHOOSE_SEASON)
     await click('Spring')
-    expect(button('Spring')).not.eq(null)
+    expect(button('Season, Spring')).not.eq(null)
     await click('Create')
     expect(created.map(args => args.slice(2))).deep.eq([
       ['Fixed draft', 'spring', 'snake']
     ])
   })
-  it('creates a named draft in the selected division and navigates to the saved record', async () => {
+  it('creates a named draft in the selected season and navigates to the saved record', async () => {
     const created: unknown[][] = []
     const opened: string[] = []
     const client = {
@@ -1360,12 +1374,7 @@ describe('draft administration from the league', () => {
           return { id: 'draft-new' }
         }
       },
-      group: async () => ({
-        children: [
-          { id: 'spring', name: 'Spring', kind: 'division' },
-          { id: 'fall', name: 'Fall', kind: 'division' }
-        ]
-      })
+      seasons: leagueSeasons
     } as unknown as TeamStationClient
     close = await mountAssessment(
       <LeagueDraftScreen
@@ -1378,11 +1387,10 @@ describe('draft administration from the league', () => {
       />
     )
     await click('Create draft')
-    // A gap between the name and the division, and above Create.
-    expect(stackGap(field('Draft name'), button('Choose division'))).eq('16px')
+    // A gap above Create.
     expect(stackGap(field('Draft name'), button('Create'))).eq('16px')
     await changeField('Draft name', 'Junior draft')
-    await click('Choose division')
+    await click(CHOOSE_SEASON)
     await click('Spring')
     await click('Create')
     expect(created).length(1)
@@ -2913,7 +2921,7 @@ describe('the Draft3 setup and started board', () => {
   it('numbers the setup steps 1–4 with the cutoff, closes them up to 1–3 without it, and draws Start draft last', async () => {
     const b = board()
     b.state = 'setup'
-    b.divisionYear = 2031
+    b.seasonYear = 2031
     b.leagueAgeCutoff = null
     close = await mountAssessment(screen(reading(b)))
     expectInOrder(
@@ -2940,7 +2948,7 @@ describe('the Draft3 setup and started board', () => {
     await close()
     const bare = board()
     bare.state = 'setup'
-    delete bare.divisionYear
+    delete bare.seasonYear
     close = await mountAssessment(screen(reading(bare)))
     expect(text()).not.contains('league age cutoff')
     expectInOrder(
@@ -3343,7 +3351,7 @@ describe('the Draft3 setup and started board', () => {
 
   it('puts Draft settings at the bottom of a started draft, with the commands and their icons above the pool', async () => {
     const b = live()
-    b.divisionYear = 2031
+    b.seasonYear = 2031
     b.leagueAgeCutoff = '2031-08-31'
     b.picks = [
       {
@@ -3702,7 +3710,7 @@ describe('the draft eases each change on the UI thread (M5)', () => {
     for (const year of [2031, undefined]) {
       const b = board()
       b.state = 'setup'
-      b.divisionYear = year
+      b.seasonYear = year
       close = await mountAssessment(screen(reading(b)))
       const step = expanding('draft-cutoff-step').props
       expect(step.open).eq(year != null)

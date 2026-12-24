@@ -6,8 +6,10 @@ import type { AssessmentResults } from '../../common/leagueAssessments'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
+  DEMO_SEASON,
   type GroupFixture,
-  groupFixture
+  groupFixture,
+  seasonOfLeagueA
 } from '../../test/groupFixtures'
 import { runSpoken } from '../users/readerNames'
 import { readDraftSource } from './results'
@@ -23,6 +25,7 @@ describe('an assessment as a live draft source', function () {
 
   beforeEach(async () => {
     f = await groupFixture()
+    await seasonOfLeagueA(f)
   })
   afterEach(async () => {
     await f?.h.close()
@@ -43,7 +46,7 @@ describe('an assessment as a live draft source', function () {
     const create = await f.h.request(
       'POST',
       path,
-      { id: source, name: 'Saturday' },
+      { id: source, seasonId: DEMO_SEASON, name: 'Saturday' },
       101
     )
     expect(create.status).eq(201)

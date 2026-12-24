@@ -31,15 +31,6 @@ export async function lockedDraft(
     .selectAll()
     .where('league_id', '=', leagueId)
     .where('id', '=', id)
-    .where(eb =>
-      eb.exists(
-        eb
-          .selectFrom('divisions')
-          .select('divisions.id')
-          .whereRef('divisions.id', '=', 'league_drafts.division_id')
-          .where('divisions.league_id', '=', leagueId)
-      )
-    )
   const record = await (
     write ? query.forUpdate() : query.forShare()
   ).executeTakeFirst()
@@ -66,7 +57,7 @@ export async function draftTeams(
         .selectFrom('teams')
         .select('id')
         .where('id', '=', anyOf(rows.map(t => t.teamId)))
-        .where(draftTeamEligible(draft.league_id, draft.division_id))
+        .where(draftTeamEligible(draft.league_id, draft.season_id))
         .execute()
     ).map(t => t.id)
   )
@@ -107,7 +98,7 @@ function requireAffiliated(
 ): void {
   if (teams.some(t => !t.affiliated))
     throw conflict(
-      'A participating team has left this league or division. Review the team order.'
+      'A participating team has left this season. Review the team order.'
     )
 }
 

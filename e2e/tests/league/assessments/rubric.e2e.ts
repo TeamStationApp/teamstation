@@ -8,6 +8,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { programSeason } from '../../../rigs/league/programSeason'
 import { insert, newId, stackSql } from '../../../rigs/umpires/seed'
 import { openPath, signedIn, WIDE } from '../../../rigs/umpires/session'
 import { contains } from '../../../rigs/umpires/web'
@@ -35,6 +36,7 @@ async function setupDay(
   await insert(stackSql(ctx), 'league_assessments', {
     id,
     league_id: world.ids.league,
+    season_id: await programSeason(ctx, world),
     name: 'Saturday tryouts',
     state: 'setup',
     rubric: JSON.stringify([

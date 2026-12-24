@@ -134,7 +134,7 @@ export function DraftPublication({
         {publish ? 'Review roster placements' : 'Review family announcements'}
       </UmpireHeading>
       <Text style={s.hint}>
-        {board.name} · {board.divisionName}
+        {board.name} · {board.season.name}
       </Text>
       <Expanding
         testID="draft-publication-error"

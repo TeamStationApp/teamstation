@@ -12,6 +12,7 @@ import {
 } from '../../../rigs/app/pointAtStack'
 import { seedRoom } from '../../../rigs/league/draftRoom'
 import { type Phone, tapRow } from '../../../rigs/league/draftTurn'
+import { inProgramSeason } from '../../../rigs/league/programSeason'
 import {
   insertRows,
   people,
@@ -132,6 +133,7 @@ async function pickAndToggle(ctx: HarnessContext): Promise<void> {
     'draft_players',
     pool.map(user => ({ draft_id: draft, user_id: user }))
   )
+  await inProgramSeason(ctx, world, pool)
   await sql("update league_drafts set state='live' where id=$1", [draft])
 
   const appId = ctx.app('teamstation-android')

@@ -9,7 +9,12 @@ import type {
   RegistrationRow
 } from '../../common/assessmentEnrollment'
 import { userIdOfGumbo } from '../../common/userId'
-import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import {
+  DEMO_SEASON,
+  type GroupFixture,
+  groupFixture,
+  seasonOfLeagueA
+} from '../../test/groupFixtures'
 import { closeInto } from '../admin/people'
 import { runChange } from '../tess/changes'
 import { runTool, type ToolContext } from '../tess/tools'
@@ -68,13 +73,14 @@ describe('reviewing and committing league registrations', function () {
     ).map(p => p.user_id)
   beforeEach(async () => {
     f = await groupFixture()
+    await seasonOfLeagueA(f)
     path = '/leagues/' + f.leagueA + '/assessments'
     expect(
       (
         await f.h.request(
           'POST',
           path,
-          { id: 'registration', name: 'Spring tryout' },
+          { id: 'registration', seasonId: DEMO_SEASON, name: 'Spring tryout' },
           101
         )
       ).status
@@ -565,8 +571,9 @@ describe('reviewing and committing league registrations', function () {
       )
     expect(shownPlayer(spoken)).deep.eq(visible)
 
-    // A former participant is eligible, but the league administrator has no
-    // role on the other league's team to read that player's surname in full.
+    // A former participant is eligible and on none of the league's teams. Its
+    // administrator reads them in full all the same (`adminReadsInFull`); a
+    // tool call for that administrator still does not.
     await f.h.db
       .updateTable('memberships')
       .set({ team_id: f.teamB })
@@ -574,14 +581,19 @@ describe('reviewing and committing league registrations', function () {
       .execute()
     await f.h.db
       .insertInto('assessment_players')
-      .values({ assessment_id: 'registration', user_id: player, number: null })
+      .values({
+        assessment_id: 'registration',
+        user_id: player,
+        number: original.number
+      })
       .execute()
     const limited = await preview(rows)
-    expect(shownPlayer(limited)).deep.eq(visible)
+    const full = ['Tim Raines']
+    expect(shownPlayer(limited)).deep.eq([full, full, [], full, []])
     expect(
-      (await commit('hidden-surname', [commitRow(limited[0], 'match', player)]))
+      (await commit('known-surname', [commitRow(limited[0], 'match', player)]))
         .status
-    ).eq(400)
+    ).eq(200)
   })
   it('preserves numbers and source order, creates pool-only identities, and resolves repeated or stale confirmations', async () => {
     const [found, missing, skip] = await preview([
@@ -782,7 +794,7 @@ describe('reviewing and committing league registrations', function () {
         await f.h.request(
           'POST',
           drafts,
-          { id: 'spring', name: 'Draft', divisionId: f.divisionA },
+          { id: 'spring', name: 'Draft', seasonId: DEMO_SEASON },
           101
         )
       ).status

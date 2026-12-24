@@ -4998,13 +4998,20 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'query',
               schema: { type: 'string' },
               description:
-                'League whose administrator is selecting draft teams. Requires one division in the same league. Returns {items:[{id,name,sources,imageUrl,cityLine,associations}],nextCursor}: each team\u2019s picture, city line and associations as the Search screen shows them.'
+                'League whose administrator is selecting draft teams. Requires `season`, one season of the same league, and lists the teams of all its divisions. Returns {items:[{id,name,sources,imageUrl,cityLine,associations}],nextCursor}: each team\u2019s picture, city line and associations as the Search screen shows them.'
             },
             {
               name: 'after',
               in: 'query',
               schema: { type: 'string' },
               description: 'Exclusive last team ID for draftLeague paging.'
+            },
+            {
+              name: 'season',
+              in: 'query',
+              schema: { type: 'string' },
+              description:
+                'With draftLeague: the season of that league whose teams are listed.'
             },
 
             {

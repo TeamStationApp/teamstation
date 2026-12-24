@@ -45,18 +45,9 @@ export async function readDraftChoices(
   const listed = await atomic(db, async trx => {
     const draft = await trx
       .selectFrom('league_drafts')
-      .select(['id', 'division_id'])
+      .select(['id', 'season_id'])
       .where('league_id', '=', leagueId)
       .where('id', '=', draftId)
-      .where(eb =>
-        eb.exists(
-          eb
-            .selectFrom('divisions')
-            .select('divisions.id')
-            .whereRef('divisions.id', '=', 'league_drafts.division_id')
-            .where('divisions.league_id', '=', leagueId)
-        )
-      )
       .executeTakeFirst()
     if (draft == null) throw notFound()
     const admin = await canAdminister(trx, actor, {
@@ -77,7 +68,7 @@ export async function readDraftChoices(
                 .where('draft_teams.draft_id', '=', draft.id)
                 .where('scope_roles.is_head_coach', '=', true)
                 .where('scope_roles.user_id', '=', anyOf(identities))
-                .where(draftTeamEligible(leagueId, draft.division_id))
+                .where(draftTeamEligible(leagueId, draft.season_id))
             )
             .as('coach')
         )

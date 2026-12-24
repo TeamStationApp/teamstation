@@ -3,6 +3,11 @@ import { draftStates } from '../../common/leagueDrafts'
 const text = { type: 'string' }
 const strings = { type: 'array', items: text, uniqueItems: true }
 const version = { type: 'integer', minimum: 0 }
+const season = {
+  type: 'object',
+  required: ['id', 'name'],
+  properties: { id: text, name: text }
+}
 const pickOrder = {
   enum: ['snake', 'round_robin'],
   description:
@@ -16,9 +21,10 @@ const boardContent = {
       properties: {
         pickOrder,
         leagueAgeCutoff: { type: ['string', 'null'], format: 'date' },
-        divisionYear: {
+        season,
+        seasonYear: {
           type: 'integer',
-          description: 'Playing year of the selected division.'
+          description: 'The year the season is played in.'
         },
         players: {
           type: 'array',
@@ -104,12 +110,20 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
     description:
       'Only drafts in these states; repeat it for several. Left out, every state.'
   })
+  listed.parameters.push({
+    name: 'season',
+    in: 'query',
+    required: false,
+    schema: text,
+    description:
+      'Only drafts of this season of the league. Left out, every season’s.'
+  })
   route(
     root,
     'post',
-    'Create an independent draft for one league division',
-    { id: text, name: text, divisionId: text, pickOrder },
-    ['id', 'name', 'divisionId']
+    'Create a draft in one of the league’s seasons, for teams of any division of it',
+    { id: text, name: text, seasonId: text, pickOrder },
+    ['id', 'name', 'seasonId']
   )
   route(
     one,
