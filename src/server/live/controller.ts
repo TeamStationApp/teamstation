@@ -9,7 +9,7 @@ import type { ChangeFeed, FeedSubscription } from '../changeFeed/feed'
 import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
-import { freeBytes, roomToRecord } from '../media/diskSpace'
+import { freeBytes, isNoRoom, NO_ROOM, roomToRecord } from '../media/diskSpace'
 import { ffprobeFor, probeDuration } from '../media/ffmpeg'
 import { ValkeyPlaylistSink } from '../media/livePlaylists'
 import { posterSecond } from '../media/posters'
@@ -1027,12 +1027,15 @@ async function handle(
     // Why a stream was turned away, written where the person holding the
     // encoder can see it. From their end every refusal looks the same — the
     // connection simply drops — so this is the only place the reason exists.
+    // An encoder turned away tries again every few seconds: the same reason
+    // again is not news.
     if (event.key === '') return
-    await db
-      .updateTable('live_streams')
-      .set({ last_error: event.reason, updated_at: new Date() })
-      .where('key_hash', '=', hashToken(event.key))
-      .execute()
+    await sayWhy(
+      db,
+      { keyHash: hashToken(event.key) },
+      event.reason,
+      new Date()
+    )
     return
   }
 
@@ -1938,17 +1941,58 @@ async function revokePublishing(
     clearLive(known.key, 'streaming permission was removed')
     tracked.delete(id)
   }
-  await db
-    .updateTable('live_streams')
-    .set({
-      state: 'revoked',
-      closes_at: now,
-      updated_at: now,
-      last_error: 'Streaming permission was removed. Ask for a new stream URL.'
-    })
-    .where('id', '=', id)
-    .where('state', 'in', ['idle', 'publishing'])
-    .execute()
+  await atomic(db, async trx => {
+    const revoked = await trx
+      .updateTable('live_streams')
+      .set({
+        state: 'revoked',
+        closes_at: now,
+        updated_at: now,
+        last_error:
+          'Streaming permission was removed. Ask for a new stream URL.'
+      })
+      .where('id', '=', id)
+      .where('state', 'in', ['idle', 'publishing'])
+      .returning('game_id as gameId')
+      .executeTakeFirst()
+    if (revoked != null) noteScopeChange(trx, { gameId: revoked.gameId })
+  })
+}
+
+/**
+ * Writes on a stream's row why it cannot publish, and tells the pages open on
+ * its game, whose camera row says it; does neither when the row says it
+ * already. A shortage of disk is one reason however much is free: its figure
+ * changes at every look, and each change would have every open page read again.
+ */
+async function sayWhy(
+  db: Kysely<Database>,
+  stream: { id: string } | { keyHash: string },
+  reason: string | null,
+  now: Date
+): Promise<void> {
+  await atomic(db, async trx => {
+    const told = await trx
+      .updateTable('live_streams')
+      .set({ last_error: reason, updated_at: now })
+      .where(eb =>
+        'id' in stream
+          ? eb('id', '=', stream.id)
+          : eb('key_hash', '=', stream.keyHash)
+      )
+      .where(eb =>
+        isNoRoom(reason)
+          ? eb(
+              eb.fn.coalesce('last_error', eb.val('')),
+              'not like',
+              `${NO_ROOM}%`
+            )
+          : eb('last_error', 'is distinct from', reason)
+      )
+      .returning('game_id as gameId')
+      .executeTakeFirst()
+    if (told != null) noteScopeChange(trx, { gameId: told.gameId })
+  })
 }
 
 /**
@@ -1966,12 +2010,8 @@ async function sayOnce(
   reason: string | null,
   now: Date
 ): Promise<void> {
-  if (current === reason) return
-  await db
-    .updateTable('live_streams')
-    .set({ last_error: reason, updated_at: now })
-    .where('id', '=', liveStreamId)
-    .execute()
+  if (current === reason || (isNoRoom(current) && isNoRoom(reason))) return
+  await sayWhy(db, { id: liveStreamId }, reason, now)
 }
 
 /**

@@ -647,6 +647,122 @@ describe('what the ingest is told', function () {
       })
     })
 
+    it('tells a page open on the game of the refusal once, of the same one again never, and of a publish that clears it', async function () {
+      if (options == null || db == null) this.skip()
+      const key = 'ts_toldkeytoldkeytoldkeyt'
+      await camera('liv_told', key)
+      const notices = await listenScreenScopes(db)
+      const reason = async (): Promise<string | null> =>
+        (
+          await db!
+            .selectFrom('live_streams')
+            .select('last_error as lastError')
+            .where('id', '=', 'liv_told')
+            .executeTakeFirstOrThrow()
+        ).lastError
+      try {
+        let mark = notices.mark()
+        await refused('liv_told', key)
+        expect(await notices.since(mark)).deep.equals([{ gameId: 'gam_1' }])
+        expect(await reason()).equals(REFUSAL)
+
+        // The encoder tries again, and is turned away for the same reason.
+        mark = notices.mark()
+        await refused('liv_told', key)
+        expect(await notices.since(mark)).deep.equals([])
+
+        // Another reason is news.
+        const other = `${REFUSAL} It is 960 × 540.`
+        await handleLiveEventForTest(
+          { type: 'rejected', key, reason: other },
+          options
+        )
+        expect(await notices.since(mark)).deep.equals([{ gameId: 'gam_1' }])
+        expect(await reason()).equals(other)
+
+        mark = notices.mark()
+        await handleLiveEventForTest(
+          {
+            type: 'publishStarted',
+            key,
+            liveStreamId: 'liv_told',
+            codecTag: 'hvc1'
+          },
+          options
+        )
+        const cleared = await notices.since(mark)
+        expect(
+          cleared.filter(({ gameId }) => gameId === 'gam_1')
+        ).to.have.length(1)
+        expect(await reason()).equals(null)
+
+        // A key nobody has says nothing to anybody.
+        mark = notices.mark()
+        await handleLiveEventForTest(
+          { type: 'rejected', key: 'ts_nobody', reason: REFUSAL },
+          options
+        )
+        expect(await notices.since(mark)).deep.equals([])
+      } finally {
+        await notices.close()
+      }
+    })
+
+    it('tells the page once that there is no room to record, however many syncs find it so and however much is free', async function () {
+      if (options == null || db == null) this.skip()
+      const key = 'ts_fullkeyfullkeyfullkeyf'
+      await camera('liv_full', key)
+      let free = 0
+      const full = { ...options, freeBytes: async () => free }
+      // What earlier cameras left to finish says so first.
+      await sync(options)
+      const notices = await listenScreenScopes(db)
+      try {
+        const mark = notices.mark()
+        await sync(full)
+        const told = await notices.since(mark)
+        // Another game's camera has no room either.
+        expect(told.filter(({ gameId }) => gameId === 'gam_1')).deep.equals([
+          { gameId: 'gam_1' }
+        ])
+        const { lastError } = await db
+          .selectFrom('live_streams')
+          .select('last_error as lastError')
+          .where('id', '=', 'liv_full')
+          .executeTakeFirstOrThrow()
+        expect(lastError).contains('0.0 GB free')
+        let again = notices.mark()
+        await sync(full)
+        expect(await notices.since(again)).deep.equals([])
+        // Less room or more, it is the same shortage, whether a sync finds it
+        // so or a camera is turned away for it.
+        free = 300_000_000
+        await sync(full)
+        const answer = await resolveKey(key, full)
+        const shortage = typeof answer === 'string' ? answer : ''
+        expect(shortage).contains('0.3 GB free')
+        await handleLiveEventForTest(
+          { type: 'rejected', key, reason: shortage },
+          full
+        )
+        expect(await notices.since(again)).deep.equals([])
+        // Another kind of reason is news, and so is the shortage after it.
+        for (const other of [REFUSAL, shortage]) {
+          again = notices.mark()
+          await handleLiveEventForTest(
+            { type: 'rejected', key, reason: other },
+            full
+          )
+          expect(await notices.since(again), other).deep.equals([
+            { gameId: 'gam_1' }
+          ])
+        }
+      } finally {
+        await notices.close()
+        await db.updateTable('live_streams').set({ last_error: null }).execute()
+      }
+    })
+
     it('keeps the first stamp and the recording of a camera that has published', async function () {
       if (options == null || db == null) this.skip()
       const key = 'ts_realkeyrealkeyrealkeyr'

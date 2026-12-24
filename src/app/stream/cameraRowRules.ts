@@ -204,16 +204,20 @@ export function useCameraDuration(
   const [counted, setCounted] = useState({ read: stream, seconds: 0 })
   useEffect(() => {
     if (!onAir) return
+    let seconds = 0
+    let shown = formatDuration(baseline)
     const timer = setInterval(() => {
-      setCounted(last => ({
-        read: stream,
-        seconds: last.read === stream ? last.seconds + 1 : 1
-      }))
+      seconds += 1
+      // The row is drawn again only when it says something else.
+      const next = formatDuration(baseline + seconds)
+      if (next === shown) return
+      shown = next
+      setCounted({ read: stream, seconds })
     }, 1000)
     return () => {
       clearInterval(timer)
     }
-  }, [onAir, stream])
+  }, [onAir, stream, baseline])
   if (onAir)
     return formatDuration(
       baseline + (counted.read === stream ? counted.seconds : 0)

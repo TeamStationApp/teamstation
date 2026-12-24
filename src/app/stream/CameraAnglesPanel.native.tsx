@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, Linking, Platform, Text, View } from 'react-native'
 
 import {
@@ -11,6 +11,7 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { observeUpload } from '../../common/observability/upload'
+import { Reveal } from '../components/Reveal'
 import { SectionHeader } from '../components/SectionHeader'
 import { phoneStreamActions } from '../components/streamActions'
 import { useScreenScope } from '../hooks/useScreenScope'
@@ -34,8 +35,10 @@ import {
   orderAngles
 } from './cameraRowRules'
 import { CameraSourceSheet } from './CameraSourceSheet'
+import { ComingRows } from './ComingRows'
 import { ConfirmSheet } from './ConfirmSheet'
 import { deviceId as installId } from './deviceId'
+import { MovedBelow } from './MovedBelow'
 import {
   type PhoneRecording,
   type PhoneStream,
@@ -131,6 +134,76 @@ function isUploading(
     progress != null &&
     progress.state !== 'failed' &&
     progress.state !== 'uploaded'
+  )
+}
+
+/** What the cameras' rows ask of the panel. */
+interface CameraRowActs {
+  tap: (tap: CameraTap, stream: LiveStream) => void
+  choose: (stream: LiveStream, next: SheetStep) => void
+  more: (angle: Angle) => void
+}
+
+/**
+ * A list of the game's cameras. The panel holds it between renders, so what
+ * its rows do goes through `acts`, as the panel's last render has it.
+ */
+function cameraRows(
+  angles: Angle[],
+  myId: string | undefined,
+  acts: { readonly current: CameraRowActs | undefined }
+): React.ReactElement {
+  return (
+    <ComingRows
+      rows={angles.map(angle => ({ ...angle, key: angle.stream.id }))}
+    >
+      {({ stream, mine }) => {
+        const elsewhere = myId != null && stream.deviceId !== myId
+        return (
+          <CameraRow
+            stream={stream}
+            mine={mine}
+            myId={myId}
+            note={
+              cameraRefusal(stream, mine) ??
+              (mine &&
+              elsewhere &&
+              stream.localRecording === 'recorded' &&
+              stream.deviceModel != null
+                ? sprintf(
+                    lstrings.stream_angle_not_uploaded,
+                    stream.deviceModel
+                  )
+                : undefined)
+            }
+            onTap={tap => {
+              acts.current?.tap(tap, stream)
+            }}
+            onEnd={
+              mine && elsewhere && stream.deviceId != null && !isEnded(stream)
+                ? () => {
+                    acts.current?.choose(stream, 'end')
+                  }
+                : undefined
+            }
+            onDelete={
+              mine && canDeleteCameraVideo(stream)
+                ? () => {
+                    acts.current?.choose(stream, 'deleteVideo')
+                  }
+                : undefined
+            }
+            onMore={
+              phoneStreamActions(stream, mine).length > 0
+                ? () => {
+                    acts.current?.more({ stream, mine })
+                  }
+                : undefined
+            }
+          />
+        )
+      }}
+    </ComingRows>
   )
 }
 
@@ -367,7 +440,18 @@ function SignedInCameraAnglesPanel(
     setPending(undefined)
   }, [pending, step])
 
-  const { active, ended } = orderAngles(streams)
+  const { active, ended } = useMemo(() => orderAngles(streams), [streams])
+  // The cameras' rows, held between renders: a take's upload says how far it is
+  // four times a second, and draws its own row alone.
+  const rowActs = useRef<CameraRowActs | undefined>(undefined)
+  const activeRows = useMemo(
+    () => cameraRows(active, myId, rowActs),
+    [active, myId]
+  )
+  const endedRows = useMemo(
+    () => cameraRows(ended, myId, rowActs),
+    [ended, myId]
+  )
   const angles = [...active, ...ended]
   const takes = recordings.filter(
     recording =>
@@ -633,50 +717,24 @@ function SignedInCameraAnglesPanel(
   const chosenTake = recordings.find(
     recording => recording.liveStreamId === chosen?.id
   )
-  const row = ({ stream, mine }: Angle): React.ReactElement => {
-    const elsewhere = myId != null && stream.deviceId !== myId
-    return (
-      <CameraRow
-        key={stream.id}
-        stream={stream}
-        mine={mine}
-        myId={myId}
-        note={
-          cameraRefusal(stream, mine) ??
-          (mine &&
-          elsewhere &&
-          stream.localRecording === 'recorded' &&
-          stream.deviceModel != null
-            ? sprintf(lstrings.stream_angle_not_uploaded, stream.deviceModel)
-            : undefined)
-        }
-        onTap={tap => {
-          tapRow(tap, stream)
-        }}
-        onEnd={
-          mine && elsewhere && stream.deviceId != null && !isEnded(stream)
-            ? () => {
-                choose(stream, 'end')
-              }
-            : undefined
-        }
-        onDelete={
-          mine && canDeleteCameraVideo(stream)
-            ? () => {
-                choose(stream, 'deleteVideo')
-              }
-            : undefined
-        }
-        onMore={
-          phoneStreamActions(stream, mine).length > 0
-            ? () => {
-                setMessage(undefined)
-                setSheet({ stream, mine })
-              }
-            : undefined
-        }
-      />
-    )
+  const takeRows = takes
+    .map(recording => ({
+      recording,
+      state: uploadRowState(
+        recording,
+        progress[recording.liveStreamId],
+        Object.hasOwn(cancelled, recording.liveStreamId)
+      ),
+      key: recording.liveStreamId
+    }))
+    .filter(({ state }) => state.kind !== 'done')
+  rowActs.current = {
+    tap: tapRow,
+    choose,
+    more: angle => {
+      setMessage(undefined)
+      setSheet(angle)
+    }
   }
 
   return (
@@ -697,37 +755,41 @@ function SignedInCameraAnglesPanel(
       ) : (
         <>
           <SectionHeader title={lstrings.stream_cameras_title} />
-          {active.map(row)}
-          {takes.map(recording => (
-            <RecordingUploadRow
-              key={recording.liveStreamId}
-              recording={recording}
-              name={nameOf(recording)}
-              state={uploadRowState(
-                recording,
-                progress[recording.liveStreamId],
-                Object.hasOwn(cancelled, recording.liveStreamId)
-              )}
-              onUpload={() => {
-                upload(recording)
-              }}
-              onCancel={() => {
-                cancel(recording)
-              }}
+          {activeRows}
+          <ComingRows rows={takeRows}>
+            {({ recording, state }) => (
+              <RecordingUploadRow
+                recording={recording}
+                name={nameOf(recording)}
+                state={state}
+                onUpload={() => {
+                  upload(recording)
+                }}
+                onCancel={() => {
+                  cancel(recording)
+                }}
+              />
+            )}
+          </ComingRows>
+          {/* On the phones a view fades to its new place whenever it has one,
+              whatever moved it, so nothing here names what is above. */}
+          <MovedBelow above="" style={styles.section}>
+            <StreamPill
+              label={lstrings.stream_record_video}
+              disabled={limit != null}
+              testID="record-video"
+              onPress={record}
             />
-          ))}
-          <StreamPill
-            label={lstrings.stream_record_video}
-            disabled={limit != null}
-            testID="record-video"
-            onPress={record}
-          />
-          {limit != null && (
-            <Text style={styles.limit} testID="record-video-limit">
-              {limit}
-            </Text>
-          )}
-          {ended.map(row)}
+            <Reveal
+              shown={limit != null}
+              gapBefore={theme.rem(theme.spaceMdRem)}
+            >
+              <Text style={styles.limit} testID="record-video-limit">
+                {limit}
+              </Text>
+            </Reveal>
+          </MovedBelow>
+          {endedRows}
         </>
       )}
       {message != null && <Text style={styles.message}>{message}</Text>}
@@ -881,6 +943,7 @@ function SignedInCameraAnglesPanel(
       )}
       {sheet != null && (
         <StreamActionSheet
+          visible
           client={client}
           gameId={gameId}
           stream={sheet.stream}

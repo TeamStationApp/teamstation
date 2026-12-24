@@ -1,5 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Pressable, Text, View } from 'react-native'
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  Text,
+  View
+} from 'react-native'
 
 import type {
   CameraSource,
@@ -8,9 +14,13 @@ import type {
 } from '../../common/api'
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { GivesWay } from '../components/GivesWay'
+import { webStyle } from '../components/glass'
+import { Reveal } from '../components/Reveal'
 import { lstrings } from '../locales/strings'
 import { copyToClipboard } from '../platform/clipboard'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { MovedBelow } from './MovedBelow'
 import { SheetModal } from './SheetModal'
 import { StreamPill } from './StreamPill'
 
@@ -93,6 +103,8 @@ export function RtmpUrlSheet(props: RtmpUrlSheetProps): React.ReactElement {
   }, [visible])
 
   const url = stream?.url
+  // The address or the refusal takes the spinner's place.
+  const answer = url != null ? 'address' : error != null ? 'refusal' : 'waiting'
   return (
     <SheetModal
       visible={visible}
@@ -102,49 +114,57 @@ export function RtmpUrlSheet(props: RtmpUrlSheetProps): React.ReactElement {
       testID="rtmp-url-sheet"
     >
       <Text style={styles.note}>{lstrings.stream_rtmp_use_url}</Text>
-      <View style={styles.urlBox}>
-        {url == null && error == null && <ActivityIndicator />}
-        {url != null && (
-          <>
-            <Text selectable style={styles.url} testID="rtmp-url">
-              {url}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={lstrings.stream_action_copy}
-              testID="rtmp-copy"
-              style={styles.copy}
-              onPress={() => {
-                copy(url)
-                setCopied(true)
-              }}
-            >
-              <ButtonIcon name="content_copy" color={theme.linkTextColor} />
-            </Pressable>
-          </>
-        )}
-        {error != null && <Text style={styles.error}>{error}</Text>}
-      </View>
-      {copied && (
+      <Reveal>
+        <View style={styles.urlBox}>
+          <GivesWay id={answer} style={styles.answer}>
+            {url != null ? (
+              <>
+                <Text selectable style={[styles.url, BREAKS]} testID="rtmp-url">
+                  {url}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={lstrings.stream_action_copy}
+                  testID="rtmp-copy"
+                  style={styles.copy}
+                  onPress={() => {
+                    copy(url)
+                    setCopied(true)
+                  }}
+                >
+                  <ButtonIcon name="content_copy" color={theme.linkTextColor} />
+                </Pressable>
+              </>
+            ) : error != null ? (
+              <Text style={styles.error}>{error}</Text>
+            ) : (
+              <ActivityIndicator />
+            )}
+          </GivesWay>
+        </View>
+      </Reveal>
+      <Reveal shown={copied} gapBefore={theme.rem(theme.spaceMdRem)}>
         <Text style={styles.copied} testID="rtmp-copied">
           {lstrings.stream_rtmp_copied}
         </Text>
-      )}
-      <Text style={styles.note}>{lstrings.stream_rtmp_key_blank}</Text>
-      <Text style={styles.note}>{lstrings.stream_rtmp_hevc}</Text>
-      <Text style={styles.note}>{lstrings.stream_rtmp_return}</Text>
+      </Reveal>
+      <MovedBelow above={`${answer} ${copied}`} style={styles.notes}>
+        <Text style={styles.note}>{lstrings.stream_rtmp_key_blank}</Text>
+        <Text style={styles.note}>{lstrings.stream_rtmp_codec}</Text>
+        <Text style={styles.note}>{lstrings.stream_rtmp_return}</Text>
+      </MovedBelow>
       <View style={styles.actions}>
-        {stream != null && (
+        <Reveal shown={stream != null} gapAfter={theme.rem(theme.spaceSmRem)}>
           <Button
             kind="text"
             label={lstrings.stream_rtmp_revoke}
             textColor={theme.dangerColor}
             testID="rtmp-revoke"
             onPress={() => {
-              onRevoke(stream)
+              if (stream != null) onRevoke(stream)
             }}
           />
-        )}
+        </Reveal>
         <StreamPill
           label={lstrings.stream_rtmp_done}
           testID="rtmp-done"
@@ -155,18 +175,29 @@ export function RtmpUrlSheet(props: RtmpUrlSheetProps): React.ReactElement {
   )
 }
 
+/**
+ * An address has no space to break at, and a browser would draw it whole,
+ * pushing the copy button off a phone's screen. The phones break it anywhere.
+ */
+const BREAKS =
+  Platform.OS === 'web' ? webStyle({ overflowWrap: 'anywhere' }) : undefined
+
+/** The copy button's side: a finger's full 48 points. */
+const COPY_REM = 3
+
 const getStyles = cacheStyles((theme: Theme) => ({
   note: {
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(1),
     color: theme.primaryTextColor
   },
+  notes: {
+    gap: theme.rem(theme.spaceMdRem)
+  },
+  // As tall for the spinner as for the copy button that takes its place.
   urlBox: {
-    minHeight: theme.rem(3.5),
-    flexDirection: 'row',
-    alignItems: 'center',
+    minHeight: theme.rem(COPY_REM + 2 * theme.spaceXsRem) + 2,
     justifyContent: 'center',
-    gap: theme.rem(theme.spaceSmRem),
     paddingLeft: theme.rem(theme.spaceMdRem),
     paddingVertical: theme.rem(theme.spaceXsRem),
     borderRadius: theme.rem(theme.radiusRem),
@@ -174,15 +205,22 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderColor: theme.defaultBorderColor,
     backgroundColor: theme.containerBackgroundColor
   },
+  answer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.rem(theme.spaceSmRem)
+  },
   url: {
     flex: 1,
+    minWidth: 0,
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.875),
     color: theme.primaryTextColor
   },
   copy: {
-    minWidth: theme.rem(3),
-    minHeight: theme.rem(3),
+    minWidth: theme.rem(COPY_REM),
+    minHeight: theme.rem(COPY_REM),
     alignItems: 'center',
     justifyContent: 'center'
   },

@@ -848,6 +848,25 @@ describe('native pinned schedule anchoring', () => {
     }
   })
 
+  it('gives every shrink of one commit its room, not only the last', async () => {
+    const page = await landAtTop({ followEnd: false })
+    try {
+      const renders = page.renders()
+      await act(async () => {
+        page.head().content.ease!(-120, 300)
+        page.head().content.ease!(-80, 300)
+      })
+      expect(page.room()).equals(200)
+      expect(page.renders(), 'one render for both').equals(renders + 1)
+      await page.resize(1300)
+      expect(page.room()).equals(200)
+      await page.wait(450)
+      expect(page.room()).equals(0)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
   it('ignores an ease told before the first anchor', async () => {
     const page = await landAtTop({
       followEnd: false,
