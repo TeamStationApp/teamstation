@@ -456,6 +456,99 @@ describe('the API key ceiling', function () {
     }
   })
 
+  describe('a key on a 1.x address', function () {
+    const expectUpdate = async (path: string, key: string): Promise<void> => {
+      const answer = await f.h.request('GET', path, undefined, key)
+      expect(answer.status, path).equals(503)
+      expect(await answer.json()).deep.include({
+        code: 'unavailable',
+        details: { reason: 'updateRequired' }
+      })
+    }
+
+    it('answers updateRequired to a division:read key on GET /seasons/:id', async function () {
+      const key = await keyFor(101, ['division:read'])
+      await expectUpdate(`/seasons/${f.divisionA}`, key)
+    })
+
+    it('answers updateRequired to a division:read key on GET /seasons/:id/standings', async function () {
+      // Standings are a game events read: no family the key holds lists them.
+      const key = await keyFor(101, ['division:read'])
+      await expectUpdate(`/seasons/${f.divisionA}/standings`, key)
+    })
+
+    it('answers updateRequired on GET /seasons/:id/standings to a key that may read the 2.0 standings', async function () {
+      const key = await keyFor(101, ['division:read', 'gameEvents:read'])
+      await expectUpdate(`/seasons/${f.divisionA}/standings`, key)
+    })
+
+    it('keeps 403 on a path of an area it does not hold, such as /me/notifications', async function () {
+      const key = await keyFor(101, ['division:read'])
+      await refusal('GET', '/me/notifications', key)
+    })
+
+    it('keeps 403 on /divisions/:id/standings without gameEvents', async function () {
+      const key = await keyFor(101, ['division:read'])
+      await refusal('GET', `/divisions/${f.divisionA}/standings`, key)
+    })
+
+    it('passes /divisions/:id', async function () {
+      const key = await keyFor(101, ['division:read'])
+      expect(await status('GET', `/divisions/${f.divisionA}`, key)).equals(200)
+    })
+
+    it('lets a league:read key read a league’s seasons, the 2.0 GET /seasons?league=', async function () {
+      const key = await keyFor(101, ['league:read'])
+      const answer = await f.h.request(
+        'GET',
+        `/seasons?league=${f.leagueA}`,
+        undefined,
+        key
+      )
+      expect(answer.status).equals(200)
+      // Its divisions report to it with no season.
+      expect(
+        ((await answer.json()) as { seasons: unknown[] }).seasons
+      ).deep.equals([])
+    })
+
+    it('gives a division:read key the league’s divisions, and a league:read key none', async function () {
+      // Every division it holds, Add existing division's list: a filter on
+      // the divisions, in their family.
+      const path = `/divisions?view=public&league=${f.leagueA}`
+      const key = await keyFor(101, ['division:read'])
+      const divisions = await f.h.request('GET', path, undefined, key)
+      expect(divisions.status).equals(200)
+      expect(
+        ((await divisions.json()) as Array<{ leagueId: string }>).every(
+          division => division.leagueId === f.leagueA
+        )
+      ).equals(true)
+      await refusal('GET', path, await keyFor(101, ['league:read']))
+    })
+
+    it('refuses a division:read key the 2.0 season list and create as a key, not as an update', async function () {
+      const key = await keyFor(101, ['division:read'])
+      await refusal('GET', `/seasons?league=${f.leagueA}`, key)
+      await refusal('POST', '/seasons', key, {
+        leagueId: f.leagueA,
+        name: 'Demo Season',
+        startsOn: '2027-03-01',
+        endsOn: '2027-05-31',
+        timezone: 'UTC'
+      })
+      // Written for 1.x, a list naming no league is told to update.
+      await expectUpdate('/seasons', key)
+    })
+
+    it('passes /divisions/:id/standings with gameEvents:read', async function () {
+      const key = await keyFor(101, ['division:read', 'gameEvents:read'])
+      expect(
+        await status('GET', `/divisions/${f.divisionA}/standings`, key)
+      ).equals(200)
+    })
+  })
+
   it('lets any read through to GraphQL, and only a read', async function () {
     const reader = await keyFor(101, ['umpire:read'])
     const query = await f.h.request(

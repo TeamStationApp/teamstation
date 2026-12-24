@@ -459,8 +459,9 @@ export async function applyParents(
             .deleteFrom('division_umpire_requirements')
             .where('division_id', '=', effect.child.id)
             .execute()
-          // Its place in the old league's division order goes too, so it
-          // comes last in the new league's.
+          // Its place in the old league's division order goes too: in the
+          // new league's it comes after the divisions with a position, by
+          // start date, newest first.
           await trx
             .deleteFrom('division_umpire_priorities')
             .where('division_id', '=', effect.child.id)

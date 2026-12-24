@@ -76,6 +76,25 @@ export async function canAdminister(
     ).has(group.id)
   )
 }
+
+/**
+ * Whether somebody administers a division, and whether they administer its
+ * league, which moves it between seasons: both from one read of their roles.
+ */
+export async function administersDivision(
+  db: Kysely<Database>,
+  actor: Actor,
+  divisionId: string,
+  leagueId: string | null
+): Promise<{ canManage: boolean; canChangeSeason: boolean }> {
+  const fresh = await currentActor(db, actor)
+  const scopes = await adminScopes(db, fresh.userId, fresh.isAdmin)
+  return {
+    canManage: scopes.isAdmin || scopes.divisionIds.has(divisionId),
+    canChangeSeason:
+      leagueId != null && (scopes.isAdmin || scopes.leagueIds.has(leagueId))
+  }
+}
 export async function requireGroupAdmin(
   db: Kysely<Database>,
   actor: Actor,

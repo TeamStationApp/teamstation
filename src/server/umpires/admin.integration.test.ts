@@ -692,7 +692,7 @@ describe('umpire levels, needs and certification', function () {
     }
   })
 
-  it('lists divisions with no position by name, and keeps an ended season’s order through a save', async () => {
+  it('lists the league’s divisions with no position by start date, newest first, then by name, and keeps an ended season’s order through a save', async () => {
     const winter = 'sea_admin_priority_winter'
     const endedSeason = 'szn_admin_priority_ended'
     const endedOne = 'sea_admin_priority_ended_one'
@@ -712,7 +712,8 @@ describe('umpire levels, needs and certification', function () {
           .orderBy('position')
           .execute()
       ).map(row => [row.division_id, row.position])
-    // A current division starting before the other two, and ending with them.
+    // A current division in no season, starting after the other two, which
+    // start together, and ending with them.
     await f.h.db
       .insertInto('divisions')
       .values({
@@ -720,7 +721,7 @@ describe('umpire levels, needs and certification', function () {
         league_id: f.leagueA,
         name: 'Demo Winter',
         year: 2027,
-        starts_on: '2027-01-01',
+        starts_on: '2027-04-01',
         ends_on: '2027-05-31',
         timezone: 'UTC'
       })
@@ -755,11 +756,12 @@ describe('umpire levels, needs and certification', function () {
         })
         .execute()
     try {
-      // None has a position: by name, not by start date.
+      // None has a position: the newest start first, not the name, then
+      // those that start together by name.
       expect(await listed()).deep.equals([
+        [winter, null],
         [f.playoffs, null],
-        [f.divisionA, null],
-        [winter, null]
+        [f.divisionA, null]
       ])
       // The ended season is sorted, as its Season screen does.
       await atomic(f.h.db, async trx => {

@@ -8,6 +8,7 @@ import {
   type GroupRef
 } from '../../common/groupCreation'
 import { asLocality } from '../../common/locality'
+import { compareNames } from '../../common/nameOrder'
 import {
   asPlayingTimeRules,
   type PlayingTimeRules
@@ -46,7 +47,7 @@ import { followMerges } from '../teams/followMerges'
 import { teamHeadCoach } from '../teams/teamHeadCoach'
 import { assignedUmpireGames } from '../umpires/presence'
 import { loadPlayerNamePrivacy } from './playerNamePrivacy'
-import { canAdminister, canManagePeople } from './rights'
+import { administersDivision, canAdminister, canManagePeople } from './rights'
 
 /**
  * Parents and children come league first, then divisions, then teams: the
@@ -57,6 +58,18 @@ const KIND_ORDER: Record<GroupKind, number> = {
   league: 0,
   division: 1,
   team: 2
+}
+
+/**
+ * A stored locality as a public group carries it. Older installed clients
+ * bound its optional place reference to 30 characters, so a longer one is
+ * left out here; storage and the opt-in city lookup keep the full id.
+ */
+export function servedLocality(stored: unknown): PublicGroup['locality'] {
+  const locality = stored == null ? null : asLocality(stored)
+  if (locality?.placeId != null && locality.placeId.length > 30)
+    locality.placeId = null
+  return locality
 }
 
 export async function publicGroup(
@@ -137,11 +150,6 @@ export async function publicGroup(
           .where('id', '=', row.league_id)
           .executeTakeFirst()
       )?.locality ?? null
-  const visibleLocality = locality == null ? null : asLocality(locality)
-  // Older installed clients bound this optional reference to 30 characters.
-  // Keep full provider IDs in storage and the opt-in city lookup response.
-  if (visibleLocality?.placeId != null && visibleLocality.placeId.length > 30)
-    visibleLocality.placeId = null
   return {
     id: row.id,
     kind: ref.kind,
@@ -149,7 +157,7 @@ export async function publicGroup(
     ...(ref.kind === 'league' ? { leagueAgeCutoff: row.cutoff ?? null } : {}),
     parentNames,
     imageUrl: imageUrl(space, row.logo_path, PROFILE_SIZE),
-    locality: visibleLocality,
+    locality: servedLocality(locality),
     startsOn: 'starts_on' in row ? calendarDateText(row.starts_on) : null,
     endsOn: 'ends_on' in row ? calendarDateText(row.ends_on) : null,
     timezone: 'timezone' in row ? row.timezone : 'UTC',
@@ -511,6 +519,7 @@ export async function groupDetail(
   const competitionRefs: GroupRef[] = []
   const keptRefs: GroupRef[] = []
   const teamDivisions: GroupDetail['teamDivisions'] = []
+  let divisionTeams: GroupDetail['divisionTeams'] = []
   if (ref.kind === 'team') {
     const team = await db
       .selectFrom('teams')
@@ -575,6 +584,18 @@ export async function groupDetail(
       .where('merged_into', 'is', null)
       .execute())
       keptRefs.push({ kind: 'team', id: row.id })
+    // How many teams play in each of its divisions, another league's teams
+    // too, as a season's divisions are counted (`seasonDivisions`).
+    divisionTeams = await db
+      .selectFrom('division_teams')
+      .innerJoin('divisions', 'divisions.id', 'division_teams.division_id')
+      .select('division_teams.division_id as divisionId')
+      .select(sql<number>`count(*)::int`.as('teams'))
+      .where('divisions.league_id', '=', ref.id)
+      .where('division_teams.active', '=', true)
+      .groupBy('division_teams.division_id')
+      .orderBy('division_teams.division_id')
+      .execute()
     // The league's divisions each of its teams belongs to, as a parent or as
     // a competitor, so a team's card can link to every one of them.
     const teamIds = [...childRefs, ...keptRefs]
@@ -699,7 +720,7 @@ export async function groupDetail(
           ? (b.endsOn ?? '').localeCompare(a.endsOn ?? '')
           : 0
       if (end !== 0) return end
-      const name = a.name.localeCompare(b.name)
+      const name = compareNames(a.name, b.name)
       return name !== 0 ? name : a.id.localeCompare(b.id)
     })
   const visible =
@@ -715,10 +736,18 @@ export async function groupDetail(
     ref.kind === 'team' &&
     visible != null &&
     (await nonMemberTeam(db, actor, visible, ref.id))
-  const canManage =
+  // Adding a league division to a season, or taking it out, is its league's
+  // administrators' (`PUT /groups/division/:id` `seasonId`), and they manage
+  // the division too: one read of the viewer's roles answers both.
+  const { canManage, canChangeSeason } =
     actor == null || actor.apiTokenId != null
-      ? false
-      : await canAdminister(db, actor, ref)
+      ? { canManage: false, canChangeSeason: false }
+      : ref.kind === 'division'
+        ? await administersDivision(db, actor, ref.id, group.leagueId)
+        : {
+            canManage: await canAdminister(db, actor, ref),
+            canChangeSeason: false
+          }
   let programs:
     { canOpenAssessments: boolean; canOpenDrafts: boolean } | undefined
   if (ref.kind === 'league' && actor != null && actor.apiTokenId == null) {
@@ -752,6 +781,7 @@ export async function groupDetail(
     competingTeams: await load(competitionRefs),
     keptTeams: await load(keptRefs),
     teamDivisions,
+    divisionTeams,
     staff,
     custodian,
     games: await publicGames(db, ref, actor),
@@ -769,6 +799,10 @@ export async function groupDetail(
       ref.kind === 'team' &&
       actor != null &&
       actor.apiTokenId == null &&
-      canManageRoster(await roleScopes(db, actor.userId, actor.isAdmin), ref.id)
+      canManageRoster(
+        await roleScopes(db, actor.userId, actor.isAdmin),
+        ref.id
+      ),
+    canChangeSeason
   }
 }

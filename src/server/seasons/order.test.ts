@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { umpireRowOrder, type UmpireSortRow } from '../../common/umpireSort'
 import { orderDivisions, reorderSlots } from './order'
 
 describe('the league division order', function () {
@@ -70,5 +71,77 @@ describe('the league division order', function () {
     ])
     // The rows passed in are left in their order.
     expect(rows[0].id).equals('sea_c')
+  })
+
+  it('orders divisions that start together as the umpire schedule’s Division priority sort does, 8U before 10U', function () {
+    const names = ['Majors', '10U', '8U', '12U']
+    const ordered = ['8U', '10U', '12U', 'Majors']
+    expect(
+      orderDivisions(
+        names.map(name => ({ id: name, name, starts_on: '2027-03-01' }))
+      ).map(row => row.name)
+    ).deep.equals(ordered)
+    expect(
+      names
+        .map((name): UmpireSortRow => ({
+          id: name,
+          start: 0,
+          day: '2027-04-03',
+          divisionId: name,
+          divisionName: name,
+          divisionPriority: null,
+          divisionStartsOn: '2027-03-01',
+          levelName: 'majors'
+        }))
+        .toSorted(umpireRowOrder(['divisionPriority']))
+        .map(row => row.divisionName)
+    ).deep.equals(ordered)
+  })
+
+  it('orders those with no position by start date, newest first, a Date and a string alike, none last', function () {
+    const rows = [
+      { id: 'sea_none', name: 'Alpha', position: null, starts_on: null },
+      {
+        id: 'sea_old',
+        name: 'Alpha',
+        position: null,
+        starts_on: '2025-03-01'
+      },
+      {
+        id: 'sea_new',
+        name: 'Zulu',
+        position: null,
+        starts_on: new Date(2027, 2, 1)
+      },
+      {
+        id: 'sea_mid_b',
+        name: 'Minors',
+        position: null,
+        starts_on: '2026-03-01'
+      },
+      {
+        id: 'sea_mid_a',
+        name: 'Majors',
+        position: null,
+        starts_on: new Date(2026, 2, 1)
+      },
+      {
+        id: 'sea_pinned',
+        name: 'Pinned',
+        position: 1,
+        starts_on: '2020-01-01'
+      }
+    ]
+    expect(orderDivisions(rows).map(row => row.id)).deep.equals([
+      // A position first, however old.
+      'sea_pinned',
+      'sea_new',
+      // One start date, a Date and a string: by name.
+      'sea_mid_a',
+      'sea_mid_b',
+      'sea_old',
+      // No start date last.
+      'sea_none'
+    ])
   })
 })
