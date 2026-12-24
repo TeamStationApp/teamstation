@@ -233,10 +233,14 @@ import { SEARCH_RESULTS_MAX } from './search/types'
 import {
   asSeasonDetail,
   asSeasonPage,
+  asSeasonPlayer,
+  asSeasonPlayerPage,
   asSeasonRef,
   type CreateSeason,
   type SeasonDetail,
   type SeasonPage,
+  type SeasonPlayer,
+  type SeasonPlayerPage,
   type SeasonRef,
   type UpdateSeason
 } from './seasons'
@@ -2519,6 +2523,13 @@ export const asFoundRosterCandidate: Cleaner<FoundRosterCandidate> = raw => {
     ? candidate
     : { ...candidate, matched }
 }
+
+/** A page of the people who may be added to a season, by name. */
+export const asSeasonCandidatePage = asObject({
+  items: asArray(asFoundRosterCandidate),
+  nextCursor: asNullable(asString)
+})
+export type SeasonCandidatePage = ReturnType<typeof asSeasonCandidatePage>
 
 /**
  * The most rows one roster search answers, as the search engine shows them:
@@ -7307,6 +7318,76 @@ export class TeamStationClient {
       `/seasons/${encodeURIComponent(id)}/copy-divisions`,
       asSeasonDetail,
       { fromSeasonId, idempotencyKey }
+    )
+  }
+
+  /** A page of the season's players by name, for its league's administrators. */
+  async seasonPlayers(
+    id: string,
+    ask: {
+      q?: string
+      cursor?: string
+      limit?: number
+      signal?: AbortSignal
+    } = {}
+  ): Promise<SeasonPlayerPage> {
+    const params = new URLSearchParams()
+    if (ask.q != null && ask.q !== '') params.set('q', ask.q)
+    if (ask.cursor != null) params.set('cursor', ask.cursor)
+    if (ask.limit != null) params.set('limit', String(ask.limit))
+    const query = params.toString()
+    return await this.request(
+      'GET',
+      `/seasons/${encodeURIComponent(id)}/players${query === '' ? '' : `?${query}`}`,
+      asSeasonPlayerPage,
+      undefined,
+      ask.signal == null ? {} : { signal: ask.signal }
+    )
+  }
+
+  /** Puts somebody in the season, on a team or not; again does nothing. */
+  async addSeasonPlayer(id: string, userId: string): Promise<SeasonPlayer> {
+    return await this.request(
+      'POST',
+      `/seasons/${encodeURIComponent(id)}/players`,
+      asSeasonPlayer,
+      { userId }
+    )
+  }
+
+  /** Refused for somebody in the season only by playing on one of its teams. */
+  async removeSeasonPlayer(id: string, userId: string): Promise<void> {
+    await this.request(
+      'DELETE',
+      `/seasons/${encodeURIComponent(id)}/players/${encodeURIComponent(userId)}`,
+      asUnknownOk
+    )
+  }
+
+  /**
+   * The league's people who are not in the season, by name, a page at a time
+   * (`GET /users?forSeason=`). A page of a search may hold nobody and still
+   * have a `nextCursor`.
+   */
+  async seasonCandidates(
+    id: string,
+    ask: {
+      q?: string
+      after?: string
+      limit?: number
+      signal?: AbortSignal
+    } = {}
+  ): Promise<SeasonCandidatePage> {
+    const params = new URLSearchParams({ forSeason: id })
+    if (ask.q != null && ask.q !== '') params.set('q', ask.q)
+    if (ask.after != null) params.set('after', ask.after)
+    if (ask.limit != null) params.set('limit', String(ask.limit))
+    return await this.request(
+      'GET',
+      `/users?${params.toString()}`,
+      asSeasonCandidatePage,
+      undefined,
+      ask.signal == null ? {} : { signal: ask.signal }
     )
   }
 

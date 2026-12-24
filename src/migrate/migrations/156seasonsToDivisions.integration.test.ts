@@ -527,6 +527,8 @@ describe('156: seasons become divisions', function () {
   // 134 is checked on a database that stops at it; 135's thin seasons come
   // after, before any 2.0 code reads the database.
   const through156 = migrations.slice(0, migrations.indexOf(migration) + 1)
+  /** Those after it, by name, in order. */
+  const later = migrations.slice(through156.length).map(each => each.name)
   const apiKey = `${USER_API_KEY_PREFIX}${makeToken()}`
   let h: AccountHarness | undefined
   let pool: Pool | undefined
@@ -1057,11 +1059,9 @@ describe('156: seasons become divisions', function () {
     ])
   })
 
-  it('applies 157 before the 2.0 cases', async () => {
+  it('applies those after it before the 2.0 cases', async () => {
     // Every 2.0 case below reads a database with seasons, as 2.0 does.
-    expect((await migrateUp(live(), migrations)).applied).deep.equals([
-      '157thinSeasons'
-    ])
+    expect((await migrateUp(live(), migrations)).applied).deep.equals(later)
   })
 
   it('accepts the pending person and parent requests through 2.0', async () => {
@@ -1239,10 +1239,8 @@ describe('156: seasons become divisions', function () {
 
   it('goes back down to the old names, values and JSON text', async () => {
     await afterCommitsSettled()
-    expect(await migrateDown(live(), migrations, 2)).deep.equals([
-      '157thinSeasons',
-      migration.name
-    ])
+    const down = [migration.name, ...later].reverse()
+    expect(await migrateDown(live(), migrations, down.length)).deep.equals(down)
     expect(sortedSchema(await schemaSnapshot(live()))).deep.equals(
       sortedSchema(schema133)
     )

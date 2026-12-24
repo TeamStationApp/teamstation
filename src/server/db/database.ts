@@ -202,6 +202,13 @@ export interface SeasonsTable {
   updated_at: Timestamp
 }
 
+/** Somebody added straight to a season, on a team of it or on none. */
+export interface SeasonPlayersTable {
+  season_id: string
+  user_id: string
+  added_at: Generated<Timestamp>
+}
+
 /** Where a team row came from. */
 export type TeamCreatedFrom =
   'import' | 'peertube' | 'manual' | 'videoTitle' | 'api'
@@ -2118,6 +2125,7 @@ export interface Database extends DraftTables {
   scoreboard_log: ScoreboardLogTable
   division_teams: DivisionTeamsTable
   divisions: DivisionsTable
+  season_players: SeasonPlayersTable
   seasons: SeasonsTable
   sponsor_logos: SponsorLogosTable
   sponsor_media: SponsorMediaTable
