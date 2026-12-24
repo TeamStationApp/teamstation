@@ -32,7 +32,7 @@ import {
 import type { RosterDragProps, RosterGripProps } from './rosterDragProps'
 import type { RosterPoint, RosterTarget } from './rosterGesture'
 import { RosterHold } from './rosterHold'
-import { ROSTER_CARD_GAP } from './rosterLayout'
+import { isDivisionRow, ROSTER_CARD_GAP } from './rosterLayout'
 export { RosterDragGroup, RosterScrollArea } from './RosterDragContext'
 
 const easeOutCubic = Easing.out(Easing.cubic)
@@ -142,11 +142,19 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   const clip = useContext(RosterClipContext)
   const theme = useTheme()
   const node = useRef<HTMLDivElement>(null)
+  // A division row's gap opens outside the row itself, in a box around both:
+  // the row a reader is told of and focuses is never as tall as the gap too.
+  const division = isDivisionRow(props.targetId)
+  const around = useRef<HTMLDivElement>(null)
   const moved = useRef(false)
   const releasing = useRef(false)
   const cancelledGrabEscape = useRef(false)
   const [grab, setGrab] = useState<number>()
   const [hover, setHover] = useState<RosterHover>(false)
+  // A list whose Sort ends keeps its rows' wrappers: a row held from the
+  // keyboard is let go, as Escape lets it go, and its insertion line goes.
+  if (props.onReorder == null && grab != null) setGrab(undefined)
+  if (props.onDropPlayer == null && hover !== false) setHover(false)
   // A keyboard drop moves no card before it, unlike a pointer drag, which
   // has made room by then. So each card of the list remembers where it was
   // drawn at the drop, and once the new order is laid out the cards that
@@ -198,9 +206,13 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
     hold.cancel()
     contact.current = null
     pressed.current = null
-    if (engine.active?.id === latest.current.playerId) engine.cancel()
+    const { active } = engine
+    if (active != null && active.id === latest.current.playerId) engine.cancel()
   }, [engine, hold])
+  // A row that holds no drag listens for none.
+  const drags = props.playerId != null
   useEffect(() => {
+    if (!drags) return
     const host = node.current!
     const start = (event: TouchEvent): void => {
       if (
@@ -271,7 +283,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       window.removeEventListener('blur', cancel)
       window.removeEventListener('keydown', escape)
     }
-  }, [engine, hold, cancel, props.playerId, props.disabled])
+  }, [engine, hold, cancel, drags, props.playerId, props.disabled])
   useEffect(() => {
     if (props.playerId == null) return
     engine.sources.set(source, {
@@ -363,13 +375,17 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
     if (token == null || !drops) return
     const target: RosterTarget = {
       measure: async () => {
-        const rect = node.current!.getBoundingClientRect()
+        // The gap it has opened is part of what a drop aims at.
+        const rect = (around.current ?? node.current)!.getBoundingClientRect()
         return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
       },
       clip,
       insertion: props.insertion,
       fixed: props.fixed,
       drop: (id, edge) => {
+        // The line goes in the render that puts the rows in their new order,
+        // rather than moving with this one until the next look below.
+        setHover(false)
         latest.current.onDropPlayer?.(id, edge)
       }
     }
@@ -411,7 +427,22 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
     if (host.hasPointerCapture(event.pointerId))
       host.releasePointerCapture(event.pointerId)
   }
-  return (
+  const line = (hover === 'before' || hover === 'after') && (
+    <div
+      aria-label={props.insertionLabel ?? 'Lineup insertion point'}
+      style={{
+        position: 'absolute',
+        pointerEvents: 'none',
+        left: 0,
+        right: 0,
+        height: 3,
+        top: hover === 'before' ? -2 : undefined,
+        bottom: hover === 'after' ? -2 : undefined,
+        background: theme.scoringMenuActiveBackground
+      }}
+    />
+  )
+  const row = (
     <div
       ref={node}
       data-roster-player={props.playerId}
@@ -449,10 +480,12 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
             : undefined,
         flexDirection: 'column',
         gap: ROSTER_CARD_GAP,
-        marginBottom: lifted ? -ROSTER_CARD_GAP : undefined,
+        // Division rows abut: a lifted one has no gap to take back.
+        marginBottom: lifted && !division ? -ROSTER_CARD_GAP : undefined,
         // An immediate card owns its touches: the field it sits on never
-        // scrolls, and the browser must not take a short move for a pan.
-        touchAction: props.immediate === true ? 'none' : 'auto',
+        // scrolls, and the browser must not take a short move for a pan. With
+        // no drag to start (a row outside Sort), the page scrolls from it.
+        touchAction: props.immediate === true && drags ? 'none' : 'auto',
         WebkitTouchCallout: 'none',
         userSelect: 'none',
         WebkitUserSelect: 'none',
@@ -608,9 +641,11 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
     >
       {props.targetId === 'roster' ? (
         props.children
-      ) : reorders ? (
+      ) : reorders || division ? (
         // Offset by `top`, not a transform, which would hold any fixed
-        // view inside the card and stack it apart from its list.
+        // view inside the card and stack it apart from its list. A division
+        // row has it outside Sort too, so nothing in it remounts as Sort
+        // starts or ends.
         <Animated.View style={slid}>
           <RosterCardSlot
             source={source}
@@ -629,21 +664,17 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
           {props.children}
         </RosterCardSlot>
       )}
-      {(hover === 'before' || hover === 'after') && (
-        <div
-          aria-label={props.insertionLabel ?? 'Lineup insertion point'}
-          style={{
-            position: 'absolute',
-            pointerEvents: 'none',
-            left: 0,
-            right: 0,
-            height: 3,
-            top: hover === 'before' ? -2 : undefined,
-            bottom: hover === 'after' ? -2 : undefined,
-            background: theme.scoringMenuActiveBackground
-          }}
-        />
-      )}
+      {!division && line}
     </div>
+  )
+  // The slot's margins, which open the gap, fall outside the row: a block's
+  // first and last margins are its parent's own.
+  return division ? (
+    <div ref={around} style={{ position: 'relative' }}>
+      {row}
+      {line}
+    </div>
+  ) : (
+    row
   )
 }

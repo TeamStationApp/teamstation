@@ -1,9 +1,11 @@
-import React, { useId } from 'react'
-import { Pressable, ScrollView, Text, View } from 'react-native'
+import React, { useId, useRef } from 'react'
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CancelAction } from './CancelAction'
+import { InPlaceFade } from './InPlaceFade'
 import { RadioMark } from './RadioMark'
+import { Reveal, useLeaving } from './Reveal'
 import { Sheet } from './Sheet'
 
 export interface ChoiceSheetProps {
@@ -35,10 +37,24 @@ interface Choice {
   link?: boolean
   /** The one a setting holds now: a mark at its right. */
   selected?: boolean
+  /**
+   * It opens another modal. iOS drops one presented while this sheet is still
+   * being dismissed, so there `onPress` waits until the sheet has gone;
+   * elsewhere it runs at once. Only for a host that hides the sheet with
+   * `visible` and keeps it drawn: one unmounted never says it has gone.
+   */
+  opensModal?: boolean
   onPress: () => void
 }
 
-/** A short list of choices that slides up, e.g. what `Create` should make. */
+const choiceKey = (choice: Choice): string => choice.id ?? choice.label
+
+/**
+ * A short list of choices that slides up, e.g. what `Create` should make.
+ * Choices that arrive after it is drawn (read once it is up) grow in, those
+ * taken away collapse out, and a new title takes the old one's place through
+ * a fade.
+ */
 export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
   const {
     title,
@@ -50,22 +66,48 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
-  const rows = choices.map(choice => (
-    <ChoiceRow
-      key={choice.id ?? choice.label}
-      choice={choice}
-      onClose={onClose}
-    />
+  const gap = theme.rem(theme.spaceSmRem)
+  const entries = useLeaving(choices, choiceKey)
+  /** What a choice pressed waits to do until the sheet has gone. */
+  const afterGone = useRef<(() => void) | undefined>(undefined)
+  const choose = (choice: Choice): void => {
+    onClose()
+    if (choice.opensModal === true && Platform.OS === 'ios')
+      afterGone.current = choice.onPress
+    else choice.onPress()
+  }
+  const rows = entries.entries.map(({ key, item, shown, fresh }, index) => (
+    <Reveal
+      key={key}
+      shown={shown}
+      appear={fresh}
+      // In the sheet, the title comes before every choice; in the scroller,
+      // the first choice has nothing before it.
+      gapBefore={scrollable && index === 0 ? 0 : gap}
+      onGone={() => {
+        entries.gone(key)
+      }}
+    >
+      <ChoiceRow choice={item} onChoose={choose} />
+    </Reveal>
   ))
   return (
     <Sheet
       visible={visible}
       onClose={onClose}
+      onDismiss={() => {
+        const next = afterGone.current
+        afterGone.current = undefined
+        next?.()
+      }}
       closeLabel="Close"
       bottom={theme.rem(2)}
       style={[styles.sheet, scrollable && styles.limited]}
     >
-      <Text style={styles.title}>{title}</Text>
+      {/* The title drawn first stands; a later one fades in in its place. */}
+      <InPlaceFade id={title} hold>
+        <Text style={styles.title}>{title}</Text>
+      </InPlaceFade>
       {scrollable ? (
         <ScrollView
           style={styles.scroll}
@@ -96,9 +138,9 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
  */
 function ChoiceRow(props: {
   choice: Choice
-  onClose: () => void
+  onChoose: (choice: Choice) => void
 }): React.ReactElement {
-  const { choice, onClose } = props
+  const { choice, onChoose } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const describedBy = useId()
@@ -113,8 +155,7 @@ function ChoiceRow(props: {
       aria-selected={choice.selected}
       aria-describedby={choice.detail == null ? undefined : describedBy}
       onPress={() => {
-        onClose()
-        choice.onPress()
+        onChoose(choice)
       }}
       style={({ pressed }) => [
         styles.choice,
