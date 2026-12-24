@@ -38,6 +38,7 @@ import { ContentEase, type EaseContent } from './contentEase'
 import { FieldRowsCard } from './FieldRowsCard'
 import { InPlaceFade } from './InPlaceFade'
 import {
+  afterDrawn,
   EASE_OUT,
   ENDS_EARLY,
   fromFirstFrame,
@@ -48,7 +49,14 @@ import {
   withGentleTiming,
   withPacedTiming
 } from './presenceMotion'
-import { AUTO, type LeavingEntry, Reveal, useLeaving } from './Reveal'
+import {
+  AUTO,
+  type LeavingEntry,
+  Reveal,
+  RevealAtRest,
+  type RevealProps,
+  useLeaving
+} from './Reveal'
 import { Swapped } from './Swapped'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
@@ -966,34 +974,220 @@ describe('Reveal, brisk', () => {
     }
   })
 
-  it('part way as Reduce Motion is turned on, is left at no height of its own', async () => {
-    let hear: (reduced: boolean) => void = () => undefined
-    holdTime()
+  it('stands still for not a frame as its children take a new height meanwhile', async () => {
     await prefer(false)
-    AccessibilityInfo.addEventListener = ((
-      _event: string,
-      listener: (reduced: boolean) => void
-    ) => {
-      hear = listener
-      return { remove: () => undefined }
-    }) as unknown as typeof AccessibilityInfo.addEventListener
-    const putBack = laidOutAsDrawn({ r: 100 })
+    await render(
+      <Reveal testID="r" brisk appear gapAfter={16}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    expect(heightOf()).equals('0px')
+    expect(outer()!.style.marginBottom).equals('-16px')
+    await layOut(30)
+    await wait(60)
+    const before = parseFloat(heightOf())
+    await layOut(60)
+    // Not a frame of it stands still as it is sent further.
+    await wait(20)
+    expect(parseFloat(heightOf())).greaterThan(before + (60 - before) * 0.25)
+    await wait(80)
+    expect(parseFloat(heightOf())).greaterThan(30)
+    await wait(300)
+    expect(heightOf()).equals('auto')
+  })
+})
+
+describe('Reveal, brisk, on the phones', () => {
+  let restore = (): void => undefined
+  afterEach(() => {
+    restore()
+    restore = () => undefined
+  })
+
+  it('on Android has what comes wait with what goes in the same render, never both whole', async () => {
+    await prefer(false)
+    const page = laidOutAsDrawn({ r: 52, s: 30 })
+    const back = onPhone('android')
+    restore = () => {
+      back()
+      page()
+    }
+    const view = (first: boolean): React.ReactElement => (
+      <>
+        <Reveal testID="r" brisk shown={first}>
+          <Text>Composer</Text>
+        </Reveal>
+        <Reveal testID="s" brisk shown={!first}>
+          <Text>Banner</Text>
+        </Reveal>
+      </>
+    )
+    await render(view(true))
+    await wait(50)
+    const real = globalThis.requestAnimationFrame
+    let frames: FrameRequestCallback[] = []
+    globalThis.requestAnimationFrame = callback => frames.push(callback)
+    const drawnAt: Array<{ goes: number; comes: number }> = []
     try {
-      const view = (shown: boolean): React.ReactElement => (
-        <Reveal testID="r" brisk shown={shown}>
-          <Text>Reply</Text>
+      await render(view(false))
+      for (let i = 0; i < 6; i++) {
+        await wait(16)
+        const due = frames
+        frames = []
+        await act(async () => {
+          for (const one of due) one(performance.now())
+        })
+        const [goes, comes] = ['r', 's'].map(id => parseFloat(heightOf(id)))
+        drawnAt.push({
+          goes: Number.isFinite(goes) ? goes : 52,
+          comes: Number.isFinite(comes) ? comes : 0
+        })
+      }
+    } finally {
+      globalThis.requestAnimationFrame = real
+      for (const one of frames) real(one)
+    }
+    for (const { goes, comes } of drawnAt)
+      expect(comes < 1 || goes < 52, JSON.stringify(drawnAt)).equals(true)
+    expect(drawnAt.at(-1)!.goes, 'on its way').below(52)
+    await wait(600)
+    expect(outer('r')).equals(null)
+    expect(opacityOf('s')).equals(1)
+    expect(heightOf('s')).not.equals('0px')
+  })
+
+  it('starts an ease at once on an iPhone, asking nothing a shared value may not tell there yet, and on Android unless it was overtaken', async () => {
+    let started = 0
+    const start = (): void => {
+      started++
+    }
+    restore = onPhone()
+    afterDrawn(() => false, start)
+    expect(started).equals(1)
+    restore()
+    restore = onPhone('android')
+    afterDrawn(() => false, start)
+    await wait(80)
+    expect(started, 'overtaken').equals(1)
+    afterDrawn(() => true, start)
+    expect(started, 'not before it is drawn').equals(1)
+    await wait(80)
+    expect(started).equals(2)
+  })
+
+  it('fades in on Android though its children’s height is corrected before the render that brought it is drawn', async () => {
+    await prefer(false)
+    const sizes = { r: 40 }
+    const page = laidOutAsDrawn(sizes)
+    const back = onPhone('android')
+    restore = () => {
+      back()
+      page()
+    }
+    const real = globalThis.requestAnimationFrame
+    let frames: FrameRequestCallback[] = []
+    await render(
+      <Reveal testID="r" brisk shown={false}>
+        <Text>Blair B</Text>
+      </Reveal>
+    )
+    globalThis.requestAnimationFrame = frame => frames.push(frame)
+    try {
+      await render(
+        <Reveal testID="r" brisk>
+          <Text>Blair B</Text>
         </Reveal>
       )
-      await render(view(false))
-      await render(view(true))
-      await pass(60)
-      await act(async () => {
-        hear(true)
-      })
-      expect(['', 'auto']).includes(heightOf())
-      expect(opacityOf()).equals(1)
+      // Laid out taller, before the first frame has drawn it.
+      await layOut(52)
+      while (frames.length > 0) {
+        const due = frames
+        frames = []
+        await act(async () => {
+          for (const one of due) one(performance.now())
+        })
+        if (Number(opacityOf()) > 0) break
+        await wait(5)
+      }
     } finally {
-      putBack()
+      globalThis.requestAnimationFrame = real
+      for (const one of frames) real(one)
+    }
+    await wait(400)
+    expect(opacityOf(), 'seen').equals(1)
+  })
+
+  it('goes on Android from the frame after the render that sends it is drawn, unless it is on again by then', async () => {
+    await prefer(false)
+    const page = laidOutAsDrawn({ r: 52 })
+    const back = onPhone('android')
+    restore = () => {
+      back()
+      page()
+    }
+    // The page draws a frame only as the test lets it.
+    const real = globalThis.requestAnimationFrame
+    let frames: FrameRequestCallback[] = []
+    const held = (callback: FrameRequestCallback): number =>
+      frames.push(callback)
+    const draw = async (): Promise<void> => {
+      const due = frames
+      frames = []
+      await act(async () => {
+        for (const one of due) one(performance.now())
+      })
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" brisk shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    await render(view(true))
+    await wait(50)
+    globalThis.requestAnimationFrame = held
+    try {
+      await render(view(false))
+      await wait(120)
+      expect(['auto', '52px', '']).includes(heightOf())
+      expect(opacityOf()).equals(1)
+      await render(view(true))
+      while (frames.length > 0 && frames.length < 50) await draw()
+    } finally {
+      globalThis.requestAnimationFrame = real
+      for (const one of frames) real(one)
+    }
+    await wait(400)
+    expect(outer(), 'on again').not.equals(null)
+    expect(opacityOf()).equals(1)
+    await render(view(false))
+    await wait(500)
+    expect(outer()).equals(null)
+  })
+
+  it('asked to resize, grows to all the lines of a text that a render makes longer', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 40 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const view = (label: string): React.ReactElement => (
+      <Reveal testID="r" brisk resizes>
+        <Text>{label}</Text>
+      </Reveal>
+    )
+    await render(view('One line'))
+    await wait(40)
+    expect(heightOf()).equals('40px')
+    // At rest too, or the text would be laid out no taller than it is now.
+    expect(outer()!.style.overflowY).equals('scroll')
+    for (const height of [100, 60]) {
+      heights.r = height
+      await render(view(`${height} points of lines`))
+      await wait(400)
+      expect(heightOf()).equals(`${height}px`)
     }
   })
 })
@@ -2883,6 +3077,83 @@ describe('useMovedTransition', () => {
   })
 })
 
+describe('Reveal out of sight', () => {
+  const kinds: Record<string, RevealProps> = {
+    'one that is still': { still: true },
+    'one that moves': {},
+    'one with resizes': { resizes: true },
+    'a brisk one': { brisk: true },
+    'a brisk one with resizes': { brisk: true, resizes: true }
+  }
+  /** Reanimated's copies of what it is fading out. */
+  const copies = (): number =>
+    [...document.body.querySelectorAll('*')].filter(
+      node => (node as { isDummy?: boolean }).isDummy === true
+    ).length
+  const drawn = (
+    props: RevealProps,
+    lines: number,
+    rest = true
+  ): React.ReactElement => (
+    <RevealAtRest.Provider value={rest}>
+      <View>
+        <Reveal {...props} testID="r">
+          <Text>{'Line '.repeat(lines)}</Text>
+        </Reveal>
+      </View>
+    </RevealAtRest.Provider>
+  )
+  const still = (): void => {
+    const { style } = outer()!
+    expect(style.animationName).equals('')
+    expect(['', '1']).includes(style.opacity)
+  }
+  for (const os of ['web', 'ios'] as const)
+    for (const [name, props] of Object.entries(kinds))
+      it(`${name} comes, changes and goes in one render: ${os}`, async () => {
+        const before = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+        Object.defineProperty(Platform, 'OS', { ...before, value: os })
+        try {
+          await prefer(false)
+          let gone = 0
+          const given = {
+            ...props,
+            onGone: () => {
+              gone += 1
+            }
+          }
+          await render(drawn({ ...given, shown: false }, 1))
+          expect(outer()).equals(null)
+          await render(drawn({ ...given, shown: true }, 1))
+          still()
+          await layOut(20)
+          await render(drawn({ ...given, shown: true }, 3))
+          await layOut(60)
+          still()
+          const at = outer()!.style.height
+          await wait(60)
+          expect(outer()!.style.height, 'no height between').equals(at)
+          await render(drawn({ ...given, shown: false }, 3))
+          expect(outer()).equals(null)
+          expect(copies()).equals(0)
+          expect(gone).equals(2)
+        } finally {
+          Object.defineProperty(Platform, 'OS', before)
+        }
+      })
+
+  it('plays nothing for one unmounted in the render that ends it', async () => {
+    await prefer(false)
+    await render(drawn({ still: true }, 1))
+    await render(
+      <RevealAtRest.Provider value={false}>
+        <View />
+      </RevealAtRest.Provider>
+    )
+    expect(outer()).equals(null)
+    expect(copies()).equals(0)
+  })
+})
 describe('useReorderedRows', () => {
   /**
    * A list as its screens draw it: through `useLeaving`, which sets state in

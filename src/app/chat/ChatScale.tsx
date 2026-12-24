@@ -12,7 +12,7 @@ import { eased, useDrawn } from './chatMotion'
 
 interface ChatScaleProps {
   shown: boolean
-  /** The size it comes from and goes back to, as a part of its own. */
+  /** The size it comes from and goes back to, as a part of its own; 1 only fades. */
   from: number
   /**
    * Fades in as it grows. Off for glass, which iOS never draws when it is
@@ -47,10 +47,11 @@ function Scaled(
   const reduced = useMotionPreference(true)
   const scale = useSharedValue(comes && !reduced ? from : 1)
   const opacity = useSharedValue(comes && fadesIn ? 0 : 1)
-  const animated = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-    transform: [{ scale: scale.value }]
-  }))
+  const animated = useAnimatedStyle(() =>
+    from === 1
+      ? { opacity: opacity.value }
+      : { opacity: opacity.value, transform: [{ scale: scale.value }] }
+  )
   const kept = useRef(props.children)
   if (shown) kept.current = props.children
   const wasShown = useRef(!comes)
