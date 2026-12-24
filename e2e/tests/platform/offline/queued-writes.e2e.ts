@@ -5,7 +5,7 @@ import { keyboardShowing } from '../../../core/keyboard'
 import type { HarnessContext } from '../../../core/spec'
 import {
   enterPlayerName,
-  OFFLINE_MASK,
+  offlineGolden,
   type OfflinePhone,
   openOfflinePhone,
   pauseMs
@@ -47,7 +47,6 @@ import { scorerOn } from '../../../rigs/scoring/scorerSheets'
  * sync story's (S5 to S7).
  */
 
-const golden = { mask: OFFLINE_MASK }
 const names = { opened: NAMES.opened, opponent: NAMES.opponent }
 
 /** The player Create Player adds with no network. */
@@ -168,7 +167,7 @@ async function createPlayerOffline(
   await pauseMs(1000)
   await ctx.checkpoint(
     'roster-offline',
-    { expect: [{ text: PLAYER_SHORT }], golden },
+    { expect: [{ text: PLAYER_SHORT }], golden: await offlineGolden(m) },
     m
   )
   // A narrow phone shows the sheet as tabs, opened on Roster, where a tap
@@ -184,7 +183,10 @@ async function createPlayerOffline(
   await pauseMs(1000)
   await ctx.checkpoint(
     'lineup-offline',
-    { expect: [{ text: PLAYER_SHORT }, { text: 'Save Rosters' }], golden },
+    {
+      expect: [{ text: PLAYER_SHORT }, { text: 'Save Rosters' }],
+      golden: await offlineGolden(m)
+    },
     m
   )
   await m.tapOn({ text: 'Save Rosters' })
@@ -193,7 +195,10 @@ async function createPlayerOffline(
   await pauseMs(2000)
   await ctx.checkpoint(
     'scoring-offline',
-    { expect: [{ text: 'Ball' }, { text: 'Open scoring menu' }], golden },
+    {
+      expect: [{ text: 'Ball' }, { text: 'Open scoring menu' }],
+      golden: await offlineGolden(m)
+    },
     m
   )
   await m.tapOn({ text: 'Open scoring menu' })
@@ -272,7 +277,7 @@ export default offlineSpec({
                 `the other side is fielding: ${read?.before.join(', ')} -> ${read?.after.join(', ')}`
               ).equals(true)
             },
-            golden
+            golden: await offlineGolden(phone.m)
           },
           phone.m
         )
@@ -286,7 +291,7 @@ export default offlineSpec({
               expect(after, 'the sides are exchanged').not.equals(first)
               expect(next, 'the next pitch is taken').matches(/^Undo /)
             },
-            golden
+            golden: await offlineGolden(phone.m)
           },
           phone.m
         )
@@ -318,7 +323,7 @@ export default offlineSpec({
                 `${NAMES.candidate} is on ${NAMES.opened}'s side of Set Team Rosters`
               ).equals(true)
             },
-            golden
+            golden: await offlineGolden(phone.m)
           },
           phone.m
         )
@@ -415,7 +420,7 @@ export default offlineSpec({
               { text: "Available when you're back online." },
               { text: 'Team name', absent: true }
             ],
-            golden
+            golden: await offlineGolden(phone.m)
           },
           phone.m
         )
@@ -452,7 +457,7 @@ export default offlineSpec({
                 'the new player is in the lineup'
               ).equals(1)
             },
-            golden
+            golden: await offlineGolden(phone.m)
           },
           phone.m
         )

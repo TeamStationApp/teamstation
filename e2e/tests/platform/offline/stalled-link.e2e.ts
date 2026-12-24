@@ -3,7 +3,7 @@ import { expect } from 'chai'
 import {
   label,
   OFFLINE_LINE,
-  OFFLINE_MASK,
+  offlineGolden,
   offlineLineLit,
   openOfflinePhone,
   pauseMs
@@ -49,7 +49,6 @@ import { tapPoint } from '../../../rigs/tapPoint'
  * upcoming game online first, and clears the link whatever happens.
  */
 
-const golden = { mask: OFFLINE_MASK }
 const names = { opened: NAMES.opened, opponent: NAMES.opponent }
 
 export default offlineSpec({
@@ -123,7 +122,7 @@ export default offlineSpec({
                 undefined
               )
             },
-            golden
+            golden: await offlineGolden(phone.m)
           },
           phone.m
         )
@@ -148,7 +147,11 @@ export default offlineSpec({
         }
         await phone.pitch()
         const read = await recordedSwap(phone, 'swap-stalled', async () => {
-          await ctx.checkpoint('swap-stalled-midway', { golden }, phone.m)
+          await ctx.checkpoint(
+            'swap-stalled-midway',
+            { golden: await offlineGolden(phone.m) },
+            phone.m
+          )
         })
         const after = await phone.battingFirst(names)
         await ctx.checkpoint(
@@ -179,7 +182,7 @@ export default offlineSpec({
                 NAMES.opened
               )
             },
-            golden
+            golden: await offlineGolden(phone.m)
           },
           phone.m
         )
@@ -257,7 +260,7 @@ export default offlineSpec({
               )
               expect(create, 'Create Player is there').not.equals(undefined)
             },
-            golden
+            golden: await offlineGolden(phone.m)
           },
           phone.m
         )
@@ -288,7 +291,7 @@ export default offlineSpec({
                 `the event screen shows at once, painted from the phone (${leftMs} ms)`
               ).equals(true)
             },
-            golden
+            golden: await offlineGolden(phone.m)
           },
           phone.m
         )
@@ -319,7 +322,7 @@ export default offlineSpec({
                 false
               )
             },
-            golden
+            golden: await offlineGolden(phone.m)
           },
           phone.m
         )

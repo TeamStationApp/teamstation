@@ -752,4 +752,75 @@ export const OFFLINE_MASK: Array<Record<string, unknown>> = [
   { text: '.*\\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\b.*' }
 ]
 
+interface MaskNode {
+  text?: string
+  accessibilityText?: string
+  bounds?: { x: number; y: number; width: number; height: number }
+  children?: MaskNode[]
+}
+
+/**
+ * OFFLINE_MASK as the screen draws it now: each pattern once for every node
+ * on the screen whose text it matches whole, by index, and not at all where
+ * none is drawn. maestro-d fails a checkpoint whose mask finds nothing, and
+ * an iPhone's tree has no status bar, so its clock's mask was never found
+ * (queued-writes on iOS 27); a node the tree lists off the screen, as a
+ * scroll view's rows are, is not drawn either.
+ */
+export function offlineMasks(root: MaskNode): Array<Record<string, string>> {
+  const screen = root.bounds
+  const nodes: MaskNode[] = []
+  const walk = (node: MaskNode): void => {
+    nodes.push(node)
+    for (const child of node.children ?? []) walk(child)
+  }
+  walk(root)
+  const drawn = nodes.filter(node => {
+    if (screen == null || screen.width <= 0 || screen.height <= 0) return true
+    const box = node.bounds
+    if (box == null || box.width <= 0 || box.height <= 0) return false
+    const cx = box.x + box.width / 2
+    const cy = box.y + box.height / 2
+    return (
+      cx >= screen.x &&
+      cx <= screen.x + screen.width &&
+      cy >= screen.y &&
+      cy <= screen.y + screen.height
+    )
+  })
+  const masks: Array<Record<string, string>> = []
+  for (const entry of OFFLINE_MASK) {
+    const pattern = String(entry.text)
+    const whole = new RegExp(`^(?:${pattern})$`, 's')
+    const count = drawn.filter(node =>
+      [node.text, node.accessibilityText].some(
+        said => said != null && whole.test(said)
+      )
+    ).length
+    for (let index = 0; index < count; index++)
+      masks.push({ text: pattern, index: String(index) })
+  }
+  return masks
+}
+
+/**
+ * A golden of an offline screen on `device` now (offlineMasks). On an
+ * iPhone the status bar's clock is in no tree, so its digits are let differ
+ * instead, as STATUS_BAR_VARIES does for the existing-player rows.
+ */
+export async function offlineGolden(device: {
+  hierarchy: () => Promise<unknown>
+}): Promise<{
+  mask: Array<Record<string, string>>
+  maxDifferingPercent: number
+  reason: string
+}> {
+  return {
+    mask: offlineMasks((await device.hierarchy()) as MaskNode),
+    maxDifferingPercent: 0.5,
+    reason:
+      "the phone's own status bar: its clock changes between runs, and on an iPhone no selector reaches it"
+  }
+}
+
 export const pauseMs = pause
