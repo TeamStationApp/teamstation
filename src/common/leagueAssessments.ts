@@ -28,6 +28,13 @@ export interface AssessmentSummary {
   assigned?: boolean
 }
 
+/** A league's assessments, or one season's: `season`, when it was asked for. */
+export interface AssessmentList {
+  canAdmin: boolean
+  season?: SeasonRef
+  assessments: AssessmentSummary[]
+}
+
 export interface AssessmentPerson {
   userId: string
   name: string
