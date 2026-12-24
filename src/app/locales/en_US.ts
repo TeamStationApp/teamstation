@@ -1332,6 +1332,8 @@ export const enUs = {
   practice_search_label: 'Search teams',
   practice_no_teams:
     'You are not a member of any teams yet. Use placeholder teams to practice.',
+  practice_no_other_teams:
+    'You are not a member of any other teams. Use placeholder teams to practice.',
   practice_no_match: 'No teams match "%s".',
   practice_teams_failed: 'Could not load your teams.',
   practice_team_failed: 'Could not load %s.',
