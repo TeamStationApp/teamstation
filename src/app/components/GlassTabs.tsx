@@ -25,7 +25,9 @@ import { CAPSULE_TIMING } from './capsuleMotion'
 import { useContentInset } from './contentInset'
 import { GlassLabelSizer } from './glassLabelSizer'
 import { GlassView } from './GlassView'
-import type { PillTabsProps } from './PillTabs'
+import type { PillTab, PillTabsProps } from './PillTabs'
+import { useLeaving } from './Reveal'
+import { TAB_JOIN, TAB_LEAVE, TabSlot } from './TabSlot'
 import { useMotionPreference } from './useMotionPreference'
 
 /**
@@ -53,7 +55,9 @@ import { useMotionPreference } from './useMotionPreference'
  * under the new, and the labels still cross-fade. Only a new selection moves
  * the pill that way: a relayout (a window resized, a badge or a font
  * arriving) carries it with its label, at once. A selection that is none of
- * the strip's tabs fades the pill out.
+ * the strip's tabs fades the pill out. A tab that joins or leaves a strip
+ * already drawn grows into its place or shrinks out of it (`TabSlot`), and
+ * the pill goes along with its label.
  *
  * Every `PillTabs` strip is this one, at each of its sizes: `compact`, a 36pt
  * pill in a 48pt target; `small`, a 32pt pill in a 44pt target whose targets
@@ -123,6 +127,13 @@ export function GlassTabs<Id extends string = string>(
   const right = useSharedValue(takeover?.right ?? 0)
   const lift = useSharedValue(1)
   /**
+   * How far the pill is drawn from its place, while a tab before its own
+   * joins or leaves and its label goes along through the layout.
+   */
+  const drift = useSharedValue(0)
+  /** The tabs the pill was last placed among, and where. */
+  const placedAmong = React.useRef({ tabKey: '', left: 0 })
+  /**
    * The pill's own opacity: below 1 only through a Reduce Motion fade, or
    * while the selection is none of the strip's tabs.
    */
@@ -161,16 +172,27 @@ export function GlassTabs<Id extends string = string>(
     setTrail({ selected, leaving: trail.selected, before: trail.leaving })
   }
 
-  // A tab that has gone takes its width with it.
-  const tabKey = tabs.map(tab => tab.id).join('\n')
+  // The tabs drawn: those given, and each one dropped kept in its place
+  // while it leaves.
+  const { entries, gone } = useLeaving<PillTab<Id>>(useSameTabs(tabs), tabId)
+  // The tabs that take up room, in order: one that leaves gives its room up
+  // as it goes, and under Reduce Motion once it has faded.
+  const tabKey = entries
+    .filter(entry => entry.shown || reduced)
+    .map(entry => entry.key)
+    .join('\n')
+
+  // A tab that has gone takes its width with it. One still leaving keeps it:
+  // back before it has gone, it is the size it was, and reports no layout.
+  const drawnKey = entries.map(entry => entry.key).join('\n')
   React.useEffect(() => {
-    const ids = new Set(tabKey.split('\n'))
+    const ids = new Set(drawnKey.split('\n'))
     setWidths(old =>
       Object.keys(old).every(id => ids.has(id))
         ? old
         : Object.fromEntries(Object.entries(old).filter(([id]) => ids.has(id)))
     )
-  }, [tabKey])
+  }, [drawnKey])
 
   // Where each tab spans in the row, from the widths of the tabs before it:
   // the row lays its targets side by side with nothing between them. Not
@@ -237,7 +259,16 @@ export function GlassTabs<Id extends string = string>(
       // the pill moves with its label, at once, as the label itself did.
       left.value = nextLeft
       right.value = nextRight
+      // Unless a tab before it joins or leaves: then the label eases there
+      // with that tab's width, and the pill is drawn along with it.
+      const among = placedAmong.current
+      if (among.tabKey !== tabKey && !reduced) {
+        const joined = tabKey.length > among.tabKey.length
+        drift.value = drift.value + among.left - nextLeft
+        drift.value = withTiming(0, joined ? TAB_JOIN : TAB_LEAVE)
+      }
     }
+    placedAmong.current = { tabKey, left: nextLeft }
     if (travel && reduced) {
       // Out under the old tab, across unseen, in under the new.
       const half = { ...CAPSULE_TIMING, duration: FADE_MS / 2 }
@@ -318,7 +349,8 @@ export function GlassTabs<Id extends string = string>(
     rowStart,
     geometry.side,
     geometry.pill,
-    reduced
+    reduced,
+    tabKey
   ])
 
   // Counted while it shows; going, it stamps when, for one that takes over.
@@ -331,13 +363,13 @@ export function GlassTabs<Id extends string = string>(
     left: left.value,
     width: Math.max(0, right.value - left.value),
     opacity: shown.value,
-    transform: [{ scale: lift.value }]
+    transform: [{ translateX: drift.value }, { scale: lift.value }]
   }))
 
   // Stable for every render, so a row re-renders only when its own props
   // change: a tap re-renders the tabs it moves between, not all of them.
-  const latest = React.useRef({ selected, reduced, onSelect })
-  latest.current = { selected, reduced, onSelect }
+  const latest = React.useRef({ selected, reduced, onSelect, gone })
+  latest.current = { selected, reduced, onSelect, gone }
   const rowEvents = React.useMemo<RowEvents>(
     () => ({
       layout: (id, width) => {
@@ -361,6 +393,9 @@ export function GlassTabs<Id extends string = string>(
       },
       press: id => {
         latest.current.onSelect(id as Id)
+      },
+      gone: id => {
+        latest.current.gone(id)
       }
     }),
     [lift]
@@ -410,8 +445,8 @@ export function GlassTabs<Id extends string = string>(
           radius={geometry.pill / 2}
           clear={clear}
         />
-        {tabs.map(tab => {
-          const isSelected = tab.id === selected
+        {entries.map(({ item: tab, shown: stays, fresh }) => {
+          const isSelected = stays && tab.id === selected
           const leaving = known && tab.id === trail.leaving
           const at = frames[tab.id]
           return (
@@ -420,6 +455,8 @@ export function GlassTabs<Id extends string = string>(
               id={tab.id}
               label={tab.label}
               badge={tab.badge}
+              shown={stays}
+              fresh={fresh}
               selected={isSelected}
               home={tab.id === pillHome}
               follows={isSelected || leaving}
@@ -440,6 +477,31 @@ export function GlassTabs<Id extends string = string>(
   )
 }
 
+const tabId = (tab: PillTab): string => tab.id
+
+/**
+ * `tabs`, or the last list given while it named the same tabs the same way:
+ * callers build theirs afresh each render.
+ */
+function useSameTabs<Id extends string>(
+  tabs: Array<PillTab<Id>>
+): Array<PillTab<Id>> {
+  const last = React.useRef(tabs)
+  const same =
+    last.current.length === tabs.length &&
+    last.current.every(
+      (tab, index) =>
+        tab.id === tabs[index].id &&
+        tab.label === tabs[index].label &&
+        tab.badge === tabs[index].badge
+    )
+  const kept = same ? last.current : tabs
+  React.useEffect(() => {
+    last.current = kept
+  })
+  return kept
+}
+
 type AnimatedViewStyle = React.ComponentProps<typeof Animated.View>['style']
 type AnimatedTextStyle = React.ComponentProps<typeof Animated.Text>['style']
 
@@ -450,6 +512,8 @@ interface RowEvents {
   pressIn: (id: string) => void
   pressOut: (id: string) => void
   press: (id: string) => void
+  /** The tab has left the strip and faded. */
+  gone: (id: string) => void
 }
 
 interface PillValues {
@@ -467,6 +531,10 @@ const GlassTab = React.memo(function GlassTab(props: {
   id: string
   label: string
   badge: string | undefined
+  /** Still one of the strip's tabs; off while it leaves. */
+  shown: boolean
+  /** Joined after the strip was first drawn. */
+  fresh: boolean
   selected: boolean
   /** The tab the pill rests under before the tabs are laid out. */
   home: boolean
@@ -489,7 +557,7 @@ const GlassTab = React.memo(function GlassTab(props: {
   pill: PillValues
   events: RowEvents
 }): React.ReactElement {
-  const { id, label, selected, small, dense, events } = props
+  const { id, label, shown, selected, small, dense, events } = props
   const styles = getStyles(useTheme())
   const faces = {
     label,
@@ -497,47 +565,57 @@ const GlassTab = React.memo(function GlassTab(props: {
     small
   }
   return (
-    <Pressable
-      accessibilityRole="tab"
-      accessibilityState={{ selected }}
-      aria-selected={selected}
-      accessibilityLabel={label}
-      onLayout={(event: LayoutChangeEvent) => {
-        events.layout(id, event.nativeEvent.layout.width)
+    <TabSlot
+      shown={shown}
+      fresh={props.fresh}
+      reduced={props.reduced}
+      onGone={() => {
+        events.gone(id)
       }}
-      onPressIn={() => {
-        events.pressIn(id)
-      }}
-      onPressOut={() => {
-        events.pressOut(id)
-      }}
-      onPress={() => {
-        events.press(id)
-      }}
-      style={({ pressed }) => [
-        styles.target,
-        small && styles.targetSmall,
-        dense && !small && styles.targetDense,
-        // The selected tab answers a finger with its pill's lift; the rest
-        // dim, as a pressed pill did.
-        pressed && !selected && styles.targetPressed
-      ]}
     >
-      {props.animated ? (
-        <FollowingFaces
-          {...faces}
-          home={props.home}
-          follows={props.follows}
-          reduced={props.reduced}
-          from={props.from}
-          to={props.to}
-          placed={props.placed}
-          pill={props.pill}
-        />
-      ) : (
-        <Faces {...faces} />
-      )}
-    </Pressable>
+      <Pressable
+        // One on its way out is no longer one of the tabs.
+        accessibilityRole={shown ? 'tab' : 'none'}
+        accessibilityState={{ selected }}
+        aria-selected={shown ? selected : undefined}
+        accessibilityLabel={label}
+        onLayout={(event: LayoutChangeEvent) => {
+          events.layout(id, event.nativeEvent.layout.width)
+        }}
+        onPressIn={() => {
+          events.pressIn(id)
+        }}
+        onPressOut={() => {
+          events.pressOut(id)
+        }}
+        onPress={() => {
+          if (shown) events.press(id)
+        }}
+        style={({ pressed }) => [
+          styles.target,
+          small && styles.targetSmall,
+          dense && !small && styles.targetDense,
+          // The selected tab answers a finger with its pill's lift; the rest
+          // dim, as a pressed pill did.
+          pressed && !selected && styles.targetPressed
+        ]}
+      >
+        {props.animated ? (
+          <FollowingFaces
+            {...faces}
+            home={props.home}
+            follows={props.follows}
+            reduced={props.reduced}
+            from={props.from}
+            to={props.to}
+            placed={props.placed}
+            pill={props.pill}
+          />
+        ) : (
+          <Faces {...faces} />
+        )}
+      </Pressable>
+    </TabSlot>
   )
 })
 
@@ -1091,7 +1169,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
   label: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.875),
-    fontWeight: '600'
+    fontWeight: '600',
+    // One line, in a browser too, where a tab that joins is measured in a
+    // slot of no width and then held at its width in whole pixels.
+    ...(Platform.OS === 'web' && { whiteSpace: 'nowrap' })
   },
   labelSmall: {
     fontSize: theme.rem(0.75)

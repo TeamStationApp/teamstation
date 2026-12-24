@@ -23,17 +23,17 @@ import {
   withTiming
 } from 'react-native-reanimated'
 
-import { EASE_OUT } from '../components/presenceMotion'
+import { EASE_OUT, SIZE_EASE } from '../components/presenceMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 
 // The motion picks itself from the viewer's setting, so Reanimated must not
-// skip it as well.
+// skip it as well. A card moves as the rows beside it do (`Reveal`).
 export const MOVE = {
   duration: 220,
-  easing: EASE_OUT,
+  easing: SIZE_EASE,
   reduceMotion: ReduceMotion.Never
 }
-export const FADE = { ...MOVE, duration: 160 }
+export const FADE = { ...MOVE, duration: 160, easing: EASE_OUT }
 
 type ViewRef = RefObject<React.ComponentRef<typeof View> | null>
 

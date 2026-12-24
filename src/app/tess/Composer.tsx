@@ -31,8 +31,8 @@ import { isFinePointer } from '../chat/chatWebInteractions'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { CrossFade } from '../components/CrossFade'
 import {
-  EASE_OUT,
   FADE_OUT_MS,
+  SIZE_EASE,
   useEasedOpacity
 } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
@@ -119,7 +119,7 @@ export const FIELD_MAX_LINES = 6
 // motion (`useMotionPreference`).
 const GROW = {
   duration: 220,
-  easing: EASE_OUT,
+  easing: SIZE_EASE,
   reduceMotion: ReduceMotion.Never
 }
 const NARROW = { ...GROW, duration: 160 }
