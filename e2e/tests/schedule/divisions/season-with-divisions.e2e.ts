@@ -29,15 +29,19 @@ import {
  * A league's seasons group its divisions (`two-divisions`, E2), on the
  * `division-refinements` world, in a browser at 1280×800, as its `admin`:
  *
- * - Demo League A opens on its Seasons tab, which lists the world's two
- *   seasons (each named as its division) with Create Season and no Add.
+ * - Its admin makes two seasons through the API (`POST /seasons`), each
+ *   named and dated as Demo Regular or Demo Playoffs, and moves that
+ *   division into it (`PUT /groups/division/:id`), as counts-in does: a
+ *   league division is made in no season. Demo League A opens on its Seasons
+ *   tab, which lists those two seasons with Create Season and no Add.
  * - Create Season asks a name and dates and makes Spring 2027. Its Season
- *   screen's "+" menu creates divisions C and B with no date step; they list
+ *   screen's Add Division menu creates divisions C and B with only a name
+ *   step (no dates, no photo: they take the season's and the league's); they list
  *   by name, B then C, until Sort, a drag and Done put C first.
  * - Demo Hawks join C, and Summer 2027 copies Spring 2027's divisions.
  *   Spring 2027's Season screen, the umpire priority screen, the League
- *   page's Divisions and Teams tabs, Home and C's hero card all show one
- *   order and each division's season, and the season routes read the same.
+ *   page's Divisions tab (with the league's Auto-Scheduler row) and Teams
+ *   tab, Home and C's hero card all show one order and each division's season, and the season routes read the same.
  * - A season date edit reaches C's dates, "From the season", until C
  *   overrides them; then a second edit reaches B and leaves C its own.
  * - A season with divisions cannot be deleted; an empty one can. The
@@ -62,11 +66,8 @@ const FIRST_EDIT = 200
 const SECOND_EDIT = 205
 const OVERRIDE = { starts: 130, ends: 190 }
 
-/**
- * The Season screen's "+" menu by its accessible name, or by a "+" face:
- * the plan names its items, not the button.
- */
-const SEASON_MENU = ['Add divisions', '+']
+/** The Season screen's add pill, by its label and accessible name. */
+const SEASON_MENU = ['Add Division']
 
 const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
 
@@ -114,6 +115,8 @@ const FIND_NAMED = `function (named) {
     var node = nodes[i]
     if (node.getClientRects().length === 0) continue
     if (node.closest('[data-testid="navigation-sidebar"]') !== null) continue
+    // A screen beneath the one on show (Home's own season rows) takes no tap.
+    if (window.getComputedStyle(node).pointerEvents === 'none') continue
     var label = (node.getAttribute('aria-label') || '').trim().toLowerCase()
     var text = String(node.innerText).trim().toLowerCase()
     if (fits(label) || fits(text)) found = node
@@ -532,11 +535,10 @@ async function createSeason(
 }
 
 /**
- * Creates a division from the Season screen's "+" menu: name, then the
- * photo step (its initials), and no date step between. The form shows no
- * step count, so `frame` is the step one Continue after the name: the photo
- * step, its initials chosen and Create Division ready, where the old form
- * put its dates.
+ * Creates a division from the Season screen's Add Division menu: its name
+ * is the only step. In a season it takes the season's dates, so no date
+ * step; made in a league it shows the league's picture, so no photo step.
+ * `frame` is that step, its name typed and Create Division ready.
  */
 async function createDivision(
   ctx: HarnessContext,
@@ -550,30 +552,22 @@ async function createDivision(
   await press(web, { exact: ['Create division'] })
   await pathMatches(web, /^\/create\/division$/)
   await fill(web, 'Division name', name)
-  // The name is the first step, and not the last.
-  const nameStep = await shownButtons(web)
-  expect(nameStep.some(b => named(b, 'Cancel'))).equals(true)
-  expect(nameStep.some(b => named(b, 'Continue'))).equals(true)
-  await tap(web, 'Continue')
-  await shows(web, 'Use initials')
-  await tap(web, 'Use initials')
-  await shows(web, 'Initials selected.')
+  await enabled(web, 'Create Division')
   if (frame != null) {
-    await enabled(web, 'Create Division')
     await web.m.waitForAnimationToEnd()
     await ctx.checkpoint(frame, {
       expect: [
         { text: 'Create Division' },
-        { text: 'Initials selected.' },
+        { text: 'Use initials', absent: true },
         { text: 'Custom time frame', absent: true }
       ],
       readBack: async () => {
-        // One Continue from the name reached the last step: no date step.
+        // The name is the first step and the last: no date or photo step.
         const buttons = await shownButtons(web)
         expect(
           buttons.some(b => named(b, 'Create Division') && !b.disabled)
         ).equals(true)
-        expect(buttons.some(b => named(b, 'Previous step'))).equals(true)
+        expect(buttons.some(b => named(b, 'Cancel'))).equals(true)
         expect(buttons.some(b => named(b, 'Continue'))).equals(false)
       }
     })
@@ -604,6 +598,38 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   const playoffs = `Demo Playoffs ${s.world.nonce}`
   const standalone = `Demo Standalone ${s.world.nonce}`
   const leaguePath = `/groups/league/${ids.league}`
+  // The world's two seasons: each named and dated as its division, which
+  // the admin moves into it.
+  for (const [division, seasonName] of [
+    [ids.division, names.regular],
+    [ids.playoffs, playoffs]
+  ]) {
+    const [dates] = await rows(
+      ctx,
+      `select to_char(starts_on, 'YYYY-MM-DD') as "startsOn",
+              to_char(ends_on, 'YYYY-MM-DD') as "endsOn", timezone
+         from divisions where id = $1`,
+      [division]
+    )
+    const made = await apiAs(ctx, s.world, 'admin', 'POST', '/seasons', {
+      leagueId: ids.league,
+      name: seasonName,
+      startsOn: dates.startsOn,
+      endsOn: dates.endsOn,
+      timezone: dates.timezone,
+      idempotencyKey: `${s.world.nonce}-world-${division}`
+    })
+    expect(made.status, JSON.stringify(made.body)).equals(201)
+    const joined = await apiAs(
+      ctx,
+      s.world,
+      'admin',
+      'PUT',
+      `/groups/division/${division}`,
+      { seasonId: made.body.id }
+    )
+    expect(joined.status, `${seasonName} joins its season`).equals(200)
+  }
   const web = await signedIn(ctx, 'admin', SIZE)
   // Home is up, so what follows looks at a drawn screen.
   await labelShown(web, names.leagueA)
@@ -689,7 +715,8 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   })
   await web.m.takeScreenshot(ctx.artifact('create-group-after.png'))
   await tap(web, 'Continue')
-  await shows(web, 'Not set')
+  // The dates step: the year's seasons, and a Dates row for any other range.
+  await labelShown(web, 'Dates: Not set')
   await web.m.waitForAnimationToEnd()
   await ctx.checkpoint('create-group-dates', {
     expect: [{ text: 'Create Season' }, { text: 'Dates' }],
@@ -702,14 +729,14 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
     }
   })
   await web.m.takeScreenshot(ctx.artifact('create-group-dates-after.png'))
-  await press(web, { exact: ['Dates: Not set'] })
+  await web.m.tapOn({ css: '[aria-label="Dates: Not set"]', timeout: 10000 })
   await pickRange(web, dayOf(s, SPRING.starts), dayOf(s, SPRING.ends))
   await press(web, { exact: ['Create Season'] })
   await pathMatches(web, /^\/create\//, true)
   const spring = await seasonNamed(s, SPRING.name)
   const springPath = `/seasons/${spring.id}`
 
-  // The "+" menu's Create division: C, then B, with no date step.
+  // The Add Division menu's Create division: C, then B, name only.
   await createDivision(ctx, web, springPath, 'C', 'create-division-in-season')
   await createDivision(ctx, web, springPath, 'B')
   const springRows = ['Open B', 'Open C']
@@ -744,7 +771,7 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   const [springC, springB] = sorted.divisions.map(row => row.id)
 
   // 3. Demo Hawks join C (both sides confirmed by the admin's rights), and
-  // Summer 2027 copies Spring 2027's divisions from its "+" menu.
+  // Summer 2027 copies Spring 2027's divisions from its Add Division menu.
   const joined = await apiAs(
     ctx,
     s.world,
@@ -878,7 +905,7 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   })
 
   // The League page's Divisions tab: a pill per season, newest-ending
-  // first, two shown, and See more for the world's two.
+  // first, all four on show, with nothing more to see.
   const pills = [SUMMER.name, SPRING.name, playoffs, names.regular].map(
     name => `Open season ${name}`
   )
@@ -888,33 +915,38 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   await ordered(
     web,
     [...pills, ...springRows],
-    [pills[0], 'Open C', 'Open B', pills[1], 'Open C', 'Open B']
+    [
+      pills[0],
+      'Open C',
+      'Open B',
+      pills[1],
+      'Open C',
+      'Open B',
+      pills[2],
+      pills[3]
+    ]
   )
   const divisionsTab = await shownButtons(web)
-  for (const name of ['See more', 'Create Division', 'Add Division'])
+  expect(divisionsTab.some(b => named(b, 'See more'))).equals(false)
+  for (const name of ['Create Division', 'Add Division'])
     expect(
       divisionsTab.some(b => named(b, name)),
       `${name} on the Divisions tab`
     ).equals(true)
-  expect(divisionsTab.some(b => b.label === AUTO_SCHEDULER)).equals(false)
+  // The league's Auto-Scheduler, for its admins, under the tab's list.
+  expect(divisionsTab.some(b => b.label === AUTO_SCHEDULER)).equals(true)
   expect((await tabsOnTop(web)).selected).deep.equals(['Divisions'])
-  // Down to See more, the tab's foot, with both pills still in the frame.
+  // Down to the third season, with both pills above it still in the frame.
   await web.m.scrollUntilVisible({
-    element: { text: 'See more' },
+    element: { text: pills[2] },
     timeout: 15000
   })
   await web.m.waitForAnimationToEnd()
   await ctx.checkpoint('league-divisions', {
-    expect: [
-      { text: pills[0] },
-      { text: pills[1] },
-      { text: 'See more' },
-      { text: pills[2], absent: true },
-      { text: AUTO_SCHEDULER, absent: true }
-    ],
+    expect: [{ text: pills[0] }, { text: pills[1] }, { text: pills[2] }],
     readBack: async () => {
       // The frame holds both pills, Spring 2027's rows (the last C and B)
-      // and See more.
+      // and the season after it.
       await eventually(async () => {
         expect(
           await drawnWhole(web, [
@@ -922,13 +954,35 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
             pills[1],
             'Open C',
             'Open B',
-            'See more'
+            pills[2]
           ])
         ).deep.equals([true, true, true, true, true])
       }, 5000)
     }
   })
   await web.m.takeScreenshot(ctx.artifact('league-divisions-after.png'))
+
+  // Below the list, the league's Auto-Scheduler row, after its divisions.
+  await web.m.scrollUntilVisible({
+    element: { text: AUTO_SCHEDULER },
+    timeout: 15000
+  })
+  await web.m.waitForAnimationToEnd()
+  await ctx.checkpoint('league-auto-scheduler', {
+    expect: [{ text: AUTO_SCHEDULER }],
+    readBack: async () => {
+      const after = await web.page.evaluate((label: string) => {
+        const row = document.querySelector(`[aria-label="${label}"]`)!
+        const last = Array.from(
+          document.querySelectorAll('[aria-label="Open B"]')
+        ).pop()!
+        return Boolean(
+          last.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING
+        )
+      }, AUTO_SCHEDULER)
+      expect(after).equals(true)
+    }
+  })
 
   // Its Teams tab: Demo Hawks' chip names C with its season; Demo Regular's
   // season is named as it, so its chips name it alone.

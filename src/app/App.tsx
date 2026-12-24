@@ -3567,6 +3567,7 @@ function Shell(props: AppProps): React.ReactElement {
         key={`${top.kind}:${top.id}:${sceneVisit}`}
         client={client}
         groupRef={{ kind: top.kind, id: top.id }}
+        onNotice={notify}
         onUmpires={name => {
           push(
             name === 'umpireSchedule'
