@@ -1155,7 +1155,7 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
     { timeout: 15000 },
     leaguePath
   )
-  if (pathOf(web) !== leaguePath)
+  if ((await pathOf(web)) !== leaguePath)
     await press(web, { exact: ['Delete', 'Delete season'] })
   await pathMatches(web, exactly(leaguePath))
   await shows(web, SUMMER.name)
