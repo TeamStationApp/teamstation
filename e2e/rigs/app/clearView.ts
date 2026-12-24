@@ -167,13 +167,13 @@ export function findClear(
   if ('id' in selector)
     return nodes.find(node => shown(node) && node.id === selector.id)
   if ('label' in selector) {
+    // Android names a node's label its accessibilityText; an iPhone's tree
+    // gives the label as the node's text (Filter stats, E4 on iOS 27).
     const pattern = new RegExp(selector.label, 's')
-    return nodes.find(
-      node =>
-        shown(node) &&
-        node.accessibilityText != null &&
-        pattern.test(node.accessibilityText)
-    )
+    return nodes.find(node => {
+      const label = node.accessibilityText ?? node.text
+      return shown(node) && label != null && pattern.test(label)
+    })
   }
   const pattern = new RegExp(`^(?:${selector.text})$`, 's')
   return nodes.find(
