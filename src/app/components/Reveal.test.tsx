@@ -1342,6 +1342,131 @@ describe('Reveal, with Reduce Motion on', () => {
     expect(ends('another')).equals('another')
   })
 
+  /** What of a view is seen at the start of each frame, until its fade ends. */
+  const seen = (): string => {
+    const box = outer()
+    if (box == null) return 'gone'
+    if (box.style.visibility === 'hidden' || opacityOf() === 0) return 'unseen'
+    // `FadeIn` starts from nothing in the frame that is given it.
+    return box.style.animationName === 'FadeIn' ? 'fading' : 'whole'
+  }
+
+  it('is seen from the frame that starts its fade, before the page hears that it has, and never whole before it', async () => {
+    await prefer(true)
+    const restore = laidOutAsDrawn({ r: 20 })
+    const frames: string[] = []
+    try {
+      await render(<View />)
+      act(() => {
+        root!.render(
+          <Reveal testID="r" appear>
+            <Text>Field 1</Text>
+          </Reveal>
+        )
+      })
+      frames.push(seen())
+      // Asked for after the view's own: what each frame then draws. Nothing
+      // here tells of the fade's start (`animationstart`), as a page kept busy
+      // does not.
+      for (let frame = 0; frame < 3; frame++) {
+        await act(async () => {
+          await new Promise(resolve => requestAnimationFrame(resolve))
+        })
+        frames.push(seen())
+      }
+      expect(frames).deep.equals(['unseen', 'fading', 'fading', 'fading'])
+      // Reanimated writes its fades when the page tells of the sheet's load.
+      const fades = document.getElementById(
+        'ReanimatedPredefinedWebAnimationsStyle'
+      ) as HTMLStyleElement
+      act(() => {
+        fades.dispatchEvent(new window.Event('load'))
+      })
+      const fadeIn = Array.from(fades.sheet!.cssRules)
+        .map(rule => rule.cssText)
+        .find(text => /@keyframes FadeIn\b/.test(text))
+      expect(fadeIn).match(/0% \{\s*opacity: 0;/)
+      expect(outer()!.style.animationDelay).oneOf(['', '0s'])
+    } finally {
+      restore()
+    }
+  })
+
+  it('does not stay unseen when its fade is late, or motion comes back before it starts, and leaves nothing when taken away at once', async () => {
+    let reduced = true
+    const heard: Array<(reduced: boolean) => void> = []
+    AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+    AccessibilityInfo.addEventListener = ((
+      _event: string,
+      hear: (reduced: boolean) => void
+    ) => {
+      heard.push(hear)
+      return { remove: () => undefined }
+    }) as unknown as typeof AccessibilityInfo.addEventListener
+    await render(<Reveal key="settling">{null}</Reveal>)
+    await wait(0)
+    const restore = laidOutAsDrawn({ r: 20 })
+    // A tab in the background draws no frame until it is looked at again.
+    const draw = globalThis.requestAnimationFrame
+    const held: FrameRequestCallback[] = []
+    const hold = (callback: FrameRequestCallback): number => held.push(callback)
+    const look = async (): Promise<void> => {
+      globalThis.requestAnimationFrame = draw
+      await act(async () => {
+        for (const callback of held.splice(0)) callback(performance.now())
+      })
+    }
+    const come = (shown: boolean): void => {
+      act(() => {
+        root!.render(
+          <>
+            {shown && (
+              <Reveal testID="r" appear>
+                <Text>Field 1</Text>
+              </Reveal>
+            )}
+          </>
+        )
+      })
+    }
+    try {
+      come(false)
+      globalThis.requestAnimationFrame = hold
+      come(true)
+      await wait(50)
+      expect(seen()).equals('unseen')
+      await look()
+      expect(seen()).equals('fading')
+
+      come(false)
+      globalThis.requestAnimationFrame = hold
+      come(true)
+      reduced = false
+      act(() => {
+        for (const hear of heard) hear(false)
+      })
+      await look()
+      await wait(400)
+      expect(seen()).not.equals('unseen')
+      expect(outer()!.style.visibility).not.equals('hidden')
+
+      reduced = true
+      act(() => {
+        for (const hear of heard) hear(true)
+      })
+      come(false)
+      globalThis.requestAnimationFrame = hold
+      come(true)
+      come(false)
+      await look()
+      await wait(20)
+      expect(document.body.textContent).not.includes('Field 1')
+    } finally {
+      globalThis.requestAnimationFrame = draw
+      restore()
+    }
+  })
+
   it('tells an item drawn first already gone that it has gone', async () => {
     await prefer(true)
     let gone = 0
