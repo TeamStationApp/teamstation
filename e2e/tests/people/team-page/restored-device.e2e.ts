@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
 import { keyboardShowing } from '../../../core/keyboard'
+import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
@@ -469,6 +470,20 @@ async function leagueDivisionHeroes(ctx: HarnessContext): Promise<void> {
 }
 
 /**
+ * Opens the team picker's placeholder form. Its row is under every suggested
+ * team, and the stack suggests those of the other scenarios it has run.
+ */
+async function openPlaceholderForm(p: Phone): Promise<void> {
+  await p.m.scrollUntilVisible({
+    element: { text: 'Create Placeholder Team.*' },
+    centerElement: true,
+    maxScrolls: 60,
+    timeout: 120000
+  })
+  await p.tap('Create Placeholder Team')
+}
+
+/**
  * N4: a game's own settings. A swap canceled changes nothing; Save says so
  * until its notice goes; a placeholder opponent canceled is not made, and one
  * saved is kept by Demo Hawks, cancels the original for a distinct
@@ -488,8 +503,14 @@ async function settingsSwap(ctx: HarnessContext): Promise<void> {
   await p.visit(`games/${ids.managedGame}/settings`)
   await p.tap('Save', false)
   await p.show('Game changes saved')
-  // The notice goes by itself.
-  await m.assertNotVisible({ text: 'Game changes saved', timeout: 15000 })
+  // The notice goes by itself. Read from the screen: Mason's Android
+  // assertNotVisible reports an element that leaves during its lookup as
+  // still there.
+  await eventually(async () => {
+    expect(JSON.stringify(await m.hierarchy())).not.includes(
+      'Game changes saved'
+    )
+  }, 15000)
   await p.visit(`games/${ids.settingsGame}/settings`)
   await m.scrollUntilVisible({
     element: { text: 'Save' },
@@ -499,11 +520,13 @@ async function settingsSwap(ctx: HarnessContext): Promise<void> {
   await p.show('Save')
   const count = (await inspect(ctx, ids)).teams.length
   await p.tap(eagles)
-  await p.tap('Create Placeholder Team')
+  await openPlaceholderForm(p)
   await p.show('TEAM NAME')
   await p.input('Team name', 'Demo iOS Preview')
   // The team selector is a full-screen modal: on Android no Back over it.
-  await keyboardAway(m, { android, modal: true })
+  // A tap on the caption puts Android's keyboard away; the first tap
+  // elsewhere would only do that.
+  if (android) await m.tapOn({ text: 'TEAM NAME', timeout: 15000 })
   await p.tap('Continue')
   await p.tap('Skip')
   await p.tap('Skip')
@@ -515,10 +538,12 @@ async function settingsSwap(ctx: HarnessContext): Promise<void> {
   await p.visit(`games/${ids.settingsGame}/settings`)
   await p.show(eagles)
   await p.tap(eagles)
-  await p.tap('Create Placeholder Team')
+  await openPlaceholderForm(p)
   await p.show('TEAM NAME')
   await p.input('Team name', 'Demo iOS Opponent')
-  await keyboardAway(m, { android, modal: true })
+  // A tap on the caption puts Android's keyboard away; the first tap
+  // elsewhere would only do that.
+  if (android) await m.tapOn({ text: 'TEAM NAME', timeout: 15000 })
   await p.tap('Continue')
   await p.tap('Skip')
   await p.tap('Skip')

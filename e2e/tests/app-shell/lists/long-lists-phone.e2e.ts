@@ -742,13 +742,19 @@ async function umpireSchedule({ ctx, phone, world }: Run): Promise<void> {
 
   // Down past the first page's end, then sideways, header and all.
   const atSignup = await scrollTo(`${ROW}${gameId}`)
-  const headed = leftOf(atSignup, 'Away team')
+  // Home team stands left of Away team, which a narrow phone has not on
+  // screen yet (Android lists only what is).
+  const headed = leftOf(atSignup, 'Home team')
   await m.swipe({ start: '80%, 60%', end: '30%, 60%', duration: 600 })
   const across = await settled(m)
-  expect(
-    leftOf(across, 'Away team'),
-    'the header goes with the table'
-  ).lessThan(headed)
+  expect(leftOf(across, 'Away team'), 'Away team comes on screen').lessThan(
+    screenOf(across).x + screenOf(across).width
+  )
+  if (across.some(node => node.text === 'Home team' && node.bounds != null))
+    expect(
+      leftOf(across, 'Home team'),
+      'the header goes with the table'
+    ).lessThan(headed)
   await ctx.checkpoint('umpire-sideways', { expect: [{ text: 'Away team' }] })
 
   // Typed, and dragged away from: the drag takes the keyboard, which saves.

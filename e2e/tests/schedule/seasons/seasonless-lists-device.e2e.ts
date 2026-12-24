@@ -253,7 +253,14 @@ async function followingBadge(ctx: HarnessContext): Promise<void> {
       const most = Math.max(...diffs)
       const moving = diffs.filter(diff => diff > most / 10).length
       run.lines.push(`frames that differ at the row’s end: ${moving}`)
-      check(run, moving >= 3, 'the badge slides away over frames, never in one')
+      // A jump differs in one frame. Mason films an Android screen at 10 to 20
+      // frames a second, which leaves two or three of the badge's exit.
+      const least = platform === 'android' ? 2 : 3
+      check(
+        run,
+        moving >= least,
+        'the badge slides away over frames, never in one'
+      )
     },
     async ({ ids, world }) => {
       const follow = await apiAs(
