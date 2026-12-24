@@ -85,12 +85,23 @@ export async function computeBoardTimeline(
     db,
     async trx => await readBoardTimeline(trx, gameId)
   )
-  return read == null ? undefined : replayBoardTimeline(gameId, read, log)
+  if (read == null) return undefined
+  const timeline = replayBoardTimeline(gameId, read, log)
+  stamps.set(timeline, read.stamp)
+  return timeline
 }
+
+/**
+ * The stamp of the rows each timeline was built from (`scopeStampOf`), kept
+ * beside it so that no answer gains a field.
+ */
+const stamps = new WeakMap<BoardTimeline, string>()
 
 /** What a board timeline is replayed from, as one snapshot holds it. */
 export interface BoardTimelineRead {
   version: string
+  /** The rows it was read from (`scopeStampOf`). */
+  stamp: string
   game: { start_at: unknown; homeTeam: string; awayTeam: string }
   /** The stored plays, named. */
   plays: Array<{
@@ -190,6 +201,7 @@ export async function readBoardTimeline(
     .execute()
   return {
     version,
+    stamp: parts.stamp,
     game,
     plays: plays.map((row, index) => ({
       ...row,
@@ -451,6 +463,8 @@ export interface BoardTimelineCache {
     gameId: string,
     log?: (message: string) => void
   ) => Promise<BoardTimeline | undefined>
+  /** The timeline kept for a game, whatever has been written since. */
+  kept: (gameId: string) => BoardTimeline | undefined
 }
 
 export function makeBoardTimelineCache(
@@ -496,7 +510,8 @@ export function makeBoardTimelineCache(
       held.set(gameId, timeline)
       while (held.size > size) held.delete(held.keys().next().value!)
       return timeline
-    }
+    },
+    kept: gameId => held.get(gameId)
   }
 }
 
@@ -509,6 +524,23 @@ export async function boardTimeline(
   log?: (message: string) => void
 ): Promise<BoardTimeline | undefined> {
   return await workerCache.get(db, gameId, log)
+}
+
+/**
+ * The board timeline this worker holds for a game, when it is the one a
+ * snapshot gives: at the snapshot's version, and built from the same rows
+ * (`versionParts`' stamp). Neither moves with rules that are not locked, so
+ * ask only for a game whose rules are.
+ */
+export function heldBoardTimeline(
+  gameId: string,
+  version: string,
+  stamp: string
+): BoardTimeline | undefined {
+  const timeline = workerCache.kept(gameId)
+  return timeline?.version === version && stamps.get(timeline) === stamp
+    ? timeline
+    : undefined
 }
 
 /**

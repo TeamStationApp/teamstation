@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 
 import { expect } from 'chai'
-import { Kysely, PostgresDialect, type UpdateObject } from 'kysely'
+import { Kysely, PostgresDialect, sql, type UpdateObject } from 'kysely'
 import { after, afterEach, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
@@ -55,13 +55,23 @@ import type { Database } from '../db/database'
 import { REPLAY_SEED, type ReplaySeed, seedReplay } from '../dev/replaySeed'
 import { postGamePlays, readPlays } from '../events/postPlays'
 import * as gameRules from '../gameRules/loadGameRules'
-import { releaseGameRules, writeLockedRules } from '../gameRules/lock'
+import {
+  lockGameRules,
+  releaseGameRules,
+  writeLockedRules
+} from '../gameRules/lock'
 import * as boardTimelines from '../scoreboard/boardTimeline'
 import { logScoreboard } from '../scoreboard/scoreboardLog'
 import { type Reader, runSpoken } from '../users/readerNames'
-import { directStatistics, gameStatistics } from './gameStatistics'
+import {
+  directStatistics,
+  gameStatistics,
+  playbackBoard,
+  playbackLine
+} from './gameStatistics'
 import * as historical from './historicalStatistics'
 import * as lineTimelines from './lineTimeline'
+import * as openRow from './openRow'
 import * as readerBoxesModule from './readerBoxes'
 import { playbackBuilds } from './sharedStatistics'
 
@@ -1197,6 +1207,189 @@ describe('one playback build for a game’s viewers', function () {
       console.log(`queries of a hit, 5 plays and 75: ${counts.join(' and ')}`)
       expect(counts[1]).equals(counts[0])
       expect(counts[0]).lessThan(45)
+    })
+  })
+
+  describe('the board and line already held', () => {
+    /** The reads and replays a playback build makes itself, in order. */
+    const watchBuild = (): string[] => {
+      const made: string[] = []
+      wrap(boardTimelines, 'readBoardTimeline', real => async (...given) => {
+        made.push('read board')
+        return await real(...given)
+      })
+      wrap(lineTimelines, 'readLineTimeline', real => async (...given) => {
+        made.push('read line')
+        return await real(...given)
+      })
+      wrap(boardTimelines, 'replayBoardTimeline', real => (...given) => {
+        made.push('replay board')
+        return real(...given)
+      })
+      wrap(lineTimelines, 'replayLineTimeline', real => (...given) => {
+        made.push('replay line')
+        return real(...given)
+      })
+      return made
+    }
+    const BOTH = ['read board', 'read line', 'replay board', 'replay line']
+    const scoredGame = async (): Promise<string> => {
+      const gameId = await newGame()
+      await score(gameId, ...strikeout, strike)
+      return gameId
+    }
+    /** Reads the two views as live viewers do, so that both are held. */
+    const watchViews = async (gameId: string): Promise<void> => {
+      const board = await playbackBoard(db, gameId, {})
+      const line = await playbackLine(db, gameId, {})
+      expect(Object.keys(board)).deep.equals(['version', 'steps'])
+      expect(Object.keys(line)).deep.equals(['version', 'teams', 'steps'])
+    }
+    /** What a build makes, its answer being the direct path's. */
+    const builtWith = async (
+      gameId: string,
+      reader?: Reader
+    ): Promise<string[]> => {
+      const made = watchBuild()
+      const kept = playbackBuilds.kept(gameId)
+      await sameAsDirect(gameId, reader)
+      expect(playbackBuilds.kept(gameId)).not.equals(kept)
+      unwrap()
+      return made
+    }
+
+    it('takes both when they are its snapshot’s, for every kind of locked game', async () => {
+      for (const gameId of [
+        seed.games.final,
+        seed.games.importedThenScored,
+        await tenFielders(),
+        await scoredGame()
+      ]) {
+        await cool(gameId)
+        await watchViews(gameId)
+        expect(await builtWith(gameId, homeCoach), gameId).deep.equals([])
+        // They are what the views go on answering, whole.
+        const answer = await shared(gameId, nobody)
+        expect(answer.board).deep.equals(await playbackBoard(db, gameId, {}))
+        expect(answer.line).deep.equals(await playbackLine(db, gameId, {}))
+        // A cut playback read leaves them as they are.
+        await sameAsDirect(gameId, nobody, { at: answer.line.steps.at(-1)?.at })
+        expect(await playbackBoard(db, gameId, {})).deep.equals(answer.board)
+      }
+    })
+
+    it('makes both when none is held, and the one that is not', async () => {
+      const cold = await scoredGame()
+      expect(await builtWith(cold)).deep.equals(BOTH)
+      const boardOnly = await scoredGame()
+      await playbackBoard(db, boardOnly, {})
+      expect(await builtWith(boardOnly)).deep.equals([
+        'read line',
+        'replay line'
+      ])
+      const lineOnly = await scoredGame()
+      await playbackLine(db, lineOnly, {})
+      expect(await builtWith(lineOnly)).deep.equals([
+        'read board',
+        'replay board'
+      ])
+    })
+
+    it('makes both when those held are of another version', async () => {
+      const gameId = await scoredGame()
+      await watchViews(gameId)
+      await score(gameId, ball)
+      expect(await builtWith(gameId)).deep.equals(BOTH)
+    })
+
+    it('makes the board when only a name has moved since', async () => {
+      const gameId = await scoredGame()
+      await watchViews(gameId)
+      const id = idNamed('Glasnow')
+      const rename = async (first: string): Promise<void> => {
+        await db
+          .updateTable('users')
+          .set({ first_name: first })
+          .where('id', '=', accountOf(id))
+          .execute()
+      }
+      try {
+        await rename('Walker')
+        expect(await builtWith(gameId)).deep.equals([
+          'read board',
+          'replay board'
+        ])
+      } finally {
+        await rename('Tyler')
+      }
+    })
+
+    it('makes both when those held are of other rows at the same version', async () => {
+      const gameId = await scoredGame()
+      await watchViews(gameId)
+      const version = await boardTimelines.timelineVersion(db, gameId)
+      // A write that moves no version: a play's row alone.
+      await db
+        .updateTable('events')
+        .set({ gumbo: sql`gumbo` })
+        .where('gameId', '=', gameId)
+        .execute()
+      expect(await boardTimelines.timelineVersion(db, gameId)).equals(version)
+      expect(await builtWith(gameId)).deep.equals(BOTH)
+    })
+
+    it('makes both while the game’s rules are not locked', async () => {
+      const gameId = await imported()
+      await releaseGameRules(db, gameId)
+      await watchViews(gameId)
+      expect(await builtWith(gameId)).deep.equals(BOTH)
+      await lockGameRules(db, gameId, null)
+      await cool(gameId)
+      await watchViews(gameId)
+      expect(await builtWith(gameId)).deep.equals([])
+    })
+
+    it('makes both while those of the views are being built', async () => {
+      const gameId = await scoredGame()
+      const gates: Array<() => void> = []
+      const hold = async (): Promise<void> => {
+        await new Promise<void>(resolve => {
+          gates.push(resolve)
+        })
+      }
+      // The first naming is the board view's, and the first unnamed read of
+      // the documents the line view's.
+      let boards = 0
+      wrap(
+        openRow,
+        'namedScoringGame',
+        real =>
+          (async (...given: Parameters<typeof real>) => {
+            if (++boards === 1) await hold()
+            return await real(...given)
+          }) as typeof real
+      )
+      let lines = 0
+      wrap(
+        openRow,
+        'resolveScoringGame',
+        real =>
+          (async (...given: Parameters<typeof real>) => {
+            if (++lines === 1) await hold()
+            return await real(...given)
+          }) as typeof real
+      )
+      const views = [
+        playbackBoard(db, gameId, {}),
+        playbackLine(db, gameId, {})
+      ]
+      await until('both views building', () => gates.length === 2)
+      const made = watchBuild()
+      await sameAsDirect(gameId, nobody)
+      expect(made).deep.equals(BOTH)
+      for (const open of gates) open()
+      const [board] = await Promise.all(views)
+      expect(board).deep.equals((await shared(gameId, nobody)).board)
     })
   })
 
