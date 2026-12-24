@@ -30,7 +30,8 @@ import {
  *   21 top-level entries on its Divisions tab, one past a page. Its nineteen
  *   teams (`LAKESIDE_TEAMS`), most recent first: by their newest division's
  *   start, those in no dated division by the day they were made, one of them
- *   a placeholder it keeps.
+ *   a placeholder it keeps. Lakeside Reserves 1 alone has an administrator of
+ *   its own (`classicAdmin`), so it alone can leave the league.
  * - `homeUser` is a member of the seven divisions of Lakeside LL's first six
  *   seasons, and follows Lakeside Winter 2027.
  */
@@ -393,6 +394,8 @@ export async function runSeasonlessLeague(
         made.divisions.map(name => ids[lakesideKey(name)])
       )
   }
+  // The one team with an administrator of its own, so it can leave its league.
+  await role(accounts.classicAdmin.userId, 'team', ids.lakesideReserves1)
   await db
     .insertInto('division_members')
     .values(
