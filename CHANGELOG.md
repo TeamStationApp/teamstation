@@ -21,6 +21,7 @@
 - fixed: Tests: the test of a gentle fade waits for the fade itself, instead of failing on a busy test machine
 - fixed: Tests: the roster editor's lineup scan test waits for the closing sheet to go before it looks for it, and its height test sees every frame of an ease, instead of failing on GitHub or on a busy test machine
 - fixed: In a week of hours, the message for a time that is refused shows directly under its row of fields instead of on a line under the week, and fades in and out; in the phone app it stands above the keyboard instead of behind it
+- fixed: Box scores: runs show under the inning they were scored in when a half inning has no plays (a game imported in part, or a half ended before anybody batted); such a half shows a dash
 - fixed: Tests: the Valkey enqueue tests that hold the work to its budget turn their timers by hand, instead of failing on a busy test machine
 - added: Test infrastructure: `npm run e2e -- run --lease [<role>=]<lease id>:<device id>@<node>` runs a test on a device its caller already holds a lease on, and never renews or releases that lease, so tests run one after another on one phone without freeing it between them
 - changed: Scoring in a phone's browser: the "Rotate to portrait to continue scoring." cover fades in when the phone is turned sideways and out when it is turned back, instead of appearing and vanishing at once; with Reduce Motion on, its card no longer grows and shrinks as it fades

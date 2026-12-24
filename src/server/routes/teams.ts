@@ -1352,15 +1352,36 @@ async function scoreboardOf(
 /**
  * A stored line score as a non-member reads it: each side's runs by inning and
  * in all, with its hits, errors, walks, strikeouts, home runs and hit batters
- * left null, as a game whose plays cannot say them reads.
+ * left null, as a game whose plays cannot say them reads. Its innings keep
+ * their numbers and runs alone, so the runs stay in their own innings.
  */
 function withoutTotals(linescore: unknown): unknown {
   if (linescore == null) return null
-  const { away, home } = linescore as { away: object; home: object }
-  return { away: { ...away, ...WITHHELD }, home: { ...home, ...WITHHELD } }
+  const { away, home, innings } = linescore as {
+    away: object
+    home: object
+    innings?: unknown
+  }
+  return {
+    away: { ...away, ...WITHHELD },
+    home: { ...home, ...WITHHELD },
+    ...(Array.isArray(innings) ? { innings: innings.map(runsOnly) } : {})
+  }
 }
 
 const WITHHELD = { h: null, e: null, bb: null, k: null, hr: null, hbp: null }
+
+/** An inning of a stored line score with its number and each side's runs. */
+function runsOnly(inning: unknown): unknown {
+  const { num, away, home } = inning as {
+    num: unknown
+    away?: { runs?: unknown }
+    home?: { runs?: unknown }
+  }
+  const side = (one?: { runs?: unknown }): object =>
+    typeof one?.runs === 'number' ? { runs: one.runs } : {}
+  return { num, away: side(away), home: side(home) }
+}
 
 /**
  * Express 5 types a path parameter as `string | string[]`, because a route can
