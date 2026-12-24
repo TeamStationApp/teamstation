@@ -6,7 +6,7 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { Platform, Pressable, Text, View } from 'react-native'
 
 import {
   asDivisionGame,
@@ -55,15 +55,21 @@ import {
 import { ActionList } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { FollowButton } from '../components/FollowButton'
+import { InPlaceFade } from '../components/InPlaceFade'
+import { KindOverFollow, KindPill } from '../components/KindPill'
 import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
+import { Reveal } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
 import { SegmentedPill } from '../components/SegmentedPill'
 import { StatisticsTable } from '../components/StatisticsTable'
 import { StickySectionLayout } from '../components/StickySectionLayout'
 import { TabPages } from '../components/TabPages'
+import { useLatestRequest } from '../hooks/useLatestRequest'
+import { useNoticedRead } from '../hooks/useNoticedRead'
 import { type PagedRows, usePagedList } from '../hooks/usePagedList'
+import { useScreenScope } from '../hooks/useScreenScope'
 import { useStableCallback } from '../hooks/useStableCallback'
 import { columnsForWidth } from '../layout/grid'
 import { gameCountLabel, videoCountLabel } from '../locales/strings'
@@ -93,6 +99,7 @@ import {
 import { type GameListOpenOptions, gameListOptions } from './gameListOptions'
 import { GroupRelationshipRow } from './GroupRelationshipRow'
 import { LevelPeopleTab } from './LevelPeopleTab'
+import { DivisionOrgs } from './OrgsTab'
 import { battingColumns, pitchingColumns } from './statColumns'
 import { StatsKey } from './StatsKey'
 import { useBreakParent } from './useBreakParent'
@@ -131,8 +138,10 @@ export interface DivisionPresentationProps {
   /** The group's Add People screen, from Add Staff and Add Spectator. */
   onAddPeople?: (role?: 'admin') => void
   onSettings?: () => void
-  /** The division's season, from the hero's season row. */
+  /** The division's season, from the hero's season row and the Orgs tab. */
   onOpenSeason?: (seasonId: string) => void
+  /** The division's league, from the Orgs tab. */
+  onOpenLeague?: (leagueId: string) => void
   initialTab?: string
   onTab?: (tab: string, correcting?: TabCorrection) => void
   initialWhen?: When
@@ -145,7 +154,14 @@ export interface DivisionPresentationProps {
 }
 
 type TabId =
-  'standings' | 'schedule' | 'stats' | 'videos' | 'teams' | 'chats' | 'people'
+  | 'standings'
+  | 'schedule'
+  | 'stats'
+  | 'videos'
+  | 'teams'
+  | 'chats'
+  | 'people'
+  | 'orgs'
 const TABS = [
   { id: 'standings' as const, label: 'Standings' },
   { id: 'schedule' as const, label: 'Schedule' },
@@ -154,6 +170,7 @@ const TABS = [
   { id: 'teams' as const, label: 'Teams' }
 ]
 const PEOPLE_TAB = { id: 'people' as const, label: 'People' }
+const ORGS_TAB = { id: 'orgs' as const, label: 'Orgs' }
 const WHEN_TABS = [
   { id: 'past' as const, label: 'Past' },
   { id: 'upcoming' as const, label: 'Upcoming' },
@@ -271,58 +288,87 @@ export function DivisionPresentation(
   const management = props.management
   // Its members and role holders read the division's people, as the server
   // says on the group's page. Opened from anywhere else, such as Home, the
-  // division's group detail is read for that alone; until it answers, the
-  // People tab an address asks for is left alone rather than corrected away.
+  // division alone is read for that (`divisionBrief`), without its teams or
+  // games; until a read answers, the People tab an address asks for is left
+  // alone rather than corrected away.
   const [loadedPeople, setLoadedPeople] = useState<boolean | undefined>()
   // The same read names its league, whose emblem the season row shows, and
-  // its season, which a move changes after the summary was taken.
+  // says which league and season it belongs to, which a move, Leave or Join
+  // changes after the summary was taken.
   const [loadedLeague, setLoadedLeague] = useState<GroupDetail['parents'][0]>()
-  const [loadedSeason, setLoadedSeason] = useState<
-    GroupDetail['group']['season'] | undefined
-  >()
+  const [loadedGroup, setLoadedGroup] = useState<GroupDetail['group']>()
   const groupRead = useRef<{ client: TeamStationClient; id: string }>(null)
   // The division's Settings, or its season moved on a screen pushed over this
   // page, changes what it shows.
   const reveals = useSceneReveals()
-  useEffect(() => {
-    if (publicDetail != null) return
-    let active = true
+  const beginGroup = useLatestRequest()
+  const isPublic = publicDetail != null
+  const readGroup = useCallback(async (): Promise<void> => {
+    const current = beginGroup()
+    if (isPublic) return
     // Read again when shown again: what it showed stays until the answer.
     const again =
       groupRead.current?.client === client &&
       groupRead.current.id === division.id
     if (!again) {
       setLoadedPeople(undefined)
-      setLoadedSeason(undefined)
+      setLoadedLeague(undefined)
+      setLoadedGroup(undefined)
     }
-    client
-      .group({ kind: 'division', id: division.id })
-      .then(detail => {
-        if (!active) return
-        groupRead.current = { client, id: division.id }
-        setLoadedPeople(detail.canSeePeople === true)
-        setLoadedLeague(detail.parents.find(parent => parent.kind === 'league'))
-        setLoadedSeason(detail.group.season ?? null)
-      })
-      .catch(() => {
-        if (active && !again) setLoadedPeople(false)
-      })
-    return () => {
-      active = false
+    try {
+      const detail = await client.divisionBrief(division.id)
+      if (!current()) return
+      groupRead.current = { client, id: division.id }
+      setLoadedPeople(detail.canSeePeople)
+      setLoadedLeague(detail.parents.find(parent => parent.kind === 'league'))
+      setLoadedGroup(detail.group)
+    } catch {
+      // Nothing answered: what a read showed stays, and before the first one
+      // the tab the address asks for is still waited for.
     }
-  }, [client, publicDetail, division.id, reveals])
+  }, [beginGroup, client, isPublic, division.id])
+  // Read as the page is shown, and on a notice of the division: another
+  // administrator moves it too. A notice of its games, one or all, changes
+  // none of this: it lets those pass. The first read goes with the page's
+  // others, not after the acknowledgement, which reads once more: the first
+  // may have failed, or missed a move.
+  useNoticedRead(
+    useScreenScope(readGroup, client, undefined, {
+      passGameNotices: true,
+      passes: notice => notice.ofGames === true,
+      readAtOnce: true
+    })
+  )
   const seesPeople =
     publicDetail != null
       ? publicDetail.canSeePeople === true
       : loadedPeople === true
-  const waitingForPeople =
-    initialTab === 'people' && publicDetail == null && loadedPeople == null
+  // The division's tile: its league's colour, and its league's picture when it
+  // has none of its own. The public page's group says both; a member's, the
+  // group read above once it answers, and the summary until then.
+  const leagueId =
+    publicDetail == null && loadedGroup != null
+      ? (loadedGroup.leagueId ?? null)
+      : (publicDetail?.group.leagueId ?? division.leagueId)
+  const leagueMark =
+    publicDetail == null && loadedGroup != null
+      ? loadedGroup.leaguePictureUrl
+      : (publicDetail?.group.leaguePictureUrl ?? division.leaguePictureUrl)
+  const hasLeague = leagueId != null
+  // A tab only that read can offer is waited for: People, and Orgs where the
+  // summary names no league.
+  const waitingForGroup =
+    publicDetail == null &&
+    loadedPeople == null &&
+    (initialTab === 'people' || (initialTab === 'orgs' && !hasLeague))
   const tabs = [
     ...(mayView
       ? TABS
       : TABS.filter(item => item.id === 'schedule' || item.id === 'teams')),
     { id: 'chats' as const, label: 'Chats' },
-    ...(seesPeople ? [PEOPLE_TAB] : [])
+    ...(seesPeople ? [PEOPLE_TAB] : []),
+    // The league and season it belongs to; a division with no league has none.
+    ...(hasLeague ? [ORGS_TAB] : [])
   ]
   const defaultTab = mayView ? 'standings' : 'schedule'
   const allowedTab = (id?: string): TabId =>
@@ -368,19 +414,13 @@ export function DivisionPresentation(
   const handoff = useHandoff(headerHeight)
   const progress = handoff.progress
   const mark = publicDetail?.group.imageUrl ?? division.logoUrl
-  // The division's tile: its league's colour, and its league's picture when it
-  // has none of its own.
-  const leagueId = publicDetail?.group.leagueId ?? division.leagueId
-  const leagueMark =
-    publicDetail?.group.leaguePictureUrl ?? division.leaguePictureUrl
-  // Its season: the public page's group names it; a member's, the group read
-  // above once it answers, and the summary until then.
+  // Its season, from the same three.
   const season =
     publicDetail != null
       ? publicDetail.group.season
-      : loadedSeason === undefined
+      : loadedGroup == null
         ? division.season
-        : loadedSeason
+        : loadedGroup.season
   const league =
     publicDetail?.parents.find(parent => parent.kind === 'league') ??
     loadedLeague
@@ -415,14 +455,20 @@ export function DivisionPresentation(
     )
   )
 
+  /** The address's tab, left for one the person chose. */
+  const left = useRef<{ id: string; tab?: string }>(null)
   useEffect(() => {
-    if (waitingForPeople) return
+    if (left.current?.id !== division.id || left.current.tab !== initialTab)
+      left.current = null
+    // A read that answers late does not take back the tab chosen meanwhile.
+    if (left.current != null && allowedTab(tab) === tab) return
     const next = allowedTab(initialTab)
     setTab(next)
-    if (initialTab != null && initialTab !== next) onTab?.(next, true)
+    if (!waitingForGroup && initialTab != null && initialTab !== next)
+      onTab?.(next, true)
     // Tab validity changes when the server revokes private access.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialTab, mayView, seesPeople, waitingForPeople])
+  }, [initialTab, mayView, seesPeople, waitingForGroup, division.id])
   useEffect(() => {
     if (initialWhen != null) setWhen(initialWhen)
   }, [initialWhen])
@@ -624,11 +670,19 @@ export function DivisionPresentation(
   const opening =
     listOpening || (loading && tab !== 'schedule' && tab !== 'videos')
   const chooseTab = (next: TabId, correcting?: TabCorrection): void => {
+    if (correcting == null) left.current = { id: division.id, tab: initialTab }
     setTab(next)
     onTab?.(next, correcting)
   }
   // Not Now on the age sheet returns to the tab chosen before Chats.
   useChatsTabGate(tab, defaultTab, chooseTab)
+  // A read that takes the division out of its league takes Orgs with it.
+  const orgsGone = tab === 'orgs' && !hasLeague
+  useEffect(() => {
+    if (orgsGone) chooseTab(defaultTab, true)
+    // chooseTab is made afresh each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgsGone])
   const chooseWhen = (next: When): void => {
     setWhen(next)
     onWhen?.(next)
@@ -751,60 +805,74 @@ export function DivisionPresentation(
       wide={tab === 'videos'}
       hero={
         <Card style={styles.identity} ref={handoff.ref}>
-          <View style={styles.identityTop}>
-            <GroupEmblem
-              kind="division"
-              id={division.id}
-              leagueId={leagueId}
-              name={division.name}
-              uri={mark}
-              leagueUri={leagueMark}
-              size={2.25}
-            />
-            <Text style={styles.divisionName}>{division.name}</Text>
-            {props.onSettings != null && publicDetail == null ? (
-              <ManageGear
-                client={client}
-                scopeType="division"
-                scopeId={division.id}
-                onPress={props.onSettings}
-                accessibilityLabel="Division settings"
+          <View style={styles.identityHead}>
+            <View style={styles.identityTop}>
+              <GroupEmblem
+                kind="division"
+                id={division.id}
+                leagueId={leagueId}
+                name={division.name}
+                uri={mark}
+                leagueUri={leagueMark}
+                size={2.25}
               />
-            ) : props.onSettings != null ? (
-              <SettingsGear
-                label="Division settings"
-                onPress={props.onSettings}
-              />
-            ) : (
-              // A visitor who neither runs this division nor belongs to it can
-              // follow it where an administrator has the gear.
+              <Text style={styles.divisionName}>{division.name}</Text>
+              {props.onSettings == null &&
               publicDetail != null &&
-              !publicDetail.canViewPrivate && (
-                <FollowButton
-                  client={client}
-                  group={{ kind: 'division', id: division.id }}
-                  name={division.name}
+              !publicDetail.canViewPrivate ? (
+                // A visitor who neither runs this division nor belongs to it can
+                // follow it where an administrator has the gear.
+                <KindOverFollow label="Division">
+                  <FollowButton
+                    client={client}
+                    group={{ kind: 'division', id: division.id }}
+                    name={division.name}
+                  />
+                </KindOverFollow>
+              ) : (
+                <KindPill label="Division" />
+              )}
+              {props.onSettings != null &&
+                (publicDetail == null ? (
+                  <ManageGear
+                    client={client}
+                    scopeType="division"
+                    scopeId={division.id}
+                    onPress={props.onSettings}
+                    accessibilityLabel="Division settings"
+                  />
+                ) : (
+                  <SettingsGear
+                    label="Division settings"
+                    onPress={props.onSettings}
+                  />
+                ))}
+            </View>
+            {/* A re-read that gives or takes the season grows it in or
+              collapses it, the card's lines below moving with it. */}
+            <Reveal
+              shown={season != null}
+              gapBefore={theme.rem(theme.spaceMdRem)}
+            >
+              {season != null && (
+                <SeasonRow
+                  season={season}
+                  league={{
+                    id: leagueId ?? league?.id ?? null,
+                    name: league?.name ?? '',
+                    uri: league?.imageUrl ?? leagueMark
+                  }}
+                  onOpen={
+                    props.onOpenSeason == null
+                      ? undefined
+                      : () => {
+                          props.onOpenSeason?.(season.id)
+                        }
+                  }
                 />
-              )
-            )}
+              )}
+            </Reveal>
           </View>
-          {season != null && (
-            <SeasonRow
-              season={season}
-              league={{
-                id: leagueId ?? league?.id ?? null,
-                name: league?.name ?? '',
-                uri: league?.imageUrl ?? leagueMark
-              }}
-              onOpen={
-                props.onOpenSeason == null
-                  ? undefined
-                  : () => {
-                      props.onOpenSeason?.(season.id)
-                    }
-              }
-            />
-          )}
           <Text style={styles.divisionMeta}>
             {publicDetail == null
               ? `${division.year}${division.term == null ? '' : ` · ${division.term}`}${division.ageGroup == null ? '' : ` · ${division.ageGroup}`}`
@@ -1114,6 +1182,24 @@ export function DivisionPresentation(
               onLoadPreview={props.onLoadChatPreview}
             />
           )}
+          {tab === 'orgs' && hasLeague && (
+            <DivisionOrgs
+              // Drawn once the read that names it holds it: a member's own
+              // read still out, or failed, draws no row rather than a blank one.
+              league={
+                league == null
+                  ? null
+                  : {
+                      id: league.id,
+                      name: league.name,
+                      imageUrl: league.imageUrl ?? leagueMark ?? null
+                    }
+              }
+              season={season ?? null}
+              onOpenLeague={props.onOpenLeague}
+              onOpenSeason={props.onOpenSeason}
+            />
+          )}
           {tab === 'people' && seesPeople && (
             <LevelPeopleTab
               client={client}
@@ -1128,8 +1214,10 @@ export function DivisionPresentation(
         </View>
       </TabPages>
       {breaker.sheet}
-      {choosing === 'add' && management != null && (
+      {/* Kept while hidden, so each leaves along the path it came by. */}
+      {management != null && (
         <ChoiceSheet
+          visible={choosing === 'add'}
           title="Add a team"
           choices={[
             {
@@ -1153,8 +1241,9 @@ export function DivisionPresentation(
           }}
         />
       )}
-      {choosing === 'create' && management != null && (
+      {management != null && (
         <ChoiceSheet
+          visible={choosing === 'create'}
           title="Create"
           choices={[
             {
@@ -1195,15 +1284,19 @@ function SeasonRow({
   const styles = getStyles(useTheme())
   const content = (
     <>
-      <GroupEmblem
-        kind="league"
-        id={league.id}
-        name={league.name}
-        uri={league.uri}
-        size={1.25}
-      />
+      {/* The league read after the row is drawn gives its emblem its name:
+          the tile cross-fades to the league's own. */}
+      <InPlaceFade id={`${league.name}\n${league.uri ?? ''}`} hold>
+        <GroupEmblem
+          kind="league"
+          id={league.id}
+          name={league.name}
+          uri={league.uri}
+          size={1.25}
+        />
+      </InPlaceFade>
       <Text style={styles.seasonName} numberOfLines={1}>
-        {season.name}
+        {`${season.name} • Season`}
       </Text>
     </>
   )
@@ -1213,7 +1306,15 @@ function SeasonRow({
       accessibilityRole="button"
       accessibilityLabel={`Open season ${season.name}`}
       onPress={onOpen}
-      style={({ pressed }) => [styles.seasonRow, pressed && styles.pressed]}
+      // The card's line spacing, with a full-size target to tap: a slop on
+      // the phones, and in a browser, which has none, room of its own that
+      // its margins give back.
+      hitSlop={{ top: 12, bottom: 12, left: 0, right: 12 }}
+      style={({ pressed }) => [
+        styles.seasonRow,
+        Platform.OS === 'web' && styles.seasonTarget,
+        pressed && styles.pressed
+      ]}
     >
       {content}
     </Pressable>
@@ -1446,6 +1547,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontWeight: '700'
   },
   identity: { gap: theme.rem(theme.spaceMdRem) },
+  // The card's own spacing, which the season row between them goes along.
+  identityHead: { gap: theme.rem(theme.spaceMdRem) },
   identityTop: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -1467,8 +1570,14 @@ const getStyles = cacheStyles((theme: Theme) => ({
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
-    gap: theme.rem(theme.spaceXsRem),
-    minHeight: 44
+    gap: theme.rem(theme.spaceXsRem)
+  },
+  // 44 points high in a browser, laid out as tall as the row alone.
+  seasonTarget: {
+    paddingVertical: 12,
+    marginVertical: -12,
+    paddingRight: 12,
+    marginRight: -12
   },
   seasonName: {
     flexShrink: 1,

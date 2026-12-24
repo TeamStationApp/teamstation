@@ -68,9 +68,11 @@ export interface GroupScreenProps {
   onOpenSeason?: (seasonId: string) => void
   /** A league's Create Season, for its admins. */
   onCreateSeason?: (league: GroupRef) => void
-  /** A league's Auto-Scheduler, for its admins. */
+  /** A league's player assessments, for those who may open them. */
   onAssessments?: (league: GroupRef) => void
+  /** A league's drafts, for those who may open them. */
   onDrafts?: (league: GroupRef) => void
+  /** A league's Auto-Scheduler, for its admins. */
   onAutoScheduler?: (league: GroupRef) => void
   onOpenRequest?: (id: string) => void
   onOpenGame?: (
@@ -101,6 +103,7 @@ export function GroupScreen(props: GroupScreenProps): React.ReactElement {
         initialTab={props.initialTab}
         onTab={props.onTab}
         onOpenGame={props.onOpenGame ?? (() => undefined)}
+        onOpenGroup={props.onOpen}
         onOpenPlayer={props.onOpenPlayer}
         onCreateGame={
           props.onCreateGame == null
@@ -279,6 +282,9 @@ function GroupContent({
         }}
         publicDetail={detail}
         onOpenSeason={onOpenSeason}
+        onOpenLeague={leagueId => {
+          onOpen({ kind: 'league', id: leagueId })
+        }}
         onOpenPlayer={
           onOpenPlayer == null
             ? undefined
