@@ -112,7 +112,7 @@ describe('SortGrip', function () {
           await new Promise(resolve => requestAnimationFrame(resolve))
           const share = width() / GRIP_WIDTH
           if (share > 0.05 && share < 0.95) partly.push(share)
-          // As long as every row of a season takes to be drawn again.
+          // As long as every row of a long list takes to be drawn again.
           const until = performance.now() + 60
           while (performance.now() < until);
         })
