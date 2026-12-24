@@ -108,6 +108,13 @@ describe('typed draft requests', () => {
     }
     expect((await api.board(league, id)).unavailablePlayerIds).deep.eq([])
     expect((await api.board(league, id)).pickedElsewhere).deep.eq([])
+    // The board since a token: the whole of it, or that nothing changed.
+    expect((await api.boardSince(league, id, 'a+b'))?.name).eq('Draft')
+    expect(calls.at(-1)?.[1]).eq(root + '?since=a%2Bb')
+    const changed = response
+    response = { unchanged: true }
+    expect(await api.boardSince(league, id, 'a+b')).eq(null)
+    response = changed
     response = {
       ...(response as Record<string, unknown>),
       unavailablePlayerIds: ['disabled'],
