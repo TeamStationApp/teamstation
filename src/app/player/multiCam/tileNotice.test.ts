@@ -18,6 +18,9 @@ describe("a tile's notice", function () {
     expect(said({ unsupported: true, unavailable: true })).equals(
       lstrings.video_not_supported
     )
+    expect(
+      said({ unsupported: true, othersPlay: true, unavailable: true })
+    ).equals(lstrings.video_not_supported_camera)
     expect(said({ unavailable: true, unplaceable: true })).equals(
       lstrings.game_video_unavailable
     )

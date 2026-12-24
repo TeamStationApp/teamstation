@@ -88,6 +88,7 @@ describe('U6 the sponsor sample video', function () {
       startAt: Date | null
       hidden: boolean
       files: boolean
+      codecs: string
     }> = {}
   ): Promise<string> => {
     const id = makeId('video')
@@ -106,6 +107,7 @@ describe('U6 the sponsor sample video', function () {
         duration_sec:
           values.durationSec === undefined ? 2400 : values.durationSec,
         hidden: values.hidden ?? false,
+        codecs: values.codecs ?? null,
         space_secret:
           storage === 'spaces' ? randomBytes(16).toString('hex') : null,
         created_at: new Date(NOW - 30 * DAY),
@@ -137,6 +139,7 @@ describe('U6 the sponsor sample video', function () {
     const divisionGame = await game(f.teamA, f.standaloneTeam, f.divisionA)
     ids.homePlate = await video(divisionGame, 'Home Plate', {
       kind: 'live',
+      codecs: 'avc1',
       startAt: new Date(NOW - 2 * DAY)
     })
     ids.firstBase = await video(divisionGame, 'First Base', {
@@ -215,14 +218,22 @@ describe('U6 the sponsor sample video', function () {
 
   it('plays the newest "Home Plate" recording over a newer "First Base", a hidden one and a stub', async function () {
     const answer = await sample(f.leagueA)
-    expect(answer).to.include({ kind: 'recording', videoId: ids.homePlate })
+    expect(answer).to.include({
+      kind: 'recording',
+      videoId: ids.homePlate,
+      codecs: 'avc1'
+    })
     expect(answer.window).deep.equals([1800, 1920])
     expect(answer.overlay).deep.equals(overlay)
   })
 
   it('plays the newest of any title without a home title, the first two minutes of a short one', async function () {
     const answer = await sample(f.leagueB)
-    expect(answer).to.include({ kind: 'recording', videoId: ids.outfield })
+    expect(answer).to.include({
+      kind: 'recording',
+      videoId: ids.outfield,
+      codecs: null
+    })
     expect(answer.window).deep.equals([0, 120])
   })
 

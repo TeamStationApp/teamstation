@@ -343,6 +343,9 @@ export const enUs = {
   angles_tile_waiting_live: 'Waiting for this camera to catch up to the game…',
   video_not_supported:
     "This browser can't play TeamStation video. Try Chrome, Edge or Safari.",
+  // Over one camera's video, while this browser can play another of the game's.
+  video_not_supported_camera:
+    "This browser can't play this camera's video. Try Chrome, Edge or Safari.",
   angles_close: 'Close',
   angles_swipe_to_close: 'Swipe down to close',
   angles_play: 'Play',

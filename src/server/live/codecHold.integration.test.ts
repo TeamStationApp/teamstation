@@ -170,6 +170,11 @@ describe('a publish on a key that already holds a recording', function () {
         event.type === 'publishEnded' &&
         STREAM_REFUSAL_PREFIXES.some(prefix => event.reason.startsWith(prefix))
     )
+  /** The tag each publish the controller was told of was started with. */
+  const heardTags = (): string[] =>
+    events.flatMap(event =>
+      event.type === 'publishStarted' ? [event.codecTag] : []
+    )
   /** The streams the controller was told have started publishing. */
   const heard = (): string[] =>
     events.flatMap(event =>
@@ -349,6 +354,8 @@ describe('a publish on a key that already holds a recording', function () {
     expect(heard()).deep.equals(['liv_hold'])
     const args = spawned()[0]
     expect(args[args.indexOf('-tag:v') + 1]).equals('avc1')
+    // And the live row is told the same tag, for the players (U8).
+    expect(heardTags()).deep.equals(['avc1'])
   })
 
   it('still refuses VP9, and writes nothing for it', async function () {
@@ -638,6 +645,7 @@ describe('a publish on a key that already holds a recording', function () {
     expect(heard(), 'its size is not known yet').deep.equals([])
     showHeader(made, 'hevc')
     expect(heard(), 'accepted on its header').deep.equals(['liv_hold'])
+    expect(heardTags()).deep.equals(['hvc1'])
     expect(spawned(), 'sound first').length(0)
     showSound(made)
     await until(() => spawned().length === 1)
@@ -771,6 +779,7 @@ describe('a publish on a key that already holds a recording', function () {
       publishArrivedForTest(made)
       showHeader(made, 'hevc', undefined, 0)
       expect(heard()).deep.equals(['liv_hold'])
+      expect(heardTags()).deep.equals(['hvc1'])
     })
 
     it('waits for the sequence header, however long, before it takes a publish', async function () {
@@ -893,6 +902,7 @@ describe('a publish on a key that already holds a recording', function () {
         showHeader(made, family)
         showSound(made)
         await until(() => spawned().length === 1)
+        expect(heardTags()).deep.equals([tag])
         const args = spawned()[0]
         expect(args[args.indexOf('-tag:v') + 1]).equals(tag)
       })
@@ -1007,10 +1017,10 @@ describe('a publish on a key that already holds a recording', function () {
       publishArrivedForTest(avc)
       showHeader(avc, 'h264')
       showSound(avc)
-      expect(heard()).length(1)
+      expect(heardTags()).deep.equals(['hvc1'])
       writer?.kill('SIGKILL')
       await until(() => spawned().length === 2)
-      expect(heard()).length(2)
+      expect(heardTags()).deep.equals(['hvc1', 'avc1'])
       expect(refusals()).length(0)
     })
 
@@ -1669,7 +1679,7 @@ describe('a publish on a key that already holds a recording', function () {
         await until(() => spawned().length === 1)
 
         expect(said()).deep.equals([])
-        expect(heard()).deep.equals(['liv_hold'])
+        expect(heardTags()).deep.equals([camera === 'hevc' ? 'hvc1' : 'avc1'])
         expect(cached()[4]).equals(1)
         // It is the camera that holds the key: its leaving ends the stream.
         shared.donePublish(first)

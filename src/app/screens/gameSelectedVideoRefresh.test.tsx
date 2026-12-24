@@ -14,6 +14,7 @@ import {
 import type { ScreenScope } from '../../common/gameSocket'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { type ManualClock, manualClock } from '../../test/tessTestKit'
+import { lstrings } from '../locales/strings'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GameScreen } from './GameScreen'
@@ -220,5 +221,42 @@ describe('the video a game page is playing, as its list refreshes', function () 
     // At the start of Home Plate, which began 18:30:30, First Base (from
     // 18:29:00) is 90 s in. The start the page first saw would say 60.
     expect(moments).deep.equals([['v2', 90]])
+  })
+
+  it('gives its words for a video it cannot play way to others as another becomes one it can', async function () {
+    const mediaSource = Object.getOwnPropertyDescriptor(
+      globalThis,
+      'MediaSource'
+    )
+    Object.defineProperty(globalThis, 'MediaSource', {
+      configurable: true,
+      value: { isTypeSupported: (type: string) => type.includes('avc1') }
+    })
+    try {
+      const START = '2026-05-02T18:30:00Z'
+      const hevc = {
+        ...videoOf('v1', 'Game — Home Plate', 'live', START),
+        codecs: 'hvc1'
+      }
+      const other = videoOf('v2', 'Game — First Base', 'live', START)
+      const { change } = await page(
+        [hevc, { ...other, codecs: 'hvc1' }],
+        [hevc, { ...other, codecs: 'avc1' }]
+      )
+      const saying = (words: string): Element | undefined =>
+        [...document.querySelectorAll('div')].find(
+          node => node.children.length === 0 && node.textContent === words
+        )
+      await until(() => saying(lstrings.video_not_supported) != null)
+      const before = saying(lstrings.video_not_supported)!
+      await change()
+      await until(() => saying(lstrings.video_not_supported_camera) != null)
+      // The old words are not rewritten: they fade out as the new fade in.
+      expect(before.textContent).equals(lstrings.video_not_supported)
+      expect(saying(lstrings.video_not_supported_camera)).not.equals(before)
+    } finally {
+      if (mediaSource == null) Reflect.deleteProperty(globalThis, 'MediaSource')
+      else Object.defineProperty(globalThis, 'MediaSource', mediaSource)
+    }
   })
 })

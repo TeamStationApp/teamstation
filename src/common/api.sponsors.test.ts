@@ -180,6 +180,12 @@ describe('api client sponsors', () => {
     expect(await client(recording).api.sponsorSample('lea_a')).deep.equals(
       recording
     )
+    const tagged = { ...recording, codecs: 'avc1' }
+    expect(await client(tagged).api.sponsorSample('lea_a')).deep.equals(tagged)
+    // A recording whose codec is not known reads as one with none.
+    expect(
+      await client({ ...recording, codecs: null }).api.sponsorSample('lea_a')
+    ).deep.equals(recording)
     const node = {
       kind: 'node',
       url: 'https://media.example.test/sponsors/sample/default.mp4',

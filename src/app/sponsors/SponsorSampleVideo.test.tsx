@@ -5,6 +5,7 @@ import { Text } from 'react-native'
 
 import { defaultSponsorSettings } from '../../common/nodeSettings'
 import { mount, settle, text, unmount } from '../../test/gameFormDom'
+import type { AttachIntent } from '../player/playIntent'
 import type { VideoHandle } from '../player/videoHandle'
 import { OverlayAt, SponsorSampleVideo } from './SponsorSampleVideo'
 import type { SampleVideo } from './sponsorTypes'
@@ -114,6 +115,23 @@ afterEach(async () => {
 })
 
 describe('U11 the sponsor sample video', () => {
+  it('hands the player the recording’s own codec', async () => {
+    const given: Array<AttachIntent | undefined> = []
+    const tagged: SampleVideo = { ...RECORDING, codecs: 'avc1' }
+    await mount(
+      <SponsorSampleVideo
+        client={sampleClient(tagged)}
+        leagueId="lea_al"
+        attach={(_handle, _url, _onGiveUp, intent) => {
+          given.push(intent)
+          return () => undefined
+        }}
+      />
+    )
+    await settle(0)
+    expect(given).deep.equals([{ codecs: 'avc1' }])
+  })
+
   it('stays dark while the sample is read, then plays the league’s recording muted through HLS', async () => {
     let finish: (sample: SampleVideo) => void = () => undefined
     const fake = fakeAttach()

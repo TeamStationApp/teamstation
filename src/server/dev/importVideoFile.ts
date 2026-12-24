@@ -265,6 +265,9 @@ async function main(): Promise<void> {
         duration_sec: probed.durationSec,
         width: probed.width,
         height: probed.height,
+        // The tag the remux gave the track, so a browser is asked about the
+        // codec these files are; a row with none is taken for HEVC.
+        codecs: videoTag,
         num_cameras: 1,
         hidden: false,
         size_bytes: String(uploaded.bytes),

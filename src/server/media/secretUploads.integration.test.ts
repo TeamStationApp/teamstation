@@ -166,6 +166,13 @@ describe('uploads under a video’s secret path', function () {
     const secret = await secretOf(id!)
     expect(secret).matches(/^[0-9a-f]{32}$/)
     await expectPublished(id!, secret!)
+    // The take is H.264, and a row that did not say so would be taken for HEVC.
+    const row = await db
+      .selectFrom('videos')
+      .select('codecs')
+      .where('id', '=', id!)
+      .executeTakeFirstOrThrow()
+    expect(row.codecs).equals('avc1')
   })
 
   it('gives a PeerTube video a secret before its first upload, and keeps one it has', async function () {
@@ -207,11 +214,12 @@ describe('uploads under a video’s secret path', function () {
     await expectPublished('vid_peertube', secret!)
     const row = await db
       .selectFrom('videos')
-      .select(['storage', 'spaces_verified_at'])
+      .select(['storage', 'spaces_verified_at', 'codecs'])
       .where('id', '=', 'vid_peertube')
       .executeTakeFirstOrThrow()
     expect(row.storage).equals('spaces')
     expect(row.spaces_verified_at).not.equals(null)
+    expect(row.codecs).equals('avc1')
     expect(await secretForMigration(db, 'vid_peertube')).equals(secret)
     let message = ''
     await secretForMigration(db, 'vid_none').catch(

@@ -146,6 +146,12 @@ const TABLE: Record<string, Declared> = {
     plain: true,
     surfaces: ['web-chromium'],
     ...ON_THE_STACK
+  },
+  'streaming/codecs/mixed': {
+    scenario: 'grid',
+    surfaces: ['web-chromium', 'web-safari-ios'],
+    ...ON_THE_STACK,
+    codecs: ['h264', 'hevc']
   }
 }
 

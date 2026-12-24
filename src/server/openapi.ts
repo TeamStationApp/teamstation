@@ -10501,8 +10501,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             'The league’s newest recording with a home-plate angle (a title ' +
             'with the word “home”), else its newest recording, from a game ' +
             'in one of its divisions or with one of its teams: `{kind: ' +
-            '"recording", videoId, url, window, overlay}`, `url` as ' +
-            '`/videos/{videoId}/playback` answers it and `window` 30:00–32:00 ' +
+            '"recording", videoId, url, window, codecs, overlay}`, `url` and ' +
+            '`codecs` (`hvc1`, `avc1` or null) as `/videos/{videoId}/playback` ' +
+            'answers them and `window` 30:00–32:00 ' +
             'of a recording that long, else its first two minutes. Another ' +
             'league’s footage is never used. With none, `{kind: "node", ' +
             'url, window: [0, 120], overlay}`, the node’s sample video. ' +

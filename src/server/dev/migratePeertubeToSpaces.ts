@@ -268,18 +268,26 @@ export async function migrateOne(
   }
 
   const probed = await probeVideoFile(ffmpegPath, file)
+  const videoTag = tagFor(probed.codecName)
   await mkdir(remuxParent(), { recursive: true })
   const work = await mkdtemp(join(remuxParent(), `${video.id}-`))
   try {
     await remuxToHls(ffmpegPath, {
       input: file,
       outDir: work,
-      videoTag: tagFor(probed.codecName)
+      videoTag
     })
     const db = makeDatabase(databaseUrl)
     try {
       const spaceSecret = await secretForMigration(db, video.id)
-      return await uploadMigrated(db, space, video.id, spaceSecret, work)
+      return await uploadMigrated(
+        db,
+        space,
+        video.id,
+        spaceSecret,
+        work,
+        videoTag
+      )
     } finally {
       await db.destroy()
     }
@@ -294,7 +302,9 @@ async function uploadMigrated(
   videoId: string,
   spaceSecret: string,
   /** Every file in it: a segmented recording, playlists and all. */
-  work: string
+  work: string,
+  /** The tag the remux gave the track; none keeps what the row says. */
+  videoTag: string | null = null
 ): Promise<{ bytes: number }> {
   const uploaded = await uploadVideoDirectory({
     space,
@@ -320,6 +330,7 @@ async function uploadMigrated(
       storage: 'spaces',
       status: 'ready',
       status_message: null,
+      ...(videoTag == null ? {} : { codecs: videoTag }),
       size_bytes: String(uploaded.bytes),
       spaces_verified_at: now,
       local_delete_after: new Date(now.getTime() + LOCAL_GRACE_MS),

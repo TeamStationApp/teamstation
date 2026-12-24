@@ -102,6 +102,8 @@ export type SampleVideo = (
       videoId: string
       url: string
       window: [number, number]
+      /** Its sample-entry tag (`hvc1`, `avc1`); an older server leaves it out. */
+      codecs?: string | null
     }
   | { kind: 'node'; url: string; window: [number, number] }
 ) & { overlay: SponsorOverlay }

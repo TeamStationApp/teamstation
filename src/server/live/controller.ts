@@ -1037,7 +1037,7 @@ async function handle(
   }
 
   if (event.type === 'publishStarted') {
-    await beganPublishing(current, event.liveStreamId)
+    await beganPublishing(current, event.liveStreamId, event.codecTag)
     return
   }
   if (event.type === 'publisherPlaced') {
@@ -1246,7 +1246,14 @@ async function scanWallClocks(
  */
 export async function beganPublishing(
   current: LiveControllerOptions,
-  liveStreamId: string
+  liveStreamId: string,
+  /**
+   * The recording's sample-entry tag (`avc1`, `hvc1`), from the publish the
+   * ingest has just accepted onto it: the players decide from it whether this
+   * browser can play the video, and on local storage nothing else writes it
+   * until the recording finishes.
+   */
+  codecTag?: string
 ): Promise<void> {
   const generation = originGeneration
   const { db } = current
@@ -1305,6 +1312,10 @@ export async function beganPublishing(
           'start_at_source',
           eb.val<'liveSession'>('liveSession')
         ),
+        // The ingest takes only a publish in the recording's codec, so this is
+        // always right. A tag already there may be from a publish that left
+        // before it recorded anything.
+        ...(codecTag == null ? {} : { codecs: codecTag }),
         updated_at: now
       }))
       .where('id', '=', row.videoId)

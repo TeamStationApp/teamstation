@@ -63,6 +63,7 @@ import {
   useContentInset
 } from '../components/contentInset'
 import { EventTagText } from '../components/EventTagText'
+import { GivesWay } from '../components/GivesWay'
 import type { HeroReplayButtonProps } from '../components/HeroReplayButton'
 import { PagedList } from '../components/PagedList'
 import {
@@ -93,6 +94,7 @@ import { heldSource } from '../player/heldSource'
 import { livePlaybackRetryDelay } from '../player/liveRejoin'
 import { multiAngleSupported } from '../player/multiCam/support'
 import { angleLabels, defaultAngles } from '../player/multiCam/takes'
+import { notSupported } from '../player/multiCam/tileNotice'
 import { MultiCamView } from '../player/MultiCamView'
 import { cardOpenSec } from '../player/openAt'
 import { playableHere } from '../player/playable'
@@ -895,8 +897,27 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * this one, taking the `<video>` with it and stopping playback dead.
    */
   const engine = useMemo(() => playerEngine(), [])
-  /** Whether this browser can play the video at all (`playable.ts`). */
-  const playable = useMemo(() => playableHere(), [])
+  /**
+   * The playing video's codec, from the game's own copy of its row when it
+   * has one: the selected entry is a snapshot, and a live row is given its
+   * codec as its publish starts. A copy read before then has none, and the
+   * answer that gave the video's address does.
+   */
+  const playingCodecs =
+    (game?.videos.find(item => item.id === video?.id) ?? video)?.codecs ??
+    (playback != null && playbackFor === video?.id ? playback.codecs : null)
+  const codecsRef = useRef(playingCodecs)
+  codecsRef.current = playingCodecs
+  /** Whether this browser can play this video at all (`playable.ts`). */
+  const playable = useMemo(() => playableHere(playingCodecs), [playingCodecs])
+  /** What it says where it cannot: it may play another of the game's. */
+  const cannotPlay = useMemo(
+    () =>
+      notSupported(
+        game?.videos.some(({ codecs }) => playableHere(codecs)) === true
+      ),
+    [game?.videos]
+  )
   /** "All angles": several at once. */
   const anglesOffered = multiAngleSupported(engine, 2)
   /**
@@ -1370,6 +1391,35 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   ])
 
   const playbackUrl = playback?.url ?? null
+  /**
+   * A live video whose first segment is still to come, and is being asked for
+   * again: it is getting ready, not unavailable.
+   */
+  const gettingReady =
+    playback != null &&
+    playback.url == null &&
+    (videoStatus === 'live' || playback.pending === true) &&
+    livePlaybackRetryDelay(playbackAsks) != null
+  /**
+   * This browser cannot play the video, for certain. A live one can be listed
+   * before its codec is known, and until it has an address, an unknown codec
+   * says nothing of whether it plays here.
+   */
+  const unsupported =
+    !playable &&
+    (playingCodecs != null || playbackUrl != null || videoStatus !== 'live')
+  /** What stands in the picture's place, while there is none to show. */
+  const notice = unsupported
+    ? 'unsupported'
+    : playback == null
+      ? offline || playbackFailedFor === videoId
+        ? 'offline'
+        : 'gettingReady'
+      : gettingReady
+        ? 'gettingReady'
+        : playbackUrl == null
+          ? 'unavailable'
+          : undefined
 
   /**
    * What the playhead should do the next time a source is attached.
@@ -1725,6 +1775,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           else landRef.current?.()
         },
         isLive: placeFor.current.isLive,
+        codecs: codecsRef.current,
         startAtLiveEdge:
           !(resumeAtRef.current?.videoId === placeFor.current.videoId) &&
           !(startAtSecRef.current != null && startAtSecRef.current > 0)
@@ -2592,45 +2643,25 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           }
         >
           {isLive && <LivePill />}
-          {playback == null ? (
+          {notice === 'offline' ? (
             // Offline, or the address could not be read: the poster the
             // phone keeps, not a spinner that never ends.
-            offline || playbackFailedFor === videoId ? (
-              <View
-                testID="gameVideoPosterOffline"
-                pointerEvents="none"
-                style={styles.inPlace}
-              >
-                <VideoPoster
-                  uri={playing?.posterUrl}
-                  size="hero"
-                  time={
-                    playing?.durationSec == null
-                      ? undefined
-                      : timecode(playing.durationSec)
-                  }
-                />
-              </View>
-            ) : (
-              <View style={styles.inPlace}>
-                <ActivityIndicator color={theme.primaryTextColor} />
-              </View>
-            )
-          ) : playback.url == null ? (
-            // The row says there is a video and its files are not there. Saying
-            // so beats a player that shows black and never explains itself.
-            <View style={styles.inPlace}>
-              <Text style={styles.message}>
-                {lstrings.game_video_unavailable}
-              </Text>
+            <View
+              testID="gameVideoPosterOffline"
+              pointerEvents="none"
+              style={styles.inPlace}
+            >
+              <VideoPoster
+                uri={playing?.posterUrl}
+                size="hero"
+                time={
+                  playing?.durationSec == null
+                    ? undefined
+                    : timecode(playing.durationSec)
+                }
+              />
             </View>
-          ) : !playable ? (
-            // Nothing here can decode it: said, rather than a dead picture,
-            // and nothing is fetched for it.
-            <View style={styles.inPlace}>
-              <Text style={styles.message}>{lstrings.video_not_supported}</Text>
-            </View>
-          ) : (
+          ) : notice == null && playbackUrl != null ? (
             // No controls of its own: the card's press grid is its controls.
             // Silent until its sound square says otherwise, so it leaves the
             // phone's audio session to whatever was playing.
@@ -2639,7 +2670,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
                 // A phone's detach leaves its player holding the stream, so
                 // the angles take the address away; the resume brings the
                 // moment back when they close.
-                source={heldSource(playback.url, {
+                source={heldSource(playbackUrl, {
                   anglesUp: showAngles,
                   platform: Platform.OS
                 })}
@@ -2676,7 +2707,29 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
                 />
               ) : null}
             </>
-          )}
+          ) : null}
+          <View pointerEvents="none" style={styles.inPlace}>
+            <GivesWay
+              // Told apart by its words too, which change as another of the
+              // game's videos becomes one this browser can play.
+              id={notice === 'unsupported' ? cannotPlay : (notice ?? 'playing')}
+            >
+              {notice === 'unsupported' ? (
+                // Nothing here can decode it: said, rather than a dead
+                // picture, and nothing is fetched for it.
+                <Text style={styles.message}>{cannotPlay}</Text>
+              ) : notice === 'gettingReady' ? (
+                <ActivityIndicator color={theme.primaryTextColor} />
+              ) : notice === 'unavailable' ? (
+                // The row says there is a video and its files are not there.
+                // Saying so beats a player that shows black and never explains
+                // itself.
+                <Text style={styles.message}>
+                  {lstrings.game_video_unavailable}
+                </Text>
+              ) : null}
+            </GivesWay>
+          </View>
         </PlayerSurface>
       )}
 

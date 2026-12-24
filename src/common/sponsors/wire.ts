@@ -85,8 +85,16 @@ export const asSampleVideo: Cleaner<SampleVideo> = raw => {
     overlay: asSponsorOverlay
   })(raw)
   if (common.kind === 'node') return { ...common, kind: 'node' }
-  const { videoId } = asObject({ videoId: asString })(raw)
-  return { ...common, kind: 'recording', videoId }
+  const { videoId, codecs } = asObject({
+    videoId: asString,
+    codecs: asOptional(asString)
+  })(raw)
+  return {
+    ...common,
+    kind: 'recording',
+    videoId,
+    ...(codecs === undefined ? {} : { codecs })
+  }
 }
 
 export const asGameSponsors: Cleaner<GameSponsors> = asObject({

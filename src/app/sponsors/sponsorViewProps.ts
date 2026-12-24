@@ -4,6 +4,7 @@
 import type React from 'react'
 
 import type { SponsorOverlay } from '../../common/nodeSettings'
+import type { AttachIntent } from '../player/playIntent'
 import type { VideoHandle } from '../player/videoHandle'
 import type { SampleClient } from './useSponsorSample'
 
@@ -24,7 +25,12 @@ export interface SponsorSampleVideoProps {
    */
   children?: React.ReactNode | ((overlay: SponsorOverlay) => React.ReactNode)
   /** Points the element at a recording's playback URL; the player's own by default (web). */
-  attach?: (handle: VideoHandle, url: string) => () => void
+  attach?: (
+    handle: VideoHandle,
+    url: string,
+    onGiveUp?: () => void,
+    given?: AttachIntent
+  ) => () => void
   /** Fills the box it is in, as beside a side panel (web; a phone always fills its column). */
   fill?: boolean
 }
