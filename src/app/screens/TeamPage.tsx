@@ -33,6 +33,7 @@ export function TeamPage({
   | 'team'
   | 'onManage'
   | 'publicDetail'
+  | 'orgsDetail'
   | 'nonMemberView'
   | 'managesPeople'
   | 'onCreateGame'
@@ -152,6 +153,7 @@ export function TeamPage({
       {...presentation}
       refreshRevision={refreshRevision}
       publicDetail={full ? undefined : detail}
+      orgsDetail={detail}
       nonMemberView={detail.nonMemberView}
       managesPeople={detail.canManagePeople === true}
       onCreateGame={
