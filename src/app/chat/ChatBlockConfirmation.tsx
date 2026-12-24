@@ -7,12 +7,16 @@ import { Reveal } from '../components/Reveal'
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { ChatActionOverlay } from './ChatActionOverlay'
+import { ChatCrossfade } from './ChatCrossfade'
 import { getChatStyles } from './chatStyles'
+import { UnconfirmedChatBlock } from './engine/context'
 
 export type ChatSafetyAction = 'block' | 'unblock' | 'report' | 'reportAndBlock'
 
 /**
- * One confirmed write; failures remain open and can be retried. It plays its
+ * One confirmed write; failures remain open and can be retried. One that got no
+ * answer says that it is not known yet, until the block list, read again, says
+ * which: saved, and it closes, or not. It plays its
  * own exit, whatever closes it, and says `onClose` once that has ended.
  */
 export function ChatBlockConfirmation(props: {
@@ -28,7 +32,13 @@ export function ChatBlockConfirmation(props: {
   const theme = useTheme()
   const styles = getChatStyles(theme)
   const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<'unsaved' | 'unknown'>()
+  const failure = useRef<string>(undefined)
+  if (failed != null)
+    failure.current =
+      failed === 'unknown'
+        ? lstrings.chat_block_unknown
+        : lstrings.chat_block_failed
   const [closing, setClosing] = useState(false)
   const leaving = useRef(false)
   const leave = (): void => {
@@ -42,6 +52,7 @@ export function ChatBlockConfirmation(props: {
     setClosing(true)
   }, [withdrawn])
   const running = useRef(false)
+  const attempts = useRef(0)
   const live = useRef(true)
   useEffect(() => {
     live.current = true
@@ -72,19 +83,37 @@ export function ChatBlockConfirmation(props: {
     if (running.current || leaving.current) return
     running.current = true
     setBusy(true)
-    setFailed(false)
+    setFailed(undefined)
+    const attempt = ++attempts.current
+    const still = (): boolean =>
+      live.current && !leaving.current && attempt === attempts.current
+    const saved = (): void => {
+      // It leaves looking as it does now, its button still busy.
+      props.onSuccess?.()
+      leave()
+    }
     props
       .onConfirm()
       .then(() => {
-        if (!live.current) return
-        // It leaves looking as it does now, its button still busy.
-        props.onSuccess?.()
-        leave()
+        if (live.current) saved()
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!live.current) return
-        setFailed(true)
         setBusy(false)
+        if (!(error instanceof UnconfirmedChatBlock)) {
+          setFailed('unsaved')
+          return
+        }
+        setFailed('unknown')
+        error
+          .saved()
+          .then(known => {
+            if (!still()) return
+            if (known) saved()
+            else setFailed('unsaved')
+          })
+          // The chat has stopped: nobody will know here.
+          .catch(() => undefined)
       })
       .finally(() => {
         running.current = false
@@ -108,10 +137,12 @@ export function ChatBlockConfirmation(props: {
           {unblock ? lstrings.chat_unblock_detail : lstrings.chat_block_detail}
         </Text>
       )}
-      <Reveal shown={failed} gapBefore={theme.rem(0.25)}>
-        <Text style={styles.error} accessibilityLiveRegion="polite">
-          {lstrings.chat_block_failed}
-        </Text>
+      <Reveal shown={failed != null} gapBefore={theme.rem(0.25)} resizes>
+        <ChatCrossfade id={failure.current}>
+          <Text style={styles.error} accessibilityLiveRegion="polite">
+            {failure.current}
+          </Text>
+        </ChatCrossfade>
       </Reveal>
       <Button
         testID="chat-safety-confirm"

@@ -9,9 +9,11 @@ import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { ChatCrossfade } from './ChatCrossfade'
+import type { ChatHold } from './chatHold'
 import { useDrawn } from './chatMotion'
 import { orderedPins, pinPreview } from './chatPinsModel'
 import type { MessageView } from './engine/apply'
+import { HeldContent } from './HeldContent'
 
 /** The words' fade out, and a frame or two. */
 const FADE_OUT_MS = 150
@@ -24,6 +26,9 @@ const FADE_OUT_MS = 150
 export function PinnedMessageSummary(props: {
   pins: readonly ChatPin[]
   messages: readonly MessageView[]
+  hold: ChatHold
+  /** The number of the view its pins and messages are from. */
+  from: number | undefined
   disabled?: boolean
   onJump: (id: string) => void
   onOpenList: () => void
@@ -85,82 +90,84 @@ export function PinnedMessageSummary(props: {
             borderColor: theme.glassBorderColor
           }}
         >
-          <Pressable
-            testID="chat-pinned-summary"
-            accessibilityRole="button"
-            accessibilityLabel={label}
-            accessibilityHint={hint}
-            accessibilityState={{ disabled: props.disabled === true }}
-            disabled={props.disabled === true}
-            onPress={() => {
-              if (props.disabled === true || first == null) return
-              if (pins.length === 1) props.onJump(first.messageId)
-              else props.onOpenList()
-            }}
-            style={{
-              minHeight: 48,
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: theme.rem(0.625),
-              paddingHorizontal: theme.rem(0.75),
-              paddingVertical: theme.rem(0.5)
-            }}
-          >
-            <ButtonIcon name="pin">
-              <Text
-                accessibilityElementsHidden
-                importantForAccessibility="no"
-                style={{ color: theme.activeColor, fontSize: theme.rem(1.5) }}
-              >
-                ⌖
-              </Text>
-            </ButtonIcon>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <ChatCrossfade
-                id={JSON.stringify([preview?.sender, preview?.excerpt])}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    fontFamily: theme.semiBoldTextFont,
-                    fontSize: theme.rem(0.8125),
-                    color: theme.activeColor
-                  }}
-                >
-                  {preview?.sender ?? lstrings.chat_pinned_messages}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    fontFamily: theme.regularTextFont,
-                    fontSize: theme.rem(0.875),
-                    color: theme.primaryTextColor
-                  }}
-                >
-                  {preview?.excerpt}
-                </Text>
-              </ChatCrossfade>
-            </View>
-            {/* With one pin it takes no room, its gap included. */}
-            <View
-              style={{ marginLeft: pins.length > 1 ? 0 : -theme.rem(0.625) }}
+          <HeldContent hold={props.hold} from={props.from}>
+            <Pressable
+              testID="chat-pinned-summary"
+              accessibilityRole="button"
+              accessibilityLabel={label}
+              accessibilityHint={hint}
+              accessibilityState={{ disabled: props.disabled === true }}
+              disabled={props.disabled === true}
+              onPress={() => {
+                if (props.disabled === true || first == null) return
+                if (pins.length === 1) props.onJump(first.messageId)
+                else props.onOpenList()
+              }}
+              style={{
+                minHeight: 48,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: theme.rem(0.625),
+                paddingHorizontal: theme.rem(0.75),
+                paddingVertical: theme.rem(0.5)
+              }}
             >
-              <ChatCrossfade
-                id={pins.length > 1 ? String(pins.length) : undefined}
-              >
+              <ButtonIcon name="pin">
                 <Text
-                  testID="chat-pinned-count"
-                  style={{
-                    fontFamily: theme.semiBoldTextFont,
-                    fontSize: theme.rem(0.875),
-                    color: theme.activeColor
-                  }}
+                  accessibilityElementsHidden
+                  importantForAccessibility="no"
+                  style={{ color: theme.activeColor, fontSize: theme.rem(1.5) }}
                 >
-                  {pins.length}
+                  ⌖
                 </Text>
-              </ChatCrossfade>
-            </View>
-          </Pressable>
+              </ButtonIcon>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <ChatCrossfade
+                  id={JSON.stringify([preview?.sender, preview?.excerpt])}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      fontFamily: theme.semiBoldTextFont,
+                      fontSize: theme.rem(0.8125),
+                      color: theme.activeColor
+                    }}
+                  >
+                    {preview?.sender ?? lstrings.chat_pinned_messages}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      fontFamily: theme.regularTextFont,
+                      fontSize: theme.rem(0.875),
+                      color: theme.primaryTextColor
+                    }}
+                  >
+                    {preview?.excerpt}
+                  </Text>
+                </ChatCrossfade>
+              </View>
+              {/* With one pin it takes no room, its gap included. */}
+              <View
+                style={{ marginLeft: pins.length > 1 ? 0 : -theme.rem(0.625) }}
+              >
+                <ChatCrossfade
+                  id={pins.length > 1 ? String(pins.length) : undefined}
+                >
+                  <Text
+                    testID="chat-pinned-count"
+                    style={{
+                      fontFamily: theme.semiBoldTextFont,
+                      fontSize: theme.rem(0.875),
+                      color: theme.activeColor
+                    }}
+                  >
+                    {pins.length}
+                  </Text>
+                </ChatCrossfade>
+              </View>
+            </Pressable>
+          </HeldContent>
         </View>
       </Reveal>
     </GlassView>

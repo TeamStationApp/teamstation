@@ -77,9 +77,38 @@ export function stageFiles(
 }
 export interface ChatSubmission {
   retry?: () => Promise<unknown>
+  /**
+   * The id of a post of this draft whose end nobody heard: it may be stored.
+   * Whatever the draft says next takes its place, and is never posted beside
+   * it.
+   */
+  postId?: string
+  /** The draft was a newer one by then, typed as it was sent: a post apart. */
+  newer?: boolean
   readonly draft: ChatDraft
   readonly revisions: Record<DraftField, number>
 }
+
+/** The draft once what it said has been posted. */
+const sentDraft = (draft: ChatDraft): ChatDraft => ({
+  ...draft,
+  text: '',
+  ...(draft.mentionTokens == null ? {} : { mentionTokens: [] }),
+  replyTo: undefined,
+  editing: undefined,
+  picked: []
+})
+const sameWords = (draft: ChatDraft, message: MessageView): boolean =>
+  draft.text.trim() === message.body
+/** What an edit cannot change: the reply and the files. */
+const sameRest = (draft: ChatDraft, message: MessageView): boolean =>
+  draft.replyTo?.id === message.quote?.id &&
+  draft.picked.length === message.attachments.length &&
+  draft.picked.every(
+    (file, index) =>
+      file.fileName === message.attachments[index].fileName &&
+      file.bytes.length === message.attachments[index].size
+  )
 
 type SubmissionPhase = 'sending' | 'findingEdit' | 'savingEdit'
 
@@ -127,7 +156,11 @@ export class ChatDraftOwner {
     {
       draft: ChatDraft
       retry?: ChatSubmission['retry']
+      postId?: string
+      newer?: boolean
       failure?: string
+      /** Its words are the edit's own: they end with it, once it is saved. */
+      edited?: boolean
     }
   >()
 
@@ -217,6 +250,8 @@ export class ChatDraftOwner {
       this.ordinary.set(id, {
         draft,
         retry: unchanged ? retry.retry : undefined,
+        postId: retry?.postId,
+        newer: retry?.newer,
         failure: this.failures.get(id)
       })
     }
@@ -260,10 +295,12 @@ export class ChatDraftOwner {
     if (draft.mentionTokens == null) delete restored.mentionTokens
     this.write(id, restored)
     this.uncertain.delete(id)
-    if (parked?.retry != null)
+    if (parked?.retry != null || parked?.postId != null)
       this.uncertain.set(id, {
         draft: this.draft(id),
         retry: parked.retry,
+        postId: parked.postId,
+        newer: parked.newer,
         revisions: { ...this.revisions.get(id)! }
       })
     if (parked?.failure != null) this.failures.set(id, parked.failure)
@@ -303,6 +340,7 @@ export class ChatDraftOwner {
       )
     )
       token.retry = previous.retry
+    if (previous?.newer !== true) token.postId = previous?.postId
     this.uncertain.delete(id)
     this.pending.set(id, {
       token,
@@ -324,34 +362,36 @@ export class ChatDraftOwner {
     const current = this.draft(id)
     const revisions = this.revisions.get(id)!
     const dismissed = this.pending.get(id)?.dismissed === true
+    const unchanged =
+      revisions.text === token.revisions.text &&
+      revisions.mentionTokens === token.revisions.mentionTokens &&
+      revisions.replyTo === token.revisions.replyTo &&
+      revisions.editing === token.revisions.editing &&
+      revisions.picked === token.revisions.picked &&
+      current.text === token.draft.text &&
+      sameMentionTokens(current.mentionTokens, token.draft.mentionTokens) &&
+      current.replyTo?.id === token.draft.replyTo?.id &&
+      current.editing?.id === token.draft.editing?.id &&
+      samePickedFiles(current.picked, token.draft.picked)
     if (success) {
-      const unchanged =
-        revisions.text === token.revisions.text &&
-        revisions.mentionTokens === token.revisions.mentionTokens &&
-        revisions.replyTo === token.revisions.replyTo &&
-        revisions.editing === token.revisions.editing &&
-        revisions.picked === token.revisions.picked &&
-        current.text === token.draft.text &&
-        sameMentionTokens(current.mentionTokens, token.draft.mentionTokens) &&
-        current.replyTo?.id === token.draft.replyTo?.id &&
-        current.editing?.id === token.draft.editing?.id &&
-        samePickedFiles(current.picked, token.draft.picked)
       // A newer draft owns its whole context, including unchanged reply/files.
-      if (unchanged && token.draft.editing != null)
+      if (unchanged && token.draft.editing != null) {
+        const parked = this.ordinary.get(id)
+        if (parked?.edited === true) parked.draft = sentDraft(parked.draft)
         this.restoreOrdinary(id, current)
-      else if (unchanged)
-        this.write(id, {
-          ...current,
-          text: '',
-          ...(current.mentionTokens == null ? {} : { mentionTokens: [] }),
-          replyTo: undefined,
-          editing: undefined,
-          picked: []
-        })
+      } else if (unchanged) this.write(id, sentDraft(current))
     } else if (token.draft.editing?.id === current.editing?.id) {
+      token.newer = !unchanged
       // A signed retry would resend a card dismissed while it was posting.
-      if (!dismissed && error instanceof UnconfirmedChatPost) {
-        token.retry = error.retry
+      if (error instanceof UnconfirmedChatPost) {
+        token.retry = dismissed ? undefined : error.retry
+        if (token.draft.editing == null)
+          token.postId = error.messageId ?? token.postId
+        if (token.retry != null || token.postId != null)
+          this.uncertain.set(id, token)
+      } else if (token.postId != null) {
+        // This one was refused. The post before it may be stored still.
+        token.retry = undefined
         this.uncertain.set(id, token)
       } else if (
         !dismissed &&
@@ -384,7 +424,70 @@ export class ChatDraftOwner {
     // A post already on its way keeps clearing the draft if it succeeds.
     const pending = this.pending.get(id)
     if (pending != null) pending.dismissed = true
+    const uncertain = this.uncertain.get(id)
+    if (uncertain?.postId != null) uncertain.retry = undefined
+    else this.uncertain.delete(id)
+  }
+
+  /**
+   * Finishes a post whose end nobody heard, once it is among the chat's
+   * messages: the draft it came from is `sent`. Words changed since are an
+   * edit of it from here (`edits`), in the open, for the person to save or to
+   * cancel and keep as a draft. One with other files or another reply is a
+   * message of its own, and so is a newer draft.
+   */
+  arrived(
+    id: string,
+    messages: readonly MessageView[]
+  ): 'sent' | 'edits' | undefined {
+    if (!this.live || this.pending.has(id)) return undefined
+    const parked = this.ordinary.get(id)
+    const before = messages.find(
+      message => parked?.postId != null && message.id === parked.postId
+    )
+    if (parked != null && before != null) {
+      if (parked.newer === true) {
+        this.ordinary.set(id, { draft: parked.draft })
+        return undefined
+      }
+      // Behind another edit. Changed words wait there, and keep its id.
+      if (!sameWords(parked.draft, before) || !sameRest(parked.draft, before))
+        return undefined
+      this.ordinary.set(id, { draft: sentDraft(parked.draft) })
+      return undefined
+    }
+    const token = this.uncertain.get(id)
+    const postId = token?.postId
+    const message = messages.find(
+      message => postId != null && message.id === postId
+    )
+    if (message == null) return undefined
+    this.pull(id)
+    const draft = this.draft(id)
     this.uncertain.delete(id)
+    this.failures.delete(id)
+    let how: 'sent' | 'edits' | undefined
+    if (
+      token?.newer !== true &&
+      message.status === 'ok' &&
+      sameRest(draft, message)
+    ) {
+      if (sameWords(draft, message)) {
+        how = 'sent'
+        this.write(id, sentDraft(draft))
+      } else if (draft.text.trim() !== '') {
+        how = 'edits'
+        this.ordinary.set(id, { draft, edited: true })
+        this.write(id, {
+          ...draft,
+          editing: message,
+          replyTo: undefined,
+          picked: []
+        })
+      }
+    }
+    this.changed(id)
+    return how
   }
 
   invalidate(): void {

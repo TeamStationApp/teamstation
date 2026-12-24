@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Platform, Pressable, Text, View } from 'react-native'
 
 import { Button } from '../components'
@@ -17,6 +17,16 @@ export interface MessageMenuProps {
   actions: MessageAction[]
   desktop?: boolean
   anchor?: unknown
+  /**
+   * The chat is being read again: the menu stays, names nobody and takes no
+   * press.
+   */
+  held?: boolean
+  /**
+   * Its message is no longer in the chat: all it says is out of sight at once,
+   * and what is left of it goes by its own exit. For good, once so.
+   */
+  gone?: boolean
   selected?: React.ReactNode
   source?: MessageSource
   onReply?: () => void
@@ -29,6 +39,13 @@ export interface MessageMenuProps {
   onDelete: () => void
   onDeleteForEveryone?: () => void
   onClose: () => void
+}
+
+/** Out of a screen reader's and the keyboard's reach, as out of sight. */
+const OUT_OF_SIGHT = {
+  'aria-hidden': true,
+  // The browser's own, which React Native's types do not have.
+  ...(Platform.OS === 'web' ? { inert: true } : undefined)
 }
 
 /** The personal actions available for this current message and permission set. */
@@ -66,6 +83,7 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
     }
   }, [])
   useEffect(() => {
+    if (closingNow.current && latest.current.gone === true) return
     if (permissionKey !== initialPermissions.current) latest.current.onClose()
   }, [permissionKey])
   const finish = (): void => {
@@ -82,13 +100,24 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
     if (latest.current.desktop === true) finish()
     else setClosing(true)
   }
+  const gone = props.gone === true
+  useLayoutEffect(() => {
+    if (!gone) return
+    // No press, and nothing that was to follow one, is taken from here on.
+    closingNow.current = true
+    afterClose.current = undefined
+  }, [gone])
   const has = (action: MessageAction): boolean => props.actions.includes(action)
+  const takes = (): boolean =>
+    !closingNow.current &&
+    latest.current.held !== true &&
+    latest.current.gone !== true
   const invoke = (
     action: MessageAction,
     work: () => void,
     focus = false
   ): void => {
-    if (closingNow.current || !latest.current.actions.includes(action)) return
+    if (!takes() || !latest.current.actions.includes(action)) return
     if (focus) {
       setFocusHandoff(true)
       if (Platform.OS !== 'web') {
@@ -110,9 +139,12 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
   const name = props.message.mine
     ? lstrings.chat_you
     : (props.message.senderName ?? lstrings.chat_former_member)
-  const label = sprintf(lstrings.chat_message_actions, name)
+  const label =
+    props.held === true || gone
+      ? lstrings.common_loading
+      : sprintf(lstrings.chat_message_actions, name)
   const reactions = has('react') && (
-    <View style={styles.reactions}>
+    <View {...(gone ? OUT_OF_SIGHT : undefined)} style={styles.reactions}>
       {QUICK_REACTIONS.map(emoji => (
         <Pressable
           key={emoji}
@@ -123,7 +155,7 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
               latest.current.onReact(emoji)
             })
           }}
-          style={styles.reaction}
+          style={[styles.reaction, gone && styles.unseen]}
         >
           <Text style={styles.emoji}>{emoji}</Text>
         </Pressable>
@@ -132,12 +164,12 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
         accessibilityRole="button"
         accessibilityLabel={lstrings.chat_more_emoji}
         onPress={() => {
-          if (has('react'))
+          if (has('react') && takes())
             dismiss(() => {
               latest.current.onMoreEmoji()
             })
         }}
-        style={styles.reaction}
+        style={[styles.reaction, gone && styles.unseen]}
       >
         <ButtonIcon name="add">
           <Text style={styles.emoji}>＋</Text>
@@ -145,7 +177,7 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
       </Pressable>
     </View>
   )
-  const children = confirming ? (
+  const words = confirming ? (
     <DeleteConfirmation
       onClose={() => {
         dismiss()
@@ -194,8 +226,7 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
           kind="text"
           disabled={copying}
           onPress={() => {
-            if (closingNow.current || !latest.current.actions.includes('copy'))
-              return
+            if (!takes() || !latest.current.actions.includes('copy')) return
             setError(false)
             setCopying(true)
             // Invoke before teardown: browser clipboard requires this user gesture.
@@ -240,7 +271,7 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
           kind="text"
           textColor={theme.dangerColor}
           onPress={() => {
-            if (!closingNow.current) setConfirming(true)
+            if (takes()) setConfirming(true)
           }}
         />
       )}
@@ -258,9 +289,10 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
             kind="text"
             textColor={theme.dangerColor}
             onPress={() => {
-              dismiss(() => {
-                latest.current.onSafetyAction?.(action)
-              })
+              if (takes())
+                dismiss(() => {
+                  latest.current.onSafetyAction?.(action)
+                })
             }}
           />
         ) : null
@@ -272,10 +304,23 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
       )}
     </>
   )
+  const children = (
+    <View
+      {...(gone ? OUT_OF_SIGHT : undefined)}
+      style={[
+        { gap: theme.rem(props.desktop === true ? 0.125 : 0.25) },
+        gone && styles.unseen
+      ]}
+    >
+      {words}
+    </View>
+  )
   return props.desktop === true ? (
     <ChatAnchoredMenu
       anchor={props.anchor}
       label={label}
+      closing={gone}
+      onClosed={finish}
       onClose={() => {
         dismiss()
       }}
@@ -287,15 +332,18 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
       label={label}
       source={props.source}
       mine={props.message.mine}
-      closing={closing}
-      focusHandoff={focusHandoff}
+      closing={closing || gone}
+      focusHandoff={focusHandoff && !gone}
       onClose={() => {
         dismiss()
       }}
       onClosed={finish}
       reactions={!confirming && has('react') ? reactions : undefined}
       selected={
-        <>
+        <View
+          {...(gone ? OUT_OF_SIGHT : undefined)}
+          style={gone && styles.unseen}
+        >
           {props.selected ?? (
             <View style={styles.selected}>
               <Text style={styles.detail}>{name}</Text>
@@ -304,7 +352,7 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
               </Text>
             </View>
           )}
-        </>
+        </View>
       }
     >
       {children}
@@ -357,6 +405,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'center'
   },
   emoji: { fontSize: theme.rem(1.375), color: theme.primaryTextColor },
+  unseen: { opacity: 0 },
   selected: {
     borderRadius: theme.rem(1),
     backgroundColor: theme.cardBackgroundColor,

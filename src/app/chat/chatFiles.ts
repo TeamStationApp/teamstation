@@ -152,14 +152,22 @@ export async function releaseUri(uri: string): Promise<void> {
   if (uri.startsWith('blob:')) URL.revokeObjectURL(uri)
 }
 
-/** Saves opened bytes as a download with the file's own name. */
+/**
+ * Saves opened bytes as a download with the file's own name, if they still
+ * `may` be handed over by then.
+ */
 export async function saveFile(
   bytes: Uint8Array,
   contentType: string,
   fileName: string,
+  may: () => boolean = () => true,
   doc: Document = document
 ): Promise<void> {
   const url = await bytesUri(bytes, contentType, fileName)
+  if (!may()) {
+    await releaseUri(url)
+    return
+  }
   const link = doc.createElement('a')
   link.href = url
   link.download = fileName

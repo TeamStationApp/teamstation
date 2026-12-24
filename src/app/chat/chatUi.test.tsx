@@ -2484,6 +2484,14 @@ describe('attachments in a browser', function () {
         clicked = `${this.download} ${this.href}`
       }
       try {
+        await saveFile(
+          new Uint8Array([1]),
+          'application/pdf',
+          'roster.pdf',
+          () => false
+        )
+        expect(clicked).equals('')
+        expect(revoked).deep.equals(['blob:x', 'blob:x'])
         await saveFile(new Uint8Array([1]), 'application/pdf', 'roster.pdf')
       } finally {
         // The element's own click, on HTMLElement's prototype, again.

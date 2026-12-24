@@ -39,6 +39,7 @@ import { ChatComposerRow } from './ChatComposerRow'
 import { ChatCrossfade } from './ChatCrossfade'
 import * as platformFiles from './chatFiles'
 import type { PickedFile, PickSource, StagedFile } from './chatFileTypes'
+import type { ChatHold } from './chatHold'
 import {
   type ComposerChange,
   type ComposerSelection,
@@ -56,6 +57,7 @@ import {
 } from './chatWebInteractions'
 import { ComposerInput, usePlaceholderInk } from './composerInk'
 import { EmojiPicker } from './EmojiPicker'
+import { HeldContent } from './HeldContent'
 
 export type ComposerPicker = 'attachments' | 'emoji' | undefined
 
@@ -70,7 +72,14 @@ export interface ComposerProps {
   preparing?: boolean
   /** "Replying to <name>" with its snippet, or the edit being made. */
   context:
-    | { kind: 'reply'; name: string; snippet: string }
+    | {
+        kind: 'reply'
+        name: string
+        snippet: string
+        hold: ChatHold
+        /** The number of the view the name and the snippet are from. */
+        from: number | undefined
+      }
     | { kind: 'edit'; hasAttachments?: boolean; saving?: boolean }
     | undefined
   onCancelContext: () => void
@@ -680,11 +689,15 @@ export function Composer(props: ComposerProps): React.ReactElement {
                   : JSON.stringify([contextTitle, contextDetail])
               }
             >
-              <Text style={styles.chipTitle}>{contextTitle}</Text>
-              {contextDetail != null && (
-                <Text style={styles.chipDetail} numberOfLines={1}>
-                  {contextDetail}
-                </Text>
+              {context?.kind === 'reply' ? (
+                <HeldContent hold={context.hold} from={context.from}>
+                  <Text style={styles.chipTitle}>{contextTitle}</Text>
+                  <Text style={styles.chipDetail} numberOfLines={1}>
+                    {contextDetail}
+                  </Text>
+                </HeldContent>
+              ) : (
+                <Text style={styles.chipTitle}>{contextTitle}</Text>
               )}
             </ChatCrossfade>
           </View>

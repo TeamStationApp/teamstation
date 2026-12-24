@@ -71,9 +71,14 @@ function RowBubble(props: MessageBubbleProps): React.ReactElement {
     setLife('woken')
     setWaking(true)
   }
-  const drawn = wakes || waking ? last.current : props
+  // Out of sight, as while the chat is held back, no old words wait past the
+  // render that hid them, whose pieces are told to play no exit: the view that
+  // comes with the end of a hold is the only one that may be seen.
+  const rested = useRef(false)
+  const drawn = (wakes || waking) && !rested.current ? last.current : props
   useEffect(() => {
     last.current = drawn
+    rested.current = rest
   })
   useEffect(() => {
     if (!waking) return

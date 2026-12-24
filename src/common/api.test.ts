@@ -5868,6 +5868,56 @@ describe('the request deadline', function () {
     expect(sender.offline).equals(true)
   })
 
+  it('gives up on each chat write that runs in the engine’s queues, and not on one the size of an upload', async function () {
+    const sender = client(slow(null))
+    const envelope = {
+      id: 'msg_1',
+      epoch: 1,
+      kind: 'post' as const,
+      senderIdentityId: 'cid_1',
+      nonce: '',
+      ciphertext: '',
+      signature: ''
+    }
+    const epoch = {} as unknown as Parameters<Sender['postChatEpoch']>[1]
+    const writes: Array<() => Promise<unknown>> = [
+      async () => await sender.markChatRead('cnv_1', 1),
+      async () => await sender.postChatMessage('cnv_1', envelope),
+      async () => await sender.postChatEpoch('cnv_1', epoch),
+      async () => await sender.pinChatMessage('cnv_1', 'msg_1', true),
+      async () => await sender.updateChatPreferences('cnv_1', { muted: true }),
+      async () => await sender.setChatBlock('u1', true),
+      async () =>
+        await sender.reportChatMessage({
+          messageId: 'msg_1',
+          plaintext: '',
+          messageKey: ''
+        })
+    ]
+    for (const write of writes) {
+      let failure: unknown
+      try {
+        await write()
+      } catch (error) {
+        failure = error
+      }
+      expect(failure).property('code', 'offline')
+    }
+    const { UPLOAD_BODY_CHARS } = await import('./api')
+    const long = client(slow(60)).postChatMessage('cnv_1', {
+      ...envelope,
+      ciphertext: 'a'.repeat(UPLOAD_BODY_CHARS)
+    })
+    // Its answer comes, unreadable, long after the limit.
+    let failure: unknown
+    try {
+      await long
+    } catch (error) {
+      failure = error
+    }
+    expect(failure).property('code', 'internal')
+  })
+
   it('gives a write outside the queue none: a schedule preview answers after it, and is not offline', async function () {
     const sender = client(slow(60))
     expect(

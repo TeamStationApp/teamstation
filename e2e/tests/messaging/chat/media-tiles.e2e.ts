@@ -208,6 +208,9 @@ export default defineHarness({
     'src/app/chat/chatFiles.native.ts',
     'src/app/chat/ChatVideo.tsx',
     'src/app/chat/ChatVideo.native.tsx',
+    'src/app/chat/HeldContent.tsx',
+    'src/app/chat/chatHold.ts',
+    'src/app/chat/engine/engine.ts',
     'src/common/chatContent.ts',
     'src/app/components/Reveal.tsx'
   ],

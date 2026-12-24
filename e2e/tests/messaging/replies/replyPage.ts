@@ -202,7 +202,7 @@ export function replyPage(ctx: HarnessContext, chat: WebChat) {
       bold: boolean
     }>(
       device,
-      `const post=document.querySelector(${scriptLiteral(row(fixture.replyId))});const target=post.querySelector('[aria-label^="Jump to message from "]');return JSON.stringify({label:target?.getAttribute('aria-label')||'',quoteCount:post.querySelectorAll('[aria-label^="Jump to message from "]').length,bold:target!=null&&Number(getComputedStyle(target.firstElementChild).fontWeight)>=600});`
+      `const post=document.querySelector(${scriptLiteral(row(fixture.replyId))});const target=post.querySelector('[aria-label^="Jump to message from "]');const sender=[...(target?.querySelectorAll('*')||[])].find(n=>n.childElementCount===0&&n.textContent==='You');return JSON.stringify({label:target?.getAttribute('aria-label')||'',quoteCount:post.querySelectorAll('[aria-label^="Jump to message from "]').length,bold:sender!=null&&Number(getComputedStyle(sender).fontWeight)>=600});`
     )
     assert(
       resolved.label.includes(`You: ${excerpt}`),

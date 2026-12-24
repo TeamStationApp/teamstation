@@ -502,9 +502,11 @@ function Moving({
         show()
         return
       }
+      // Whatever height it is sent to by then, for that may be corrected before
+      // this render is drawn: only going, or standing at rest, overtakes it.
       afterDrawn(() => {
         'worklet'
-        return aim.value === to
+        return aim.value >= 0
       }, show)
     },
     [ease, opacity, aim]

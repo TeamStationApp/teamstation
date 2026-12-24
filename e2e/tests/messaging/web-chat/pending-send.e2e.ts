@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 
+import { REQUEST_DEADLINE_MS } from '../../../../src/common/api'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
@@ -14,11 +15,12 @@ import {
   webChat
 } from './webChat'
 
-/** How long the stack holds the conversation's send on its way to the API. */
-const HOLD_MS = 30000
-
-/** The bound on the failing send's hold; the scenario releases it first. */
-const FAIL_HOLD_MS = 60000
+/**
+ * How long the stack holds the conversation's send on its way to the API:
+ * the app gives a send up once `REQUEST_DEADLINE_MS` pass with no answer. The
+ * scenario releases the failing send itself, inside the same time.
+ */
+const HOLD_MS = REQUEST_DEADLINE_MS - 2000
 
 /** The status the held send fails with. */
 const FAIL_STATUS = 503
@@ -74,21 +76,29 @@ async function pendingSend(
         script: `const input=document.querySelector('[data-testid="chat-composer"]');if(!input)throw new Error('Composer missing');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,${scriptLiteral(text)});input.dispatchEvent(new Event('input',{bubbles:true}));return true`
       })
     }
-    const select = async (id: string, back: boolean): Promise<void> => {
+    // While a send is held, which the app soon gives up, nothing is waited for
+    // that the first chats opened have settled: the notification ask, and the
+    // rows of the list being in view.
+    const select = async (
+      id: string,
+      back: boolean,
+      held = false
+    ): Promise<void> => {
       if (narrow && back) await m.tapOn({ text: 'Back' })
       const css =
         '[data-testid=' + JSON.stringify('chat-conversation-' + id) + ']'
-      await m.scrollUntilVisible({
-        element: { css },
-        direction: 'DOWN',
-        timeout: 20000
-      })
+      if (!held)
+        await m.scrollUntilVisible({
+          element: { css },
+          direction: 'DOWN',
+          timeout: 20000
+        })
       await m.tapOn({ css })
       await m.assertVisible({
         css: '[data-testid="chat-composer"]',
         timeout: 30000
       })
-      await dismissNotificationAskOn(m)
+      if (!held) await dismissNotificationAskOn(m)
     }
     const prefix = '/api/v1/chat/conversations/' + conversation + '/messages'
     const posts = async (): Promise<number> =>
@@ -158,6 +168,8 @@ async function pendingSend(
       const marker = `Submitted ${outcome} ${Date.now()}`
       const next = `New unsent ${outcome} ${Date.now()}`
       await input(marker)
+      // The other conversation's composer may still be on its way out.
+      const back = `for(let n=0;n<200;n++){if([...document.querySelectorAll('[data-testid="chat-composer"]')].map(field=>field.value).join()===${scriptLiteral(marker)}&&document.querySelector('[aria-label="Send"]'))break;await new Promise(resolve=>setTimeout(resolve,20))}`
       const before = Number(
         value(
           await m.evalBrowserScript({
@@ -174,17 +186,18 @@ async function pendingSend(
           conversation,
           class: 'send',
           action: 'hold-then-fail',
-          holdMs: FAIL_HOLD_MS,
+          holdMs: REQUEST_DEADLINE_MS,
           times: 1,
           status: FAIL_STATUS
         })) as { rule: { id: string } }
         ruleId = rule.id
         await m.tapOn({ text: 'Send' })
         await awaitRecorded(lastEvent, 'rule-matched', rule.id)
-        await select(other, true)
-        await select(conversation, true)
+        const heldAt = Date.now()
+        await select(other, true, true)
+        await select(conversation, true, true)
         await m.evalBrowserScript({
-          script: `const send=document.querySelector('[aria-label="Send"]');const input=document.querySelector('[data-testid="chat-composer"]');if(send.getAttribute('aria-disabled')!=='true')throw new Error('Returning pending composer permitted another submission');input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));send.click();return true`
+          script: `${back}const send=document.querySelector('[aria-label="Send"]');const input=document.querySelector('[data-testid="chat-composer"]');if(send.getAttribute('aria-disabled')!=='true')throw new Error('Returning pending composer permitted another submission');input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));send.click();return true`
         })
         await input(next)
         assert.equal(
@@ -193,6 +206,10 @@ async function pendingSend(
           'Conversation return and newer typing must occur before the held send fails'
         )
         await control.call('POST', 'rules/' + rule.id + '/release')
+        assert(
+          Date.now() - heldAt < HOLD_MS,
+          'The failing send must be released before the app gives it up'
+        )
         const settled = await awaitRecorded(lastEvent, 'rule-settled', rule.id)
         assert.equal(settled.outcome, 'failed', 'The held send must fail')
         assert.equal(settled.status, FAIL_STATUS)
@@ -240,10 +257,14 @@ async function pendingSend(
         consumedAt != null,
         'The normal encrypted POST must reach the held route'
       )
-      await select(other, true)
-      await select(conversation, true)
+      await select(other, true, true)
+      await select(conversation, true, true)
+      assert(
+        Date.now() - consumedAt < HOLD_MS,
+        `The reader must be back while the send is held: it took ${Date.now() - consumedAt} ms`
+      )
       await m.evalBrowserScript({
-        script: `const send=document.querySelector('[aria-label="Send"]');const input=document.querySelector('[data-testid="chat-composer"]');if(send.getAttribute('aria-disabled')!=='true')throw new Error('Returning pending composer permitted another submission');input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));send.click();return true`
+        script: `${back}const send=document.querySelector('[aria-label="Send"]');const input=document.querySelector('[data-testid="chat-composer"]');if(send.getAttribute('aria-disabled')!=='true')throw new Error('Returning pending composer permitted another submission');input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));send.click();return true`
       })
       await input(next)
       // Released only after the ordinary composer has returned and recorded

@@ -5,4 +5,6 @@ export interface ChatVideoProps {
   width: number
   height: number
   label: string
+  /** Whoever shows it is closing: its player is taken out at once. */
+  stopped?: boolean
 }
