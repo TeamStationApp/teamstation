@@ -101,6 +101,15 @@ describe('analyzeMotion', () => {
     expect(
       analyzeMotion(samples({ a: late.map(y => at(y)) }), { easing: appEase })
     ).to.deep.equal([])
+    // As late, but after a first step that had barely begun it.
+    const second = [500, 500, 460, 232, 180, 150, 130, 115, 105, 100, 100]
+    const eased = (ys: number[]): number =>
+      analyzeMotion(samples({ a: ys.map(y => at(y)) }), { easing: appEase })
+        .length
+    expect(eased(second)).to.equal(0)
+    // More than that, or after one that was well on its way, is a jump.
+    expect(eased([500, 500, 460, 140, 120, 110, 105, 100, 100])).to.equal(1)
+    expect(eased([500, 500, 400, 130, 120, 110, 105, 100, 100])).to.equal(1)
     // The curve itself, and a scale in half the time.
     const curve = [0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     expect(

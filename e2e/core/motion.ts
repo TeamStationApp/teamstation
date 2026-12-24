@@ -119,6 +119,8 @@ export function appEase(ms: number, scales = false): number {
 const REFRESH_MS = 1000 / 60
 /** What a frame sampled late or early adds to a step's share of its move. */
 const SHARE_SLACK = 0.15
+/** A first step of no more than this much of a move has barely begun it. */
+const BEGUN = 0.2
 const OPAQUE = 0.95
 /** Unchanged frames a slide may hold between two moves (one drawn at a quarter of the sampler's rate). */
 const HOLD = 3
@@ -435,6 +437,7 @@ export function analyzeMotion(
           let whole = Math.abs(own)
           let since: number | undefined
           let turned = false
+          const before: number[] = []
           for (const dir of [-1, 1] as const)
             for (let k = i + dir, still = 0; still <= HOLD; k += dir) {
               const x = by(k)
@@ -453,6 +456,7 @@ export function analyzeMotion(
                 break
               }
               whole += Math.abs(x)
+              if (dir === -1) before.push(Math.abs(x))
               still = 0
             }
           const [from, to] = [s.frames[since ?? i - 1], s.frames[i]]
@@ -465,10 +469,16 @@ export function analyzeMotion(
             // Turned back before it was there, how far it was to go is not
             // known.
             share: turned ? 0 : Math.abs(own) / whole,
-            // A motion's own clock can start a frame before the page first draws
-            // it: a first step that is up to 71% of its way passes for that.
+            // A page can lose one frame as a motion begins, before it first
+            // draws it or right after: a first step that is up to 71% of its
+            // way passes for that, and so does a second one, after a first
+            // that had barely begun.
             ms:
-              Math.max(ms, REFRESH_MS) + (since === undefined ? REFRESH_MS : 0)
+              Math.max(ms, REFRESH_MS) +
+              (since === undefined ||
+              (before.length === 1 && before[0] <= whole * BEGUN)
+                ? REFRESH_MS
+                : 0)
           }
         }
         let share: number | undefined
