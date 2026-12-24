@@ -25,6 +25,7 @@ import { DivisionPresentation } from './DivisionPresentation'
 import { GamesFeedScreen } from './GamesFeedScreen'
 import { GroupScreen } from './GroupScreen'
 import { HomeScreen } from './HomeScreen'
+import { SeasonScreen } from './SeasonScreen'
 
 let root: Root | undefined
 let host: HTMLElement | undefined
@@ -90,19 +91,21 @@ const text = (): string => host?.textContent ?? ''
 
 /**
  * A phone with a file of its own, whose server answers `routes`, until its
- * signal is gone (`net.offline`): every request then fails to leave it.
+ * signal is gone (`net.offline`), when every request fails to leave it, or
+ * its link takes a request and never answers (`net.stalled`).
  */
 function phoneOf(routes: Record<string, unknown>): {
   client: CachingClient
-  net: { offline: boolean }
+  net: { offline: boolean; stalled: boolean }
   done: () => Promise<void>
 } {
   const dir = mkdtempSync(join(tmpdir(), 'teamstation-home-'))
   const executors: Array<ReturnType<typeof nodeSqliteExecutor>> = []
-  const net = { offline: false }
+  const net = { offline: false, stalled: false }
   const client = new CachingClient({
     baseUrl: 'http://x/api/v1',
     fetch: async (url: unknown) => {
+      if (net.stalled) return await new Promise<Response>(() => undefined)
       if (net.offline) throw new TypeError('Load failed')
       const path = String(url).replace('http://x/api/v1', '')
       return path in routes
@@ -359,4 +362,160 @@ describe('a division the phone read before it lost signal', function () {
         await phone.done()
       }
     })
+})
+
+describe('a league and its season the phone read before it lost signal', function () {
+  const league = { id: 'lea_demo', name: 'Demo League', logoUrl: null }
+  const row = {
+    id: 'sea_12u',
+    name: '12U',
+    logoUrl: null,
+    leaguePictureUrl: null,
+    teams: 0
+  }
+  const fall = {
+    id: 'szn_fall',
+    name: 'Fall 2027',
+    startsOn: '2027-09-01',
+    endsOn: '2027-11-30',
+    timezone: 'UTC',
+    leagueId: league.id,
+    divisions: [row]
+  }
+  const page = { seasons: [fall], more: false }
+  const routes = {
+    '/leagues/lea_demo': asGroupDetail({
+      group: asPublicGroup({
+        id: league.id,
+        kind: 'league',
+        name: league.name,
+        imageUrl: null,
+        locality: null,
+        venue: null,
+        startsOn: null,
+        endsOn: null,
+        timezone: null
+      }),
+      parents: [],
+      children: [
+        asPublicGroup({
+          id: row.id,
+          kind: 'division',
+          name: row.name,
+          imageUrl: null,
+          locality: null,
+          venue: null,
+          startsOn: fall.startsOn,
+          endsOn: fall.endsOn,
+          timezone: null,
+          season: { id: fall.id, name: fall.name }
+        })
+      ],
+      participatingDivisions: [],
+      competingTeams: [],
+      staff: [],
+      games: [],
+      nonMemberView: false,
+      canViewPrivate: true,
+      canManage: false
+    }),
+    '/seasons?league=lea_demo&limit=20&offset=0': page,
+    '/seasons?league=lea_demo&limit=50&offset=0': page,
+    '/seasons/szn_fall': { ...fall, league, canManage: false }
+  }
+  const leaguePage = (
+    client: CachingClient,
+    initialTab: string
+  ): React.ReactElement => (
+    <GroupScreen
+      client={client}
+      groupRef={{ kind: 'league', id: league.id }}
+      onOpen={() => undefined}
+      onCreate={() => undefined}
+      onSettings={() => undefined}
+      onLink={() => undefined}
+      onPrivate={() => undefined}
+      initialTab={initialTab}
+    />
+  )
+  const seasonPage = (client: CachingClient): React.ReactElement => (
+    <SeasonScreen
+      client={client}
+      seasonId="szn_fall"
+      onOpenLeague={() => undefined}
+      onOpenDivision={() => undefined}
+      onSettings={() => undefined}
+      onCreateDivision={() => undefined}
+      onLink={() => undefined}
+    />
+  )
+  const opens = (label: string): boolean =>
+    host?.querySelector(`[aria-label="${label}"]`) != null
+
+  /** Draws `first` with signal, then `then` on a link that never answers. */
+  async function stalled(
+    first: (client: CachingClient) => React.ReactElement,
+    then: (client: CachingClient) => React.ReactElement,
+    check: () => void
+  ): Promise<void> {
+    const phone = phoneOf(routes)
+    try {
+      await draw(first(phone.client))
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50))
+        root?.unmount()
+      })
+      host?.remove()
+      phone.net.stalled = true
+      await draw(then(phone.client))
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50))
+      })
+      check()
+    } finally {
+      await phone.done()
+    }
+  }
+
+  for (const seen of ['divisions', 'seasons'])
+    it(`lists the divisions at once, no read answered, last seen on ${seen}`, async function () {
+      await stalled(
+        client => leaguePage(client, seen),
+        client => leaguePage(client, 'divisions'),
+        () => {
+          expect(opens('Open 12U')).equals(true)
+          expect(opens('Open season Fall 2027')).equals(true)
+          expect(text()).not.includes('Loading…')
+        }
+      )
+    })
+
+  it('draws the season at once, no read answered', async function () {
+    await stalled(seasonPage, seasonPage, () => {
+      expect(text()).includes('Fall 2027')
+      expect(opens('Open 12U')).equals(true)
+      expect(text()).not.includes('Loading…')
+    })
+  })
+
+  it('takes the first page for the whole once the longer read fails with no signal', async function () {
+    const phone = phoneOf(routes)
+    try {
+      await draw(leaguePage(phone.client, 'seasons'))
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50))
+        root?.unmount()
+      })
+      host?.remove()
+      phone.net.offline = true
+      await draw(leaguePage(phone.client, 'divisions'))
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50))
+      })
+      expect(opens('Open 12U')).equals(true)
+      expect(text()).not.includes('The seasons could not load.')
+    } finally {
+      await phone.done()
+    }
+  })
 })
