@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 
 import type { Page } from 'puppeteer'
 
-import { checkMotion, type MotionReport } from './motion'
+import { type Accepted, checkMotion, type MotionReport } from './motion'
 
 /**
  * Runs a motion job in a local Chrome: `npm run -s motion-check -- <job.ts>
@@ -23,8 +23,8 @@ export interface MotionStep {
   prepare?: (page: JobPage) => Promise<unknown>
   /** Makes the change (a click, a key, a released answer); sampled. */
   act: (page: JobPage) => Promise<unknown>
-  /** Elements whose flags are accepted elsewhere (say, a known defect outside the change): labels or patterns. */
-  ignore?: Array<string | RegExp>
+  /** Elements whose flags are accepted elsewhere (say, a known defect outside the change). */
+  ignore?: Accepted[]
   /** Only one mode: some changes exist only with motion on, or only reduced. */
   modes?: Array<'motion' | 'reduced'>
 }
