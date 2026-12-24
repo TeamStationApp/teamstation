@@ -24,6 +24,7 @@ import { tsDark } from '../theme/tsDark'
 import { ChatAttentionControl } from './ChatAttentionControl'
 import { ChatConversationIdentity } from './ChatConversationIdentity'
 import * as HistoryList from './ChatHistoryList'
+import { NO_HOLD } from './chatHold'
 import { ChatInfoScreen } from './ChatInfoScreen'
 import { ChatListScreen } from './ChatListScreen'
 import { ChatOverlayHost } from './ChatOverlayHost'
@@ -283,7 +284,10 @@ describe('attention controls and synchronized reading visits', function () {
           retry += 1
         }
       }
-      const node = await render(<ChatAttentionControl {...props} />, theme)
+      const node = await render(
+        <ChatAttentionControl hold={NO_HOLD} from={undefined} {...props} />,
+        theme
+      )
       const outer = node.querySelector<HTMLElement>(
         '[data-testid="chat-attention-controls"]'
       )!
@@ -322,19 +326,51 @@ describe('attention controls and synchronized reading visits', function () {
         node.querySelector<HTMLElement>('[data-testid="chat-latest-surface"]')!
           .style.cssText
       const fixed = surface()
-      await render(<ChatAttentionControl {...props} loading />, theme)
+      await render(
+        <ChatAttentionControl
+          hold={NO_HOLD}
+          from={undefined}
+          {...props}
+          loading
+        />,
+        theme
+      )
       expect(surface()).equals(fixed)
       expect(
         node.querySelector('[data-testid="chat-attention-loading"]')
       ).not.equals(null)
-      await render(<ChatAttentionControl {...props} failed />, theme)
+      await render(
+        <ChatAttentionControl
+          hold={NO_HOLD}
+          from={undefined}
+          {...props}
+          failed
+        />,
+        theme
+      )
       expect(surface()).equals(fixed)
       await click('chat-attention-retry')
       expect(retry).equals(1)
-      await render(<ChatAttentionControl {...props} disabled />, theme)
+      await render(
+        <ChatAttentionControl
+          hold={NO_HOLD}
+          from={undefined}
+          {...props}
+          disabled
+        />,
+        theme
+      )
       await click('chat-attention-count')
       expect(next).equals(1)
-      await render(<ChatAttentionControl {...props} count={0} />, theme)
+      await render(
+        <ChatAttentionControl
+          hold={NO_HOLD}
+          from={undefined}
+          {...props}
+          count={0}
+        />,
+        theme
+      )
       expect(node.querySelector('[data-testid="chat-attention-count"]')).equals(
         null
       )
@@ -383,7 +419,9 @@ describe('attention controls and synchronized reading visits', function () {
     }
 
     it("takes Go to latest's place while that button is hidden", async function () {
-      await render(<ChatAttentionControl {...props} />)
+      await render(
+        <ChatAttentionControl hold={NO_HOLD} from={undefined} {...props} />
+      )
       expect(
         host!.querySelector('[data-testid="chat-jump-latest"]'),
         'no Go to latest at the live edge'
@@ -395,7 +433,14 @@ describe('attention controls and synchronized reading visits', function () {
       expect(parseFloat(badgeFrame(badge).right)).equals(2)
       expect(parseFloat(badge.style.minWidth)).equals(44)
       expect(parseFloat(badge.style.minHeight)).equals(44)
-      await render(<ChatAttentionControl {...props} latest />)
+      await render(
+        <ChatAttentionControl
+          hold={NO_HOLD}
+          from={undefined}
+          {...props}
+          latest
+        />
+      )
       await until(() => badgeBottom() === 32)
       expect(badgeBottom(), 'above Go to latest once it shows').equals(32)
     })
@@ -422,9 +467,18 @@ describe('attention controls and synchronized reading visits', function () {
         return seen
       }
       motion(false)
-      await render(<ChatAttentionControl {...props} latest />)
+      await render(
+        <ChatAttentionControl
+          hold={NO_HOLD}
+          from={undefined}
+          {...props}
+          latest
+        />
+      )
       await until(() => badgeBottom() === 32)
-      await render(<ChatAttentionControl {...props} />)
+      await render(
+        <ChatAttentionControl hold={NO_HOLD} from={undefined} {...props} />
+      )
       const eased = await watch()
       expect(eased.some(at => at.bottom > 2 && at.bottom < 32)).equals(true)
       expect(eased.every(at => at.opacity === 1)).equals(true)
@@ -952,6 +1006,8 @@ describe('changed chat surfaces in scoped light and dark themes', function () {
       ).equals(css(theme.primaryTextColor))
       node = await render(
         <PinnedMessageSummary
+          hold={NO_HOLD}
+          from={undefined}
           pins={[{ messageId: 'msg_1', pinnedAt: '2027-04-01T00:00:00Z' }]}
           messages={current.messages}
           onJump={() => {}}
@@ -2677,7 +2733,7 @@ describe('attention public browser scroll ordering', function () {
       readingCallbacks(history).onScroll(nativeEvent(history.scrollTop))
     }
     const place = async (id: string, y: number): Promise<void> => {
-      // It arrives, with Reduce Motion on, as the history fades.
+      // It is drawn a moment later.
       await until(
         () =>
           node.querySelector(`[data-testid="chat-message-row-${id}"]`) != null
@@ -2808,7 +2864,7 @@ describe('attention public browser scroll ordering', function () {
         history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
       }
       const place = async (id: string, y: number): Promise<void> => {
-        // It arrives, with Reduce Motion on, as the history fades.
+        // It is drawn a moment later.
         await until(
           () =>
             node.querySelector(`[data-testid="chat-message-row-${id}"]`) != null
@@ -2931,7 +2987,7 @@ describe('a browser reader at the live edge as its end clearance changes', funct
       history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
     }
     const place = async (id: string, y: number): Promise<void> => {
-      // It arrives, with Reduce Motion on, as the history fades.
+      // It is drawn a moment later.
       await until(
         () =>
           node.querySelector(`[data-testid="chat-message-row-${id}"]`) != null

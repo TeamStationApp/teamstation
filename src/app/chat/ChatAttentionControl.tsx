@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import Animated, {
   useAnimatedStyle,
@@ -13,10 +13,12 @@ import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { ChatCrossfade } from './ChatCrossfade'
 import { ChatGlassButton } from './ChatGlassButton'
+import { type ChatHold, holdShows } from './chatHold'
 import { eased } from './chatMotion'
 import { type Told, told, useTold } from './chatTold'
 import { LiftedView } from './ComposerLift'
 import type { LiftMotion } from './composerLiftModel'
+import { HeldContent } from './HeldContent'
 
 /**
  * How far the attention badge sits above its own place while Go to latest
@@ -36,6 +38,9 @@ export function ChatAttentionControl(props: {
   /** Offer Go to latest (the reader is away from the newest message). */
   latest: boolean
   count: number
+  hold: ChatHold
+  /** The number of the view the count is of. */
+  from: number | undefined
   loading: boolean
   failed: boolean
   disabled: boolean
@@ -50,6 +55,11 @@ export function ChatAttentionControl(props: {
   onRetry: () => void
 }): React.ReactElement {
   const theme = useTheme()
+  const { hold, from } = props
+  const held = !holdShows(
+    useSyncExternalStore(hold.subscribe, hold.current, hold.current),
+    from
+  )
   const bottom = props.bottom + useTold(props.over ?? NOTHING)
   const reduced = useMotionPreference(true)
   // 1 while Go to latest shows, 0 at the live edge. The badge and strips
@@ -182,10 +192,11 @@ export function ChatAttentionControl(props: {
             <Pressable
               testID="chat-attention-count"
               accessibilityRole="button"
-              accessibilityLabel={sprintf(
-                lstrings.chat_attention_count,
-                props.count
-              )}
+              accessibilityLabel={
+                held
+                  ? lstrings.common_loading
+                  : sprintf(lstrings.chat_attention_count, props.count)
+              }
               accessibilityState={{ disabled: props.disabled }}
               disabled={props.disabled}
               onPress={props.onNext}
@@ -208,15 +219,17 @@ export function ChatAttentionControl(props: {
                 }}
               >
                 <ChatCrossfade id={String(props.count)}>
-                  <Text
-                    style={{
-                      color: theme.chatAttentionTextColor,
-                      fontFamily: theme.boldTextFont,
-                      fontSize: theme.rem(0.75)
-                    }}
-                  >
-                    {props.count}
-                  </Text>
+                  <HeldContent hold={props.hold} from={props.from}>
+                    <Text
+                      style={{
+                        color: theme.chatAttentionTextColor,
+                        fontFamily: theme.boldTextFont,
+                        fontSize: theme.rem(0.75)
+                      }}
+                    >
+                      {props.count}
+                    </Text>
+                  </HeldContent>
                 </ChatCrossfade>
               </View>
             </Pressable>
