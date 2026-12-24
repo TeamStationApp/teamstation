@@ -42663,6 +42663,238 @@
       "file": "e2e/tests/platform/offline/cached-screens.e2e.ts"
     },
     {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/SeasonScreen.tsx"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/division-both-ways#home-after-league",
+      "title": "A division opened one way online opens every other way with the network dropped, and a link to its People tab opened offline shows People once back online",
+      "fixtures": [
+        "offline-cache"
+      ],
+      "minutes": 8,
+      "spec": "platform/offline/division-both-ways",
+      "file": "e2e/tests/platform/offline/division-both-ways.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/SeasonScreen.tsx"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/division-both-ways#league-after-home",
+      "title": "A division opened one way online opens every other way with the network dropped, and a link to its People tab opened offline shows People once back online",
+      "fixtures": [
+        "offline-cache"
+      ],
+      "minutes": 8,
+      "spec": "platform/offline/division-both-ways",
+      "file": "e2e/tests/platform/offline/division-both-ways.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/SeasonScreen.tsx"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/division-both-ways#people-tab-reconnects",
+      "title": "A division opened one way online opens every other way with the network dropped, and a link to its People tab opened offline shows People once back online",
+      "fixtures": [
+        "offline-cache"
+      ],
+      "minutes": 8,
+      "spec": "platform/offline/division-both-ways",
+      "file": "e2e/tests/platform/offline/division-both-ways.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/SeasonScreen.tsx"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/division-both-ways#season-after-home",
+      "title": "A division opened one way online opens every other way with the network dropped, and a link to its People tab opened offline shows People once back online",
+      "fixtures": [
+        "offline-cache"
+      ],
+      "minutes": 8,
+      "spec": "platform/offline/division-both-ways",
+      "file": "e2e/tests/platform/offline/division-both-ways.e2e.ts"
+    },
+    {
       "id": "platform/offline/held-edits#clear-from-banner",
       "title": "An edit the server refused is listed from the banner and cleared there, on the Game screen and on the Team page",
       "kind": "e2e",
@@ -57760,6 +57992,130 @@
       "file": "e2e/tests/schedule/rsvp/eligibility.e2e.ts"
     },
     {
+      "id": "schedule/seasons/season-picker-device#long-list",
+      "title": "The season picker on the phone app scrolls a long list under a header that stays, closes on Cancel, a choice and Back, and closes itself once when a slow league has no seasons",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/SeasonPicker.tsx",
+        "src/app/components/PickerScene.tsx",
+        "src/app/components/ChoiceSheet.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/server/dev/fixtures/seasonlessLeague.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "api-hang"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "schedule/seasons/season-picker-device",
+      "file": "e2e/tests/schedule/seasons/season-picker-device.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/season-picker-device#none-on-a-slow-link",
+      "title": "The season picker on the phone app scrolls a long list under a header that stays, closes on Cancel, a choice and Back, and closes itself once when a slow league has no seasons",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/SeasonPicker.tsx",
+        "src/app/components/PickerScene.tsx",
+        "src/app/components/ChoiceSheet.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/server/dev/fixtures/seasonlessLeague.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "api-hang"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "schedule/seasons/season-picker-device",
+      "file": "e2e/tests/schedule/seasons/season-picker-device.e2e.ts"
+    },
+    {
       "id": "schedule/seasons/season-players#hidden-from-others",
       "title": "A season’s players: its league’s admin lists everybody once, searches, adds a player from the league and takes them back; nobody else sees a name or a count, on the web",
       "kind": "e2e",
@@ -59335,6 +59691,254 @@
       "file": "e2e/tests/schedule/seasons/seasonless-divisions.e2e.ts"
     },
     {
+      "id": "schedule/seasons/seasonless-lists-device#following-badge",
+      "title": "On the phone app the League page’s Teams tab grows and stays put, a Following badge slides away as the follow becomes a role, and Division Sort drops land where they are released",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueTeamRows.ts",
+        "src/app/screens/GroupRelationshipRow.tsx",
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/umpires/UmpireRequirementsScreen.tsx",
+        "src/server/dev/fixtures/seasonlessLeague.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "not-saved"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "schedule/seasons/seasonless-lists-device",
+      "file": "e2e/tests/schedule/seasons/seasonless-lists-device.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/seasonless-lists-device#league-teams",
+      "title": "On the phone app the League page’s Teams tab grows and stays put, a Following badge slides away as the follow becomes a role, and Division Sort drops land where they are released",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueTeamRows.ts",
+        "src/app/screens/GroupRelationshipRow.tsx",
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/umpires/UmpireRequirementsScreen.tsx",
+        "src/server/dev/fixtures/seasonlessLeague.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "not-saved"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "schedule/seasons/seasonless-lists-device",
+      "file": "e2e/tests/schedule/seasons/seasonless-lists-device.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/seasonless-lists-device#sort-drops-requirements",
+      "title": "On the phone app the League page’s Teams tab grows and stays put, a Following badge slides away as the follow becomes a role, and Division Sort drops land where they are released",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueTeamRows.ts",
+        "src/app/screens/GroupRelationshipRow.tsx",
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/umpires/UmpireRequirementsScreen.tsx",
+        "src/server/dev/fixtures/seasonlessLeague.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "not-saved"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "schedule/seasons/seasonless-lists-device",
+      "file": "e2e/tests/schedule/seasons/seasonless-lists-device.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/seasonless-lists-device#sort-drops-season",
+      "title": "On the phone app the League page’s Teams tab grows and stays put, a Following badge slides away as the follow becomes a role, and Division Sort drops land where they are released",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueTeamRows.ts",
+        "src/app/screens/GroupRelationshipRow.tsx",
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/umpires/UmpireRequirementsScreen.tsx",
+        "src/server/dev/fixtures/seasonlessLeague.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "not-saved"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "schedule/seasons/seasonless-lists-device",
+      "file": "e2e/tests/schedule/seasons/seasonless-lists-device.e2e.ts"
+    },
+    {
       "id": "schedule/seasons/seasonless-orgs-device#copy-picks-season",
       "title": "The Division and Team Orgs tabs are reachable on the phone app and list the parent league and season",
       "kind": "e2e",
@@ -59534,6 +60138,246 @@
       "sendsNoMail": true,
       "spec": "schedule/seasons/seasonless-orgs-device",
       "file": "e2e/tests/schedule/seasons/seasonless-orgs-device.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/seasonless-search-device#add-existing-division",
+      "title": "The docked search of Add existing division, Join a division and Add another parent change rides the keyboard on the phone app, and a refused division says why",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/components/SearchField.tsx",
+        "src/app/components/GroupSearchCard.tsx",
+        "src/app/screens/existingDivisions.ts",
+        "src/server/dev/fixtures/seasonlessLeague.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "schedule/seasons/seasonless-search-device",
+      "file": "e2e/tests/schedule/seasons/seasonless-search-device.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/seasonless-search-device#another-parent-change",
+      "title": "The docked search of Add existing division, Join a division and Add another parent change rides the keyboard on the phone app, and a refused division says why",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/components/SearchField.tsx",
+        "src/app/components/GroupSearchCard.tsx",
+        "src/app/screens/existingDivisions.ts",
+        "src/server/dev/fixtures/seasonlessLeague.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "schedule/seasons/seasonless-search-device",
+      "file": "e2e/tests/schedule/seasons/seasonless-search-device.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/seasonless-search-device#join-a-division",
+      "title": "The docked search of Add existing division, Join a division and Add another parent change rides the keyboard on the phone app, and a refused division says why",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/components/SearchField.tsx",
+        "src/app/components/GroupSearchCard.tsx",
+        "src/app/screens/existingDivisions.ts",
+        "src/server/dev/fixtures/seasonlessLeague.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "schedule/seasons/seasonless-search-device",
+      "file": "e2e/tests/schedule/seasons/seasonless-search-device.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/seasonless-search-device#refused-card",
+      "title": "The docked search of Add existing division, Join a division and Add another parent change rides the keyboard on the phone app, and a refused division says why",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/components/SearchField.tsx",
+        "src/app/components/GroupSearchCard.tsx",
+        "src/app/screens/existingDivisions.ts",
+        "src/server/dev/fixtures/seasonlessLeague.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "schedule/seasons/seasonless-search-device",
+      "file": "e2e/tests/schedule/seasons/seasonless-search-device.e2e.ts"
     },
     {
       "id": "schedule/sponsors/admin#event-stream-desktop",
