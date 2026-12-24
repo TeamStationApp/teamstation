@@ -139,8 +139,8 @@ class FakeChanges implements GameChanges {
 }
 
 let root: Root | undefined
-// Drive the exact field callbacks used by a canceled physical runner drag.
-function field(): NonNullable<Parameters<typeof BaseballScreen>[0]['field']> {
+/** What the scoring screen hands the field and its controls. */
+function screen(): Parameters<typeof BaseballScreen>[0] {
   interface Fiber {
     type?: { name?: string }
     memoizedProps?: Parameters<typeof BaseballScreen>[0]
@@ -158,7 +158,11 @@ function field(): NonNullable<Parameters<typeof BaseballScreen>[0]['field']> {
   return find(
     (root as unknown as { _internalRoot: { current: Fiber } })._internalRoot
       .current
-  )!.memoizedProps!.field
+  )!.memoizedProps!
+}
+// Drive the exact field callbacks used by a canceled physical runner drag.
+function field(): NonNullable<Parameters<typeof BaseballScreen>[0]['field']> {
+  return screen().field
 }
 // eslint-disable-next-line @typescript-eslint/unbound-method
 const getContext = HTMLCanvasElement.prototype.getContext
@@ -326,6 +330,8 @@ async function scoring(
     namesInParts?: boolean
     /** The session's clock. */
     now?: () => Date
+    /** The source saves tags, so holding Undo opens the history. */
+    tags?: boolean
   } = {}
 ): Promise<{
   /** Each inning column the screen downloaded, as `team inning`. */
@@ -410,6 +416,15 @@ async function scoring(
     )
   const source: ScoringSource = {
     persistent: true,
+    ...(options.tags === true
+      ? {
+          saveTag: async (_game, targetId, tag) => ({
+            targetId,
+            tag,
+            revision: '1'
+          })
+        }
+      : {}),
     open: async () => {
       const session = await open()
       const reload = session.reload.bind(session)
@@ -1891,6 +1906,437 @@ describe('the scoring screen on the game socket', function () {
     await click('Undo Ball')
     expect(document.body.textContent).includes('0 balls 0 strikes')
   })
+
+  /** What the Undo strip says of the step it takes back. */
+  const undoDetail = (): string | null | undefined =>
+    document.querySelector(
+      '[aria-label^="Undo "] [data-testid="scoring-control-label"]'
+    )?.textContent
+  const expectNothingToUndo = (): void => {
+    expect(shown('Nothing to undo')).equals(true)
+    expect(shown('Undo Last play')).equals(false)
+  }
+  const pitch: ScoringAction = { type: 'pitch', call: 'B' }
+  const strike: ScoringAction = { type: 'pitch', call: 'C' }
+  const strikeout: ScoringAction[] = [
+    strike,
+    strike,
+    strike,
+    { type: 'gameFlow', kind: 'closePlay' }
+  ]
+  /** Taps Hit by Pitch, as a step of the screen's own. */
+  async function hitBatterHere(): Promise<void> {
+    const more = screen().moreControl as React.ReactElement<{
+      onChoose: (input: unknown) => void
+    }>
+    await act(async () => {
+      more.props.onChoose({ action: 'Hit by Pitch' })
+    })
+    await settle()
+    await finishMoves()
+    await settle()
+  }
+  const fixtureRosters = (): { value: Record<Side, RosterEntry[]> } => ({
+    value: { away: scoringRoster(1), home: scoringRoster(10) }
+  })
+  /**
+   * A screen opened again on a game that stores a roster only a read added,
+   * under no pitch or on top of one step: a Ball, a strikeout, or outs set
+   * to 2. The read
+   * finds the rosters as `stored`, the home side's with a player added unless
+   * said; they become `later` between the save and the opening.
+   */
+  async function onStoredRoster(
+    under: 'nothing' | 'a Ball' | 'a strikeout' | 'set outs',
+    options: {
+      dictation?: boolean
+      tags?: boolean
+      stored?: Record<Side, RosterEntry[]>
+      later?: Record<Side, RosterEntry[]>
+    } = {}
+  ): Promise<Awaited<ReturnType<typeof scoring>>> {
+    const rosters = fixtureRosters()
+    const run = await scoring({
+      rosters,
+      dictation: options.dictation,
+      tags: options.tags
+    })
+    const writer = await run.other()
+    const { batter, pitcher, ...setup } = overrideOf(writer.state)
+    const setOuts: ScoringAction = {
+      type: 'gameFlow',
+      kind: 'override',
+      ...setup,
+      batter: batter ?? undefined,
+      pitcher: pitcher ?? undefined,
+      outs: 2
+    }
+    const kept = {
+      nothing: [],
+      'a Ball': [pitch],
+      'a strikeout': strikeout,
+      'set outs': [setOuts]
+    }[under]
+    for (const action of [...kept, pitch])
+      expect(writer.apply(action).problems).deep.equals([])
+    await writer.flush()
+    rosters.value = options.stored ?? grownRosters()
+    expect(await writer.reload()).equals(true)
+    expect(writer.undo().problems).deep.equals([])
+    await writer.flush()
+    rosters.value = options.later ?? rosters.value
+    await run.reopen()
+    // The first roster is the stored one; the rosters since may add another.
+    expect(
+      run
+        .session()
+        .actions.slice(0, kept.length + 1)
+        .map(action => (action.type === 'lineup' ? action.kind : action.type))
+    ).deep.equals([...kept.map(action => action.type), 'roster'])
+    return run
+  }
+
+  it('offers nothing to undo once its Undo leaves only a read’s roster', async function () {
+    const rosters = fixtureRosters()
+    const { changes, session } = await scoring({ rosters })
+    await click('Ball')
+    await session().flush()
+    rosters.value = grownRosters()
+    await changes.plays()
+    await click('Undo Ball')
+    await settle()
+    expectNothingToUndo()
+    await click('Ball')
+    await settle()
+    await session().flush()
+    await click('Undo Ball')
+    await settle()
+    expectNothingToUndo()
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+  })
+
+  it('offers the pitch on top of a stored read’s roster, then nothing, however often it is reopened', async function () {
+    const rosters = { value: grownRosters() }
+    const { session, reopen } = await scoring({ rosters })
+    await click('Ball')
+    await settle()
+    await session().flush()
+    await reopen()
+    expect(shown('Undo Last play')).equals(true)
+    expect(undoDetail()).equals('Ball')
+    await click('Undo Last play')
+    await settle()
+    expect(document.body.textContent).includes('0 balls 0 strikes')
+    expectNothingToUndo()
+    await session().flush()
+    await reopen()
+    expectNothingToUndo()
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+  })
+
+  it('describes and takes back the pitch under a stored read’s roster', async function () {
+    const { session } = await onStoredRoster('a Ball')
+    expect(shown('Undo Last play')).equals(true)
+    expect(undoDetail()).equals('Ball')
+    expect(document.body.textContent).includes('1 balls 0 strikes')
+    await click('Undo Last play')
+    await settle()
+    expect(document.body.textContent).includes('0 balls 0 strikes')
+    expectNothingToUndo()
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+  })
+
+  /** The fixture's rosters without one player, as a coach marks him out. */
+  const rostersWithout = (gumboId: number): Record<Side, RosterEntry[]> => {
+    const { away, home } = fixtureRosters().value
+    const others = (entries: RosterEntry[]): RosterEntry[] =>
+      entries.filter(entry => entry.gumboId !== gumboId)
+    return { away: others(away), home: others(home) }
+  }
+
+  for (const [who, gumboId] of [
+    ['pitcher', 10],
+    ['batter due', 1]
+  ] as const)
+    it(`describes outs set before a stored roster that leaves the ${who} out`, async function () {
+      const { session } = await onStoredRoster('set outs', {
+        stored: rostersWithout(gumboId)
+      })
+      const { batter, pitcher } = overrideOf(session().state)
+      expect(who === 'pitcher' ? pitcher : batter).not.equals(gumboId)
+      expect(shown('Undo Last play')).equals(true)
+      expect(undoDetail()).equals('Set outs to 2')
+    })
+
+  it('keeps the scorer’s own roster save an Undo step once the game is reopened', async function () {
+    const { session, reopen } = await scoring({ rosters: fixtureRosters() })
+    const batters = (): number[] => [
+      ...session().state.liveData.boxscore.teams.away.battingOrder,
+      ...session().state.liveData.boxscore.teams.home.battingOrder
+    ]
+    const before = batters()
+    await saveRosters(session)
+    const swapped = batters()
+    expect(swapped).not.deep.equals(before)
+    await reopen()
+    expect(batters()).deep.equals(swapped)
+    expect(shown('Undo Last play')).equals(true)
+    expect(undoDetail()).equals('Roster changed')
+    await click('Undo Last play')
+    await settle()
+    expect(batters()).deep.equals(before)
+    expectNothingToUndo()
+  })
+
+  it('describes the pitch in the held-open history as the strip does, under a stored read’s roster', async function () {
+    await onStoredRoster('a Ball', { tags: true })
+    // Held past the 500 ms that open the history.
+    await act(async () => {
+      document
+        .querySelector('[aria-label="Undo Last play"]')!
+        .dispatchEvent(
+          new window.MouseEvent('mousedown', { bubbles: true, button: 0 })
+        )
+      await new Promise(resolve => setTimeout(resolve, 650))
+    })
+    await act(async () => {
+      document.dispatchEvent(
+        new window.MouseEvent('mouseup', { bubbles: true, button: 0 })
+      )
+    })
+    await settle()
+    expect(shown('Dismiss scoring history')).equals(true)
+    const { historyRows, historyDetail, tagHistoryDetail } = screen()
+    expect(historyRows).has.length(1)
+    expect(historyDetail?.primary).equals('Ball')
+    expect(historyRows![0].display).deep.equals(historyDetail)
+    expect(tagHistoryDetail).deep.equals(historyDetail)
+  })
+
+  /**
+   * Runs `during` on the screen `open` draws, its microphone at hand: each
+   * `sayUndo` dictates "Undo" and answers the line the log then ends with.
+   */
+  async function dictating(
+    open: () => Promise<Awaited<ReturnType<typeof scoring>>>,
+    during: (
+      run: Awaited<ReturnType<typeof scoring>>,
+      sayUndo: () => Promise<void>
+    ) => Promise<void>
+  ): Promise<void> {
+    const originalSocket = globalThis.WebSocket
+    const devices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
+    const sockets: FakeDictationSocket[] = []
+    globalThis.WebSocket = class extends FakeDictationSocket {
+      constructor(url: string) {
+        super(url)
+        sockets.push(this)
+      }
+    } as unknown as typeof WebSocket
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: async () => await new Promise(() => {}) }
+    })
+    try {
+      const run = await open()
+      const press = async (type: string): Promise<void> => {
+        await act(async () => {
+          document
+            .querySelector('[aria-label="Dictation"]')!
+            .dispatchEvent(new window.MouseEvent(type, { bubbles: true }))
+        })
+      }
+      await press('pointerdown')
+      await press('pointerup')
+      await settle()
+      await act(async () => {
+        sockets.at(-1)!.open()
+      })
+      await during(run, async () => {
+        await press('pointerdown')
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 350))
+        })
+        const start = sockets.at(-1)!.frames.at(-1)!
+        expect(start.kind).equals('start')
+        await press('pointerup')
+        await act(async () => {
+          sockets.at(-1)!.reply({
+            kind: 'actions',
+            id: start.id,
+            transcript: 'Undo',
+            actions: [],
+            roster: [],
+            dropped: [],
+            undo: true
+          })
+        })
+        await settle()
+      })
+    } finally {
+      globalThis.WebSocket = originalSocket
+      if (devices == null)
+        delete (navigator as { mediaDevices?: unknown }).mediaDevices
+      else Object.defineProperty(navigator, 'mediaDevices', devices)
+    }
+  }
+  /** Fails unless the dictation log says `line` of what an Undo took back. */
+  function expectUndid(line: string): void {
+    const said = document.body.textContent ?? ''
+    const from = said.indexOf('Undid ')
+    expect(said.slice(from, from + line.length)).equals(line)
+  }
+
+  it('says what a dictated Undo took back under a stored read’s roster', async () => {
+    await dictating(
+      async () => await onStoredRoster('a Ball', { dictation: true }),
+      async ({ session }, sayUndo) => {
+        await sayUndo()
+        expectUndid('Undid Ball')
+        expect(session().state.liveData.linescore.balls).equals(0)
+        await sayUndo()
+        expect(document.body.textContent).includes('Nothing to undo')
+        expectNothingToUndo()
+      }
+    )
+  })
+
+  it('says a dictated Undo of the batter who was up, though the stored roster leaves him out', async () => {
+    await dictating(
+      async () =>
+        await onStoredRoster('a strikeout', {
+          dictation: true,
+          stored: rostersWithout(1)
+        }),
+      async ({ session }, sayUndo) => {
+        const detail = undoDetail()
+        expect(detail).contains('Player 1')
+        await sayUndo()
+        expectUndid(`Undid ${detail}`)
+        const { outs, strikes } = session().state.liveData.linescore
+        expect({ outs, strikes }).deep.equals({ outs: 0, strikes: 2 })
+      }
+    )
+  })
+
+  it('says a dictated Undo of outs set before the pitcher was marked out and back in', async () => {
+    await dictating(
+      async () =>
+        await onStoredRoster('set outs', {
+          dictation: true,
+          stored: rostersWithout(10),
+          later: fixtureRosters().value
+        }),
+      async (_run, sayUndo) => {
+        expect(undoDetail()).equals('Set outs to 2')
+        await sayUndo()
+        expectUndid('Undid Set outs to 2')
+        expectNothingToUndo()
+      }
+    )
+  })
+
+  /** Sets the outs to 2 from the scoring menu, as a step of the screen's own. */
+  async function setOutsHere(): Promise<void> {
+    await click('Open scoring menu')
+    await click('Overrides')
+    await click('Outs 2')
+    await click('Apply Override')
+    await settle()
+  }
+
+  it('says a dictated Undo of the screen’s own step, not of the roster a read put on it', async () => {
+    const rosters = fixtureRosters()
+    await dictating(
+      async () => await scoring({ rosters, dictation: true }),
+      async ({ changes, session }, sayUndo) => {
+        await setOutsHere()
+        await session().flush()
+        rosters.value = grownRosters()
+        await changes.plays()
+        await sayUndo()
+        expectUndid('Undid Set outs to 2')
+        expect(session().state.liveData.linescore.outs).equals(0)
+        expectNothingToUndo()
+      }
+    )
+  })
+
+  for (const [step, take, label] of [
+    ['a result', hitBatterHere, 'Undo Hit by Pitch'],
+    ['an override', setOutsHere, 'Undo Override game state']
+  ] as const)
+    it(`keeps describing ${step} of its own once a read puts a roster on it`, async function () {
+      const rosters = fixtureRosters()
+      const { changes, session } = await scoring({ rosters })
+      await take()
+      await session().flush()
+      const detail = undoDetail()
+      expect(detail).not.equals('Roster changed')
+      rosters.value = grownRosters()
+      await changes.plays()
+      expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+      expect(shown(label), label).equals(true)
+      expect(undoDetail()).equals(detail)
+      await click(label)
+      await settle()
+      expectNothingToUndo()
+      expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+    })
+
+  it('takes back the pitch only, for two Undo taps in one tick over a stored read’s roster', async function () {
+    const { session } = await onStoredRoster('a Ball')
+    const undo = document.querySelector<HTMLElement>(
+      '[aria-label="Undo Last play"]'
+    )!
+    await act(async () => {
+      undo.click()
+      undo.click()
+    })
+    await settle()
+    expect(document.body.textContent).includes('0 balls 0 strikes')
+    expectNothingToUndo()
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+  })
+
+  for (const [change, later] of [
+    [
+      'a player listed ahead of him joins',
+      () => {
+        const { away, home } = grownRosters()
+        const added = { ...home[8], gumboId: 31, shortName: 'Babe Ruth' }
+        return { away, home: [added, ...home] }
+      }
+    ],
+    [
+      'his jersey is corrected',
+      () => {
+        const { away, home } = grownRosters()
+        return {
+          away,
+          home: home.map(entry =>
+            entry.gumboId === 30 ? { ...entry, jersey: '77' } : entry
+          )
+        }
+      }
+    ],
+    ['he leaves the team', () => fixtureRosters().value]
+  ] as Array<[string, () => Record<Side, RosterEntry[]>]>) {
+    it(`offers nothing to undo over a stored read’s roster alone when ${change} before it is reopened`, async function () {
+      await onStoredRoster('nothing', { later: later() })
+      expectNothingToUndo()
+    })
+
+    it(`takes back the pitch under a stored read’s roster when ${change} before it is reopened`, async function () {
+      await onStoredRoster('a Ball', { later: later() })
+      expect(shown('Undo Last play')).equals(true)
+      expect(undoDetail()).equals('Ball')
+      await click('Undo Last play')
+      await settle()
+      expect(document.body.textContent).includes('0 balls 0 strikes')
+      expectNothingToUndo()
+    })
+  }
 
   /** Saves the rosters with the last two batters changed places. */
   async function saveRosters(session: () => GameSession): Promise<void> {

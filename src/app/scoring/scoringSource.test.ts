@@ -10,9 +10,15 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import type { ScoringAction } from '../../common/scoring/actions'
 import {} from '../../common/scoring/gumbo'
 import { ScoringSession } from '../../common/scoring/session'
-import { type Position, POSITIONS, setupOf } from '../../common/scoring/state'
+import {
+  type Position,
+  POSITIONS,
+  setupOf,
+  type Side
+} from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { deviceStorage } from '../platform/deviceStorage'
 import { startingSetup, teamsOf } from './developmentSession'
@@ -228,6 +234,309 @@ describe('the server scoring source with default lineups (U12)', function () {
     // A reload reads the roster: the side is reconciled with it as today.
     await opened.reload()
     expect(opened.state.liveData.boxscore.teams.away.players).not.includes(102)
+  })
+
+  it('passes over a stored roster nobody scored, before a stand-in side’s roster is read and after', async () => {
+    const store = memoryStore()
+    const { client: fake } = client(async () => none, store)
+    const grown = [
+      ...away,
+      asRosterEntry({
+        ...away[0],
+        userId: userIdOfGumbo(110),
+        gumboId: 110,
+        shortName: 'Babe Ruth'
+      })
+    ]
+    const first = await new ServerScoringSource(fake).open(game, away, home)
+    for (const call of ['B', 'B'] as const)
+      expect(first.apply({ type: 'pitch', call }).problems).deep.equals([])
+    await first.flush()
+    // The visitors take on 110: a read adds him, and the save after an Undo
+    // stores that roster on top of the Ball left.
+    fake.roster = async id => (id === game.awayTeamId ? grown : home)
+    expect(await first.reload()).equals(true)
+    expect(first.undo().problems).deep.equals([])
+    await first.flush()
+
+    const opened = await new ServerScoringSource(fake).open(
+      game,
+      [],
+      home,
+      undefined,
+      { standInSides: ['away'] }
+    )
+    expect(
+      opened.actions.map(action =>
+        action.type === 'lineup' ? action.kind : action.type
+      )
+    ).deep.equals(['pitch', 'roster'])
+    const nothingToUndo = (): void => {
+      expect(
+        opened.undo().problems.map(problem => problem.message)
+      ).deep.equals(['Nothing to undo'])
+    }
+    expect(opened.undo().problems).deep.equals([])
+    expect(opened.state.liveData.linescore.balls).equals(0)
+    nothingToUndo()
+    await opened.flush()
+    await opened.reload()
+    expect(opened.state.liveData.boxscore.teams.away.players).includes(110)
+    nothingToUndo()
+  })
+
+  describe('an Undo over a stored roster nobody scored, with sides standing in', function () {
+    const joins = (gumboId: number): RosterEntry =>
+      asRosterEntry({
+        ...away[0],
+        userId: userIdOfGumbo(gumboId),
+        gumboId,
+        shortName: gumboId === 110 ? 'Babe Ruth' : 'Lou Gehrig'
+      })
+    const without = (entries: RosterEntry[], gumboId: number): RosterEntry[] =>
+      entries.filter(entry => entry.gumboId !== gumboId)
+    /** On each side the second player has left, and a tenth has joined. */
+    const since: Record<Side, RosterEntry[]> = {
+      away: [...without(away, 102), joins(110)],
+      home: [...without(home, 202), joins(210)]
+    }
+    const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
+
+    /**
+     * A game that stores `scored` and then a roster for each of `reads`, as a
+     * read found them, opened where the rosters of `standInSides` cannot be
+     * read. `reopen` opens it so again.
+     */
+    async function opened(
+      standInSides: Side[],
+      scored: (writer: ScoringSession) => ScoringAction[],
+      reads = [since]
+    ): Promise<{
+      session: ScoringSession
+      reopen: () => Promise<ScoringSession>
+    }> {
+      const store = memoryStore()
+      const { client: fake } = client(async () => none, store)
+      const writer = await new ServerScoringSource(fake).open(game, away, home)
+      const kept = scored(writer)
+      const apply = (action: ScoringAction): void => {
+        expect(writer.apply(action).problems).deep.equals([])
+      }
+      kept.forEach(apply)
+      for (const found of reads) {
+        // A read saves nothing: the Undo of a pitch stores its roster.
+        apply({ type: 'pitch', call: 'B' })
+        await writer.flush()
+        fake.roster = async id =>
+          id === game.awayTeamId ? found.away : found.home
+        expect(await writer.reload()).equals(true)
+        expect(writer.undo().problems).deep.equals([])
+      }
+      await writer.flush()
+      const read = (side: Side): RosterEntry[] =>
+        standInSides.includes(side)
+          ? []
+          : (reads.at(-1) ?? { away, home })[side]
+      const reopen = async (): Promise<ScoringSession> =>
+        await new ServerScoringSource(fake).open(
+          game,
+          read('away'),
+          read('home'),
+          undefined,
+          { standInSides }
+        )
+      const session = await reopen()
+      expect(session.actions.slice(0, kept.length)).deep.equals(kept)
+      expect(session.actions.at(-1)).deep.include({ kind: 'roster' })
+      return { session, reopen }
+    }
+    const players = (session: ScoringSession, side: Side): number[] =>
+      [...session.state.liveData.boxscore.teams[side].players].sort(
+        (a, b) => a - b
+      )
+    function expectSince(session: ScoringSession, when: string): void {
+      expect(players(session, 'away'), when).deep.equals([
+        101, 103, 104, 105, 106, 107, 108, 109, 110
+      ])
+      expect(players(session, 'home'), when).deep.equals([
+        201, 203, 204, 205, 206, 207, 208, 209, 210
+      ])
+      for (const side of ['away', 'home'] as const)
+        expect(order(session, side), when).not.includes(
+          side === 'away' ? 102 : 202
+        )
+    }
+
+    for (const standInSides of [['away'], ['away', 'home']] as Side[][]) {
+      const which = standInSides.join(' and ')
+      it(`keeps who left out and who joined in, with ${which} standing in`, async () => {
+        const { session } = await opened(standInSides, () => [
+          { type: 'pitch', call: 'B' }
+        ])
+        expectSince(session, 'as opened')
+        expect(session.undo().problems).deep.equals([])
+        expect(session.state.liveData.linescore.balls).equals(0)
+        expectSince(session, 'after the Undo')
+        expect(
+          session.undo().problems.map(problem => problem.message)
+        ).deep.equals(['Nothing to undo'])
+        expectSince(session, 'with nothing left to undo')
+        expect(
+          session.apply({ type: 'pitch', call: 'C' }).problems
+        ).deep.equals([])
+        expect(session.undo().problems).deep.equals([])
+        expectSince(session, 'after another pitch and its Undo')
+      })
+
+      it(`waits for a play the Undo opens again to be over, with ${which} standing in`, async () => {
+        const { session } = await opened(standInSides, () => [
+          { type: 'result', eventType: 'hit_by_pitch' },
+          close
+        ])
+        expect(session.undo().problems).deep.equals([])
+        expect(session.playUnderWay).equals(true)
+        expect(players(session, 'away')).includes(102)
+        expect(session.apply(close).problems).deep.equals([])
+        expectSince(session, 'once it is over')
+      })
+    }
+
+    it('puts who left and who joined back from the rosters once a play the Undo opened again is over, after leaving the game too', async () => {
+      const { session, reopen } = await opened([], () => [
+        { type: 'result', eventType: 'hit_by_pitch' },
+        close
+      ])
+      expect(session.undo().problems).deep.equals([])
+      expect(session.playUnderWay).equals(true)
+      await session.flush()
+      const again = await reopen()
+      expect(again.playUnderWay).equals(true)
+      expect(players(again, 'away')).includes(102)
+      expect(again.apply(close).problems).deep.equals([])
+      expectSince(again, 'once it is over')
+      await again.flush()
+      expectSince(await reopen(), 'opened once more')
+    })
+
+    for (const standInSides of [[], ['away']] as Side[][])
+      it(`returns a player marked out and back in after the step to his place, not the bench, with ${standInSides.length === 0 ? 'no side' : 'away'} standing in`, async () => {
+        const { session } = await opened(
+          standInSides,
+          writer => {
+            expect(order(writer, 'away')[1]).equals(102)
+            return [{ type: 'pitch', call: 'B' }]
+          },
+          [
+            { away: without(away, 102), home },
+            { away, home }
+          ]
+        )
+        const fielded = (): boolean =>
+          Object.values(
+            session.state.liveData.boxscore.teams.away.defense
+          ).includes(102)
+        expect(players(session, 'away')).includes(102)
+        expect(order(session, 'away')).not.includes(102)
+        expect(fielded()).equals(false)
+        expect(session.undo().problems).deep.equals([])
+        expect(order(session, 'away')).deep.equals([
+          101, 102, 103, 104, 105, 106, 107, 108, 109
+        ])
+        expect(fielded()).equals(true)
+        expect(
+          session.undo().problems.map(problem => problem.message)
+        ).deep.equals(['Nothing to undo'])
+      })
+
+    it('takes a player who left out also when the roster that says so still waits for its at-bat', async () => {
+      const { session } = await opened(
+        ['away'],
+        writer => {
+          const setup = setupOf(writer.state)
+          for (const team of [setup.sides.away, setup.sides.home]) {
+            const gone = team === setup.sides.away ? 102 : 202
+            team.players = team.players.filter(id => id !== gone)
+            team.battingOrder = team.battingOrder.filter(id => id !== gone)
+            for (const position of POSITIONS)
+              if (team.defense[position] === gone) team.defense[position] = null
+          }
+          return [
+            { type: 'pitch', call: 'B' },
+            {
+              type: 'lineup',
+              kind: 'roster',
+              setup,
+              effectiveAtBat: 1,
+              effectiveSides: ['away']
+            }
+          ]
+        },
+        []
+      )
+      expect(order(session, 'away')).includes(102)
+      expect(session.undo().problems).deep.equals([])
+      expect(session.state.liveData.linescore.balls).equals(0)
+      expect(players(session, 'away')).not.includes(102)
+      expect(order(session, 'away')).not.includes(102)
+      // It said nothing of the home side.
+      expect(order(session, 'home')).includes(202)
+      for (const action of [
+        { type: 'result', eventType: 'hit_by_pitch' } as const,
+        close
+      ])
+        expect(session.apply(action).problems).deep.equals([])
+      expect(order(session, 'away')).not.includes(102)
+    })
+
+    it('takes back a corrected jersey, though the roster above it changed that player too', async () => {
+      const { session } = await opened([], writer => {
+        const added: ScoringAction = {
+          type: 'lineup',
+          kind: 'addPlayer',
+          side: 'away',
+          player: 110,
+          name: 'Babe Ruth',
+          jersey: '3'
+        }
+        const setup = setupOf(writer.state)
+        setup.players[110] = {
+          ...setup.players[101],
+          id: 110,
+          fullName: 'Babe Ruth',
+          jersey: '42',
+          local: true
+        }
+        setup.sides.away.players.push(110)
+        setup.tagOrder.push(110)
+        return [
+          added,
+          { type: 'lineup', kind: 'roster', setup, keepSlot: true }
+        ]
+      })
+      expect(session.state.gameData.players[110]).deep.include({
+        jersey: '42',
+        local: false
+      })
+      expect(session.undo().problems).deep.equals([])
+      expect(session.state.gameData.players[110]).deep.include({
+        jersey: '3',
+        local: false
+      })
+      expectSince(session, 'after the Undo')
+    })
+
+    it('takes back the scorer’s own order, and no more', async () => {
+      const { session } = await opened(['away'], writer => {
+        const setup = setupOf(writer.state)
+        setup.sides.away.battingOrder.reverse()
+        return [{ type: 'lineup', kind: 'roster', setup, keepSlot: true }]
+      })
+      const first = [101, 103, 104, 105, 106, 107, 108, 109]
+      expect(order(session, 'away')).deep.equals([...first].reverse())
+      expect(session.undo().problems).deep.equals([])
+      expect(order(session, 'away')).deep.equals(first)
+      expectSince(session, 'after the Undo')
+    })
   })
 
   it('keeps actual rosters without manufactured players on ordinary scoring entry', async function () {

@@ -492,21 +492,22 @@ export class ServerScoringSource implements ScoringSource {
     const session = await ScoringSession.open(store, game.id, held.context, {
       requireCurrentSetup: true,
       now: () => this.clock.now(),
-      reconcileSetup: (setup, state) =>
+      reconcileSetup: (setup, state, passedOver) =>
         reconcileRoster(
           setup,
           teamsOf(currentGame),
           // A side whose roster the phone did not have keeps the players
           // its records field: an empty roster would take them out of the
-          // lineup and off the field.
+          // lineup and off the field. An Undo cuts a stored roster from those
+          // records, and what it said of the side still holds.
           standIn.size === 0
             ? rosters
             : {
                 away: standIn.has('away')
-                  ? gameRosterEntries(state, 'away', false)
+                  ? gameRosterEntries(state, 'away', false, passedOver)
                   : rosters.away,
                 home: standIn.has('home')
-                  ? gameRosterEntries(state, 'home', false)
+                  ? gameRosterEntries(state, 'home', false, passedOver)
                   : rosters.home
               },
           currentGame.guestPlayers,

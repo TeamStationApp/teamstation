@@ -4,7 +4,11 @@ import { describe, it } from 'mocha'
 import { HttpError } from '../../common/errors'
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
 import type { ScoringAction } from '../../common/scoring/actions'
-import type { ScoringRosterEntry } from '../../common/scoring/rosterAvailability'
+import {
+  appearedIn,
+  reconcileRoster,
+  type ScoringRosterEntry
+} from '../../common/scoring/rosterAvailability'
 import {
   type EventStore,
   type SaveChange,
@@ -151,5 +155,36 @@ describe('reconcileGameRoster', function () {
     expect(
       after.state.liveData.boxscore.teams.away.battingOrder
     ).not.to.include(9)
+  })
+
+  it('leaves the pitch before it the scorer’s next Undo, and the player out', async () => {
+    const store = await scored(ball)
+    await reconcileGameRoster(store, 'g1', context, availability, leftOut)
+    // The scorer's device reconciles with the same rosters as it opens.
+    const session = await ScoringSession.open(store, 'g1', context, {
+      setTimer: () => null,
+      clearTimer: () => undefined,
+      reconcileSetup: (setup, state) =>
+        reconcileRoster(
+          setup,
+          TEAMS,
+          availability.roster,
+          availability.guestPlayers,
+          leftOut,
+          appearedIn(state)
+        )
+    })
+    expect(session.actions).has.length(2)
+    const order = (): number[] =>
+      session.state.liveData.boxscore.teams.away.battingOrder
+    expect(session.state.liveData.linescore.balls).equals(1)
+    expect(order()).not.to.include(9)
+    expect(session.undo().problems).deep.equals([])
+    expect(session.state.liveData.linescore.balls).equals(0)
+    expect(order()).not.to.include(9)
+    expect(session.undo().problems.map(problem => problem.message)).deep.equals(
+      ['Nothing to undo']
+    )
+    expect(order()).not.to.include(9)
   })
 })

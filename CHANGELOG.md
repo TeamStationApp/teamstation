@@ -42,6 +42,7 @@
 - changed: Test infrastructure: browser end-to-end rows read the page through Mason's own steps, so the API keys and migrated-account ids tests run on the shared mesh browsers; a sweep hands each browser row the browser it set aside for it, which the row tries first
 - changed: Test infrastructure: browser end-to-end rows run on browsers leased from the shared Mason device mesh by what the page needs (a GPU, video decoding), never on the machine running the tests; a test that still reads the page through the old browser connection, resizes the page, or needs an emulation the mesh browsers lack is recorded as blocked, naming what it waits for
 - added: Every Android build of TeamStation and TS Cameraman, production included, reports its crashes and app errors to Sentry, where Mason's uploaded R8 mapping turns their Java frames back into readable source
+- changed: Scoring screen: the Undo button fades between its states, and its words cross-fade
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
@@ -71,6 +72,7 @@
 - changed: Test infrastructure: the live grid tests start each game's cameras as one broadcast group, so every angle shares one start time; a board-overlay or display-lag row whose browser draws too few frames per second to judge is blocked as the test bench's shortfall, unless a check the frame rate cannot explain already failed
 - changed: Test infrastructure: the sponsors TV test is manual, a person at the TV confirms the logo, the highlight reel and the volume
 - changed: Test infrastructure: the screen goldens approved or accepted on evidence are pinned for the branch's rows
+- fixed: Scoring screen: Undo no longer offers a team roster change nobody made; it reads "No plays yet", or takes back the last pitch
 - fixed: Test infrastructure: the search-queries test counts the database round trips a search waits on, not the time it takes, so a busy test machine no longer fails its round-trip budget
 - fixed: Test infrastructure: the walk-up song picker's search tests wait for the music store's answer, so a busy test machine no longer fails "No songs match… Retry"
 - fixed: Test infrastructure: the page-scroll tests wait for the page to come to rest, and check that a pending rest has not fired without letting a late timer run first, so a busy test machine no longer fails them

@@ -514,7 +514,8 @@ describe('a scoring session', function () {
      */
     async function reconciling(
       store = new FakeStore(),
-      grownAtOpen = false
+      grownAtOpen = false,
+      now = new Clock().options.now
     ): Promise<{
       session: ScoringSession
       store: FakeStore
@@ -523,6 +524,7 @@ describe('a scoring session', function () {
       let grown = grownAtOpen
       const session = await ScoringSession.open(store, 'g1', context, {
         ...new Clock().options,
+        now,
         reconcileSetup: setup => {
           if (!grown || setup.sides.home.players.includes(9001)) return setup
           const next = copyState(setup)
@@ -855,6 +857,96 @@ describe('a scoring session', function () {
         'Bench Player'
       )
     })
+
+    it('offers no Undo of a read’s roster stored under a pitch once the game is opened again', async () => {
+      const store = new FakeStore()
+      const { session: writer } = await reconciling(store, true)
+      expect(writer.apply(ball).problems).deep.equals([])
+      await writer.flush()
+      const { session } = await reconciling(store, true)
+      // The roster is the log's now, not this read's.
+      expect(session.actions).has.length(2)
+      expect(session.scoredActions).deep.equals(session.actions)
+      expect(session.undo().problems).deep.equals([])
+      expect(session.state.liveData.linescore.balls).equals(0)
+      expect(
+        session.undo().problems.map(problem => problem.message)
+      ).deep.equals(['Nothing to undo'])
+      expect(rosterActions(session)).equals(1)
+      expect(session.state.gameData.players[9001]?.fullName).equals(
+        'Bench Player'
+      )
+    })
+
+    it('still counts a stored roster as the log’s once the game is opened again, and reads it the same twice', async () => {
+      const store = new FakeStore()
+      const { session: writer } = await reconciling(store, true)
+      expect(writer.apply(ball).problems).deep.equals([])
+      await writer.flush()
+      expect(writer.undo().problems).deep.equals([])
+      await writer.flush()
+      const { session } = await reconciling(store, true)
+      expect(rosterActions(session)).equals(1)
+      expect(session.scoredActions).deep.equals(session.actions)
+      await session.reload()
+      expect(await session.reload()).equals(false)
+      expect(session.scoredActions).deep.equals(session.actions)
+      expect(session.scoredActions).has.length(1)
+    })
+
+    it('takes back the pitch under a read’s roster stored after it, once the game is opened again', async () => {
+      const store = new FakeStore()
+      const { session: writer, grow } = await reconciling(store)
+      for (const action of [ball, ball])
+        expect(writer.apply(action).problems).deep.equals([])
+      await writer.flush()
+      grow()
+      expect(await writer.reload()).equals(true)
+      expect(writer.undo().problems).deep.equals([])
+      await writer.flush()
+      const { session } = await reconciling(store, true)
+      expect(session.actions).has.length(2)
+      expect(session.actions[0]).deep.equals(ball)
+      expect(session.actions[1]).deep.include({ kind: 'roster' })
+      expect(session.undo().problems).deep.equals([])
+      expect(session.state.liveData.linescore.balls).equals(0)
+      expect(session.state.gameData.players[9001]?.fullName).equals(
+        'Bench Player'
+      )
+    })
+
+    for (const stored of [false, true])
+      it(`gives the pitch that corrects an old one its time under a ${stored ? 'stored' : 'read’s'} roster, and the next its own`, async () => {
+        const store = new FakeStore()
+        let ms = Date.parse('2026-09-25T12:00:00Z')
+        const now = (): Date => new Date(ms)
+        const taken = now().toISOString()
+        let { session, grow } = await reconciling(store, false, now)
+        session.apply(ball)
+        ms += 120_000
+        if (stored) session.apply(ball)
+        await session.flush()
+        grow()
+        expect(await session.reload()).equals(true)
+        if (stored) {
+          expect(session.undo().problems).deep.equals([])
+          await session.flush()
+          ;({ session } = await reconciling(store, true, now))
+        }
+        expect(session.actions).has.length(2)
+        expect(session.actionStamps[0]).equals(taken)
+        ms += 600_000
+        expect(session.undo().problems).deep.equals([])
+        expect(rosterActions(session)).equals(1)
+        expect(session.apply(strike).problems).deep.equals([])
+        expect(session.actionStamps.at(-1)).equals(taken)
+        ms += 20_000
+        expect(session.apply(strike).problems).deep.equals([])
+        expect(session.actionStamps.slice(-2)).deep.equals([
+          taken,
+          now().toISOString()
+        ])
+      })
   })
 
   it('posts nothing when a player is renamed between its load and its save', async () => {
@@ -2965,7 +3057,7 @@ describe('a scoring session', function () {
       const setup = setupOf(session.state)
       const defense = setup.sides[side].defense
       ;[defense.P, defense.SS] = [defense.SS, defense.P]
-      return { type: 'lineup', kind: 'roster', setup }
+      return { type: 'lineup', kind: 'roster', setup, keepSlot: true }
     }
 
     it('is written first in the play that side next fields, through undo and a reopened game', async function () {

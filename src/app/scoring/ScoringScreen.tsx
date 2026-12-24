@@ -31,6 +31,7 @@ import type { TagTarget } from '../../common/eventTags'
 import { gamePlayerNames } from '../../common/replay/replayNames'
 import { managesRoster } from '../../common/roles'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { undoLength } from '../../common/scoring/lineupHistory'
 import {
   type PlaysLost,
   playsLost,
@@ -2160,13 +2161,21 @@ function ScoringPanel(props: {
   const lastEntry = state.past.at(-1)
   const { game } = props
   const { log, past, checkpoints } = state
-  const lastPlay = useMemo(
-    () =>
-      describeLastPlay(log, past, readableState.session, logLength =>
-        readable(sessionAt({ log, checkpoints }, logLength, () => game.opening))
-      ),
-    [game, log, past, readableState, checkpoints, readable]
-  )
+  // The log up to the step an Undo takes back, the screen's own entry or the
+  // saved game's last, past any roster nobody scored.
+  const undoable = undoLength(log, lastEntry?.logLength)
+  const lastPlay = useMemo(() => {
+    const gameAt = (logLength: number): GameState =>
+      readable(sessionAt({ log, checkpoints }, logLength, () => game.opening))
+    return describeLastPlay(
+      log.slice(0, undoable),
+      past,
+      // A roster passed over can change who pitches or bats, which is no part
+      // of the step before it.
+      undoable < log.length ? gameAt(undoable) : readableSession,
+      gameAt
+    )
+  }, [game, log, undoable, past, readableSession, checkpoints, readable])
   const historyVisible = historyActive || tagTarget != null
   const tagHistory = useMemo(() => {
     if (!historyVisible) return { rows: [], detail: undefined }
@@ -2184,14 +2193,14 @@ function ScoringPanel(props: {
       })
     const previous = sessionAt(
       { log, checkpoints },
-      lastEntry?.logLength ?? Math.max(0, log.length - 1),
+      lastEntry?.logLength ?? Math.max(0, undoable - 1),
       () => game.opening
     )
     // Setup edits may change Gumbo context without creating an event.
     const latestIsTarget =
       rows.at(-1)?.id !== game.historyTargetsFor(previous).at(-1)?.id ||
       (log
-        .slice(lastEntry?.logLength ?? Math.max(0, log.length - 1))
+        .slice(lastEntry?.logLength ?? Math.max(0, undoable - 1))
         .some(
           action => action.type !== 'lineup' && action.type !== 'gameFlow'
         ) &&
@@ -2235,6 +2244,7 @@ function ScoringPanel(props: {
     game,
     session,
     log,
+    undoable,
     lastEntry,
     lastPlay,
     checkpoints,
@@ -2330,24 +2340,41 @@ function ScoringPanel(props: {
   }, [dictationQuestion, publicText])
   // A dictated undo: the step back the Undo button takes, but at once, so the
   // rest of the sentence is applied after it. What it took back — the
-  // actions, and the game they were applied to — or null for nothing.
+  // actions, and the game before and after them — or null for nothing.
   const undoLast = (): {
     removed: ScoringAction[]
     before: GameState
+    after: GameState
     label?: string
   } | null => {
     scoringAudio.stop()
     if (status.readOnly) return null
     const entry = state.past.at(-1)
+    /** The steps from `from`, without a roster nobody scored on top of them. */
+    const stepsFrom = (
+      from: number
+    ): { removed: ScoringAction[]; before: GameState; after: GameState } => {
+      const removed = state.log.slice(from, undoable)
+      const before = sessionAt(state, from, () => game.opening)
+      return {
+        removed,
+        before,
+        // Only the step's own actions, played on from `before`.
+        after:
+          undoable < state.log.length
+            ? sessionAt(
+                { log: removed, checkpoints: [] },
+                removed.length,
+                () => before
+              )
+            : state.session
+      }
+    }
     if (entry != null || state.log.length === 0) {
       dispatch({ type: 'UNDO' })
       return entry == null
         ? null
-        : {
-            removed: state.log.slice(entry.logLength),
-            before: sessionAt(state, entry.logLength, () => game.opening),
-            label: entry.label
-          }
+        : { ...stepsFrom(entry.logLength), label: entry.label }
     }
     // Scored before this screen opened: the game steps back one action, and
     // on past any step the screen cannot rest on, as an Undo tap does.
@@ -2355,16 +2382,19 @@ function ScoringPanel(props: {
     const undone = undoSavedScoring(props.game)
     if (undone == null) return null
     dispatch({ type: 'RESET', ...undone })
-    return {
-      removed: state.log.slice(props.game.actions.length),
-      before: props.game.state
-    }
+    // The Undo can put a new roster on the end, so what it removed is told by
+    // the first action the game no longer holds, not by its length.
+    const held = props.game.actions
+    let from = 0
+    while (from < undoable && state.log[from] === held[from]) from++
+    return stepsFrom(from)
   }
   // The log's line for a dictated undo, from what it took back.
   const undoneLine = (
     taken: {
       removed: ScoringAction[]
       before: GameState
+      after: GameState
       label?: string
     } | null
   ): string => {
@@ -2379,7 +2409,7 @@ function ScoringPanel(props: {
     const described =
       shown.length === 0
         ? undefined
-        : describePlay(readable(taken.before), shown, readable(state.session))
+        : describePlay(readable(taken.before), shown, readable(taken.after))
             ?.primary
     return `Undid ${
       described != null && described !== 'Play changed'
@@ -3933,7 +3963,7 @@ function ScoringPanel(props: {
           ? undefined
           : lastEntry?.label != null
             ? publicText(lastEntry.label)
-            : state.log.length > 0
+            : undoable > 0
               ? 'Last play'
               : undefined
       }

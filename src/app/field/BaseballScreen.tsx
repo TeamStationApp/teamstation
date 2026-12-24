@@ -10,17 +10,27 @@ import React, {
 import {
   Platform,
   Pressable,
+  type StyleProp,
   StyleSheet,
   Text,
+  type TextStyle,
   View,
   type ViewStyle
 } from 'react-native'
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
 import type { TagTarget } from '../../common/eventTags'
 import type { GameState } from '../../common/scoring/state'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { GlassView } from '../components/GlassView'
 import { PillButton } from '../components/PillTabs'
+import { EASE_OUT } from '../components/presenceMotion'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 import {
   InstructionToast,
@@ -47,7 +57,7 @@ import {
 } from '../scoring/ScoringHistory'
 import { ScoringSidePanel } from '../scoring/ScoringSidePanel'
 import { SwitchHitterHint } from '../scoring/SwitchHitterHint'
-import { UndoTicker } from '../scoring/UndoTicker'
+import { WordTicker } from '../scoring/UndoTicker'
 import { useHoldSelection } from '../scoring/useHoldSelection'
 import { useMenuEscape } from '../scoring/useMenuEscape'
 import { useTheme } from '../theme/ThemeContext'
@@ -406,10 +416,150 @@ export function controlsAboveStyle(
   return above && os === 'web' ? { zIndex: 2 } : undefined
 }
 
+const FADE_OUT_MS = 120
+/**
+ * When words that leave are dropped: well past their fade, so that none is
+ * cut short, and by a timer, so that none stays when no frame is drawn.
+ */
+const GONE_MS = 300
+
+/**
+ * How strongly a view is drawn: 1 while `shown`, else `rest`, easing between
+ * them from wherever it is. Nothing travels, so it is the same with Reduce
+ * Motion on. A view that `arrives` is first drawn at `rest`.
+ */
+function useStrength(
+  shown: boolean,
+  rest: number,
+  arrives = false
+): ReturnType<typeof useAnimatedStyle<{ opacity: number }>> {
+  const strength = shown ? 1 : rest
+  const opacity = useSharedValue(arrives ? rest : strength)
+  useEffect(() => {
+    opacity.value = withTiming(strength, {
+      duration: shown ? 160 : FADE_OUT_MS,
+      easing: EASE_OUT,
+      reduceMotion: ReduceMotion.Never
+    })
+  }, [opacity, shown, strength])
+  return useAnimatedStyle(() => ({ opacity: opacity.value }))
+}
+
+/** Drawn for no one but the eye: no reader, test or touch finds it. */
+const UNREAD = {
+  'aria-hidden': true,
+  accessibilityElementsHidden: true,
+  importantForAccessibility: 'no-hide-descendants'
+} as const
+
+/**
+ * One set of words on a line of the Undo strip, the same element from when
+ * they come until they are gone. Leaving, they stay where they are, laid over
+ * the line and unnamed, and take no room.
+ */
+function FadingWords({
+  text,
+  arrives,
+  leaving,
+  enabled,
+  reduced,
+  onGone,
+  style,
+  testID
+}: {
+  text: string
+  /** Whether they took the place of others, rather than being drawn first. */
+  arrives: boolean
+  leaving: boolean
+  enabled: boolean
+  /** Whether Reduce Motion is on, as the line hears it. */
+  reduced: boolean
+  onGone: (text: string) => void
+  style: StyleProp<TextStyle>
+  testID: string
+}): React.ReactElement {
+  const strength = useStrength(!leaving, 0, arrives)
+  useEffect(() => {
+    if (!leaving) return
+    const timer = setTimeout(() => {
+      onGone(text)
+    }, GONE_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [leaving, onGone, text])
+  return (
+    <Animated.View
+      {...(leaving ? UNREAD : undefined)}
+      style={[
+        leaving || text === '' ? StyleSheet.absoluteFill : undefined,
+        strength
+      ]}
+    >
+      <WordTicker
+        enabled={enabled && !leaving}
+        reduced={reduced}
+        testID={leaving ? undefined : testID}
+        style={style}
+        text={text}
+      />
+    </Animated.View>
+  )
+}
+
+/**
+ * One line of the Undo strip, whose words cross-fade when they change. Words
+ * that come back while they still leave turn round where they are.
+ */
+function StripLine({
+  text,
+  enabled,
+  style,
+  testID
+}: {
+  text: string
+  enabled: boolean
+  style: StyleProp<TextStyle>
+  testID: string
+}): React.ReactElement {
+  /** Every set of words on screen: the line's own, and those still leaving. */
+  const [drawn, setDrawn] = useState([{ text, arrives: false }])
+  // Heard once for the line, not by each set of words.
+  const reduced = useMotionPreference()
+  if (!drawn.some(words => words.text === text))
+    setDrawn([...drawn, { text, arrives: true }])
+  const handleGone = useCallback((gone: string) => {
+    setDrawn(all => all.filter(words => words.text !== gone))
+  }, [])
+  return (
+    <View style={{ minWidth: 0 }}>
+      {drawn.map(words => (
+        <FadingWords
+          key={words.text}
+          {...words}
+          leaving={words.text !== text}
+          enabled={enabled}
+          reduced={reduced}
+          onGone={handleGone}
+          style={style}
+          testID={testID}
+        />
+      ))}
+      {text === '' && (
+        // An empty line is 0 px tall in a browser: a space keeps its height.
+        <Text {...UNREAD} selectable={false} numberOfLines={1} style={style}>
+          {'\u00a0'}
+        </Text>
+      )}
+    </View>
+  )
+}
+
 /** Immersive scoring surface, with one fixed responsive camera. */
 export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
   const [historyBounds, setHistoryBounds] = useState<HistoryBounds | null>(null)
   const undoButton = useRef<React.ComponentRef<typeof View>>(null)
+  const undoStrength = useStrength(props.historyLabel != null, 0.5)
   const {
     onPressIn: handleUndoPressIn,
     onPressOut: handleUndoPressOut,
@@ -715,7 +865,9 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                 style={{ flexDirection: 'row', gap: 6, height: CONTROL_HEIGHT }}
               >
                 {props.moreControl}
-                <View style={{ flex: 3, flexBasis: 12 }}>
+                <Animated.View
+                  style={[{ flex: 3, flexBasis: 12 }, undoStrength]}
+                >
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={
@@ -749,8 +901,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                       flexDirection: 'row',
                       borderColor: CONTROL_COLORS.undo.border,
                       backgroundColor: CONTROL_COLORS.undo.bottom,
-                      paddingHorizontal: 8,
-                      opacity: props.historyLabel == null ? 0.5 : 1
+                      paddingHorizontal: 8
                     }}
                   >
                     <ControlBackdrop kind="undo" />
@@ -797,7 +948,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                       pointerEvents="none"
                       style={{ flex: 1, minWidth: 0, paddingLeft: 8, gap: 3 }}
                     >
-                      <UndoTicker
+                      <StripLine
                         enabled={
                           historyBounds == null &&
                           props.suspended !== true &&
@@ -817,7 +968,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                               props.historyLabel)
                         }
                       />
-                      <UndoTicker
+                      <StripLine
                         enabled={
                           historyBounds == null &&
                           props.suspended !== true &&
@@ -839,7 +990,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                       />
                     </View>
                   </Pressable>
-                </View>
+                </Animated.View>
               </View>
               <View
                 style={{ flexDirection: 'row', gap: 6, height: CONTROL_HEIGHT }}

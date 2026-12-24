@@ -1,6 +1,7 @@
 import type { RosterEntry } from '../api'
 import type { Unrostered } from '../unroster'
 import { asGumboId } from '../userId'
+import type { ScoringAction } from './actions'
 import {
   copyState,
   type GamePlay,
@@ -9,6 +10,7 @@ import {
   type GameTeam,
   type PlayEvent,
   POSITIONS,
+  setupOf,
   type Side
 } from './state'
 
@@ -25,6 +27,37 @@ export type ScoringRosterEntry = Pick<
   | 'bats'
   | 'throws'
 >
+
+/** The lineups before and after some rosters put on a game. */
+export interface RosterChange {
+  before: GameSetup
+  after: GameSetup
+}
+
+/**
+ * The lineups of `game` with the `rosters` put on it that still wait for
+ * their at-bat, each for the sides it waits for.
+ */
+export function setupWithWaiting(
+  game: GameState,
+  rosters: readonly ScoringAction[]
+): GameSetup {
+  const setup = setupOf(game)
+  // The game holds copies of what it queues, so they are told by content.
+  const own = new Set(
+    rosters.map(action =>
+      action.type === 'lineup' ? JSON.stringify(action.setup) : undefined
+    )
+  )
+  for (const waiting of game.deferredLineups ?? []) {
+    if (waiting.setup == null || !own.has(JSON.stringify(waiting.setup)))
+      continue
+    for (const side of waiting.effectiveSides ?? (['away', 'home'] as const))
+      setup.sides[side] = waiting.setup.sides[side]
+    setup.players = { ...waiting.setup.players, ...setup.players }
+  }
+  return setup
+}
 
 /** Who a side would field: its roster's players and its guests. */
 function fielded(
@@ -156,15 +189,24 @@ export function appearedIn(state: GameState): Set<number> {
  * roster to hand, the players it fields. Each keeps the label he is held by
  * with its format, and the public label beside a full one (`compactName`,
  * `compactFormat`), so a player rebuilt from his entry, as one moved between
- * sides is, keeps the short name on the field.
+ * sides is, keeps the short name on the field. Who `change` took off the side
+ * is left out, and who it brought in is there, whatever the game has now.
  */
 export function gameRosterEntries(
   state: GameState,
   side: Side,
-  local: boolean
+  local: boolean,
+  change?: RosterChange
 ): ScoringRosterEntry[] {
-  return state.liveData.boxscore.teams[side].players
-    .map(id => state.gameData.players[id])
+  const { players } = state.liveData.boxscore.teams[side]
+  const known = { ...change?.after.players, ...state.gameData.players }
+  const before = change?.before.sides[side].players ?? []
+  const after = change?.after.sides[side].players ?? []
+  return [
+    ...players.filter(id => !before.includes(id) || after.includes(id)),
+    ...after.filter(id => !before.includes(id) && !players.includes(id))
+  ]
+    .map(id => known[id])
     .filter(player => player.local === local)
     .map(player => ({
       gumboId: player.id,
