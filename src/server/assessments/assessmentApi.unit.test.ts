@@ -132,10 +132,13 @@ async function write(
   })
 }
 describe('assessment API decisions with independent database replies', () => {
+  // One mock per test: a second `mock.method` on it would leave this one in
+  // place after `restoreAll`, leaking into every later test file.
+  let administers: ReturnType<typeof mock.method>
   beforeEach(() => {
     mock.method(rights, 'currentActor', async () => user)
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
-    mock.method(rights, 'canAdminister', async () => true)
+    administers = mock.method(rights, 'canAdminister', async () => true)
     mock.method(
       names,
       'shortNamesOf',
@@ -952,7 +955,7 @@ describe('assessment API decisions with independent database replies', () => {
         { code: 'notFound' }
       )
     })
-    mock.method(rights, 'canAdminister', async () => false)
+    administers.mock.mockImplementation(async () => false)
     const none = {
       leagueIds: new Set(),
       divisionIds: new Set(),
