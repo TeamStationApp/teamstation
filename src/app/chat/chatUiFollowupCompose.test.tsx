@@ -21,7 +21,13 @@ import type {
   StagedFile
 } from './chatFileTypes'
 import { ChatListScreen } from './ChatListScreen'
-import { chat, member, message, view } from './chatViews.test.helpers'
+import {
+  chat,
+  member,
+  message,
+  untilGone,
+  view
+} from './chatViews.test.helpers'
 import { ChatWorkspace } from './ChatWorkspace'
 import {
   type ChatDraft,
@@ -1614,7 +1620,7 @@ describe('chat conversation shared file preparation and sending', function () {
       await press('Edit')
       expect(input().value).equals(original.body)
       expect(document.activeElement).equals(input())
-      expect(panelControl()).equals(null)
+      await untilGone(panelControl, 'The panel')
       await act(async () => {
         expect(key(input(), { key: 'Escape' }).defaultPrevented).equals(true)
         await wait()

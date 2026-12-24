@@ -122,6 +122,8 @@ export function ChatHistoryList<T>(
     header,
     footer,
     onPositions: _onPositions,
+    onExtent: _onExtent,
+
     keyboard,
     ...rest
   } = props

@@ -1,26 +1,14 @@
-/* eslint-disable @typescript-eslint/unbound-method -- Kept to put them back. */
 import { expect } from 'chai'
-import { afterEach, beforeEach, describe, it } from 'mocha'
+import { describe, it } from 'mocha'
 import React, { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
-import {
-  AccessibilityInfo,
-  BackHandler,
-  Platform,
-  Text,
-  View
-} from 'react-native'
+import { BackHandler, Text, View } from 'react-native'
 
 import type { ChatBlock, ChatPin } from '../../common/api'
 import type { AttachmentRef } from '../../common/chatContent'
 import type { ChatLinkPreview } from '../../common/chatLinkPreview'
 import type { ChatSocketListener } from '../../common/gameSocket'
 import { userIdOfGumbo } from '../../common/userId'
-import { fakeWindowSize } from '../../test/windowSize'
-import { HeaderSlotProvider } from '../components/headerSlot'
-import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings } from '../locales/strings'
-import { ThemeProvider } from '../theme/ThemeContext'
 import { BlockedPeople } from './BlockedPeople'
 import { ChatAttentionControl } from './ChatAttentionControl'
 import { ChatBlockConfirmation } from './ChatBlockConfirmation'
@@ -28,15 +16,37 @@ import { ChatCrossfade } from './ChatCrossfade'
 import { ChatDropTarget } from './ChatDropTarget'
 import type { StagedFile } from './chatFileTypes'
 import { ChatLinkPreviewCard } from './ChatLinkPreviewCard'
-import { ChatOverlayHost } from './ChatOverlayHost'
+import {
+  all,
+  conversation,
+  find,
+  get,
+  glassStandsClear,
+  HEADER,
+  labelled,
+  layOut,
+  type Leaving,
+  motionPage,
+  open,
+  partWay,
+  pin,
+  platform,
+  posts,
+  prefer,
+  press,
+  put,
+  render,
+  reveal,
+  sizes,
+  step,
+  unmount,
+  VIEWPORT,
+  watch,
+  watchUntil
+} from './chatMotion.test.helpers'
 import { ChatRow } from './ChatRow'
 import { ChatSlide } from './ChatSlide'
-import {
-  endModalSlide,
-  message,
-  untilGone,
-  view
-} from './chatViews.test.helpers'
+import { endModalSlide, message, untilGone } from './chatViews.test.helpers'
 import {
   ChatDraftOwner,
   emptyChatDraft,
@@ -46,200 +56,8 @@ import {
 } from './chatWorkspaceModel'
 import type { ComposerProps } from './Composer'
 import { TestComposer } from './composer.test.helpers'
-import {
-  ConversationScreen,
-  type ConversationScreenProps
-} from './ConversationScreen'
-import type { MessageView } from './engine/apply'
 import type { ConversationView } from './engine/engine'
-import type { ChatEngineListener } from './engine/store'
 import { PinnedMessages } from './PinnedMessages'
-import type { ChatScreenEngine } from './screenEngine'
-
-const query = AccessibilityInfo.isReduceMotionEnabled
-const subscribe = AccessibilityInfo.addEventListener
-
-let root: Root | undefined
-let host: HTMLElement | undefined
-let restores: Array<() => void> = []
-
-const VIEWPORT = 844
-const HEADER = 48
-/** Between two rows' tops. */
-const STEP = 100
-/** What a page lays an element out at, where its words do not say. */
-let sizes: Record<string, number> = {}
-
-type Laid = HTMLElement & {
-  __reactLayoutHandler?: (event: unknown) => void
-}
-/** Reanimated's copy of a view playing its exit. */
-type Leaving = HTMLElement & {
-  isDummy?: boolean
-  seen?: number
-  onanimationend?: (() => void) | null
-}
-
-/**
- * A step of the page: time passes, and each exit Reanimated plays ends once
- * its 120 ms are over, as a browser's would; jsdom plays no animation.
- */
-async function step(ms = 10): Promise<void> {
-  await act(async () => {
-    await new Promise(resolve => setTimeout(resolve, ms))
-    for (const node of document.body.querySelectorAll<Leaving>('*')) {
-      if (node.isDummy !== true) continue
-      node.seen ??= Date.now()
-      if (Date.now() - node.seen > 120) node.onanimationend?.()
-    }
-  })
-}
-async function watch<T>(read: () => T, ms = 450): Promise<T[]> {
-  const seen: T[] = []
-  const end = Date.now() + ms
-  while (Date.now() < end) {
-    seen.push(read())
-    await step()
-  }
-  seen.push(read())
-  return seen
-}
-/** The same until something holds, however long the machine takes over it. */
-async function watchUntil<T>(read: () => T, done: () => boolean): Promise<T[]> {
-  const seen: T[] = []
-  const end = Date.now() + 20000
-  while (!done()) {
-    expect(Date.now(), 'it never came to rest').lessThan(end)
-    seen.push(read())
-    await step()
-  }
-  seen.push(read())
-  return seen
-}
-
-const all = (id: string): HTMLElement[] => [
-  ...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)
-]
-const find = (id: string): HTMLElement | undefined => all(id)[0]
-const get = (id: string): HTMLElement => {
-  const node = find(id)
-  expect(node, id).not.equals(undefined)
-  return node!
-}
-const labelled = (label: string): HTMLElement => {
-  const node = [
-    ...document.querySelectorAll<HTMLElement>('[role="button"],button')
-  ].find(
-    button =>
-      button.closest('[aria-hidden="true"]') == null &&
-      (button.getAttribute('aria-label') === label ||
-        button.textContent?.trim() === label)
-  )
-  expect(node, label).not.equals(undefined)
-  return node!
-}
-async function press(node: HTMLElement): Promise<void> {
-  await act(async () => {
-    node.click()
-  })
-  await step()
-}
-async function layOut(node: HTMLElement, height: number): Promise<void> {
-  await act(async () => {
-    ;(node as Laid).__reactLayoutHandler!({
-      nativeEvent: { layout: { x: 0, y: 0, width: 360, height } }
-    })
-  })
-}
-
-/** The box of the `Reveal` that holds a view: what grows and shrinks. */
-function reveal(node: Element): HTMLElement {
-  let box: HTMLElement | null = node as HTMLElement
-  while (box != null && !(box.style.height !== '' && box.style.opacity !== ''))
-    box = box.parentElement
-  expect(box, 'a Reveal around it').not.equals(null)
-  return box!
-}
-/** The heights a box is drawn at that are neither none nor its own. */
-const partWay = (heights: string[]): number[] =>
-  heights.filter(height => height.endsWith('px')).map(parseFloat)
-
-/** No glass is made under a parent at opacity 0: iOS would never draw it. */
-function glassStandsClear(id: string): void {
-  let node: HTMLElement | null = get(id)
-  while (node != null) {
-    expect(node.style.opacity, id).not.equals('0')
-    node = node.parentElement
-  }
-}
-
-function put(
-  target: object,
-  key: string,
-  descriptor: PropertyDescriptor
-): void {
-  const before = Object.getOwnPropertyDescriptor(target, key)
-  Object.defineProperty(target, key, { configurable: true, ...descriptor })
-  restores.push(() => {
-    if (before == null) Reflect.deleteProperty(target, key)
-    else Object.defineProperty(target, key, before)
-  })
-}
-const platform = (os: 'ios' | 'android'): void => {
-  put(Platform, 'OS', { value: os })
-}
-
-/** Lays every view out in the commit that draws it, as a page does. */
-function layPage(): void {
-  const proto = window.HTMLElement.prototype
-  put(proto, 'offsetParent', {
-    get(this: HTMLElement) {
-      return this.parentElement
-    }
-  })
-  put(proto, 'offsetHeight', {
-    get(this: HTMLElement) {
-      const named = [this, ...this.querySelectorAll<HTMLElement>('*')]
-        .map(node => sizes[node.dataset?.testid ?? ''])
-        .find(size => size != null)
-      return (
-        named ??
-        20 * Math.max(1, Math.ceil((this.textContent ?? '').length / 30))
-      )
-    }
-  })
-}
-
-function Settle(): null {
-  useMotionPreference(true)
-  return null
-}
-async function render(element: React.ReactElement): Promise<void> {
-  if (root == null) {
-    restores.push(fakeWindowSize({ width: 390, height: VIEWPORT }))
-    host = document.createElement('div')
-    document.body.append(host)
-    root = createRoot(host)
-  }
-  await act(async () => {
-    root!.render(
-      <ThemeProvider>
-        <HeaderSlotProvider headerHeight={HEADER} onHandoff={() => {}}>
-          <ChatOverlayHost>{element}</ChatOverlayHost>
-        </HeaderSlotProvider>
-      </ThemeProvider>
-    )
-  })
-  await step()
-}
-/** Answers Reduce Motion as asked, and lets every view hear it. */
-let settles = 0
-async function prefer(reduced: boolean): Promise<void> {
-  AccessibilityInfo.isReduceMotionEnabled = async () => reduced
-  AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
-  await render(<Settle key={settles++} />)
-  await step()
-}
 
 function Slid(props: {
   at: number
@@ -261,31 +79,7 @@ function Slid(props: {
 }
 
 describe('chat attachment motion', () => {
-  beforeEach(async () => {
-    sizes = {}
-    await prefer(false)
-    layPage()
-  })
-  /**
-   * Before the shared hook empties the page: a `Modal` still up takes its own
-   * place in the page away as it unmounts.
-   */
-  async function unmount(): Promise<void> {
-    await act(async () => {
-      root?.unmount()
-    })
-    root = undefined
-  }
-  afterEach(async () => {
-    await unmount()
-    host?.remove()
-    host = undefined
-    for (const restore of restores.reverse()) restore()
-    restores = []
-    document.body.replaceChildren()
-    AccessibilityInfo.isReduceMotionEnabled = query
-    AccessibilityInfo.addEventListener = subscribe
-  })
+  motionPage()
 
   const staged = (fileName: string, stagedId = fileName): StagedFile => ({
     stagedId,
@@ -1315,201 +1109,6 @@ describe('chat attachment motion', () => {
     })
   })
 
-  /** A conversation laid out as a browser would: every row a step below the last. */
-  const pin = (id: string, day = 1): ChatPin => ({
-    messageId: id,
-    pinnedAt: `2027-04-0${day}T17:00:00Z`
-  })
-  const posts = (count: number, from = 1): MessageView[] =>
-    Array.from({ length: count }, (_, index) =>
-      message({
-        id: `msg_${from + index}`,
-        seq: from + index,
-        body: `Post ${from + index}`
-      })
-    )
-  interface Chat {
-    engine: ChatScreenEngine
-    update: (next: Partial<ConversationView>) => Promise<void>
-    props: Partial<ConversationScreenProps>
-    show: (next?: Partial<ConversationScreenProps>) => Promise<void>
-    place: (id: string) => number
-    history: () => HTMLElement
-    scrollTo: (top: number) => Promise<void>
-    extent: { more: number }
-  }
-  function conversation(initial: Partial<ConversationView>): Chat {
-    let shown = view({
-      ...initial,
-      conversation: {
-        ...view().conversation,
-        lastSeq: initial.messages?.at(-1)?.seq ?? 0
-      },
-      ownReadSeq: initial.messages?.at(-1)?.seq ?? 0
-    })
-    const listeners = new Set<ChatEngineListener>()
-    const engine: ChatScreenEngine = {
-      start: async () => 'ready',
-      refresh: async () => [shown.conversation],
-      conversations: () => [shown.conversation],
-      subscribe: listener => {
-        listeners.add(listener)
-        return () => {
-          listeners.delete(listener)
-        }
-      },
-      open: async () => shown,
-      close: () => {},
-      view: () => shown,
-      loadEarlier: async () => shown,
-      sendText: async () => undefined,
-      attach: async () => undefined,
-      react: async () => {},
-      edit: async () => {},
-      deleteMessage: async () => {},
-      moderatorDelete: async () => {},
-      report: async () => ({ id: 'crp_test', verified: true }),
-      markRead: async () => {},
-      typing: () => true,
-      openAttachment: async () => new Uint8Array(),
-      approvals: () => [],
-      approve: async () => {},
-      fillGrants: async () => 0,
-      safetyNumber: async () => undefined
-    }
-    const extent = { more: 0 }
-    const history = (): HTMLElement => get('chat-message-history')
-    /** The list's own padding at one edge; none before it is drawn. */
-    const padding = (edge: 'paddingTop' | 'paddingBottom'): number => {
-      const inner = find('chat-message-history')?.firstElementChild
-      const size = parseFloat((inner as HTMLElement | null)?.style[edge] ?? '')
-      return Number.isFinite(size) ? size : 0
-    }
-    const top = (): number => padding('paddingTop')
-    const bottom = (): number => padding('paddingBottom')
-    const content = (): number =>
-      top() + shown.messages.length * STEP + extent.more + bottom()
-    const shift = (): number =>
-      Number(
-        /translateY\((-?[\d.]+)px\)/.exec(
-          find('chat-history-frame')?.style.transform ?? ''
-        )?.[1] ?? 0
-      )
-    const rowTop = (id: string): number =>
-      top() + shown.messages.findIndex(item => item.id === id) * STEP
-    const proto = window.HTMLElement.prototype
-    const box = (y: number, height: number): DOMRect =>
-      new window.DOMRect(0, y, 360, height)
-    put(proto, 'getBoundingClientRect', {
-      value(this: HTMLElement) {
-        const scroller = find('chat-message-history')
-        const at = scroller?.scrollTop ?? 0
-        if (this === scroller) return box(shift(), VIEWPORT)
-        if (this === scroller?.firstElementChild)
-          return box(shift() - at, content())
-        const id = this.dataset?.testid ?? ''
-        if (id === 'chat-viewport') return box(0, VIEWPORT)
-        const contained =
-          /^chat-(?:message-row|message-body|bubble)-(.+)$/.exec(id)
-        const held = /^chat-message-row-(.+)$/.exec(
-          (this.firstElementChild as HTMLElement | null)?.dataset?.testid ?? ''
-        )
-        const row = contained?.[1] ?? held?.[1]
-        if (row != null) return box(shift() + rowTop(row) - at, STEP)
-        return box(0, this.offsetHeight)
-      }
-    })
-    for (const [key, read] of [
-      ['clientHeight', () => VIEWPORT],
-      ['scrollHeight', () => Math.max(VIEWPORT, content())],
-      ['clientWidth', () => 360]
-    ] as const)
-      put(window.Element.prototype, key, {
-        get(this: HTMLElement) {
-          if (this === document.documentElement)
-            return key === 'clientWidth' ? 390 : VIEWPORT
-          return this.dataset?.testid === 'chat-message-history' ? read() : 0
-        }
-      })
-    put(window.Element.prototype, 'scroll', {
-      value(this: HTMLElement, options: ScrollToOptions) {
-        this.scrollTop = Math.min(
-          Math.max(0, options.top ?? 0),
-          Math.max(0, content() - VIEWPORT)
-        )
-      }
-    })
-    const chat: Chat = {
-      engine,
-      extent,
-      history,
-      props: {},
-      place: id => shift() + rowTop(id) - history().scrollTop,
-      update: async next => {
-        await act(async () => {
-          shown = { ...shown, ...next }
-          for (const listener of listeners)
-            listener({ type: 'conversation', conversationId: 'cnv_1' })
-        })
-      },
-      show: async (next = {}) => {
-        chat.props = { ...chat.props, ...next }
-        await render(
-          <ConversationScreen
-            engine={engine}
-            userId={userIdOfGumbo(1)}
-            conversationId="cnv_1"
-            onMembers={() => {}}
-            swipe={false}
-            files={{
-              PICK_SOURCES: ['files'],
-              pickFiles: async () => [],
-              bytesUri: async () => 'blob:photo',
-              releaseUri: async () => {},
-              saveFile: async () => {}
-            }}
-            {...chat.props}
-          />
-        )
-      },
-      scrollTo: async at => {
-        await act(async () => {
-          history().dispatchEvent(
-            new window.WheelEvent('wheel', { bubbles: true, deltaY: -1 })
-          )
-          history().scrollTop = at
-          history().dispatchEvent(new window.Event('scroll', { bubbles: true }))
-        })
-        await step(20)
-      }
-    }
-    return chat
-  }
-  /** The page and its band measured, and the reader at a first position. */
-  async function open(chat: Chat): Promise<void> {
-    await chat.show()
-    // A browser keeps the offset within the content.
-    let offset = chat.history().scrollTop
-    Object.defineProperty(chat.history(), 'scrollTop', {
-      configurable: true,
-      get(this: HTMLElement) {
-        offset = Math.min(offset, Math.max(0, this.scrollHeight - VIEWPORT))
-        return offset
-      },
-      set(this: HTMLElement, next: number) {
-        offset = Math.min(
-          Math.max(0, next),
-          Math.max(0, this.scrollHeight - VIEWPORT)
-        )
-      }
-    })
-    await layOut(chat.history(), VIEWPORT)
-    await layOut(chat.history().firstElementChild as HTMLElement, 5000)
-    if (find('chat-pinned-content') != null)
-      await layOut(get('chat-pinned-content'), 56)
-    await watch(() => undefined, 350)
-  }
-
   describe('the conversation’s pinned band', () => {
     it('grows in with the first pin and shrinks out with the last, holding a reader clear of it at every step', async () => {
       const chat = conversation({ messages: posts(40) })
@@ -1601,7 +1200,7 @@ describe('chat attachment motion', () => {
       await open(chat)
       // Its top is where the band will be.
       await chat.scrollTo(
-        1500 +
+        1508 +
           parseFloat(
             (chat.history().firstElementChild as HTMLElement).style.paddingTop
           ) -
@@ -1619,7 +1218,7 @@ describe('chat attachment motion', () => {
       expect(chat.place('msg_16')).closeTo(HEADER + 64 + 8, 1)
       // Again, with a drag part way.
       await chat.scrollTo(
-        1500 +
+        1508 +
           parseFloat(
             (chat.history().firstElementChild as HTMLElement).style.paddingTop
           ) -
@@ -1641,15 +1240,15 @@ describe('chat attachment motion', () => {
         (chat.history().firstElementChild as HTMLElement).style.paddingTop
       )
       // One row is behind the header, and the next where the band comes.
-      await chat.scrollTo(1500 + top - 10)
+      await chat.scrollTo(1508 + top - 10)
       expect([chat.place('msg_16'), chat.place('msg_17')]).deep.equals([
         10, 110
       ])
-      await chat.scrollTo(1500 + top + 20)
+      await chat.scrollTo(1508 + top + 20)
       expect([chat.place('msg_16'), chat.place('msg_17')]).deep.equals([
         -20, 80
       ])
-      await chat.scrollTo(1500 + top - 1)
+      await chat.scrollTo(1508 + top - 1)
       expect([chat.place('msg_16'), chat.place('msg_17')]).deep.equals([1, 101])
       await chat.update({ pins: [pin('msg_30')] })
       await layOut(get('chat-pinned-content'), 56)
@@ -1734,7 +1333,7 @@ describe('chat attachment motion', () => {
       await chat.update({ pins: [] })
       await watch(() => undefined, 200)
       await chat.scrollTo(
-        1500 +
+        1508 +
           parseFloat(
             (chat.history().firstElementChild as HTMLElement).style.paddingTop
           ) -
@@ -1755,7 +1354,7 @@ describe('chat attachment motion', () => {
 
   describe('the composer band over the history', () => {
     it('eases typing and the banner, the composer at rest never pinned or cut', async () => {
-      const chat = conversation({ messages: posts(40) })
+      const chat = conversation({ messages: posts(6) })
       await open(chat)
       const field = get('chat-composer')
       let held: HTMLElement = field

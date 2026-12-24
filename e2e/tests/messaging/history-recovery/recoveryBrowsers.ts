@@ -58,6 +58,8 @@ export interface Recovery {
   discard: (p: Profile) => Promise<void>
   open: (p: Profile, conversationId: string) => Promise<void>
   body: (p: Profile) => Promise<string>
+  /** No locked message is left, a second at most after the last one opened. */
+  unlocked: (p: Profile) => Promise<void>
   message: (p: Profile, text: string) => Promise<void>
   send: (p: Profile, text: string) => Promise<void>
   locked: (p: Profile, texts: string[]) => Promise<void>
@@ -174,6 +176,14 @@ export async function recoveryWorld(ctx: HarnessContext): Promise<Recovery> {
   }
   const body = async (p: Profile): Promise<string> =>
     await read(p, 'return document.body.innerText')
+  const unlocked = async (p: Profile): Promise<void> => {
+    // The line a recovered message replaces takes a moment to leave.
+    const left = await read(
+      p,
+      "const locked=()=>document.body.innerText.includes('Locked message');for(const until=Date.now()+1000;locked()&&Date.now()<until;)await new Promise(r=>setTimeout(r,50));return String(locked())"
+    )
+    assert.equal(left, 'false', 'A locked message stayed')
+  }
   const message = async (p: Profile, text: string): Promise<void> => {
     const deadline = Date.now() + 30000
     while (Date.now() < deadline) {
@@ -242,6 +252,7 @@ export async function recoveryWorld(ctx: HarnessContext): Promise<Recovery> {
     discard,
     open,
     body,
+    unlocked,
     message,
     send,
     locked,

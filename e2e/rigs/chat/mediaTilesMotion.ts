@@ -530,7 +530,12 @@ async function motionSteps(
           await chat.shown(bubble(s.oldest), 40000)
           await delay(2500)
         },
-        { maxMs: 12000 }
+        {
+          maxMs: 12000,
+          scrolls: true,
+          // Go to latest scales in on the notice's edge as it rises and falls.
+          turns: /^(chat-(latest-surface|jump-latest)|chevron_right)$/
+        }
       )
     } finally {
       await a.pinChatMessage(s.long, s.oldest, false)
@@ -906,12 +911,17 @@ async function motionSteps(
     })
     await chat.closeMenu()
     await chat.toLatest()
-    await audit.change('drag-while-a-message-grows', 2, async () => {
-      const sending = b.sendText(s.main, TWELVE_LINES)
-      await chat.scrollUp(chat.points(200))
-      await sending
-      await delay(800)
-    })
+    await audit.change(
+      'drag-while-a-message-grows',
+      2,
+      async () => {
+        const sending = b.sendText(s.main, TWELVE_LINES)
+        await chat.scrollUp(chat.points(200))
+        await sending
+        await delay(800)
+      },
+      { scrolls: true }
+    )
     const a = await world.client('A')
     const engine = await mine()
     const pinned = (await engine.open(s.main)).messages.slice(-2)
@@ -946,6 +956,7 @@ async function motionSteps(
     await chat.open(s.main)
     if (web != null) {
       const row = `[data-testid="chat-message-${other.id}"]`
+      await chat.reveal(other.id)
       await audit.change('hover-actions-come', 2, async () => {
         await m.hoverOn({ css: row })
       })
@@ -1028,14 +1039,20 @@ async function motionSteps(
   await audit.step('20-history-header', async () => {
     await chat.open(s.empty)
     await chat.shown({ text: '^No messages yet$' })
-    await audit.change('first-message', 2, async () => {
-      const sent = await (
-        await others()
-      ).sendText(s.empty, 'The first message here')
-      assert(sent != null)
-      await chat.shown(bubble(sent.id))
-      await delay(600)
-    })
+    await audit.change(
+      'first-message',
+      2,
+      async () => {
+        const sent = await (
+          await others()
+        ).sendText(s.empty, 'The first message here')
+        assert(sent != null)
+        await chat.shown(bubble(sent.id))
+        await delay(600)
+      },
+      // The box it grows in rises as the line above it closes, then opens.
+      { turns: /^chat-arriving-row$/ }
+    )
     const clear = await rule({
       class: 'epochs',
       action: 'defer',
@@ -1514,9 +1531,17 @@ async function motionSteps(
         if (box != null) found.set(rows[0], [box.y])
         return found
       }
+      const pane = await chat.bounds('chat-message-history')
       for (const id of rows) {
         const box = await chat.bounds(id)
-        if (box != null) found.set(id, [box.y])
+        // A row out of sight may be taken out of the page at any time.
+        if (
+          box != null &&
+          pane != null &&
+          box.y < pane.y + pane.height &&
+          box.y + box.height > pane.y
+        )
+          found.set(id, [box.y])
       }
       return found
     }

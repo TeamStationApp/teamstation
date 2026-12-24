@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { type StyleProp, View, type ViewStyle } from 'react-native'
+import { Platform, type StyleProp, View, type ViewStyle } from 'react-native'
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -7,7 +7,8 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
-import { Reveal, useLeaving } from '../components/Reveal'
+import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import { Reveal, useLeaving, useRevealAtRest } from '../components/Reveal'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { eased } from './chatMotion'
 
@@ -38,7 +39,40 @@ export function ChatCrossfade({
   inTurn?: boolean
 }): React.ReactElement {
   const reduced = useMotionPreference(true)
-  return inTurn && reduced ? <InTurn {...props} /> : <AtOnce {...props} />
+  if (inTurn && reduced) return <InTurn {...props} />
+  return Platform.OS === 'web' ? <AtOnce {...props} /> : <Native {...props} />
+}
+
+/**
+ * On a phone Reanimated itself fades out what is taken away, where it stood,
+ * so what is on show costs no more than a view: a history row has several.
+ */
+function Native({ id, style, children }: CrossfadeProps): React.ReactElement {
+  const rest = useRevealAtRest()
+  const drawn = useRef(false)
+  const last = useRef(id)
+  const comes = useRef(false)
+  if (last.current !== id) {
+    last.current = id
+    comes.current = drawn.current && !rest
+  }
+  useEffect(() => {
+    drawn.current = true
+  }, [])
+  return (
+    <>
+      {id != null && (
+        <Animated.View
+          key={id}
+          entering={comes.current ? FADE_IN : undefined}
+          exiting={rest ? undefined : FADE_OUT}
+          style={style}
+        >
+          {children}
+        </Animated.View>
+      )}
+    </>
+  )
 }
 
 function InTurn({ id, style, children }: CrossfadeProps): React.ReactElement {

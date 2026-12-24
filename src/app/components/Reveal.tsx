@@ -1,4 +1,11 @@
-import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import {
   type LayoutChangeEvent,
   Platform,
@@ -17,6 +24,17 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
+
+/**
+ * Whether what changes in this render is out of sight, so every `Reveal` under
+ * it takes its new place, height or absence at once, playing nothing.
+ */
+export const RevealAtRest = createContext(false)
+
+/** The same for a motion made without a `Reveal`. */
+export function useRevealAtRest(): boolean {
+  return useContext(RevealAtRest)
+}
 
 /** The height of a view that stands at its children's own. */
 const AUTO = -1
@@ -77,7 +95,11 @@ function placeNow(
     position: 'absolute',
     top: box.offsetTop,
     left: box.offsetLeft,
-    width: box.offsetWidth,
+    // Never less than it has: its words would wrap again.
+    width: Math.max(
+      box.offsetWidth,
+      Math.ceil(box.getBoundingClientRect().width)
+    ),
     marginTop: 0,
     marginBottom: 0
   }
@@ -124,13 +146,33 @@ function drawnAt(
 
 /**
  * On the web, ends the fades that brought in what a view holds: moved into
- * Reanimated's copy of it, each would start again from nothing.
+ * Reanimated's copy of it, each would start again from nothing. One part way
+ * stays as faint as it is. The view is on its way out, or drawn anew
+ * (`brighten`).
  */
 function settle(view: React.ComponentRef<typeof View> | null): void {
   if (Platform.OS !== 'web') return
   const node = view as unknown as HTMLElement | null
   for (const held of node?.querySelectorAll<HTMLElement>('[style]') ?? [])
-    if (held.style.animationName !== '') held.style.animationName = ''
+    if (held.style.animationName !== '') {
+      const seen = getComputedStyle(held).opacity
+      held.style.animationName = ''
+      if (Number(seen) < 1) {
+        held.dataset.faint = ''
+        held.style.opacity = seen
+      }
+    }
+}
+
+/** On the web, takes back what `settle` left faint: it stays after all. */
+function brighten(view: React.ComponentRef<typeof View> | null): void {
+  if (Platform.OS !== 'web') return
+  const node = view as unknown as HTMLElement | null
+  for (const held of node?.querySelectorAll<HTMLElement>('[data-faint]') ??
+    []) {
+    delete held.dataset.faint
+    held.style.opacity = ''
+  }
 }
 
 export interface RevealProps {
@@ -171,6 +213,8 @@ export interface RevealProps {
   resizes?: boolean
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
+  /** Once it has grown to its whole height. Not when it only fades in. */
+  onShown?: () => void
   /** The children's own look: padding and gaps. */
   style?: StyleProp<ViewStyle>
   testID?: string
@@ -196,11 +240,13 @@ export function Reveal({
   gapAfter = 0,
   layout,
   onGone,
+  onShown,
   style,
   testID,
   children
 }: RevealProps): React.ReactElement | null {
   const reduced = useMotionPreference(true)
+  const rest = useRevealAtRest()
   const moving = !reduced && !still
   const movingNow = useRef(moving)
   movingNow.current = moving
@@ -236,7 +282,7 @@ export function Reveal({
   // so that Reanimated's copy of it fades from where it stands (Reanimated
   // reads where a view is only as it is drawn); elsewhere it goes at once.
   const atOnce = !moving && Platform.OS !== 'web'
-  const drawn = shown || (!out && !atOnce)
+  const drawn = shown || (!out && !atOnce && !rest)
   // What it draws while it goes: its children as they last were on show.
   const kept = useRef(children)
   if (shown) kept.current = children
@@ -244,12 +290,15 @@ export function Reveal({
   showing.current = shown
   const ended = useRef(onGone)
   ended.current = onGone
+  const grown = useRef(onShown)
+  grown.current = onShown
   // How it was at its last commit: none before its first.
   const last = useRef<{ drawn: boolean; shown: boolean } | null>(null)
   // Whether the view it draws now comes in, rather than standing there:
   // drawn again after it went, or first drawn to appear.
-  const coming =
+  const comes =
     drawn && last.current?.drawn !== true && (last.current != null || appear)
+  const coming = comes && !rest
   const inner = useRef<React.ComponentRef<typeof View>>(null)
   // Its children's height as last laid out; none before they have been.
   const natural = useRef<number | undefined>(undefined)
@@ -262,8 +311,8 @@ export function Reveal({
   const sizing = useRef(false)
   // Whether, on the web, an observer keeps `natural` frame by frame.
   const observing = useRef(false)
-  const height = useSharedValue(appear && moving ? none : AUTO)
-  const opacity = useSharedValue(appear && moving ? 0 : 1)
+  const height = useSharedValue(appear && moving && !rest ? none : AUTO)
+  const opacity = useSharedValue(appear && moving && !rest ? 0 : 1)
   // On the phones its style stays on while it only fades, as tall as its
   // children: Reanimated keeps drawing what it last gave a view it no longer
   // styles. Its height and opacity are put back first, and a frame later the
@@ -287,14 +336,19 @@ export function Reveal({
     setOut(true)
     ended.current?.()
   }, [])
+  const whole = useCallback(() => {
+    if (showing.current) grown.current?.()
+  }, [])
   const ease = useCallback(
-    (to: number) => {
+    (to: number, comes = false) => {
       target.current = to
       height.value = withTiming(to, SIZE, done => {
-        if (done === true && autoAtRest) height.value = AUTO
+        if (done !== true) return
+        if (autoAtRest) height.value = AUTO
+        if (comes) scheduleOnRN(whole)
       })
     },
-    [height, autoAtRest]
+    [height, autoAtRest, whole]
   )
   // A height its children take between renders (one growing inside it, say).
   // Standing as tall as they are (on the web), it follows them as it is.
@@ -330,7 +384,7 @@ export function Reveal({
       sizing.current = false
       natural.current = to
       opacity.value = withTiming(1, SHOW)
-      ease(to)
+      ease(to, true)
     },
     [ease, opacity]
   )
@@ -359,7 +413,31 @@ export function Reveal({
       else if (was.drawn && !out) gone()
       return
     }
+    if (shown && was?.shown === false) brighten(inner.current)
     const now = heightNow(inner.current)
+    if (shown && rest && moving) {
+      // Out of sight: whatever it was on its way to, it is there.
+      const same =
+        !comes &&
+        !growing.current &&
+        was?.shown === true &&
+        now === natural.current &&
+        (Platform.OS !== 'web' || height.value === AUTO)
+      if (same) return
+      growing.current = false
+      sizing.current = false
+      if (now != null) natural.current = now
+      opacity.value = 1
+      if (autoAtRest) {
+        target.current = undefined
+        height.value = AUTO
+        release(inner.current)
+      } else if (now != null) {
+        target.current = now
+        height.value = now
+      }
+      return
+    }
     if (shown && coming) {
       // With Reduce Motion on, or still, it fades in (`FADE_IN`).
       if (!moving) return
@@ -454,7 +532,9 @@ export function Reveal({
     growing.current = false
     sizing.current = false
     natural.current = from
-    height.value = from
+    // One still on its way in shrinks from where it is. (A phone does not read
+    // back at once whether it is.)
+    if (Platform.OS !== 'web' || height.value === AUTO) height.value = from
     height.value = withTiming(none, SIZE, done => {
       if (done === true) scheduleOnRN(gone)
     })
@@ -462,11 +542,12 @@ export function Reveal({
   })
 
   // On the web, its children's height as each frame lays them out, before
-  // the frame is painted (`follow`).
+  // the frame is painted (`follow`). One that only fades needs none.
   useLayoutEffect(() => {
     const node = inner.current as unknown as HTMLElement | null
     if (
       Platform.OS !== 'web' ||
+      !moving ||
       node == null ||
       typeof ResizeObserver === 'undefined'
     )
@@ -480,7 +561,7 @@ export function Reveal({
       observer.disconnect()
       observing.current = false
     }
-  }, [drawn, follow])
+  }, [drawn, follow, moving])
 
   const onLayout = (event: LayoutChangeEvent): void => {
     const next = event.nativeEvent.layout.height
@@ -522,7 +603,9 @@ export function Reveal({
       // unmounted with what holds it would be put back in the page, and fade
       // there over what took its place.
       exiting={
-        moving || (Platform.OS === 'web' && shown) ? undefined : FADE_OUT
+        moving || rest || (Platform.OS === 'web' && shown)
+          ? undefined
+          : FADE_OUT
       }
       layout={moving ? undefined : layout}
       aria-hidden={!shown}

@@ -36,7 +36,7 @@ export type EasedBy = 1 | 2 | 3
  * Changes eased by a commit up to this one must move: a snap fails the run.
  * Those after it, and all of them at 0, are only recorded.
  */
-export const GATED_THROUGH: 0 | EasedBy = 1
+export const GATED_THROUGH: 0 | EasedBy = 2
 
 export interface AuditRow {
   step: string
@@ -71,6 +71,11 @@ export interface ChangeOptions {
    * back is what they do.
    */
   turns?: RegExp
+  /**
+   * The history is scrolled in it, by the reader or by a jump: a browser moves
+   * a long way in one frame, and takes the rows it leaves off the page.
+   */
+  scrolls?: boolean
   /**
    * Views that stay as they are in their conversation while it slides or is
    * covered: in every frame each keeps its size and its place in the pane.
@@ -142,6 +147,8 @@ export function fadesFromMount(
         // once its scripts have run: late in it, on a machine short of time.
         const since = samples.frames[first + 1].t - samples.frames[first - 1].t
         const begun = since / FADE_MS + 0.1
+        // One taken back before it was whole was never seen whole.
+        if (fade[0] <= begun && Math.max(...fade) < 0.95) return true
         const rises = fade.findIndex(opacity => opacity >= 0.95)
         return (
           fade[0] <= begun &&
@@ -270,6 +277,36 @@ export function carriesItsRows(
   return rows.every(([from, to]) => Math.abs(to[1] - from[1] - by) <= 2)
 }
 
+/**
+ * Whether rows only went with the composer band before they turned: a sent
+ * draft's own room closes a frame before its message begins to grow, each
+ * eased, and the end the rows stand on is the band's edge.
+ */
+export function wentWithTheBand(
+  flag: MotionFlag,
+  samples: MotionSamples
+): boolean {
+  if (flag.kind !== 'backwards') return false
+  const turn = flag.frames.at(-1)!
+  const moved = (label: RegExp): number[] =>
+    Object.keys(samples.tracks)
+      .filter(id => label.test(samples.tracks[id].label))
+      .flatMap(id => {
+        const boxes = boxesOf(id, samples)
+        const [before, after] = [boxes[0], boxes[turn]]
+        return before == null || after == null ? [] : [after[1] - before[1]]
+      })
+  const [band] = moved(/^chat-composer-band$/)
+  const rows = moved(/^chat-message-row/)
+  return (
+    band != null &&
+    band > 0 &&
+    rows.length > 0 &&
+    // The message can have begun to grow under them by then.
+    rows.every(by => by <= band + 2 && Math.abs(by - rows[0]) <= 1)
+  )
+}
+
 /** Whether what a flag says went was wholly behind the app's glass header. */
 export function wentBehindTheHeader(
   flag: MotionFlag,
@@ -387,6 +424,122 @@ export function wrapsInItsCard(
   )
 }
 
+/** What the page's own elements are named by, not what they show. */
+/** The strip between the newest message and the composer band, in pixels. */
+const ABOVE_THE_BAND = 12
+const NAMED_ANEW =
+  /^(\[link\]|chat-open-preview-with-thumbnail|Jump to (the earlier )?message)/
+
+/**
+ * Whether a flag names only what nobody sees: the box a bubble lays its words
+ * out in, at the bubble's final width from the first frame and cut by the
+ * bubble, which answers for itself; a field emptied by its own send; or a
+ * label only a screen reader is told.
+ */
+export function paintsNothing(flag: MotionFlag): boolean {
+  if (flag.kind === 'snap')
+    return (
+      flag.edge === 'right' &&
+      // Its words' own boxes are as wide; the words stand where they were.
+      flag.elements.some(name => name.startsWith('chat-message-body-')) &&
+      flag.elements.every(name => !/^chat-(?!message-body-)/.test(name))
+    )
+  if (flag.elements.every(name => NAMED_ANEW.test(name))) return true
+  return (
+    flag.kind === 'swap' &&
+    flag.elements.every(name => /^chat-composer(:|$)/.test(name))
+  )
+}
+
+/**
+ * Whether what a flag names was out of sight on one side of its frame: not
+ * drawn in the history's own view, or wholly behind the composer band.
+ */
+export function outOfSight(flag: MotionFlag, samples: MotionSamples): boolean {
+  if (!/^(snap|pop-in|pop-out|exit-snap)$/.test(flag.kind)) return false
+  const at = flag.frames.at(-1)!
+  const [band] = stepsOf(/^chat-composer-band$/, at, samples)
+  const hidden = (box: Box | undefined): boolean =>
+    box != null &&
+    (box[5] === 0 ||
+      (band != null &&
+        box[1] >= Math.min(band[0][1], band[1][1]) - ABOVE_THE_BAND))
+  return flag.elements.every(name =>
+    tracksOf(name, samples).some(id => {
+      const boxes = boxesOf(id, samples)
+      const [before, after] = [boxes[at - 1], boxes[at]]
+      if (before == null && after == null) return false
+      return hidden(before) || hidden(after)
+    })
+  )
+}
+
+/**
+ * Whether a name went from one thing to another: a picture's chip in the
+ * composer leaves as the same picture comes in the history, and a track is
+ * followed by its name. Its box takes another size altogether in one frame.
+ */
+export function oneNameTwoThings(
+  flag: MotionFlag,
+  samples: MotionSamples
+): boolean {
+  return (
+    flag.kind === 'backwards' &&
+    flag.elements.every(
+      name =>
+        /\.(jpg|mp4|txt)$/.test(name) &&
+        tracksOf(name, samples).some(id => {
+          const boxes = boxesOf(id, samples)
+          return boxes.some((box, i) => {
+            const before = boxes[i - 1]
+            return (
+              before != null &&
+              box != null &&
+              before[3] > 0 &&
+              (box[3] > before[3] * 2 || box[3] * 2 < before[3])
+            )
+          })
+        })
+    )
+  )
+}
+
+/**
+ * Whether the app's offline bar came or went in a flag's frames, and with it
+ * the foot of the page: the connection's doing, not the change's.
+ */
+export function withTheOfflineBar(
+  flag: MotionFlag,
+  flags: MotionFlag[]
+): boolean {
+  if (flag.elements.every(name => name.startsWith('offlineBanner'))) return true
+  return (
+    flag.kind === 'snap' &&
+    flag.elements.includes('chat-composer-band') &&
+    flags.some(
+      other =>
+        other.elements.some(name => name.startsWith('offlineBanner')) &&
+        Math.abs(other.frames.at(-1)! - flag.frames.at(-1)!) <= 1
+    )
+  )
+}
+
+/** Whether the rows on show all moved by one scroll, or left with it. */
+function scrolled(flag: MotionFlag): boolean {
+  if (flag.kind === 'snap')
+    return (
+      flag.elements.length > 5 &&
+      flag.elements.some(name => /^chat-(message|arriving)-row/.test(name))
+    )
+  // Further than a screen is the scroll's own way, never an element's.
+  if (flag.kind === 'backwards') return (flag.px ?? 0) > 1000
+  // A row far from where the reader goes is taken off the page.
+  return (
+    /^(pop|exit)/.test(flag.kind) &&
+    !flag.elements.some(name => name.startsWith('chat-highlight'))
+  )
+}
+
 /** Whether an exit is hidden behind the same thing, drawn whole in its place. */
 export function coveredByItsLike(
   flag: MotionFlag,
@@ -439,6 +592,32 @@ export function besideTheConversation(
 ): boolean {
   const pane = paneOf(samples)?.find(box => box != null && box[4] > 0)
   if (pane == null || pane[0] < 1) return false
+  const [from, to] = [flag.frames[0], flag.frames[flag.frames.length - 1]]
+  // The newest message's words are in the list too, under one name with the
+  // message: what did what the flag says is the one it is about.
+  const moves = flag.kind === 'snap' || flag.kind === 'reduced-slide'
+  const did = flag.elements.flatMap(name =>
+    tracksOf(name, samples).flatMap(id => {
+      const boxes = boxesOf(id, samples)
+      const [was, is] = [boxes[from], boxes[to]]
+      if (was == null || is == null)
+        return !moves &&
+          was !== is &&
+          // The message's own copy is still clear as it mounts.
+          (is ?? was!)[4] >= 0.95
+          ? [is ?? was!]
+          : []
+      const moved = Math.max(
+        Math.abs(is[0] - was[0]),
+        Math.abs(is[1] - was[1]),
+        Math.abs(is[0] + is[2] - was[0] - was[2]),
+        Math.abs(is[1] + is[3] - was[1] - was[3])
+      )
+      return moves && moved >= Math.max(1, (flag.px ?? 8) - 1) ? [is] : []
+    })
+  )
+  if (did.length > 0 && did.every(box => box[0] + box[2] <= pane[0] + 1))
+    return true
   // What jumped together with a row of the list is the list's.
   if (
     flag.elements.some(name =>
@@ -449,7 +628,6 @@ export function besideTheConversation(
     !flag.elements.includes('chat-viewport')
   )
     return true
-  const [from, to] = [flag.frames[0], flag.frames[flag.frames.length - 1]]
   const changed = flag.elements.flatMap(name =>
     tracksOf(name, samples).flatMap(id => {
       const boxes = boxesOf(id, samples)
@@ -495,7 +673,12 @@ export function strays(ids: string[], samples: MotionSamples): string[] {
  * controls are not here: they fade to a new place.
  */
 const PLACED_AT_ONCE =
-  /^(chat-(message|bubble|avatar|composer-band$|composer-field$|composer$|pin-msg|pinned-content|history-notice|link-preview)|navigation-|Pinned messages$|Unblock .+\?$|Their messages )/
+  /^(chat-(arriving-row|message|bubble|avatar|composer-band$|composer-field$|composer$|pin-msg|pinned-content|history-notice|link-preview)|navigation-|Pinned messages$|Unblock .+\?$|Their messages )/
+/**
+ * And of the history: with Reduce Motion on a row takes its new size at once,
+ * and what stands in it or below it its new place, as its words crossfade.
+ */
+const HISTORY_PLACED_AT_ONCE = /^(chat-history-header|practice-clip\.mp4$)/
 /** Glass is never faded in, so with Reduce Motion on it comes and goes whole. */
 const GLASS =
   /^chat-(pinned-band|action-overlay|latest-surface|jump-latest|history-notice-glass|attention-controls)$/
@@ -522,7 +705,9 @@ export function ownFlags(
       carriesItsRows(flag, samples) ||
       wentBehindTheHeader(flag, samples) ||
       fadesAsItCloses(flag, samples) ||
-      wrapsInItsCard(flag, samples)
+      wrapsInItsCard(flag, samples) ||
+      paintsNothing(flag) ||
+      withTheOfflineBar(flag, flags)
     )
       return false
     if (
@@ -530,8 +715,21 @@ export function ownFlags(
       elements.every(name => options.turns?.test(name) === true)
     )
       return false
-    if (easedBy !== 1) return true
     if (besideTheConversation(flag, samples)) return false
+    if (easedBy !== 1)
+      return !(
+        outOfSight(flag, samples) ||
+        wentWithTheBand(flag, samples) ||
+        oneNameTwoThings(flag, samples) ||
+        (options.scrolls === true && scrolled(flag)) ||
+        (reduced &&
+          (boxOfWhatFades(flag, samples) ||
+            movesByFading(flag, samples) ||
+            (flag.kind === 'snap'
+              ? PLACED_AT_ONCE.test(elements[0]) ||
+                HISTORY_PLACED_AT_ONCE.test(elements[0])
+              : elements.every(name => GLASS.test(name)))))
+      )
     if (
       reduced &&
       (boxOfWhatFades(flag, samples) || movesByFading(flag, samples))
@@ -643,9 +841,16 @@ export function verdictOf(
   if (largest < NOISE)
     return { verdict: 'unseen', detail: 'nothing on the screen changed' }
   const at = steps.indexOf(largest)
+  // A line of small words fades by less than that a frame. Where the rest of
+  // the recording stands still, so much less is a change too.
+  const still = steps
+    .filter((_, i) => Math.abs(times[i] - times[at]) > MOTION_S)
+    .sort((a, b) => a - b)
+  const quiet = still[Math.floor(still.length / 2)] ?? NOISE
+  const floor = Math.min(NOISE, Math.max(NOISE / 5, quiet * 3))
   const around = steps.reduce(
     (sum, step, i) =>
-      i !== at && step >= NOISE && Math.abs(times[i] - times[at]) <= MOTION_S
+      i !== at && step >= floor && Math.abs(times[i] - times[at]) <= MOTION_S
         ? sum + step
         : sum,
     0
@@ -878,9 +1083,14 @@ export class MotionAudit {
         }
         for (let i = foot; i < end; i++) below += Math.abs(data[i] - before[i])
       }
-      // What stands on the bar follows it a frame or two later.
+      // What stands on the bar follows it a frame or two later, and a keyboard
+      // moves the page a frame before it reaches those lines.
       const now = times[steps.length]
-      if (below / (end - foot) > OFFLINE_BAR) lifted = now
+      if (below / (end - foot) > OFFLINE_BAR) {
+        lifted = now
+        for (let i = steps.length - 1; i >= 0 && now - times[i] <= 0.1; i--)
+          steps[i] = 0
+      }
       steps.push(count === 0 || now - lifted <= 0.1 ? 0 : sum / count)
       before = data.slice()
     })

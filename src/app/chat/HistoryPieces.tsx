@@ -1,0 +1,106 @@
+import React, { useState } from 'react'
+import { View } from 'react-native'
+
+import { Reveal, RevealAtRest, useLeaving } from '../components/Reveal'
+import { ChatPresence } from './ChatPresence'
+
+/**
+ * A row of the history. One that `arrives` as it is first drawn grows in from
+ * nothing, the gap above it with it, and then stands.
+ */
+export function HistoryRow(props: {
+  /** Read once, as it is first drawn. */
+  arrives: () => boolean
+  /** The room above it. The list leaves none: a row could not grow into it. */
+  gap: number
+  onStanding: () => void
+  children: React.ReactNode
+}): React.ReactElement {
+  const [arrives] = useState(props.arrives)
+  const [stands, setStands] = useState(false)
+  const row = <View style={{ paddingTop: props.gap }}>{props.children}</View>
+  if (!arrives) return row
+  return (
+    <Reveal
+      testID="chat-arriving-row"
+      appear
+      // Standing, it leaves each change inside it to that change's own motion.
+      still={stands}
+      onShown={() => {
+        setStands(true)
+        props.onStanding()
+      }}
+    >
+      {row}
+    </Reveal>
+  )
+}
+
+/** A banner or line above the messages, with the gap above it. */
+export function HeaderPiece(props: {
+  shown: boolean
+  /** Goes by fading where it was, the rows held by the list. */
+  still?: boolean
+  gap: number
+  /** Whether a render can change its height while it shows. */
+  resizes?: boolean
+  children: React.ReactNode
+}): React.ReactElement {
+  return (
+    <ChatPresence
+      shown={props.shown}
+      still={props.still}
+      resizes={props.resizes}
+    >
+      <View style={{ paddingTop: props.gap }}>{props.children}</View>
+    </ChatPresence>
+  )
+}
+
+/** The items of a list among the messages, each coming and going by itself. */
+export function HistoryItems<T>(props: {
+  items: readonly T[]
+  keyOf: (item: T) => string
+  /** The room above each. */
+  gapAbove?: number
+
+  resizes?: boolean
+  children: (item: T) => React.ReactNode
+}): React.ReactElement {
+  const { entries, gone } = useLeaving(props.items, props.keyOf)
+  return (
+    <>
+      {entries.map(({ key, item, shown, fresh }) => (
+        <Reveal
+          key={key}
+          shown={shown}
+          appear={fresh}
+          resizes={props.resizes}
+          onGone={() => {
+            gone(key)
+          }}
+        >
+          <View
+            style={{
+              paddingTop: props.gapAbove
+            }}
+          >
+            {props.children(item)}
+          </View>
+        </Reveal>
+      ))}
+    </>
+  )
+}
+
+/** What is out of sight changes in one render. */
+export function RestingRow(props: {
+  rests: boolean
+  children: React.ReactNode
+}): React.ReactElement {
+  return (
+    <RevealAtRest.Provider value={props.rests}>
+      {props.children}
+    </RevealAtRest.Provider>
+  )
+}
