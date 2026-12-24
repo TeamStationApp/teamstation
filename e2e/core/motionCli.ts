@@ -27,9 +27,7 @@ import { toolPath } from './tools'
  * with `prefers-reduced-motion: reduce`, each mode in a browser of its own,
  * leased for that mode and released after it. Prints one line per step and a
  * summary; exit 1 when anything is flagged, 2 when a step could not run or
- * nothing changed after its action. Mason cannot yet set
- * `prefers-reduced-motion` (`applyReducedMotion`), so every reduced step is
- * an error that could not run.
+ * nothing changed after its action.
  */
 
 export interface MotionStep {
@@ -78,8 +76,6 @@ export interface JobSession {
 }
 
 export interface JobBrowser {
-  /** Why this mode's steps cannot run here, or null when they can. */
-  cannotRun: (mode: 'motion' | 'reduced') => string | null
   /** A fresh browser for one mode, at the job's url and viewport. */
   open: (
     mode: 'motion' | 'reduced',
@@ -98,18 +94,17 @@ export interface JobResult {
 export const SETUP = 'open and set up the page'
 
 /**
- * Sets `prefers-reduced-motion: reduce` on a leased browser, or undefined
- * while Mason has no way to: its browser driver emulates
- * `prefers-color-scheme` alone, and a remote caller may pass Chrome no
- * flags. This is the one place to fill in once Mason has a media-feature
- * command; until then every reduced step is `NO_REDUCED_MOTION`.
+ * What the reduced run's browser is set to before the job's page opens,
+ * through Mason's `setDeviceEmulation`; it lasts until the lease ends. The
+ * motion run sends nothing and keeps the browser's own `no-preference`, so it
+ * runs on a Mason without the command too.
  */
-export const applyReducedMotion:
-  ((device: MaestroDevice) => Promise<unknown>) | undefined = undefined
+export const REDUCED_MOTION = {
+  mediaFeatures: { 'prefers-reduced-motion': 'reduce' }
+}
 
-/** The error of every reduced-motion step while `applyReducedMotion` is undefined. */
-export const NO_REDUCED_MOTION =
-  'Mason cannot set prefers-reduced-motion on a browser yet: the reduced-motion run could not run'
+/** Asks the page whether it is set to reduce motion. */
+export const REDUCES_MOTION = `matchMedia('(prefers-reduced-motion: reduce)').matches`
 
 /**
  * A browser for one mode, at the job's url and set up: a fresh one, so what
@@ -159,12 +154,6 @@ export async function runJob(
     const steps = job.steps.filter(
       step => step.modes === undefined || step.modes.includes(mode)
     )
-    // A mode this browser cannot give fails each of its steps, unrun, never clean.
-    const why = browser.cannotRun(mode)
-    if (why !== null) {
-      for (const step of steps) failed(mode, step.label, why)
-      continue
-    }
     // A page that cannot be opened fails this mode's steps; the other mode still runs.
     const opened = await openPage(job, browser, mode).catch(
       (error: unknown) => {
@@ -511,21 +500,18 @@ export const LEASE_SEC = 3600
 /**
  * Browsers leased from the Mason hub through `target`, one per mode: any
  * free browser device (`platform: web`, `kind: browser`), opened at the
- * viewport's window size, a fresh profile of its lease's own, then sent to
- * the job's url. Its session's `close` releases the lease, by its handle.
+ * viewport's window size, a fresh profile of its lease's own (set to
+ * `REDUCED_MOTION` for the reduced run), then sent to the job's url, whose
+ * page must answer `REDUCES_MOTION` as the mode needs. Its session's
+ * `close` releases the lease, by its handle.
  */
 export function masonBrowser(
   target: MasonTarget,
   holder: string,
   media: Media,
-  scratch: string,
-  reducedMotion = applyReducedMotion
+  scratch: string
 ): JobBrowser {
   return {
-    cannotRun: mode =>
-      mode === 'reduced' && reducedMotion === undefined
-        ? NO_REDUCED_MOTION
-        : null,
     open: async (mode, { url, viewport }) => {
       const device = await target.lease({
         select: { platform: 'web', kind: 'browser' },
@@ -540,9 +526,17 @@ export function masonBrowser(
       })
       const close = async (): Promise<unknown> => await device.release()
       try {
-        if (mode === 'reduced') await reducedMotion?.(device)
+        // By name: the client's own methods predate Mason 2.13's command.
+        if (mode === 'reduced')
+          await device.command('setDeviceEmulation', REDUCED_MOTION)
         await device.openLink(url)
         const motion = masonMotionPage(device, media, scratch)
+        // The page must see the mode's setting, or the run checks the wrong thing.
+        const reduces = (await motion.evaluate(REDUCES_MOTION)) === true
+        if (reduces !== (mode === 'reduced'))
+          throw new Error(
+            `the page's prefers-reduced-motion is ${reduces ? 'reduce' : 'no-preference'}, so the ${mode} run cannot run`
+          )
         return {
           page: { device, evaluate: motion.evaluate },
           motion,
