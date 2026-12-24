@@ -21,13 +21,24 @@ const settle = async (): Promise<void> => {
     await new Promise(resolve => setTimeout(resolve, 80))
   })
 }
+/**
+ * Whether a node is outside every `aria-hidden` subtree. Just after a team
+ * switch the old team's roster stays drawn while it fades out, hidden from
+ * accessibility and taking no touch, so readers skip it.
+ */
+const shown = (node: Element): boolean =>
+  node.closest('[aria-hidden="true"]') == null
 const press = async (label: string): Promise<void> => {
   const find = (): HTMLElement | undefined =>
     [
       ...document.querySelectorAll<HTMLElement>(
         '[role="button"], [role="tab"], [role="radio"], [role="checkbox"]'
       )
-    ].find(node => node.getAttribute('aria-label')?.startsWith(label) === true)
+    ].find(
+      node =>
+        shown(node) &&
+        node.getAttribute('aria-label')?.startsWith(label) === true
+    )
   // Returning from Settings reloads the roster; wait for its actual row.
   await waitFor(() => find() != null)
   const element = find()
@@ -151,6 +162,20 @@ const openEditor = async (): Promise<void> => {
 }
 
 /**
+ * Presses a team and waits until the old team's roster has faded out, so the
+ * page's text is the new team's alone.
+ */
+const switchTeam = async (label: string): Promise<void> => {
+  await press(label)
+  await waitFor(
+    () =>
+      document.querySelector(
+        '[aria-hidden="true"] [data-testid="Edit roster players"]'
+      ) == null
+  )
+}
+
+/**
  * Waits for the open editor's roster after Back. The sheet reads the roles
  * again behind the rows it shows, and until that lands a row ignores a press.
  */
@@ -160,8 +185,10 @@ const rosterReady = async (): Promise<void> => {
       document.body.textContent?.includes('Tap player to edit.') === true &&
       [...document.querySelectorAll('[role="button"][aria-label]')].some(
         node =>
+          shown(node) &&
           node.getAttribute('aria-label')?.startsWith('Mookie Betts,') ===
-            true && node.getAttribute('aria-disabled') !== 'true'
+            true &&
+          node.getAttribute('aria-disabled') !== 'true'
       )
   )
 }
@@ -459,7 +486,7 @@ describe('actual App scoring player Settings return', function () {
         await fixture.roles(['scorekeeper'])
         await press('Cancel')
         await openEditor()
-        await press('Home')
+        await switchTeam('Home')
         // The sheet reads the roles again behind the rosters it shows, with
         // no loading view: the home row turns editable once that read lands.
         // Role reads are held only after it, or the hold catches it.
@@ -469,8 +496,10 @@ describe('actual App scoring player Settings return', function () {
               null &&
             [...document.querySelectorAll('[role="button"][aria-label]')].some(
               node =>
+                shown(node) &&
                 node.getAttribute('aria-label')?.startsWith('Mookie Betts,') ===
-                  true && node.getAttribute('aria-disabled') !== 'true'
+                  true &&
+                node.getAttribute('aria-disabled') !== 'true'
             )
         )
         fixture.pauseRoleReads(true)
@@ -512,12 +541,12 @@ describe('actual App scoring player Settings return', function () {
           .querySelector('[aria-label^="Mookie Betts,"]')
           ?.getAttribute('aria-disabled')
       ).not.equals('true')
-      await press('Home')
+      await switchTeam('Home')
       expect(document.body.textContent).includes(
         'Player settings are unavailable for this team.'
       )
       expect(document.body.textContent).not.includes('Bryce Harper')
-      await press('Away')
+      await switchTeam('Away')
       await press('Mookie Betts,')
       await waitFor(
         () => document.body.textContent?.includes('JERSEY NUMBER') === true
