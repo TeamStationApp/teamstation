@@ -222,6 +222,33 @@ describe('rosters-and-defense', function () {
     ])
   })
 
+  it('types a player field by the id the app gives it, and any other field by its label', async function () {
+    const { m, steps } = fakeDevice()
+    m.hierarchy = async () => ({
+      children: [
+        { id: 'playerEntryFirstName', type: 'textbox' },
+        { id: 'Nickname', type: 'textbox' }
+      ]
+    })
+    const r = rostersOn({
+      ctx: fakeContext(),
+      world: {
+        world: 'scoring-field',
+        nonce: 'n',
+        accounts: {},
+        ids: WORLD_IDS
+      },
+      web: { m, page: fakePage([null]) } as any,
+      pause: async () => undefined
+    })
+    await r.type('First Name', 'Alex')
+    await r.type('Nickname', 'Al')
+    expect(steps.filter(([name]) => name === 'tapOn')).deep.equals([
+      ['tapOn', { id: 'playerEntryFirstName' }],
+      ['tapOn', { id: 'Nickname' }]
+    ])
+  })
+
   it('waits on the page with a deadline, and says what for', async function () {
     const { r, page } = rostersWith()
     expect(await r.until('x', () => true, [1], { polling: 'raf' })).equals(

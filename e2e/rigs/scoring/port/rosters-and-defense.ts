@@ -4,6 +4,7 @@ import { BlockedError } from '../../../core/result'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
 import type { Page } from '../../../core/web'
+import { fieldRef } from '../../appFieldIds'
 import { scriptLiteral } from '../../pageScript'
 import { enabled, pressControl } from '../webScorer'
 
@@ -120,7 +121,8 @@ export interface Rosters {
   key: (key: string) => Promise<void>
   /**
    * Types `text` into the field labelled `field` through `typeIntoField`,
-   * which taps it, types and reads it back.
+   * which taps it by the id the app gives it (`fieldRef`), types and reads
+   * it back.
    */
   type: (field: string, text: string) => Promise<void>
   /** Reads the page. */
@@ -251,7 +253,7 @@ export function rostersOn({
       await m.pressKey({ key: keyName(key) })
     },
     type: async (field, text) => {
-      await typeIntoField(m, { id: field, name: field }, text)
+      await typeIntoField(m, fieldRef(field), text)
     },
     read,
     until,

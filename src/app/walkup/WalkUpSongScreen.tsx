@@ -414,6 +414,7 @@ export function WalkUpSongScreen(
           <CardContent style={styles.card}>
             <TextField
               label={lstrings.walkup_search}
+              testID="walkUpSongSearch"
               value={search.term}
               onChangeText={text => {
                 search.setTerm(text)
