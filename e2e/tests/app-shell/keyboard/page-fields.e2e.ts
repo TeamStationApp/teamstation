@@ -466,7 +466,11 @@ interface Note {
 }
 
 /** The umpire schedule at its end, its last game's note cell on screen. */
-async function openLastNote(stage: Stage): Promise<Note> {
+/**
+ * The umpires' schedule at its end, its last game's note cell on show: cut
+ * short by the table's side, or `whole`.
+ */
+async function openLastNote(stage: Stage, whole = false): Promise<Note> {
   const { ctx, m, screen } = stage
   const world = await ctx.fixture('umpire-league')
   const sql = stackSql(ctx)
@@ -494,15 +498,17 @@ async function openLastNote(stage: Stage): Promise<Note> {
   await m.assertVisible({ id: STACK, timeout: 30000 })
   await toPageEnd(stage)
   // Sideways to the notes, which stand after the umpires' columns.
-  for (let swipe = 0; ; swipe++) {
+  for (let swipe = 0, wide = 0; ; swipe++) {
     const cell = byId(await settled(m), `umpire-note-${game}-${type}`)
     // Android's tree cuts a cell to the part that shows.
     if (
       cell != null &&
       cell.width > screen.width * 0.2 &&
-      cell.x > screen.width * 0.15
+      cell.x > screen.width * 0.15 &&
+      (!whole || cell.width === wide)
     )
       break
+    wide = cell?.width ?? 0
     if (swipe === 8) throw new Error('no note cell on screen')
     await m.swipe({ start: '80%, 60%', end: '35%, 60%', duration: 700 })
   }
@@ -534,6 +540,10 @@ async function writeNote(
   )
   expect(input, 'the note is open').not.equals(undefined)
   expect(clearOf(input!, keyboard), 'the note is clear').equals(true)
+  // The table's side cuts none of it off, though it cut the cell tapped.
+  expect(input!.width, 'the whole note shows').greaterThan(
+    stage.screen.width * 0.3
+  )
   expect(Math.abs(pinned.y - heads.y), 'the heads stay').lessThanOrEqual(2)
   await type(m, 'Demo stripes')
   await pause(REST_MS)
@@ -569,29 +579,18 @@ async function expectSaved(stage: Stage, note: Note): Promise<void> {
   })
 }
 
-/**
- * `frames` once the table has gone sideways, as it does when a note opens:
- * from the first whose column labels stand as they do in the end.
- */
-function sidewaysDone(
-  frames: Picture[],
-  recording: Recording,
-  heads: Box
-): Picture[] {
-  const labels = {
+/** The column labels, at the foot of the pinned heads: they go sideways with the table. */
+function labelRows(recording: Recording, heads: Box): Rows {
+  return {
     top: Math.round((heads.y + heads.height * 0.65) * recording.scale),
     bottom: Math.round((heads.y + heads.height * 0.95) * recording.scale)
   }
-  const last = frames[frames.length - 1]
-  return frames.slice(
-    frames.findIndex(frame => unlike(last, frame, labels) < 3)
-  )
 }
 
 /**
- * `frames` from the last before the pills fade. The table goes sideways as a
- * note opens, just before the page fades and into its first frames, and the
- * pills, which do not, say when that is.
+ * `frames` from the last before the pills fade. A note its table's side cut
+ * short takes the table sideways as it opens, before the page fades, and the
+ * pills, which stay, say when that is.
  */
 function fadeOf(
   frames: Picture[],
@@ -617,7 +616,7 @@ function pillRows(recording: Recording, heads: Box): Rows {
 
 async function stickyNote(ctx: HarnessContext): Promise<void> {
   const stage = await stageOf(ctx)
-  const note = await openLastNote(stage)
+  const note = await openLastNote(stage, true)
   let read: { keyboard: Box; heads: Box } | undefined
   try {
     const recording = await record(stage, 'umpire-note', async mark => {
@@ -650,16 +649,17 @@ async function stickyNote(ctx: HarnessContext): Promise<void> {
       Math.max(...pinned) - Math.min(...pinned),
       'the heads at one place in every frame'
     ).lessThanOrEqual(3)
-    const path = (from: string, to: string, what: string): void => {
-      const frames = sidewaysDone(
-        framesOf(recording, from, to),
-        recording,
-        heads
+    // The whole cell showed, so the table has nowhere to go as the note opens.
+    const labels = labelRows(recording, heads)
+    const sideways = Math.max(
+      ...framesOf(recording, 'before', 'raised').map(frame =>
+        unlike(first, frame, labels)
       )
-      movedOver(stage, frames, rows, what)
-    }
-    path('before', 'raised', 'the way up')
-    path('dragging', 'after', 'the way down')
+    )
+    stage.log.push(`the column labels change by at most ${sideways} levels`)
+    expect(sideways, 'the table stays where it is').lessThan(3)
+    moved(stage, recording, rows, 'before', 'raised', 'the way up')
+    moved(stage, recording, rows, 'dragging', 'after', 'the way down')
   } finally {
     keep(stage, 'sticky-note')
   }

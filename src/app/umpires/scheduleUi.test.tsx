@@ -328,12 +328,66 @@ describe('scheduleUi.test.tsx', () => {
       })
       expect(revealed).length(1)
       expect(revealed[0].slice(1)).deep.equals([16, true])
-      // On Android the page scrolls the note itself.
+      // On Android the page scrolls the note itself, and the table goes
+      // sideways only as far as shows the whole of it, whichever scroller
+      // the finger took last.
       Platform.OS = 'android'
+      const body = document.querySelector<HTMLElement>(
+        '[data-testid="umpire-table-body-scroll"]'
+      )!
+      const header = document.querySelector<HTMLElement>(
+        '[data-testid="umpire-table-header-scroll"]'
+      )!
+      const props = (node: HTMLElement): any => {
+        let at = (node as any)[
+          Object.keys(node).find(k => k.startsWith('__reactFiber'))!
+        ]
+        let found: any
+        while (at != null) {
+          if (at.memoizedProps?.testID === node.dataset.testid)
+            found = at.memoizedProps
+          at = at.return
+        }
+        return found
+      }
+      const sent: number[] = []
+      body.scroll = ((options: ScrollToOptions) => {
+        sent.push(options.left!)
+      }) as typeof body.scroll
+      header.scroll = () => undefined
+      const focusAt = async (x: number, width: number): Promise<void> => {
+        await act(async () => {
+          const input = document.querySelector('input')!
+          Object.assign(input, {
+            measureLayout: (
+              _from: unknown,
+              tell: (...at: number[]) => void
+            ) => {
+              tell(x, 0, width, 48)
+            }
+          })
+          input.dispatchEvent(
+            new window.FocusEvent('focusin', { bubbles: true })
+          )
+        })
+      }
       await act(async () => {
-        const input = document.querySelector('input')!
-        input.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true }))
+        props(body).onLayout({ nativeEvent: { layout: { width: 400 } } })
+        props(header).onScrollBeginDrag()
+        props(header).onScroll({ nativeEvent: { contentOffset: { x: 300 } } })
       })
+      sent.length = 0
+      await focusAt(320, 100)
+      expect(sent).deep.equals([])
+      await focusAt(650, 100)
+      expect(sent).deep.equals([350])
+      await act(async () => {
+        props(body).onScroll({ nativeEvent: { contentOffset: { x: 350 } } })
+      })
+      // The body leads now, so nothing sends it back.
+      expect(sent).deep.equals([350])
+      await focusAt(200, 100)
+      expect(sent).deep.equals([350, 200])
       expect(revealed).length(1)
     } finally {
       Platform.OS = os

@@ -6,6 +6,7 @@ import {
   ScrollView,
   Switch,
   Text,
+  type TextInput,
   useWindowDimensions,
   View
 } from 'react-native'
@@ -49,7 +50,9 @@ import { PillButton, PillTabs } from '../components/PillTabs'
 import { useSceneShown } from '../components/sceneShown'
 import { StickySectionLayout } from '../components/StickySectionLayout'
 import { TickerText } from '../components/TickerText'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { useTitleHandoff } from '../components/useTitleHandoff'
+import { offsetShowing } from '../components/WideTable'
 import { usePagedList } from '../hooks/usePagedList'
 import { lstrings } from '../locales/strings'
 import type { UmpireScheduleRoute } from '../navigation/routes'
@@ -377,6 +380,8 @@ export function UmpireScheduleScreen({
   // ever, swapping them every frame. Until a finger takes one (always, on the
   // web, which has no drag events) either leads.
   const horizontalLeader = useRef<'header' | 'body'>(undefined)
+  const bodyWidth = useRef(0)
+  const reduced = useMotionPreference(true)
   const showsSchedule = schedule != null && route.pill !== 'leaderboard'
   useEffect(() => {
     // Reset for remounts, not inline note saves that preserve the scroll views.
@@ -397,6 +402,22 @@ export function UmpireScheduleScreen({
     }
     horizontalOffset.current = x
     other.current?.scrollTo({ x, animated: false })
+  }
+  /**
+   * On Android the page scrolls the note above the keyboard itself
+   * (`usePageKeyboard`), and here the table goes sideways as far as it must
+   * to show the whole of it.
+   */
+  const showNote = (input: React.ComponentRef<typeof TextInput>): void => {
+    const table = bodyScroll.current?.getInnerViewRef()
+    if (table == null) return
+    input.measureLayout(table, (x, _y, width) => {
+      const from = horizontalOffset.current
+      const to = offsetShowing(from, bodyWidth.current, { x, width })
+      if (Math.abs(to - from) < 0.5) return
+      horizontalLeader.current = 'body'
+      bodyScroll.current?.scrollTo({ x: to, animated: !reduced })
+    })
   }
   // The opening row moves as rows above it are measured, so it is followed
   // until somebody takes the page from it.
@@ -642,7 +663,10 @@ export function UmpireScheduleScreen({
     types: schedule?.noteTypes ?? [],
     editable: schedule?.isAdmin === true,
     onFocus: input => {
-      // On Android the page scrolls the note itself (`usePageKeyboard`).
+      if (Platform.OS === 'android') {
+        showNote(input)
+        return
+      }
       if (Platform.OS !== 'ios') return
       scroll.current?.scrollResponderScrollNativeHandleToKeyboard(
         input,
@@ -1206,7 +1230,14 @@ export function UmpireScheduleScreen({
               ref={bodyScroll}
               testID="umpire-table-body-scroll"
               keyboardShouldPersistTaps="handled"
+              // Android's own scroll to a field that takes focus as it is
+              // mounted, before it has a place, runs to the table's start
+              // and back: `showNote` does it instead.
+              scrollsChildToFocus={false}
               scrollEventThrottle={16}
+              onLayout={e => {
+                bodyWidth.current = e.nativeEvent.layout.width
+              }}
               onScrollBeginDrag={() => {
                 horizontalLeader.current = 'body'
               }}

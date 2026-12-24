@@ -33,7 +33,8 @@ export const EASE_OUT = (progress: number): number => {
 // chose (`useMotionPreference`), so Reanimated's own reading of that setting
 // must not skip it as well.
 
-const FADE_IN_MS = 160
+/** How long `FADE_IN` takes. */
+export const FADE_IN_MS = 160
 /** How long `FADE_OUT` takes. */
 export const FADE_OUT_MS = 120
 

@@ -159,6 +159,7 @@
 - fixed: Tests: the phone's full screen sheet test waits for its fade to end, so a slow machine no longer fails it
 - fixed: Tests: the tab strip's label fade is sampled on a held clock, so a slow machine no longer skips it
 - fixed: On Android, the keyboard no longer covers the field being typed in: the page makes room for the keyboard and scrolls the field above it
+- fixed: On Android, opening a note in the umpire schedule no longer sends the table sideways and leaves the note cut off
 
 ## 1.6.2 (2026-12-18)
 

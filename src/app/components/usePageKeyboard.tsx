@@ -9,6 +9,7 @@ import {
   type GestureResponderEvent,
   Keyboard,
   type LayoutChangeEvent,
+  PixelRatio,
   Platform,
   type ScrollView,
   TextInput,
@@ -31,7 +32,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 import { useTheme } from '../theme/ThemeContext'
 import { useHeaderSlot } from './headerSlot'
 import { holdHeaderGlass } from './pinnedGlass'
-import { EASE_OUT } from './presenceMotion'
+import { EASE_OUT, FADE_IN_MS, FADE_OUT_MS } from './presenceMotion'
 import {
   revealAboveKeyboard,
   scrollPageToKeyboard
@@ -73,9 +74,8 @@ const OPEN = timing(220)
 const CLOSE_MS = 180
 /** Frames a pinned head is given to hear the closing room's last scroll. */
 const HEAR_FRAMES = 10
-// `presenceMotion`'s FADE_OUT and FADE_IN times.
-const LEAVE = timing(120)
-const RETURN = timing(160)
+const LEAVE = timing(FADE_OUT_MS)
+const RETURN = timing(FADE_IN_MS)
 
 /**
  * How long after the room's last smaller layout a pinned head still takes a
@@ -365,6 +365,7 @@ function pageKeys(parts: Parts): {
     latest,
     setOpen
   } = parts
+  const density = PixelRatio.get()
   let attached = false
 
   /** The page's field last focused, and its height as last measured. */
@@ -486,13 +487,17 @@ function pageKeys(parts: Parts): {
       if (turn.value !== mine) return
       start ??= now
       const done = Math.min(1, (now - start) / CLOSE_MS)
-      const next = done < 1 ? from + (to - from) * EASE_OUT(done) : to
+      const eased = done < 1 ? from + (to - from) * EASE_OUT(done) : to
+      // In whole pixels, as Android lays the room out: else the head, told a
+      // place between two, stands up to a pixel off the page.
+      const next = Math.round(eased * density) / density
       const end = Math.max(0, top.value + next - viewport.value)
       const past = offset.value - end
       height.value = next
       if (lead != null) lead.value = past > 0 ? end : undefined
-      // The head goes by the page's scrolls again once it has heard the last.
-      if (done < 1 || (past > 1 && ++heard < HEAR_FRAMES))
+      // The head goes by the page's scrolls again once it has heard the last,
+      // to the pixel: let go sooner, it would stand off the page by the rest.
+      if (done < 1 || (past * density > 0.5 && ++heard < HEAR_FRAMES))
         requestAnimationFrame(step)
       else if (lead != null) lead.value = undefined
     }
