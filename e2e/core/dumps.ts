@@ -356,8 +356,13 @@ export function baselineAddresses(listed: string): string[] {
 export const TEST_SETTINGS_SQL = `select key from system_settings where key like 'test.%' order by 1`
 
 /**
- * A query naming each table, other than the two runBaseline fills for every
- * account (`user_emails`, and `gumbo_ids` through its trigger), that holds a
+ * The tables with a row for every account: runBaseline fills `user_emails`,
+ * and triggers the other two. Each row goes with its account.
+ */
+const EVERY_ACCOUNT_TABLES = ['user_emails', 'gumbo_ids', 'slugs']
+
+/**
+ * A query naming each table, other than EVERY_ACCOUNT_TABLES, that holds a
  * row for one of the accounts `ids`, through `users` or their gumbo ids; null
  * when nothing references them. `references` is REFERENCES_SQL's answer;
  * UNKEYED_REFERENCES are asked too, and ADDRESS_REFERENCES for `addresses`.
@@ -372,7 +377,7 @@ export function heldSql(
   const parts = [...references.split('\n'), ...UNKEYED_REFERENCES]
     .filter(line => line !== '')
     .map(line => line.split('\u001f'))
-    .filter(([table]) => table !== 'user_emails' && table !== 'gumbo_ids')
+    .filter(([table]) => !EVERY_ACCOUNT_TABLES.includes(table))
     .map(([table, column, target]) => {
       const named = `${table}.${column}`.replace(/'/g, "''")
       const which =
