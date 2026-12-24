@@ -551,6 +551,33 @@ describe('stack navigator', function () {
       expect(mounts.get('team')).equals(1)
       expect(unmounts.get('team') ?? 0).equals(0)
     })
+
+    it('hides what has faded in on a covered scene too, until Back', async function () {
+      const faded = (): string =>
+        getComputedStyle(host.querySelector('[data-testid="faded"]')!)
+          .visibility
+      const team = { ...scene('team'), node: <Text testID="faded">Part</Text> }
+      await start(team)
+      // As Reanimated leaves a view that has faded in.
+      host.querySelector<HTMLElement>(
+        '[data-testid="faded"]'
+      )!.style.visibility = 'initial'
+      expect(faded()).equals('visible')
+      await show(
+        { top: scene('player', { depth: 2 }), renderBelow: () => team },
+        { direction: 'forward' }
+      )
+      // Still seen beside the scene that slides over it.
+      expect(faded()).equals('visible')
+      await advance(PUSH_MS + 32)
+      expect(covered()).deep.equals(['team'])
+      expect(faded()).equals('hidden')
+      await show(
+        { top: team, renderBelow: () => undefined },
+        { direction: 'back' }
+      )
+      expect(faded()).equals('visible')
+    })
   })
 
   describe('stack navigator cover (U6)', function () {

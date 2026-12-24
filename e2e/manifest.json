@@ -55202,6 +55202,7 @@
         "src/app/screens/GroupDivisionsScreen.tsx",
         "src/app/screens/GroupScheduleTable.tsx",
         "src/app/components/SpreadsheetTable.tsx",
+        "src/app/components/coveredPage.ts",
         "src/app/components/VerticalToggle.tsx",
         "src/app/components/WarningLines.tsx"
       ],
@@ -55241,6 +55242,7 @@
         "src/app/screens/GroupDivisionsScreen.tsx",
         "src/app/screens/GroupScheduleTable.tsx",
         "src/app/components/SpreadsheetTable.tsx",
+        "src/app/components/coveredPage.ts",
         "src/app/components/VerticalToggle.tsx",
         "src/app/components/WarningLines.tsx"
       ],
