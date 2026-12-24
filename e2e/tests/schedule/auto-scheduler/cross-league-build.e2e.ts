@@ -736,6 +736,20 @@ const UNDER_HELD = (css: string): string => `(() => {
   })
 })()`
 
+/** The middle of what `css` names; what takes the next tap says its name. */
+const WATCH_TAP = (css: string): string => `(() => {
+  document.addEventListener('click', ({ target }) => {
+    const named = target.closest('[aria-label]')
+    window.__tapped = named === null
+      ? 'nothing named: ' + target.textContent
+      : named.getAttribute('aria-label')
+  }, { capture: true, once: true })
+  const { left, top, width, height } = document
+    .querySelector(${JSON.stringify(css)})
+    .getBoundingClientRect()
+  return [left + width / 2, top + height / 2]
+})()`
+
 const LET_GO = `(() => {
   const held = window.__heldMoves
   window.__heldMoves = undefined
@@ -773,10 +787,17 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       await web.m.inputText({ text: `Northside ${world.nonce}` })
       const add = labelCss(`Add Northside ${world.nonce}`)
       await labelled(web, `Add Northside ${world.nonce}`)
-      if (reduced)
+      if (reduced) {
         await web.page.waitForFunction(UNDER_HELD(add), { timeout: 5000 })
-      // What can't be seen over it takes no tap from it.
-      await tapUncovered(web.m, add)
+        // What can't be seen over it takes no tap from it: the mouse itself,
+        // pressed where the league is.
+        const [x, y] = (await web.page.evaluate(WATCH_TAP(add))) as number[]
+        await web.page.mouse.click(x, y)
+        expect(
+          await web.page.evaluate('window.__tapped'),
+          'what took the tap on the league found'
+        ).equals(`Add Northside ${world.nonce}`)
+      } else await tapUncovered(web.m, add)
       await labelled(web, `Remove Northside ${world.nonce}`)
       if (reduced) await web.page.evaluate(LET_GO)
       await web.page.goBack()
