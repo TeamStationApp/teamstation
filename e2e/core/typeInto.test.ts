@@ -459,6 +459,21 @@ describe('typeIntoField', function () {
       ).deep.equals({ id: 'E-mail address' })
   })
 
+  it('knows a nameless Android field, listed by its placeholder, only where it is the one text field', function () {
+    const label = { type: 'TextView', text: 'E-mail address' }
+    const field = { type: 'EditText', text: 'you@example.com', focused: true }
+    const keyboard = { type: 'FrameLayout', id: 'latin:id/0', focused: true }
+    const { selector, isField } = fieldTap([label, field], FIELD)
+    expect(selector).deep.equals({ text: 'E-mail address' })
+    expect(isField(field)).equals(true)
+    expect(isField(keyboard)).equals(false)
+    // Two such fields: neither is known to be the one tapped.
+    expect(fieldTap([label, field, field], FIELD).isField(field)).equals(false)
+    // One that says what it is, and is not this field.
+    const other = { ...field, id: 'search' }
+    expect(fieldTap([label, other], FIELD).isField(other)).equals(false)
+  })
+
   it('reads the text field back by its label, never the static label drawn above it with the same name', async function () {
     // Safari's raw tree: the label's static text comes first, its value its
     // own text. Read as the field, every try would miss.
