@@ -350,8 +350,11 @@ describe('chat follow-up desktop message controls', function () {
         onMore={() => {}}
       />
     )
-    expect(document.querySelector('[aria-label="Reply"]')).equals(null)
-    expect(document.querySelector('[aria-label="Send an emoji"]')).equals(null)
+    for (const label of ['Reply', 'Send an emoji'])
+      await untilGone(
+        () => document.querySelector(`[aria-label="${label}"]`),
+        label
+      )
     expect(button('More message actions').parentElement?.style.opacity).equals(
       '0'
     )
@@ -1144,7 +1147,7 @@ describe('chat follow-up reply and personal pin views', function () {
       row.dispatchEvent(new window.Event('pointerenter'))
       await wait()
     })
-    expect(controls.style.opacity).equals('1')
+    await until('the actions fade in', () => controls.style.opacity === '1')
     await act(async () => {
       button('Reply').focus()
       await wait()
@@ -1187,10 +1190,11 @@ describe('chat follow-up reply and personal pin views', function () {
     )
     const target = button('Jump to message from Shohei Ohtani: Edited wording')
     expect(target.textContent).equals('Shohei OhtaniEdited wording')
-    expect(
-      target.firstElementChild instanceof HTMLElement &&
-        getComputedStyle(target.firstElementChild).fontWeight
-    ).equals('600')
+    const name = [...target.querySelectorAll('*')].find(
+      node =>
+        node.childElementCount === 0 && node.textContent === 'Shohei Ohtani'
+    )!
+    expect(getComputedStyle(name).fontWeight).equals('600')
     await press('Jump to message from Shohei Ohtani: Edited wording')
     expect(jumps).deep.equals(['msg_original'])
     await render(
@@ -3237,10 +3241,11 @@ describe('chat follow-up conversation message integration', function () {
     const jumps = recordHistoryJumps()
     await press('Jump to the earlier message this replies to')
     expect(loads).equals(2)
-    const row = document.querySelector<HTMLElement>(
-      '[data-testid="chat-message-msg_original"]'
-    )!
-    const before = getComputedStyle(row).backgroundColor
+    const highlight = (): HTMLElement | null =>
+      document.querySelector<HTMLElement>(
+        '[data-testid="chat-highlight-msg_original"]'
+      )
+    expect(highlight()).equals(null)
     await measured(positionWrapper(original.id), 640, 100, 300)
     await measured(scroller.firstElementChild as HTMLElement, 640, 1300)
     expect(moves.at(-1)).deep.equals([420, 'auto'])
@@ -3254,14 +3259,16 @@ describe('chat follow-up conversation message integration', function () {
     expect(jumps.filter(([method]) => method === 'scrollToJump')).deep.equals([
       ['scrollToJump', 244, true]
     ])
-    expect(getComputedStyle(row).backgroundColor).not.equals(before)
+    expect(getComputedStyle(highlight()!).backgroundColor).not.equals(
+      'rgba(0, 0, 0, 0)'
+    )
     expect((labelled('Message') as HTMLTextAreaElement).value).equals(
       'Draft body'
     )
     await act(async () => {
       await wait(1490)
     })
-    expect(getComputedStyle(row).backgroundColor).equals(before)
+    await untilGone(highlight, 'The highlight')
   })
 
   it("keeps the history list's end target while a quote jump pages its original in", async function () {
@@ -3352,8 +3359,9 @@ describe('chat follow-up conversation message integration', function () {
     const jumps = recordHistoryJumps()
     await press('Pinned messages: 2')
     await press('Pinned older body', labelled('Pinned messages'))
-    expect(document.querySelector('[aria-label="Pinned messages"]')).equals(
-      null
+    await untilGone(
+      () => document.querySelector('[aria-label="Pinned messages"]'),
+      'The list'
     )
     await measured(positionWrapper(older.id), 640, 100, 300)
     await until('the pinned row jump reaches the list', () =>
