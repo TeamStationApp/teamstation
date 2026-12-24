@@ -34,6 +34,7 @@ import type { SearchSocketStatus } from '../../common/searchSocket'
 import { Button } from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { Expanding } from '../components/Expanding'
+import { FadingButton } from '../components/FadingButton'
 import { listGap } from '../components/listGap'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
 import { RoundIconButton } from '../components/RoundIconButton'
@@ -253,68 +254,6 @@ const poolRowStyles = {
     transform: [{ scale: 0.75 }],
     transformOrigin: 'top right'
   }
-}
-
-/**
- * Save, whose fill moves between the idle grey (disabled, at half) and the
- * score colour as the staged set changes: the enabled button fades in over
- * the idle one on the UI thread, so the change eases rather than swapping.
- * The idle face is drawn only to be seen; it is hidden from assistive tech
- * and takes no touch.
- */
-function SaveAction(props: {
-  changed: boolean
-  busy: boolean
-  onPress: () => void
-}): React.ReactElement {
-  const { changed, busy, onPress } = props
-  const theme = useTheme()
-  const motion = useStateMotion()
-  const on = useSharedValue(changed ? 1 : 0)
-  useEffect(() => {
-    on.value = motion.timing(changed ? 1 : 0)
-  }, [changed, on, motion])
-  const face = useAnimatedStyle(() => ({ opacity: on.value }))
-  return (
-    <View>
-      <View
-        aria-hidden
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={{ pointerEvents: 'none' }}
-      >
-        <Button
-          compact
-          label="Save"
-          disabled
-          color={theme.idleActionColor}
-          onPress={() => undefined}
-        />
-      </View>
-      <Animated.View
-        style={[
-          {
-            position: 'absolute',
-            top: 0,
-            right: 0,
-            bottom: 0,
-            left: 0,
-            pointerEvents: changed ? 'auto' : 'none'
-          },
-          face
-        ]}
-      >
-        <Button
-          compact
-          label="Save"
-          disabled={!changed || busy}
-          busy={busy}
-          color={theme.scoreActionColor}
-          onPress={onPress}
-        />
-      </Animated.View>
-    </View>
-  )
 }
 
 /** A pool route's row: a draft team's carries what Search draws it with. */
@@ -909,7 +848,15 @@ export function PoolSearch({
           disabled={busy}
           onPress={onBack}
         />
-        <SaveAction changed={changed} busy={busy} onPress={save} />
+        <FadingButton
+          compact
+          label="Save"
+          enabled={changed}
+          busy={busy}
+          color={theme.scoreActionColor}
+          disabledColor={theme.idleActionColor}
+          onPress={save}
+        />
       </View>
       {search.inline}
       {/* Each line grows in and collapses, and the list below moves with

@@ -9,6 +9,7 @@ import { ListRow } from '../components/ListRow'
 import { Modal } from '../components/Modal'
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { affiliationLine } from './affiliationLine'
 import { PlaceholderTeamForm, type TeamChoice } from './PlaceholderTeamForm'
 
 export interface TeamSelectorAnchor {
@@ -18,10 +19,10 @@ export interface TeamSelectorAnchor {
 
 /** The seasons and leagues a row names, else where it plays. */
 export function teamRowContext(row: SearchRow): string {
-  const names = [...new Set([...(row.seasonNames ?? []), ...row.parentNames])]
+  const line = affiliationLine([...(row.seasonNames ?? []), ...row.parentNames])
   const parts =
-    names.length > 0
-      ? names
+    line !== ''
+      ? [line]
       : row.locality == null
         ? []
         : [localityLabel(row.locality)]
