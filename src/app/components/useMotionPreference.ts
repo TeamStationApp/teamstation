@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState } from 'react'
 import { AccessibilityInfo } from 'react-native'
 
 /** The last answer heard: none before the first. */
@@ -41,6 +41,17 @@ function listen(): () => void {
   }
 }
 
+// Test suites share this module, and leave views behind: between tests it is
+// as before the first question (src/test/scoringDomSetup.cjs).
+if (process.env.NODE_ENV === 'test')
+  Reflect.set(globalThis, 'forgetMotionPreference', () => {
+    stop?.()
+    stop = undefined
+    answered = false
+    known = undefined
+    readers.clear()
+  })
+
 function subscribe(reader: () => void): () => void {
   readers.add(reader)
   stop ??= listen()
@@ -66,11 +77,15 @@ const answerNow = (): boolean => (answered ? lastAnswer() : true)
  * first frame.
  */
 export function useMotionPreference(remembered = false): boolean {
-  const answer = remembered ? lastAnswer : answerNow
-  const reduced = useSyncExternalStore(subscribe, answer, answer)
-  const [drawn, setDrawn] = useState(remembered)
+  const [reduced, setReduced] = useState(remembered ? lastAnswer : true)
   useEffect(() => {
-    setDrawn(true)
-  }, [])
-  return drawn ? reduced : true
+    const read = (): void => {
+      setReduced(remembered ? lastAnswer() : answerNow())
+    }
+    const leave = subscribe(read)
+    // It may have been answered since this was drawn.
+    read()
+    return leave
+  }, [remembered])
+  return reduced
 }
